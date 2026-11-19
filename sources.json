@@ -1,0 +1,569 @@
+{
+  "verified_on": "2026-11-19",
+  "coverage_start": "2025-01-01",
+  "historical_use": "Use the earliest verifiable version of the text and the time it became public. Discovery timestamps and latest-series responses can reflect later updates.",
+  "sources": [
+    {
+      "id": "eia_news",
+      "publisher": "EIA · Today in Energy",
+      "source_type": "Official analysis",
+      "coverage": "US and global oil, natural gas, electricity and trade.",
+      "pilot_use": "Start now",
+      "archive_coverage": "Annual article indexes reach 2011. Select 2025 and 2026 for the pilot.",
+      "publication_and_updates": "RSS pubDate includes a zone. Use the archive and page date to resolve missing links. Keep article corrections as new snapshots.",
+      "public_use": "Credit EIA and publication date for eligible EIA text. Exclude separately credited third-party content and photos.",
+      "terms_url": "https://www.eia.gov/todayinenergy/about.php",
+      "access": [
+        {
+          "role": "Discover",
+          "format": "RSS",
+          "url": "https://www.eia.gov/rss/todayinenergy.xml",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Poll for article titles, timestamps and links. Follow the article link for text."
+        },
+        {
+          "role": "Backfill",
+          "format": "HTML",
+          "url": "https://www.eia.gov/todayinenergy/archive.php",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Follow year links such as ?my=2025. Match title and day when a feed item has an empty ID."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-19",
+          "topic": "Oil flows through Middle East chokepoints",
+          "url": "https://www.eia.gov/todayinenergy/detail.php?id=68485",
+          "observation": "Feed link lacked its ID. Archive supplied the matching article and its page returned 200."
+        },
+        {
+          "date": "2026-11-18",
+          "topic": "US natural gas storage after injection season",
+          "url": "https://www.eia.gov/todayinenergy/detail.php?id=68484",
+          "observation": "Valid feed link and dated gas analysis."
+        },
+        {
+          "date": "2026-11-12",
+          "topic": "Alaskan oil production forecast",
+          "url": "https://www.eia.gov/todayinenergy/detail.php?id=68444",
+          "observation": "An oil forecast article in the same feed."
+        }
+      ]
+    },
+    {
+      "id": "clew",
+      "publisher": "Clean Energy Wire",
+      "source_type": "Independent journalism",
+      "coverage": "Germany and European energy policy, industry reaction and cross-border developments.",
+      "pilot_use": "Start now",
+      "archive_coverage": "Paginated archive includes January 2025. Follow Next and stop at the pilot start date.",
+      "publication_and_updates": "Read article:published_time and article:modified_time where present. Store the byline, publisher and quoted speaker separately.",
+      "public_use": "CLEW-authored text carries CC BY 4.0. Credit author and outlet, link the licence, indicate changes. External stories in roundups have their own rights.",
+      "terms_url": "https://www.cleanenergywire.org/news/north-sea-states-aim-worlds-largest-energy-hub-major-offshore-wind-investment-plan",
+      "access": [
+        {
+          "role": "Discover and backfill",
+          "format": "HTML",
+          "url": "https://www.cleanenergywire.org/news",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Paginate via Next. Fetch bylined CLEW text. Classify roundup links separately."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-19",
+          "topic": "German household heating affordability",
+          "url": "https://www.cleanenergywire.org/news/share-people-germany-struggling-pay-heating-bill-dropped-iran-war",
+          "observation": "Article supplied a byline and distinct published and updated timestamps."
+        },
+        {
+          "date": "2026-11-19",
+          "topic": "Renewables reform and industry reaction",
+          "url": "https://www.cleanenergywire.org/news/solar-lobby-industry-and-ngos-make-last-push-shape-germanys-renewables-reform",
+          "observation": "Listed in the dated index. Detail request did not complete during verification."
+        },
+        {
+          "date": "2026-11-19",
+          "topic": "Daily news roundup",
+          "url": "https://www.cleanenergywire.org/news/brief-19-november-26",
+          "observation": "Listed as a roundup. Keep outbound coverage attributed to its publisher."
+        }
+      ]
+    },
+    {
+      "id": "desnz",
+      "publisher": "UK Department for Energy Security and Net Zero",
+      "source_type": "Official announcements",
+      "coverage": "UK energy policy, renewables auctions, security and industry announcements.",
+      "pilot_use": "Start now",
+      "archive_coverage": "January 2025 query returned DESNZ releases. Page using start and count.",
+      "publication_and_updates": "Search public_timestamp can reflect an update. Read first_published_at, public_updated_at and change history on each content item.",
+      "public_use": "Reuse eligible Crown text under OGL v3.0 with attribution. Check item-specific exclusions and third-party material.",
+      "terms_url": "https://www.gov.uk/help/terms-conditions",
+      "access": [
+        {
+          "role": "Discover",
+          "format": "JSON API",
+          "url": "https://www.gov.uk/api/search.json?filter_organisations=department-for-energy-security-and-net-zero&filter_format=news_story&filter_format=press_release&order=-public_timestamp&fields=title,link,public_timestamp,format&count=5",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "GET department news stories and press releases. Use start for the next page."
+        },
+        {
+          "role": "Fetch article",
+          "format": "JSON API",
+          "url": "https://www.gov.uk/api/content/government/news/uk-and-europe-sign-historic-pact-to-drive-clean-energy-future",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Example call. In general append each search result link to https://www.gov.uk/api/content and read details.body."
+        },
+        {
+          "role": "Backfill",
+          "format": "JSON API",
+          "url": "https://www.gov.uk/api/search.json?filter_organisations=department-for-energy-security-and-net-zero&filter_format=press_release&filter_public_timestamp=from:2025-01-01,to:2025-01-31&count=2",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Example date window for press releases. Apply both news formats for the complete pilot search. Use content timestamps for eligibility."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-19",
+          "topic": "UK clean power auction",
+          "url": "https://www.gov.uk/government/news/new-clean-power-renewables-auction-launched-to-lower-bills",
+          "observation": "Search result update date. Use the Content API for first publication."
+        },
+        {
+          "date": "2026-11-12",
+          "topic": "UK international electricity announcement",
+          "url": "https://www.gov.uk/government/news/global-clean-electricity-to-cut-bills-and-boost-energy-security",
+          "observation": "Search result update date. Use the Content API for first publication."
+        },
+        {
+          "date": "2026-11-09",
+          "topic": "UK priorities for COP31",
+          "url": "https://www.gov.uk/government/news/cop31-what-it-is-and-the-uks-priorities",
+          "observation": "Search result update date. Use the Content API for first publication."
+        },
+        {
+          "date": "2026-01-26",
+          "topic": "North Sea energy agreement",
+          "url": "https://www.gov.uk/government/news/uk-and-europe-sign-historic-pact-to-drive-clean-energy-future",
+          "observation": "January publication, February update. The API currently serves the updated body."
+        }
+      ]
+    },
+    {
+      "id": "eco",
+      "publisher": "Economics Observatory",
+      "source_type": "Independent academic analysis",
+      "coverage": "UK and international macroeconomics. Especially useful for explanations of inflation, rates and policy.",
+      "pilot_use": "Start now",
+      "archive_coverage": "January 2025 articles returned directly from the same collection. The topic archive also contains earlier material.",
+      "publication_and_updates": "Use date_gmt for publication and modified_gmt for edits. Capture a local version. Scheduled posts can have an edit timestamp before publication.",
+      "public_use": "CC BY-SA 4.0 for original articles. Credit author and publisher, link the licence, indicate changes and apply ShareAlike to shared adaptations. Check third-party media separately.",
+      "terms_url": "https://economicsobservatory.github.io/",
+      "access": [
+        {
+          "role": "Discover",
+          "format": "JSON API",
+          "url": "https://www.economicsobservatory.com/wp-json/wp/v2/question?per_page=5&_fields=id,date_gmt,modified_gmt,title,link",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "WordPress question collection holds editorial articles. Page with page and per_page."
+        },
+        {
+          "role": "Fetch text",
+          "format": "JSON API",
+          "url": "https://www.economicsobservatory.com/wp-json/wp/v2/question?per_page=1&_fields=id,date_gmt,modified_gmt,title,link,content,author",
+          "authentication": "No key",
+          "verification": "Direct GET 200, body present",
+          "usage": "Sample includes content.rendered. Use the canonical article for author attribution if author is absent."
+        },
+        {
+          "role": "Backfill",
+          "format": "JSON API",
+          "url": "https://www.economicsobservatory.com/wp-json/wp/v2/question?after=2025-01-01T00:00:00&before=2025-02-01T00:00:00&per_page=3&_fields=id,date_gmt,modified_gmt,title,link",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Example January 2025 window. Follow pagination and deduplicate on article ID."
+        },
+        {
+          "role": "Topic selection",
+          "format": "HTML",
+          "url": "https://www.economicsobservatory.com/topics/prices-interest-rates",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Use the prices and interest rates listing to select relevant articles. The generic RSS returned zero items."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-10-20",
+          "topic": "Inflation expectations and economic activity",
+          "url": "https://www.economicsobservatory.com/can-higher-inflation-expectations-ever-stimulate-the-economy",
+          "observation": "Original article includes authors, date and ShareAlike licence."
+        },
+        {
+          "date": "2026-11-10",
+          "topic": "UK public debt and democracy",
+          "url": "https://www.economicsobservatory.com/national-debt-and-democracy-what-has-been-the-uks-experience",
+          "observation": "Recent editorial record returned by the API."
+        },
+        {
+          "date": "2025-01-22",
+          "topic": "Trade protection and the British economy",
+          "url": "https://www.economicsobservatory.com/foreign-and-domestic-protectionism-what-impact-on-the-british-economy",
+          "observation": "January backfill record with a later edit date."
+        }
+      ]
+    },
+    {
+      "id": "eia_steo",
+      "publisher": "EIA · Short-Term Energy Outlook",
+      "source_type": "Forecast releases",
+      "coverage": "Brent and Henry Hub price forecasts with historical editions and explanations.",
+      "pilot_use": "Add for forecasts",
+      "archive_coverage": "Monthly editions cover January 2025 and earlier years. One dated row exposes each original PDF and workbook.",
+      "publication_and_updates": "Use the release date in the archive. Preserve the edition, original workbook, source cell, units and report page.",
+      "public_use": "Credit EIA and release date. Inspect table footnotes for externally licensed series or graphics before reusing those items.",
+      "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "access": [
+        {
+          "role": "Discover and backfill",
+          "format": "HTML → XLSX and PDF",
+          "url": "https://www.eia.gov/outlooks/steo/outlook.php",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Follow the PDF and Excel links in each release row. Latest-series APIs can lose the forecast edition."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-10",
+          "topic": "November energy forecast workbook",
+          "url": "https://www.eia.gov/outlooks/steo/archives/nov26_base.xlsx",
+          "observation": "Archive provides a matching report PDF."
+        },
+        {
+          "date": "2026-10-06",
+          "topic": "October energy outlook report",
+          "url": "https://www.eia.gov/outlooks/steo/archives/oct26.pdf",
+          "observation": "A distinct dated edition with its own workbook."
+        }
+      ]
+    },
+    {
+      "id": "fed",
+      "publisher": "Federal Reserve Board",
+      "source_type": "Monetary policy releases",
+      "coverage": "US policy decisions, target range, minutes and projections.",
+      "pilot_use": "Add for US rates",
+      "archive_coverage": "FOMC calendar lists 2025 meetings and earlier years. Follow separate statement and minutes links.",
+      "publication_and_updates": "RSS timestamps include time zones. Use the minutes publication timestamp even when the meeting date is weeks earlier.",
+      "public_use": "Board material is generally public domain unless marked otherwise. Attribute the Board and retain notices.",
+      "terms_url": "https://www.federalreserve.gov/disclaimer.htm",
+      "access": [
+        {
+          "role": "Discover",
+          "format": "RSS",
+          "url": "https://www.federalreserve.gov/feeds/press_monetary.xml",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Filter for FOMC statements and minutes. Some feed items are scheduling notices."
+        },
+        {
+          "role": "Backfill",
+          "format": "HTML",
+          "url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Follow the statement or minutes link for each meeting. Read the release notice for publication time."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-18",
+          "topic": "Minutes of October FOMC meeting",
+          "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261118a.htm",
+          "observation": "Released in November for an October meeting."
+        },
+        {
+          "date": "2026-10-28",
+          "topic": "October FOMC statement",
+          "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm",
+          "observation": "Decision announcement has a separate publication date."
+        },
+        {
+          "date": "2026-11-12",
+          "topic": "Revised meeting schedule",
+          "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm",
+          "observation": "A genuine feed item to exclude from rate-decision extraction."
+        }
+      ]
+    },
+    {
+      "id": "ons",
+      "publisher": "Office for National Statistics",
+      "source_type": "Statistical bulletins",
+      "coverage": "UK headline CPI, CPIH and related price statistics.",
+      "pilot_use": "Add for UK inflation",
+      "archive_coverage": "Previous-releases index spans the January 2025 start. Follow its numbered pages to the dated editions.",
+      "publication_and_updates": "Bulletin release date differs from the reference month. Keep revision notices and the annual CPI series identity.",
+      "public_use": "Most ONS content is OGL v3.0. Credit ONS and check for exemptions and third-party copyright.",
+      "terms_url": "https://www.ons.gov.uk/help/terms-conditions",
+      "access": [
+        {
+          "role": "Discover and backfill",
+          "format": "HTML",
+          "url": "https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/previousreleases",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Follow dated CPI bulletin links. The previous releases list is paginated."
+        },
+        {
+          "role": "Check figures",
+          "format": "JSON data",
+          "url": "https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/d7g7/mm23/data",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "D7G7 is the all-items annual CPI rate. Use latest-series values for cross-checks and dated bulletins for historical assertions."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-18",
+          "topic": "October UK CPI bulletin",
+          "url": "https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/october2026",
+          "observation": "Published the following month."
+        },
+        {
+          "date": "2026-10-21",
+          "topic": "September UK CPI bulletin",
+          "url": "https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/september2026",
+          "observation": "Distinct dated bulletin."
+        }
+      ]
+    },
+    {
+      "id": "boe",
+      "publisher": "Bank of England",
+      "source_type": "Bank Rate and policy releases",
+      "coverage": "UK official Bank Rate history, MPC decisions and Monetary Policy Reports.",
+      "pilot_use": "Rate data and report links",
+      "archive_coverage": "Rate history contains changes before 2025. Policy sitemaps include 2025 and 2026.",
+      "publication_and_updates": "Use effective date for a changed rate and publication date for decisions. Sitemaps may include future placeholders.",
+      "public_use": "Bank database data generally has OGL terms with exclusions. Reports and minutes have separate copyright terms. Link to prose and obtain permission for public text reuse.",
+      "terms_url": "https://www.bankofengland.co.uk/legal",
+      "access": [
+        {
+          "role": "Fetch rates",
+          "format": "HTML table",
+          "url": "https://www.bankofengland.co.uk/boeapps/database/Bank-Rate.asp",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Read the change-date table for official Bank Rate. A hold decision does not create a new change row."
+        },
+        {
+          "role": "Find decisions",
+          "format": "HTML sitemap",
+          "url": "https://www.bankofengland.co.uk/sitemap/minutes",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Select Monetary Policy Summary and Minutes pages. Confirm the document was published."
+        },
+        {
+          "role": "Find reports",
+          "format": "HTML sitemap",
+          "url": "https://www.bankofengland.co.uk/sitemap/monetary-policy-report",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Use the dated Monetary Policy Report pages as source links."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-05",
+          "topic": "UK Bank Rate change",
+          "url": "https://www.bankofengland.co.uk/boeapps/database/Bank-Rate.asp",
+          "observation": "The rate-history table records the effective date."
+        },
+        {
+          "date": "2026-11-05",
+          "topic": "November MPC decision",
+          "url": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026",
+          "observation": "Decision page linked from the minutes sitemap."
+        }
+      ]
+    },
+    {
+      "id": "bls",
+      "publisher": "US Bureau of Labor Statistics",
+      "source_type": "Statistical releases",
+      "coverage": "US CPI-U, release commentary and item-level inflation indexes.",
+      "pilot_use": "Numeric API only for now",
+      "archive_coverage": "CPI news archive lists January 2025 and earlier releases. October 2025 contains missing data due to the funding lapse.",
+      "publication_and_updates": "Keep the release timestamp and reference month separate. The series API returns current observations. Retain missing observations as missing.",
+      "public_use": "BLS generally permits public reuse of its material. Credit BLS and keep applicable third-party notices.",
+      "terms_url": "https://www.bls.gov/opub/copyright-information.htm",
+      "access": [
+        {
+          "role": "Discover",
+          "format": "RSS",
+          "url": "https://www.bls.gov/feed/cpi.rss",
+          "authentication": "No key",
+          "verification": "Publisher-listed feed. Local GET 403",
+          "usage": "Official BLS CPI RSS. Check access from the deployment host before making it a dependency."
+        },
+        {
+          "role": "Backfill",
+          "format": "HTML",
+          "url": "https://www.bls.gov/bls/news-release/cpi.htm",
+          "authentication": "No key",
+          "verification": "Archive verified online. Local GET 403",
+          "usage": "Use permanent release links. The latest-release URL is overwritten each month."
+        },
+        {
+          "role": "Check figures",
+          "format": "JSON API",
+          "url": "https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0?startyear=2025&endyear=2026",
+          "authentication": "No key for tested request",
+          "verification": "Direct GET 200, REQUEST_SUCCEEDED",
+          "usage": "CUUR0000SA0 is the US city average all-items CPI-U index, unadjusted. It is an index level. A year-on-year rate requires comparable observations."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-10",
+          "topic": "October US CPI release",
+          "url": "https://www.bls.gov/news.release/archives/cpi_11102026.htm",
+          "observation": "Publisher reported missing prior-year data for many 12-month rates."
+        },
+        {
+          "date": "2026-10-14",
+          "topic": "September US CPI release",
+          "url": "https://www.bls.gov/news.release/archives/cpi_10142026.htm",
+          "observation": "Dated archive page verified via publisher web view."
+        }
+      ]
+    },
+    {
+      "id": "carbon",
+      "publisher": "Carbon Brief",
+      "source_type": "Independent journalism and analysis",
+      "coverage": "UK climate and energy policy, electricity, fossil fuels and international climate policy.",
+      "pilot_use": "Discover by link",
+      "archive_coverage": "A January 2025 analysis is publicly indexed. Use the site archive or topics for older stories. Keep RSS for new items.",
+      "publication_and_updates": "RSS pubDate includes an offset. Cross-check the canonical page for corrections before showing a historical version.",
+      "public_use": "Record public links and metadata. Site membership terms reserve content rights. A general permission for this public full-text index was not verified.",
+      "terms_url": "https://www.carbonbrief.org/carbon-brief-membership-terms-of-service",
+      "access": [
+        {
+          "role": "Discover",
+          "format": "RSS",
+          "url": "https://www.carbonbrief.org/feed/",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Read titles, dates and canonical links. Check article-specific permissions before storing article bodies."
+        },
+        {
+          "role": "Browse archive",
+          "format": "HTML",
+          "url": "https://www.carbonbrief.org/",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed",
+          "usage": "Use topic pages to find older UK energy coverage."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-17",
+          "topic": "Fossil-fuel exporters and emissions",
+          "url": "https://www.carbonbrief.org/revealed-russia-saudi-arabia-and-australia-are-largest-co2-exporters-of-all-time",
+          "observation": "Feed metadata inspected."
+        },
+        {
+          "date": "2026-11-10",
+          "topic": "Oil consumption and carbon emissions",
+          "url": "https://www.carbonbrief.org/analysis-fossil-fuel-co2-emissions-set-to-dip-in-2026-as-iran-conflict-hits-oil-use",
+          "observation": "Feed includes publication time and a canonical story link."
+        },
+        {
+          "date": "2025-01-02",
+          "topic": "UK electricity mix in 2024",
+          "url": "https://www.carbonbrief.org/analysis-uks-electricity-was-cleanest-ever-in-2024",
+          "observation": "Historical item. See the date on the linked article."
+        }
+      ]
+    },
+    {
+      "id": "guardian",
+      "publisher": "The Guardian",
+      "source_type": "General news publisher",
+      "coverage": "Independent UK and US macro and energy coverage, including reaction to rate and inflation releases.",
+      "pilot_use": "Licensed option",
+      "archive_coverage": "Open Platform describes archive coverage back to 1999. Access and retention depend on the agreement.",
+      "publication_and_updates": "Search by from-date, to-date and order-by. Use webPublicationDate and any supplied modification fields.",
+      "public_use": "Developer and commercial terms differ. Obtain agreement covering indexing, model use, retention and public excerpts before enabling this source.",
+      "terms_url": "https://www.theguardian.com/open-platform/terms-and-conditions",
+      "access": [
+        {
+          "role": "Search",
+          "format": "JSON API",
+          "url": "https://content.guardianapis.com/search?section=business&q=inflation&from-date=2025-01-01&order-by=newest",
+          "authentication": "Publisher API key",
+          "verification": "Documented. Authenticated call untested",
+          "usage": "Supply an authorised api-key separately. Scope search to the project topics."
+        },
+        {
+          "role": "Access and terms",
+          "format": "Publisher guide",
+          "url": "https://open-platform.theguardian.com/access/",
+          "authentication": "None for guide",
+          "verification": "Publisher access page checked",
+          "usage": "Developer access and commercial or data-mining arrangements have different rights."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-18",
+          "topic": "UK inflation and energy costs",
+          "url": "https://www.theguardian.com/business/2026/nov/18/uk-inflation-rises-energy-prices-iran-war-oil",
+          "observation": "Public story listing only. API content and entitlement untested."
+        }
+      ]
+    },
+    {
+      "id": "reuters",
+      "publisher": "Reuters Connect",
+      "source_type": "Licensed newswire",
+      "coverage": "International breaking news, macroeconomic releases, commodities and market reaction.",
+      "pilot_use": "Licensed option",
+      "archive_coverage": "Text archive depth, lookback and retention depend on the contracted product. Confirm January 2025 access in the entitlement.",
+      "publication_and_updates": "Use vendor publication and version timestamps supplied with entitled text. Confirm correction and withdrawal handling at onboarding.",
+      "public_use": "Commercial agreement must cover the selected text feed, storing articles, sending text to a model and displaying citations or excerpts.",
+      "terms_url": "https://www.reutersconnect.com/plans-and-pricing",
+      "access": [
+        {
+          "role": "Obtain access",
+          "format": "Licensing and API guide",
+          "url": "https://reutersagency.com/content-delivery-platforms/reuters-connect/",
+          "authentication": "Contract and credentials for API",
+          "verification": "Product checked. Text API untested",
+          "usage": "Reuters provides API delivery. Request the entitled text endpoint and credentials during onboarding."
+        }
+      ],
+      "samples": [
+        {
+          "date": "2026-11-18",
+          "topic": "European markets and inflation coverage",
+          "url": "https://www.reutersconnect.com/item/the-london-stock-exchange-rebounds-after-opening-lower/dGFnOnJldXRlcnMuY29tLDIwMjY6bmV3c21sX09XRUZWQzU1MDIyMDI5MzU0MDAx",
+          "observation": "Public partner-video listing from EFE. Wire text availability was not tested."
+        }
+      ]
+    }
+  ]
+}
