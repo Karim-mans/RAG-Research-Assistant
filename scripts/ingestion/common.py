@@ -1,0 +1,131 @@
+"""HTTP, source registry and document extraction shared across collectors."""
+
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
+from http.client import IncompleteRead
+import json
+from pathlib import Path
+import sqlite3
+import time
+from typing import Callable
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
+from urllib.request import Request, urlopen
+
+from lxml import html
+
+from scripts.ingestion.storage import ROOT, store_article, store_asset
+
+
+def fetch(url):
+    request = Request(url, headers={"User-Agent": "MacroEnergyResearchAssistant/0.1"})
+    for attempt in range(4):
+        try:
+            with urlopen(request, timeout=35) as response:
+                return response.read()
+        except HTTPError as error:
+            if error.code not in {408, 429, 500, 502, 503, 504} or attempt == 3:
+                raise
+            retry = error.headers.get("Retry-After")
+            delay = 2 ** attempt
+            if retry:
+                delay = (int(retry) if retry.isdigit() else
+                         (parsedate_to_datetime(retry) - datetime.now(timezone.utc)).total_seconds())
+        except (OSError, IncompleteRead):
+            if attempt == 3:
+                raise
+            delay = 2 ** attempt
+        time.sleep(max(1, delay))
+
+
+def endpoints(source):
+    catalog = json.loads((ROOT / "sources.json").read_text())["sources"]
+    entry = next(record for record in catalog if record["id"] == source)
+    return {item["role"]: item["url"] for item in entry["access"] if "url" in item}
+
+
+def parse_html(raw):
+    return html.fromstring(raw, parser=html.HTMLParser(encoding="utf-8"))
+
+
+def clean_text(element):
+    return " ".join(" ".join(element.itertext()).split())
+
+
+def links(node, url):
+    return [{"label": clean_text(a), "url": urljoin(url, a.get("href"))}
+            for a in node.xpath(".//a[@href]")
+            if urlsplit(urljoin(url, a.get("href"))).scheme in {"http", "https"}]
+
+
+def document(source, url, title, day, kind):
+    return {
+        "source": source, "url": url, "title": title, "published_on": day.isoformat(),
+        "paragraphs": [], "links": [], "tables": [], "visuals": [],
+        "metadata": {
+            "document_id": f"{source}:{urlsplit(url).path.rstrip('/').rsplit('/', 1)[-1]}",
+            "document_type": kind, "publisher_document_type": kind.replace("_", " "),
+            "language": "en", "published_at": None, "published_at_source": None,
+            "authors": [], "publisher_tags": [], "byline": None,
+            "updated_at": None, "raw_media_type": "text/html",
+        },
+    }
+
+
+def extract_body(doc, roots):
+    references = {}
+    for root in roots:
+        nodes = root.xpath(".//p[not(ancestor::li) and not(ancestor::table)] | "
+                           ".//li[not(.//li) and not(ancestor::table)] | "
+                           ".//h2 | .//h3 | .//h4 | .//blockquote[not(.//p)]")
+        lines = [clean_text(node) for node in nodes]
+        for line in (lines if any(lines) else [clean_text(root)]):
+            if line and (not doc["paragraphs"] or doc["paragraphs"][-1] != line):
+                doc["paragraphs"].append(line)
+        for table in root.xpath(".//table[not(ancestor::table)]"):
+            rows = []
+            for row in table.xpath("./thead/tr|./tbody/tr|./tfoot/tr|./tr"):
+                rows.append([{"text": clean_text(cell), "element": cell.tag,
+                              "rowspan": cell.get("rowspan", "1"), "colspan": cell.get("colspan", "1")}
+                             for cell in row.xpath("./th|./td")])
+            if any(rows):
+                caption = " ".join(clean_text(c) for c in table.xpath("./caption"))
+                doc["tables"].append({"ordinal": len(doc["tables"]) + 1, "caption": caption or None, "rows": rows})
+        for ref in links(root, doc["url"]):
+            references[ref["label"], ref["url"]] = ref
+        for image in root.xpath(".//figure//img[@src] | .//img[@src and @alt]"):
+            captions = image.xpath("ancestor::figure[1]//figcaption")
+            if image.get("alt") or captions:
+                doc["visuals"].append({"asset_url": urljoin(doc["url"], image.get("src")),
+                                       "description": image.get("alt"),
+                                       "caption_and_credit": " ".join(clean_text(c) for c in captions)})
+    doc["links"] = list(references.values())
+
+
+@dataclass
+class Collection:
+    db: sqlite3.Connection
+    data_dir: Path
+    since: date
+    until: date
+    read: Callable[[str], bytes] = fetch
+    processed: int = 0
+    added: int = 0
+    files: int = 0
+
+    def includes(self, day):
+        return self.since <= day <= self.until
+
+    def save(self, doc, raw):
+        if not self.includes(date.fromisoformat(doc["published_on"])):
+            raise ValueError(f"Release outside collection window: {doc['url']}")
+        if not doc["paragraphs"]:
+            raise ValueError(f"No passages at {doc['url']}")
+        self.added += store_article(self.db, doc, raw)
+        self.processed += 1
+
+    def asset(self, source, kind, url, raw, directory, filename, **metadata):
+        result = store_asset(self.db, self.data_dir, source, kind, url, raw, directory, filename, metadata)
+        self.files += 1
+        return result

@@ -1,8 +1,6 @@
 """Collect EIA Today in Energy articles from its dated archives or current RSS feed."""
 
 import argparse
-import hashlib
-import json
 import re
 import sqlite3
 import sys
@@ -10,25 +8,18 @@ from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
-from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
 from lxml import html
 
 
-ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.ingestion.common import clean_text, endpoints, fetch, links
+from scripts.ingestion.storage import ROOT, prepare_database, store_article
+
 ARTICLE = "https://www.eia.gov/todayinenergy/detail.php"
-
-
-def fetch(url):
-    request = Request(url, headers={"User-Agent": "MacroEnergyResearchAssistant/0.1"})
-    with urlopen(request, timeout=30) as response:
-        return response.read()
-
-
-def clean_text(element):
-    # Preserve spaces across explicit line breaks and inline markup.
-    return " ".join(" ".join(element.itertext()).split())
 
 
 def article_url(base, href):
@@ -82,14 +73,6 @@ def feed_articles(feed_url, archive_url):
                 raise ValueError(f"Cannot resolve RSS item {published} {title}")
             url = matches.pop()
         yield published, title, url
-
-
-def links(node, url):
-    return [
-        {"label": clean_text(a), "url": urljoin(url, a.get("href"))}
-        for a in node.xpath('.//a[@href]')
-        if urlsplit(urljoin(url, a.get("href"))).scheme in {"http", "https"}
-    ]
 
 
 def figure_captions(media, article):
@@ -226,73 +209,9 @@ def parse_article(raw, url, expected_date):
     }
 
 
-def store_article(db, document, raw):
-    evidence = {k: v for k, v in document.items() if k != "metadata"}
-    digest = hashlib.sha256(json.dumps(evidence, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-    metadata = document["metadata"].copy()
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        latest = db.execute(
-            "SELECT id, content_hash, json_extract(document_json, '$.metadata'), "
-            "json_extract(document_json, '$.published_on') FROM snapshots "
-            "WHERE json_extract(document_json, '$.metadata.document_id') = ? ORDER BY id DESC LIMIT 1",
-            (metadata["document_id"],),
-        ).fetchone()
-        if latest:
-            row_id, previous_hash, previous_json, previous_day = latest
-            previous = json.loads(previous_json)
-            if previous_day == document["published_on"] and previous["published_at"]:
-                if not metadata["published_at"] or (metadata["published_at_source"] == "rss"
-                                                    and previous["published_at_source"] == "article"):
-                    metadata["published_at"] = previous["published_at"]
-                    metadata["published_at_source"] = previous["published_at_source"]
-            if previous_hash == digest:
-                if metadata == previous:
-                    return False
-                # Feed evidence can improve the precision without creating a publisher revision.
-                with_feed_time = dict(previous, published_at=metadata["published_at"], published_at_source="rss")
-                if previous["published_at"] is None and metadata == with_feed_time:
-                    db.execute("UPDATE snapshots SET document_json = json_set(document_json, '$.metadata', "
-                               "json(?)) WHERE id = ?", (json.dumps(metadata, ensure_ascii=False), row_id))
-                    return False
-        content = json.dumps(dict(document, metadata=metadata), ensure_ascii=False, sort_keys=True)
-        db.execute(
-            "INSERT INTO snapshots (url, retrieved_at, content_hash, document_json, raw_html) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (document["url"], datetime.now(timezone.utc).isoformat(), digest, content, raw),
-        )
-    return True
-
-
-def prepare_database(db):
-    """Upgrade saved snapshots in a single transaction, entirely from local evidence."""
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 1:
-            return 0
-        if version != 0:
-            raise ValueError(f"Unsupported database schema version {version}")
-        db.execute("""CREATE TABLE IF NOT EXISTS snapshots (
-            id INTEGER PRIMARY KEY, url TEXT NOT NULL, retrieved_at TEXT NOT NULL,
-            content_hash TEXT NOT NULL, document_json TEXT NOT NULL, raw_html BLOB NOT NULL
-        )""")
-        db.execute("CREATE INDEX IF NOT EXISTS snapshots_by_url ON snapshots(url, id)")
-        count = 0
-        for row_id, url, source, raw in db.execute(
-                "SELECT id, url, json_extract(document_json, '$.source'), raw_html FROM snapshots ORDER BY id"):
-            if source != "eia_news":
-                raise ValueError(f"No metadata migration for {source} at snapshot {row_id}")
-            doc = html.fromstring(raw)
-            metadata = eia_metadata(doc, article_body(doc), url)
-            db.execute("UPDATE snapshots SET document_json = json_set(document_json, '$.metadata', json(?)) "
-                       "WHERE id = ?", (json.dumps(metadata, ensure_ascii=False), row_id))
-            count += 1
-        db.execute("CREATE INDEX snapshots_by_document ON snapshots("
-                   "json_extract(document_json, '$.metadata.document_id'), id)")
-        db.execute((ROOT / "schema/document_metadata.sql").read_text())
-        db.execute("PRAGMA user_version = 1")
-        return count
+def legacy_metadata(raw, url):
+    doc = html.fromstring(raw)
+    return eia_metadata(doc, article_body(doc), url)
 
 
 def ingest(entries, db_path):
@@ -338,9 +257,7 @@ def main():
         finally:
             db.close()
         return
-    catalog = json.loads((ROOT / "sources.json").read_text())
-    source = next(s for s in catalog["sources"] if s["id"] == "eia_news")
-    urls = {endpoint["role"]: endpoint["url"] for endpoint in source["access"]}
+    urls = endpoints("eia_news")
     if args.recent:
         entries = feed_articles(urls["Discover"], urls["Backfill"])
     else:

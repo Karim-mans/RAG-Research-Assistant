@@ -232,7 +232,7 @@
       "publisher": "US Bureau of Labor Statistics",
       "source_type": "Statistical releases",
       "coverage": "US CPI-U, release commentary and item-level inflation indexes.",
-      "pilot_use": "Numeric API only for now",
+      "pilot_use": "Archived BLS releases and numeric series",
       "archive_coverage": "CPI news archive lists January 2025 and earlier releases. October 2025 contains missing data due to the funding lapse.",
       "publication_and_updates": "Keep the release timestamp and reference month separate. The series API returns current observations. Retain missing observations as missing.",
       "public_use": "BLS generally permits public reuse of its material. Credit BLS and keep applicable third-party notices.",
@@ -255,12 +255,49 @@
           "usage": "Use permanent release links. The latest-release URL is overwritten each month."
         },
         {
+          "role": "Download archived releases",
+          "format": "PDF",
+          "url": "https://fraser.stlouisfed.org/title/consumer-price-index-6838?browse=2020s",
+          "authentication": "No key",
+          "verification": "Downloaded 22 BLS-issued PDFs from the St. Louis Fed archive and matched their issue dates to BLS.",
+          "usage": "Keep the BLS release URL, the FRASER file URL and the original PDF together."
+        },
+        {
           "role": "Check figures",
           "format": "JSON API",
           "url": "https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0",
           "authentication": "No key for tested request",
           "verification": "Direct GET 200, REQUEST_SUCCEEDED",
           "usage": "Pass startyear and endyear for the requested period. CUUR0000SA0 is the US city average all-items CPI-U index, unadjusted. It is an index level. A year-on-year rate requires comparable observations."
+        }
+      ]
+    },
+    {
+      "id": "ofgem",
+      "publisher": "Ofgem",
+      "source_type": "Regulatory announcements and tariff data",
+      "coverage": "Great Britain default tariff cap, electricity and gas unit rates and daily standing charges.",
+      "pilot_use": "Quarterly announcements and rate files",
+      "archive_coverage": "The cap-level archive groups rate tables and models by effective quarter.",
+      "publication_and_updates": "Record the announcement date and effective period independently. Keep separate files when a quarter has multiple published versions.",
+      "public_use": "Attribute Ofgem and retain document-specific notices.",
+      "terms_url": "https://www.ofgem.gov.uk/c-ofgem-2026",
+      "access": [
+        {
+          "role": "Find announcements",
+          "format": "HTML",
+          "url": "https://www.ofgem.gov.uk/energy-regulation/domestic-and-non-domestic/energy-pricing-rules/energy-price-cap/energy-price-cap-news-and-insight",
+          "authentication": "No key",
+          "verification": "Verified the seven dated change announcements published in the collection window.",
+          "usage": "Use each quarter's dated announcement for publication date, payment method, unit rates and standing charges."
+        },
+        {
+          "role": "Backfill rate files",
+          "format": "HTML, PDF and XLSX",
+          "url": "https://www.ofgem.gov.uk/energy-regulation/domestic-and-non-domestic/energy-pricing-rules/energy-price-cap/energy-price-cap-default-tariff-levels",
+          "authentication": "No key",
+          "verification": "Downloaded change summaries, cap tables and rate models for seven quarters.",
+          "usage": "Match the effective quarter to the announcement and retain the original asset labels and file links."
         }
       ]
     },
