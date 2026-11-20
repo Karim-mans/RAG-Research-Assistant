@@ -34,14 +34,8 @@ def collect(run):
         doc = document("boe", url, title, day, "decision_and_minutes")
         roots = page.xpath('//*[@id="output"]')
         if not roots:
-            roots = page.xpath('(//main//p[contains(.,"voted")])[1]/parent::*')
+            roots = page.xpath("//main")
         extract_body(doc, roots)
-        rate = re.search(r"(\d+(?:\.\d+)?)%", title)
-        vote = next((p for p in doc["paragraphs"] if re.search(r"\bvoted\b", p, re.I)
-                     and ("Bank Rate" in p or "majority" in p)), None)
-        if not rate or not vote or not any("minutes" in p.lower() for p in doc["paragraphs"]):
-            raise ValueError(f"Incomplete policy decision: {url}")
-        doc.update(bank_rate_percent=float(rate[1]), vote_passage=vote)
         run.save(doc, raw)
     if not decisions:
         raise ValueError(f"No monetary policy decisions in {archive}")

@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def store_article(db, document, raw):
+def store_article(db, document, raw, *, retrieved_at=None):
     evidence = {k: v for k, v in document.items() if k != "metadata"}
     digest = hashlib.sha256(json.dumps(evidence, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     metadata = document["metadata"].copy()
@@ -24,6 +24,14 @@ def store_article(db, document, raw):
         if latest:
             row_id, previous_hash, previous_json, previous_day = latest
             previous = json.loads(previous_json)
+            # Removing derived fields from a collector does not create a publisher revision.
+            if previous_hash != digest and metadata == previous:
+                same_raw = db.execute("SELECT document_json FROM snapshots WHERE id=? AND raw_html=?",
+                                      (row_id, raw)).fetchone()
+                if same_raw:
+                    saved = json.loads(same_raw[0])
+                    if all(k in saved and v == saved[k] for k, v in evidence.items()):
+                        return False
             if previous_day == document["published_on"] and previous["published_at"]:
                 if not metadata["published_at"] or (metadata["published_at_source"] == "rss"
                                                     and previous["published_at_source"] == "article"):
@@ -42,7 +50,7 @@ def store_article(db, document, raw):
         db.execute(
             "INSERT INTO snapshots (url, retrieved_at, content_hash, document_json, raw_html) "
             "VALUES (?, ?, ?, ?, ?)",
-            (document["url"], datetime.now(timezone.utc).isoformat(), digest, content, raw),
+            (document["url"], retrieved_at or datetime.now(timezone.utc).isoformat(), digest, content, raw),
         )
     return True
 

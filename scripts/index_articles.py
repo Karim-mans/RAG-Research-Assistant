@@ -19,6 +19,10 @@ import tiktoken
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from scripts.ingestion.evidence import html_table_blocks, prepare_files
 MODEL = "text-embedding-3-small"
 TOKEN_LIMIT = 256
 OVERLAP_LIMIT = 48
@@ -123,28 +127,64 @@ class Passage:
     metadata: dict
 
 
-def passages(db, encoding):
-    rows = db.execute("""
+def evidence_sections(doc, *, include_original=False):
+    """Original article paragraphs keep their old IDs and citation offsets."""
+    parsed = doc.get("metadata", {}).get("parsed_evidence")
+    if parsed:
+        yield "file", parsed["paragraphs"], parsed["locations"]
+    if not parsed or include_original:
+        yield "body", doc.get("paragraphs", []), doc.get("locations", [])
+    for n, table in enumerate(doc.get("tables", []), 1):
+        if rows := list(html_table_blocks([dict(table, ordinal=n)])):
+            locations, text = zip(*rows)
+            yield f"table-{n}", text, locations
+    for n, visual in enumerate(doc.get("visuals", []), 1):
+        labels = [visual.get("description"), visual.get("caption_and_credit")]
+        caption = " · ".join(dict.fromkeys(label for label in labels if label))
+        if caption:
+            yield f"figure-{n}", [caption], [f"Figure {n}"]
+
+
+def located_text(paragraphs, locations):
+    return [f"{loc} · {text}" for loc, text in zip(locations, paragraphs, strict=True)] if locations else paragraphs
+
+
+def source_location(locations, first, last):
+    if not locations:
+        return f"paragraphs {first}–{last}"
+    start, end = locations[first - 1], locations[last - 1]
+    return start if start == end else f"{start} – {end}"
+
+
+def passages(db, encoding, snapshot_id=None):
+    query = """
         SELECT m.document_id, m.source_id, m.snapshot_id, m.content_hash, m.title,
-               m.canonical_url, m.published_on, m.retrieved_at, m.byline,
-               json_extract(s.document_json, '$.paragraphs') AS paragraphs
+               m.canonical_url, m.published_on, m.retrieved_at, m.byline, s.document_json
         FROM document_metadata AS m JOIN snapshots AS s ON s.id = m.snapshot_id
-        ORDER BY m.snapshot_id
-    """)
+    """
+    args = () if snapshot_id is None else (snapshot_id,)
+    if args:
+        query += " WHERE m.snapshot_id=?"
+    rows = db.execute(query + " ORDER BY m.snapshot_id", args)
     for row in rows:
         metadata = dict(row)
-        paragraphs = json.loads(metadata.pop("paragraphs"))
+        doc = json.loads(metadata.pop("document_json"))
         byline = metadata.pop("byline")
         if not metadata["document_id"]:
             raise ValueError("Document ID missing. Run scripts/ingest_eia.py --migrate-metadata.")
         metadata = {key: value for key, value in metadata.items() if value is not None}
-        chunks = chunks_with_overlap(row["title"], paragraphs, byline, encoding)
-        for ordinal, chunk in enumerate(chunks, 1):
-            record_id = f"{row['document_id']}:{row['snapshot_id']}:{row['content_hash']}:{ordinal}"
-            yield Passage(record_id, chunk.text, {
-                **metadata, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
-                "overlap_tokens": len(encoding.encode_ordinary(chunk.overlap)),
-            })
+        prefix = f"{row['document_id']}:{row['snapshot_id']}:{row['content_hash']}"
+        for section, texts, locations in evidence_sections(doc):
+            chunks = chunks_with_overlap(row["title"], located_text(texts, locations), byline, encoding)
+            for ordinal, chunk in enumerate(chunks, 1):
+                suffix = str(ordinal) if section == "body" else f"{section}.{ordinal}"
+                detail = {"section": section} if section != "body" else {}
+                if locations:
+                    detail["locator"] = source_location(locations, chunk.paragraph_start, chunk.paragraph_end)
+                yield Passage(f"{prefix}:{suffix}", chunk.text, {
+                    **metadata, **detail, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
+                    "overlap_tokens": len(encoding.encode_ordinary(chunk.overlap)),
+                })
 
 
 def index_passages(collection, records):
@@ -167,12 +207,12 @@ def print_search_scores(results):
     """Show Chroma's ranking for a single question using this collection's cosine metric."""
     distances = results["distances"][0]
     print("Cosine similarity = 1 − distance. Higher similarity ranks first.")
-    print(f"{'Rank':>4}  {'Similarity':>10}  {'Distance':>8}  {'Snapshot':>8}  {'Chunk':>5}  Paragraphs")
+    print(f"{'Rank':>4}  {'Similarity':>10}  {'Distance':>8}  {'Snapshot':>8}  {'Chunk':>5}  Source location")
     rows = zip(results["ids"][0], results["metadatas"][0], distances, strict=True)
     for rank, (record_id, meta, distance) in enumerate(rows, 1):
         chunk = record_id.rsplit(":", 1)[-1]
         print(f"{rank:4}  {1 - distance:10.4f}  {distance:8.4f}  {meta['snapshot_id']:8}  {chunk:>5}  "
-              f"{meta['paragraph_start']}–{meta['paragraph_end']}")
+              f"{meta.get('locator') or source_location([], meta['paragraph_start'], meta['paragraph_end'])}")
     if len(distances) >= 2:
         print(f"The top two similarity scores differ by {distances[1] - distances[0]:.4f}.")
     print()
@@ -193,14 +233,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=ROOT / "data/eia.sqlite3")
     parser.add_argument("--chroma-dir", type=Path, default=ROOT / "data/chroma")
-    parser.add_argument("--query", help="Search indexed snapshots and show their source passages")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--query", help="Search indexed snapshots and show their source passages")
+    actions.add_argument("--prepare-only", action="store_true", help="Parse local files without calling OpenAI")
     args = parser.parse_args()
+    if args.query is None and not args.db.is_file():
+        parser.error(f"Snapshot database does not exist: {args.db}")
+    if args.prepare_only:
+        with closing(sqlite3.connect(args.db, timeout=30)) as db:
+            added = prepare_files(db, args.db.resolve().parent)
+        print(f"Prepared {added} new source files locally.")
+        return
     load_dotenv(ROOT / ".env")
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("Set OPENAI_API_KEY in the project .env file or your environment.")
     embedding = article_embedder()
-    if args.query is None and not args.db.is_file():
-        parser.error(f"Snapshot database does not exist: {args.db}")
     if args.query is not None and not args.query.strip():
         parser.error("Enter a nonempty search query.")
 
@@ -216,15 +263,16 @@ def main():
         results = search_passages(collection, args.query)
         print_search_scores(results)
         for rank, (document, meta) in enumerate(zip(results["documents"][0], results["metadatas"][0], strict=True), 1):
-            print(f"{rank}. {meta['canonical_url']} | {meta['published_on']} | snapshot {meta['snapshot_id']} | "
-                  f"paragraphs {meta['paragraph_start']}–{meta['paragraph_end']}\n{document}\n")
+            print(f"{rank}. {meta['canonical_url']} | {meta.get('published_on', 'publication date unavailable')} | snapshot {meta['snapshot_id']} | "
+                  f"{meta.get('locator') or source_location([], meta['paragraph_start'], meta['paragraph_end'])}\n{document}\n")
         return
 
     encoding = tiktoken.encoding_for_model(MODEL)
     collection = client.get_or_create_collection(
         COLLECTION, embedding_function=embedding, configuration={"hnsw": {"space": "cosine"}}
     )
-    with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(args.db, timeout=30)) as db:
+        prepare_files(db, args.db.resolve().parent)
         db.row_factory = sqlite3.Row
         added, skipped = index_passages(collection, passages(db, encoding))
     print(f"Embedded {added} new passages. Skipped {skipped} already indexed.")

@@ -39,9 +39,13 @@ def fetch(url):
         time.sleep(max(1, delay))
 
 
-def endpoints(source):
+def source_entry(source):
     catalog = json.loads((ROOT / "sources.json").read_text())["sources"]
-    entry = next(record for record in catalog if record["id"] == source)
+    return next(record for record in catalog if record["id"] == source)
+
+
+def endpoints(source):
+    entry = source_entry(source)
     return {item["role"]: item["url"] for item in entry["access"] if "url" in item}
 
 
@@ -120,8 +124,8 @@ class Collection:
     def save(self, doc, raw):
         if not self.includes(date.fromisoformat(doc["published_on"])):
             raise ValueError(f"Release outside collection window: {doc['url']}")
-        if not doc["paragraphs"]:
-            raise ValueError(f"No passages at {doc['url']}")
+        if not (doc["paragraphs"] or doc["tables"] or doc["visuals"]):
+            raise ValueError(f"No source content at {doc['url']}")
         self.added += store_article(self.db, doc, raw)
         self.processed += 1
 

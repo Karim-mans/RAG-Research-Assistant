@@ -163,6 +163,7 @@
     },
     {
       "id": "ons",
+      "series_ids": ["D7G7", "L55O"],
       "publisher": "Office for National Statistics",
       "source_type": "Statistical bulletins",
       "coverage": "UK headline CPI, CPIH and related price statistics.",
@@ -179,6 +180,11 @@
           "authentication": "No key",
           "verification": "Direct GET 200, parsed",
           "usage": "Follow dated CPI bulletin links. The previous releases list is paginated."
+        },
+        {
+          "role": "Series URL template",
+          "url": "https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/{series_id}/mm23/data",
+          "format": "JSON"
         },
         {
           "role": "Check figures",
@@ -229,6 +235,7 @@
     },
     {
       "id": "bls",
+      "series_ids": ["CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E"],
       "publisher": "US Bureau of Labor Statistics",
       "source_type": "Statistical releases",
       "coverage": "US CPI-U, release commentary and item-level inflation indexes.",

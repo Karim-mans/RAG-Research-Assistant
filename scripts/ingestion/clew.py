@@ -1,7 +1,6 @@
 """Clean Energy Wire articles and newsroom roundups."""
 
 from datetime import date
-import re
 from urllib.parse import urljoin, urlsplit
 
 from .common import clean_text, document, endpoints, extract_body, parse_html
@@ -39,8 +38,7 @@ def collect(run):
             raw = run.read(article_url)
             article = parse_html(raw).xpath("//article")[0]
             title = clean_text(link)
-            kind = "news_roundup" if re.match(r"^in brief\b", title, re.I) else "news_article"
-            doc = document("clew", article_url, title, day, kind)
+            doc = document("clew", article_url, title, day, "news_article")
             fields = article.xpath(FIELD_SELECTOR)
             extract_body(doc, fields)
             doc["source_labels"] = [clean_text(f) for f in fields if

@@ -1,9 +1,8 @@
-"""Collect ONS monthly inflation bulletins by release date and check their annual rates."""
+"""Collect ONS monthly inflation bulletins and source series by release date."""
 
 import argparse
 from contextlib import closing
 from datetime import date, datetime, timezone
-from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
@@ -17,15 +16,8 @@ from urllib.parse import urljoin
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.ingestion.common import endpoints, fetch, links, parse_html
+from scripts.ingestion.common import endpoints, fetch, links, parse_html, source_entry
 from scripts.ingestion.storage import ROOT, prepare_database, store_article
-
-
-SERIES_IDS = {"CPI": "D7G7", "CPIH": "L55O"}
-RATE = re.compile(
-    r"^The Consumer Prices Index[^()]*\((CPIH?)\) (rose|fell) by (\d+(?:\.\d+)?)% "
-    r"in the 12 months to ([A-Za-z]+ \d{4})\b"
-)
 
 
 def download(url):
@@ -65,27 +57,7 @@ def discover(archive, since, until, read):
 def read_bulletin(raw, url, release_url, release_day):
     page = parse_html(raw)
     title = text(page.xpath("//h1")[0])
-    month_label = title.rsplit(":", 1)[-1].strip()
-    month = datetime.strptime(month_label, "%B %Y").strftime("%Y-%m")
-    date_line = text(page.xpath('//span[normalize-space(.)="Release date:"]/parent::*')[0])
-    published = datetime.strptime(date_line.split(":", 1)[1].strip(), "%d %B %Y").date()
-    if published != release_day:
-        raise ValueError(f"Release date disagrees with archive at {url}")
-
-    rates = {}
-    for ordinal, item in enumerate(page.xpath('//*[@id="main-points"]//li'), 1):
-        quote = text(item)
-        match = RATE.match(quote)
-        if match:
-            name, direction, value, period = match.groups()
-            if period != month_label or name in rates:
-                raise ValueError(f"Ambiguous {name} rate at {url}")
-            rates[name] = {"cdid": SERIES_IDS[name], "percent": float(value) * (-1 if direction == "fell" else 1),
-                           "quote": quote, "source_url": url + "#main-points", "list_item": ordinal}
-    if rates.keys() != SERIES_IDS.keys():
-        raise ValueError(f"Missing a headline annual rate at {url}")
-
-    sections = page.find_class("section__content--markdown")
+    sections = page.find_class("section__content--markdown") or page.xpath("//main") or page.xpath("//body")
     paragraphs, visuals, tables, article_links, notices = [], [], [], [], []
     for section in sections:
         article_links.extend(links(section, url))
@@ -118,11 +90,11 @@ def read_bulletin(raw, url, release_url, release_day):
     version_path = re.compile(re.escape(release_url) + r"/previous/v\d+")
     previous = sorted({link for href in page.xpath("//a/@href")
                        if version_path.fullmatch(link := urljoin(url, href)) and link != url})
-    release_id = "ons:cpi:" + month
+    release_id = "ons:" + release_url.rstrip("/").rsplit("/", 1)[-1]
     edition = url.removeprefix(release_url).strip("/") or "current"
     return {
-        "source": "ons", "url": url, "title": title, "published_on": published.isoformat(),
-        "reference_month": month, "annual_rates": rates, "correction_notices": notices,
+        "source": "ons", "url": url, "title": title, "published_on": release_day.isoformat(),
+        "correction_notices": notices,
         "paragraphs": paragraphs, "tables": tables, "visuals": visuals, "links": article_links,
         "metadata": {"document_id": release_id if edition == "current" else f"{release_id}:{edition}",
                      "release_id": release_id, "release_url": release_url, "edition": edition,
@@ -134,28 +106,24 @@ def read_bulletin(raw, url, release_url, release_day):
 def collect(db, since, until, read=download):
     urls = endpoints("ons")
     archive = urls["Discover and backfill"]
-    cpi_series = urls["Check figures"]
     releases = discover(archive, since, until, read)
     prepare_database(db)
     db.execute("""CREATE TABLE IF NOT EXISTS ons_series_snapshots (
         cdid TEXT NOT NULL, url TEXT NOT NULL, retrieved_at TEXT NOT NULL,
         sha256 TEXT NOT NULL, raw_json BLOB NOT NULL, PRIMARY KEY (cdid, sha256))""")
-    db.execute((ROOT / "schema/ons_headline_rates.sql").read_text())
-    series = {}
-    for name, cdid in SERIES_IDS.items():
-        url = cpi_series.replace("/d7g7/", f"/{cdid.lower()}/")
+    for cdid in source_entry("ons")["series_ids"]:
+        url = urls["Series URL template"].format(series_id=cdid.lower())
         raw = read(url)
         payload = json.loads(raw)
         if payload["description"]["cdid"] != cdid:
             raise ValueError(f"Unexpected series at {url}")
-        series[name] = {datetime.strptime(v["date"], "%Y %b").strftime("%Y-%m"): v["value"]
-                        for v in payload["months"]}
         with db:
             db.execute("INSERT OR IGNORE INTO ons_series_snapshots VALUES (?, ?, ?, ?, ?)",
                        (cdid, url, datetime.now(timezone.utc).isoformat(), hashlib.sha256(raw).hexdigest(), raw))
-    saved = editions = checked = 0
-    differences = []
+    saved = editions = 0
     for release_url, release_day in sorted(releases.items(), key=lambda entry: entry[1]):
+        prior = db.execute("""SELECT document_json->>'$.metadata.release_id' FROM snapshots
+                              WHERE url=? ORDER BY id DESC LIMIT 1""", (release_url,)).fetchone()
         pending = [release_url]
         visited = set()
         while pending:
@@ -165,16 +133,14 @@ def collect(db, since, until, read=download):
             visited.add(url)
             raw = read(url)
             doc, previous = read_bulletin(raw, url, release_url, release_day)
+            if prior and prior[0]:
+                meta = doc["metadata"]
+                meta["release_id"] = prior[0]
+                meta["document_id"] = prior[0] if url == release_url else f"{prior[0]}:{meta['edition']}"
             pending.extend(previous)
-            if url == release_url:
-                for name, rate in doc["annual_rates"].items():
-                    value = series[name].get(doc["reference_month"])
-                    if value is None or Decimal(value) != Decimal(str(rate["percent"])):
-                        differences.append((url, name, rate["percent"], value))
-                    checked += 1
             saved += store_article(db, doc, raw)
             editions += 1
-    return len(releases), editions, saved, checked, differences
+    return len(releases), editions, saved
 
 
 def main():
@@ -187,11 +153,8 @@ def main():
         parser.error("--since must be on or before --until")
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(args.db)) as db:
-        releases, editions, saved, checked, differences = collect(db, args.since, args.until)
-    print(f"{releases} releases, {editions} editions, {saved} new snapshots. "
-          f"{checked - len(differences)}/{checked} headline rates match the ONS series.")
-    for url, name, reported, value in differences:
-        print(f"{url} {name}: bulletin {reported}, current time series {value}")
+        releases, editions, saved = collect(db, args.since, args.until)
+    print(f"{releases} releases, {editions} editions, {saved} new snapshots.")
 
 
 if __name__ == "__main__":

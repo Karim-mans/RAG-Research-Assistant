@@ -6,23 +6,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from docling_core.types.doc import BoundingBox, DocItemLabel, DoclingDocument, ProvenanceItem, TableCell, TableData
+from docling_core.types.doc import DocItemLabel, DoclingDocument
 
 from scripts.ingest import refresh
 from scripts.ingestion import bls, fed, pdf, steo
-from scripts.ingestion.common import Collection, document
+from scripts.ingest_ons_cpi import read_bulletin
+from scripts.ingestion.common import Collection
 from scripts.ingestion.storage import prepare_database, store_asset
-
-
-def report_table(title, headers, rows):
-    doc = DoclingDocument(name="report")
-    prov = ProvenanceItem(page_no=7, bbox=BoundingBox(l=0, t=1, r=1, b=0), charspan=(0, 0))
-    doc.add_text(label=DocItemLabel.SECTION_HEADER, text=title, prov=prov)
-    cells = [TableCell(text=text, column_header=(r == 0), start_row_offset_idx=r,
-                       end_row_offset_idx=r + 1, start_col_offset_idx=c, end_col_offset_idx=c + 1)
-             for r, row in enumerate([headers, *rows]) for c, text in enumerate(row)]
-    doc.add_table(data=TableData(num_rows=len(rows) + 1, num_cols=len(headers), table_cells=cells), prov=prov)
-    return doc
 
 
 class CollectorTest(unittest.TestCase):
@@ -57,58 +47,35 @@ class CollectorTest(unittest.TestCase):
             self.assertEqual((run.processed, run.added), (2, 1))
             self.assertEqual(db.execute("SELECT published_on FROM document_metadata").fetchone()[0], "2025-01-08")
 
-    def test_bls_preserves_unavailable_monthly_and_annual_comparisons(self):
-        month = "Seasonally adjusted percent change.Mar. 2025- Apr. 2025"
-        year = "Unadjusted percent change.Apr. 2024- Apr. 2025"
-        rows = [["0.4", "All items...", "–"], ["–", "Energy...", "4.2"],
-                ["0.0", "All items less food and energy...", "3.2"]]
-        title = "Table 1. Consumer Price Index for All Urban Consumers"
-        report = report_table(title, [month, "Expenditure category", year], rows)
-        rates = {r["measure"]: r for r in bls.published_rates(report, date(2025, 4, 1))}
-        self.assertIsNone(rates["All items"]["year_change_nsa_percent"])
-        self.assertIsNone(rates["Energy"]["month_change_sa_percent"])
-        self.assertEqual(rates["Energy"]["year_change_nsa_percent"], 4.2)
-        self.assertEqual(rates["All items less food and energy"]["month_change_sa_percent"], 0.0)
-        for headers in ([month, "Category", month], ["Unknown", "Category", year]):
-            with self.subTest(headers=headers), self.assertRaises(ValueError):
-                bls.published_rates(report_table(title, headers, rows), date(2025, 4, 1))
-
-    def test_steo_uses_year_headings_even_when_quarter_columns_follow_them(self):
-        brent, gas = [label for _, label in steo.SERIES.values()]
-        doc = report_table("Table 2. Energy Prices", ["Year.2025", "Label", "2025.Q4"],
-                           [["67.87", brent, "60.00"], ["4.27", gas, "4.42"]])
-        prices = list(steo.annual_prices(doc))
-        self.assertEqual([(p[0], p[3], p[4]) for p in prices],
-                         [("BREPUUS", "2025", 67.87), ("NGHHUUS", "2025", 4.27)])
-        self.assertTrue(all("PDF p.7" in p[-1] for p in prices))
-
-    def test_steo_handles_merged_quarterly_year_labels(self):
-        brent, gas = [label for _, label in steo.SERIES.values()]
-        headers = ["Series", "2025 2026.Q1", "2027.Q1", "Year.2025", "Year.2026", "Year.2027"]
-        rows = [[brent, "75", "84", "69", "95", "79"], [gas, "4", "5", "3", "4", "5"]]
-        title = "Table 2. Energy Prices"
-        prices = list(steo.annual_prices(report_table(title, headers, rows)))
-        self.assertEqual([(p[3], p[4]) for p in prices[:3]], [("2025", 69), ("2026", 95), ("2027", 79)])
-        with self.assertRaisesRegex(ValueError, "Missing annual price columns"):
-            list(steo.annual_prices(report_table(title, headers[:-1], [row[:-1] for row in rows])))
-
-    def test_bls_refresh_links_the_shared_extraction_to_a_legacy_snapshot(self):
+    def test_bls_downloads_release_with_no_expected_pdf_structure(self):
         day = date(2025, 5, 13)
-        legacy = document("bls", "https://example.org/cpi.htm", "CPI", day, "cpi_release")
-        rate = {"measure": "Energy", "month_change_sa_percent": 0.7, "year_change_nsa_percent": -3.7}
-        legacy.update(reference_month="2025-04", paragraphs=["Original passage"], cpi_rates=[dict(rate, source_table="Table A")])
-        updated = dict(legacy, paragraphs=["New layout"], cpi_rates=[dict(rate, source_table="Table 1")],
-                       metadata=dict(legacy["metadata"], parsed_file="report.json"))
-        with closing(sqlite3.connect(":memory:")) as db:
-            prepare_database(db)
-            run = Collection(db, Path("."), day, day)
-            run.save(legacy, b"published PDF")
-            identity = db.execute("SELECT id, content_hash FROM snapshots").fetchone()
-            bls.save_release(run, updated, b"published PDF")
-            self.assertEqual(db.execute("SELECT id, content_hash FROM snapshots").fetchall(), [identity])
-            self.assertEqual(db.execute("SELECT document_json->>'$.metadata.parsed_file' FROM snapshots").fetchone(),
-                             ("report.json",))
-            self.assertEqual((run.processed, run.added), (2, 1))
+        archive = b'<a href="/news.release/archives/cpi_05132025.htm">New release title</a>'
+        raw = b"%PDF-release"
+        source = {"publisher": "BLS", "series_ids": [], "access": [{"role": "Backfill", "url": "https://example.org/"}]}
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            run = Collection(db, Path(tmp), day, day, lambda url: raw if url.endswith(".pdf") else archive)
+            with patch.object(bls, "source_entry", return_value=source), patch.object(pdf, "parse_download",
+                    return_value=(DoclingDocument(name="report"), Path(tmp) / "doc.json")):
+                bls.collect(run)
+            row = db.execute("SELECT metadata_json->>'$.title', local_path FROM source_assets").fetchone()
+            self.assertEqual(row[0], "New release title")
+            self.assertEqual(Path(row[1]).read_bytes(), raw)
+
+    def test_steo_ingests_a_report_without_a_selected_metric_or_workbook(self):
+        listing = b"<table><tr><td>April 2025</td><td>04/10/2025</td><td><a href='report.pdf'>Report</a></td></tr></table>"
+        day = date(2025, 4, 10)
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            run = Collection(db, Path(tmp), day, day, lambda url: b"%PDF-text" if url.endswith(".pdf") else listing)
+            with patch.object(pdf, "parse_download", return_value=(DoclingDocument(name="release"), Path(tmp) / "parsed.json")):
+                steo.collect(run)
+            self.assertEqual(db.execute("SELECT edition,kind FROM steo_assets").fetchone(), ("2025-04", "report"))
+
+    def test_ons_accepts_a_bulletin_without_the_expected_title_or_rate_phrasing(self):
+        raw = b"<main><h1>A newly titled release</h1><p>The measurement method changed.</p></main>"
+        url = "https://example.org/releases/42"
+        doc, _ = read_bulletin(raw, url, url, date(2025, 5, 1))
+        self.assertEqual(doc["paragraphs"], ["The measurement method changed."])
+        self.assertEqual(doc["published_on"], "2025-05-01")
 
     def test_parsed_pdf_reuses_identical_bytes_and_keeps_revisions(self):
         doc = DoclingDocument(name="report")

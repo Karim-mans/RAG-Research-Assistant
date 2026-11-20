@@ -39,22 +39,8 @@ def collect(run):
                 continue
             raw = run.read(url)
             page = parse_html(raw)
-            roots = page.xpath('//*[@id="article"]')
-            if kind == "policy_statement":
-                if any("longer-run" in clean_text(h).lower() for h in page.find_class("title")):
-                    continue
-                roots = page.xpath('(//*[@id="article"]//p[contains(.,"target range")])[1]/parent::div') or roots
-            elif kind == "economic_projections":
-                roots = page.xpath('(//h3[contains(translate(.,"ABCDEFGHIJKLMNOPQRSTUVWXYZ",'
-                                   '"abcdefghijklmnopqrstuvwxyz"),"accessible version")])[1]/parent::*')
+            roots = page.xpath('//*[@id="article"]') or page.xpath("//main") or page.xpath("//body")
             doc = document("fed", url, f"{title} — {meeting_day}", day, kind)
             extract_body(doc, roots)
             doc["meeting_ended_on"] = meeting_day.isoformat()
-            if kind == "policy_statement":
-                passage = next((p for p in doc["paragraphs"] if "target range" in p.lower()), None)
-                if passage is None:
-                    raise ValueError(f"Missing policy decision: {url}")
-                doc["policy_decision_passage"] = passage
-            if kind == "economic_projections" and not doc["tables"]:
-                raise ValueError(f"Missing projection tables: {url}")
             run.save(doc, raw)

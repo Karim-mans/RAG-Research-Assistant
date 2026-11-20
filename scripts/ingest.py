@@ -42,11 +42,8 @@ def refresh(source, since, until, db_path):
                        for entry in ingest_eia.archive_articles(archive, year) if start <= entry[0] <= until)
             ingest_eia.ingest(entries, db_path)
         elif source == "ons":
-            releases, editions, added, checked, differences = ingest_ons_cpi.collect(db, start, until)
-            print(f"ons: {releases} releases, {editions} editions, {added} new snapshots. "
-                  f"{checked - len(differences)}/{checked} rates match.")
-            for difference in differences:
-                print(*difference)
+            releases, editions, added = ingest_ons_cpi.collect(db, start, until)
+            print(f"ons: {releases} releases, {editions} editions, {added} new snapshots.")
         else:
             module = "steo" if source == "eia_steo" else source
             run = Collection(db, db_path.parent, start, until)

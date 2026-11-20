@@ -13,10 +13,6 @@ from .common import clean_text, document, endpoints, extract_body, parse_html
 
 
 PERIOD = re.compile(r"1 (January|April|July|October) to (\d+ \w+) (\d{4})")
-RATE = re.compile(r"for your (electricity|gas) by Direct Debit.*?(\d+\.\d+) pence per kilowatt"
-                  r".*?(\d+\.\d+) pence per day", re.I)
-
-
 def press_links(run, sitemap):
     xml = ElementTree.fromstring(run.read(sitemap))
     if xml.tag.endswith("sitemapindex"):
@@ -66,26 +62,16 @@ def collect(run):
         day = date.fromisoformat(doc["published_on"])
         if not run.includes(day):
             continue
-        rates = {}
-        for passage in doc["paragraphs"]:
-            rate = RATE.search(passage)
-            if rate:
-                rates[rate[1].lower()] = {"unit_pence_per_kwh": float(rate[2]),
-                                         "standing_pence_per_day": float(rate[3]), "source_passage": passage}
-        if len(rates) != 2:
-            raise ValueError(f"Missing electricity or gas rates: {url}")
-        doc["gb_direct_debit_rates"] = rates
         run.save(doc, raw)
         published[day] = (start, end, url)
         for link in section.xpath(".//a[@href]"):
-            label = clean_text(link).lower()
-            if not label.startswith(("energy price cap levels", "summary of changes", "final levelised cap rates")):
-                continue
             asset_url = urljoin(archive, link.get("href"))
             name = Path(unquote(urlsplit(asset_url).path)).name
+            if Path(name).suffix.lower() not in {".pdf", ".xlsx"}:
+                continue
             data = run.read(asset_url)
             metadata = {"effective_from": str(start), "effective_through": str(end),
-                        "archive_label": clean_text(link)}
+                        "archive_label": clean_text(link), "published_on": str(day)}
             if name.lower().endswith(".xlsx"):
                 with ZipFile(BytesIO(data)) as book:
                     if "xl/workbook.xml" not in book.namelist() or book.testzip():
@@ -96,7 +82,7 @@ def collect(run):
                     raise ValueError(f"Expected Ofgem PDF: {asset_url}")
                 _, parsed_file = pdf.parse_download(data, asset_url, run.data_dir)
                 metadata["parsed_file"] = str(parsed_file)
-                kind = "cap_table" if label.startswith("energy price cap levels") else "change_summary"
+                kind = "pdf"
             run.asset("ofgem", kind, asset_url, data, Path("research_sources/ofgem") / str(start), name, **metadata)
     if not sections:
         raise ValueError(f"No cap periods found at {archive}")

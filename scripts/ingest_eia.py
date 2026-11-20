@@ -175,9 +175,6 @@ def parse_article(raw, url, expected_date):
         text = clean_text(node)
         if text:
             paragraphs.append(text)
-    if not paragraphs:
-        raise ValueError("Article has no text passages")
-
     visuals = []
     for media in article.xpath(".//img[@src] | .//iframe[@src] | .//svg"):
         if any("do-not-print" in a.classes for a in media.iterancestors()):
@@ -201,6 +198,8 @@ def parse_article(raw, url, expected_date):
                 rows.append(cells)
         if rows:
             tables.append({"ordinal": len(tables) + 1, "caption": table.findtext("caption"), "rows": rows})
+    if not (paragraphs or tables or visuals):
+        raise ValueError("Article has no source content")
     return {
         "source": "eia_news", "url": url, "published_on": published.isoformat(),
         "metadata": eia_metadata(doc, article, url, expected_date),
