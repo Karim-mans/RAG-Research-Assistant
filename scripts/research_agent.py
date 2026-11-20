@@ -19,7 +19,9 @@ from openai import APIConnectionError, APIStatusError, OpenAI, pydantic_function
 from pydantic import BaseModel
 
 from scripts.ingestion import pdf_tables
-from scripts.index_articles import COLLECTION, ROOT, article_embedder, evidence_sections, located_text, search_passages, source_location
+from scripts.hybrid_search import hybrid_search
+from scripts.keyword_search import keyword_index_path
+from scripts.index_articles import COLLECTION, ROOT, article_embedder, evidence_sections, located_text, source_location
 
 
 ANSWER_MODEL = "gpt-5.4-mini"
@@ -76,7 +78,7 @@ def function(name, description, model):
 
 
 TOOLS = [
-    function("search_articles", "Search indexed article passages by meaning. Returns up to three matches.", Search),
+    function("search_articles", "Find up to five passages by keywords and meaning. Preserve named entities, series codes and release terms in the query.", Search),
     function("read_context", "Read the adjacent original paragraphs for a search result ref.", Read),
     function("inspect_pdf_table", "Retrieve cached rows on the PDF page of this ref. Use row labels and period as focus. Cold pages are prepared in the background.", InspectTable),
     function("read_workbook_cells", "Read up to four A1 ranges on one sheet of the retrieved workbook. Include supporting labels, units, and dates.", WorkbookCells),
@@ -101,13 +103,13 @@ class ResearchAnswer:
     trace: list[str]
 
 
-def search_evidence(collection, query):
-    hits = search_passages(collection, query)
+def search_evidence(collection, query, keywords=None, filters=None):
+    hits = hybrid_search(collection, query, keywords, filters=filters)
     found = {}
     scores = []
-    for key, text, meta, distance in zip(hits["ids"][0], hits["documents"][0],
-                                          hits["metadatas"][0], hits["distances"][0], strict=True):
-        ref = f"P{meta['snapshot_id']}.{key.rsplit(':', 1)[-1]}"
+    for hit in hits.fused:
+        meta = hit.metadata
+        ref = f"P{meta['snapshot_id']}.{hit.id.rsplit(':', 1)[-1]}"
         if not meta.get("evidence_type") and urlsplit(meta["canonical_url"]).path.lower().endswith(".xlsx"):
             meta = {**meta, "evidence_type": "workbook"}
         if not meta.get("evidence_type"):
@@ -116,8 +118,11 @@ def search_evidence(collection, query):
             matches = [re.fullmatch(r"PDF p\. (\d+)(?:, table \d+, row \d+)?", loc) for loc in spans]
             if all(matches) and len({match[1] for match in matches}) == 1:
                 meta = {**meta, "evidence_type": "pdf_text", "pdf_page": int(matches[0][1])}
-        found[ref] = {**meta, "text": text}
-        scores.append(f"{ref} {1 - distance:.4f}")
+        found[ref] = {**meta, "text": hit.text}
+        if hits.keyword_ms is None:
+            scores.append(f"{ref} {hit.cosine:.4f} (cosine, vector only)")
+        else:
+            scores.append(f"{ref} RRF {hit.rrf:.5f} (keyword #{hit.keyword_rank or '–'}, vector #{hit.vector_rank or '–'})")
     return found, ", ".join(scores)
 
 
@@ -241,13 +246,16 @@ def cited_answer(draft, evidence):
     return "\n".join(lines)
 
 
-def ask(question, collection, db_path, client, model=None):
+def ask(question, collection, db_path, client, model=None, *, filters=None):
     """Run a bounded, read-only research graph. The trace records tool inputs and retrieval scores."""
     model = model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
     if not question.strip():
         raise ValueError("Enter a research question.")
     if not collection.count():
         return ResearchAnswer(model, INSUFFICIENT, ["The collection is empty."])
+    keywords = keyword_index_path(db_path) if db_path.is_file() else None
+    if keywords is not None and not keywords.is_file():
+        keywords = None
 
     def decide(state):
         choice = "required"
@@ -281,7 +289,7 @@ def ask(question, collection, db_path, client, model=None):
         if call["name"] == "search_articles":
             query = call["args"]["query"].strip()
             if query:
-                found, scores = search_evidence(collection, query)
+                found, scores = search_evidence(collection, query, keywords, filters)
                 event = f'Search "{query}" → {scores}'
             else:
                 event = "Search needs a nonempty query."
@@ -302,7 +310,7 @@ def ask(question, collection, db_path, client, model=None):
                     event += f" → {error}"
             else:
                 event += " → choose a passage ref returned by search."
-        payload = {ref: {k: source[k] for k in ("title", "published_on", "retrieved_at", "paragraph_start",
+        payload = {ref: {k: source[k] for k in ("title", "source_id", "published_on", "retrieved_at", "paragraph_start",
                                                  "paragraph_end", "locator", "evidence_type", "text") if k in source} for ref, source in found.items()}
         return {"history": feedback(state, payload or {"message": event}),
                 "evidence": {**state["evidence"], **found}, "retrievals": state["retrievals"] + 1,

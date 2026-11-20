@@ -1,4 +1,4 @@
-"""Index saved article passages in local Chroma, or search the indexed snapshots."""
+"""Index saved passages for keyword and vector search, or query their combined ranking."""
 
 import argparse
 from contextlib import closing
@@ -23,6 +23,10 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
 from scripts.ingestion.evidence import html_table_blocks, prepare_files
+from scripts.hybrid_search import SearchFilters, hybrid_search
+from scripts.keyword_search import build_keyword_index, keyword_index_path
+from scripts.passage_corpus import Passage, corpus_path, open_corpus, read_passages, save_corpus
+
 MODEL = "text-embedding-3-small"
 TOKEN_LIMIT = 256
 OVERLAP_LIMIT = 48
@@ -118,13 +122,6 @@ def article_chunks(title, paragraphs, byline, encoding):
     """Yield title-prefixed text and one-based positions in the saved paragraph array."""
     for chunk in chunks_with_overlap(title, paragraphs, byline, encoding):
         yield chunk.text, chunk.paragraph_start, chunk.paragraph_end
-
-
-@dataclass
-class Passage:
-    id: str
-    text: str
-    metadata: dict
 
 
 def evidence_sections(doc, *, include_original=False):
@@ -250,16 +247,38 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=ROOT / "data/eia.sqlite3")
     parser.add_argument("--chroma-dir", type=Path, default=ROOT / "data/chroma")
+    parser.add_argument("--source-id", help="Limit a search to a publisher's source ID")
+    parser.add_argument("--published-from", help="Earliest release date (YYYY-MM-DD, inclusive)")
+    parser.add_argument("--published-through", help="Latest release date (YYYY-MM-DD, inclusive)")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--query", help="Search indexed snapshots and show their source passages")
     actions.add_argument("--prepare-only", action="store_true", help="Parse local files without calling OpenAI")
+    actions.add_argument("--export-passages", action="store_true", help="Write the local passage text corpus from the source archive")
+    actions.add_argument("--keywords-only", action="store_true",
+                         help="Build the standalone BM25 index from the local passage corpus")
     args = parser.parse_args()
-    if args.query is None and not args.db.is_file():
+    if any((args.source_id, args.published_from, args.published_through)) and args.query is None:
+        parser.error("Publisher and date filters apply to --query.")
+    keywords = keyword_index_path(args.db)
+    corpus = corpus_path(args.db)
+    if args.query is None and not args.keywords_only and not args.db.is_file():
         parser.error(f"Snapshot database does not exist: {args.db}")
     if args.prepare_only:
         with closing(sqlite3.connect(args.db, timeout=30)) as db:
             added = prepare_files(db, args.db.resolve().parent)
         print(f"Prepared {added} new source files locally.")
+        return
+    if args.keywords_only:
+        if not corpus.is_file():
+            parser.error("Export the passage corpus first with --export-passages.")
+        count = build_keyword_index(keywords, corpus)
+        print(f"Built the BM25S index for {count:,} passages in {keywords.parent}.")
+        return
+    if args.export_passages:
+        with closing(open_corpus(args.db)) as db:
+            db.row_factory = sqlite3.Row
+            count = save_corpus(corpus, passages(db, tiktoken.encoding_for_model(MODEL)))
+        print(f"Exported {count:,} passages to {corpus}.")
         return
     load_dotenv(ROOT / ".env")
     if not os.getenv("OPENAI_API_KEY"):
@@ -277,11 +296,20 @@ def main():
         count = collection.count()
         if not count:
             parser.exit(1, "There are no indexed passages to search.\n")
-        results = search_passages(collection, args.query)
-        print_search_scores(results)
-        for rank, (document, meta) in enumerate(zip(results["documents"][0], results["metadatas"][0], strict=True), 1):
-            print(f"{rank}. {meta['canonical_url']} | {meta.get('published_on', 'publication date unavailable')} | snapshot {meta['snapshot_id']} | "
-                  f"{meta.get('locator') or source_location([], meta['paragraph_start'], meta['paragraph_end'])}\n{document}\n")
+        if not keywords.is_file():
+            print("Using vector search only. Run --keywords-only to enable hybrid search.")
+        try:
+            filters = SearchFilters(args.source_id, args.published_from, args.published_through)
+            results = hybrid_search(collection, args.query, keywords if keywords.is_file() else None, filters=filters)
+        except ValueError as error:
+            parser.error(str(error))
+        if not results.fused:
+            print("No passages matched this search.")
+        for rank, hit in enumerate(results.fused, 1):
+            meta = hit.metadata
+            print(f"{rank}. {meta['canonical_url']} | {meta.get('published_on', 'publication date unavailable')} | "
+                  f"snapshot {meta['snapshot_id']} | {meta.get('locator') or source_location([], meta['paragraph_start'], meta['paragraph_end'])}\n"
+                  f"RRF {hit.rrf:.5f} | keyword rank {hit.keyword_rank} | vector rank {hit.vector_rank}\n{hit.text}\n")
         return
 
     encoding = tiktoken.encoding_for_model(MODEL)
@@ -291,7 +319,9 @@ def main():
     with closing(sqlite3.connect(args.db, timeout=30)) as db:
         prepare_files(db, args.db.resolve().parent)
         db.row_factory = sqlite3.Row
-        added, skipped = index_passages(collection, passages(db, encoding))
+        save_corpus(corpus, passages(db, encoding))
+    with closing(open_corpus(corpus)) as db:
+        added, skipped = index_passages(collection, read_passages(db))
     print(f"Embedded {added} new passages. Skipped {skipped} already indexed.")
 
 
