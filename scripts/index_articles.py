@@ -129,7 +129,16 @@ class Passage:
 
 def evidence_sections(doc, *, include_original=False):
     """Original article paragraphs keep their old IDs and citation offsets."""
-    parsed = doc.get("metadata", {}).get("parsed_evidence")
+    meta = doc.get("metadata", {})
+    if meta.get("pdf_text_version"):
+        pages = meta.get("pdf_pages", doc.get("paragraphs", []))
+        for number, page in enumerate(pages, 1):
+            if page.strip():
+                lines = [line.strip() for line in page.splitlines() if line.strip()]
+                yield f"page-{number}", lines, [f"PDF p. {number}"] * len(lines)
+        if not include_original:
+            return
+    parsed = meta.get("parsed_evidence")
     if parsed:
         yield "file", parsed["paragraphs"], parsed["locations"]
     if not parsed or include_original:
@@ -175,10 +184,18 @@ def passages(db, encoding, snapshot_id=None):
         metadata = {key: value for key, value in metadata.items() if value is not None}
         prefix = f"{row['document_id']}:{row['snapshot_id']}:{row['content_hash']}"
         for section, texts, locations in evidence_sections(doc):
-            chunks = chunks_with_overlap(row["title"], located_text(texts, locations), byline, encoding)
+            page = int(section[5:]) if section.startswith("page-") else None
+            title = f"{row['title']} · PDF p. {page}" if page else row["title"]
+            chunks = chunks_with_overlap(title, texts if page else located_text(texts, locations), byline, encoding)
             for ordinal, chunk in enumerate(chunks, 1):
                 suffix = str(ordinal) if section == "body" else f"{section}.{ordinal}"
                 detail = {"section": section} if section != "body" else {}
+                if page:
+                    detail.update(pdf_page=page, evidence_type="pdf_text")
+                elif section.startswith("table-"):
+                    detail["evidence_type"] = "html_table"
+                elif doc["metadata"].get("document_type") == "source_file" and row["canonical_url"].split("?")[0].lower().endswith(".xlsx"):
+                    detail["evidence_type"] = "workbook"
                 if locations:
                     detail["locator"] = source_location(locations, chunk.paragraph_start, chunk.paragraph_end)
                 yield Passage(f"{prefix}:{suffix}", chunk.text, {

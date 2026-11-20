@@ -2,10 +2,11 @@ from contextlib import closing
 from datetime import date
 from io import BytesIO
 from pathlib import Path
+import json
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 from docling_core.types.doc import BoundingBox, DoclingDocument, ProvenanceItem, TableCell, TableData
 from openpyxl import Workbook
@@ -15,7 +16,8 @@ from scripts.index_articles import MODEL, passages
 from scripts.ingestion.common import document
 from scripts.ingestion.evidence import prepare_files
 from scripts.ingestion.storage import prepare_database, store_article, store_asset
-from scripts.research_agent import read_context
+from scripts.research_agent import inspect_pdf_table, read_context, read_workbook_cells, cited_answer, Claim, Finish
+from scripts.ingestion import pdf, pdf_tables
 
 
 class SourceEvidenceTests(unittest.TestCase):
@@ -37,17 +39,34 @@ class SourceEvidenceTests(unittest.TestCase):
             store_article(db, legacy, raw)
             store_asset(db, Path(tmp), "example", "report", url + ".pdf", raw, Path("."), "r.pdf",
                         {"publisher_url": url})
-            with patch("scripts.ingestion.pdf.parse_pdf", return_value=parsed) as parser:
+            pages = [{"text": "", "method": "empty"}] * 7 + [{"text": "Station C 17.25", "method": "native"}]
+            with patch.object(pdf, "parse_download", return_value=(pages, Path(tmp) / "pages.json")) as parser:
                 self.assertEqual(prepare_files(db, Path(tmp)), 1)
                 self.assertEqual(prepare_files(db, Path(tmp)), 0)
                 self.assertEqual(parser.call_count, 1)
             records = list(passages(db, tiktoken.encoding_for_model(MODEL)))
             self.assertEqual(len(records), 1)
-            self.assertIn("Rainfall (mm) / 17.25", records[0].text)
-            self.assertIn("PDF p. 8", records[0].metadata["locator"])
-            self.assertIn("row 2", read_context(Path(tmp) / "test.db", records[0].metadata)["text"])
-            old = dict(records[0].metadata, section="body", paragraph_end=1)
+            hit = records[0].metadata
+            self.assertIn("Station C 17.25", records[0].text)
+            self.assertEqual(hit["pdf_page"], 8)
+            self.assertIn("PDF p. 8", read_context(Path(tmp) / "test.db", hit)["text"])
+            old = {**hit, "section": "body", "paragraph_end": 1}
             self.assertEqual(read_context(Path(tmp) / "test.db", old)["text"], "Original citation")
+            with patch("scripts.ingestion.pdf_tables.subprocess.Popen") as worker, patch.object(pdf, "parse_pdf") as slow:
+                for _ in range(2):
+                    found = inspect_pdf_table(Path(tmp) / "test.db", hit, "rainfall", "P")
+                    self.assertEqual(found["P-page"]["evidence_type"], "unverified")
+                worker.assert_called_once()
+                slow.assert_not_called()
+            digest = json.loads(db.execute("select document_json from snapshots").fetchone()[0])["metadata"]["source_sha256"]
+            with patch.object(pdf, "parse_pdf", return_value=parsed) as slow:
+                pdf_tables.build_page(Path(tmp) / "test.db", hit["snapshot_id"], digest, 8)
+                pdf_tables.build_page(Path(tmp) / "test.db", hit["snapshot_id"], digest, 8)
+                self.assertEqual(slow.call_count, 1)
+                self.assertEqual(slow.call_args.kwargs["pages"], (8, 8))
+            rows = inspect_pdf_table(Path(tmp) / "test.db", hit, "rainfall", "P")
+            self.assertIn("Rainfall (mm) / 17.25", rows["P-t1r2"]["text"])
+            self.assertIn("#page=8", rows["P-t1r2"]["source_link"])
             self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0], 1)
 
     def test_workbook_json_and_html_rows_reach_the_index(self):
@@ -79,6 +98,33 @@ class SourceEvidenceTests(unittest.TestCase):
                 with self.subTest(target=target):
                     record = next(r for r in records if target in r.text)
                     self.assertIn(target, read_context(Path(tmp) / "test.db", record.metadata)["text"])
+            book_hit = next(r.metadata for r in records if "B=0" in r.text)
+            evidence = read_workbook_cells(Path(tmp) / "test.db", book_hit, "New measurements", ["A1:B2"])
+            self.assertIn("A2 = Alpha", evidence["text"])
+            self.assertIn("B2 = 0", evidence["text"])
+            self.assertEqual(evidence["locator"], "New measurements!A1:B2")
+            with self.assertRaises(ValueError):
+                read_workbook_cells(Path(tmp) / "test.db", book_hit, "New measurements", ["A1:XFD100"])
             ids = [r.id for r in records]
             self.assertEqual(len(ids), len(set(ids)))
             self.assertNotIn("published_on", next(r.metadata for r in records if "B=0" in r.text))
+
+    def test_fast_path_detects_broken_text_and_leaves_native_text_alone(self):
+        page = Mock()
+        page.get_objects.return_value = []
+        page.get_width.return_value = page.get_height.return_value = 100
+        self.assertFalse(pdf._needs_ocr(page, "Gas prices by region."))
+        self.assertTrue(pdf._needs_ocr(page, "\ufffd" * 12))
+        self.assertTrue(pdf._needs_ocr(page, "(cid:42)" * 6))
+
+    def test_pending_or_flattened_pdf_cannot_verify_a_table_claim(self):
+        source = {"text": "Station C 17.25", "title": "Weather", "locator": "PDF p. 8",
+                  "evidence_type": "pdf_text", "source_link": "https://example.org/doc.pdf#page=8"}
+        draft = Finish(claims=[Claim(statement="Rainfall was 17.25 mm.", ref="P", quote="17.25", table_value=True)],
+                       limitation=None)
+        with self.assertRaises(ValueError):
+            cited_answer(draft, {"P": source})
+        pending = dict(source, evidence_type="unverified", text="Table extraction is running locally.")
+        msg = cited_answer(Finish(claims=[], limitation=None), {"P": pending})
+        self.assertIn("unverified", msg)
+        self.assertIn("#page=8", msg)

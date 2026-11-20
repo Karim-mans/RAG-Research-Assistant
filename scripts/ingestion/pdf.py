@@ -1,35 +1,46 @@
-"""Extract a local PDF as a Docling document with tables and page citations.
+"""Read PDF page text or explicitly export a structured Docling document.
 
 From the repository root:
     python -m scripts.ingestion.pdf data/research_sources/bls/2025-04.pdf --pages 9 9 --format markdown
 """
 
+from __future__ import annotations
+
 import argparse
 from functools import lru_cache
 from hashlib import sha256
-from importlib.metadata import version
 from io import BytesIO
 import json
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
-from urllib.parse import unquote, urlsplit
+from typing import TYPE_CHECKING
+import unicodedata
 
-from docling.datamodel.base_models import ConversionStatus, DocumentStream, InputFormat
-from docling.datamodel.pipeline_options import PdfPipelineOptions
-from docling.datamodel.settings import DEFAULT_PAGE_RANGE, settings
-from docling.document_converter import DocumentConverter, PdfFormatOption
-from docling.exceptions import ConversionError
-from docling_core.types.doc import DoclingDocument, TableItem, TextItem
+import pypdfium2 as pdfium
+
+if TYPE_CHECKING:
+    from docling.datamodel.base_models import DocumentStream
+    from docling.document_converter import DocumentConverter
+    from docling_core.types.doc import DoclingDocument
 
 from .storage import ROOT
 
+PAGE_TEXT_VERSION = "native-v1"
 
-@lru_cache(maxsize=2)
-def _converter(ocr: bool) -> DocumentConverter:
+
+@lru_cache(maxsize=3)
+def _converter(ocr: bool, tables: bool = True) -> DocumentConverter:
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions
+    from docling.datamodel.settings import settings
+    from docling.document_converter import DocumentConverter, PdfFormatOption
+
     # A prefetched model directory lets repeated conversions run offline.
     local_models = ROOT / "data" / "models" / "docling"
-    options = PdfPipelineOptions(do_ocr=ocr, do_table_structure=True)
+    options = PdfPipelineOptions(do_ocr=ocr, do_table_structure=tables, generate_parsed_pages=ocr)
+    if ocr:
+        options.ocr_options.mode = OcrMode.FULL_PAGE
     if settings.artifacts_path is None and local_models.is_dir():
         options.artifacts_path = local_models
     return DocumentConverter(
@@ -39,9 +50,14 @@ def _converter(ocr: bool) -> DocumentConverter:
 
 
 def parse_pdf(
-    path: str | Path | DocumentStream, *, pages: tuple[int, int] = DEFAULT_PAGE_RANGE, ocr: bool = False
+    path: str | Path | DocumentStream, *, pages: tuple[int, int] | None = None, ocr: bool = False
 ) -> DoclingDocument:
     """Parse all pages or an inclusive, one-based range. Enable OCR for scans."""
+    from docling.datamodel.base_models import ConversionStatus, DocumentStream
+    from docling.datamodel.settings import DEFAULT_PAGE_RANGE
+    from docling.exceptions import ConversionError
+
+    pages = pages or DEFAULT_PAGE_RANGE
     source = path if isinstance(path, DocumentStream) else Path(path).expanduser()
     if isinstance(source, Path) and not source.is_file():
         raise FileNotFoundError(f"PDF file does not exist: {source}")
@@ -54,73 +70,135 @@ def parse_pdf(
     return result.document
 
 
-def parse_download(raw: bytes, url: str, data_dir: Path) -> tuple[DoclingDocument, Path]:
-    """Keep one complete structured extraction per PDF revision and parser version."""
-    filename = Path(unquote(urlsplit(url).path)).name or "document.pdf"
-    folder = data_dir / "parsed_pdfs" / version("docling") / sha256(raw).hexdigest()
-    target = folder / (filename + ".json")
-    if target.is_file():
-        return DoclingDocument.load_from_json(target), target
+def _ocr_page(raw, number):
+    from docling.datamodel.base_models import ConversionStatus, DocumentStream
 
-    with BytesIO(raw) as stream:
-        parsed = parse_pdf(DocumentStream(name=filename, stream=stream))
-    if ((parsed.pictures or parsed.tables) and not any(t.text.strip() for t in parsed.texts)
-            and not any(cell.text.strip() for table in parsed.tables for cell in table.data.table_cells)):
-        with BytesIO(raw) as stream:
-            parsed = parse_pdf(DocumentStream(name=filename, stream=stream), ocr=True)
-    folder.mkdir(parents=True, exist_ok=True)
-    output = NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, delete=False)
-    temp = Path(output.name)
+    result = _converter(True, tables=False).convert(
+        DocumentStream(name="source.pdf", stream=BytesIO(raw)), page_range=(number, number))
+    if result.status != ConversionStatus.SUCCESS:
+        raise ValueError(f"OCR failed on PDF page {number}: {result.status.value}")
+    return "\n".join(cell.text for page in result.pages for cell in page.cells if cell.text.strip())
+
+
+def _needs_ocr(page, text):
+    visible = "".join(text.split())
+    if not visible:
+        return True
+    bad = sum(ch == "\ufffd" or unicodedata.category(ch) in {"Co", "Cc"} for ch in visible)
+    if bad * 10 > len(visible) or text.count("(cid:") * 8 > len(visible) // 2 or not any(c.isalnum() for c in visible):
+        return True
+    # Scanned pages can have a perfectly readable, but isolated, footer or page number.
+    if sum(ch.isalnum() for ch in text) < 80:
+        area = page.get_width() * page.get_height()
+        for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE]):
+            l, b, r, t = obj.get_bounds()
+            if (r - l) * (t - b) > area / 2:
+                return True
+    return False
+
+
+def write_json(target, value):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False)
+    temp = Path(stream.name)
     try:
-        with output:
-            # Merged-cell grids are reconstructed from table_cells when loaded.
-            output.write(parsed.model_dump_json(by_alias=True, exclude_none=True, round_trip=True))
+        with stream:
+            json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
         temp.replace(target)
     finally:
         temp.unlink(missing_ok=True)
-    return parsed, target
 
 
-def blocks(parsed: DoclingDocument):
-    """Yield detected text and table rows, retaining column headers and original page numbers."""
+def read_pages(raw, page_range=None, force_ocr=False):
+    """Yield physical page numbers and text, including empty pages."""
+    with pdfium.PdfDocument(raw) as document:
+        first, last = page_range or (1, len(document))
+        if not 1 <= first <= last <= len(document):
+            raise ValueError(f"Choose PDF pages between 1 and {len(document)}.")
+        for number in range(first, last + 1):
+            page = document[number - 1]
+            try:
+                textpage = page.get_textpage()
+                try:
+                    text = textpage.get_text_bounded().replace("\r\n", "\n").strip()
+                finally:
+                    textpage.close()
+                use_ocr = force_ocr or _needs_ocr(page, text)
+            finally:
+                page.close()
+            method = "native"
+            if use_ocr:
+                recognized = _ocr_page(raw, number).strip()
+                if recognized:
+                    text, method = recognized, "ocr"
+            yield number, {"text": text, "method": method if text else "empty"}
 
-    for item, _ in parsed.iterate_items():
-        pages = ", ".join(str(n) for n in dict.fromkeys(p.page_no for p in item.prov))
-        page = f"PDF p. {pages}" if pages else "PDF"
-        if isinstance(item, TextItem):
-            if item.text.strip():
-                yield page, item.text.strip()
-        elif isinstance(item, TableItem):
-            table_id = int(item.self_ref.rsplit("/", 1)[-1]) + 1
-            caption = item.caption_text(parsed)
-            header_by_col = [[] for _ in range(item.data.num_cols)]
-            for cell in item.data.table_cells:
-                if cell.column_header and cell.text.strip():
-                    for col in range(cell.start_col_offset_idx, cell.end_col_offset_idx):
-                        header_by_col[col].append(cell)
-            for n, row in enumerate(item.data.grid, 1):
-                parts = []
-                for col, cell in enumerate(row):
-                    if cell.start_col_offset_idx != col or not cell.text.strip():
-                        continue
-                    headings = [h.text for h in header_by_col[col] if h.end_row_offset_idx <= n - 1]
+
+def parse_download(raw: bytes, url: str, data_dir: Path) -> tuple[list[dict], Path]:
+    """Read native text in page order. Only pages with inadequate text go through OCR."""
+    digest = sha256(raw).hexdigest()
+    target = data_dir / "pdf_pages" / PAGE_TEXT_VERSION / (digest + ".json")
+    if target.is_file():
+        return json.loads(target.read_text()), target
+    pages = [record for _, record in read_pages(raw)]
+    write_json(target, pages)
+    return pages, target
+
+
+def table_pages(parsed: DoclingDocument):
+    """Keep structured rows with their page, headings and nearest group label."""
+    pages = {n: {"rows": [], "notes": []} for n in parsed.pages}
+    for table_id, table in enumerate(parsed.tables, 1):
+        numbers = {p.page_no for p in table.prov}
+        if len(numbers) != 1:
+            continue
+        page = pages.setdefault(numbers.pop(), {"rows": [], "notes": []})
+        data = table.data
+        headers = [[] for _ in range(data.num_cols)]
+        for cell in data.table_cells:
+            if cell.column_header and cell.text.strip():
+                for col in range(cell.start_col_offset_idx, cell.end_col_offset_idx):
+                    headers[col].append(cell)
+        if data.num_rows < 2 or data.num_cols < 2 or not any(headers):
+            page["notes"].append(f"Detected table {table_id} has unresolved columns.")
+            continue
+        caption = table.caption_text(parsed)
+        group = ""
+        for i, row in enumerate(data.grid):
+            parts, values = [], []
+            for col, cell in enumerate(row):
+                if cell.start_col_offset_idx != col or not cell.text.strip():
+                    continue
+                values.append(cell.text)
+                headings = [h.text for h in headers[col] if h.end_row_offset_idx <= i]
+                if headings:
                     parts.append(" / ".join([*headings, cell.text]))
-                if parts:
-                    where = f"{page}, table {table_id}, row {n}"
-                    yield where, " | ".join(filter(None, [caption, *parts]))
+                elif not cell.column_header:
+                    parts.append(cell.text)
+            if len(values) == 1 and not any(ch.isdigit() for ch in values[0]):
+                group = values[0]
+            if len(values) > 1 and any(" / " in part for part in parts):
+                page["rows"].append({"table": table_id, "row": i + 1,
+                                     "text": " | ".join(filter(None, [caption, group, *parts]))})
+    return pages
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("pdf", type=Path)
     parser.add_argument("--pages", type=int, nargs=2, metavar=("FIRST", "LAST"),
-                        default=DEFAULT_PAGE_RANGE, help="Inclusive PDF page numbers")
+                        help="Inclusive PDF page numbers")
     parser.add_argument("--ocr", action="store_true", help="Recognize text in scanned pages")
-    parser.add_argument("--format", choices=("json", "markdown"), default="json",
-                        help="Print structured JSON (default) or readable Markdown")
+    parser.add_argument("--format", choices=("text", "json", "markdown"), default="json",
+                        help="Read page text quickly, or export structured JSON (default) or Markdown")
     args = parser.parse_args()
+    if args.format == "text":
+        for number, record in read_pages(args.pdf.read_bytes(), args.pages, args.ocr):
+            print(f"PDF p. {number}\n{record['text']}\n")
+        return
+    from docling.exceptions import ConversionError
     try:
-        document = parse_pdf(args.pdf, pages=tuple(args.pages), ocr=args.ocr)
+        document = parse_pdf(args.pdf, pages=args.pages, ocr=args.ocr)
     except (OSError, ValueError, ConversionError) as error:
         parser.exit(1, f"{error}\n")
     if args.format == "markdown":

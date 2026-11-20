@@ -77,26 +77,26 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(doc["paragraphs"], ["The measurement method changed."])
         self.assertEqual(doc["published_on"], "2025-05-01")
 
-    def test_parsed_pdf_reuses_identical_bytes_and_keeps_revisions(self):
-        doc = DoclingDocument(name="report")
-        url = "https://example.org/report.pdf"
-        with tempfile.TemporaryDirectory() as tmp, patch.object(pdf, "parse_pdf", return_value=doc) as parse:
-            _, first = pdf.parse_download(b"first", url, Path(tmp))
-            cached, same = pdf.parse_download(b"first", url, Path(tmp))
-            _, second = pdf.parse_download(b"second", url, Path(tmp))
-            self.assertEqual((same, cached.name, parse.call_count), (first, "report", 2))
-            self.assertNotEqual(first, second)
-            self.assertTrue(first.is_file() and second.is_file())
+    def test_pdf_text_is_cached_by_revision_and_ocr_is_page_specific(self):
+        import pypdfium2 as pdfium
+        from io import BytesIO
 
-    def test_image_only_pdf_retries_with_ocr_before_caching(self):
-        scan = DoclingDocument(name="scan")
-        scan.add_picture()
-        recognized = DoclingDocument(name="scan")
-        recognized.add_text(label=DocItemLabel.TEXT, text="Energy report")
-        with tempfile.TemporaryDirectory() as tmp, patch.object(pdf, "parse_pdf", side_effect=[scan, recognized]) as parse:
-            _, path = pdf.parse_download(b"scanned", "https://example.org/scan.pdf", Path(tmp))
-            self.assertTrue(parse.call_args.kwargs["ocr"])
-            self.assertEqual(DoclingDocument.load_from_json(path).texts[0].text, "Energy report")
+        def source(sizes):
+            output = BytesIO()
+            with pdfium.PdfDocument.new() as document:
+                for size in sizes:
+                    document.new_page(size, size).close()
+                document.save(output)
+            return output.getvalue()
+
+        raw = source([100, 200])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pdf, "_ocr_page", side_effect=["Page A", "Page B", "C"]) as ocr:
+            pages, path = pdf.parse_download(raw, "source.pdf", Path(tmp))
+            self.assertEqual(pages, [{"text": "Page A", "method": "ocr"}, {"text": "Page B", "method": "ocr"}])
+            self.assertEqual(pdf.parse_download(raw, "other-name.pdf", Path(tmp)), (pages, path))
+            self.assertEqual([call.args[1] for call in ocr.call_args_list], [1, 2])
+            _, revised = pdf.parse_download(source([120]), "source.pdf", Path(tmp))
+            self.assertNotEqual(revised, path)
 
     def test_asset_revision_keeps_both_files_and_retries_deduplicate(self):
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:

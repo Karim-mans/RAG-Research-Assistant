@@ -125,18 +125,23 @@ def source_files(db, data_dir):
 
 def prepare_files(db, data_dir):
     """Materialize each source revision once, alongside article snapshots for the indexer."""
+    from . import pdf, pdf_tables
+
     seen = set()
-    linked = {r[0] for r in db.execute("SELECT document_json->>'$.metadata.attachment_id' FROM snapshots "
-                                       "WHERE document_json->>'$.metadata.attachment_id' IS NOT NULL")}
+    previous = {}
+    for snapshot, key, attachment, text_version in db.execute("""
+            SELECT id, document_json->>'$.metadata.document_id', document_json->>'$.metadata.attachment_id',
+                   document_json->>'$.metadata.pdf_text_version' FROM snapshots
+            WHERE document_json->>'$.metadata.document_type'='source_file'
+               OR document_json->>'$.metadata.attachment_id' IS NOT NULL"""):
+        previous[attachment or key] = (snapshot, text_version)
     added = 0
     for asset in source_files(db, data_dir):
         document_id = f"file:{asset.source}:{asset.url}:{asset.digest}"
-        if document_id in seen or document_id in linked:
+        prior = previous.get(document_id)
+        if document_id in seen or (prior and prior[1] == pdf.PAGE_TEXT_VERSION):
             continue
         seen.add(document_id)
-        if db.execute("SELECT 1 FROM snapshots WHERE json_extract(document_json,'$.metadata.document_id')=? LIMIT 1",
-                      (document_id,)).fetchone():
-            continue
         path = asset.path
         if path and not path.is_absolute() and path.parts[0] == "data":
             path = data_dir.joinpath(*path.parts[1:])
@@ -146,11 +151,34 @@ def prepare_files(db, data_dir):
         meta = asset.metadata
         filename = Path(unquote(urlsplit(asset.url).path)).name
         title = meta.get("archive_label") or meta.get("title") or meta.get("series_id") or filename
-        parsed_path = None
+        metadata = {"document_id": document_id, "document_type": "source_file", "published_at": None,
+                    "published_at_source": None, "original_file": str(path) if path else None,
+                    "source_sha256": asset.digest, "publisher_url": meta.get("publisher_url")}
         if raw.startswith(b"%PDF"):
-            from . import pdf
-            parsed, parsed_path = pdf.parse_download(raw, asset.url, data_dir)
-            blocks = pdf.blocks(parsed)
+            pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir)
+            page_text = [p["text"] for p in pages]
+            page_meta = {"pdf_text_version": pdf.PAGE_TEXT_VERSION, "pdf_url": asset.url,
+                         "source_sha256": asset.digest, "page_text_file": str(parsed_path),
+                         "ocr_pages": [i for i, p in enumerate(pages, 1) if p["method"] == "ocr"]}
+            pdf_tables.reuse_full_parse(data_dir, asset.digest)
+            # Preserve the old body, hash and citation offsets when upgrading an existing snapshot.
+            with db:
+                if prior:
+                    match = prior[0]
+                else:
+                    existing = db.execute("SELECT id FROM snapshots WHERE url=? AND raw_html=? ORDER BY id DESC LIMIT 1",
+                                          (meta.get("publisher_url"), raw)).fetchone()
+                    match = existing[0] if existing else None
+                if match is not None:
+                    patch = dict(page_meta, pdf_pages=page_text, attachment_id=document_id)
+                    db.execute("""UPDATE snapshots SET document_json=json_patch(document_json, json(?)) WHERE id=?""",
+                               (json.dumps({"metadata": patch}, ensure_ascii=False), match))
+                    added += 1
+                    continue
+            metadata.update(page_meta)
+            blocks = [(f"PDF p. {i}", text) for i, text in enumerate(page_text, 1)]
+        elif prior:
+            continue
         elif filename.lower().endswith(".xlsx"):
             blocks = workbook_blocks(raw)
         elif raw.lstrip().startswith((b"{", b"[")):
@@ -167,26 +195,6 @@ def prepare_files(db, data_dir):
             paragraphs.append(text)
         if not paragraphs:
             raise ValueError(f"No readable text or table cells in {asset.url}")
-        # Link existing publisher snapshots to the full extraction. Their original
-        # paragraph positions and content hashes are still used by older citations.
-        if meta.get("publisher_url"):
-            with db:
-                attached = db.execute("""UPDATE snapshots SET document_json=json_set(document_json,
-                    '$.metadata.attachment_id', ?, '$.metadata.parsed_file', ?,
-                    '$.metadata.parsed_evidence', json(?))
-                    WHERE url=? AND raw_html=? AND (document_json->>'$.metadata.attachment_id' IS NULL
-                        OR document_json->>'$.metadata.attachment_id' = ?)""",
-                    (document_id, str(parsed_path) if parsed_path else None,
-                     json.dumps({"paragraphs": paragraphs, "locations": locations}, ensure_ascii=False),
-                     meta["publisher_url"], raw, document_id)).rowcount
-            if attached:
-                added += 1
-                continue
-        metadata = {"document_id": document_id, "document_type": "source_file", "published_at": None,
-                    "published_at_source": None, "original_file": str(path) if path else None,
-                    "source_sha256": asset.digest, "publisher_url": meta.get("publisher_url")}
-        if parsed_path:
-            metadata["parsed_file"] = str(parsed_path)
         doc = {"source": asset.source, "title": title, "url": asset.url,
                "published_on": meta.get("published_on") or meta.get("released_on"),
                "paragraphs": paragraphs, "locations": locations, "metadata": metadata}

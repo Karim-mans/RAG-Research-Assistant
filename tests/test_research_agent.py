@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts import research_agent as agent
 
@@ -70,6 +70,29 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.collection.query.call_count, agent.MAX_RETRIEVALS)
         self.assertEqual(self.client.responses.create.call_args.kwargs["tool_choice"]["name"], "finish_answer")
         self.assertEqual(result.answer, agent.INSUFFICIENT)
+
+    def test_agent_returns_cold_page_link_and_can_answer_a_warm_table(self):
+        meta = {**self.meta, "pdf_page": 8, "evidence_type": "pdf_text"}
+        self.collection.query.return_value["metadatas"] = [[meta]]
+        key = "P2.1"
+        source = {**meta, "locator": "PDF p. 8", "source_link": "https://example.org/report.pdf#page=8"}
+        for ready in (False, True):
+            if ready:
+                ref = key + "-t2r3"
+                result = {ref: dict(source, evidence_type="pdf_table", text="Rainfall (mm) / March / 17.25")}
+                claims = [dict(statement="March rainfall was 17.25 mm.", ref=ref, quote="March / 17.25", table_value=True)]
+            else:
+                result = {key + "-page": dict(source, evidence_type="unverified", text="Table extraction is running locally.")}
+                claims = []
+            self.client.responses.create.side_effect = [
+                response("search_articles", query="March rainfall"),
+                response("inspect_pdf_table", ref=key, focus="rainfall March"),
+                response("finish_answer", claims=claims, limitation=None)]
+            with self.subTest(ready=ready), patch.object(agent, "inspect_pdf_table", return_value=result) as lookup:
+                answer = agent.ask("What was March rainfall?", self.collection, Path("."), self.client).answer
+                lookup.assert_called_once()
+                self.assertIn("#page=8", answer)
+                self.assertIn("17.25 mm" if ready else "unverified", answer)
 
     def test_empty_collection_skips_paid_calls(self):
         self.collection.count.return_value = 0
