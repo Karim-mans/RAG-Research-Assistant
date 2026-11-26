@@ -7,7 +7,7 @@ from pathlib import Path
 from .objects import RunTrace
 
 # Additional fields a run may capture. The expected answer stays in the evaluation data.
-STAGES = ("index_inventory", "chunks", "searches", "model_calls")
+STAGES = ("searches", "model_calls")
 
 
 def load_run(path: Path, run_id: str) -> dict:
@@ -22,7 +22,7 @@ def load_run(path: Path, run_id: str) -> dict:
             run["model_visible_context"] = row["context"]
             if not isinstance(row["context"], list):
                 raise ValueError("The saved context must be a list.")
-            for key in ("release_version", "trigger", "rerank_model", "rerank_calls", "archive", "coverage", *STAGES):
+            for key in ("tool_calls", "rerank_model", "rerank_calls", "archive", "coverage", *STAGES):
                 value = row.get(key)
                 if value is None:
                     continue
@@ -32,6 +32,8 @@ def load_run(path: Path, run_id: str) -> dict:
                         raise ValueError("The saved model_calls must be a nonnegative integer or a JSON object.")
                     run["model_call_count"] = value
                     continue
+                if key == "tool_calls" and not isinstance(value, list):
+                    raise ValueError("The saved tool_calls must be a list.")
                 if key in STAGES and not isinstance(value, dict):
                     raise ValueError(f"The saved {key} must be a JSON object.")
                 run[key] = value

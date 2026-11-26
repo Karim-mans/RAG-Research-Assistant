@@ -38,58 +38,29 @@ def _run(run_id: str, tool_name: str) -> data.RunTrace | dict:
 
 @tool
 def get_run_trace(run_id: str) -> dict:
-    """Read the question, answer, trigger, release, reported call count, and available evidence IDs."""
+    """Read the question, answer, tool calls, reported call count, and available evidence IDs."""
     run = _run(run_id, "get_run_trace")
     if isinstance(run, dict):
         return run
-    fields = {"run_id", "question", "actual_answer", "trigger", "release_version",
+    fields = {"run_id", "question", "actual_answer", "tool_calls",
               "model_call_count", "rerank_model", "rerank_calls", "coverage"}
     summary = run.model_dump(include=fields, exclude_none=True)
     # The agent can follow these IDs when it needs the evidence behind the answer.
     summary["evidence_refs"] = list(run.passages_by_ref)
-    for records, name in ((run.searches, "search_ids"), (run.model_calls, "model_call_ids"), (run.chunks, "chunk_locations")):
+    for records, name in ((run.searches, "search_ids"), (run.model_calls, "model_call_ids")):
         if records is not None:
             summary[name] = list(records)
     return summary
 
 
 @tool
-def inspect_index(run_id: str, report: str, edition: str) -> dict:
-    """Check a report edition against the index inventory saved at run time."""
-    run = _run(run_id, "inspect_index")
-    if isinstance(run, dict):
-        return run
-
-    def matches(item):
-        names = (item.get("report"), item.get("release_family"), item.get("title"))
-        editions = (item.get("edition"), item.get("reference_period"), item.get("edition_id"))
-        same_report = any(str(name).casefold() == report.strip().casefold() for name in names if name)
-        same_edition = any(str(value).casefold() == edition.strip().casefold() for value in editions if value)
-        return same_report and same_edition
-
-    result = {"report": report, "edition": edition}
-    inventory = run.index_inventory or {}
-    records = inventory.get("editions")
-    if isinstance(records, list):
-        entries = [entry for entry in records if matches(entry)]
-        if entries:
-            return {**result, "status": "recorded", "entries": entries}
-        # Only a complete inventory can establish that an edition was absent.
-        if inventory.get("complete") is True:
-            return {**result, "status": "absent", "indexed": False}
-    return {**result, "status": "unknown", "detail": "No conclusive run-time inventory for this edition."}
-
-
-@tool
 def inspect_chunk(run_id: str, source_location: str) -> dict:
-    """Inspect a saved chunk or its archived source using a ref or snapshot:section:paragraph."""
+    """Read a passage's archived source using a ref or snapshot:section:paragraph."""
     run = _run(run_id, "inspect_chunk")
     if isinstance(run, dict):
         return run
     location = source_location.strip().strip("[]")
-    if run.chunks and location in run.chunks:
-        return {"status": "recorded", "source_location": location, "observation": run.chunks[location]}
-    # The archive may have been rechunked since this run.
+    # Runs do not record their chunk layout, and the archive may have been rechunked since.
     archive = ensure_config()["configurable"].get("investigator_archive")
     return {"source_location": location, "run_chunk_layout": "not_recorded",
             **archive_chunk.lookup(location, archive)}
@@ -145,7 +116,7 @@ def compare_runs(run_id: str, working_run_id: str) -> dict:
 
     # A stage is comparable only when both runs recorded it.
     changes, missing = {}, {}
-    for field in ("actual_answer", "citations", "model_visible_context", "release_version",
+    for field in ("actual_answer", "citations", "model_visible_context", "tool_calls",
                   "model_call_count", "rerank_model", "rerank_calls", *data.STAGES):
         before, after = getattr(working, field), getattr(suspect, field)
         absent = [role for role, value in (("working", before), ("suspect", after)) if value is None]
@@ -157,4 +128,4 @@ def compare_runs(run_id: str, working_run_id: str) -> dict:
             "source_differences": data.source_differences(working, suspect), "not_recorded": missing}
 
 
-TOOLS = [get_run_trace, inspect_index, inspect_chunk, get_search_trace, get_model_context, compare_runs]
+TOOLS = [get_run_trace, inspect_chunk, get_search_trace, get_model_context, compare_runs]

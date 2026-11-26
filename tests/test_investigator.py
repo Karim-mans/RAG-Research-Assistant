@@ -36,8 +36,7 @@ class DiagnosticToolsTest(unittest.TestCase):
         self.assertEqual(context, {"scope": "run", "model_visible_context": self.row["context"]})
         resolved = tools.get_model_context.invoke({**inputs, "ref": trace["evidence_refs"][0]})
         self.assertEqual(resolved["passage"], self.passage)
-        inventory = tools.inspect_index.invoke({**inputs, "edition": "2025-12", "report": "CPI bulletin"})
-        self.assertEqual(inventory["status"], "unknown")
+        self.assertNotIn("tool_calls", trace)
         self.assertEqual(tools.get_model_context.invoke({**inputs, "model_call_id": "answer"})["status"], "unknown")
         self.assertEqual(tools.get_search_trace.invoke({**inputs, "search_id": "first"})["status"], "unknown")
 
@@ -54,27 +53,20 @@ class DiagnosticToolsTest(unittest.TestCase):
                 self.assertEqual(call["status"], "unknown")
 
     def test_recorded_stages_keep_lookups_and_order_separate(self):
-        row = {**self.row, "index_inventory": {"complete": True, "editions": [
-            {"report": "CPI", "edition": "June", "archived": True, "parsed": True, "indexed": False}]},
+        calls = [{"name": "search_articles", "args": {"query": "June CPI"}}, {"name": "read_context", "args": {"ref": "P325.1"}}]
+        row = {**self.row, "tool_calls": calls,
             "searches": {"first": {"reranker_used": False, "fused": []},
                          "second": {"reranker_used": True, "reranked": ["May", "June"], "cutoff": 1}},
-            "model_calls": {"answer": {"ordered_evidence": ["May"], "omitted": ["June"]}},
-            "chunks": {"325:body:3": {"parsed_excerpt": "June: 3.4%", "indexed_chunk": "3.4%"}}}
+            "model_calls": {"answer": {"ordered_evidence": ["May"], "omitted": ["June"]}}}
         self.save(row)
         inputs = {"run_id": "working"}
-        self.assertEqual(tools.get_run_trace.invoke(inputs)["search_ids"], ["first", "second"])
+        trace = tools.get_run_trace.invoke(inputs)
+        self.assertEqual(trace["search_ids"], ["first", "second"])
+        self.assertEqual(trace["tool_calls"], calls)
         self.assertEqual(tools.get_search_trace.invoke({**inputs, "search_id": "second"})["observation"], row["searches"]["second"])
         self.assertEqual(tools.get_model_context.invoke({**inputs, "model_call_id": "answer"})["observation"], row["model_calls"]["answer"])
         self.assertIn("error", tools.get_model_context.invoke({**inputs, "model_call_id": "answer", "ref": "P325.1"}))
         self.assertEqual(tools.get_search_trace.invoke({**inputs, "search_id": "unknown"})["status"], "not_found")
-        june = tools.inspect_index.invoke({**inputs, "report": "CPI", "edition": "June"})
-        self.assertFalse(june["entries"][0]["indexed"])
-        self.assertEqual(tools.inspect_index.invoke({**inputs, "report": "CPI", "edition": "July"})["status"], "absent")
-        row["index_inventory"]["complete"] = False
-        self.save(row)
-        self.assertEqual(tools.inspect_index.invoke({**inputs, "report": "CPI", "edition": "July"})["status"], "unknown")
-        self.assertEqual(tools.inspect_chunk.invoke({**inputs, "source_location": "325:body:3"})["observation"],
-                         row["chunks"]["325:body:3"])
 
     def test_comparison_matches_a_split_by_source_span(self):
         context = []
@@ -87,6 +79,7 @@ class DiagnosticToolsTest(unittest.TestCase):
         links = diff["source_differences"][0]["overlapping_spans"]
         self.assertEqual(links, [{"working": "P325.1", "suspect": ref} for ref in ("P325.2", "P325.3")])
         self.assertEqual(diff["not_recorded"]["searches"], ["working", "suspect"])
+        self.assertEqual(diff["not_recorded"]["tool_calls"], ["working", "suspect"])
 
     def test_unknown_runs_and_noncitation_messages(self):
         self.save({**self.row, "context": ["No matching edition."]})

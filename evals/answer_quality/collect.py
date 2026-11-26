@@ -61,6 +61,7 @@ def collect_answer(case_id, case, model, collection, custom, *, archive=None):
         "actual_answer": response.answer,
         "context": list(seen.passages.values()),
         "run_id": response.run_id,
+        "tool_calls": response.tool_calls,
         "searches": run.searches,
         "retrievals": run.retrievals,
         "coverage": run.coverage,

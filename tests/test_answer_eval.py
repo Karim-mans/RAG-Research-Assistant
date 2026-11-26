@@ -24,7 +24,8 @@ class AnswerEvaluationTests(unittest.TestCase):
     def test_resume_only_calls_unfinished_questions(self):
         self.enterContext(patch.object(collect, "local_collection"))
         cases = [{"id": n, "question": n, "expected_answer": "answer"} for n in ("first", "second")]
-        result = SimpleNamespace(answer="answer", run_id="local")
+        calls = [{"name": "search_articles", "args": {"query": "first"}}]
+        result = SimpleNamespace(answer="answer", run_id="local", tool_calls=calls)
         with TemporaryDirectory() as tmp, patch.dict("os.environ", {"LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false"}):
             folder = Path(tmp)
             with patch.object(collect, "ask_local", side_effect=[result, RuntimeError("interrupted")]):
@@ -35,7 +36,9 @@ class AnswerEvaluationTests(unittest.TestCase):
                 collect.collect_cases(cases, folder, checkpoint=True, custom=True)
                 self.assertEqual(resumed.call_count, 1)
                 self.assertEqual(resumed.call_args.args[1], "second")
-            self.assertEqual([r["id"] for r in read_rows(folder / "answers.jsonl")], ["first", "second"])
+            rows = read_rows(folder / "answers.jsonl")
+            self.assertEqual([r["id"] for r in rows], ["first", "second"])
+            self.assertEqual(rows[0]["tool_calls"], calls)
 
     def test_parallel_collection_resumes_by_id_and_finishes_in_dataset_order(self):
         cases = [{"id": key, "question": key, "expected_answer": key} for key in ("a", "b", "c")]

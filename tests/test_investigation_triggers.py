@@ -62,7 +62,8 @@ class InvestigationTriggersTest(unittest.TestCase):
     def test_live_scoring_uses_reference_only_after_generation(self):
         self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"correctness":0.7}'}))
         run = AgentRun("test")
-        generated = ResearchAnswer("test", "It rose.", [], run.run_id)
+        calls = [{"name": "search_articles", "args": {"query": "inflation"}}]
+        generated = ResearchAnswer("test", "It rose.", [], run.run_id, calls)
         ask = self.enterContext(patch.object(live, "ask_local", return_value=generated))
         metric = Mock(score=0.3, reason="Wrong direction.")
         judge = self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"correctness": metric}))
@@ -76,6 +77,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual(metric.measure.call_args.args[0].expected_output, "It fell.")
         self.assertEqual(result["review"]["investigation"]["trigger"]["type"], "metric_failure")
         self.assertEqual(read_rows(live_folder(run.run_id) / "scores.jsonl")[0]["correctness"], 0.3)
+        self.assertEqual(read_rows(live_folder(run.run_id) / "answers.jsonl")[0]["tool_calls"], calls)
 
     def test_diagnosis_failure_keeps_scores_and_allows_retry(self):
         metric = Mock(score=0.1, reason="Unsupported.")

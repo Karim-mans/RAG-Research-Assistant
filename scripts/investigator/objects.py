@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
 class Diagnosis(BaseModel):
-    stage: Literal["index", "retrieval", "reranking", "answer_citation", "evaluation",
+    stage: Literal["retrieval", "reranking", "answer_citation", "evaluation",
                    "healthy", "insufficient_evidence"] = Field(
         description="Best-supported stage for this answer or the grade it received."
     )
@@ -42,8 +42,6 @@ class RunTrace(BaseModel):
     model_visible_context: list[JsonValue] | None = Field(
         default=None, description="Original collector entries in order, including messages without a citation."
     )
-    release_version: JsonValue = Field(default=None, description="Release identifier saved with the run.")
-    trigger: JsonValue = Field(default=None, description="Alert or manual reason for investigating the run.")
     model_call_count: int | None = Field(
         default=None, ge=0, description="Total number of model calls reported by the collector, if recorded."
     )
@@ -51,18 +49,16 @@ class RunTrace(BaseModel):
     coverage: dict | None = Field(default=None, description="Pre-answer requirements, findings, action and outstanding evidence.")
     rerank_calls: int | None = Field(default=None, ge=0, description="Recorded number of reranker calls.")
 
-    # None means the collector did not record this stage. An empty mapping is a recorded observation.
-    index_inventory: dict[str, object] | None = Field(
-        default=None, description="The run-time inventory of report editions and their index status."
+    tool_calls: list[dict] | None = Field(
+        default=None, description="The tools the research agent called, in order, with their screened arguments."
     )
+
+    # None means the collector did not record this stage. An empty mapping is a recorded observation.
     searches: dict[str, object] | None = Field(
         default=None, description="Search observations keyed by search ID, including candidate ranks and cutoffs."
     )
     model_calls: dict[str, object] | None = Field(
         default=None, description="Model calls keyed by call ID, with the ordered evidence sent to each call."
-    )
-    chunks: dict[str, object] | None = Field(
-        default=None, description="Chunk observations keyed by source location, including boundaries and excerpts."
     )
 
     @property

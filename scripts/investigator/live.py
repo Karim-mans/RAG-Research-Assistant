@@ -61,7 +61,7 @@ def ask_reviewed(graph, question, run, reference_answer=None):
     folder = live_folder(response.run_id)
     row = {"id": response.run_id, "run_id": response.run_id, "question": redact_pii(question),
            "actual_answer": response.answer, "expected_answer": redact_pii(reference_answer.strip()) if reference_answer else None,
-           "answer_model": response.model, "outcome": run.outcome, "context": list(seen.passages.values()),
+           "answer_model": response.model, "outcome": run.outcome, "tool_calls": response.tool_calls, "context": list(seen.passages.values()),
            "coverage": run.coverage, "searches": run.searches, "model_contexts": seen.model_contexts, "model_calls": run.usage.model_calls,
            "rerank_calls": run.rerank_calls, "rerank_model": RERANK_MODEL}
     write_rows(folder / "answers.jsonl", [row])
