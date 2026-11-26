@@ -140,6 +140,10 @@ class AgentTests(unittest.TestCase):
         self.assertIn("paragraphs 1–3", result.answer)
         self.assertIn("P2.1 0.7500", result.trace[0])
         self.assertIn(self.meta["canonical_url"], result.answer)
+        # The executed tool calls come back in order, for the agent evals.
+        self.assertEqual([c["name"] for c in result.tool_calls], ["search_articles", "read_context", "finish_answer"])
+        self.assertEqual(result.tool_calls[0]["args"]["query"], "working gas stocks")
+        self.assertEqual(result.tool_calls[1]["args"], {"ref": "P2.1"})
 
     def test_citation_correction_rejects_unknown_refs_and_fabricated_quotes(self):
         self.mock_model()

@@ -61,4 +61,6 @@ def _ask(graph, question, collection, db_path, run, *, client=None, filters=None
 
     context = AgentContext(collection, db_path, client, run, keywords, filters)
     result = graph.invoke({"messages": [HumanMessage(content=question)]}, context=context)
-    return ResearchAnswer(model, result["answer"], result["trace"], run.run_id)
+    calls = [{"name": call["name"], "args": call["args"]}
+             for message in result["messages"] for call in getattr(message, "tool_calls", None) or []]
+    return ResearchAnswer(model, result["answer"], result["trace"], run.run_id, calls)

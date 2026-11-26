@@ -1,6 +1,6 @@
 """Tool input schemas and the result returned by the research agent."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -65,3 +65,5 @@ class ResearchAnswer:
     answer: str
     trace: list[str]
     run_id: str | None = None
+    # Every tool call the graph executed, in order, with its screened arguments.
+    tool_calls: list[dict] = field(default_factory=list)

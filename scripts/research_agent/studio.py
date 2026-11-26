@@ -26,6 +26,7 @@ class StudioState(Question, total=False):
     answer: str
     trace: list[str]
     run_id: str
+    tool_calls: list[dict]
     review: dict
 
 
