@@ -1,0 +1,143 @@
+"""Structured run summaries for the research assistant.
+
+Adapted to the Responses API and LangGraph from the monitoring patterns in
+https://github.com/pdichone/production-course-main-code/blob/main/monitoring.py
+"""
+
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+import json
+import logging
+from time import perf_counter
+from uuid import uuid4
+
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import ToolMessage
+from langsmith import trace, tracing_context
+from langsmith.utils import tracing_is_enabled
+from openai import APIError
+
+
+logger = logging.getLogger("rag.monitoring")
+if not logger.handlers:
+    logger.addHandler(logging.StreamHandler())
+logger.setLevel(logging.INFO)
+logger.propagate = False
+
+
+class RetrievedContext(BaseCallbackHandler):
+    """Capture the screened evidence supplied to each answer-model call."""
+
+    raise_error = True
+
+    def __init__(self):
+        self.passages = {}
+        self.model_contexts = {}
+
+    def on_chat_model_start(self, serialized, messages, **kwargs):
+        if "coverage_review" in (kwargs.get("tags") or []):
+            return
+        for conversation in messages:
+            refs = []
+            for message in conversation:
+                if not isinstance(message, ToolMessage):
+                    continue
+                refs.extend(self.observe(json.loads(message.content)))
+            self.model_contexts[f"call-{len(self.model_contexts) + 1}"] = {"ordered_evidence": refs}
+
+    def observe(self, payload):
+        refs = []
+        for ref, entry in payload.items():
+            if isinstance(entry, dict) and entry.get("text"):
+                self.passages[ref] = f"[{ref}] {json.dumps(entry, ensure_ascii=False)}"
+                refs.append(ref)
+            elif ref == "message" and isinstance(entry, str) and "no matching title or edition" in entry:
+                self.passages[entry] = entry
+        return refs
+
+
+@dataclass
+class ModelUsage:
+    """Tokens sum only calls with provider-reported usage, including tool calls."""
+
+    model_calls: int = 0
+    calls_with_usage: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    model_ms: float = 0.0
+
+    @contextmanager
+    def measure_call(self):
+        self.model_calls += 1
+        started = perf_counter()
+        try:
+            yield
+        finally:
+            self.model_ms += (perf_counter() - started) * 1000
+
+    def record_tokens(self, inputs, outputs):
+        if isinstance(inputs, int) and isinstance(outputs, int):
+            self.input_tokens += inputs
+            self.output_tokens += outputs
+            self.calls_with_usage += 1
+
+    def call(self, method, **kwargs):
+        with self.measure_call():
+            response = method(**kwargs)
+        usage = getattr(response, "usage", None)
+        self.record_tokens(getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None))
+        return response
+
+
+@dataclass
+class AgentRun:
+    model: str
+    run_id: str = field(default_factory=lambda: str(uuid4()))
+    outcome: str = "application_error"
+    usage: ModelUsage = field(default_factory=ModelUsage)
+    retrievals: int = 0
+    citation_repairs: int = 0
+    searches: dict = field(default_factory=dict)
+    coverage: dict | None = None
+    bm25_ms: float | None = None
+    vector_ms: float | None = None
+    rerank_calls: int = 0
+    rerank_search_units: float | None = 0
+    rerank_ms: float = 0.0
+
+    def record_search(self, result):
+        if result.keyword_ms is not None:
+            self.bm25_ms = (self.bm25_ms or 0.0) + result.keyword_ms
+        self.vector_ms = (self.vector_ms or 0.0) + result.vector_ms
+
+
+@contextmanager
+def agent_run(model):
+    """Export only the summary, including early exits and failed runs."""
+    started = perf_counter()
+    run = AgentRun(model)
+    try:
+        # Keep prompts, tool arguments and evidence out of automatic graph traces.
+        with tracing_context(enabled=False, parent=False):
+            yield run
+    except APIError:
+        run.outcome = "provider_error"
+        raise
+    finally:
+        summary = {
+            "event": "research_agent.summary", "timestamp": datetime.now(timezone.utc).isoformat(),
+            "run_id": run.run_id, "model": run.model, "outcome": run.outcome,
+            "elapsed_ms": round((perf_counter() - started) * 1000, 2),
+            "retrievals": run.retrievals, "citation_repairs": run.citation_repairs,
+            "rerank_calls": run.rerank_calls, "rerank_search_units": run.rerank_search_units,
+            "rerank_ms": round(run.rerank_ms, 2), "bm25_ms": run.bm25_ms, "vector_ms": run.vector_ms, **asdict(run.usage),
+        }
+        logger.info(json.dumps(summary))
+        try:
+            if tracing_is_enabled():
+                with trace("research_agent.summary", inputs={}, run_id=run.run_id) as span:
+                    span.end(outputs=summary)
+        except Exception:
+            # A telemetry outage must neither mask a failure nor discard a valid answer.
+            logger.warning('{"event":"monitoring.export_failed","sink":"langsmith","run_id":"%s"}', run.run_id)

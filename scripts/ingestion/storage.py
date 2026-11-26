@@ -1,4 +1,4 @@
-"""SQLite snapshots, revision detection and legacy schema migration."""
+"""The source archive's SQLite schema and migrations, snapshots with revision detection, and saved files."""
 
 from datetime import datetime, timezone
 import hashlib
@@ -7,6 +7,46 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+# The archive schema is defined only here. prepare_database applies MIGRATIONS[user_version:] in order.
+# Add a migration for every change, and never edit one that has shipped.
+
+SNAPSHOTS_SQL = """CREATE TABLE IF NOT EXISTS snapshots (
+    id INTEGER PRIMARY KEY, url TEXT NOT NULL, retrieved_at TEXT NOT NULL,
+    content_hash TEXT NOT NULL, document_json TEXT NOT NULL, raw_html BLOB NOT NULL)"""
+
+# One row per saved snapshot with the common publisher metadata. See docs/ingestion.md.
+DOCUMENT_METADATA_SQL = """CREATE VIEW IF NOT EXISTS document_metadata AS
+SELECT
+    id AS snapshot_id,
+    document_json ->> '$.metadata.document_id' AS document_id,
+    document_json ->> '$.source' AS source_id,
+    url AS canonical_url,
+    document_json ->> '$.title' AS title,
+    document_json ->> '$.published_on' AS published_on,
+    document_json ->> '$.metadata.published_at' AS published_at,
+    document_json ->> '$.metadata.published_at_source' AS published_at_source,
+    document_json ->> '$.metadata.updated_at' AS updated_at,
+    retrieved_at,
+    content_hash,
+    document_json ->> '$.metadata.document_type' AS document_type,
+    document_json ->> '$.metadata.publisher_document_type' AS publisher_document_type,
+    document_json ->> '$.metadata.language' AS language,
+    document_json ->> '$.metadata.byline' AS byline,
+    document_json -> '$.metadata.authors' AS authors,
+    document_json -> '$.metadata.publisher_tags' AS publisher_tags
+FROM snapshots"""
+
+# Downloaded publisher files. Older archives can already hold this table from earlier collector runs.
+SOURCE_ASSETS_SQL = """CREATE TABLE IF NOT EXISTS source_assets (
+    source_id TEXT NOT NULL, kind TEXT NOT NULL, url TEXT NOT NULL, sha256 TEXT NOT NULL,
+    local_path TEXT NOT NULL, retrieved_at TEXT NOT NULL, metadata_json TEXT NOT NULL,
+    PRIMARY KEY(source_id, url, sha256))"""
+
+# The last publication date each source has been collected through without a gap.
+REFRESH_STATE_SQL = """CREATE TABLE IF NOT EXISTS source_refresh_state (
+    source_id TEXT PRIMARY KEY, through_date TEXT NOT NULL)"""
 
 
 def store_article(db, document, raw, *, retrieved_at=None):
@@ -55,41 +95,114 @@ def store_article(db, document, raw, *, retrieved_at=None):
     return True
 
 
+def schema_version(db):
+    return db.execute("PRAGMA user_version").fetchone()[0]
+
+
 def prepare_database(db):
-    """Upgrade saved snapshots in a single transaction, entirely from local evidence."""
+    """Apply pending migrations in one transaction. Return the number of legacy snapshots upgraded."""
+    if schema_version(db) == SCHEMA_VERSION:
+        return 0
     with db:
         db.execute("BEGIN IMMEDIATE")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 1:
-            return 0
-        if version != 0:
+        # Another process may have migrated while this one waited for the write lock.
+        version = schema_version(db)
+        if not 0 <= version <= SCHEMA_VERSION:
             raise ValueError(f"Unsupported database schema version {version}")
-        db.execute("""CREATE TABLE IF NOT EXISTS snapshots (
-            id INTEGER PRIMARY KEY, url TEXT NOT NULL, retrieved_at TEXT NOT NULL,
-            content_hash TEXT NOT NULL, document_json TEXT NOT NULL, raw_html BLOB NOT NULL
-        )""")
-        db.execute("CREATE INDEX IF NOT EXISTS snapshots_by_url ON snapshots(url, id)")
-        count = 0
-        for row_id, url, source, raw in db.execute(
-                "SELECT id, url, json_extract(document_json, '$.source'), raw_html FROM snapshots ORDER BY id"):
-            if source != "eia_news":
-                raise ValueError(f"No metadata migration for {source} at snapshot {row_id}")
-            from scripts.ingest_eia import legacy_metadata
-            metadata = legacy_metadata(raw, url)
-            db.execute("UPDATE snapshots SET document_json = json_set(document_json, '$.metadata', json(?)) "
-                       "WHERE id = ?", (json.dumps(metadata, ensure_ascii=False), row_id))
-            count += 1
-        db.execute("CREATE INDEX snapshots_by_document ON snapshots("
-                   "json_extract(document_json, '$.metadata.document_id'), id)")
-        db.execute((ROOT / "schema/document_metadata.sql").read_text())
-        db.execute("PRAGMA user_version = 1")
-        return count
+        count = sum(migration(db) for migration in MIGRATIONS[version:])
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    return count
 
 
-def store_asset(db, data_dir, source, kind, url, raw, directory, filename, metadata):
-    """Keep each published version and register its location, including on retry."""
-    digest = hashlib.sha256(raw).hexdigest()
-    folder = data_dir / directory / digest[:16]
+def _upgrade_snapshots(db):
+    """Version 1: snapshots with a common metadata view. Archives from the first EIA collector gain metadata."""
+    db.execute(SNAPSHOTS_SQL)
+    db.execute("CREATE INDEX IF NOT EXISTS snapshots_by_url ON snapshots(url, id)")
+    count = 0
+    for row_id, url, source, raw in db.execute(
+            "SELECT id, url, json_extract(document_json, '$.source'), raw_html FROM snapshots ORDER BY id"):
+        if source != "eia_news":
+            raise ValueError(f"No metadata migration for {source} at snapshot {row_id}")
+        from .collectors.eia_news import legacy_metadata
+        metadata = legacy_metadata(raw, url)
+        db.execute("UPDATE snapshots SET document_json = json_set(document_json, '$.metadata', json(?)) "
+                   "WHERE id = ?", (json.dumps(metadata, ensure_ascii=False), row_id))
+        count += 1
+    db.execute("CREATE INDEX snapshots_by_document ON snapshots("
+               "json_extract(document_json, '$.metadata.document_id'), id)")
+    db.execute(DOCUMENT_METADATA_SQL)
+    return count
+
+
+def asset_path(path, data_dir):
+    path = Path(path)
+    return data_dir.joinpath(*path.parts[1:]) if path.parts[:1] == ("data",) else path
+
+
+def _migrate_assets(db):
+    """Version 2: register every downloaded file in source_assets, including legacy registries."""
+    db.execute(SOURCE_ASSETS_SQL)
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    filename = next(path for _, name, path in db.execute("PRAGMA database_list") if name == "main")
+    data_dir = Path(filename).parent if filename else None
+    if "steo_assets" in tables:
+        for edition, day, kind, digest, url, path, stamp in db.execute(
+                "SELECT edition,released_on,kind,sha256,url,local_path,retrieved_at FROM steo_assets"):
+            meta = {"edition": edition, "released_on": day}
+            added = db.execute("INSERT OR IGNORE INTO source_assets VALUES (?, ?, ?, ?, ?, ?, ?)",
+                               ("eia_steo", kind, url, digest, path, stamp, json.dumps(meta)))
+            if not added.rowcount:
+                key = "source_id='eia_steo' AND url=? AND sha256=?"
+                saved = json.loads(db.execute(f"SELECT metadata_json FROM source_assets WHERE {key}",
+                                              (url, digest)).fetchone()[0])
+                if any(k in saved and saved[k] != v for k, v in meta.items()):
+                    raise ValueError(f"Conflicting STEO edition or release date for {url} ({digest})")
+                if not meta.keys() <= saved.keys():
+                    db.execute("UPDATE source_assets SET metadata_json = "
+                               f"json_set(metadata_json, '$.edition', ?, '$.released_on', ?) WHERE {key}",
+                               (edition, day, url, digest))
+
+    # Keep metadata from newer collectors and fill in fields held only by the legacy registry.
+    register = """INSERT INTO source_assets VALUES (?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(source_id, url, sha256) DO UPDATE SET
+                    metadata_json = json_patch(excluded.metadata_json, source_assets.metadata_json)"""
+    manifest = data_dir / "research_sources/assets.json" if data_dir else None
+    if manifest and manifest.is_file():
+        for entry in json.loads(manifest.read_text()):
+            path = Path(entry["path"])
+            source = path.parts[path.parts.index("research_sources") + 1]
+            resolved = asset_path(path, data_dir)
+            if hashlib.sha256(resolved.read_bytes()).hexdigest() != entry["sha256"]:
+                raise ValueError(f"Asset checksum mismatch: {resolved}")
+            meta = {k: v for k, v in entry.items() if k not in {"url", "sha256", "path", "retrieved_at", "kind"}}
+            db.execute(register, (source, entry["kind"], entry["url"], entry["sha256"], entry["path"],
+                                entry["retrieved_at"], json.dumps(meta)))
+
+    if "ons_series_snapshots" in tables:
+        for series, url, stamp, digest, raw in db.execute(
+                "SELECT cdid,url,retrieved_at,sha256,raw_json FROM ons_series_snapshots"):
+            if data_dir is None:
+                raise ValueError("Migrating ONS series requires a file-backed database for the downloaded files.")
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise ValueError(f"ONS series checksum mismatch: {url}")
+            path = _write_asset(data_dir / "research_sources/ons", f"{series}.json", raw, digest)
+            db.execute(register, ("ons", "index_series", url, digest, str(path), stamp,
+                                json.dumps({"series_id": series, "title": series})))
+    return 0
+
+
+def _add_refresh_state(db):
+    """Version 3: resume checkpoints for date-window collection."""
+    db.execute(REFRESH_STATE_SQL)
+    return 0
+
+
+MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state)
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+def _write_asset(directory, filename, raw, digest):
+    folder = directory / digest[:16]
     if not filename or Path(filename).name != filename or filename in {".", ".."}:
         raise ValueError(f"Invalid asset filename: {filename}")
     path = folder / filename
@@ -105,16 +218,15 @@ def store_asset(db, data_dir, source, kind, url, raw, directory, filename, metad
             temp.unlink(missing_ok=True)
     if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         raise ValueError(f"Asset checksum mismatch: {path}")
+    return path
+
+
+def store_asset(db, data_dir, source, kind, url, raw, directory, filename, metadata):
+    """Keep each published version and register its location, including on retry."""
+    digest = hashlib.sha256(raw).hexdigest()
+    path = _write_asset(data_dir / directory, filename, raw, digest)
     stamp = datetime.now(timezone.utc).isoformat()
     with db:
-        db.execute("""CREATE TABLE IF NOT EXISTS source_assets (
-            source_id TEXT NOT NULL, kind TEXT NOT NULL, url TEXT NOT NULL, sha256 TEXT NOT NULL,
-            local_path TEXT NOT NULL, retrieved_at TEXT NOT NULL, metadata_json TEXT NOT NULL,
-            PRIMARY KEY(source_id, url, sha256))""")
-        db.execute("""INSERT INTO source_assets VALUES (?, ?, ?, ?, ?, ?, ?)
-                      ON CONFLICT(source_id, url, sha256) DO UPDATE SET metadata_json =
-                          json_set(source_assets.metadata_json, '$.parsed_file', excluded.metadata_json->>'$.parsed_file')
-                      WHERE excluded.metadata_json->>'$.parsed_file' IS NOT NULL
-                        AND source_assets.metadata_json->>'$.parsed_file' IS NOT excluded.metadata_json->>'$.parsed_file'""",
+        db.execute("INSERT OR IGNORE INTO source_assets VALUES (?, ?, ?, ?, ?, ?, ?)",
                    (source, kind, url, digest, str(path), stamp, json.dumps(metadata, sort_keys=True)))
     return path, digest, stamp

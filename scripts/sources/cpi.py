@@ -1,0 +1,40 @@
+"""Identify the reporting period from publisher evidence in CPI snapshots."""
+
+import re
+from urllib.parse import urlsplit
+
+
+MONTHS = "January February March April May June July August September October November December".split()
+MONTH_PATTERN = "|".join(MONTHS)
+BLS_HEADING = re.compile(rf"^\s*Consumer Price Index\s*[-–—:]\s*({MONTH_PATTERN})\s+(\d{{4}})\s*$", re.I | re.M)
+ONS_HEADING = re.compile(rf"^Consumer price inflation, UK:\s*({MONTH_PATTERN})\s+(\d{{4}})\s*$", re.I)
+ONS_EDITION = re.compile(rf"/bulletins/consumerpriceinflation/({MONTH_PATTERN})(\d{{4}})(?:/previous/v\d+)?/?$", re.I)
+CPI_FAMILY = "consumer_price_index"
+
+
+def month_key(match):
+    return f"{match[2]}-{MONTHS.index(match[1].title()) + 1:02}"
+
+
+def monthly_metadata(doc):
+    """Leave the fields unknown when publisher identifiers disagree or are absent."""
+    meta, title = doc["metadata"], doc["title"]
+    kind = meta.get("document_type")
+    if doc["source"] == "ons" and kind == "statistical_bulletin":
+        path = urlsplit(meta.get("release_url") or doc["url"]).path
+        matches = [ONS_EDITION.search(path), ONS_HEADING.fullmatch(title)]
+    elif doc["source"] == "bls":
+        url = urlsplit(meta.get("publisher_url") or doc["url"])
+        is_cpi_pdf = (url.hostname in {"bls.gov", "www.bls.gov"} and
+                      re.fullmatch(r"/news\.release/archives/cpi_\d{8}\.(?:htm|pdf)", url.path))
+        if kind != "cpi_release" and not (kind == "source_file" and is_cpi_pdf):
+            return {}
+        pages = meta.get("pdf_pages") or []
+        matches = [BLS_HEADING.fullmatch(title), BLS_HEADING.search(pages[0]) if pages else None]
+    else:
+        return {}
+    periods = {month_key(match) for match in matches if match}
+    if len(periods) == 1:
+        return {"release_family": CPI_FAMILY, "reference_period": periods.pop()}
+    # Keep conflicting editions out of the untagged-title fallback.
+    return {"release_family": CPI_FAMILY} if periods or doc["source"] == "bls" else {}

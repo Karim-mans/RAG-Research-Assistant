@@ -1,17 +1,18 @@
 from contextlib import closing
 from datetime import date
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from docling_core.types.doc import DocItemLabel, DoclingDocument
-
-from scripts.ingest import refresh
-from scripts.ingestion import bls, fed, pdf, steo
-from scripts.ingest_ons_cpi import read_bulletin
+from scripts.ingestion.cli import refresh
+from scripts.ingestion import pdf
+from scripts.ingestion.collectors import bls, eia_news, eia_steo, fed, ons
+from scripts.ingestion.collectors.ons import read_bulletin
 from scripts.ingestion.common import Collection
+from scripts.ingestion.evidence import unprepared_files
 from scripts.ingestion.storage import prepare_database, store_asset
 
 
@@ -53,9 +54,10 @@ class CollectorTest(unittest.TestCase):
         raw = b"%PDF-release"
         source = {"publisher": "BLS", "series_ids": [], "access": [{"role": "Backfill", "url": "https://example.org/"}]}
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
             run = Collection(db, Path(tmp), day, day, lambda url: raw if url.endswith(".pdf") else archive)
-            with patch.object(bls, "source_entry", return_value=source), patch.object(pdf, "parse_download",
-                    return_value=(DoclingDocument(name="report"), Path(tmp) / "doc.json")):
+            with patch.object(bls, "source_entry", return_value=source), \
+                    patch.object(pdf, "parse_download", side_effect=AssertionError("Collection must not parse PDFs")):
                 bls.collect(run)
             row = db.execute("SELECT metadata_json->>'$.title', local_path FROM source_assets").fetchone()
             self.assertEqual(row[0], "New release title")
@@ -65,10 +67,53 @@ class CollectorTest(unittest.TestCase):
         listing = b"<table><tr><td>April 2025</td><td>04/10/2025</td><td><a href='report.pdf'>Report</a></td></tr></table>"
         day = date(2025, 4, 10)
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
             run = Collection(db, Path(tmp), day, day, lambda url: b"%PDF-text" if url.endswith(".pdf") else listing)
-            with patch.object(pdf, "parse_download", return_value=(DoclingDocument(name="release"), Path(tmp) / "parsed.json")):
-                steo.collect(run)
-            self.assertEqual(db.execute("SELECT edition,kind FROM steo_assets").fetchone(), ("2025-04", "report"))
+            with patch.object(pdf, "parse_download", side_effect=AssertionError("Collection must not parse PDFs")):
+                eia_steo.collect(run)
+            row = db.execute("""SELECT kind, metadata_json->>'$.edition', metadata_json->>'$.released_on'
+                                FROM source_assets WHERE source_id='eia_steo' AND kind='report'""").fetchone()
+            self.assertEqual(row, ("report", "2025-04", "2025-04-10"))
+
+    def test_feed_collection_leaves_the_resume_checkpoint_unchanged(self):
+        windows = []
+        with tempfile.TemporaryDirectory() as tmp, patch.object(eia_news, "recent", lambda run: windows.append(run.since)):
+            db = Path(tmp) / "records.sqlite3"
+            refresh("eia_news", None, date(2025, 1, 3), db, recent=True)
+            with self.assertRaisesRegex(ValueError, "no current feed"):
+                refresh("fed", None, date(2025, 1, 3), db, recent=True)
+            with closing(sqlite3.connect(db)) as saved:
+                self.assertIsNone(saved.execute("SELECT * FROM source_refresh_state").fetchone())
+        self.assertEqual(windows, [date.min])
+
+    def test_ons_collects_each_release_edition_through_the_shared_collection(self):
+        listing = b"""<li><h2><a data-gtm-search-result-release-date="20250521"
+                      href="/bulletins/consumerpriceinflation/april2025">April</a></h2></li>"""
+        current = b"""<main><h1>Consumer price inflation, UK: April 2025</h1><p>CPI rose by 3.5%.</p>
+                      <a href="/bulletins/consumerpriceinflation/april2025/previous/v1">Previous</a></main>"""
+        original = b"<main><h1>Consumer price inflation, UK: April 2025</h1><p>CPI rose by 3.4%.</p></main>"
+
+        def read(url):
+            if url.endswith("/previousreleases"):
+                return listing
+            if "/timeseries/" in url:
+                return json.dumps({"description": {"cdid": url.split("/")[-3].upper()}}).encode()
+            return original if url.endswith("/previous/v1") else current
+
+        day = date(2025, 5, 21)
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            run = Collection(db, Path(tmp), day, day, read)
+            ons.collect(run)
+            ons.collect(run)
+            self.assertEqual((run.processed, run.added), (4, 2))
+            self.assertEqual(db.execute("SELECT document_id, published_on FROM document_metadata ORDER BY 1").fetchall(),
+                             [("ons:april2025", "2025-05-21"), ("ons:april2025:previous/v1", "2025-05-21")])
+            rows = db.execute("""SELECT metadata_json->>'$.series_id', local_path FROM source_assets
+                                 WHERE source_id='ons' AND kind='index_series' ORDER BY 1""").fetchall()
+            self.assertEqual([series for series, _ in rows], ["D7G7", "L55O"])
+            for series, path in rows:
+                self.assertEqual(json.loads(Path(path).read_bytes())["description"]["cdid"], series)
 
     def test_ons_accepts_a_bulletin_without_the_expected_title_or_rate_phrasing(self):
         raw = b"<main><h1>A newly titled release</h1><p>The measurement method changed.</p></main>"
@@ -100,6 +145,7 @@ class CollectorTest(unittest.TestCase):
 
     def test_asset_revision_keeps_both_files_and_retries_deduplicate(self):
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
             def save(raw):
                 return store_asset(db, Path(tmp), "ofgem", "rate_workbook", "https://example.org/rates",
                                    raw, Path("ofgem"), "rates.xlsx", {"effective_from": "2025-04-01"})[0]
@@ -110,12 +156,39 @@ class CollectorTest(unittest.TestCase):
             self.assertEqual(revised.read_bytes(), b"edition two")
             self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 2)
 
-    def test_existing_pdf_asset_gains_a_parsed_file_on_refresh(self):
+    def test_repeated_asset_registration_keeps_the_original_record(self):
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
             args = (db, Path(tmp), "ofgem", "cap_table", "https://example.org/r.pdf",
                     b"same PDF", Path("ofgem"), "r.pdf")
-            store_asset(*args, {"archive_label": "Price caps"})
-            store_asset(*args, {"parsed_file": "r.pdf.json"})
-            rows = db.execute("""SELECT metadata_json->>'$.archive_label', metadata_json->>'$.parsed_file'
-                                 FROM source_assets""").fetchall()
-            self.assertEqual(rows, [("Price caps", "r.pdf.json")])
+            _, _, first = store_asset(*args, {"archive_label": "Price caps"})
+            store_asset(*args, {"archive_label": "Renamed link"})
+            rows = db.execute("SELECT metadata_json->>'$.archive_label', retrieved_at FROM source_assets").fetchall()
+            self.assertEqual(rows, [("Price caps", first)])
+
+    def test_each_run_prepares_downloaded_files_for_indexing(self):
+        pending = []
+
+        def collect(run):
+            run.asset("fed", "projections", "https://example.org/sep.json", b'{"rate": 4.25}', Path("fed"), "sep.json",
+                      title="Projections")
+            pending.append(unprepared_files(run.db))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fed, "collect", collect):
+            db_path = Path(tmp) / "records.sqlite3"
+            refresh("fed", date(2025, 1, 1), date(2025, 1, 2), db_path)
+            with closing(sqlite3.connect(db_path)) as db:
+                self.assertEqual(unprepared_files(db), 0)
+                self.assertEqual(db.execute("""SELECT source_id, title, document_type FROM document_metadata""").fetchall(),
+                                 [("fed", "Projections", "source_file")])
+        self.assertEqual(pending, [1])
+
+    def test_failed_preparation_still_records_the_collection_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "records.sqlite3"
+            with patch.object(fed, "collect", lambda run: None), \
+                    patch("scripts.ingestion.cli.prepare_files", side_effect=ValueError("unreadable file")):
+                with self.assertRaisesRegex(ValueError, "unreadable"):
+                    refresh("fed", date(2025, 1, 1), date(2025, 1, 2), db_path)
+            with closing(sqlite3.connect(db_path)) as db:
+                self.assertEqual(db.execute("SELECT * FROM source_refresh_state").fetchall(), [("fed", "2025-01-02")])

@@ -1,0 +1,96 @@
+"""Select failed metrics and persist a single-run investigation for either trigger."""
+
+from hashlib import sha256
+import json
+import math
+import os
+from pathlib import Path
+import re
+
+from filelock import FileLock
+
+from evals.answer_quality.files import METRICS, RUN_DIR, THRESHOLD, read_rows
+from scripts.ingestion.pdf import write_json
+from scripts.security_patterns import redact_pii
+
+
+def thresholds():
+    raw = os.getenv("RAG_INVESTIGATE_THRESHOLDS")
+    values = json.loads(raw) if raw is not None else {"faithfulness": THRESHOLD, "correctness": THRESHOLD}
+    if not isinstance(values, dict) or any(
+        name not in METRICS or type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1
+        for name, value in values.items()
+    ):
+        raise ValueError(f"RAG_INVESTIGATE_THRESHOLDS must map metric names {METRICS} to numbers from 0 to 1.")
+    return values
+
+
+def live_folder(run_id):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
+        raise ValueError("Invalid live run ID.")
+    return Path(os.getenv("RAG_LIVE_RUN_DIR") or RUN_DIR / "live").expanduser() / run_id
+
+
+def resolve_folder(run_id, run_dir=None):
+    if run_dir is not None:
+        return Path(run_dir)
+    live = live_folder(run_id)
+    return live if (live / "answers.jsonl").is_file() else Path(os.getenv("RAG_EVAL_RUN_DIR") or RUN_DIR)
+
+
+def metric_findings(row, limits):
+    return {key: {"score": row[key], "threshold": limit, "reason": (row.get("reasons") or {}).get(key)}
+            for key, limit in limits.items() if row.get(key) is not None}
+
+
+def dispatch(folder, run_id, trigger, *, archive=None, **comparison):
+    from .agent import investigate
+
+    comparison = {k: v for k, v in comparison.items() if v is not None}
+    manifest = folder / "financebench.json"
+    if not archive and manifest.is_file() and json.loads(manifest.read_text()).get("dataset") == "FinanceBench":
+        from evals.financebench.prepare import ARCHIVE
+        archive = ARCHIVE
+    encoded = json.dumps([run_id, trigger, str(archive or ""), comparison], sort_keys=True, default=str)
+    target = folder / "investigations" / (sha256(encoded.encode()).hexdigest() + ".json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(target) + ".lock"):
+        if target.is_file():
+            return json.loads(target.read_text(encoding="utf-8"))
+        result = investigate(run_id, json.dumps(trigger, ensure_ascii=False), run_dir=folder,
+                             archive=archive, **comparison)
+        record = {"run_id": run_id, "trigger": trigger, "diagnosis": result.model_dump()}
+        write_json(target, record)
+        return record
+
+
+def automatic(folder, row, limits):
+    failures = {k: v for k, v in metric_findings(row, limits).items() if v["score"] < v["threshold"]}
+    if failures:
+        trigger = {"type": "metric_failure", "judge": row.get("judge"), "metrics": failures}
+        if "correctness" in failures and row.get("expected_answer"):
+            trigger["grading_reference"] = redact_pii(row["expected_answer"])
+        return dispatch(folder, row["run_id"], trigger, archive=row.get("archive"))
+    return None
+
+
+def feedback(run_id, reason, *, run_dir=None, archive=None, **comparison):
+    from .data import load_run
+
+    reason = redact_pii(reason.strip())
+    if not reason:
+        raise ValueError("Describe what was unsatisfactory about this answer.")
+    folder = resolve_folder(run_id, run_dir)
+    run = load_run(folder / "answers.jsonl", run_id)
+    trigger = {"type": "user_feedback", "reason": reason}
+    for name in ("scores.jsonl", "scores.partial.jsonl"):
+        if (folder / name).is_file():
+            row = next((r for r in read_rows(folder / name) if r.get("run_id") == run_id), None)
+            if row:
+                trigger["judge"] = row.get("judge")
+                trigger["scores"] = {key: {"score": row[key], "reason": row.get("reasons", {}).get(key)}
+                                     for key in METRICS if row.get(key) is not None}
+                if "correctness" in trigger["scores"] and row.get("expected_answer"):
+                    trigger["grading_reference"] = redact_pii(row["expected_answer"])
+                break
+    return dispatch(folder, run_id, trigger, archive=archive or run.get("archive"), **comparison)

@@ -224,3 +224,9 @@ __marimo__/
 
 # Local ingestion snapshots
 /data/
+
+# Local LangGraph Studio threads and checkpoints
+/.langgraph_api/
+
+# Generated DeepEval session files
+/.deepeval/

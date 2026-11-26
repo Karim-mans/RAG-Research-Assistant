@@ -39,6 +39,22 @@ def fetch(url):
         time.sleep(max(1, delay))
 
 
+def paced(read, seconds):
+    """Space out the start of consecutive requests for publishers that ask for a low request rate."""
+    if not seconds:
+        return read
+    last = None
+
+    def wrapped(url):
+        nonlocal last
+        if last is not None:
+            time.sleep(max(0.0, last + seconds - time.monotonic()))
+        last = time.monotonic()
+        return read(url)
+
+    return wrapped
+
+
 def source_entry(source):
     catalog = json.loads((ROOT / "sources.json").read_text())["sources"]
     return next(record for record in catalog if record["id"] == source)
@@ -55,6 +71,17 @@ def parse_html(raw):
 
 def clean_text(element):
     return " ".join(" ".join(element.itertext()).split())
+
+
+def table_rows(table, text=clean_text):
+    """Cell records for each row of an HTML table in document order. A row without cells stays as [].
+
+    Collectors apply their own caption, nesting and empty-row rules on top. Those rules are part of every
+    saved snapshot's content hash, so changing one makes unchanged pages look like publisher revisions.
+    """
+    return [[{"text": text(cell), "element": cell.tag, "rowspan": cell.get("rowspan", "1"),
+              "colspan": cell.get("colspan", "1")} for cell in row.xpath("./th|./td")]
+            for row in table.xpath("./thead/tr|./tbody/tr|./tfoot/tr|./tr")]
 
 
 def links(node, url):
@@ -88,11 +115,7 @@ def extract_body(doc, roots):
             if line and (not doc["paragraphs"] or doc["paragraphs"][-1] != line):
                 doc["paragraphs"].append(line)
         for table in root.xpath(".//table[not(ancestor::table)]"):
-            rows = []
-            for row in table.xpath("./thead/tr|./tbody/tr|./tfoot/tr|./tr"):
-                rows.append([{"text": clean_text(cell), "element": cell.tag,
-                              "rowspan": cell.get("rowspan", "1"), "colspan": cell.get("colspan", "1")}
-                             for cell in row.xpath("./th|./td")])
+            rows = table_rows(table)
             if any(rows):
                 caption = " ".join(clean_text(c) for c in table.xpath("./caption"))
                 doc["tables"].append({"ordinal": len(doc["tables"]) + 1, "caption": caption or None, "rows": rows})

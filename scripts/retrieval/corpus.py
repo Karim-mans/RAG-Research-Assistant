@@ -1,0 +1,93 @@
+"""Local passage text, stable citation IDs and release metadata."""
+
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import date
+from itertools import batched
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+
+from filelock import FileLock
+
+
+@dataclass
+class Passage:
+    id: str
+    text: str
+    metadata: dict
+
+
+@dataclass(frozen=True)
+class SearchFilters:
+    """Publisher, publication-date and snapshot limits, resolved against the corpus's releases table."""
+
+    source_id: str | None = None
+    published_from: str | None = None
+    published_through: str | None = None
+    snapshots: tuple[int, ...] | None = None
+
+    def __post_init__(self):
+        for value in (self.published_from, self.published_through):
+            if value is not None and date.fromisoformat(value).isoformat() != value:
+                raise ValueError("Use ISO publication dates (YYYY-MM-DD).")
+        if self.published_from and self.published_through and self.published_from > self.published_through:
+            raise ValueError("The publication start date must precede or equal the end date.")
+
+    def snapshot_ids(self, db):
+        conditions, values = [], []
+        for condition, value in (("source_id = ?", self.source_id), ("published_on >= ?", self.published_from),
+                                 ("published_on <= ?", self.published_through)):
+            if value is not None:
+                conditions.append(condition)
+                values.append(value)
+        if self.snapshots is not None:
+            conditions.append("snapshot_id IN (SELECT value FROM json_each(?))")
+            values.append(json.dumps(self.snapshots))
+        if not conditions:
+            return None
+        sql = "SELECT snapshot_id FROM releases WHERE " + " AND ".join(conditions)
+        return [row[0] for row in db.execute(sql, values)]
+
+
+def corpus_path(archive: Path) -> Path:
+    return archive.with_suffix(".passages.sqlite3")
+
+
+def open_corpus(path):
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+
+
+def read_passages(db):
+    for key, text, metadata in db.execute("SELECT id, text, metadata FROM passages ORDER BY position"):
+        yield Passage(key, text, json.loads(metadata))
+
+
+def save_corpus(path, records):
+    """Replace the text corpus only when all positions and IDs have been written."""
+    with FileLock(str(path) + ".lock"), TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        with closing(sqlite3.connect(staged)) as db, db:
+            db.execute("""CREATE TABLE passages(position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL,
+                        text TEXT NOT NULL, snapshot_id INTEGER NOT NULL, metadata TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE releases(snapshot_id INTEGER PRIMARY KEY, source_id TEXT, published_on TEXT,
+                        release_family TEXT, reference_period TEXT)""")
+            count = 0
+            for batch in batched(records, 512):
+                rows, releases = [], {}
+                for position, record in enumerate(batch, count):
+                    # Monthly edition metadata belongs to the release, regardless of its passage count.
+                    meta = record.metadata.copy()
+                    family = meta.pop("release_family", None)
+                    period = meta.pop("reference_period", None)
+                    snapshot = meta["snapshot_id"]
+                    rows.append((position, record.id, record.text, snapshot, json.dumps(meta, ensure_ascii=False)))
+                    releases[snapshot] = (snapshot, meta["source_id"], meta.get("published_on"), family, period)
+                db.executemany("INSERT INTO passages VALUES(?, ?, ?, ?, ?)", rows)
+                db.executemany("INSERT OR IGNORE INTO releases VALUES(?, ?, ?, ?, ?)", releases.values())
+                count += len(rows)
+            db.execute("CREATE INDEX by_release_period ON releases(source_id, release_family, reference_period)")
+            db.execute("CREATE INDEX by_snapshot ON passages(snapshot_id)")
+        staged.replace(path)
+    return count

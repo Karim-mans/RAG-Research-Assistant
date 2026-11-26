@@ -5,9 +5,11 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from scripts import ingest_eia as eia
+from scripts.ingestion.collectors import eia_news as eia
+from scripts.ingestion.common import Collection
+from scripts.ingestion.storage import prepare_database, store_article
 
 
 URL = f"{eia.ARTICLE}?id=42"
@@ -44,8 +46,8 @@ class EiaTest(unittest.TestCase):
           <pubDate>Thu, 02 Jan 2025 09:00:00 EST</pubDate></item></channel></rss>"""
         archive = b"""<ul><li><span class="date">January 2, 2025</span>
           <h2><a href="detail.php?id=42">Storage report</a></h2></li></ul>"""
-        with patch.object(eia, "fetch", side_effect=[feed, archive]):
-            items = list(eia.feed_articles("https://www.eia.gov/feed", "https://www.eia.gov/todayinenergy/archive.php"))
+        read = Mock(side_effect=[feed, archive])
+        items = list(eia.feed_articles(read, "https://www.eia.gov/feed", "https://www.eia.gov/todayinenergy/archive.php"))
         stamp = datetime(2025, 1, 2, 14, tzinfo=timezone.utc)
         self.assertEqual(items, [(stamp, "Storage report", URL)])
         meta = eia.parse_article(ARTICLE, URL, items[0][0])["metadata"]
@@ -54,19 +56,20 @@ class EiaTest(unittest.TestCase):
     def test_repeat_correction_and_reversion(self):
         changed = ARTICLE.replace(b"400 Bcf.", b"401 Bcf.")
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "test.sqlite3"
-            with patch.object(eia, "fetch", side_effect=[ARTICLE, ARTICLE, changed, ARTICLE]):
+            read = Mock(side_effect=[ARTICLE, ARTICLE, changed, ARTICLE])
+            with sqlite3.connect(Path(tmp) / "test.sqlite3") as db:
+                prepare_database(db)
+                run = Collection(db, Path(tmp), DAY, DAY, read)
                 for _ in range(4):
-                    eia.ingest([(DAY, "Storage report", URL)], path)
-            with sqlite3.connect(path) as db:
+                    eia.save_articles(run, [(DAY, "Storage report", URL)])
                 versions = db.execute("SELECT raw_html FROM snapshots ORDER BY id").fetchall()
             self.assertEqual(versions, [(ARTICLE,), (changed,), (ARTICLE,)])
+            self.assertEqual((run.processed, run.added), (4, 3))
 
     def test_incomplete_rss_date_uses_linked_article_date(self):
         feed = f"""<rss><channel><item><title>Storage report</title><link>{URL}</link>
           <pubDate>Thu, 02 Jan 09:00:00 EST</pubDate></item></channel></rss>""".encode()
-        with patch.object(eia, "fetch", return_value=feed):
-            (expected, _, url), = eia.feed_articles("https://www.eia.gov/feed", "unused")
+        (expected, _, url), = eia.feed_articles(lambda _: feed, "https://www.eia.gov/feed", "unused")
         self.assertIsNone(expected)
         doc = eia.parse_article(ARTICLE, url, expected)
         self.assertEqual(doc["published_on"], "2025-01-02")
@@ -103,13 +106,13 @@ class EiaTest(unittest.TestCase):
                        content_hash TEXT, document_json TEXT, raw_html BLOB)""")
             db.execute("INSERT INTO snapshots VALUES (7, ?, ?, ?, ?, ?)", (URL, retrieved, digest, body, ARTICLE))
             db.commit()
-            with patch.object(eia, "fetch", side_effect=AssertionError("Migration must be offline")):
-                self.assertEqual(eia.prepare_database(db), 1)
-                self.assertEqual(eia.prepare_database(db), 0)
-            self.assertFalse(eia.store_article(db, doc, ARTICLE))
+            with patch("scripts.ingestion.common.urlopen", side_effect=AssertionError("Migration must be offline")):
+                self.assertEqual(prepare_database(db), 1)
+                self.assertEqual(prepare_database(db), 0)
+            self.assertFalse(store_article(db, doc, ARTICLE))
             stamp = datetime(2025, 1, 2, 14, tzinfo=timezone.utc)
-            self.assertFalse(eia.store_article(db, eia.parse_article(ARTICLE, URL, stamp), ARTICLE))
-            self.assertFalse(eia.store_article(db, doc, ARTICLE))
+            self.assertFalse(store_article(db, eia.parse_article(ARTICLE, URL, stamp), ARTICLE))
+            self.assertFalse(store_article(db, doc, ARTICLE))
             self.assertEqual(db.execute("SELECT id, url, retrieved_at, content_hash, raw_html FROM snapshots")
                              .fetchall(), [(7, URL, retrieved, digest, ARTICLE)])
             self.assertEqual(db.execute("SELECT document_id, published_at, updated_at FROM document_metadata")

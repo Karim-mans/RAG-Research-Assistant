@@ -1,12 +1,13 @@
 """Read PDF page text or explicitly export a structured Docling document.
 
 From the repository root:
-    python -m scripts.ingestion.pdf data/research_sources/bls/2025-04.pdf --pages 9 9 --format markdown
+    uv run python -m scripts.ingestion.pdf data/research_sources/bls/2025-04.pdf --pages 9 9 --format markdown
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
@@ -109,7 +110,7 @@ def write_json(target, value):
         temp.unlink(missing_ok=True)
 
 
-def read_pages(raw, page_range=None, force_ocr=False):
+def read_pages(raw, page_range=None, force_ocr=False, *, allow_ocr=True):
     """Yield physical page numbers and text, including empty pages."""
     with pdfium.PdfDocument(raw) as document:
         first, last = page_range or (1, len(document))
@@ -123,7 +124,7 @@ def read_pages(raw, page_range=None, force_ocr=False):
                     text = textpage.get_text_bounded().replace("\r\n", "\n").strip()
                 finally:
                     textpage.close()
-                use_ocr = force_ocr or _needs_ocr(page, text)
+                use_ocr = force_ocr or (allow_ocr and _needs_ocr(page, text))
             finally:
                 page.close()
             method = "native"
@@ -148,11 +149,16 @@ def parse_download(raw: bytes, url: str, data_dir: Path) -> tuple[list[dict], Pa
 def table_pages(parsed: DoclingDocument):
     """Keep structured rows with their page, headings and nearest group label."""
     pages = {n: {"rows": [], "notes": []} for n in parsed.pages}
-    for table_id, table in enumerate(parsed.tables, 1):
+    # Tables are numbered within their page, so a page reads the same in a multi-page conversion.
+    per_page = Counter()
+    for table in parsed.tables:
         numbers = {p.page_no for p in table.prov}
         if len(numbers) != 1:
             continue
-        page = pages.setdefault(numbers.pop(), {"rows": [], "notes": []})
+        number = numbers.pop()
+        per_page[number] += 1
+        table_id = per_page[number]
+        page = pages.setdefault(number, {"rows": [], "notes": []})
         data = table.data
         headers = [[] for _ in range(data.num_cols)]
         for cell in data.table_cells:

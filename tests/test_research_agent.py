@@ -1,21 +1,38 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
+from threading import Barrier
 from types import SimpleNamespace
+from uuid import uuid4
 import unittest
 from unittest.mock import Mock, patch
 
-from scripts import research_agent as agent
+import httpx
+from langchain_core.messages import AIMessage
+from openai import OpenAI
+
+from scripts import monitoring
+from scripts.research_agent.runner import ask
+from scripts.research_agent.utils.citations import INSUFFICIENT, cited_answer
+from scripts.research_agent.utils.nodes import MAX_RETRIEVALS
+from scripts.research_agent.utils.objects import Claim, Finish
+from scripts.research_agent.utils.tools import TOOLS
+from scripts.research_agent.utils import evidence
 
 
 def response(name, **args):
-    call = SimpleNamespace(type="function_call", name=name, arguments=json.dumps(args), call_id="test")
-    return SimpleNamespace(status="completed", output=[call])
+    return AIMessage(content=[], tool_calls=[{"name": name, "args": args, "id": str(uuid4())}],
+                     response_metadata={"status": "completed"})
 
 
 class AgentTests(unittest.TestCase):
     def setUp(self):
+        self.reranker = self.enterContext(patch("scripts.retrieval.rerank.cohere_client")).return_value
+        self.reranker.rerank.side_effect = lambda **kw: SimpleNamespace(
+            results=[SimpleNamespace(index=i, relevance_score=1.0) for i in range(kw["top_n"])])
         self.collection = Mock()
         self.collection.count.return_value = 1
         self.meta = dict(snapshot_id=2, content_hash="abc", canonical_url="https://example.com/gas",
@@ -25,9 +42,82 @@ class AgentTests(unittest.TestCase):
             "ids": [["doc:2:abc:1"]], "documents": [["Working gas stocks increased."]],
             "metadatas": [[self.meta]], "distances": [[0.25]],
         }
-        self.client = Mock()
+
+    def mock_model(self):
+        self.llm = self.enterContext(patch("scripts.research_agent.utils.nodes.llm"))
+        self.invoke = self.llm.bind_tools.return_value.invoke
+
+    def test_graph_executes_registered_langchain_tools(self):
+        from langchain_core.callbacks import BaseCallbackHandler
+        from langchain_core.messages import HumanMessage
+        from langchain_core.tools import BaseTool
+        from scripts.research_agent.agent import graph
+        from scripts.research_agent.utils import coverage
+        from scripts.research_agent.utils.states import AgentContext
+
+        for selected in [*TOOLS, coverage.planned_search, coverage.revised_finish, coverage.assess_coverage]:
+            self.assertIsInstance(selected, BaseTool)
+            self.assertNotIn("config", selected.tool_call_schema.model_fields)
+
+        calls = []
+
+        class ToolCalls(BaseCallbackHandler):
+            def on_tool_start(self, serialized, input_str, *, inputs, **kwargs):
+                calls.append((serialized["name"], inputs))
+
+        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="off"))
+        self.mock_model()
+        claim = {"ref": "P2.1", "quote": "stocks increased", "statement": "Stocks increased."}
+        self.invoke.side_effect = [response("search_articles", query="stocks"),
+                                   response("finish_answer", claims=[claim], limitation=None)]
+        ctx = AgentContext(collection=self.collection, db_path=Path("."), client=None, run=monitoring.AgentRun("test"),
+                           keywords=None, filters=None)
+        result = graph.invoke({"messages": [HumanMessage(content="What happened to gas stocks?")]},
+                              context=ctx, config={"callbacks": [ToolCalls()]})
+        self.assertEqual(calls, [("search_articles", {"query": "stocks"}),
+                                 ("finish_answer", {"claims": [claim], "limitation": None})])
+        self.assertIn("Stocks increased. [P2.1]", result["answer"])
+
+    def test_studio_thread_runs_each_question_with_fresh_evidence(self):
+        from langgraph.checkpoint.memory import InMemorySaver
+        from langsmith.utils import tracing_is_enabled
+        from scripts.research_agent import studio
+
+        self.mock_model()
+        review_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, OPENAI_API_KEY="offline", RAG_INVESTIGATE_THRESHOLDS="{}",
+                                    RAG_LIVE_RUN_DIR=review_dir))
+        self.enterContext(patch("scripts.research_agent.runner.article_embedder"))
+        chroma = self.enterContext(patch("scripts.research_agent.runner.chromadb.PersistentClient"))
+        chroma.return_value.get_collection.return_value = self.collection
+        archive_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("scripts.research_agent.runner.ROOT", archive_dir))
+        runtime = SimpleNamespace(access_context="threads.create_run")
+        memory = InMemorySaver()
+        config = {"configurable": {"thread_id": "studio-test"}}
+        results = []
+        for question in ("Gas stocks rose.", "Oil stocks fell."):
+            self.collection.query.return_value["documents"] = [[question]]
+            replies = iter([response("search_articles", query=question),
+                            response("finish_answer", claims=[dict(statement=question, ref="P2.1", quote=question)],
+                                     limitation=None)])
+
+            def respond(messages, **kwargs):
+                self.assertFalse(tracing_is_enabled())
+                return next(replies)
+
+            self.invoke.side_effect = respond
+            with self.assertLogs(monitoring.logger) as logs, studio.make_graph(runtime) as workflow:
+                graph = workflow.builder.compile(checkpointer=memory)
+                results.append(graph.invoke({"question": question}, config))
+            self.assertEqual(json.loads(logs.records[0].getMessage())["outcome"], "cited_answer")
+            self.assertIn(question, results[-1]["answer"])
+            self.assertEqual(len(results[-1]["trace"]), 2)
+        self.assertNotIn("Gas stocks rose.", results[1]["answer"])
+        self.assertNotEqual(results[0]["run_id"], results[1]["run_id"])
 
     def test_model_can_expand_evidence_and_cite_the_exact_snapshot(self):
+        self.mock_model()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "articles.sqlite3"
             db = sqlite3.connect(path)
@@ -37,41 +127,65 @@ class AgentTests(unittest.TestCase):
                        (self.meta["canonical_url"], json.dumps({"paragraphs": paragraphs})))
             db.commit()
             db.close()
-            self.client.responses.create.side_effect = [
+            self.invoke.side_effect = [
                 response("search_articles", query="working gas stocks"),
                 response("read_context", ref="P2.1"),
                 response("finish_answer", claims=[dict(statement=paragraphs[0], ref="P2.1-context",
                                                        quote="stocks were 3,810 Bcf.")], limitation=""),
             ]
-            result = agent.ask("How much gas?", self.collection, path, self.client)
+            result = ask("How much gas?", self.collection, path)
+        self.reranker.rerank.assert_called_once()
+        self.assertIn("Cohere", result.trace[0])
         self.assertIn("3,810 Bcf.", result.answer)
         self.assertIn("paragraphs 1–3", result.answer)
         self.assertIn("P2.1 0.7500", result.trace[0])
         self.assertIn(self.meta["canonical_url"], result.answer)
 
     def test_citation_correction_rejects_unknown_refs_and_fabricated_quotes(self):
+        self.mock_model()
         bad_ref = dict(statement="Storage rose.", ref="P99.1", quote="stocks increased.")
         bad_quote = dict(statement="Storage rose.", ref="P2.1", quote="stocks doubled.")
-        self.client.responses.create.side_effect = [
+        self.invoke.side_effect = [
             response("search_articles", query="gas"), response("finish_answer", claims=[bad_ref], limitation=""),
             response("finish_answer", claims=[bad_quote], limitation=""),
         ]
-        result = agent.ask("What happened?", self.collection, Path("."), self.client)
+        with self.assertLogs(monitoring.logger) as log:
+            result = ask("What happened?", self.collection, Path("."))
+        summary = json.loads(log.records[0].getMessage())
+        self.assertEqual((summary["outcome"], summary["citation_repairs"]), ("citation_failure", 1))
         self.assertIn("could not produce verifiable citations", result.answer)
         self.assertNotIn("Storage rose", result.answer)
         self.assertIn("citation correction", result.trace[-2])
 
+    def test_citation_repair_identifies_the_source_and_accepts_a_corrected_quote(self):
+        self.mock_model()
+        claim = dict(statement="Gas stocks increased.", ref="P2.1", quote="invented quote")
+        self.invoke.side_effect = [
+            response("search_articles", query="gas stocks"),
+            response("finish_answer", claims=[claim], limitation=None),
+            response("finish_answer", claims=[dict(claim, quote="gas stocks increased.")], limitation=None),
+        ]
+        result = ask("How did gas stocks change?", self.collection, Path("."))
+        repair = json.loads(self.invoke.call_args.args[0][-1].content)
+        self.assertIn("P2.1 needs an exact supporting quote", repair["error"])
+        self.assertEqual(repair["available_refs"], ["P2.1"])
+        self.assertIn("Gas stocks increased. [P2.1]", result.answer)
+
     def test_agent_can_search_again_and_must_finish_at_the_limit(self):
-        self.client.responses.create.side_effect = [
-            *(response("search_articles", query=f"follow-up {i}") for i in range(agent.MAX_RETRIEVALS)),
+        self.mock_model()
+        self.invoke.side_effect = [
+            *(response("search_articles", query=f"follow-up {i}") for i in range(MAX_RETRIEVALS)),
             response("finish_answer", claims=[], limitation=""),
         ]
-        result = agent.ask("An uncovered question", self.collection, Path("."), self.client)
-        self.assertEqual(self.collection.query.call_count, agent.MAX_RETRIEVALS)
-        self.assertEqual(self.client.responses.create.call_args.kwargs["tool_choice"]["name"], "finish_answer")
-        self.assertEqual(result.answer, agent.INSUFFICIENT)
+        with self.assertLogs(monitoring.logger) as log:
+            result = ask("An uncovered question", self.collection, Path("."))
+        self.assertEqual(json.loads(log.records[0].getMessage())["outcome"], "insufficient_evidence")
+        self.assertEqual(self.collection.query.call_count, MAX_RETRIEVALS)
+        self.assertEqual(self.llm.bind_tools.call_args.kwargs["tool_choice"], "finish_answer")
+        self.assertEqual(result.answer, INSUFFICIENT)
 
     def test_agent_returns_cold_page_link_and_can_answer_a_warm_table(self):
+        self.mock_model()
         meta = {**self.meta, "pdf_page": 8, "evidence_type": "pdf_text"}
         self.collection.query.return_value["metadatas"] = [[meta]]
         key = "P2.1"
@@ -84,18 +198,201 @@ class AgentTests(unittest.TestCase):
             else:
                 result = {key + "-page": dict(source, evidence_type="unverified", text="Table extraction is running locally.")}
                 claims = []
-            self.client.responses.create.side_effect = [
+            self.invoke.side_effect = [
                 response("search_articles", query="March rainfall"),
                 response("inspect_pdf_table", ref=key, focus="rainfall March"),
                 response("finish_answer", claims=claims, limitation=None)]
-            with self.subTest(ready=ready), patch.object(agent, "inspect_pdf_table", return_value=result) as lookup:
-                answer = agent.ask("What was March rainfall?", self.collection, Path("."), self.client).answer
+            with self.subTest(ready=ready), patch.object(evidence, "load_pdf_table_rows", return_value=result) as lookup:
+                answer = ask("What was March rainfall?", self.collection, Path(".")).answer
                 lookup.assert_called_once()
                 self.assertIn("#page=8", answer)
                 self.assertIn("17.25 mm" if ready else "unverified", answer)
 
+    def test_concurrent_questions_keep_their_evidence_and_budgets_separate(self):
+        overlap = Barrier(2)
+
+        def ask_one(question):
+            collection = Mock()
+            collection.count.return_value = 1
+            collection.query.return_value = {
+                "ids": [["doc:2:abc:1"]], "documents": [[question]], "metadatas": [[self.meta]], "distances": [[0.1]],
+            }
+
+            # Use the real SDK and LangChain serializer with an in-memory HTTP transport.
+            def respond(request):
+                payload = json.loads(request.content)
+                history = payload["input"]
+                self.assertEqual(request.url.path, "/v1/responses")
+                self.assertEqual(history[1]["content"], question)
+                self.assertEqual(payload["model"], "offline-model")
+                self.assertIs(payload["store"], False)
+                self.assertIs(payload["parallel_tool_calls"], False)
+                self.assertTrue(all(tool["strict"] for tool in payload["tools"]))
+                self.assertEqual(payload["include"], ["reasoning.encrypted_content"])
+                self.assertEqual(payload["max_output_tokens"], 1800)
+                if len(history) == 2:
+                    self.assertEqual(payload["tool_choice"]["name"], "search_articles")
+                    overlap.wait(timeout=10)
+                    name, args = "search_articles", {"query": question + " user@example.test"}
+                else:
+                    self.assertEqual(payload["tool_choice"], "required")
+                    self.assertNotIn("user@example.test", request.content.decode())
+                    self.assertEqual(history[-3]["encrypted_content"], "offline-reasoning")
+                    self.assertEqual(json.loads(history[-2]["arguments"]), {"query": question + " [EMAIL]"})
+                    self.assertEqual(history[-2]["call_id"], history[-1]["call_id"])
+                    self.assertEqual(json.loads(history[-1]["output"])["P2.1"]["text"], question)
+                    name = "finish_answer"
+                    args = {"claims": [dict(statement=question, ref="P2.1", quote=question)], "limitation": None}
+                items = [{"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "offline-reasoning"},
+                         {"type": "function_call", "id": "fc_1", "call_id": "call_" + name,
+                          "name": name, "arguments": json.dumps(args), "status": "completed"}]
+                return httpx.Response(200, json={"id": "resp_" + name, "object": "response", "created_at": 1,
+                                                 "status": "completed", "model": payload["model"], "output": items})
+
+            with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
+                with OpenAI(api_key="offline", http_client=transport, max_retries=0) as client:
+                    return ask(question, collection, Path("."), client, model="offline-model")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            gas, oil = pool.map(ask_one, ("Gas rose.", "Oil fell."))
+        self.assertNotEqual(gas.run_id, oil.run_id)
+        self.assertIn("Gas rose. [P2.1]", gas.answer)
+        self.assertIn("Oil fell. [P2.1]", oil.answer)
+
+    def test_invalid_model_decisions_stop_before_retrieval(self):
+        self.mock_model()
+        search = response("search_articles", query="gas")
+        incomplete = search.model_copy(update={"response_metadata": {"status": "incomplete"}})
+        multiple = search.model_copy(update={"tool_calls": search.tool_calls * 2})
+        wrong_first_tool = response("finish_answer", claims=[], limitation=None)
+        for reply in (incomplete, multiple, wrong_first_tool, response("unavailable")):
+            with self.subTest(reply=reply), self.assertRaises(RuntimeError):
+                self.invoke.return_value = reply
+                ask("Gas storage?", self.collection, Path("."))
+        self.collection.query.assert_not_called()
+
+    def test_coverage_retries_once_and_requires_explicit_unresolved_parts(self):
+        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="on"))
+        self.mock_model()
+        needs = [{"detail": month + " stocks", "cpi_publisher": None, "month": None}
+                 for month in ("October", "December")]
+        claim = {"ref": "P2.1", "quote": "Working gas stocks increased.", "statement": "October stocks increased."}
+        draft = {"claims": [claim], "limitation": None}
+        self.invoke.side_effect = [
+            response("search_articles", query="winter stocks", needs=needs),
+            response("finish_answer", **draft),
+            response("assess_coverage", findings=[
+                {"part": 0, "status": "answered", "support": [{"ref": "P2.1", "quote": claim["quote"]}]},
+                {"part": 1, "status": "answered", "support": [{"ref": "P2.1", "quote": "fabricated"}]},
+            ], followup={"query": "December stocks"}),
+            response("finish_answer", **draft, resolutions=[{"part": 1, "status": "unresolved", "support": []}]),
+        ]
+        result = ask("Compare October and December stocks.", self.collection, Path("."))
+        choices = [call.kwargs["tool_choice"] for call in self.llm.bind_tools.call_args_list]
+        self.assertEqual(choices, ["search_articles", "required", "assess_coverage", "finish_answer"])
+        self.assertEqual(self.reranker.rerank.call_count, 2)
+        revision = self.invoke.call_args.args[0]
+        self.assertEqual([m.tool_calls[0]["args"]["query"] for m in revision if isinstance(m, AIMessage)],
+                         ["December stocks", "winter stocks"])
+        self.assertNotIn("fabricated", str(revision))
+        self.assertIn("Coverage check → search.", result.trace)
+        self.assertIn("Evidence gap:", result.answer)
+        self.assertIn("December stocks", result.answer)
+
+    def test_coverage_revises_from_existing_sources_without_search(self):
+        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="on"))
+        self.mock_model()
+        needs = [{"detail": "Level and trend in gas stocks", "cpi_publisher": None, "month": None}]
+        quote = "Working gas stocks increased."
+        support = {"ref": "P2.1", "quote": quote}
+        self.invoke.side_effect = [
+            response("search_articles", query="gas stocks", needs=needs),
+            response("finish_answer", claims=[], limitation=None),
+            response("assess_coverage", findings=[{"part": 0, "status": "omitted", "support": [support]}], followup=None),
+            response("finish_answer", claims=[{**support, "statement": quote}], limitation=None,
+                     resolutions=[{"part": 0, "status": "answered", "support": [support]}]),
+        ]
+        result = ask("Compare stocks.", self.collection, Path("."))
+        self.assertEqual(self.reranker.rerank.call_count, 1)
+        self.assertIn("Coverage check → revise.", result.trace)
+        self.assertNotIn("Evidence gap:", result.answer)
+
+    def test_coverage_uses_metadata_for_a_reported_missing_edition(self):
+        from scripts.research_agent.utils.coverage import check
+        from scripts.research_agent.utils.objects import Finish
+
+        needs = [{"detail": f"US annual CPI in {m}", "cpi_publisher": "bls", "month": m}
+                 for m in ("2025-09", "2025-10")]
+        run = monitoring.AgentRun("offline", coverage={"needs": needs, "unavailable_editions": [["bls", "2025-10"]]})
+        evidence = {"P1": {"source_id": "bls", "reference_period": "2025-09", "release_family": "consumer_price_index",
+                           "text": "The CPI rose 3 percent."}}
+        draft = Finish.model_validate({"claims": [{"ref": "P1", "quote": "3 percent", "statement": "September was 3%."}],
+                                       "limitation": "The October rate was unavailable."})
+        self.assertIsNone(check(Mock(), run, "Compare the two months.", draft, evidence, 4))
+        self.assertEqual(run.coverage["method"], "edition_metadata")
+        self.assertEqual([f["status"] for f in run.coverage["findings"]], ["answered", "reported_gap"])
+        self.assertEqual(run.usage.model_calls, 0)
+
+    def test_coverage_skips_single_lookup_and_keeps_valid_draft_on_review_outage(self):
+        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="on"))
+        self.mock_model()
+        draft = response("finish_answer", claims=[{"ref": "P2.1", "quote": "increased", "statement": "Gas increased."}],
+                         limitation=None)
+        for needs in ([], [{"detail": "A comparison", "cpi_publisher": None, "month": None}]):
+            self.invoke.side_effect = [response("search_articles", query="stocks", needs=needs), draft, RuntimeError()]
+            result = ask("Gas stocks?", self.collection, Path("."))
+            self.assertIn("Gas increased. [P2.1]", result.answer)
+            self.assertEqual(self.invoke.call_count, 3 if needs else 2)
+            self.invoke.reset_mock()
+
+    def test_coverage_requires_fresh_evidence_for_a_previous_miss(self):
+        from scripts.research_agent.utils.coverage import Resolution, unresolved_parts
+        from scripts.research_agent.utils.objects import Finish
+
+        run_review = {"needs": [{"detail": "October household bills"}], "outstanding": [0],
+                      "prior_refs": ["P1"], "findings": [{"part": 0, "status": "missing"}]}
+        for ref, expected in (("P1", ["October household bills"]), ("P2", [])):
+            with self.subTest(ref=ref):
+                evidence = {ref: {"text": "Household bills rose."}}
+                proof = {"ref": ref, "quote": "bills rose"}
+                draft = Finish.model_validate({"claims": [{"statement": "Bills rose.", **proof}], "limitation": None})
+                resolution = Resolution(part=0, status="answered", support=[proof])
+                self.assertEqual(unresolved_parts(run_review, draft, evidence, [resolution]), expected)
+
+    def test_coverage_budget_exhausted_permits_only_revision(self):
+        from scripts.research_agent.utils.coverage import check
+        from scripts.research_agent.utils.objects import Finish
+
+        run = monitoring.AgentRun("offline", retrievals=4, coverage={"needs": [
+            {"detail": "household costs", "cpi_publisher": None, "month": None}]})
+        review = Mock()
+        review.bind_tools.return_value.invoke.return_value = response("assess_coverage",
+            findings=[{"part": 0, "status": "missing", "support": []}], followup={"query": "costs"})
+        result = check(review, run, "How did costs change?", Finish(claims=[], limitation=None), {}, 4)
+        self.assertEqual(run.coverage["action"], "revise")
+        self.assertNotIn("followup", run.coverage)
+        self.assertEqual(result["parts"], {0: "household costs"})
+
+    def test_coverage_changes_repeated_monthly_scope_but_keeps_new_months(self):
+        from scripts.research_agent.utils.coverage import recovery_search
+        from scripts.research_agent.utils.objects import Search
+
+        prior = {"s1": {"route": "monthly_releases", "source_id": "publisher",
+                        "requested": {"monthly_releases": {"months": ["2025-10", "2025-12"]}}}}
+        retry = Search(query="household bills", source_id="publisher", monthly_releases={
+            "title_contains": "Household Outlook", "months": ["2025-10", "2025-12"]})
+        broader = recovery_search(retry, prior)
+        self.assertIsNone(broader.monthly_releases)
+        self.assertIsNone(broader.source_id)
+        self.assertIn("Household Outlook", broader.query)
+        unscoped = retry.model_copy(update={"source_id": None})
+        self.assertIsNone(recovery_search(unscoped, {}).monthly_releases)
+        retry.monthly_releases.months = ["2026-01"]
+        self.assertEqual(recovery_search(retry, prior), retry)
+
     def test_empty_collection_skips_paid_calls(self):
+        self.mock_model()
         self.collection.count.return_value = 0
-        result = agent.ask("Gas storage?", self.collection, Path("."), self.client)
-        self.client.responses.create.assert_not_called()
-        self.assertEqual(result.answer, agent.INSUFFICIENT)
+        result = ask("Gas storage?", self.collection, Path("."))
+        self.invoke.assert_not_called()
+        self.assertEqual(result.answer, INSUFFICIENT)

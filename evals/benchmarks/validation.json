@@ -1,0 +1,407 @@
+[
+  {
+    "id": "ved-statistical-revision",
+    "family": "ved-error",
+    "kind": "table interpretation",
+    "origin": "ai_drafted",
+    "question": "After ONS found the April 2025 vehicle-tax error, what did its table say UK CPI inflation would have been, and did it replace the published figure?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Annual CPI as published was 3.528% (3.5% rounded), versus 3.402% (3.4%) if corrected.",
+        "passage_id": "ons:cpi:2025-04:316:1ceeaf7185661d4f87f09857ebfabd8c2d0dda2dd4a2b810856f24d56f339f98:table-1.2",
+        "quote": "annual percentage change if corrected (%) / 3.402"
+      },
+      {
+        "fact": "ONS kept the published statistics under its revisions policy.",
+        "passage_id": "ons:cpi:2025-04:316:1ceeaf7185661d4f87f09857ebfabd8c2d0dda2dd4a2b810856f24d56f339f98:1",
+        "quote": "these statistics will not be amended"
+      }
+    ],
+    "synthesis": "Distinguish a counterfactual corrected figure from the official series."
+  },
+  {
+    "id": "ved-measures",
+    "family": "ved-error",
+    "kind": "table comparison",
+    "origin": "ai_drafted",
+    "question": "Did the April 2025 UK vehicle-tax data error affect CPI and CPIH equally before rounding? Use the ONS correction table.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "For CPIH the corrected-minus-published annual-rate difference was −0.101 percentage points.",
+        "passage_id": "ons:cpi:2025-04:316:1ceeaf7185661d4f87f09857ebfabd8c2d0dda2dd4a2b810856f24d56f339f98:table-1.1",
+        "quote": "Impact on annual percentage change / -0.101"
+      },
+      {
+        "fact": "For CPI the difference was −0.126 percentage points.",
+        "passage_id": "ons:cpi:2025-04:316:1ceeaf7185661d4f87f09857ebfabd8c2d0dda2dd4a2b810856f24d56f339f98:table-1.2",
+        "quote": "Impact on annual percentage change / -0.126"
+      }
+    ],
+    "synthesis": "The absolute effect was larger for CPI by 0.025 percentage points; both overstatements round to about one tenth of a point."
+  },
+  {
+    "id": "ofgem-reversal",
+    "family": "cap-2025",
+    "kind": "drivers across releases",
+    "origin": "ai_drafted",
+    "question": "What sent Ofgem’s price cap up in April 2025 and back down in July? How dominant was the common driver?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Wholesale prices accounted for about 78% of the April rise.",
+        "passage_id": "ofgem:energy-price-cap-will-rise-64-april:2186:db179a6ac4534e42e5f3a821860a120246dc6a070f48dc61821aac2ed56e4f04:1",
+        "quote": "around 78% of the total increase"
+      },
+      {
+        "fact": "Falling wholesale prices accounted for about 90% of the July reduction.",
+        "passage_id": "ofgem:energy-price-cap-will-fall-7-july:2187:ed8058988f8dc0174a8aea707cd6478974ff403cc556b297f3cf79d5960528e1:1",
+        "quote": "around 90% of the fall"
+      }
+    ],
+    "synthesis": "Wholesale costs moved in opposite directions and accounted for most of both changes."
+  },
+  {
+    "id": "cap-quarter-year",
+    "family": "cap-2025",
+    "kind": "trend",
+    "origin": "ai_drafted",
+    "question": "Was the GB energy cap for July–September 2025 lower than both the preceding quarter and the same quarter a year earlier? Reconstruct the comparison.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "April–June 2025 typical annualised dual-fuel direct-debit cap was £1,849.",
+        "passage_id": "ofgem:changes-energy-price-cap-between-1-april-and-30-june-2025:380:02ab6008fec0a351149a8121bf1f4bd7326df28c682bdf1c7d6964e302af6e73:1",
+        "quote": "£1,849 per year"
+      },
+      {
+        "fact": "July–September was £1,720, against £1,568 in July–September 2024.",
+        "passage_id": "ofgem:changes-energy-price-cap-between-1-july-and-30-september-2025:379:353c4c8e81a162907b1279c8816a9f14a4719c3b842ed9dbd8c1c81da9bd0c8b:1",
+        "quote": "July to 30 September 2024 (£1,568)"
+      }
+    ],
+    "synthesis": "It fell quarter on quarter while remaining higher year on year."
+  },
+  {
+    "id": "cap-and-uk-prices",
+    "family": "cap-2025",
+    "kind": "cross-publisher drivers",
+    "origin": "ai_drafted",
+    "question": "When Ofgem’s cap fell in July 2025, did UK headline inflation fall too? What did ONS say was pushing the annual rate?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Ofgem announced a 7% cut in the typical cap for July–September.",
+        "passage_id": "ofgem:changes-energy-price-cap-between-1-july-and-30-september-2025:379:353c4c8e81a162907b1279c8816a9f14a4719c3b842ed9dbd8c1c81da9bd0c8b:1",
+        "quote": "go down by 7%"
+      },
+      {
+        "fact": "Annual CPI rose from 3.6% in June to 3.8% in July. Transport, especially air fares, made the largest upward contribution.",
+        "passage_id": "ons:cpi:2025-07:320:77098011a77bbf785bc4a0a89ec93a956a018a2f96e7a21f003705904a8063dd:1",
+        "quote": "particularly air fares"
+      }
+    ],
+    "synthesis": "The cap and headline CPI moved in opposite directions. Air fares were an upward influence; a cap change alone cannot explain the whole basket."
+  },
+  {
+    "id": "cap-individual-charge",
+    "family": "cap-2025",
+    "kind": "partial evidence",
+    "origin": "ai_drafted",
+    "question": "What did Ofgem’s July 2025 cap imply for a typical direct-debit dual-fuel home, and what exact bill did my neighbour receive that quarter?",
+    "answerability": "partial",
+    "evidence": [
+      {
+        "fact": "The annualised figure for typical consumption was £1,720.",
+        "passage_id": "ofgem:changes-energy-price-cap-between-1-july-and-30-september-2025:379:353c4c8e81a162907b1279c8816a9f14a4719c3b842ed9dbd8c1c81da9bd0c8b:1",
+        "quote": "£1,720 per year"
+      }
+    ],
+    "limitation": "An annualised typical figure does not identify an individual bill. Household usage, tariff and billing records are missing."
+  },
+  {
+    "id": "ons-contributions",
+    "family": "ons-summer-drivers",
+    "kind": "trend and drivers",
+    "origin": "ai_drafted",
+    "question": "Transport featured in the May, June and July 2025 UK inflation bulletins. Was it pushing the annual rate the same way each month?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Transport was the largest downward contributor in May.",
+        "passage_id": "ons:cpi:2025-05:318:b21348d44250cde92ff830f063ef07c4a05650f3c9114f185362996c8bb75f34:1",
+        "quote": "largest downward contribution to the monthly change in both CPIH and CPI annual rates came from transport"
+      },
+      {
+        "fact": "Transport, especially motor fuels, gave the largest upward contribution in June.",
+        "passage_id": "ons:cpi:2025-06:319:1978716584fda80a5b105dd10a7af638079afe947bcfccc3fe7c7815ee4ecd5d:1",
+        "quote": "Transport, particularly motor fuels"
+      },
+      {
+        "fact": "Transport, especially air fares, gave the largest upward contribution in July.",
+        "passage_id": "ons:cpi:2025-07:320:77098011a77bbf785bc4a0a89ec93a956a018a2f96e7a21f003705904a8063dd:1",
+        "quote": "Transport, particularly air fares"
+      }
+    ],
+    "synthesis": "Transport flipped from the largest downward contribution to the largest upward contribution; the driver within transport changed between June and July."
+  },
+  {
+    "id": "oil-vs-margins",
+    "family": "crude-and-pump",
+    "kind": "mechanism synthesis",
+    "origin": "ai_drafted",
+    "question": "How could third-quarter 2025 refinery margins rise even though the overall crude market was under downward pressure? Bring in EIA’s account of Chinese stockbuilding.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Chinese stockbuilding removed barrels from global markets and limited downward pressure on Brent.",
+        "passage_id": "eia_news:66319:36:1893140527e4f9c9c81cf39f2a9785fb81f45d8bdf1e6e4bb508232fbce7ddd4:1",
+        "quote": "stock builds in China limited the downward price pressure"
+      },
+      {
+        "fact": "Over Q3 crude prices were relatively stable while refinery margins increased to their highest level of the year so far.",
+        "passage_id": "eia_news:66264:38:ff0a5c2e15e94efc4e3cc94fedf146eb053b78540d1d40864312ff4433d9b5d2:1",
+        "quote": "while refinery margins increased to their highest levels"
+      }
+    ],
+    "synthesis": "Separate the crude benchmark from refining margins. Chinese inventory demand cushioned crude prices; stronger margins did not require crude prices to rise."
+  },
+  {
+    "id": "gasoline-crossyear",
+    "family": "crude-and-pump",
+    "kind": "trend and outlook",
+    "origin": "ai_drafted",
+    "question": "What connects the 2025 fall in US gasoline prices to EIA’s January 2026 outlook, and what could weaken that link on the West Coast?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Regular gasoline averaged $3.10/gal in 2025, down $0.21/gal, with lower crude prices behind the decline.",
+        "passage_id": "eia_news:66964:309:7bc075ca000d52fe5e29636acd5d82bc7855da5bfb413af51984515f15590bc6:1",
+        "quote": "because of lower crude oil prices"
+      },
+      {
+        "fact": "The January outlook projected another 6% decrease in 2026 but identified lower refinery capacity, particularly on the West Coast, as an offset.",
+        "passage_id": "eia_news:67024:305:8bd27082406b3572dfce61c0af6be25f69f7a0584ed5afed682bb2fd5ac24a32:1",
+        "quote": "especially in the West Coast region"
+      }
+    ],
+    "synthesis": "Lower crude prices help explain both the 2025 outcome and the forecast. Shrinking refinery capacity could offset some relief locally."
+  },
+  {
+    "id": "california-price-risks",
+    "family": "crude-and-pump",
+    "kind": "mechanism synthesis",
+    "origin": "ai_drafted",
+    "question": "Separate long-standing reasons for California’s gasoline premium from the new risk EIA identified in July 2025.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "EIA identified taxes and fees, environmental and special fuel requirements, and isolated petroleum markets.",
+        "passage_id": "eia_news:65184:109:558419b597ef8a38c013e27be29f1db715c99309dc8289e00dbdb6d930c75858:1",
+        "quote": "special fuel requirements, and isolated petroleum markets"
+      },
+      {
+        "fact": "Two planned closures could remove 17% of California refining capacity over 12 months and increase West Coast volatility.",
+        "passage_id": "eia_news:65704:79:51ecd2cbcb353dde7140a043206f510e8fd59b8ee3ecd7930b4ccba7e28ca5ba:1",
+        "quote": "likely to contribute to increases in fuel price volatility"
+      }
+    ],
+    "synthesis": "Taxes, formulation requirements and market isolation help explain the existing premium. Proposed refinery closures were an additional forward-looking volatility risk."
+  },
+  {
+    "id": "holiday-gasoline",
+    "family": "crude-and-pump",
+    "kind": "comparison bases",
+    "origin": "ai_drafted",
+    "question": "Was regular US gasoline cheaper year over year for both Labor Day and Thanksgiving travel in 2025? Use nominal prices, then explain the Thanksgiving inflation adjustment.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "On the Monday before Labor Day gasoline was $3.15/gal, down 17 cents year over year.",
+        "passage_id": "eia_news:66024:53:caf09453e6e764958a628d3f28cf64f88eacc9b9a1333882758d5f454a1fcf0d:1",
+        "quote": "5% (or 17 cents/gal) lower"
+      },
+      {
+        "fact": "On the Monday before Thanksgiving it was $3.06/gal, two cents higher year over year, but the lowest real pre-Thanksgiving price since 2020.",
+        "passage_id": "eia_news:66724:15:5f134d51aff131c89d29e85a99a5d1843947382c1e6827e98a951dd7a287ff17:1",
+        "quote": "just 2 cents/gal higher"
+      }
+    ],
+    "synthesis": "The nominal Labor Day comparison was down; Thanksgiving was slightly up in nominal terms despite a historically low inflation-adjusted price."
+  },
+  {
+    "id": "diesel-supply-episodes",
+    "family": "diesel-supply",
+    "kind": "drivers across releases",
+    "origin": "ai_drafted",
+    "question": "How did EIA’s explanations for diesel tightness change between its September and December 2025 market reports?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Europe had shifted diesel purchases from Russia to the Middle East and United States. Disruptions and tensions tightened the summer market.",
+        "passage_id": "eia_news:66125:46:62403ea601169dc3399db06360edd630755d14810e94a811b212a1b0a58f7aff:1",
+        "quote": "Europe imported more diesel from the Middle East and the United States"
+      },
+      {
+        "fact": "Russian and Middle Eastern refinery outages and sanctions on Russian crude reduced global diesel supply and widened margins.",
+        "passage_id": "eia_news:66764:13:e23a62b97b89d7516cc97c5172159f3f17f1f53f890429dae26dceb12fb7f6ea:1",
+        "quote": "refinery outages in Russia and in the Middle East"
+      }
+    ],
+    "synthesis": "September described re-routed European trade and dependence on Middle Eastern supply. December added refinery outages and new sanctions as direct supply pressures."
+  },
+  {
+    "id": "distillate-risk",
+    "family": "diesel-supply",
+    "kind": "mechanism synthesis",
+    "origin": "ai_drafted",
+    "question": "What domestic forces in EIA’s September 2025 US distillate outlook could compound the global diesel supply pressure it later reported in December?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "EIA projected low US inventories following draws, strong export demand and production declines from refinery closures.",
+        "passage_id": "eia_news:66124:43:8639cfc5f914a11c1fa6933e3edb6ae02c9fb6fedaddb1145a3f147f6857eb19:1",
+        "quote": "strong export demand, and domestic production declines stemming from refinery closures"
+      },
+      {
+        "fact": "Global refinery outages and sanctions reduced diesel supply; the impact reached New York Harbor and the US Gulf Coast.",
+        "passage_id": "eia_news:66764:13:e23a62b97b89d7516cc97c5172159f3f17f1f53f890429dae26dceb12fb7f6ea:1",
+        "quote": "New York Harbor and the U.S. Gulf Coast"
+      }
+    ],
+    "synthesis": "Strong export demand, stock draws and reduced domestic refining kept US inventories low as international supply also tightened."
+  },
+  {
+    "id": "renewable-diesel-flows",
+    "family": "biofuels",
+    "kind": "mechanism synthesis",
+    "origin": "ai_drafted",
+    "question": "Why did both US production and imports of biomass-based diesel fall in early 2025? Were the reported reasons identical?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "First-quarter domestic production fell amid tax-credit uncertainty and negative profit margins.",
+        "passage_id": "eia_news:65424:94:c7203f04e3d738b1e8c8bf2210fbdf2cbc0c820d56a99e40f5aee990adc81454:1",
+        "quote": "uncertainty related to federal biofuel tax credits and negative profit margins"
+      },
+      {
+        "fact": "First-half imports fell after imported fuels lost tax credits and domestic consumption weakened.",
+        "passage_id": "eia_news:66045:50:5f35184d322c239a6166b77e56c611f7d5cfa33dd185cffcc6c21254a27eefe9:1",
+        "quote": "loss of tax credits for imported biofuels"
+      }
+    ],
+    "synthesis": "Domestic production and imports both weakened. Tax policy featured in both accounts, but the specific mechanisms and comparison periods differed."
+  },
+  {
+    "id": "biofuel-divergence",
+    "family": "biofuels",
+    "kind": "counterexample",
+    "origin": "ai_drafted",
+    "question": "Do the spring 2025 reports support a claim that US production of all biofuels was shrinking? Contrast biomass-based diesel with the category EIA used to track aviation fuel.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "US renewable diesel and biodiesel output fell sharply in Q1.",
+        "passage_id": "eia_news:65424:94:c7203f04e3d738b1e8c8bf2210fbdf2cbc0c820d56a99e40f5aee990adc81454:1",
+        "quote": "fell sharply in the first quarter of 2025"
+      },
+      {
+        "fact": "Other Biofuels, used to capture SAF, roughly doubled from December 2024 to February 2025 as capacity came online.",
+        "passage_id": "eia_news:65204:108:dca62384b17f81d2e2a390d7a6c800ff12e7d73212b2cec4850fbafb131dc58d:1",
+        "quote": "approximately doubled from December 2024 to February 2025"
+      }
+    ],
+    "synthesis": "Diesel products fell, but the broader category used to track SAF roughly doubled over a different interval. The latter is not a pure SAF series."
+  },
+  {
+    "id": "ethanol-export-demand",
+    "family": "biofuels",
+    "kind": "drivers",
+    "origin": "ai_drafted",
+    "question": "In October 2025 why did EIA see room for US fuel ethanol production to expand even with weak domestic consumption?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Rising international demand put exports on course for a record, supporting domestic production despite stagnant domestic consumption.",
+        "passage_id": "eia_news:66444:30:fdf3ee4c215aeee8724cff4d979e7521f98130fddf19538236edafe72e6eb72a:1",
+        "quote": "supporting increased U.S. fuel ethanol production, even as domestic consumption stagnates"
+      }
+    ]
+  },
+  {
+    "id": "saf-pure-volume",
+    "family": "biofuels",
+    "kind": "insufficient evidence",
+    "origin": "ai_drafted",
+    "question": "Using only the reported doubling of EIA’s Other Biofuels category, what exact percentage increase can we assign to SAF alone?",
+    "answerability": "unanswerable",
+    "evidence": [],
+    "limitation": "The aggregate includes SAF and other fuels. Its approximate doubling cannot isolate the percentage increase of SAF alone.",
+    "scope_evidence": [
+      {
+        "fact": "Other Biofuels is the category used to track SAF.",
+        "passage_id": "eia_news:65204:108:dca62384b17f81d2e2a390d7a6c800ff12e7d73212b2cec4850fbafb131dc58d:1",
+        "quote": "the category we use to capture SAF"
+      }
+    ]
+  },
+  {
+    "id": "transport-demand-recovery",
+    "family": "transport-recovery",
+    "kind": "trend and drivers",
+    "origin": "ai_drafted",
+    "question": "Why didn’t the post-pandemic travel recovery put US jet fuel demand straight back on its earlier growth path, and was the shortfall unique to jet fuel in August 2025?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Jet fuel growth slowed in 2025; economic concerns weighed on flight demand and aircraft fleet fuel economy improved.",
+        "passage_id": "eia_news:66004:55:f781bd4ffb5d6a01daf24fc7a29340e35f1e4ffaec4db23ab6315c38588ac208:1",
+        "quote": "improvements in commercial aircraft fleet fuel economy"
+      },
+      {
+        "fact": "Gasoline, distillate and jet fuel demand were all below pre-pandemic averages.",
+        "passage_id": "eia_news:66005:54:110b302fdddf2459a51665a9657b36f238f47035eaed293f9063c07ec46410d0:1",
+        "quote": "all remain less than pre-pandemic averages"
+      }
+    ],
+    "synthesis": "Jet fuel growth slowed as efficiency and demand pressures mattered; other major transport fuels also remained below pre-pandemic levels."
+  },
+  {
+    "id": "export-domestic-divergence",
+    "family": "transport-recovery",
+    "kind": "cross-document analysis",
+    "origin": "ai_drafted",
+    "question": "How can record US petroleum product exports in 2024 coexist with transport fuel demand below pre-pandemic levels in EIA’s August 2025 review?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "2024 product exports hit 6.6 million b/d, with diesel and jet exports up even as gasoline exports fell.",
+        "passage_id": "eia_news:65084:115:f0d716baf0e79bbc553b0a8f09e3399efa156d80866d2dc42a737601f553b6d9:1",
+        "quote": "record 6.6 million barrels per day"
+      },
+      {
+        "fact": "Domestic demand is tracked as product supplied and the three major transport fuels remained below their pre-pandemic averages.",
+        "passage_id": "eia_news:66005:54:110b302fdddf2459a51665a9657b36f238f47035eaed293f9063c07ec46410d0:1",
+        "quote": "demand, which we track as product supplied"
+      }
+    ],
+    "synthesis": "Exports and domestic product supplied measure different markets over different periods. Export growth does not establish domestic recovery."
+  },
+  {
+    "id": "ethanol-forecast-final",
+    "family": "biofuels",
+    "kind": "partial evidence",
+    "origin": "ai_drafted",
+    "question": "What did EIA’s October ethanol report establish about US exports through July 2025, and can that report alone confirm the final annual record?",
+    "answerability": "partial",
+    "evidence": [
+      {
+        "fact": "January–July exports averaged 138,000 barrels per day, the highest first-seven-month average in EIA’s series.",
+        "passage_id": "eia_news:66444:30:fdf3ee4c215aeee8724cff4d979e7521f98130fddf19538236edafe72e6eb72a:1",
+        "quote": "averaged 138,000 barrels per day"
+      }
+    ],
+    "limitation": "The October report described a full-year record as on track. It predates year end and does not establish the final annual outturn."
+  }
+]

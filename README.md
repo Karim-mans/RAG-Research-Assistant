@@ -1,72 +1,170 @@
 # RAG Research Assistant
 
-The EIA connector reads the Today in Energy feed and archive URLs from
-`sources.json`. It saves each article's publication date, title, passages,
-links, HTML tables and visual references in `data/eia.sqlite3`.
+Ask questions about public energy and economic releases and follow each answer back to the publisher’s evidence. The assistant searches versioned snapshots with BM25 and Chroma, combines their rankings with reciprocal rank fusion (RRF), reranks candidates with Cohere, and uses a LangGraph agent to inspect passages, PDF tables, and workbook cells. Each supported claim includes a quote that the application checks against the saved evidence.
 
-## Run the collector
+## Run it locally
 
-From the repository root, create a Python 3.12 virtual environment and install the HTML parser.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run the following command from the repository root. It sets up Python 3.12 and installs the locked application, test, and notebook dependencies in `.venv`.
 
 ```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
+uv sync --locked
 ```
 
-Collect all articles in an inclusive date range, or refresh the items currently in the RSS feed.
+**Try keyword search.** On a fresh checkout, collect a small date range, export its passages, and build the BM25 index. Collection needs access to the publisher, and the first export downloads the tokenizer vocabulary. If you already have the keyword index, start with the last command.
 
 ```sh
-python scripts/ingest_eia.py --since 2026-11-13 --until 2026-11-19
-python scripts/ingest_eia.py --recent
+uv run python -m scripts.ingestion eia_news --since 2026-11-13 --until 2026-11-19
+uv run python -m scripts.indexing --export-passages
+uv run python -m scripts.indexing --build-keywords
+uv run python -m scripts.indexing --query "natural gas storage" --keyword-only -k 3
 ```
 
-Rerun the same command after an interruption. Each article is committed independently.
-A change in extracted content creates a new snapshot with the retrieved HTML and UTC
-retrieval time. Compare that time with the article's publication date when establishing
-which version was available for a historical answer.
+**Ask the agent.** Set `OPENAI_API_KEY` and `COHERE_API_KEY` in your environment or the local `.env` file. Run the indexer to embed new passages, then build the keyword index from the exported corpus for hybrid search. If both indexes already cover your archive, go straight to the question. Embedding, reranking and answer generation use provider APIs.
 
-## Document metadata
+```sh
+uv run python -m scripts.indexing
+uv run python -m scripts.indexing --build-keywords
+uv run python -m scripts.research_agent "How much working natural gas was in storage in the Lower 48 at the end of the 2026 injection season?"
+```
 
-The SQLite view `document_metadata` returns one row per saved snapshot. Future
-connectors can use the same fields. `document_id` combines the source ID from
-`sources.json` with the publisher's stable record ID, for example `eia_news:68484`.
-Revisions share that ID and have distinct `snapshot_id` values.
+To see the first-stage hybrid results on their own, use `uv run python -m scripts.indexing --query "natural gas storage"`. Set `RAG_ANSWER_MODEL` to select an OpenAI Responses model with strict function calling. The default answer model is `gpt-6-luna`. The agent can take up to four retrieval steps before it must answer.
 
-| Fields | Meaning |
+[agent.py](scripts/research_agent/agent.py) wires the four nodes together. In [nodes.py](scripts/research_agent/utils/nodes.py), `decide` binds the available tools to the [chat model](scripts/research_agent/utils/models.py) and calls it with the conversation in `state["messages"]`. The graph routes each tool call to `search`, `read`, or `finish`. A failed citation check gives the model one chance to correct the answer. The [runner](scripts/research_agent/runner.py) screens the question and supplies the index and monitoring context for each run.
+
+## Run in LangGraph Studio
+
+Start the local development server from the repository root with the same `.env` and indexes as the CLI.
+
+```sh
+uv run langgraph dev
+```
+
+Open the Studio link printed in the terminal, select `research_agent`, enter your question in the **question** field and submit. Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`. The result includes the answer, retrieval steps and monitoring run ID. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
+
+### Experimental pre-answer coverage check
+
+Start Studio with `RAG_COVERAGE_CHECK=on uv run langgraph dev` to try the check. It defaults to off. The first search also identifies the parts of a comparison or multi-part question. For a proposed answer, the graph checks named CPI editions against metadata when possible. For other requirements it asks Luna to compare the draft and screened passages with the original question. The graph can use existing passages to revise or spend one of its four search/read actions on a targeted search. It reserves the fourth action for that opportunity. Unsupported parts appear in the answer’s evidence gap.
+
+Live and evaluation exports include a `coverage` field with the findings, action, follow-up parameters and any unresolved parts, accessible through the investigator. A reviewer error is recorded there and the validated draft is returned. Benchmark references are used only after answering. See the [development pilot](evals/benchmarks/README.md#pre-answer-coverage-pilot) for results and replay commands.
+
+## Evaluate retrieval
+
+Open the [retrieval evaluation notebook](notebooks/retrieval_eval.ipynb) and select the project’s `.venv` as the Python kernel. The default uv setup includes ipykernel and pandas. It starts with one case from the [eight-question pilot](evals/benchmarks/pilot.json). Set `split = "development"` in the notebook for the expanded development questions. The reference passage IDs refer to specific snapshots in the development archive. The notebook checks those IDs against your local index before collection. A small fresh archive is enough to try search, but matching snapshots are required to reproduce the benchmark.
+
+The notebook compares BM25, dense search, RRF, and RRF followed by Cohere reranking. It reports nDCG@5, Hit@5, MRR@5, and coverage of the required facts. You can grade the pooled passages by hand or enable the OpenAI relevance judge and check its agreement with human grades. Human grades take precedence. Fresh ranking collection uses OpenAI and Cohere credentials. The search and judge switches both default to off. Rankings and judgments are saved under `data/retrieval-eval/`.
+
+### Evaluate answers with DeepEval
+
+The [80-question benchmark](evals/benchmarks/README.md) includes trend analysis, cross-document synthesis, and partial or missing evidence. Run `uv run python -m evals.benchmarks` to check the references offline. The commands below collect and score the eight original pilot questions.
+
+```sh
+uv run --group eval python -m evals.answer_quality.collect
+uv run --group eval python -m evals.answer_quality.score
+uv run --group eval python -m evals.answer_quality.summary
+```
+
+To collect a larger split, pass `--split development` or `--split validation` to collection. Pass the matching `--run-dir data/answer-eval/development` or `--run-dir data/answer-eval/validation` to scoring and summary. Reserve `--split release` until the configuration is frozen.
+
+Collection calls the normal research agent once per question. It saves the answer, LangSmith run ID, expected facts, and screened passages actually delivered by search and read under `data/answer-eval/answers.jsonl`. For your own cases, pass `--dataset path/to/cases.jsonl` to collection with one object per line containing `question`, `expected_answer`, and an optional unique `id`. Use the same `--run-dir` on each command to keep a separate experiment.
+
+Scoring reuses saved answers and calls the OpenAI judge for answer relevancy, faithfulness, contextual relevancy, and G-Eval correctness. The judge defaults to `gpt-6-luna`. Set `RAG_EVAL_MODEL` or pass `--model` to select another judge. Full runs write scores and reasons to `scores.jsonl`. The summary writes `experiment.jsonl` and uses the original 0.7 pass threshold. Use `--sequential` for the original one-at-a-time scoring flow. To inspect one metric with its reason and pass status, run:
+
+```sh
+uv run --group eval python -m evals.answer_quality.score --case uk-inflation --metric faithfulness
+```
+
+The other metric names are `answer_relevancy`, `context_relevancy`, and `correctness`. Individual checks print their results and preserve the full scorecard.
+
+### Run a benchmark and view the results
+
+Open the saved eight-question pilot in a browser with these macOS commands. Generating the HTML report reads local scores and requires no API calls. Expand a question to compare the agent answer, reference, evidence and judge reasons, or filter to questions with a failed metric.
+
+```sh
+uv run python -m evals.answer_quality.report
+open data/answer-eval/report.html
+```
+
+Run the complete unit suite, audit all 80 reference cases and exercise the four CPI edition-retrieval checks offline:
+
+```sh
+LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false uv run python -m unittest discover -s tests
+uv run python -m evals.benchmarks
+uv run python -m evals.benchmarks.release_coverage
+```
+
+For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 20, and returns the top five after reranking. Filing line items and requested release months reserve evidence for each available group. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
+
+```sh
+uv run --group eval python -m evals.answer_quality --split development
+# Full benchmark after freezing the configuration, including the 20 release cases
+uv run --group eval python -m evals.answer_quality --split all
+```
+
+The development split has 40 cases. The full run includes each of the 80 cases once. The runner shares the local Chroma collection across four concurrent questions. Each question keeps its own graph state and retrieved evidence. It saves each completed answer and checkpoints DeepEval scores after each batch of eight questions by default. Use `--concurrency N` to adjust parallel questions in both stages. A change in concurrency keeps completed work reusable. For a model comparison, set `RAG_ANSWER_MODEL` for collection and use the same judge on both runs. New answer records include the answer-model name, total answer-model input and output tokens, calls with reported usage, and elapsed time.
+
+Resume an interrupted experiment in its original directory. Replace the example path with the directory printed when the run started. Completed answers and grading batches are reused. An interrupted grading batch is scored again. For a different agent, judge, rubric, or index, start a new experiment.
+
+```sh
+uv run --group eval python -m evals.answer_quality --resume data/answer-eval/runs/all-EXAMPLE
+```
+
+### Investigate a user's answer
+
+Submit a question to `research_agent` in LangGraph Studio or to the CLI. Each completed live answer includes a run ID, the metric scores and judge reasons, and any automatic diagnosis. Set `RAG_INVESTIGATE_THRESHOLDS` in the project `.env` to a JSON object mapping the metrics you care about to their minimum acceptable scores. The default is `{"faithfulness":0.7,"correctness":0.7}`. The other supported keys are `context_relevancy` and `answer_relevancy`. A score strictly below its threshold triggers one investigation covering all failed metrics for that answer. An empty object disables automatic triggers. Live grading and triggered investigations use paid model calls.
+
+Faithfulness can be evaluated against the retrieved evidence. To evaluate correctness, give Studio an optional `reference_answer` or use `--reference-answer` in the CLI. The reference goes to the correctness judge after the research agent answers. Without a reference, the review marks correctness unavailable. Benchmark runs already supply reference answers and use their saved scores for automatic investigations.
+
+Users can flag a passing or ungraded answer. Select `investigate_answer` in Studio and submit the original `run_id` plus a `reason`, such as “I asked for the change since October, but the answer compares against November.” The same feedback works from the terminal:
+
+```sh
+uv run python -m scripts.investigator RUN_ID --reason "The answer compares the wrong months."
+```
+
+Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (override the parent with `RAG_LIVE_RUN_DIR`). It contains the saved answer, scores, and any diagnoses in `investigations/`. The report records the trigger, observed evidence, possible causes and missing evidence. Repeated identical triggers reuse the saved diagnosis. To investigate a benchmark answer manually, add `--run-dir data/answer-eval/runs/EXPERIMENT`. For older exports from a custom archive, add `--archive PATH`. New runs record candidate and selected refs as well as the evidence refs shown to each model call. Older runs can still be investigated using the evidence they saved.
+
+
+### FinanceBench pilot
+
+Run the external benchmark from the repository root with OpenAI and Cohere API keys. The first invocation downloads the filings, indexes their native PDF text with BM25 and OpenAI embeddings, runs the research graph and grades all four DeepEval metrics with Luna. Repeating the command resumes that experiment. Use a fresh `--run-dir` after changing the agent.
+
+```sh
+uv run --group eval python -m evals.financebench
+open data/answer-eval/runs/financebench-pilot-v4/report.html
+```
+
+The pilot takes nine domain-relevant, eight metrics-generated and eight novel-generated questions, ordered within each group by the SHA-256 of the upstream question ID. All 25 questions search the same 24 full filings in `data/financebench/pilot-v1/`. Only the original question goes to the agent. The report checks the first five distinct physical pages shown to the agent against the human evidence labels, then checks whether one returned passage contains a whole annotated excerpt from its source page. The latter is a strict text match and can miss a correct table row inside a long annotation. The detailed per-question checks are in `retrieval.jsonl`.
+
+Before serving a filing, preparation finds financial statement and segment headings and extracts the detected table rows locally. It builds a searchable row index alongside the archive, with the physical page, table, row and available units for each citation. The agent can search multiple accounting line items within an issuer and preferred reporting period. Narrative questions still use hybrid passage search within those filings.
+
+The original 25-question Luna run (`financebench-pilot-v1`) found an annotated page in the first five distinct pages on 19 questions and all annotated pages on 16. At the 0.70 DeepEval threshold, 11 answers passed correctness and none passed context relevance. Seven final answers reported that local table extraction was still pending. A fresh run of those seven with the original agent and a warm table cache passed correctness on two.
+
+The Luna baseline before live Cohere reranking (`financebench-pilot-v3`) passed correctness on 18/25 questions and context relevance on 9/25 at the same 0.70 threshold. An annotated page appeared in the first five distinct pages for 21/25 questions, and all annotated pages appeared for 20/25. Of the seven previously pending cases, 6 passed correctness. The full run produced 0 answers reporting pending extraction. These 25 development cases were inspected while improving retrieval. A fresh sample is needed to assess generalization.
+
+The public FinanceBench sample is by Islam et al. (2023). Its dataset card specifies CC BY-NC 4.0. The downloader pins the upstream revision and keeps the questions, filings, and generated results under the ignored data directory. [Authors’ repository](https://github.com/patronus-ai/financebench) · [Dataset card](https://huggingface.co/datasets/PatronusAI/financebench)
+
+## Where things live
+
+| Task | Location |
 | --- | --- |
-| `source_id`, `canonical_url`, `title` | Publisher collection, original URL and title |
-| `document_type`, `publisher_document_type`, `language` | Common type such as `article`, the publisher's own type label and its declared language |
-| `byline`, `authors`, `publisher_tags` | Original credit line and JSON arrays of credited names and original topic labels |
-| `published_on`, `published_at`, `published_at_source` | Publication day and, when supplied, exact UTC timestamp and its source (`article` or `rss`) |
-| `updated_at`, `retrieved_at`, `content_hash` | Publisher's exact update time if supplied, local UTC snapshot capture time, and SHA-256 of the extracted evidence payload |
+| Choose a source or inspect its publication history | [Source inventory](sources.json) and [collection guide](docs/ingestion.md) |
+| Extend a collector or parse evidence | [Source collectors](scripts/ingestion/collectors/), [evidence preparation](scripts/ingestion/evidence.py), and [archive schema](scripts/ingestion/storage.py) |
+| Change chunking, the passage export, or embedding | [Indexing](scripts/indexing/) and [indexing guide](docs/indexing.md) |
+| Change keyword search, dense retrieval, fusion, or reranking | [Retrieval modules](scripts/retrieval/) |
+| Change how CPI editions, STEO editions, or corporate filings are indexed and looked up | [Source-specific handling](scripts/sources/) |
+| Change the agent, citation checks, or privacy rules | [Graph wiring](scripts/research_agent/agent.py), [citation checks](scripts/research_agent/utils/citations.py), and [security patterns](scripts/security_patterns.py) |
+| Change the relevance rubric or answer metrics | [Retrieval evaluation](evals/retrieval.py) and [answer evaluation](evals/answer_quality/) |
+| Change or audit the benchmark questions | [Energy and economics benchmark](evals/benchmarks/) and [FinanceBench pilot](evals/financebench/) |
+| Inspect a passage or compare rankings interactively | [Notebooks](notebooks/) and [Python walkthroughs](examples/) |
+| Check behavior locally | [Unit tests](tests/) |
 
-Unknown scalar values are SQL `NULL`. Missing lists are `[]`. An RSS refresh
-can supply a previously unknown publication time on an otherwise identical
-snapshot. The original capture time and evidence hash are preserved.
+The SQLite archive, exported passages, keyword index, vectors, and local evaluation runs live under the gitignored `data/` directory. The [indexing guide](docs/indexing.md) explains chunk boundaries, citation locations, and how to refresh those indexes. Run the test suite with `uv run python -m unittest discover -s tests`. With the tokenizer vocabulary cached, the suite runs offline without API keys.
 
-To upgrade an older database using its saved HTML, run
-`python scripts/ingest_eia.py --migrate-metadata`. Normal ingestion also upgrades
-the database automatically. Inspect metadata or filter on a tag in SQLite:
+## Security and tracing
 
-```sql
-SELECT document_id, published_on, title, authors, publisher_tags
-FROM document_metadata ORDER BY published_on DESC;
+The agent screens questions and retrieved text for common instruction overrides and masks common email, formatted phone, SSN, payment-card, and IPv4 patterns. It checks quotes against both the evidence shown to the model and the original source. These rules are heuristic. Names, free-form addresses, and unfamiliar formats may remain. The evaluation judge routes flagged question–passage pairs to local human review. The agent sends screened question and passage text to Cohere and retains original references for citation checks.
 
-SELECT m.document_id, m.title
-FROM document_metadata AS m, json_each(m.publisher_tags) AS tag
-WHERE tag.value = 'natural gas';
-```
+Each agent question emits one JSON summary on stderr, including early exits and provider errors. The `run_id` matches the returned answer and the optional LangSmith summary. Fields cover outcome, elapsed time, model-call time, completed BM25 and vector search timings, retrieval attempts, citation repairs, and provider-reported answer-model input and output tokens. Compare `calls_with_usage` with `model_calls` to identify incomplete token totals. Summaries contain no questions, answers, passage text, tool arguments, or exception messages. To keep a CLI run’s summaries and other stderr diagnostics, append `2>>data/agent-runs.log` to the command. The implementation draws on the course’s [structured monitoring example](https://github.com/pdichone/production-course-main-code/blob/main/monitoring.py).
 
-## Chart evidence
+The retrieval evaluation notebook saves per-configuration scorecards alongside its rankings. Each method has its own latency, embedding input tokens, and Cohere billed search units. These measurements cover successful collection stages and are reused with the rankings. Failed attempts can incur additional charges. Missing measurements on older runs stay empty. Judge usage is recorded separately for saved grades.
 
-Each visual reference records its position in the article, original asset or embed URL,
-publisher description, adjacent caption or source credit, and links in that caption
-when available. A missing credit or description stays empty. The collector stores
-references to graphics. Pixel data and linked datasets are outside this first pass.
-
-For an exact number, cite a passage that states it or a published table cell with
-its series, units and period. A link to a dataset provides a lead for retrieving
-the appropriate edition. An image-only chart can be linked for visual inspection.
-
-Run the offline checks with `python -m unittest discover -s tests`.
+The security module adapts Paulo Dichone’s course code with permission. [Original security patterns](https://github.com/pdichone/production-course-main-code/blob/main/security_patterns.py)

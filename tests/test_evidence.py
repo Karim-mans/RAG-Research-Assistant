@@ -12,11 +12,16 @@ from docling_core.types.doc import BoundingBox, DoclingDocument, ProvenanceItem,
 from openpyxl import Workbook
 import tiktoken
 
-from scripts.index_articles import MODEL, passages
+from scripts.indexing.embeddings import MODEL
+from scripts.indexing.export import passages
 from scripts.ingestion.common import document
 from scripts.ingestion.evidence import prepare_files
 from scripts.ingestion.storage import prepare_database, store_article, store_asset
-from scripts.research_agent import inspect_pdf_table, read_context, read_workbook_cells, cited_answer, Claim, Finish
+from scripts.research_agent.utils.citations import cited_answer
+from scripts.research_agent.utils.evidence import (load_adjacent_paragraphs as read_context,
+                                                   load_pdf_table_rows as inspect_pdf_table,
+                                                   load_workbook_range_values as read_workbook_cells)
+from scripts.research_agent.utils.objects import Claim, Finish
 from scripts.ingestion import pdf, pdf_tables
 
 
@@ -52,18 +57,17 @@ class SourceEvidenceTests(unittest.TestCase):
             self.assertIn("PDF p. 8", read_context(Path(tmp) / "test.db", hit)["text"])
             old = {**hit, "section": "body", "paragraph_end": 1}
             self.assertEqual(read_context(Path(tmp) / "test.db", old)["text"], "Original citation")
-            with patch("scripts.ingestion.pdf_tables.subprocess.Popen") as worker, patch.object(pdf, "parse_pdf") as slow:
-                for _ in range(2):
-                    found = inspect_pdf_table(Path(tmp) / "test.db", hit, "rainfall", "P")
-                    self.assertEqual(found["P-page"]["evidence_type"], "unverified")
-                worker.assert_called_once()
-                slow.assert_not_called()
-            digest = json.loads(db.execute("select document_json from snapshots").fetchone()[0])["metadata"]["source_sha256"]
+            # Answering only reads what ingestion extracted. A page without rows stays unverified.
+            with patch.object(pdf, "parse_pdf", side_effect=AssertionError("Answering must not extract tables")):
+                found = inspect_pdf_table(Path(tmp) / "test.db", hit, "rainfall", "P")
+            self.assertEqual(found["P-page"]["evidence_type"], "unverified")
+            self.assertEqual(found["P-page"]["text"], pdf_tables.NOT_EXTRACTED)
+            quiet = {"report": lambda _: None}
             with patch.object(pdf, "parse_pdf", return_value=parsed) as slow:
-                pdf_tables.build_page(Path(tmp) / "test.db", hit["snapshot_id"], digest, 8)
-                pdf_tables.build_page(Path(tmp) / "test.db", hit["snapshot_id"], digest, 8)
+                self.assertEqual(pdf_tables.prepare_tables(db, Path(tmp), **quiet), (8, 0))
+                self.assertEqual(pdf_tables.prepare_tables(db, Path(tmp), **quiet), (0, 0))
                 self.assertEqual(slow.call_count, 1)
-                self.assertEqual(slow.call_args.kwargs["pages"], (8, 8))
+                self.assertEqual(slow.call_args.kwargs["pages"], (1, 8))
             rows = inspect_pdf_table(Path(tmp) / "test.db", hit, "rainfall", "P")
             self.assertIn("Rainfall (mm) / 17.25", rows["P-t1r2"]["text"])
             self.assertIn("#page=8", rows["P-t1r2"]["source_link"])
@@ -117,14 +121,14 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertTrue(pdf._needs_ocr(page, "\ufffd" * 12))
         self.assertTrue(pdf._needs_ocr(page, "(cid:42)" * 6))
 
-    def test_pending_or_flattened_pdf_cannot_verify_a_table_claim(self):
+    def test_unextracted_or_flattened_pdf_cannot_verify_a_table_claim(self):
         source = {"text": "Station C 17.25", "title": "Weather", "locator": "PDF p. 8",
                   "evidence_type": "pdf_text", "source_link": "https://example.org/doc.pdf#page=8"}
         draft = Finish(claims=[Claim(statement="Rainfall was 17.25 mm.", ref="P", quote="17.25", table_value=True)],
                        limitation=None)
         with self.assertRaises(ValueError):
             cited_answer(draft, {"P": source})
-        pending = dict(source, evidence_type="unverified", text="Table extraction is running locally.")
-        msg = cited_answer(Finish(claims=[], limitation=None), {"P": pending})
+        unextracted = dict(source, evidence_type="unverified", text="No table rows were extracted for this page.")
+        msg = cited_answer(Finish(claims=[], limitation=None), {"P": unextracted})
         self.assertIn("unverified", msg)
         self.assertIn("#page=8", msg)

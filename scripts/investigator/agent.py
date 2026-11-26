@@ -1,0 +1,48 @@
+"""Diagnose a saved answer using the research project's chat model and local tools."""
+
+from pathlib import Path
+
+from langchain.agents import create_agent
+from langchain.agents.structured_output import ToolStrategy
+from langsmith import tracing_context
+
+from scripts.research_agent.utils.models import llm
+
+from scripts.security_patterns import redact_pii
+
+from .data import load_run
+from .objects import Diagnosis
+from .prompts import agent_system_prompt
+from .tools import TOOLS, answers_file
+
+agent = create_agent(
+    model=llm.model_copy(update={"max_tokens": 5000}),
+    tools=TOOLS,
+    system_prompt=agent_system_prompt,
+    response_format=ToolStrategy(Diagnosis),
+)
+
+
+def investigate(run_id: str, reason: str, *, run_dir: Path | None = None,
+                working_run_id: str | None = None, working_run_dir: Path | None = None,
+                archive: Path | None = None) -> Diagnosis:
+    """Diagnose one run, optionally comparing it with a working run from another experiment."""
+    if working_run_dir and not working_run_id:
+        raise ValueError("Supply a working run ID with its experiment directory.")
+    if run_id == working_run_id:
+        raise ValueError("Choose distinct suspect and working run IDs.")
+
+    exports = {run_id: answers_file(run_dir)}
+    message = f"Investigate this answer, run {run_id}.\nTrigger supplied for review: {redact_pii(reason)}"
+    if working_run_id:
+        exports[working_run_id] = answers_file(working_run_dir or run_dir)
+        message += f"\nCompare it with working run {working_run_id}."
+    message += "\nCheck the saved evidence to determine whether the concern is supported."
+
+    # Resolve the selected runs locally before making a model call.
+    for selected_id, path in exports.items():
+        load_run(path, selected_id)
+    config = {"recursion_limit": 24, "configurable": {"investigator_exports": exports, "investigator_archive": archive}}
+    with tracing_context(enabled=False, parent=False):
+        result = agent.invoke({"messages": [("user", message)]}, config=config)
+    return result["structured_response"]

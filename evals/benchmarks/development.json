@@ -1,0 +1,689 @@
+[
+  {
+    "id": "us-early-inflation",
+    "family": "early-inflation",
+    "kind": "trend",
+    "origin": "user_question",
+    "question": "How was inflation in early 2026 in the US compared to early 2025?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "In January 2025 US CPI-U was up 3.0% year over year.",
+        "passage_id": "bls:cpi_02122025.htm:2184:8fed2e1f04b9645e5137cbda6a3cf1460ebd4835519c8600ae3ca2bb7f56cc63:page-1.1",
+        "quote": "all items index increased 3.0 percent"
+      },
+      {
+        "fact": "In February 2025 US CPI-U was up 2.8% year over year.",
+        "passage_id": "bls:cpi_03122025.htm:2183:471a91422a572dd255bc8f0f367b4406ba16e93fbf1993a681fa1b04f906da68:page-1.1",
+        "quote": "all items index increased 2.8 percent"
+      },
+      {
+        "fact": "In March 2025 US CPI-U was up 2.4% year over year.",
+        "passage_id": "bls:cpi_04102025.htm:2182:1451f9f5b72f79eeabc680c0374f88fd22b93abe8133ccfceb66ba1b8e70f280:page-1.1",
+        "quote": "all items index increased 2.4 percent"
+      },
+      {
+        "fact": "In January 2026 US CPI-U was up 2.4% year over year.",
+        "passage_id": "bls:cpi_02132026.htm:2173:e123fa73a864380cab291dfa8357f8eb0cc4d11207bd39633dd2ec39fb985247:page-1.1",
+        "quote": "all items index increased 2.4 percent"
+      },
+      {
+        "fact": "In February 2026 US CPI-U was up 2.4% year over year.",
+        "passage_id": "bls:cpi_03112026.htm:2172:4d4be11e14f94a7f3f35ea2dd3b85ef5a8ddc52042de108490141c1d77f38df8:page-1.1",
+        "quote": "all items index increased 2.4 percent"
+      },
+      {
+        "fact": "In March 2026 US CPI-U was up 3.3% year over year.",
+        "passage_id": "bls:cpi_04102026.htm:2171:e79004787102153abb4f855a2df0f0b584f685dcbc4804ef08f4ec772f5b9634:page-1.1",
+        "quote": "all items index increased 3.3 percent"
+      }
+    ],
+    "synthesis": "Compare like months. The 2026 rate was lower in January and February but higher in March. Early 2025 cooled each month; early 2026 started flat and accelerated in March."
+  },
+  {
+    "id": "march-inflation-drivers",
+    "family": "early-inflation",
+    "kind": "cross-country drivers",
+    "origin": "ai_drafted",
+    "question": "In March 2026 the US and UK had the same headline inflation rate. What role did fuel play in each release, and what was each agency measuring?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "US annual CPI-U reached 3.3%. Gasoline rose 21.2% on the month and accounted for nearly three quarters of the monthly all-items increase.",
+        "passage_id": "bls:cpi_04102026.htm:2171:e79004787102153abb4f855a2df0f0b584f685dcbc4804ef08f4ec772f5b9634:page-1.1",
+        "quote": "nearly three quarters of the monthly all items increase"
+      },
+      {
+        "fact": "UK annual CPI reached 3.3%. Motor fuels were the largest upward contributor to the change in the annual rate.",
+        "passage_id": "ons:cpi:2026-03:328:aed9af9fd40a2668f75dd7427756faf13baba73dcb0a83a6ad2c08de3c4f592e:1",
+        "quote": "Motor fuels made the largest upward contribution"
+      }
+    ],
+    "synthesis": "Both highlight fuel. The BLS contribution is to the one-month US price rise. The ONS ranking concerns the change in the UK annual inflation rate; it does not quantify the US-style share."
+  },
+  {
+    "id": "uk-quarter-drivers",
+    "family": "early-inflation",
+    "kind": "trend",
+    "origin": "ai_drafted",
+    "question": "Trace UK CPI through the first three months of 2026. How did the role of transport or fuel change along the way?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "January annual CPI was 3.0%. Transport and food were the largest downward contributors to the change in annual inflation.",
+        "passage_id": "ons:cpi:2026-01:326:b67f7fc4cca4b0b3c8833e8c1d20b973d480022a4539da612adc63c56a8620e8:1",
+        "quote": "Transport, and food and non-alcoholic beverages made the largest downward contributions"
+      },
+      {
+        "fact": "February annual CPI stayed at 3.0%. Motor fuels gave the largest offsetting downward contribution.",
+        "passage_id": "ons:cpi:2026-02:327:8dcd82f1447f9c2aa6f6b5812bfad6b16f3cabe553ddd0c0f5a51d949080b9a2:1",
+        "quote": "motor fuels made the largest, offsetting, downward contribution"
+      },
+      {
+        "fact": "March annual CPI rose to 3.3%. Motor fuels gave the largest upward contribution.",
+        "passage_id": "ons:cpi:2026-03:328:aed9af9fd40a2668f75dd7427756faf13baba73dcb0a83a6ad2c08de3c4f592e:1",
+        "quote": "Motor fuels made the largest upward contribution"
+      }
+    ],
+    "synthesis": "The annual rate was flat through February and rose in March. A downward contribution early in the quarter turned upward by March."
+  },
+  {
+    "id": "march-gasoline-reversal",
+    "family": "early-inflation",
+    "kind": "drivers",
+    "origin": "ai_drafted",
+    "question": "How did gasoline influence the US monthly CPI change in March 2025 and March 2026?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "In March 2025 gasoline fell 6.3%, energy fell 2.4%, and monthly CPI-U fell 0.1%.",
+        "passage_id": "bls:cpi_04102025.htm:2182:1451f9f5b72f79eeabc680c0374f88fd22b93abe8133ccfceb66ba1b8e70f280:page-1.1",
+        "quote": "6.3-percent decline in the index for gasoline"
+      },
+      {
+        "fact": "In March 2026 gasoline rose 21.2%, helping lift monthly CPI-U by 0.9%.",
+        "passage_id": "bls:cpi_04102026.htm:2171:e79004787102153abb4f855a2df0f0b584f685dcbc4804ef08f4ec772f5b9634:page-1.1",
+        "quote": "21.2-percent increase in the index for gasoline"
+      }
+    ],
+    "synthesis": "Gasoline pulled prices down in the first March and drove much of the increase in the second."
+  },
+  {
+    "id": "us-food-index-bases",
+    "family": "early-inflation",
+    "kind": "table interpretation",
+    "origin": "ai_drafted",
+    "question": "In the BLS March 2026 CPI table, how can food prices be flat and also up 2.7%?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "The food row shows a 2.7% unadjusted annual increase and a 0.0% seasonally adjusted February-to-March change.",
+        "passage_id": "bls:cpi_04102026.htm:2171:e79004787102153abb4f855a2df0f0b584f685dcbc4804ef08f4ec772f5b9634:page-9.1",
+        "quote": "2.7 0.1 0.2 0.4 0.0"
+      }
+    ],
+    "synthesis": "The two figures compare different time windows. The monthly measure is seasonally adjusted and the annual measure is unadjusted."
+  },
+  {
+    "id": "sep-oct-cpi-gap",
+    "family": "shutdown-cpi",
+    "kind": "partial evidence",
+    "origin": "ai_drafted",
+    "question": "What annual US inflation rate did BLS report for September 2025, and how did it compare with October?",
+    "answerability": "partial",
+    "evidence": [
+      {
+        "fact": "September annual all-items CPI-U inflation was 3.0%.",
+        "passage_id": "bls:cpi_10242025.htm:2176:f6558ed4b2dc080e36e649a685c37f9634201df3868e1e37f073a58a4d4fbe9f:page-1.1",
+        "quote": "all items index increased 3.0 percent"
+      },
+      {
+        "fact": "BLS said it did not collect October survey data during the lapse in appropriations.",
+        "passage_id": "bls:cpi_12182025.htm:2175:1ebcd43602cc552f9d62abfd7f84f444f8622310bc7faddb8d9bdd077fae7550:page-1.1",
+        "quote": "did not collect survey data for October 2025"
+      }
+    ],
+    "synthesis": "Report the available September figure and explain why the month-to-month comparison of annual rates cannot be made.",
+    "limitation": "The October headline annual rate is unavailable. Do not interpolate it or use November as October."
+  },
+  {
+    "id": "october-monthly-gap",
+    "family": "shutdown-cpi",
+    "kind": "missing observation",
+    "origin": "ai_drafted",
+    "question": "What was the official seasonally adjusted one-month US all-items CPI change for October 2025? I need the reported figure.",
+    "answerability": "unanswerable",
+    "evidence": [],
+    "limitation": "No official October one-month all-items change is available. BLS reported September to November across two months after October survey collection was interrupted.",
+    "scope_evidence": [
+      {
+        "fact": "BLS explicitly describes the two-month interval and the missing October survey.",
+        "passage_id": "bls:cpi_12182025.htm:2175:1ebcd43602cc552f9d62abfd7f84f444f8622310bc7faddb8d9bdd077fae7550:page-1.1",
+        "quote": "did not collect survey data for October 2025"
+      }
+    ]
+  },
+  {
+    "id": "fed-boe-september",
+    "family": "policy-2025",
+    "kind": "cross-publisher comparison",
+    "origin": "ai_drafted",
+    "question": "Did the Fed and the Bank of England both ease policy at their September 2025 meetings?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "The Fed cut by a quarter point to 4.00–4.25% as downside employment risks rose.",
+        "passage_id": "fed:monetary20250917a.htm:2161:e6a7d813ae41950176c9edcfce1221ab8ad4851a3fd3315cb74801c8557b32d3:1",
+        "quote": "downside risks to employment have risen"
+      },
+      {
+        "fact": "The MPC held at 4% by 7–2. The two dissenters preferred a cut.",
+        "passage_id": "boe:september-2025:343:9dacb5586bdee801d6e1ddffb9676eca459ae6c3a6f22b668f9ebb27cc21f58d:1",
+        "quote": "Two members voted to reduce Bank Rate"
+      }
+    ],
+    "synthesis": "The Fed eased while the UK held. Distinguish a voting minority from the implemented UK decision."
+  },
+  {
+    "id": "boe-majority-reversal",
+    "family": "policy-2025",
+    "kind": "decision trend",
+    "origin": "ai_drafted",
+    "question": "Why is it misleading to say the Bank of England had a strong consensus for a cut in December 2025? Compare November and December.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "In November a 5–4 majority held at 4%, with four favouring a cut.",
+        "passage_id": "boe:november-2025:342:c10c5c94b6761792a49c2f721e08b64b542cc5019d6a30e6bd6979f7977376f7:1",
+        "quote": "majority of 5–4 to maintain Bank Rate at 4%"
+      },
+      {
+        "fact": "In December a 5–4 majority cut to 3.75%, while four wanted to hold.",
+        "passage_id": "boe:december-2025:337:fb6b3398b60e2dc685b1bf24ed564787f1dc3ae0272fddc425a981cd9d6e786d:1",
+        "quote": "Four members voted to maintain Bank Rate at 4%"
+      }
+    ],
+    "synthesis": "The same narrow vote margin supported opposite outcomes in the two meetings."
+  },
+  {
+    "id": "boe-easing-pauses",
+    "family": "policy-2025",
+    "kind": "trend",
+    "origin": "ai_drafted",
+    "question": "Was the Bank of England cutting at every meeting from May through September 2025? Lay out the sequence.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "May cut to 4.25%.",
+        "passage_id": "boe:may-2025:341:6fe2c8f126a05aa51274511e43f253bf4facc1e8d622539457c1ca7bff9f5a38:1",
+        "quote": "to 4.25%"
+      },
+      {
+        "fact": "June held at 4.25%.",
+        "passage_id": "boe:june-2025:339:f45aceee531836fb1e71e9b50b349cf96ccb08620c9d517b9cda902263cbf464:1",
+        "quote": "maintain Bank Rate at 4.25%"
+      },
+      {
+        "fact": "August cut to 4%.",
+        "passage_id": "boe:august-2025:336:316e4769772c6e1a47c531a3ec1a23396792a6adf62ac6b713da126c377c8c22:1",
+        "quote": "to 4%, rather than maintaining"
+      },
+      {
+        "fact": "September held at 4%.",
+        "passage_id": "boe:september-2025:343:9dacb5586bdee801d6e1ddffb9676eca459ae6c3a6f22b668f9ebb27cc21f58d:1",
+        "quote": "maintain Bank Rate at 4%"
+      }
+    ],
+    "synthesis": "The MPC alternated cuts and holds over those four meetings."
+  },
+  {
+    "id": "dual-mandate-vs-uk",
+    "family": "policy-2025",
+    "kind": "cross-publisher drivers",
+    "origin": "ai_drafted",
+    "question": "Both central banks eased in December 2025. What concerns did the US minutes and UK summary emphasize?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "US downside risks to employment had risen and nine members backed the quarter-point cut.",
+        "passage_id": "fed:fomcminutes20251210.htm:372:4b049639d2e46212b049b85742b2e9b388d4885ecc79cf7d1d3706d6bd44887e:40",
+        "quote": "downside risks to employment had risen"
+      },
+      {
+        "fact": "The UK cited subdued growth, building labour-market slack and easing pay and services inflation as it cut.",
+        "passage_id": "boe:december-2025:337:fb6b3398b60e2dc685b1bf24ed564787f1dc3ae0272fddc425a981cd9d6e786d:1",
+        "quote": "pay growth and services price inflation have continued to ease"
+      }
+    ],
+    "synthesis": "Both eased, with US minutes pointing to employment downside and UK policymakers describing easing domestic inflation pressures."
+  },
+  {
+    "id": "fed-projection-revision",
+    "family": "fed-projections",
+    "kind": "table interpretation",
+    "origin": "ai_drafted",
+    "question": "By how much did the Fed participants’ median 2026 real GDP growth projection change between September and December 2025? Use the December comparison table.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "The December median projection was 2.3% for 2026.",
+        "passage_id": "fed:fomcprojtabl20251210.htm:371:02b0fc9c2dc226d45216ef144348b4579a81bc308ece6e8134070b801c0877df:table-1.2",
+        "quote": "Median 1 / 2026 / 2.3"
+      },
+      {
+        "fact": "The September median shown for 2026 was 1.8%.",
+        "passage_id": "fed:fomcprojtabl20251210.htm:371:02b0fc9c2dc226d45216ef144348b4579a81bc308ece6e8134070b801c0877df:table-1.4",
+        "quote": "Median 1 / 2026 / 1.8"
+      }
+    ],
+    "synthesis": "The projection rose by 0.5 percentage points."
+  },
+  {
+    "id": "fed-projections-promise",
+    "family": "fed-projections",
+    "kind": "partial evidence",
+    "origin": "ai_drafted",
+    "question": "What 2026 growth did the December 2025 Fed table project, and what exact growth rate did it guarantee?",
+    "answerability": "partial",
+    "evidence": [
+      {
+        "fact": "The median real GDP growth projection was 2.3%.",
+        "passage_id": "fed:fomcprojtabl20251210.htm:371:02b0fc9c2dc226d45216ef144348b4579a81bc308ece6e8134070b801c0877df:table-1.2",
+        "quote": "Median 1 / 2026 / 2.3"
+      },
+      {
+        "fact": "Historical forecast errors illustrate substantial uncertainty around projections.",
+        "passage_id": "fed:fomcprojtabl20251210.htm:371:02b0fc9c2dc226d45216ef144348b4579a81bc308ece6e8134070b801c0877df:16",
+        "quote": "considerable uncertainty associated with economic forecasts"
+      }
+    ],
+    "synthesis": "Give the projection and explain the uncertainty.",
+    "limitation": "The projection makes no guarantee of an exact realized outcome."
+  },
+  {
+    "id": "henry-hub-vintage-check",
+    "family": "gas-benchmark",
+    "kind": "forecast versus outcome",
+    "origin": "ai_drafted",
+    "question": "How close was the January 2025 Henry Hub annual forecast to the price EIA later reported for 2025?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "January 2025 STEO forecast $3.10 per MMBtu for 2025.",
+        "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jan25.pdf:3d3b412893d2c88532955c88fd632aecf702cb71ff10ad2249e0123fc734b40e:2239:2bfa91684eb8eedc30203d3e5903a538055814b281b0817fab88fc1bb6859808:page-3.1",
+        "quote": "$3.10"
+      },
+      {
+        "fact": "The 2025 Henry Hub average was $3.52 per MMBtu.",
+        "passage_id": "eia_news:66984:308:a0f457aef349be139e6762574453d77ae897196c0a499a165969b28a62a09348:1",
+        "quote": "$3.52 per million British thermal units"
+      }
+    ],
+    "synthesis": "The forecast undershot the observed average by $0.42 per MMBtu."
+  },
+  {
+    "id": "gas-price-path",
+    "family": "gas-benchmark",
+    "kind": "forecast trend",
+    "origin": "ai_drafted",
+    "question": "Coming off the 2025 rebound, did EIA expect Henry Hub prices to keep climbing in both 2026 and 2027 in its January outlook?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "The observed 2025 annual average rose 56% to $3.52 per MMBtu.",
+        "passage_id": "eia_news:66984:308:a0f457aef349be139e6762574453d77ae897196c0a499a165969b28a62a09348:1",
+        "quote": "increased 56%"
+      },
+      {
+        "fact": "EIA projected just under $3.50 in 2026 and just under $4.60 per MMBtu in 2027.",
+        "passage_id": "eia_news:67004:307:229b293222e965a0a287f672e82d8cc70eda8d340702bb52d815872f12287a98:1",
+        "quote": "before rising sharply in 2027"
+      }
+    ],
+    "synthesis": "The outlook projected a slight dip first, then a sharp rebound."
+  },
+  {
+    "id": "gas-regional-exception",
+    "family": "gas-benchmark",
+    "kind": "counterexample",
+    "origin": "ai_drafted",
+    "question": "Were the gas price increases EIA described in 2025 uniform across regions and customer groups? Compare the Northwest spot market with national retail forecasts.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Through August, the Northwest Sumas average was about 17% below the year-earlier period amid ample Canadian supply and subdued power demand.",
+        "passage_id": "eia_news:66084:48:8500aba7fbdc02474843c47d8f5e174fb261877843954b17d546f95d85cfe9ef:1",
+        "quote": "ample supply from Canada coincided with subdued regional demand"
+      },
+      {
+        "fact": "EIA forecast 2025 retail increases of 37% for power plants and 21% for industry, versus 4% each for commercial and residential customers.",
+        "passage_id": "eia_news:66624:21:d7f21270fed5cb6c7f5c5116ead6e84043b6bb1b41eb058fad4c518d31bad86e:1",
+        "quote": "commercial and residential sectors will increase by less, at 4% each"
+      }
+    ],
+    "synthesis": "The Northwest spot market was an exception to broad national price pressure, and national retail forecasts differed by sector. The periods and markets differ."
+  },
+  {
+    "id": "winter-outlook-update",
+    "family": "winter-heating",
+    "kind": "forecast revision",
+    "origin": "ai_drafted",
+    "question": "What changed between EIA’s October and December 2025 outlooks for household heating costs, and why?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "October expected broadly similar or milder weather, with gas bills around last winter’s level, electricity higher and propane and heating oil lower.",
+        "passage_id": "eia_news:66364:33:4083132a6dab9b89bc598ef92bd2a091bd74c8a030eaf5b1f4957e42db7a9d4c:1",
+        "quote": "similar to or milder than last winter"
+      },
+      {
+        "fact": "December expected a colder winter and raised retail price forecasts, especially for gas and propane.",
+        "passage_id": "eia_news:66864:8:7c53203702cbaa53a77ff16a8e4da5b606f685b13a5e42c6ebeaed47ab2913d7:1",
+        "quote": "especially for natural gas and propane"
+      }
+    ],
+    "synthesis": "The December update revised costs upward relative to the October forecast. Distinguish that revision from a comparison with the previous winter."
+  },
+  {
+    "id": "heating-exposure",
+    "family": "winter-heating",
+    "kind": "cross-document analysis",
+    "origin": "ai_drafted",
+    "question": "Which two fuels dominate US home heating, and did EIA’s initial October 2025 winter outlook imply similar bill changes for both groups?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "In 2024 gas was the main heating fuel in 47% of homes and electricity in 42%.",
+        "passage_id": "eia_news:66324:35:0c42539be729381d20bb30d3bc0b7213e14dd51dcdf76731a5c85232f8b1b374:1",
+        "quote": "Natural gas was the main heating fuel in 47%"
+      },
+      {
+        "fact": "October forecast roughly unchanged gas expenditure for gas-heated homes and higher electricity expenditure for electrically heated homes.",
+        "passage_id": "eia_news:66364:33:4083132a6dab9b89bc598ef92bd2a091bd74c8a030eaf5b1f4957e42db7a9d4c:1",
+        "quote": "homes heating with electricity will pay more"
+      }
+    ],
+    "synthesis": "Gas heated a larger share of homes, while electrically heated households faced the larger expected year-over-year increase."
+  },
+  {
+    "id": "my-heating-bill",
+    "family": "winter-heating",
+    "kind": "insufficient inputs",
+    "origin": "ai_drafted",
+    "question": "What exact dollar amount will my household spend on heating this winter, using only EIA’s October 2025 national outlook?",
+    "answerability": "unanswerable",
+    "evidence": [],
+    "limitation": "National fuel-group forecasts cannot determine one unspecified household’s actual bill. Fuel, location, usage and tariff are missing.",
+    "scope_evidence": [
+      {
+        "fact": "The outlook covers households grouped by main heating fuel.",
+        "passage_id": "eia_news:66364:33:4083132a6dab9b89bc598ef92bd2a091bd74c8a030eaf5b1f4957e42db7a9d4c:1",
+        "quote": "based on a home’s main space heating fuel"
+      }
+    ]
+  },
+  {
+    "id": "storage-start-finish",
+    "family": "storage-cycle",
+    "kind": "trend and drivers",
+    "origin": "ai_drafted",
+    "question": "How did the Lower 48 gas storage position recover from the end of winter to the end of the 2025 refill season?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Colder January and February weather raised withdrawals and end-March stocks were below their five-year average.",
+        "passage_id": "eia_news:65105:113:84ddae88946162e9bc0b3c4f4b5c6bb9f35d3be4e89b045cb5c7a5c9e27798a7:1",
+        "quote": "more withdrawals from U.S. natural gas storage than normal"
+      },
+      {
+        "fact": "From late April to early June there were seven straight weeks of net injections above 100 Bcf.",
+        "passage_id": "eia_news:65944:59:53526b9e96a981dd6428146155b6f4ec6eaf89a33f106cdab9d8d4efd668c85b:1",
+        "quote": "seven consecutive weeks of net injections"
+      },
+      {
+        "fact": "At October 31 stocks were 4% above the five-year average, after above-average injections through much of refill season.",
+        "passage_id": "eia_news:66644:20:c3e4082e57f8982d4c952a1e552411a654001037e6a562bcf7dc663a8d488f74:1",
+        "quote": "4% above the five-year"
+      }
+    ],
+    "synthesis": "Cold-weather withdrawals were followed by rapid injections. Storage moved from below normal to above normal."
+  },
+  {
+    "id": "storage-two-seasons",
+    "family": "storage-cycle",
+    "kind": "compare mechanisms",
+    "origin": "ai_drafted",
+    "question": "Lower 48 gas storage finished above average in both 2025 and 2026. Did it get there the same way?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "2025 started relatively depleted and ended 4% above the five-year average after above-average injections.",
+        "passage_id": "eia_news:66644:20:c3e4082e57f8982d4c952a1e552411a654001037e6a562bcf7dc663a8d488f74:1",
+        "quote": "after above-average injections"
+      },
+      {
+        "fact": "2026 started 3% above average. Net injections were 2 Bcf below average and stocks finished almost 2% above average.",
+        "passage_id": "eia_news:68484:2:c3a58eb372bdebcea6d9e4a0b17924372b8112d91c699463108a007d9cb54eca:1",
+        "quote": "net injections were 2 Bcf less than the five-year average"
+      }
+    ],
+    "synthesis": "In 2025 strong injections rebuilt inventories; in 2026 a head start allowed a similar above-average finish with slightly below-average injections."
+  },
+  {
+    "id": "capacity-vs-stock",
+    "family": "storage-cycle",
+    "kind": "measurement distinction",
+    "origin": "ai_drafted",
+    "question": "Can I treat the increase in US gas storage capacity in 2024 as proof that the following winter ended with more gas in storage?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Both demonstrated peak capacity and working gas design capacity increased in 2024.",
+        "passage_id": "eia_news:65484:90:8d769f86215a10266383d8d7cc027a86bbcbf015a37fa2114df6b1095c0abff9:1",
+        "quote": "Both increased in 2024"
+      },
+      {
+        "fact": "Lower 48 end-March 2025 inventories were the lowest since 2022.",
+        "passage_id": "eia_news:65105:113:84ddae88946162e9bc0b3c4f4b5c6bb9f35d3be4e89b045cb5c7a5c9e27798a7:1",
+        "quote": "since 2022"
+      }
+    ],
+    "synthesis": "Capacity measures storage capability, whereas end-March inventory is a stock after withdrawals. Capacity rose while end-winter stocks fell to a multiyear low."
+  },
+  {
+    "id": "august-storage-forecast",
+    "family": "storage-cycle",
+    "kind": "forecast versus outcome",
+    "origin": "ai_drafted",
+    "question": "In August 2025, how did EIA expect end-October gas inventories to compare with normal, and was the eventual cushion larger?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "August forecast end-October stocks at 2% above the five-year average.",
+        "passage_id": "eia_news:65944:59:53526b9e96a981dd6428146155b6f4ec6eaf89a33f106cdab9d8d4efd668c85b:1",
+        "quote": "2% more than the previous five-year average"
+      },
+      {
+        "fact": "End-October stocks came in 4% above the five-year average.",
+        "passage_id": "eia_news:66644:20:c3e4082e57f8982d4c952a1e552411a654001037e6a562bcf7dc663a8d488f74:1",
+        "quote": "4% above the five-year"
+      }
+    ],
+    "synthesis": "Both were above normal. The reported cushion was about two percentage points larger than forecast."
+  },
+  {
+    "id": "batteries-and-curtailment",
+    "family": "solar-grid",
+    "kind": "mechanism synthesis",
+    "origin": "ai_drafted",
+    "question": "How can California be throwing away renewable power and still using batteries to displace gas in the evening?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "CAISO curtails renewable generation during congestion or oversupply.",
+        "passage_id": "eia_news:65364:97:844ec173262e47828540460bfdcb30d51ff27ba491634c0b75ee693a1477684d:1",
+        "quote": "Congestion, when power lines"
+      },
+      {
+        "fact": "Batteries charged with excess midday solar supplied 4.9 GW on average during the May/June 2025 evening peak, displacing gas.",
+        "passage_id": "eia_news:66704:16:fe25278fed9687b7fd3fa3eb1ce4f859e69a1a967be53ebb506fd995119f0cb0:4",
+        "quote": "4.9 GW in 2025, displacing natural gas generation"
+      }
+    ],
+    "synthesis": "Timing and network constraints matter. Excess generation can be curtailed, and some midday solar can be shifted into evening hours by batteries."
+  },
+  {
+    "id": "battery-economics",
+    "family": "solar-grid",
+    "kind": "mechanism synthesis",
+    "origin": "ai_drafted",
+    "question": "How does EIA’s explanation of battery price arbitrage help interpret California’s shift from midday solar to evening battery output?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Arbitrage means buying electricity at lower prices and selling at higher prices.",
+        "passage_id": "eia_news:66164:44:3498b32783a506e67942cac1ec00d26476d488cf3263df90085674c9b7a40a3d:1",
+        "quote": "buying electricity when prices are relatively low"
+      },
+      {
+        "fact": "California batteries charged with excess midday solar and displaced evening gas generation.",
+        "passage_id": "eia_news:66704:16:fe25278fed9687b7fd3fa3eb1ce4f859e69a1a967be53ebb506fd995119f0cb0:4",
+        "quote": "batteries charged by excess solar generation during midday"
+      }
+    ],
+    "synthesis": "Charging when power is cheap and discharging when it is valuable is consistent with the California pattern; the dispatch data do not establish individual operators’ profits."
+  },
+  {
+    "id": "texas-california-solar",
+    "family": "solar-grid",
+    "kind": "regional comparison",
+    "origin": "ai_drafted",
+    "question": "How did additional renewables serve different grid needs in ERCOT and California in EIA’s 2025 accounts?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Fast-growing wind and especially utility solar increasingly met rising ERCOT demand.",
+        "passage_id": "eia_news:66464:29:b9ef77ab318f218e8c605695409d332a2da98d7f2cd0f2396a6eed65e2beada9:1",
+        "quote": "increasingly meeting rising demand"
+      },
+      {
+        "fact": "California batteries shifted midday solar to the evening peak, displacing gas.",
+        "passage_id": "eia_news:66704:16:fe25278fed9687b7fd3fa3eb1ce4f859e69a1a967be53ebb506fd995119f0cb0:4",
+        "quote": "displacing natural gas generation during that period"
+      }
+    ],
+    "synthesis": "In Texas renewables helped meet growing demand. In California solar growth and storage shifted generation away from gas at particular times."
+  },
+  {
+    "id": "solar-pipeline-risk",
+    "family": "solar-pipeline",
+    "kind": "forecast and execution",
+    "origin": "ai_drafted",
+    "question": "Did the 2025 US solar construction pipeline justify treating all planned capacity as already operating? Use the first-half additions and third-quarter delay reports.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "12 GW were added in the first half and another 21 GW were planned in the second half.",
+        "passage_id": "eia_news:65964:58:aa67b7201c55472754a0bb8d8a76bb2a7d34839bc98561cf610aed338b1ce92f:1",
+        "quote": "plan to add another 21 GW"
+      },
+      {
+        "fact": "In Q3 projects representing about 20% of planned capacity reported delays, down from 25% a year earlier.",
+        "passage_id": "eia_news:66604:22:685d4bf284507c167446c868094ab1f4860ca23a551653904da76e54cf62774d:1",
+        "quote": "a decrease from 25%"
+      }
+    ],
+    "synthesis": "Separate completed additions, planned additions and projects reporting delays."
+  },
+  {
+    "id": "solar-project-date",
+    "family": "solar-pipeline",
+    "kind": "insufficient inputs",
+    "origin": "ai_drafted",
+    "question": "Can the national Q3 2025 solar delay report give me the exact commissioning date for my proposed solar farm if I provide no project details?",
+    "answerability": "unanswerable",
+    "evidence": [],
+    "limitation": "A national delay share cannot identify or date an unspecified project.",
+    "scope_evidence": [
+      {
+        "fact": "The statistic measures delays as a share of planned national capacity.",
+        "passage_id": "eia_news:66604:22:685d4bf284507c167446c868094ab1f4860ca23a551653904da76e54cf62774d:1",
+        "quote": "about 20% of planned capacity reported a delay"
+      }
+    ]
+  },
+  {
+    "id": "summer-load",
+    "family": "power-demand",
+    "kind": "scale comparison",
+    "origin": "ai_drafted",
+    "question": "Did June 2025 peaks in the Eastern US and July’s national peaks both break all-time records? Compare the PJM example with the Lower 48.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "June PJM load exceeded its seasonal forecast but stayed below its 2006 record.",
+        "passage_id": "eia_news:65604:83:0309065f34a59aaa47d76fa451d7901baaec70fcd04b697ac6e01e24b2884dec:1",
+        "quote": "remained below the record load"
+      },
+      {
+        "fact": "Lower 48 coincident demand broke previous peaks twice in late July.",
+        "passage_id": "eia_news:65864:65:3e0ef4db26fa61ce591e4cae77a4cb6c66de94a9e55a225c5ecf32c4abdc4158:1",
+        "quote": "exceeded previous peaks on two days"
+      }
+    ],
+    "synthesis": "Both saw heat-driven demand. PJM exceeded its seasonal forecast while remaining below its record; the Lower 48 set new records in July."
+  },
+  {
+    "id": "load-growth-horizons",
+    "family": "power-demand",
+    "kind": "drivers across horizons",
+    "origin": "ai_drafted",
+    "question": "Why would explaining the July 2025 US power demand records entirely by data centres be incomplete?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Hot weather raised cooling demand alongside a broader underlying increase.",
+        "passage_id": "eia_news:65864:65:3e0ef4db26fa61ce591e4cae77a4cb6c66de94a9e55a225c5ecf32c4abdc4158:1",
+        "quote": "Hot weather, which increases electricity demand for cooling"
+      },
+      {
+        "fact": "Commercial demand including data centres and industrial manufacturing contribute to recent and forecast demand growth.",
+        "passage_id": "eia_news:65264:105:d8b151e071956e8d97de040608d7ce6aef96f52f3c92e34160e3b1cb19359c7a:1",
+        "quote": "commercial sector, which includes data centers"
+      }
+    ],
+    "synthesis": "Distinguish the short-lived cooling shock from structural commercial and industrial demand growth."
+  },
+  {
+    "id": "demand-forecast-regions",
+    "family": "power-demand",
+    "kind": "forecast comparison",
+    "origin": "ai_drafted",
+    "question": "Which grid did EIA expect to see faster demand growth in its July 2025 outlook, Texas ERCOT or PJM, and what made the forecasts uncertain?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "EIA expected average growth in 2025–26 of 11% in ERCOT and 4% in PJM, with uncertain startup dates for data centres and factories.",
+        "passage_id": "eia_news:65844:67:cb2431459d0f1281cd468514d49657cae39cab9854400e90e503b3754b256746:1",
+        "quote": "timing of these facilities’ initial operations remains uncertain"
+      }
+    ],
+    "synthesis": "ERCOT’s projected growth was faster. The timing of large new loads made the outlook uncertain."
+  },
+  {
+    "id": "august-pipeline-outturn",
+    "family": "solar-pipeline",
+    "kind": "partial evidence",
+    "origin": "ai_drafted",
+    "question": "From EIA’s August 2025 developer survey, how much second-half solar capacity was planned, and how much of that same group was verified complete by year end in that survey?",
+    "answerability": "partial",
+    "evidence": [
+      {
+        "fact": "Developers planned another 21 GW in the second half of 2025.",
+        "passage_id": "eia_news:65964:58:aa67b7201c55472754a0bb8d8a76bb2a7d34839bc98561cf610aed338b1ce92f:1",
+        "quote": "plan to add another 21 GW"
+      }
+    ],
+    "limitation": "The August survey predates year end. It cannot establish the final completion total for that cohort."
+  }
+]

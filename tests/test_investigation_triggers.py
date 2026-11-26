@@ -1,0 +1,104 @@
+import json
+import os
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from langchain_core.messages import HumanMessage, ToolMessage
+
+from evals.answer_quality.files import read_rows, write_rows
+from scripts.investigator import live
+from scripts.investigator.objects import Diagnosis
+from scripts.investigator.triggers import automatic, feedback, live_folder, thresholds
+from scripts.monitoring import AgentRun, RetrievedContext
+from scripts.research_agent.studio import make_feedback_graph
+from scripts.research_agent.utils.objects import ResearchAnswer
+
+
+class InvestigationTriggersTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"RAG_LIVE_RUN_DIR": directory}))
+        self.run_id = "case-1"
+        self.folder = live_folder(self.run_id)
+        self.row = {"id": self.run_id, "run_id": self.run_id, "question": "How did inflation change?",
+                    "actual_answer": "It rose.", "context": [], "expected_answer": "It fell."}
+        self.diagnose = self.enterContext(patch("scripts.investigator.agent.investigate"))
+        self.diagnose.return_value = Diagnosis(stage="answer_citation", evidence="The answer reversed the trend.")
+        write_rows(self.folder / "answers.jsonl", [self.row])
+
+    def test_group_failures_for_one_run_and_reuse_diagnosis(self):
+        limits = {"correctness": 0.7, "faithfulness": 0.8, "answer_relevancy": 0.5}
+        scored = {**self.row, "judge": "test", "correctness": 0.3, "faithfulness": 0.7,
+                  "answer_relevancy": 0.5, "reasons": {"correctness": "Wrong direction."}}
+        first = automatic(self.folder, scored, limits)
+        self.assertEqual(first, automatic(self.folder, scored, limits))
+        self.diagnose.assert_called_once()
+        self.assertEqual(self.diagnose.call_args.args[0], self.run_id)
+        self.assertNotIn("working_run_id", self.diagnose.call_args.kwargs)
+        self.assertEqual(set(first["trigger"]["metrics"]), {"faithfulness", "correctness"})
+        self.assertEqual(first["trigger"]["metrics"]["correctness"]["reason"], "Wrong direction.")
+        self.assertEqual(first["trigger"]["grading_reference"], "It fell.")
+        self.assertIsNone(automatic(self.folder, {**self.row, "faithfulness": 0.8}, limits))
+        self.assertIsNone(automatic(self.folder, scored, {}))
+
+    def test_studio_feedback_on_passing_answer_carries_user_reason(self):
+        scored = {**self.row, "judge": "test", "correctness": 1, "reasons": {"correctness": "Matched."}}
+        write_rows(self.folder / "scores.jsonl", [scored])
+        request = {"run_id": self.run_id, "reason": "I wanted the month-by-month breakdown."}
+        from langsmith.utils import tracing_is_enabled
+
+        with make_feedback_graph(Mock()) as graph:
+            self.assertFalse(tracing_is_enabled())
+            result = graph.invoke(request)["investigation"]
+        self.assertEqual(result["trigger"]["type"], "user_feedback")
+        self.assertEqual(result["trigger"]["reason"], request["reason"])
+        self.assertEqual(result["trigger"]["scores"]["correctness"]["score"], 1)
+        self.assertEqual(feedback(**request), result)
+        self.diagnose.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "Describe"):
+            feedback(self.run_id, "  ")
+
+    def test_live_scoring_uses_reference_only_after_generation(self):
+        self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"correctness":0.7}'}))
+        run = AgentRun("test")
+        generated = ResearchAnswer("test", "It rose.", [], run.run_id)
+        ask = self.enterContext(patch.object(live, "ask_local", return_value=generated))
+        metric = Mock(score=0.3, reason="Wrong direction.")
+        judge = self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"correctness": metric}))
+        graph = Mock()
+        first = live.ask_reviewed(graph, "How did inflation change?", run)
+        self.assertIn("correctness", first["review"]["unavailable"])
+        judge.assert_not_called()
+        self.diagnose.assert_not_called()
+        result = live.ask_reviewed(graph, "How did inflation change?", run, reference_answer="It fell.")
+        ask.assert_called_with(graph.with_config.return_value, "How did inflation change?", run)
+        self.assertEqual(metric.measure.call_args.args[0].expected_output, "It fell.")
+        self.assertEqual(result["review"]["investigation"]["trigger"]["type"], "metric_failure")
+        self.assertEqual(read_rows(live_folder(run.run_id) / "scores.jsonl")[0]["correctness"], 0.3)
+
+    def test_diagnosis_failure_keeps_scores_and_allows_retry(self):
+        metric = Mock(score=0.1, reason="Unsupported.")
+        with patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}):
+            self.diagnose.side_effect = TimeoutError()
+            result = live.assess(self.row, {"faithfulness": 0.7}, self.folder)
+        self.assertEqual(result["investigation_error"], "TimeoutError")
+        self.assertEqual(result["metrics"]["faithfulness"]["score"], 0.1)
+        self.diagnose.side_effect = None
+        record = automatic(self.folder, read_rows(self.folder / "scores.jsonl")[0], {"faithfulness": 0.7})
+        self.assertEqual(record["run_id"], self.run_id)
+
+    def test_recorded_context_preserves_model_order_across_calls(self):
+        seen = RetrievedContext()
+        user = HumanMessage(content="question")
+        reply = ToolMessage(tool_call_id="search", content=json.dumps({"P2": {"text": "two"}, "P1": {"text": "one"}}))
+        seen.on_chat_model_start({}, [[user], [user, reply]])
+        self.assertEqual(list(seen.passages), ["P2", "P1"])
+        self.assertEqual(seen.model_contexts, {"call-1": {"ordered_evidence": []},
+                                               "call-2": {"ordered_evidence": ["P2", "P1"]}})
+
+    def test_threshold_configuration_rejects_typos_and_invalid_values(self):
+        for value in ('{"wrong": 0.7}', '{"correctness": 2}', '{"correctness": true}', '[]'):
+            with self.subTest(value=value), patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": value}):
+                with self.assertRaises(ValueError):
+                    thresholds()

@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .common import extract_body, parse_html
-from .storage import store_article
+from .storage import SCHEMA_VERSION, schema_version, asset_path, store_article
 
 
 def html_table_blocks(tables):
@@ -95,64 +95,66 @@ class SourceFile:
     digest: str
     retrieved_at: str
     metadata: dict
-    path: Path | None = None
-    raw: bytes | None = None
+    path: Path
 
 
-def source_files(db, data_dir):
-    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "source_assets" in tables:
-        for source, url, digest, stamp, path, meta in db.execute(
-                "SELECT source_id,url,sha256,retrieved_at,local_path,metadata_json FROM source_assets WHERE kind!='archive'"):
-            yield SourceFile(source, url, digest, stamp, json.loads(meta), Path(path))
-    # Earlier collections used a per-edition registry and a file manifest.
-    if "steo_assets" in tables:
-        for url, digest, stamp, path, day in db.execute(
-                "SELECT url,sha256,retrieved_at,local_path,released_on FROM steo_assets"):
-            yield SourceFile("eia_steo", url, digest, stamp, {"published_on": day}, Path(path))
-    manifest = data_dir / "research_sources" / "assets.json"
-    if manifest.is_file():
-        for entry in json.loads(manifest.read_text()):
-            path = Path(entry["path"])
-            relative = path.parts[path.parts.index("research_sources") + 1:]
-            yield SourceFile(relative[0], entry["url"], entry["sha256"], entry["retrieved_at"], entry,
-                             manifest.parent.joinpath(*relative))
-    if "ons_series_snapshots" in tables:
-        for url, digest, stamp, raw, series in db.execute(
-                "SELECT url,sha256,retrieved_at,raw_json,cdid FROM ons_series_snapshots"):
-            yield SourceFile("ons", url, digest, stamp, {"title": series}, raw=raw)
+def source_files(db):
+    for source, url, digest, stamp, path, meta in db.execute(
+            "SELECT source_id,url,sha256,retrieved_at,local_path,metadata_json FROM source_assets WHERE kind!='archive'"):
+        yield SourceFile(source, url, digest, stamp, json.loads(meta), Path(path))
 
 
-def prepare_files(db, data_dir):
-    """Materialize each source revision once, alongside article snapshots for the indexer."""
-    from . import pdf, pdf_tables
+def file_id(source, url, digest):
+    return f"file:{source}:{url}:{digest}"
 
-    seen = set()
-    previous = {}
-    for snapshot, key, attachment, text_version in db.execute("""
+
+def prepared_files(db):
+    """Map each prepared file identity to its snapshot ID and PDF text version (None for other formats)."""
+    return {attachment or key: (snapshot, version) for snapshot, key, attachment, version in db.execute("""
             SELECT id, document_json->>'$.metadata.document_id', document_json->>'$.metadata.attachment_id',
                    document_json->>'$.metadata.pdf_text_version' FROM snapshots
             WHERE document_json->>'$.metadata.document_type'='source_file'
-               OR document_json->>'$.metadata.attachment_id' IS NOT NULL"""):
-        previous[attachment or key] = (snapshot, text_version)
+               OR document_json->>'$.metadata.attachment_id' IS NOT NULL""")}
+
+
+def unprepared_files(db):
+    """Count registered files without a current snapshot. Reads no files, so a legacy unversioned PDF counts as prepared."""
+    from .pdf import PAGE_TEXT_VERSION
+
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_assets'").fetchone():
+        return 0
+    prepared = prepared_files(db)
+    count = 0
+    for row in db.execute("SELECT source_id, url, sha256 FROM source_assets WHERE kind!='archive'"):
+        prior = prepared.get(file_id(*row))
+        count += prior is None or prior[1] not in (None, PAGE_TEXT_VERSION)
+    return count
+
+
+def prepare_files(db, data_dir):
+    """Create a citable snapshot for each registered file revision that does not have a current one."""
+    if schema_version(db) < SCHEMA_VERSION:
+        raise ValueError("Run uv run python -m scripts.ingestion --migrate-metadata before preparing source files.")
+    from . import pdf
+
+    seen = set()
+    previous = prepared_files(db)
     added = 0
-    for asset in source_files(db, data_dir):
-        document_id = f"file:{asset.source}:{asset.url}:{asset.digest}"
+    for asset in source_files(db):
+        document_id = file_id(asset.source, asset.url, asset.digest)
         prior = previous.get(document_id)
         if document_id in seen or (prior and prior[1] == pdf.PAGE_TEXT_VERSION):
             continue
         seen.add(document_id)
-        path = asset.path
-        if path and not path.is_absolute() and path.parts[0] == "data":
-            path = data_dir.joinpath(*path.parts[1:])
-        raw = path.read_bytes() if path else asset.raw
+        path = asset_path(asset.path, data_dir)
+        raw = path.read_bytes()
         if sha256(raw).hexdigest() != asset.digest:
             raise ValueError(f"Checksum mismatch for {asset.url}")
         meta = asset.metadata
         filename = Path(unquote(urlsplit(asset.url).path)).name
         title = meta.get("archive_label") or meta.get("title") or meta.get("series_id") or filename
         metadata = {"document_id": document_id, "document_type": "source_file", "published_at": None,
-                    "published_at_source": None, "original_file": str(path) if path else None,
+                    "published_at_source": None, "original_file": str(path),
                     "source_sha256": asset.digest, "publisher_url": meta.get("publisher_url")}
         if raw.startswith(b"%PDF"):
             pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir)
@@ -160,7 +162,6 @@ def prepare_files(db, data_dir):
             page_meta = {"pdf_text_version": pdf.PAGE_TEXT_VERSION, "pdf_url": asset.url,
                          "source_sha256": asset.digest, "page_text_file": str(parsed_path),
                          "ocr_pages": [i for i, p in enumerate(pages, 1) if p["method"] == "ocr"]}
-            pdf_tables.reuse_full_parse(data_dir, asset.digest)
             # Preserve the old body, hash and citation offsets when upgrading an existing snapshot.
             with db:
                 if prior:

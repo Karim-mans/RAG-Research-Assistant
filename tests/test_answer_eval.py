@@ -1,0 +1,108 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from evals.answer_quality import __main__ as pipeline, collect, score
+from evals.answer_quality.files import METRICS, read_rows, write_rows
+from evals.answer_quality.report import render
+
+
+class AnswerEvaluationTests(unittest.TestCase):
+    def test_all_split_has_unique_cases_and_preserves_split_labels(self):
+        with TemporaryDirectory() as tmp, patch("sys.argv", ["collect", "--split", "all", "--run-dir", tmp]):
+            with patch.object(collect, "collect_cases") as run:
+                collect.main()
+            cases = run.call_args.args[0]
+            self.assertEqual(len(cases), 80)
+            self.assertEqual(len({c["id"] for c in cases}), 80)
+            self.assertEqual([sum(c["split"] == s for c in cases) for s in
+                              ("development", "validation", "release")], [40, 20, 20])
+
+    def test_resume_only_calls_unfinished_questions(self):
+        self.enterContext(patch.object(collect, "local_collection"))
+        cases = [{"id": n, "question": n, "expected_answer": "answer"} for n in ("first", "second")]
+        result = SimpleNamespace(answer="answer", run_id="local")
+        with TemporaryDirectory() as tmp, patch.dict("os.environ", {"LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false"}):
+            folder = Path(tmp)
+            with patch.object(collect, "ask_local", side_effect=[result, RuntimeError("interrupted")]):
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    collect.collect_cases(cases, folder, checkpoint=True, custom=True)
+            self.assertFalse((folder / "answers.jsonl").exists())
+            with patch.object(collect, "ask_local", return_value=result) as resumed:
+                collect.collect_cases(cases, folder, checkpoint=True, custom=True)
+                self.assertEqual(resumed.call_count, 1)
+                self.assertEqual(resumed.call_args.args[1], "second")
+            self.assertEqual([r["id"] for r in read_rows(folder / "answers.jsonl")], ["first", "second"])
+
+    def test_parallel_collection_resumes_by_id_and_finishes_in_dataset_order(self):
+        cases = [{"id": key, "question": key, "expected_answer": key} for key in ("a", "b", "c")]
+        barrier = Barrier(2)
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.dict("os.environ", {"RAG_ANSWER_MODEL": "offline"}))
+        archive = self.enterContext(patch.object(collect, "local_collection"))
+
+        def answer(key, case, model, collection, custom):
+            barrier.wait(timeout=5)
+            return {**case, "answer_model": model, "elapsed_seconds": 0.01}
+
+        write_rows(folder / "answers.partial.jsonl", [{**cases[1], "answer_model": "offline", "rerank_model": collect.RERANK_MODEL}])
+        with patch.object(collect, "collect_answer", side_effect=answer) as ask:
+            collect.collect_cases(cases, folder, checkpoint=True, custom=True, concurrency=2)
+            collect.collect_cases(cases, folder, checkpoint=True, custom=True, concurrency=2)
+        self.assertEqual({c.args[0] for c in ask.call_args_list}, {"a", "c"})
+        self.assertEqual(ask.call_count, 2)
+        archive.assert_called_once()
+        self.assertEqual([r["id"] for r in read_rows(folder / "answers.jsonl")], ["a", "b", "c"])
+        self.assertFalse((folder / "answers.partial.jsonl").exists())
+
+    def test_scoring_reuses_batches_only_for_matching_answers_and_judge(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        args = SimpleNamespace(run_dir=folder, checkpoint=True, concurrency=1, metric=None, case=None)
+        rows = [{"id": i, "actual_answer": str(i)} for i in range(3)]
+        first = [{**r, "judge": "luna", "correctness": 1.0} for r in rows[:2]]
+        last = {**rows[2], "judge": "luna", "correctness": 0.0}
+        with patch.object(score, "grade_group", side_effect=[first, RuntimeError("interrupted")]):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                score.score_rows(rows, {"correctness": None}, "luna", args)
+        self.assertFalse((folder / "scores.jsonl").exists())
+        with patch.object(score, "grade_group", return_value=[last]) as resumed:
+            score.score_rows(rows, {"correctness": None}, "luna", args)
+            score.score_rows(rows, {"correctness": None}, "luna", args)
+            resumed.assert_called_once()
+            self.assertEqual(list(resumed.call_args.args[0]), rows[2:])
+        self.assertEqual(read_rows(folder / "scores.jsonl"), [*first, last])
+        with self.assertRaisesRegex(ValueError, "judge"):
+            score.score_rows(rows, {"correctness": None}, "another-judge", args)
+        rows[0]["actual_answer"] = "different"
+        with self.assertRaisesRegex(ValueError, "answers"):
+            score.score_rows(rows, {"correctness": None}, "luna", args)
+
+    def test_runner_resumes_legacy_all_folder_and_forwards_concurrency(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        folder = root / "all-example"
+        folder.mkdir()
+        write_rows(folder / "answers.partial.jsonl", [{"id": "first"}])
+        with patch("sys.argv", ["eval", "--resume", str(folder), "--concurrency", "3"]), \
+                patch.object(pipeline.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            pipeline.main()
+        commands = [c.args[0] for c in run.call_args_list]
+        self.assertEqual([c[2].split(".")[-1] for c in commands], ["collect", "score", "summary", "report"])
+        self.assertEqual(commands[0][commands[0].index("--split")+1], "all")
+        for cmd in commands[:2]:
+            self.assertIn("--checkpoint", cmd)
+            self.assertEqual(cmd[cmd.index("--concurrency")+1], "3")
+
+    def test_report_accepts_legacy_scores_and_escapes_evidence(self):
+        row = dict(id="one", question="Compare the releases", expected_answer="lower",
+                   actual_answer="higher", outcome="cited_answer", judge="local", reasons={},
+                   context=["<b>sample</b>"], **dict.fromkeys(METRICS, 1.0))
+        row["correctness"] = 0.5
+        html = render([row])
+        self.assertIn("3/4 passed", html)
+        self.assertIn("0 of 1 passed", html)
+        self.assertIn("unrecorded", html)
+        self.assertIn("&lt;b&gt;sample&lt;/b&gt;", html)
+        self.assertNotIn("<b>sample</b>", html)
