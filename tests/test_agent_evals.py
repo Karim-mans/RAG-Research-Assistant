@@ -1,9 +1,6 @@
-import os
-
-os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
-
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 from types import SimpleNamespace

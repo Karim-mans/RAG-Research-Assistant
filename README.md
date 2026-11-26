@@ -87,7 +87,7 @@ open data/answer-eval/report.html
 Run the complete unit suite, audit all 80 reference cases and exercise the four CPI edition-retrieval checks offline:
 
 ```sh
-LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false uv run python -m unittest discover -s tests
+uv run python -m unittest discover -s tests -t .
 uv run python -m evals.benchmarks
 uv run python -m evals.benchmarks.release_coverage
 ```
@@ -178,13 +178,13 @@ The public FinanceBench sample is by Islam et al. (2023). Its dataset card speci
 | Inspect a passage or compare rankings interactively | [Notebooks](notebooks/) and [Python walkthroughs](examples/) |
 | Check behavior locally | [Unit tests](tests/) |
 
-The SQLite archive, exported passages, keyword index, vectors, and local evaluation runs live under the gitignored `data/` directory. The [indexing guide](docs/indexing.md) explains chunk boundaries, citation locations, and how to refresh those indexes. Run the test suite with `uv run python -m unittest discover -s tests`. With the tokenizer vocabulary cached, the suite runs offline without API keys.
+The SQLite archive, exported passages, keyword index, vectors, and local evaluation runs live under the gitignored `data/` directory. The [indexing guide](docs/indexing.md) explains chunk boundaries, citation locations, and how to refresh those indexes. Run the test suite with `uv run python -m unittest discover -s tests -t .`. With the tokenizer vocabulary cached, the suite runs offline: [tests/__init__.py](tests/__init__.py) turns tracing off and clears API keys whatever `.env` contains, and a test fails if the suite is started without it.
 
 ## Security and tracing
 
 The agent screens questions and retrieved text for common instruction overrides and masks common email, formatted phone, SSN, payment-card, and IPv4 patterns. It checks quotes against both the evidence shown to the model and the original source. These rules are heuristic. Names, free-form addresses, and unfamiliar formats may remain. The evaluation judge routes flagged question–passage pairs to local human review. The agent sends screened question and passage text to Cohere and retains original references for citation checks.
 
-Each agent question emits one JSON summary on stderr, including early exits and provider errors. It covers the research agent only: grading and investigation are not counted in its time or model calls, and feedback on an earlier answer emits none. The `run_id` matches the returned answer and the optional LangSmith summary. Fields cover outcome, elapsed time, model-call time, completed BM25 and vector search timings, retrieval attempts, citation repairs, and provider-reported answer-model input and output tokens. Compare `calls_with_usage` with `model_calls` to identify incomplete token totals. Summaries contain no questions, answers, passage text, tool arguments, or exception messages. To keep a CLI run’s summaries and other stderr diagnostics, append `2>>data/agent-runs.log` to the command. The implementation draws on the course’s [structured monitoring example](https://github.com/pdichone/production-course-main-code/blob/main/monitoring.py).
+Each agent question emits one JSON summary on stderr, including early exits and provider errors. It covers the research agent only: grading and investigation are not counted in its time or model calls, and feedback on an earlier answer emits none. When LangSmith tracing is configured, the summary is exported even though the graph keeps prompts and evidence out of traces, because it holds only counts. The `run_id` matches the returned answer and the optional LangSmith summary. Fields cover outcome, elapsed time, model-call time, completed BM25 and vector search timings, retrieval attempts, citation repairs, and provider-reported answer-model input and output tokens. Compare `calls_with_usage` with `model_calls` to identify incomplete token totals. Summaries contain no questions, answers, passage text, tool arguments, or exception messages. To keep a CLI run’s summaries and other stderr diagnostics, append `2>>data/agent-runs.log` to the command. The implementation draws on the course’s [structured monitoring example](https://github.com/pdichone/production-course-main-code/blob/main/monitoring.py).
 
 The retrieval evaluation notebook saves per-configuration scorecards alongside its rankings. Each method has its own latency, embedding input tokens, and Cohere billed search units. These measurements cover successful collection stages and are reused with the rankings. Failed attempts can incur additional charges. Missing measurements on older runs stay empty. Judge usage is recorded separately for saved grades.
 

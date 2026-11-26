@@ -112,6 +112,15 @@ class AgentRun:
         self.vector_ms = (self.vector_ms or 0.0) + result.vector_ms
 
 
+def summary_export_enabled():
+    """Follow the configured LangSmith setting, or a caller that turns tracing on.
+
+    A surrounding tracing_context(enabled=False) keeps prompts and evidence out of traces. It must not
+    also hide the content-free summary, so a disabled context falls back to the configured setting.
+    """
+    return bool(tracing_is_enabled() or tracing_is_enabled({"enabled": None}))
+
+
 @contextmanager
 def agent_run(model):
     """Export only the summary, including early exits and failed runs."""
@@ -135,8 +144,10 @@ def agent_run(model):
         }
         logger.info(json.dumps(summary))
         try:
-            if tracing_is_enabled():
-                with trace("research_agent.summary", inputs={}, run_id=run.run_id) as span:
+            if summary_export_enabled():
+                # The summary holds counts only, so it may leave a content boundary such as Studio's.
+                with tracing_context(enabled=True, parent=False), \
+                     trace("research_agent.summary", inputs={}, run_id=run.run_id) as span:
                     span.end(outputs=summary)
         except Exception:
             # A telemetry outage must neither mask a failure nor discard a valid answer.
