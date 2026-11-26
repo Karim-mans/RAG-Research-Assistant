@@ -1,19 +1,17 @@
 """Answer a research question with a LangGraph agent and the indexed article evidence."""
 
 import argparse
-import os
 import json
 
 import chromadb
 from dotenv import load_dotenv
+from langsmith import tracing_context
 from openai import APIConnectionError, APIStatusError
 
 from scripts.ingestion.storage import ROOT
-from scripts.monitoring import agent_run
 from scripts.retrieval.rerank import RerankError
 
 from .research_agent.agent import graph
-from .research_agent.utils.models import ANSWER_MODEL
 
 
 def main():
@@ -27,8 +25,9 @@ def main():
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     try:
-        with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
-            result = pipeline(graph, investigator, run).invoke(
+        # The same tracing boundary as Studio: questions and references stay out of automatic traces.
+        with tracing_context(enabled=False, parent=False):
+            result = pipeline(graph, investigator).invoke(
                 {"question": args.question, "reference_answer": args.reference_answer})
     except RerankError as error:
         parser.exit(1, f"{error}\n")
