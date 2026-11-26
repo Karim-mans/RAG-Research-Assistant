@@ -108,6 +108,26 @@ Resume an interrupted experiment in its original directory. Replace the example 
 uv run --group eval python -m evals.answer_quality --resume data/answer-eval/runs/all-EXAMPLE
 ```
 
+### Evaluate the agent's actions
+
+The answer evaluation scores what the agent says. The [agent evaluation](evals/agent/) scores what it does: which tools it chose, with which arguments, and how many steps it took. It runs the agent once on each of 11 development questions in [the goldens](evals/agent/dataset.py), which list the searches a well-behaved agent makes. DeepEval records each run while the agent works, and six metrics score it.
+
+| Metric | What it checks | Judge |
+| --- | --- | --- |
+| Tool correctness | The expected searches were made: publisher, monthly-release lookup and filing, compared exactly | No |
+| Argument correctness | The search queries and other arguments suit the question | Yes |
+| Step efficiency | The run reached its answer without unnecessary steps | Yes |
+| Agent loop detection | No repeated identical calls or near-identical consecutive decisions | No |
+| Task completion | It answered, reported a missing edition, or declined as the question required | Yes |
+| Answer correctness | The answer agrees with the reference, using the answer evaluation's rubric | Yes |
+
+```sh
+uv run --group eval python -m evals.agent
+uv run --group eval python -m evals.agent --metric step_efficiency
+```
+
+Each run calls OpenAI and Cohere for the 11 answers, plus the judge for four of the metrics. Step efficiency and task completion read the whole run, so they cost more per question than the answer metrics. Results, including each run's tool calls and the judge's reasons, are saved to `data/agent-eval/<timestamp>/results.jsonl`. The pre-answer coverage check is turned off for this evaluation. DeepEval keeps the recorded runs on this machine unless a Confident AI API key is configured. Set `DEEPEVAL_TELEMETRY_OPT_OUT=1` in `.env` to stop its usage telemetry.
+
 ### Investigate a user's answer
 
 Submit a question to `research_agent` in LangGraph Studio or to the CLI. Each completed live answer includes a run ID, the metric scores and judge reasons, and any automatic diagnosis. Set `RAG_INVESTIGATE_THRESHOLDS` in the project `.env` to a JSON object mapping the metrics you care about to their minimum acceptable scores. The default is `{"faithfulness":0.7,"correctness":0.7}`. The other supported keys are `context_relevancy` and `answer_relevancy`. A score strictly below its threshold triggers one investigation covering all failed metrics for that answer. An empty object disables automatic triggers. Live grading and triggered investigations use paid model calls.
@@ -154,6 +174,7 @@ The public FinanceBench sample is by Islam et al. (2023). Its dataset card speci
 | Change the agent, citation checks, or privacy rules | [Graph wiring](scripts/research_agent/agent.py), [citation checks](scripts/research_agent/utils/citations.py), and [security patterns](scripts/security_patterns.py) |
 | Change the relevance rubric or answer metrics | [Retrieval evaluation](evals/retrieval.py) and [answer evaluation](evals/answer_quality/) |
 | Change or audit the benchmark questions | [Energy and economics benchmark](evals/benchmarks/) and [FinanceBench pilot](evals/financebench/) |
+| Change the agent evaluation's goldens or metrics | [Agent evaluation](evals/agent/) |
 | Inspect a passage or compare rankings interactively | [Notebooks](notebooks/) and [Python walkthroughs](examples/) |
 | Check behavior locally | [Unit tests](tests/) |
 
