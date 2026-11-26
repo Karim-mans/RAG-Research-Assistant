@@ -92,7 +92,7 @@ uv run python -m evals.benchmarks
 uv run python -m evals.benchmarks.release_coverage
 ```
 
-For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 20, and returns the top five after reranking. Filing line items and requested release months reserve evidence for each available group. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
+For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking. Filing line items and requested release months reserve evidence for each available group. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
 
 ```sh
 uv run --group eval python -m evals.answer_quality --split development

@@ -28,7 +28,8 @@ class RerankTests(unittest.TestCase):
         hits = [Hit(f"report:{i}", f"passage {i}", meta) for i in range(12)]
         with patch.object(evidence, "hybrid_search", return_value=SearchResult([], [], hits, 1, 2)) as search:
             found, scores = evidence.search_evidence(None, "rate", run=self.run)
-        self.assertEqual(search.call_args.kwargs["limit"], 20)
+        self.assertEqual(search.call_args.kwargs["limit"], evidence.RERANK_CANDIDATES)
+        self.assertEqual(evidence.RERANK_CANDIDATES, 40)
         self.assertEqual(list(found), ["P1.11", "P1.10", "P1.9", "P1.8", "P1.7"])
         self.assertEqual(found["P1.11"]["text"], "passage 11")
         self.assertNotIn("P1.0 ", scores)
