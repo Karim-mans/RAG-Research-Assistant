@@ -1,4 +1,5 @@
-"""The steps of a reviewed live query: answer, grade the configured metrics, investigate a failure.
+"""The steps of a reviewed live query: answer, grade the configured metrics, investigate a failure,
+and answer once more when the investigator says where to look.
 
 The rag_assistant graph in graph.py runs these as its research, review and investigate nodes.
 """
@@ -6,22 +7,32 @@ The rag_assistant graph in graph.py runs these as its research, review and inves
 from dataclasses import asdict
 import logging
 import os
+import re
 
 from evals.answer_quality.files import read_rows, write_rows
 from scripts.monitoring import RetrievedContext
 from scripts.retrieval.rerank import RERANK_MODEL
-from scripts.security_patterns import redact_pii
+from scripts.security_patterns import has_instruction_override, redact_pii
 
 from .research_agent.runner import ask_local
 from .investigator_agent.utils.triggers import automatic, live_folder, metric_findings
 
 logger = logging.getLogger(__name__)
 
+# Diagnoses a second attempt can act on. The others blame the judge, the archive or nothing.
+RETRY_STAGES = ("retrieval", "answer_citation")
+RETRY_NOTE = "A review of an earlier attempt at this question suggests: "
 
-def answer(graph, question, run, reference_answer=None):
-    """Answer with the research graph and save the run for review. A declined question is not saved."""
+
+def answer(graph, question, run, reference_answer=None, *, hint=None, retry_of=None):
+    """Answer with the research graph and save the run for review. A declined question is not saved.
+
+    A retry adds the investigator's hint to the agent's prompt. The saved question stays the user's own,
+    so the judge grades the retry against the same question.
+    """
     seen = RetrievedContext()
-    response = ask_local(graph.with_config(callbacks=[seen]), question, run)
+    prompt = f"{question}\n\n{RETRY_NOTE}{hint}" if hint else question
+    response = ask_local(graph.with_config(callbacks=[seen]), prompt, run)
     if run.outcome == "security_decline":
         return asdict(response)
     row = {"id": response.run_id, "run_id": response.run_id, "question": redact_pii(question),
@@ -30,6 +41,8 @@ def answer(graph, question, run, reference_answer=None):
            "context": list(seen.passages.values()),
            "coverage": run.coverage, "searches": run.searches, "model_contexts": seen.model_contexts, "model_calls": run.usage.model_calls,
            "rerank_calls": run.rerank_calls, "rerank_model": RERANK_MODEL}
+    if retry_of:
+        row.update(retry_of=retry_of, retry_hint=hint)
     write_rows(live_folder(response.run_id) / "answers.jsonl", [row])
     return asdict(response)
 
@@ -83,3 +96,41 @@ def investigate_failures(run_id, review, limits, agent=None):
         logger.warning("Investigation failed for %s (%s)", run_id, type(error).__name__)
         return {**review, "investigation_error": type(error).__name__}
     return {**review, "investigation": record} if record else review
+
+
+def numbers(text):
+    return set(re.findall(r"\d+(?:\.\d+)?", text))
+
+
+def repeats_reference(hint, row):
+    """True when the hint quotes a figure from the grading reference that the question does not contain.
+
+    The prompt forbids repeating the reference; this catches the plainest leak, a copied figure.
+    """
+    reference = row.get("expected_answer") or ""
+    return bool(numbers(hint) & (numbers(reference) - numbers(row["question"])))
+
+
+def retry_request(run_id, investigation):
+    """Return a screened hint for one more research attempt, or None when a retry would not help."""
+    diagnosis = (investigation or {}).get("diagnosis") or {}
+    hint = (diagnosis.get("retry_hint") or "").strip()
+    path = live_folder(run_id) / "answers.jsonl"
+    if diagnosis.get("stage") not in RETRY_STAGES or not hint or not path.is_file():
+        return None
+    row = read_rows(path)[0]
+    if row.get("retry_of"):
+        return None  # One retry per question.
+    # The hint can echo the user's feedback, so it gets the same screening as a question.
+    if has_instruction_override(hint) or repeats_reference(hint, row):
+        logger.warning("Retry hint withheld for %s", run_id)
+        return None
+    return {"retry_of": run_id, "stage": diagnosis["stage"], "hint": redact_pii(hint),
+            "first_answer": row["actual_answer"]}
+
+
+def answer_again(graph, retry, run):
+    """Ask the earlier question once more with the hint. The reference is kept for grading only."""
+    earlier = read_rows(live_folder(retry["retry_of"]) / "answers.jsonl")[0]
+    return answer(graph, earlier["question"], run, earlier.get("expected_answer"),
+                  hint=retry["hint"], retry_of=retry["retry_of"])

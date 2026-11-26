@@ -17,6 +17,10 @@ there; answer_citation for a synthesis, calculation, coverage, or citation error
 evaluation when the judge's objection conflicts with the evidence; healthy when the
 evidence supports the answer on the user's concern; or insufficient_evidence when the
 cause cannot be localized. Explain what happened even if the stage is uncertain.
+For retrieval or answer_citation, add a retry_hint: one sentence the research agent can act on in a
+second attempt, such as the publisher, release family, edition or query to search, or the evidence to
+re-read. Say where to look, never what the answer should say: no expected figures and no wording from
+the grading reference. Leave it empty for other stages or when you cannot say what would help.
 Once you have checked the disputed facts, submit the Diagnosis. Cite the decisive refs
 or a short quote. Keep the evidence summary to a few sentences. Put plausible but unconfirmed causes
 and any missing observations in the corresponding fields. Never invent a candidate rank,

@@ -12,6 +12,11 @@ class Diagnosis(BaseModel):
     evidence: str = Field(description="Explain the observed issue and cite specific run evidence.")
     possible_causes: list[str] = Field(default_factory=list, description="Unconfirmed explanations, when relevant.")
     missing_evidence: list[str] = Field(default_factory=list, description="Observations needed to resolve uncertainty.")
+    retry_hint: str | None = Field(
+        default=None,
+        description="Only for retrieval or answer_citation: one sentence telling the research agent where to look "
+        "or what to re-read on a second attempt. Never state the expected answer, its figures or the grading reference.",
+    )
 
 
 class Passage(BaseModel):

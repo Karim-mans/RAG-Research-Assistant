@@ -39,5 +39,10 @@ def main():
         parser.exit(1, f"OpenAI request failed (HTTP {error.status_code}, {error.code}).\n")
     except APIConnectionError:
         parser.exit(1, "Could not connect to the OpenAI API.\n")
+    if first := result.get("first_attempt"):
+        stage = first["investigation"]["diagnosis"]["stage"]
+        print(f"First attempt {first['run_id']} failed review ({stage}). Retried with: {first['hint']}", "", sep="\n")
     print(f"Run ID: {result['run_id']}", *result["trace"], "", result["answer"], sep="\n")
     print(json.dumps(result["review"], ensure_ascii=False, indent=2))
+    if first:
+        print("First attempt:", json.dumps(first, ensure_ascii=False, indent=2), sep="\n")

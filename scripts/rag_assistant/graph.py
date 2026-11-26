@@ -1,7 +1,8 @@
 """The graphs that LangGraph Studio and the CLI run.
 
 rag_assistant: a question runs research → review → investigate (only when a score is below its
-threshold). A reason about an earlier answer goes straight to investigate.
+threshold). A reason about an earlier answer goes straight to investigate. When the investigator says
+where the research agent should look, research runs once more with that hint and is reviewed again.
 investigate_answer: the investigate step on its own, for a run ID and a reason.
 
 The research graph and the investigator agent are separate graphs. Each node below names the one it
@@ -40,6 +41,10 @@ class AssistantState(Request, total=False):
     tool_calls: list[dict]
     review: dict | None
     investigation: dict | None
+    # Set by investigate when a second attempt can help; research consumes it.
+    retry: dict | None
+    # After a retry: the original answer, its review and the diagnosis that prompted the retry.
+    first_attempt: dict | None
 
 
 def route(state: AssistantState):
@@ -59,13 +64,20 @@ def pipeline(research_graph, investigator_agent):
     limits = thresholds()
 
     def research(state: AssistantState):
+        retry = state.get("retry")
         # The run summary covers the research agent only, not grading or investigation.
         with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
-            result = steps.answer(research_graph, state["question"], run, state.get("reference_answer"))
+            if retry:
+                result = steps.answer_again(research_graph, retry, run)
+            else:
+                result = steps.answer(research_graph, state["question"], run, state.get("reference_answer"))
         declined = run.outcome == "security_decline"
         # Inputs are consumed, so the next message in a Studio thread can be a question or a reason.
-        return {**result, "question": None, "reference_answer": None, "investigation": None,
-                "review": {"status": "declined"} if declined else None}
+        update = {**result, "question": None, "reference_answer": None, "investigation": None, "retry": None,
+                  "review": {"status": "declined"} if declined else None}
+        if not retry:
+            update["first_attempt"] = None
+        return update
 
     def review(state: AssistantState):
         return {"review": steps.review(state["run_id"], limits)}
@@ -73,14 +85,27 @@ def pipeline(research_graph, investigator_agent):
     def investigate(state: AssistantState):
         if state.get("reason"):
             record = feedback(state["run_id"], state["reason"], agent=investigator_agent)
-            return {"investigation": record, "reason": None}
-        return {"review": steps.investigate_failures(state["run_id"], state["review"], limits, investigator_agent)}
+            update = {"investigation": record, "reason": None}
+        else:
+            review = steps.investigate_failures(state["run_id"], state["review"], limits, investigator_agent)
+            record = review.get("investigation")
+            update = {"review": review}
+        retry = steps.retry_request(state["run_id"], record)
+        if retry:
+            update["first_attempt"] = {"run_id": state["run_id"], "answer": retry.pop("first_answer"),
+                                       "review": update.get("review"), "investigation": record, "hint": retry["hint"]}
+        return {**update, "retry": retry}
 
     def after_research(state: AssistantState):
         return END if state["review"] else "review"
 
     def after_review(state: AssistantState):
-        return "investigate" if failed(state["review"].get("metrics", {})) else END
+        # A retry that fails again ends here; the user can still flag it with a reason.
+        retried = state.get("first_attempt")
+        return "investigate" if failed(state["review"].get("metrics", {})) and not retried else END
+
+    def after_investigate(state: AssistantState):
+        return "research" if state.get("retry") else END
 
     builder = StateGraph(AssistantState, input_schema=Request)
     builder.add_node("research", research)
@@ -89,7 +114,7 @@ def pipeline(research_graph, investigator_agent):
     builder.add_conditional_edges(START, route, ["research", "investigate"])
     builder.add_conditional_edges("research", after_research, ["review", END])
     builder.add_conditional_edges("review", after_review, ["investigate", END])
-    builder.add_edge("investigate", END)
+    builder.add_conditional_edges("investigate", after_investigate, ["research", END])
     return builder.compile()
 
 
