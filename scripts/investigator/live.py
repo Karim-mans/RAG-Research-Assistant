@@ -1,19 +1,40 @@
-"""Run a live query, evaluate the configured metrics and investigate a failed score."""
+"""The steps of a reviewed live query: answer, grade the configured metrics, investigate a failure.
+
+The research_agent graph in studio.py runs these as its research, review and investigate nodes.
+"""
 
 from dataclasses import asdict
 import logging
 import os
 
-from evals.answer_quality.files import write_rows
+from evals.answer_quality.files import read_rows, write_rows
 from scripts.monitoring import RetrievedContext
 from scripts.research_agent.runner import ask_local
 from scripts.retrieval.rerank import RERANK_MODEL
 from scripts.security_patterns import redact_pii
 
-from .triggers import automatic, live_folder, metric_findings, thresholds
+from .triggers import automatic, live_folder, metric_findings
+
+logger = logging.getLogger(__name__)
 
 
-def assess(row, limits, folder):
+def answer(graph, question, run, reference_answer=None):
+    """Answer with the research graph and save the run for review. A declined question is not saved."""
+    seen = RetrievedContext()
+    response = ask_local(graph.with_config(callbacks=[seen]), question, run)
+    if run.outcome == "security_decline":
+        return asdict(response)
+    row = {"id": response.run_id, "run_id": response.run_id, "question": redact_pii(question),
+           "actual_answer": response.answer, "expected_answer": redact_pii(reference_answer.strip()) if reference_answer else None,
+           "answer_model": response.model, "outcome": run.outcome, "tool_calls": response.tool_calls,
+           "context": list(seen.passages.values()),
+           "coverage": run.coverage, "searches": run.searches, "model_contexts": seen.model_contexts, "model_calls": run.usage.model_calls,
+           "rerank_calls": run.rerank_calls, "rerank_model": RERANK_MODEL}
+    write_rows(live_folder(response.run_id) / "answers.jsonl", [row])
+    return asdict(response)
+
+
+def grade(row, limits):
     from evals.answer_quality.metrics import make_metrics, test_case
 
     judge = os.getenv("RAG_EVAL_MODEL") or "gpt-6-luna"
@@ -37,38 +58,28 @@ def assess(row, limits, folder):
             except Exception as error:
                 unavailable[name] = f"Scoring failed ({type(error).__name__})."
     scored["unavailable"] = unavailable
-    write_rows(folder / "scores.jsonl", [scored])
-    result = {"metrics": metric_findings(scored, limits), "unavailable": unavailable}
-    try:
-        record = automatic(folder, scored, limits)
-    except Exception as error:
-        logging.getLogger(__name__).warning("Investigation failed for %s (%s)", row["run_id"], type(error).__name__)
-        result["investigation_error"] = type(error).__name__
-        return result
-    if record:
-        result["investigation"] = record
-    return result
+    return scored
 
 
-def ask_reviewed(graph, question, run, reference_answer=None):
-    limits = thresholds()
-    seen = RetrievedContext()
-    response = ask_local(graph.with_config(callbacks=[seen]), question, run)
-    result = asdict(response)
-    if run.outcome == "security_decline":
-        result["review"] = {"status": "declined"}
-        return result
-    folder = live_folder(response.run_id)
-    row = {"id": response.run_id, "run_id": response.run_id, "question": redact_pii(question),
-           "actual_answer": response.answer, "expected_answer": redact_pii(reference_answer.strip()) if reference_answer else None,
-           "answer_model": response.model, "outcome": run.outcome, "tool_calls": response.tool_calls, "context": list(seen.passages.values()),
-           "coverage": run.coverage, "searches": run.searches, "model_contexts": seen.model_contexts, "model_calls": run.usage.model_calls,
-           "rerank_calls": run.rerank_calls, "rerank_model": RERANK_MODEL}
-    write_rows(folder / "answers.jsonl", [row])
+def review(run_id, limits):
+    """Grade a saved answer against the thresholds. A failure here still leaves the answer usable."""
+    folder = live_folder(run_id)
     try:
-        result["review"] = assess(row, limits, folder)
+        scored = grade(read_rows(folder / "answers.jsonl")[0], limits)
+        write_rows(folder / "scores.jsonl", [scored])
     except Exception as error:
-        logging.getLogger(__name__).warning("Post-answer review failed for %s (%s)", run.run_id, type(error).__name__)
-        result["review"] = {"status": "review_error", "error": type(error).__name__,
-                            "detail": "The answer was saved. You can submit feedback using the run ID."}
-    return result
+        logger.warning("Post-answer review failed for %s (%s)", run_id, type(error).__name__)
+        return {"status": "review_error", "error": type(error).__name__,
+                "detail": "The answer was saved. You can submit feedback using the run ID."}
+    return {"metrics": metric_findings(scored, limits), "unavailable": scored["unavailable"]}
+
+
+def investigate_failures(run_id, review, limits, agent=None):
+    """Diagnose the failed metrics once. Scores stay saved if the investigation fails, so it can be retried."""
+    folder = live_folder(run_id)
+    try:
+        record = automatic(folder, read_rows(folder / "scores.jsonl")[0], limits, agent=agent)
+    except Exception as error:
+        logger.warning("Investigation failed for %s (%s)", run_id, type(error).__name__)
+        return {**review, "investigation_error": type(error).__name__}
+    return {**review, "investigation": record} if record else review

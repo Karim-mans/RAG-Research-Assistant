@@ -17,7 +17,9 @@ from .utils.models import ANSWER_MODEL
 
 
 def main():
-    from scripts.investigator.live import ask_reviewed
+    # The CLI runs the same research → review → investigate graph as Studio.
+    from scripts.investigator.agent import agent as investigator
+    from .studio import pipeline
 
     parser = argparse.ArgumentParser(prog="uv run python -m scripts.research_agent", description=__doc__)
     parser.add_argument("question")
@@ -26,7 +28,8 @@ def main():
     load_dotenv(ROOT / ".env")
     try:
         with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
-            result = ask_reviewed(graph, args.question, run, args.reference_answer)
+            result = pipeline(graph, investigator, run).invoke(
+                {"question": args.question, "reference_answer": args.reference_answer})
     except RerankError as error:
         parser.exit(1, f"{error}\n")
     except ValueError as error:

@@ -43,7 +43,12 @@ def metric_findings(row, limits):
             for key, limit in limits.items() if row.get(key) is not None}
 
 
-def dispatch(folder, run_id, trigger, *, archive=None, **comparison):
+def failed(findings):
+    return {key: value for key, value in findings.items() if value["score"] < value["threshold"]}
+
+
+def dispatch(folder, run_id, trigger, *, archive=None, agent=None, **comparison):
+    """Investigate once per distinct trigger. Studio passes the investigator agent so it can draw it."""
     from .agent import investigate
 
     comparison = {k: v for k, v in comparison.items() if v is not None}
@@ -58,23 +63,30 @@ def dispatch(folder, run_id, trigger, *, archive=None, **comparison):
         if target.is_file():
             return json.loads(target.read_text(encoding="utf-8"))
         result = investigate(run_id, json.dumps(trigger, ensure_ascii=False), run_dir=folder,
-                             archive=archive, **comparison)
+                             archive=archive, graph=agent, **comparison)
         record = {"run_id": run_id, "trigger": trigger, "diagnosis": result.model_dump()}
         write_json(target, record)
         return record
 
 
-def automatic(folder, row, limits):
-    failures = {k: v for k, v in metric_findings(row, limits).items() if v["score"] < v["threshold"]}
-    if failures:
-        trigger = {"type": "metric_failure", "judge": row.get("judge"), "metrics": failures}
-        if "correctness" in failures and row.get("expected_answer"):
-            trigger["grading_reference"] = redact_pii(row["expected_answer"])
-        return dispatch(folder, row["run_id"], trigger, archive=row.get("archive"))
-    return None
+def metric_trigger(row, limits):
+    failures = failed(metric_findings(row, limits))
+    if not failures:
+        return None
+    trigger = {"type": "metric_failure", "judge": row.get("judge"), "metrics": failures}
+    if "correctness" in failures and row.get("expected_answer"):
+        trigger["grading_reference"] = redact_pii(row["expected_answer"])
+    return trigger
 
 
-def feedback(run_id, reason, *, run_dir=None, archive=None, **comparison):
+def automatic(folder, row, limits, *, agent=None):
+    trigger = metric_trigger(row, limits)
+    if trigger is None:
+        return None
+    return dispatch(folder, row["run_id"], trigger, archive=row.get("archive"), agent=agent)
+
+
+def feedback(run_id, reason, *, run_dir=None, archive=None, agent=None, **comparison):
     from .data import load_run
 
     reason = redact_pii(reason.strip())
@@ -93,4 +105,4 @@ def feedback(run_id, reason, *, run_dir=None, archive=None, **comparison):
                 if "correctness" in trigger["scores"] and row.get("expected_answer"):
                     trigger["grading_reference"] = redact_pii(row["expected_answer"])
                 break
-    return dispatch(folder, run_id, trigger, archive=archive or run.get("archive"), **comparison)
+    return dispatch(folder, run_id, trigger, archive=archive or run.get("archive"), agent=agent, **comparison)

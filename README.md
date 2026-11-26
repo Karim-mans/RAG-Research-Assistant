@@ -39,7 +39,7 @@ Start the local development server from the repository root with the same `.env`
 uv run langgraph dev
 ```
 
-Open the Studio link printed in the terminal, select `research_agent`, enter your question in the **question** field and submit. Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`. The result includes the answer, retrieval steps and monitoring run ID. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
+Open the Studio link printed in the terminal, select `research_agent`, enter your question in the **question** field and submit. The graph runs `research`, then `review`, which grades the answer, and then `investigate` only when a score falls below its threshold (see [Investigate a user's answer](#investigate-a-users-answer)). Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`, and the `investigate` subgraph to see the investigator's model and tool calls. The result includes the answer, retrieval steps, review and monitoring run ID. The CLI runs the same graph. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
 
 ### Experimental pre-answer coverage check
 

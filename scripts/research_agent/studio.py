@@ -1,4 +1,11 @@
-"""LangGraph Studio entry point for questions about the local archive."""
+"""The reviewed research pipeline that LangGraph Studio and the CLI both run.
+
+research_agent: research → review → investigate (only when a score is below its threshold).
+investigate_answer: investigate a saved run from a user's reason.
+
+The research graph and the investigator agent are separate graphs. Each node below names the one it
+runs, so Studio draws it as an expandable subgraph and streams its steps.
+"""
 
 from contextlib import contextmanager, nullcontext
 import os
@@ -8,11 +15,12 @@ from langgraph_sdk.runtime import ServerRuntime
 from langsmith import tracing_context
 from typing_extensions import NotRequired, TypedDict
 
+from scripts.investigator import live
+from scripts.investigator.agent import agent as investigator
+from scripts.investigator.triggers import failed, feedback, thresholds
 from scripts.monitoring import agent_run
 
 from .agent import graph
-from scripts.investigator.live import ask_reviewed
-from scripts.investigator.triggers import feedback
 from .utils.models import ANSWER_MODEL
 
 
@@ -27,18 +35,39 @@ class StudioState(Question, total=False):
     trace: list[str]
     run_id: str
     tool_calls: list[dict]
-    review: dict
+    review: dict | None
 
 
-def studio_workflow(research_graph, run):
+def pipeline(research_graph, investigator_agent, run):
+    # Check the thresholds before any paid model call.
+    limits = thresholds()
+
     def research(state: Question):
-        result = ask_reviewed(research_graph, state["question"], run, state.get("reference_answer"))
-        return {**result, "reference_answer": None}
+        result = live.answer(research_graph, state["question"], run, state.get("reference_answer"))
+        # Reset the previous question's review and reference when a Studio thread asks again.
+        declined = run.outcome == "security_decline"
+        return {**result, "reference_answer": None, "review": {"status": "declined"} if declined else None}
+
+    def review(state: StudioState):
+        return {"review": live.review(state["run_id"], limits)}
+
+    def investigate(state: StudioState):
+        return {"review": live.investigate_failures(state["run_id"], state["review"], limits, investigator_agent)}
+
+    def after_research(state: StudioState):
+        return END if state["review"] else "review"
+
+    def after_review(state: StudioState):
+        return "investigate" if failed(state["review"].get("metrics", {})) else END
 
     builder = StateGraph(StudioState, input_schema=Question)
     builder.add_node("research", research)
+    builder.add_node("review", review)
+    builder.add_node("investigate", investigate)
     builder.add_edge(START, "research")
-    builder.add_edge("research", END)
+    builder.add_conditional_edges("research", after_research, ["review", END])
+    builder.add_conditional_edges("review", after_review, ["investigate", END])
+    builder.add_edge("investigate", END)
     return builder.compile()
 
 
@@ -48,7 +77,7 @@ def make_graph(runtime: ServerRuntime):
     model = os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
     monitor = agent_run(model) if runtime.access_context == "threads.create_run" else nullcontext()
     with monitor as run:
-        yield studio_workflow(graph, run)
+        yield pipeline(graph, investigator, run)
 
 
 class Feedback(TypedDict):
@@ -60,12 +89,12 @@ class FeedbackResult(Feedback):
     investigation: dict
 
 
-def review_feedback(state: Feedback):
-    return {"investigation": feedback(state["run_id"], state["reason"])}
+def investigate_feedback(state: Feedback):
+    return {"investigation": feedback(state["run_id"], state["reason"], agent=investigator)}
 
 
 feedback_builder = StateGraph(FeedbackResult, input_schema=Feedback)
-feedback_builder.add_node("investigate", review_feedback)
+feedback_builder.add_node("investigate", investigate_feedback)
 feedback_builder.add_edge(START, "investigate")
 feedback_builder.add_edge("investigate", END)
 feedback_graph = feedback_builder.compile()
