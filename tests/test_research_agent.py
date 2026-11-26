@@ -15,12 +15,12 @@ from langchain_core.messages import AIMessage
 from openai import OpenAI
 
 from scripts import monitoring
-from scripts.research_agent.runner import ask
-from scripts.research_agent.utils.citations import INSUFFICIENT, cited_answer
-from scripts.research_agent.utils.nodes import MAX_RETRIEVALS
-from scripts.research_agent.utils.objects import Claim, Finish
-from scripts.research_agent.utils.tools import TOOLS
-from scripts.research_agent.utils import evidence
+from scripts.rag_assistant.research_agent.runner import ask
+from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT, cited_answer
+from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
+from scripts.rag_assistant.research_agent.utils.objects import Claim, Finish
+from scripts.rag_assistant.research_agent.utils.tools import TOOLS
+from scripts.rag_assistant.research_agent.utils import evidence
 
 
 def response(name, **args):
@@ -44,16 +44,16 @@ class AgentTests(unittest.TestCase):
         }
 
     def mock_model(self):
-        self.llm = self.enterContext(patch("scripts.research_agent.utils.nodes.llm"))
+        self.llm = self.enterContext(patch("scripts.rag_assistant.research_agent.utils.nodes.llm"))
         self.invoke = self.llm.bind_tools.return_value.invoke
 
     def test_graph_executes_registered_langchain_tools(self):
         from langchain_core.callbacks import BaseCallbackHandler
         from langchain_core.messages import HumanMessage
         from langchain_core.tools import BaseTool
-        from scripts.research_agent.agent import graph
-        from scripts.research_agent.utils import coverage
-        from scripts.research_agent.utils.states import AgentContext
+        from scripts.rag_assistant.research_agent.agent import graph
+        from scripts.rag_assistant.research_agent.utils import coverage
+        from scripts.rag_assistant.research_agent.utils.states import AgentContext
 
         for selected in [*TOOLS, coverage.planned_search, coverage.revised_finish, coverage.assess_coverage]:
             self.assertIsInstance(selected, BaseTool)
@@ -81,17 +81,17 @@ class AgentTests(unittest.TestCase):
     def test_studio_thread_runs_each_question_with_fresh_evidence(self):
         from langgraph.checkpoint.memory import InMemorySaver
         from langsmith.utils import tracing_is_enabled
-        from scripts.research_agent import studio
+        from scripts.rag_assistant import graph as studio
 
         self.mock_model()
         review_dir = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, OPENAI_API_KEY="offline", RAG_INVESTIGATE_THRESHOLDS="{}",
                                     RAG_LIVE_RUN_DIR=review_dir))
-        self.enterContext(patch("scripts.research_agent.runner.article_embedder"))
-        chroma = self.enterContext(patch("scripts.research_agent.runner.chromadb.PersistentClient"))
+        self.enterContext(patch("scripts.rag_assistant.research_agent.runner.article_embedder"))
+        chroma = self.enterContext(patch("scripts.rag_assistant.research_agent.runner.chromadb.PersistentClient"))
         chroma.return_value.get_collection.return_value = self.collection
         archive_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch("scripts.research_agent.runner.ROOT", archive_dir))
+        self.enterContext(patch("scripts.rag_assistant.research_agent.runner.ROOT", archive_dir))
         runtime = SimpleNamespace(access_context="threads.create_run")
         memory = InMemorySaver()
         config = {"configurable": {"thread_id": "studio-test"}}
@@ -322,8 +322,8 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("Evidence gap:", result.answer)
 
     def test_coverage_uses_metadata_for_a_reported_missing_edition(self):
-        from scripts.research_agent.utils.coverage import check
-        from scripts.research_agent.utils.objects import Finish
+        from scripts.rag_assistant.research_agent.utils.coverage import check
+        from scripts.rag_assistant.research_agent.utils.objects import Finish
 
         needs = [{"detail": f"US annual CPI in {m}", "cpi_publisher": "bls", "month": m}
                  for m in ("2025-09", "2025-10")]
@@ -350,8 +350,8 @@ class AgentTests(unittest.TestCase):
             self.invoke.reset_mock()
 
     def test_coverage_requires_fresh_evidence_for_a_previous_miss(self):
-        from scripts.research_agent.utils.coverage import Resolution, unresolved_parts
-        from scripts.research_agent.utils.objects import Finish
+        from scripts.rag_assistant.research_agent.utils.coverage import Resolution, unresolved_parts
+        from scripts.rag_assistant.research_agent.utils.objects import Finish
 
         run_review = {"needs": [{"detail": "October household bills"}], "outstanding": [0],
                       "prior_refs": ["P1"], "findings": [{"part": 0, "status": "missing"}]}
@@ -364,8 +364,8 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(unresolved_parts(run_review, draft, evidence, [resolution]), expected)
 
     def test_coverage_budget_exhausted_permits_only_revision(self):
-        from scripts.research_agent.utils.coverage import check
-        from scripts.research_agent.utils.objects import Finish
+        from scripts.rag_assistant.research_agent.utils.coverage import check
+        from scripts.rag_assistant.research_agent.utils.objects import Finish
 
         run = monitoring.AgentRun("offline", retrievals=4, coverage={"needs": [
             {"detail": "household costs", "cpi_publisher": None, "month": None}]})
@@ -378,8 +378,8 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result["parts"], {0: "household costs"})
 
     def test_coverage_changes_repeated_monthly_scope_but_keeps_new_months(self):
-        from scripts.research_agent.utils.coverage import recovery_search
-        from scripts.research_agent.utils.objects import Search
+        from scripts.rag_assistant.research_agent.utils.coverage import recovery_search
+        from scripts.rag_assistant.research_agent.utils.objects import Search
 
         prior = {"s1": {"route": "monthly_releases", "source_id": "publisher",
                         "requested": {"monthly_releases": {"months": ["2025-10", "2025-12"]}}}}

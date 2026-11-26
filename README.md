@@ -24,12 +24,12 @@ uv run python -m scripts.indexing --query "natural gas storage" --keyword-only -
 ```sh
 uv run python -m scripts.indexing
 uv run python -m scripts.indexing --build-keywords
-uv run python -m scripts.research_agent "How much working natural gas was in storage in the Lower 48 at the end of the 2026 injection season?"
+uv run python -m scripts.rag_assistant "How much working natural gas was in storage in the Lower 48 at the end of the 2026 injection season?"
 ```
 
 To see the first-stage hybrid results on their own, use `uv run python -m scripts.indexing --query "natural gas storage"`. Set `RAG_ANSWER_MODEL` to select an OpenAI Responses model with strict function calling. The default answer model is `gpt-6-luna`. The agent can take up to four retrieval steps before it must answer.
 
-[agent.py](scripts/research_agent/agent.py) wires the four nodes together. In [nodes.py](scripts/research_agent/utils/nodes.py), `decide` binds the available tools to the [chat model](scripts/research_agent/utils/models.py) and calls it with the conversation in `state["messages"]`. The graph routes each tool call to `search`, `read`, or `finish`. A failed citation check gives the model one chance to correct the answer. The [runner](scripts/research_agent/runner.py) screens the question and supplies the index and monitoring context for each run.
+[agent.py](scripts/rag_assistant/research_agent/agent.py) wires the four nodes together. In [nodes.py](scripts/rag_assistant/research_agent/utils/nodes.py), `decide` binds the available tools to the [chat model](scripts/rag_assistant/research_agent/utils/models.py) and calls it with the conversation in `state["messages"]`. The graph routes each tool call to `search`, `read`, or `finish`. A failed citation check gives the model one chance to correct the answer. The [runner](scripts/rag_assistant/research_agent/runner.py) screens the question and supplies the index and monitoring context for each run.
 
 ## Run in LangGraph Studio
 
@@ -39,7 +39,7 @@ Start the local development server from the repository root with the same `.env`
 uv run langgraph dev
 ```
 
-Open the Studio link printed in the terminal, select `research_agent`, enter your question in the **question** field and submit. The graph runs `research`, then `review`, which grades the answer, and then `investigate` only when a score falls below its threshold (see [Investigate a user's answer](#investigate-a-users-answer)). Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`, and the `investigate` subgraph to see the investigator's model and tool calls. The result includes the answer, retrieval steps, review and monitoring run ID. The CLI runs the same graph. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
+Open the Studio link printed in the terminal, select `rag_assistant`, enter your question in the **question** field and submit. The graph runs `research`, then `review`, which grades the answer, and then `investigate` only when a score falls below its threshold (see [Investigate a user's answer](#investigate-a-users-answer)). Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`, and the `investigate` subgraph to see the investigator's model and tool calls. The result includes the answer, retrieval steps, review and monitoring run ID. The CLI runs the same graph. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
 
 ### Experimental pre-answer coverage check
 
@@ -130,14 +130,14 @@ Each run calls OpenAI and Cohere for the 11 answers, plus the judge for four of 
 
 ### Investigate a user's answer
 
-Submit a question to `research_agent` in LangGraph Studio or to the CLI. Each completed live answer includes a run ID, the metric scores and judge reasons, and any automatic diagnosis. Set `RAG_INVESTIGATE_THRESHOLDS` in the project `.env` to a JSON object mapping the metrics you care about to their minimum acceptable scores. The default is `{"faithfulness":0.7,"correctness":0.7}`. The other supported keys are `context_relevancy` and `answer_relevancy`. A score strictly below its threshold triggers one investigation covering all failed metrics for that answer. An empty object disables automatic triggers. Live grading and triggered investigations use paid model calls.
+Submit a question to `rag_assistant` in LangGraph Studio or to the CLI. Each completed live answer includes a run ID, the metric scores and judge reasons, and any automatic diagnosis. Set `RAG_INVESTIGATE_THRESHOLDS` in the project `.env` to a JSON object mapping the metrics you care about to their minimum acceptable scores. The default is `{"faithfulness":0.7,"correctness":0.7}`. The other supported keys are `context_relevancy` and `answer_relevancy`. A score strictly below its threshold triggers one investigation covering all failed metrics for that answer. An empty object disables automatic triggers. Live grading and triggered investigations use paid model calls.
 
 Faithfulness can be evaluated against the retrieved evidence. To evaluate correctness, give Studio an optional `reference_answer` or use `--reference-answer` in the CLI. The reference goes to the correctness judge after the research agent answers. Without a reference, the review marks correctness unavailable. Benchmark runs already supply reference answers and use their saved scores for automatic investigations.
 
 Users can flag a passing or ungraded answer. Select `investigate_answer` in Studio and submit the original `run_id` plus a `reason`, such as “I asked for the change since October, but the answer compares against November.” The same feedback works from the terminal:
 
 ```sh
-uv run python -m scripts.investigator RUN_ID --reason "The answer compares the wrong months."
+uv run python -m scripts.rag_assistant.investigator_agent RUN_ID --reason "The answer compares the wrong months."
 ```
 
 Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (override the parent with `RAG_LIVE_RUN_DIR`). It contains the saved answer, scores, and any diagnoses in `investigations/`. The report records the trigger, observed evidence, possible causes and missing evidence. Repeated identical triggers reuse the saved diagnosis. To investigate a benchmark answer manually, add `--run-dir data/answer-eval/runs/EXPERIMENT`. For older exports from a custom archive, add `--archive PATH`. New runs record the agent's tool calls in order, candidate and selected refs, and the evidence refs shown to each model call. Older runs can still be investigated using the evidence they saved.
@@ -171,7 +171,7 @@ The public FinanceBench sample is by Islam et al. (2023). Its dataset card speci
 | Change chunking, the passage export, or embedding | [Indexing](scripts/indexing/) and [indexing guide](docs/indexing.md) |
 | Change keyword search, dense retrieval, fusion, or reranking | [Retrieval modules](scripts/retrieval/) |
 | Change how CPI editions, STEO editions, or corporate filings are indexed and looked up | [Source-specific handling](scripts/sources/) |
-| Change the agent, citation checks, or privacy rules | [Graph wiring](scripts/research_agent/agent.py), [citation checks](scripts/research_agent/utils/citations.py), and [security patterns](scripts/security_patterns.py) |
+| Change the agent, citation checks, or privacy rules | [Graph wiring](scripts/rag_assistant/research_agent/agent.py), [citation checks](scripts/rag_assistant/research_agent/utils/citations.py), and [security patterns](scripts/security_patterns.py) |
 | Change the relevance rubric or answer metrics | [Retrieval evaluation](evals/retrieval.py) and [answer evaluation](evals/answer_quality/) |
 | Change or audit the benchmark questions | [Energy and economics benchmark](evals/benchmarks/) and [FinanceBench pilot](evals/financebench/) |
 | Change the agent evaluation's goldens or metrics | [Agent evaluation](evals/agent/) |

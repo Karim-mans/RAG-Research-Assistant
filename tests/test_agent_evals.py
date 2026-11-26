@@ -19,7 +19,7 @@ from evals.agent import eval_all
 from evals.agent.agent import structured
 from evals.agent.dataset import CASES, cpi, dataset, search
 from scripts.ingestion.storage import ROOT
-from scripts.research_agent.utils import nodes
+from scripts.rag_assistant.research_agent.utils import nodes
 
 ARCHIVE = ROOT / "data/eia.sqlite3"
 CATALOG_POINTER = ROOT / "data/eia.bm25s/CURRENT"

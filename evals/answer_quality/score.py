@@ -76,7 +76,7 @@ def main():
     metrics = make_metrics(judge)
     if args.metric:
         metrics = {args.metric: metrics[args.metric]}
-    from scripts.investigator.triggers import automatic, thresholds
+    from scripts.rag_assistant.investigator_agent.utils.triggers import automatic, thresholds
 
     limits = thresholds()
     lock = FileLock(args.run_dir / "scoring.lock") if args.checkpoint else nullcontext()

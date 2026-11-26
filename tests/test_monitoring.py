@@ -12,8 +12,8 @@ from openai import APIConnectionError
 
 from evals import retrieval
 from scripts import monitoring
-from scripts.research_agent.runner import ask
-from scripts.research_agent.utils.citations import INSUFFICIENT
+from scripts.rag_assistant.research_agent.runner import ask
+from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.retrieval.corpus import Passage
 
 
@@ -40,7 +40,7 @@ class AgentMonitoringTests(unittest.TestCase):
 
     def test_usage_is_summed_and_reported_when_a_later_provider_call_fails(self):
         collection = Mock()
-        llm = self.enterContext(patch("scripts.research_agent.utils.nodes.llm"))
+        llm = self.enterContext(patch("scripts.rag_assistant.research_agent.utils.nodes.llm"))
         collection.count.return_value = 1
         collection.query.return_value = {key: [[]] for key in ("ids", "documents", "metadatas", "distances")}
         usage = dict(input_tokens=71, output_tokens=9, total_tokens=80)

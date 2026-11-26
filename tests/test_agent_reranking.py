@@ -3,10 +3,10 @@ import unittest
 from unittest.mock import patch
 
 from scripts.monitoring import AgentRun
-from scripts.research_agent.utils import evidence
-from scripts.research_agent.utils.objects import MonthlyReleases
+from scripts.rag_assistant.research_agent.utils import evidence
+from scripts.rag_assistant.research_agent.utils.objects import MonthlyReleases
 from scripts.retrieval.hybrid import Hit, SearchResult
-from scripts.research_agent.utils.evidence import rank_evidence
+from scripts.rag_assistant.research_agent.utils.evidence import rank_evidence
 from scripts.retrieval.rerank import RerankError
 
 

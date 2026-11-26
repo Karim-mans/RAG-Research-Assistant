@@ -113,9 +113,9 @@ def main():
         outcome, answer = None, ""
         if args.live:
             from scripts.monitoring import agent_run
-            from scripts.research_agent.agent import graph
-            from scripts.research_agent.runner import ask_local
-            from scripts.research_agent.utils.models import ANSWER_MODEL
+            from scripts.rag_assistant.research_agent.agent import graph
+            from scripts.rag_assistant.research_agent.runner import ask_local
+            from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
             with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
                 answer = ask_local(graph.with_config(callbacks=[seen]), case.question, run).answer

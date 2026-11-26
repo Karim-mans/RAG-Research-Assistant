@@ -10,8 +10,8 @@ from scripts.ingestion import pdf, pdf_tables
 from scripts.sources.filings.statements import index_path, prepare_filing_tables, registrant_name, statement_heading
 from scripts.sources.filings.panels import aligned_panels
 from scripts.ingestion.storage import prepare_database, store_article
-from scripts.research_agent.utils.citations import verified_source
-from scripts.research_agent.utils.objects import Citation
+from scripts.rag_assistant.research_agent.utils.citations import verified_source
+from scripts.rag_assistant.research_agent.utils.objects import Citation
 from scripts.sources.filings.lookup import resolve_filings, statement_evidence
 from scripts.retrieval.corpus import SearchFilters
 

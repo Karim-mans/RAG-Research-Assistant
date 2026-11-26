@@ -6,9 +6,9 @@ from deepeval.integrations.langchain import CallbackHandler
 from deepeval.test_case import ToolCall
 
 from scripts.monitoring import agent_run
-from scripts.research_agent.agent import graph
-from scripts.research_agent.runner import ask_local
-from scripts.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.agent import graph
+from scripts.rag_assistant.research_agent.runner import ask_local
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
 RELEASE_FIELDS = ("release_family", "title_contains", "months", "steo_section")
 FILING_FIELDS = ("company", "period", "statement")

@@ -1,6 +1,6 @@
 """The steps of a reviewed live query: answer, grade the configured metrics, investigate a failure.
 
-The research_agent graph in studio.py runs these as its research, review and investigate nodes.
+The rag_assistant graph in graph.py runs these as its research, review and investigate nodes.
 """
 
 from dataclasses import asdict
@@ -9,11 +9,11 @@ import os
 
 from evals.answer_quality.files import read_rows, write_rows
 from scripts.monitoring import RetrievedContext
-from scripts.research_agent.runner import ask_local
 from scripts.retrieval.rerank import RERANK_MODEL
 from scripts.security_patterns import redact_pii
 
-from .triggers import automatic, live_folder, metric_findings
+from .research_agent.runner import ask_local
+from .investigator_agent.utils.triggers import automatic, live_folder, metric_findings
 
 logger = logging.getLogger(__name__)
 

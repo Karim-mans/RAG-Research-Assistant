@@ -1,6 +1,6 @@
 """The reviewed research pipeline that LangGraph Studio and the CLI both run.
 
-research_agent: research → review → investigate (only when a score is below its threshold).
+rag_assistant: research → review → investigate (only when a score is below its threshold).
 investigate_answer: investigate a saved run from a user's reason.
 
 The research graph and the investigator agent are separate graphs. Each node below names the one it
@@ -15,13 +15,13 @@ from langgraph_sdk.runtime import ServerRuntime
 from langsmith import tracing_context
 from typing_extensions import NotRequired, TypedDict
 
-from scripts.investigator import live
-from scripts.investigator.agent import agent as investigator
-from scripts.investigator.triggers import failed, feedback, thresholds
 from scripts.monitoring import agent_run
 
-from .agent import graph
-from .utils.models import ANSWER_MODEL
+from . import steps
+from .investigator_agent.agent import agent as investigator
+from .investigator_agent.utils.triggers import failed, feedback, thresholds
+from .research_agent.agent import graph
+from .research_agent.utils.models import ANSWER_MODEL
 
 
 class Question(TypedDict):
@@ -43,16 +43,16 @@ def pipeline(research_graph, investigator_agent, run):
     limits = thresholds()
 
     def research(state: Question):
-        result = live.answer(research_graph, state["question"], run, state.get("reference_answer"))
+        result = steps.answer(research_graph, state["question"], run, state.get("reference_answer"))
         # Reset the previous question's review and reference when a Studio thread asks again.
         declined = run.outcome == "security_decline"
         return {**result, "reference_answer": None, "review": {"status": "declined"} if declined else None}
 
     def review(state: StudioState):
-        return {"review": live.review(state["run_id"], limits)}
+        return {"review": steps.review(state["run_id"], limits)}
 
     def investigate(state: StudioState):
-        return {"review": live.investigate_failures(state["run_id"], state["review"], limits, investigator_agent)}
+        return {"review": steps.investigate_failures(state["run_id"], state["review"], limits, investigator_agent)}
 
     def after_research(state: StudioState):
         return END if state["review"] else "review"

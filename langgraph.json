@@ -1,8 +1,8 @@
 {
   "dependencies": ["."],
   "graphs": {
-    "research_agent": "scripts.research_agent.studio:make_graph",
-    "investigate_answer": "scripts.research_agent.studio:make_feedback_graph"
+    "rag_assistant": "scripts.rag_assistant.graph:make_graph",
+    "investigate_answer": "scripts.rag_assistant.graph:make_feedback_graph"
   },
   "env": ".env"
 }

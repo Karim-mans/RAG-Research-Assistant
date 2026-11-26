@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from langsmith import tracing_context
 
-from scripts.investigator import tools
+from scripts.rag_assistant.investigator_agent.utils import tools
 
 
 class DiagnosticToolsTest(unittest.TestCase):
@@ -87,8 +87,8 @@ class DiagnosticToolsTest(unittest.TestCase):
         self.assertEqual(tools.get_model_context.invoke({"run_id": "working", "ref": "[P325.1]"})["status"], "not_found")
 
     def test_investigation_compares_separate_exports(self):
-        from scripts.investigator.agent import agent, investigate
-        from scripts.investigator.objects import Diagnosis
+        from scripts.rag_assistant.investigator_agent.agent import agent, investigate
+        from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 
         baseline = self.path.parent / "previous-release"
         baseline.mkdir()
@@ -117,7 +117,7 @@ class ArchivedTableTest(unittest.TestCase):
 
     def excerpt(self, source, raw, rows):
         from scripts.ingestion.sections import evidence_sections
-        from scripts.investigator.archive_chunk import original_excerpt
+        from scripts.rag_assistant.investigator_agent.utils.archive_chunk import original_excerpt
 
         document = {"source": source, "tables": [{"ordinal": 1, "caption": None, "rows": rows}]}
         _, paragraphs, locations = next(s for s in evidence_sections(document) if s[0] == "table-1")

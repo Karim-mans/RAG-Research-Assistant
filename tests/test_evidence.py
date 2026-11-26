@@ -17,11 +17,11 @@ from scripts.indexing.export import passages
 from scripts.ingestion.common import document
 from scripts.ingestion.evidence import prepare_files
 from scripts.ingestion.storage import prepare_database, store_article, store_asset
-from scripts.research_agent.utils.citations import cited_answer
-from scripts.research_agent.utils.evidence import (load_adjacent_paragraphs as read_context,
+from scripts.rag_assistant.research_agent.utils.citations import cited_answer
+from scripts.rag_assistant.research_agent.utils.evidence import (load_adjacent_paragraphs as read_context,
                                                    load_pdf_table_rows as inspect_pdf_table,
                                                    load_workbook_range_values as read_workbook_cells)
-from scripts.research_agent.utils.objects import Claim, Finish
+from scripts.rag_assistant.research_agent.utils.objects import Claim, Finish
 from scripts.ingestion import pdf, pdf_tables
 
 

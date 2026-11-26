@@ -17,7 +17,7 @@ def main():
 
     from dotenv import load_dotenv
     from evals.answer_quality.files import ROOT
-    from .triggers import feedback
+    from .utils.triggers import feedback
     import json
 
     load_dotenv(ROOT / ".env")

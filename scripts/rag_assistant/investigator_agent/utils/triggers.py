@@ -49,7 +49,7 @@ def failed(findings):
 
 def dispatch(folder, run_id, trigger, *, archive=None, agent=None, **comparison):
     """Investigate once per distinct trigger. Studio passes the investigator agent so it can draw it."""
-    from .agent import investigate
+    from ..agent import investigate
 
     comparison = {k: v for k, v in comparison.items() if v is not None}
     manifest = folder / "financebench.json"

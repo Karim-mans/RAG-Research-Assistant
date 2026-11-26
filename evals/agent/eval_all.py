@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 from evals.answer_quality.files import write_rows
 from evals.answer_quality.metrics import make_metrics
 from scripts.ingestion.storage import ROOT
-from scripts.research_agent.runner import local_collection
+from scripts.rag_assistant.research_agent.runner import local_collection
 
 from .agent import run, structured
 from .dataset import dataset

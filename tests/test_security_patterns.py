@@ -10,9 +10,9 @@ from langsmith.utils import tracing_is_enabled
 
 from evals import retrieval as retrieval_eval
 from scripts import monitoring
-from scripts.research_agent.runner import ask
-from scripts.research_agent.utils.citations import cited_answer
-from scripts.research_agent.utils.objects import Claim, Finish
+from scripts.rag_assistant.research_agent.runner import ask
+from scripts.rag_assistant.research_agent.utils.citations import cited_answer
+from scripts.rag_assistant.research_agent.utils.objects import Claim, Finish
 from scripts.retrieval.corpus import Passage
 from scripts.security_patterns import evidence_for_model, redact_pii
 
@@ -54,7 +54,7 @@ class SecurityPatternTests(unittest.TestCase):
         client = self.enterContext(patch("scripts.retrieval.rerank.cohere_client")).return_value
         client.rerank.return_value = SimpleNamespace(results=[SimpleNamespace(index=0, relevance_score=1.0)])
         collection = Mock()
-        llm = self.enterContext(patch("scripts.research_agent.utils.nodes.llm"))
+        llm = self.enterContext(patch("scripts.rag_assistant.research_agent.utils.nodes.llm"))
         invoke = llm.bind_tools.return_value.invoke
         collection.count.return_value = 1
         contact = "analyst@example.test"

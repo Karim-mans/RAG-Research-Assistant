@@ -7,9 +7,9 @@ import unittest
 from unittest.mock import patch
 
 from scripts.ingestion.storage import SOURCE_ASSETS_SQL
-from scripts.research_agent.utils.citations import verified_source
-from scripts.research_agent.utils.objects import Citation, MonthlyReleases
-from scripts.research_agent.utils.evidence import read_monthly_releases
+from scripts.rag_assistant.research_agent.utils.citations import verified_source
+from scripts.rag_assistant.research_agent.utils.objects import Citation, MonthlyReleases
+from scripts.rag_assistant.research_agent.utils.evidence import read_monthly_releases
 from scripts.retrieval.corpus import Passage, SearchFilters, save_corpus
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 
@@ -76,7 +76,7 @@ class SteoRetrievalTests(unittest.TestCase):
         passages = {"P1.1": preview, "P1.2": prose, "P2.1": dict(preview, reference_period="2025-02"),
                     "P2.2": dict(prose, reference_period="2025-02")}
         row = dict(preview, evidence_type="pdf_table", text="Output | 2025 / 10")
-        module = "scripts.research_agent.utils.evidence."
+        module = "scripts.rag_assistant.research_agent.utils.evidence."
         with patch(module + "search_steo_editions", return_value=(passages, "")), patch(
             module + "load_pdf_table_rows", side_effect=[{"P1.1-t1r1": row}, {"P2.1-page": dict(preview, evidence_type="unverified")}]
         ):

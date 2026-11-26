@@ -11,7 +11,7 @@ from evals.answer_quality.files import read_rows, write_rows
 from evals.answer_quality.metrics import make_metrics, test_case
 from evals.answer_quality.score import score_batch
 from evals.benchmarks.cases import load_cases
-from scripts.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
 
 CASES = ("winter-outlook-update", "us-early-inflation", "sep-oct-cpi-gap")

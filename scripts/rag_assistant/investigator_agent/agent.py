@@ -6,14 +6,14 @@ from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
 from langsmith import tracing_context
 
-from scripts.research_agent.utils.models import llm
+from scripts.rag_assistant.research_agent.utils.models import llm
 
 from scripts.security_patterns import redact_pii
 
-from .data import load_run
-from .objects import Diagnosis
-from .prompts import agent_system_prompt
-from .tools import TOOLS, answers_file
+from .utils.data import load_run
+from .utils.objects import Diagnosis
+from .utils.prompts import agent_system_prompt
+from .utils.tools import TOOLS, answers_file
 
 agent = create_agent(
     model=llm.model_copy(update={"max_tokens": 5000}),

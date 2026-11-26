@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from evals.benchmarks.release_coverage import CASES, TRUTH, EvidenceSeen, check
-from scripts.research_agent.utils.citations import cited_answer
-from scripts.research_agent.utils.objects import Citation, Claim, Finish
+from scripts.rag_assistant.research_agent.utils.citations import cited_answer
+from scripts.rag_assistant.research_agent.utils.objects import Citation, Claim, Finish
 from scripts.sources.cpi import monthly_metadata
 from scripts.retrieval.corpus import Passage, SearchFilters, open_corpus, save_corpus
 from scripts.retrieval.hybrid import hybrid_search

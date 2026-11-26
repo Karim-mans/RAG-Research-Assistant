@@ -12,12 +12,12 @@ from time import perf_counter
 from filelock import FileLock
 
 from evals.benchmarks.cases import SPLITS, load_cases
-from scripts.research_agent.utils.coverage import enabled as coverage_enabled
+from scripts.rag_assistant.research_agent.utils.coverage import enabled as coverage_enabled
 from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.rerank import RERANK_MODEL
-from scripts.research_agent.agent import graph
-from scripts.research_agent.runner import ask_local, local_collection
-from scripts.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.agent import graph
+from scripts.rag_assistant.research_agent.runner import ask_local, local_collection
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
 from .files import DEFAULT_CONCURRENCY, RUN_DIR, positive_int, read_rows, write_rows
 

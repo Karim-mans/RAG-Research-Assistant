@@ -12,16 +12,16 @@ from scripts.ingestion.storage import ROOT
 from scripts.monitoring import agent_run
 from scripts.retrieval.rerank import RerankError
 
-from .agent import graph
-from .utils.models import ANSWER_MODEL
+from .research_agent.agent import graph
+from .research_agent.utils.models import ANSWER_MODEL
 
 
 def main():
     # The CLI runs the same research → review → investigate graph as Studio.
-    from scripts.investigator.agent import agent as investigator
-    from .studio import pipeline
+    from .investigator_agent.agent import agent as investigator
+    from .graph import pipeline
 
-    parser = argparse.ArgumentParser(prog="uv run python -m scripts.research_agent", description=__doc__)
+    parser = argparse.ArgumentParser(prog="uv run python -m scripts.rag_assistant", description=__doc__)
     parser.add_argument("question")
     parser.add_argument("--reference-answer", help="Reference for scoring correctness on this question.")
     args = parser.parse_args()
