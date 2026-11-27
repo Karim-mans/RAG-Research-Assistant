@@ -151,6 +151,25 @@ uv run --group eval python -m evals.agent.investigator --case seed-reranked-out
 
 The goldens are fixed files, so a run makes no searches or Cohere calls: it pays only for the investigator's model calls and two judge metrics. Results are saved to `data/agent-eval/investigator/<timestamp>/results.jsonl`.
 
+### Evaluate the whole assistant
+
+The [paired evaluation](evals/assistant/) runs each benchmark question through the full `rag_assistant` graph as a user would: research, review, then investigation and one retry when review flags the answer. Like a real user question it carries no reference answer, so live review can only check faithfulness and whether the agent answered at all. Afterwards the benchmark reference grades the first and the final answer with the correctness rubric. A score between 0.6 and 0.8 is graded three times and the median kept. Each question is reported as:
+
+| Result | Meaning |
+| --- | --- |
+| Rescued | The first answer failed and the retried answer passes |
+| Degraded | The first answer passed and the retried answer fails |
+| Unneeded | The answer was investigated although it already passed |
+| Missed | The answer failed, but review let it through, so nothing was investigated |
+| Unchanged | Anything else, such as a pass left alone or a failure the retry did not fix |
+
+```sh
+uv run --group eval python -m evals.assistant
+uv run --group eval python -m evals.assistant --case winter-outlook-update
+```
+
+A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key, and a retry takes a second slot. Live runs, per-question results and a summary are saved under `data/assistant-eval/<timestamp>/`.
+
 ### Investigate a user's answer
 
 Submit a question to `rag_assistant` in LangGraph Studio or to the CLI. Each completed live answer includes a run ID, the metric scores and judge reasons, and any automatic diagnosis. Set `RAG_INVESTIGATE_THRESHOLDS` in the project `.env` to a JSON object mapping the metrics you care about to their minimum acceptable scores. The default is `{"faithfulness":0.7,"correctness":0.7}`. The other supported keys are `context_relevancy` and `answer_relevancy`. A score strictly below its threshold triggers one investigation covering all failed metrics for that answer. An answer with no verified claims ("I couldn't verify an answer") is investigated too, even when every metric passes: without a reference, faithfulness is the only check, and an answer that says nothing contradicts nothing. The investigator decides from the saved searches whether the evidence was within reach (retrieval, with a retry hint) or not published, in which case the refusal stands. An empty object disables automatic triggers. Live grading and triggered investigations use paid model calls.
