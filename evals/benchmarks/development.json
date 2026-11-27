@@ -377,9 +377,14 @@
         "quote": "similar to or milder than last winter"
       },
       {
-        "fact": "December expected a colder winter and raised retail price forecasts, especially for gas and propane.",
+        "fact": "December expected a colder winter than its October forecast had and raised retail price forecasts, especially for gas and propane.",
         "passage_id": "eia_news:66864:8:7c53203702cbaa53a77ff16a8e4da5b606f685b13a5e42c6ebeaed47ab2913d7:1",
         "quote": "especially for natural gas and propane"
+      },
+      {
+        "fact": "October had expected a slightly warmer winter than the last one; December expected generally similar weather to last winter.",
+        "passage_id": "eia_news:66864:8:7c53203702cbaa53a77ff16a8e4da5b606f685b13a5e42c6ebeaed47ab2913d7:2",
+        "quote": "we now expect generally similar weather to last winter"
       }
     ],
     "synthesis": "The December update revised costs upward relative to the October forecast. Distinguish that revision from a comparison with the previous winter."

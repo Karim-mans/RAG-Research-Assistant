@@ -48,10 +48,10 @@ def answer(graph, question, run, reference_answer=None, *, hint=None, retry_of=N
 
 
 def grade(row, limits):
-    from evals.answer_quality.metrics import make_metrics, test_case
+    from evals.answer_quality.metrics import CORRECTNESS_RUBRIC, make_metrics, test_case
 
     judge = os.getenv("RAG_EVAL_MODEL") or "gpt-6-luna"
-    scored = {**row, "judge": judge, "reasons": {}}
+    scored = {**row, "judge": judge, "judge_rubric": CORRECTNESS_RUBRIC, "reasons": {}}
     unavailable = {}
     applicable = dict(limits)
     if not row.get("expected_answer") and "correctness" in applicable:

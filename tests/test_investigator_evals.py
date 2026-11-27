@@ -46,11 +46,14 @@ class GoldenTest(unittest.TestCase):
         self.assertEqual({s["source_id"] for s in publisher.searches.values()}, {"ons"})
         self.assertEqual(list(publisher.passages_by_ref), ["P317.1"])
 
-        # The model saw no passage stating the April annual rate; both that do were ranked below the cut.
+        # The model saw no passage stating the April annual rate. Both that do were candidates, and, as in a real
+        # ungrouped search, the trace ranks only the five passages the reranker returned.
         reranked = self.trace(BY_NAME["seed-reranked-out"])
         search = reranked.searches["search-1"]
-        self.assertEqual(search["ranked_refs"][5:], ["P2181.page-1.1", "P2181.page-1.2"])
-        self.assertEqual(search["selected_refs"], search["ranked_refs"][:5])
+        self.assertLessEqual({"P2181.page-1.1", "P2181.page-1.2"}, set(search["candidate_refs"]))
+        self.assertEqual(search["ranked_refs"], search["selected_refs"])
+        self.assertEqual(len(search["ranked_refs"]), search["ranking_requested"])
+        self.assertFalse({"P2181.page-1.1", "P2181.page-1.2"} & set(search["ranked_refs"]))
         self.assertFalse(any("2.3 percent" in p.text for p in reranked.passages_by_ref.values()))
 
         # The healthy and judge-error goldens keep the correct answer; only their triggers differ.

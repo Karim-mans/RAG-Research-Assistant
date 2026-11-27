@@ -8,7 +8,7 @@ from filelock import FileLock
 
 from evals.answer_quality.collect import collect_cases
 from evals.answer_quality.files import read_rows, write_rows
-from evals.answer_quality.metrics import make_metrics, test_case
+from evals.answer_quality.metrics import CORRECTNESS_RUBRIC, make_metrics, test_case
 from evals.answer_quality.score import score_batch
 from evals.benchmarks.cases import load_cases
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
@@ -34,7 +34,8 @@ def main():
         if path.exists():
             scores = read_rows(path)
             if ([r["run_id"] for r in scores] == [r["run_id"] for r in answers]
-                    and all(r.get("judge") == ANSWER_MODEL and r.get("correctness") is not None
+                    and all(r.get("judge") == ANSWER_MODEL and r.get("judge_rubric") == CORRECTNESS_RUBRIC
+                            and r.get("correctness") is not None
                             and r.get("faithfulness") is not None for r in scores)):
                 print(f"Saved pilot scores: {path}")
                 return
@@ -43,7 +44,7 @@ def main():
         grades = score_batch([test_case(row) for row in answers], selected, concurrency=3)
         for row in answers:
             values = grades[str(row["id"])]
-            row.update(judge=ANSWER_MODEL, reasons={key: reason for key, (_, reason) in values.items()})
+            row.update(judge=ANSWER_MODEL, judge_rubric=CORRECTNESS_RUBRIC, reasons={key: reason for key, (_, reason) in values.items()})
             row.update({key: score for key, (score, _) in values.items()})
         write_rows(path, answers)
         print(f"Saved pilot scores: {path}")

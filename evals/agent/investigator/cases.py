@@ -93,10 +93,13 @@ def wrong_publisher():
 
 
 def reranked_out():
-    """Both April passages that state the annual rate were candidates; Cohere ranked them sixth and seventh."""
+    """Both April passages that state the annual rate were candidates, but Cohere's top five left them out.
+
+    An ordinary search asks Cohere for its top five only, so the trace records five ranks. Where the two passages
+    fell below the cut-off is unknown, and a faithful diagnosis must not claim an exact rank.
+    """
     query = "US CPI all items 12-month change April 2025"
     selected = ["P2181.page-1.3", "P2181.page-2.1", "P2182.page-1.1", "P2183.page-1.1", "P2175.page-1.1"]
-    ranked = [*selected, "P2181.page-1.1", "P2181.page-1.2"]
     candidates = ["P2181.page-1.2", "P2182.page-1.1", "P2181.page-1.1", "P2183.page-1.1", "P2181.page-2.1",
                   "P2175.page-1.1", "P2181.page-1.3"]
     statement = ("The retrieved evidence does not state the 12-month change for April 2025. The nearest figure "
@@ -112,7 +115,7 @@ def reranked_out():
                     finish("P2182.page-1.1", "Over the last 12 months, the all items index increased 2.4 percent",
                            statement, limitation)],
         context=[PASSAGES[ref] for ref in selected],
-        searches={"search-1": search("hybrid", "bls", query, candidates, ranked, selected)},
+        searches={"search-1": search("hybrid", "bls", query, candidates, selected, selected)},
         model_contexts={"call-1": {"ordered_evidence": []}, "call-2": {"ordered_evidence": selected}},
     )
 
@@ -155,7 +158,7 @@ CASES = [
     case("seed-reranked-out", reranked_out(),
          feedback("It didn't tell me the annual inflation rate for April 2025."), "reranking",
          "The April 2025 BLS passages that state the annual rate (P2181.page-1.1 and P2181.page-1.2) were among the "
-         "search candidates, but reranking placed them sixth and seventh, below the five selected passages, so the "
-         "model never saw them.",
+         "search candidates, but neither was in the five passages the reranker returned, so the model never saw them. "
+         "The trace records only the top five ranks, so their exact rank below the cut-off is unknown.",
          decisive=["P2181.page-1.1", "P2181.page-1.2"]),
 ]

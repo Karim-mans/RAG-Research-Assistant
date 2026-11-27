@@ -15,6 +15,7 @@ def main():
     experiment = {
         "experiment": args.run_dir.name,
         "judge": results[0]["judge"],
+        "judge_rubric": results[0].get("judge_rubric", "correctness-v1"),
         "number_of_test_cases": len(results),
         "threshold": THRESHOLD,
         "metrics": {},

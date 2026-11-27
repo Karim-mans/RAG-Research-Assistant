@@ -9,7 +9,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from filelock import FileLock
 
-from .files import DEFAULT_CONCURRENCY, METRICS, ROOT, RUN_DIR, positive_int, read_rows, write_rows
+from .files import (CORRECTNESS_RUBRIC, DEFAULT_CONCURRENCY, METRICS, ROOT, RUN_DIR, positive_int, read_rows,
+                    write_rows)
 
 
 def score_batch(cases, metrics, concurrency=DEFAULT_CONCURRENCY):
@@ -102,12 +103,13 @@ def score_rows(rows, metrics, judge, args):
         source = partial if partial.exists() else path
         evaluated = read_rows(source)
         matches = all(
-            scored.get("judge") == judge and all(scored.get(k) == v for k, v in answer.items())
+            scored.get("judge") == judge and scored.get("judge_rubric") == CORRECTNESS_RUBRIC
+            and all(scored.get(k) == v for k, v in answer.items())
             and all(scored.get(k) is not None for k in metrics)
             for scored, answer in zip(evaluated, rows)
         )
         if not matches or len(evaluated) > len(rows) or (source == path and len(rows) != len(evaluated)):
-            raise ValueError("Saved scores do not match these answers or this judge. Use a fresh experiment.")
+            raise ValueError("Saved scores do not match these answers, this judge or this rubric. Use a fresh experiment.")
         print(f"Reusing {len(evaluated)}/{len(rows)} scored answers.", flush=True)
     size = 2 * args.concurrency if args.checkpoint else len(rows)
     for group in batched(rows[len(evaluated):], size):
@@ -135,7 +137,7 @@ def grade_group(rows, metrics, judge, args):
     evaluated = []
     for row, case in zip(rows, cases, strict=True):
         values = scores[case.name]
-        item = {**row, "judge": judge, "reasons": {}}
+        item = {**row, "judge": judge, "judge_rubric": CORRECTNESS_RUBRIC, "reasons": {}}
         for key, (value, reason) in values.items():
             item[key] = value
             item["reasons"][key] = reason

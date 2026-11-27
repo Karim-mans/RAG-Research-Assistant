@@ -8,6 +8,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RUN_DIR = ROOT / "data" / "answer-eval"
 METRICS = ("answer_relevancy", "faithfulness", "context_relevancy", "correctness")
 THRESHOLD = 0.7
+# Saved scores record this tag, so a resumed run never mixes verdicts from two correctness rubrics.
+CORRECTNESS_RUBRIC = "correctness-v2"
 DEFAULT_CONCURRENCY = 4
 
 

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from evals.answer_quality import __main__ as pipeline, collect, score
-from evals.answer_quality.files import METRICS, read_rows, write_rows
+from evals.answer_quality.files import CORRECTNESS_RUBRIC, METRICS, read_rows, write_rows
 from evals.answer_quality.report import render
 
 
@@ -72,12 +72,22 @@ class AnswerEvaluationTests(unittest.TestCase):
         pacer.assert_called_once_with(25)
         self.assertEqual(pacer.return_value.wait.call_count, 2)
 
+    def test_correctness_judge_reads_the_question(self):
+        from deepeval.test_case import SingleTurnParams
+        from evals.answer_quality.metrics import make_metrics
+
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "offline"}):
+            metric = make_metrics("gpt-6-luna")["correctness"]
+        self.assertEqual(metric.evaluation_params[0], SingleTurnParams.INPUT)
+        self.assertIn("optional", " ".join(metric.evaluation_steps))
+
     def test_scoring_reuses_batches_only_for_matching_answers_and_judge(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         args = SimpleNamespace(run_dir=folder, checkpoint=True, concurrency=1, metric=None, case=None)
         rows = [{"id": i, "actual_answer": str(i)} for i in range(3)]
-        first = [{**r, "judge": "luna", "correctness": 1.0} for r in rows[:2]]
-        last = {**rows[2], "judge": "luna", "correctness": 0.0}
+        graded = {"judge": "luna", "judge_rubric": CORRECTNESS_RUBRIC}
+        first = [{**r, **graded, "correctness": 1.0} for r in rows[:2]]
+        last = {**rows[2], **graded, "correctness": 0.0}
         with patch.object(score, "grade_group", side_effect=[first, RuntimeError("interrupted")]):
             with self.assertRaisesRegex(RuntimeError, "interrupted"):
                 score.score_rows(rows, {"correctness": None}, "luna", args)
@@ -90,6 +100,10 @@ class AnswerEvaluationTests(unittest.TestCase):
         self.assertEqual(read_rows(folder / "scores.jsonl"), [*first, last])
         with self.assertRaisesRegex(ValueError, "judge"):
             score.score_rows(rows, {"correctness": None}, "another-judge", args)
+        # Scores from an earlier correctness rubric are never mixed with new ones.
+        write_rows(folder / "scores.jsonl", [{**r, "judge_rubric": "correctness-v1"} for r in [*first, last]])
+        with self.assertRaisesRegex(ValueError, "rubric"):
+            score.score_rows(rows, {"correctness": None}, "luna", args)
         rows[0]["actual_answer"] = "different"
         with self.assertRaisesRegex(ValueError, "answers"):
             score.score_rows(rows, {"correctness": None}, "luna", args)
