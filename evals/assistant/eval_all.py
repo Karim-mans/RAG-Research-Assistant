@@ -7,6 +7,7 @@ first answer and the final one with the correctness rubric, which shows what the
 
 - rescued: the first answer failed, the retried answer passes
 - degraded: the first answer passed, the retried answer fails
+- worse: both fail, but the retried answer scores lower
 - unneeded: the answer was investigated although it already passed
 - missed: the answer failed but review let it through, so nothing was investigated
 
@@ -63,11 +64,13 @@ def grade(row, reference, make_metric):
     return middle, reasons[scores.index(middle)], scores
 
 
-def outcome(first_pass, final_pass, investigated, retried):
+def outcome(first_pass, final_pass, investigated, retried, first_score=None, final_score=None):
     if retried and not first_pass and final_pass:
         return "rescued"
     if retried and first_pass and not final_pass:
         return "degraded"
+    if retried and first_score is not None and final_score is not None and final_score < first_score:
+        return "worse"  # still failing, but the retry lowered the score
     if not first_pass and not investigated:
         return "missed"
     if investigated and first_pass:
@@ -99,7 +102,10 @@ def paired_row(case, result, seconds, live_dir, make_metric):
         "first_correctness": first_score, "final_correctness": final_score,
         "first_scores": first_scores, "final_scores": final_scores,
         "first_reason": first_reason, "final_reason": final_reason,
-        "result": outcome(first_pass, final_pass, investigated, bool(first)), "seconds": round(seconds, 1),
+        "result": outcome(first_pass, final_pass, investigated, bool(first), first_score, final_score),
+        "kept_first": bool(result.get("kept_first")), "seconds": round(seconds, 1),
+        # When the first answer was kept, the final run is the first one; the discarded retry is recorded here.
+        "discarded_retry_run_id": (result.get("kept_first") or {}).get("retry_run_id"),
         "judge_rubric": CORRECTNESS_RUBRIC,
     }
 
@@ -113,7 +119,8 @@ def summarize(rows):
         "first_pass": sum(r["first_correctness"] >= THRESHOLD for r in rows),
         "final_pass": sum(r["final_correctness"] >= THRESHOLD for r in rows),
         "investigated": count("investigated"), "retried": count("retried"),
-        **{name: count("result", name) for name in ("rescued", "degraded", "unneeded", "missed", "unchanged")},
+        **{name: count("result", name) for name in ("rescued", "degraded", "worse", "unneeded", "missed", "unchanged")},
+        "kept_first": count("kept_first"),
         "seconds_without_retry": round(sum(r["seconds"] for r in rows if not r["retried"]), 1),
         "seconds_with_retry": round(sum(r["seconds"] for r in rows if r["retried"]), 1),
     }

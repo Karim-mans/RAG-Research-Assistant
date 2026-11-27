@@ -42,6 +42,8 @@ def main():
     if first := result.get("first_attempt"):
         stage = first["investigation"]["diagnosis"]["stage"]
         print(f"First attempt {first['run_id']} failed review ({stage}). Retried with: {first['hint']}", "", sep="\n")
+    if kept := result.get("kept_first"):
+        print(f"The retry {kept['retry_run_id']} found no answer, so this is the first attempt's answer.", "", sep="\n")
     print(f"Run ID: {result['run_id']}", *result["trace"], "", result["answer"], sep="\n")
     print(json.dumps(result["review"], ensure_ascii=False, indent=2))
     if first:

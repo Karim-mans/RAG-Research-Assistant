@@ -15,7 +15,8 @@ from scripts.retrieval.rerank import RERANK_MODEL
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 from .research_agent.runner import ask_local
-from .investigator_agent.utils.triggers import automatic, live_folder, metric_findings, no_answer, stated_gap
+from .investigator_agent.utils.triggers import (NO_ANSWER_OUTCOMES, automatic, live_folder, metric_findings,
+                                                 no_answer, stated_gap)
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,13 @@ def retry_request(run_id, investigation):
         return None
     return {"retry_of": run_id, "stage": diagnosis["stage"], "hint": redact_pii(hint),
             "first_answer": row["actual_answer"]}
+
+
+def retry_lost_the_answer(outcome, first_attempt):
+    """True when the retry returned no answer although the first attempt had cited claims."""
+    if outcome not in NO_ANSWER_OUTCOMES or not first_attempt:
+        return False
+    return read_rows(live_folder(first_attempt["run_id"]) / "answers.jsonl")[0]["outcome"] == "cited_answer"
 
 
 def answer_again(graph, retry, run):

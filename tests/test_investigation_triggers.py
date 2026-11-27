@@ -276,6 +276,30 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual((len(prompts), result["first_attempt"]), (1, None))
         self.assertEqual(result["answer"], partial[0])
 
+    def test_a_retry_that_finds_nothing_keeps_the_first_answer(self):
+        self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"faithfulness":0.7}'}))
+        replies = iter([("Margins rose. [P1.1]\nEvidence gap: The China account was not found.", "cited_answer"),
+                        ("I couldn't verify an answer.", "insufficient_evidence")])
+        prompts = []
+
+        def ask(graph, prompt, run):
+            prompts.append(prompt)
+            text, run.outcome = next(replies)
+            return ResearchAnswer("test", text, [], run.run_id)
+
+        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        metric = Mock(score=1.0, reason="Consistent.")
+        judge = self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}))
+        self.diagnose.return_value = Diagnosis(stage="retrieval", evidence="The article exists.",
+                                               retry_hint="Search EIA news for the Q3 margins article.")
+        result = pipeline(Mock(), Mock()).invoke({"question": "Why did refinery margins rise?"})
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(result["answer"], "Margins rose. [P1.1]\nEvidence gap: The China account was not found.")
+        self.assertEqual(result["run_id"], result["first_attempt"]["run_id"])
+        self.assertNotEqual(result["kept_first"]["retry_run_id"], result["run_id"])
+        self.assertEqual(result["review"], result["first_attempt"]["review"])
+        self.assertEqual(metric.measure.call_count, 1)  # the discarded retry is not reviewed
+
     def test_only_the_agents_own_gap_line_counts(self):
         from scripts.rag_assistant.investigator_agent.utils.triggers import stated_gap
 

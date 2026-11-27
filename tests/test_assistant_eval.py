@@ -37,6 +37,8 @@ class PairedEvalTest(unittest.TestCase):
         cases = {(False, True, True, True): "rescued", (True, False, True, True): "degraded",
                  (False, False, False, False): "missed", (True, True, True, False): "unneeded",
                  (False, False, True, True): "unchanged", (True, True, False, False): "unchanged"}
+        self.assertEqual(eval_all.outcome(False, False, True, True, 0.5, 0.0), "worse")
+        self.assertEqual(eval_all.outcome(False, False, True, True, 0.2, 0.6), "unchanged")
         for (first, final, investigated, retried), expected in cases.items():
             with self.subTest(expected=expected):
                 self.assertEqual(eval_all.outcome(first, final, investigated, retried), expected)

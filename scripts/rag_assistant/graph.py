@@ -45,6 +45,8 @@ class AssistantState(Request, total=False):
     retry: dict | None
     # After a retry: the original answer, its review and the diagnosis that prompted the retry.
     first_attempt: dict | None
+    # Set when the retry gave no answer while the first attempt had one, so the user keeps the first.
+    kept_first: dict | None
 
 
 def route(state: AssistantState):
@@ -77,6 +79,13 @@ def pipeline(research_graph, investigator_agent):
                   "review": {"status": "declined"} if declined else None}
         if not retry:
             update["first_attempt"] = None
+            update["kept_first"] = None
+        elif steps.retry_lost_the_answer(run.outcome, state["first_attempt"]):
+            # A retry must not replace cited findings with nothing. Show the first answer and its review.
+            first = state["first_attempt"]
+            update.update(answer=first["answer"], run_id=first["run_id"], review=first["review"],
+                          trace=[*result["trace"], "The retry found no answer, so the first answer is kept."],
+                          kept_first={"retry_run_id": result["run_id"]})
         return update
 
     def review(state: AssistantState):
