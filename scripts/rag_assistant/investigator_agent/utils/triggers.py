@@ -69,11 +69,20 @@ def dispatch(folder, run_id, trigger, *, archive=None, agent=None, **comparison)
         return record
 
 
+def no_answer(row):
+    """The research agent returned no verified claims. Faithfulness cannot catch this: an answer that
+    says nothing contradicts nothing, so it scores 1.0, and without a reference correctness is not graded."""
+    return row.get("outcome") == "insufficient_evidence"
+
+
 def metric_trigger(row, limits):
+    """Trigger an investigation for failed metrics or for no answer. Empty limits turn automatic triggers off."""
     failures = failed(metric_findings(row, limits))
-    if not failures:
+    if not limits or not (failures or no_answer(row)):
         return None
-    trigger = {"type": "metric_failure", "judge": row.get("judge"), "metrics": failures}
+    trigger = {"type": "metric_failure" if failures else "no_answer", "judge": row.get("judge"), "metrics": failures}
+    if no_answer(row):
+        trigger["no_answer"] = "The research agent returned no verified answer."
     if "correctness" in failures and row.get("expected_answer"):
         trigger["grading_reference"] = redact_pii(row["expected_answer"])
     return trigger

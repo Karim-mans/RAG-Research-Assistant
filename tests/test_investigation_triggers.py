@@ -209,6 +209,62 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual(retried["first_attempt"]["investigation"]["trigger"]["type"], "user_feedback")
         self.assertNotEqual(retried["run_id"], answered["run_id"])
 
+    def refusal_setup(self, diagnosis, thresholds='{"faithfulness":0.7}'):
+        """A first answer that declines, a second that answers, faithfulness 1.0 for both, no reference."""
+        self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": thresholds}))
+        prompts = []
+        replies = iter([("I couldn't verify an answer.", "insufficient_evidence"), ("It fell 0.4 points.", "cited_answer")])
+
+        def ask(graph, prompt, run):
+            prompts.append(prompt)
+            text, run.outcome = next(replies)
+            return ResearchAnswer("test", text, [], run.run_id)
+
+        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        # Saying nothing contradicts nothing, so faithfulness passes a refusal.
+        metric = Mock(score=1.0, reason="No claims to contradict.")
+        self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}))
+        self.diagnose.return_value = diagnosis
+        return prompts
+
+    def test_refusal_without_a_reference_is_investigated_and_retried(self):
+        hint = "Search EIA news articles for the Winter Fuels Outlook instead of STEO editions."
+        prompts = self.refusal_setup(Diagnosis(stage="retrieval", evidence="Every search used STEO editions.",
+                                               retry_hint=hint))
+        result = pipeline(Mock(), Mock()).invoke({"question": "What changed in the winter outlook?"})
+        trigger = result["first_attempt"]["investigation"]["trigger"]
+        self.assertEqual((trigger["type"], trigger["metrics"]), ("no_answer", {}))
+        self.assertEqual(prompts[1], f"What changed in the winter outlook?\n\n{steps.RETRY_NOTE}{hint}")
+        self.assertEqual(result["first_attempt"]["answer"], "I couldn't verify an answer.")
+        self.assertEqual(result["answer"], "It fell 0.4 points.")
+        self.assertFalse(result["review"]["no_answer"])
+        self.diagnose.assert_called_once()
+
+    def test_justified_refusal_is_kept(self):
+        prompts = self.refusal_setup(Diagnosis(stage="healthy", evidence="BLS did not publish an October figure."))
+        result = pipeline(Mock(), Mock()).invoke({"question": "What was October 2025 CPI?"})
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(result["answer"], "I couldn't verify an answer.")
+        self.assertEqual(result["review"]["investigation"]["diagnosis"]["stage"], "healthy")
+        self.assertIsNone(result["first_attempt"])
+
+    def test_empty_thresholds_also_turn_off_refusal_investigation(self):
+        prompts = self.refusal_setup(Diagnosis(stage="retrieval", evidence="STEO only.", retry_hint="Search EIA news."),
+                                     thresholds="{}")
+        result = pipeline(Mock(), Mock()).invoke({"question": "What changed in the winter outlook?"})
+        self.assertEqual(len(prompts), 1)
+        self.assertTrue(result["review"]["no_answer"])
+        self.diagnose.assert_not_called()
+
+    def test_a_refusal_that_also_fails_a_metric_says_both(self):
+        from scripts.rag_assistant.investigator_agent.utils.triggers import metric_trigger
+
+        row = {**self.row, "outcome": "insufficient_evidence", "correctness": 0.0}
+        trigger = metric_trigger(row, {"correctness": 0.7})
+        self.assertEqual(trigger["type"], "metric_failure")
+        self.assertIn("no verified answer", trigger["no_answer"])
+        self.assertIsNone(metric_trigger(row, {}))
+
     def test_studio_draws_research_and_investigator_as_subgraphs(self):
         from scripts.rag_assistant.investigator_agent.agent import agent
         from scripts.rag_assistant.research_agent.agent import graph

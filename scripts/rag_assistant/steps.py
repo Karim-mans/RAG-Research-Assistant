@@ -15,7 +15,7 @@ from scripts.retrieval.rerank import RERANK_MODEL
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 from .research_agent.runner import ask_local
-from .investigator_agent.utils.triggers import automatic, live_folder, metric_findings
+from .investigator_agent.utils.triggers import automatic, live_folder, metric_findings, no_answer
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ def review(run_id, limits):
         logger.warning("Post-answer review failed for %s (%s)", run_id, type(error).__name__)
         return {"status": "review_error", "error": type(error).__name__,
                 "detail": "The answer was saved. You can submit feedback using the run ID."}
-    return {"metrics": metric_findings(scored, limits), "unavailable": scored["unavailable"]}
+    return {"metrics": metric_findings(scored, limits), "unavailable": scored["unavailable"], "no_answer": no_answer(scored)}
 
 
 def investigate_failures(run_id, review, limits, agent=None):
