@@ -1,13 +1,18 @@
 """Tools for investigating a saved research-agent run."""
 
+import json
 import logging
 import os
 from pathlib import Path
 
+import bm25s
 from langchain_core.runnables.config import ensure_config
 from langchain_core.tools import tool
 
 from evals.answer_quality.files import RUN_DIR
+from scripts.retrieval.corpus import SearchFilters
+from scripts.retrieval.keyword import ARCHIVE, TOKEN_OPTIONS, keyword_hits, keyword_index_path, open_keyword_index
+from scripts.security_patterns import has_instruction_override, redact_pii
 
 from . import archive_chunk, data
 
@@ -128,4 +133,77 @@ def compare_runs(run_id: str, working_run_id: str) -> dict:
             "source_differences": data.source_differences(working, suspect), "not_recorded": missing}
 
 
-TOOLS = [get_run_trace, inspect_chunk, get_search_trace, get_model_context, compare_runs]
+# Catalog and archive searches per investigation. They locate evidence the research agent missed; they do
+# not answer the question, so a few are enough.
+LOOKUPS = 3
+SHOWN = 25
+
+
+def _lookup():
+    """Spend one lookup. Returns an error to show the model once the budget is used up."""
+    budget = ensure_config()["configurable"].get("investigator_lookups")
+    if budget is not None:
+        if budget["left"] <= 0:
+            return {"error": "No archive lookups are left for this investigation. Decide from what you have."}
+        budget["left"] -= 1
+    return None
+
+
+def _index():
+    archive = ensure_config()["configurable"].get("investigator_archive")
+    return keyword_index_path(Path(archive) if archive else ARCHIVE)
+
+
+def _document(passage_id, meta, **extra):
+    """One archived document as the model sees it: screened, with a ref inspect_chunk can open."""
+    fields = {"ref": f"P{meta['snapshot_id']}.{passage_id.rsplit(':', 1)[-1]}", "title": meta.get("title"),
+              "publisher": meta.get("source_id"), "published_on": meta.get("published_on"), **extra}
+    if any(has_instruction_override(v) for v in fields.values() if isinstance(v, str)):
+        return None
+    return {k: redact_pii(v) if isinstance(v, str) else v for k, v in fields.items() if v is not None}
+
+
+@tool
+def browse_catalog(publisher: str | None = None, published_from: str | None = None,
+                   published_through: str | None = None, title_contains: str | None = None) -> dict:
+    """List archived documents (title, publisher, publication date, edition) to check whether a release or
+    article exists. Filter by publisher id (e.g. bls, ons, eia_news), ISO publication dates and title words.
+    Uses one of a few lookups per investigation."""
+    if not (publisher or published_from or published_through or title_contains):
+        return {"error": "Give a publisher, a publication date range or title words."}
+    if (spent := _lookup()):
+        return spent
+    try:
+        filters = SearchFilters(source_id=publisher, published_from=published_from, published_through=published_through)
+    except ValueError as error:
+        return {"error": str(error)}
+    with open_keyword_index(_index()) as (_, db):
+        snapshots = filters.snapshot_ids(db)
+        rows = db.execute("""
+            SELECT p.id, p.metadata, r.reference_period FROM releases r
+            JOIN passages p ON p.position = (SELECT MIN(position) FROM passages WHERE snapshot_id = r.snapshot_id)
+            WHERE (? IS NULL OR r.snapshot_id IN (SELECT value FROM json_each(?)))
+              AND (? IS NULL OR json_extract(p.metadata, '$.title') LIKE '%' || ? || '%')
+            ORDER BY r.published_on, r.snapshot_id""",
+            (None if snapshots is None else 1, json.dumps(snapshots or []), title_contains, title_contains)).fetchall()
+    documents = [d for key, meta, period in rows if (d := _document(key, json.loads(meta), edition=period))]
+    return {"documents": documents[:SHOWN], "shown": min(len(documents), SHOWN), "matching": len(documents)}
+
+
+@tool
+def search_archive(query: str, publisher: str | None = None) -> dict:
+    """Keyword search across the whole archive, ignoring the research agent's edition and title filters, to find
+    where evidence is. Returns titles, dates and short snippets, not answers. Uses one of a few lookups."""
+    if has_instruction_override(query):
+        return {"error": "Search query declined."}
+    if (spent := _lookup()):
+        return spent
+    tokens = bm25s.tokenize([query], return_ids=False, **TOKEN_OPTIONS)[0]
+    with open_keyword_index(_index()) as (model, db):
+        snapshots = SearchFilters(source_id=publisher).snapshot_ids(db) if publisher else None
+        hits = keyword_hits(model, db, tokens, 8, snapshots)
+    found = [d for hit in hits if (d := _document(hit.id, hit.metadata, snippet=" ".join(hit.text.split())[:300]))]
+    return {"hits": found}
+
+
+TOOLS = [get_run_trace, inspect_chunk, get_search_trace, get_model_context, compare_runs, browse_catalog, search_archive]

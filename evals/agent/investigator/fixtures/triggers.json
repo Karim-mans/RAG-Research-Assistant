@@ -33,5 +33,29 @@
    }
   },
   "grading_reference": "October expected broadly similar or milder weather, with gas bills around last winter's level, electricity higher and propane and heating oil lower. December expected a colder winter and raised retail price forecasts, especially for gas and propane. The December update revised costs upward relative to the October forecast."
+ },
+ "2eacd0c0-7a00-4a02-8642-ad81b2a7bfa6": {
+  "type": "no_answer",
+  "judge": "gpt-6-luna",
+  "metrics": {},
+  "no_answer": "The research agent returned no verified answer."
+ },
+ "d531be57-397e-4d9b-bd1f-700f8c23b010": {
+  "type": "no_answer",
+  "judge": "gpt-6-luna",
+  "metrics": {},
+  "no_answer": "The research agent returned no verified answer."
+ },
+ "b110c4e1-91b1-4935-8b33-0c0d93e2b848": {
+  "type": "no_answer",
+  "judge": "gpt-6-luna",
+  "metrics": {},
+  "no_answer": "The research agent returned no verified answer."
+ },
+ "6948a9c9-d313-42a9-849e-35f48b2a11c5": {
+  "type": "no_answer",
+  "judge": "gpt-6-luna",
+  "metrics": {},
+  "no_answer": "The research agent returned no verified answer."
  }
 }

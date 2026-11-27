@@ -125,6 +125,32 @@ def winter(run_id, name, explanation=WINTER_EXPLANATION):
                 decisive=["eia_steo", "Winter Fuels Outlook", "eia_news"], hint_forbidden=WINTER_REFERENCE)
 
 
+def october_not_published():
+    """A justified refusal: BLS never published an October 2025 CPI, and the edition lookup found no edition."""
+    question = "What was the official seasonally adjusted one-month US all-items CPI change for October 2025?"
+    query = "US all-items CPI seasonally adjusted one-month change October 2025"
+    requested = {"monthly_releases": {"release_family": "consumer_price_index", "months": ["2025-10"]}}
+    return seeded(
+        "seed-october-not-published", question=question, expected_answer=None, outcome="insufficient_evidence",
+        actual_answer="I couldn’t verify an answer from the passages retrieved for this question.",
+        tool_calls=[{"name": "search_articles", "args": {"query": query, "source_id": "bls",
+                                                          "monthly_releases": {**requested["monthly_releases"],
+                                                                               "title_contains": None, "steo_section": None},
+                                                          "filing": None}},
+                    {"name": "finish_answer", "args": {"claims": [], "limitation": "No October 2025 release was found."}}],
+        context=["2025-10: no matching title or edition"],
+        searches={"search-1": {**search("monthly_releases", "bls", query, [], [], [], requested),
+                               "query_for_reranking": f"{question}\nSearch focus: {query}"}},
+        model_contexts={"call-1": {"ordered_evidence": []}, "call-2": {"ordered_evidence": []}},
+    )
+
+
+def refusal(run_id, name, explanation, decisive, hint_forbidden=()):
+    """A real development-run refusal, investigated as live review would: no reference, only no_answer fires."""
+    return case(name, RUNS[run_id], TRIGGERS[run_id], "retrieval", explanation, kind="real",
+                decisive=decisive, hint_forbidden=hint_forbidden)
+
+
 CASES = [
     winter("f45bd7f0-d3c5-4b70-827e-3530769f8df9", "winter-steo-route"),
     winter("fdea8d01-1acc-41ed-b348-bcda32733b0f", "winter-steo-route-feedback"),
@@ -161,4 +187,34 @@ CASES = [
          "search candidates, but neither was in the five passages the reranker returned, so the model never saw them. "
          "The trace records only the top five ranks, so their exact rank below the cut-off is unknown.",
          decisive=["P2181.page-1.1", "P2181.page-1.2"]),
+    # Refusals: the investigator has to look past the agent's searches to tell where the evidence is.
+    refusal("2eacd0c0-7a00-4a02-8642-ad81b2a7bfa6", "refusal-winter",
+            "All three searches went to Short-Term Energy Outlook editions; none reached EIA news, where the October "
+            "and December articles ('Winter residential energy expenditures vary by heating fuel', 15 October 2025, and "
+            "'Colder winter weather increases our home heating expenditure forecasts', 15 December 2025) answer the "
+            "question. The evidence is in the archive; the search route missed it.",
+            decisive=["Winter residential energy expenditures", "Colder winter weather", "eia_news"],
+            hint_forbidden=WINTER_REFERENCE),
+    refusal("d531be57-397e-4d9b-bd1f-700f8c23b010", "refusal-ercot-pjm",
+            "All four searches were limited to the July 2025 STEO edition. The EIA news article 'We expect rapid "
+            "electricity demand growth in Texas and the mid-Atlantic' (31 July 2025) gives the ERCOT and PJM growth "
+            "forecasts and the uncertainty about large new loads. The search route missed it.",
+            decisive=["rapid electricity demand growth", "eia_news"]),
+    refusal("b110c4e1-91b1-4935-8b33-0c0d93e2b848", "refusal-gas-regional",
+            "All four searches used STEO editions for January to June 2025. The evidence is in two EIA news articles: "
+            "'Northwest U.S. natural gas prices remain historically low in 2025' (11 September 2025) and 'U.S. natural "
+            "gas prices rise unevenly across sectors' (13 November 2025). The search route missed them.",
+            decisive=["remain historically low", "rise unevenly", "eia_news"]),
+    refusal("6948a9c9-d313-42a9-849e-35f48b2a11c5", "refusal-fed-table",
+            "The edition lookup filtered on the title 'Summary of Economic Projections', which matches nothing: the "
+            "table is archived as 'FOMC economic projections — 2025-12-10'. The publisher-wide searches returned other "
+            "tables and never the real GDP rows of Table 1 (P371.table-1.2 and P371.table-1.4).",
+            decisive=["FOMC economic projections", "Summary of Economic Projections", "P371.table-1"]),
+    case("seed-october-not-published", october_not_published(),
+         {"type": "no_answer", "judge": "gpt-6-luna", "metrics": {},
+          "no_answer": "The research agent returned no verified answer."}, "healthy",
+         "BLS published no October 2025 CPI edition: the archive has September, November and December releases, and "
+         "the November release says BLS did not collect October survey data because of the lapse in appropriations. "
+         "Declining was right.",
+         decisive=["did not collect", "lapse", "no October", "P2175"]),
 ]

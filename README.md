@@ -130,7 +130,9 @@ Each run calls OpenAI and Cohere for the 11 answers, plus the judge for four of 
 
 ### Evaluate the investigator
 
-The [investigator evaluation](evals/agent/investigator/) checks whether the investigator finds the known cause of a failed answer. Its 8 [goldens](evals/agent/investigator/cases.py) are saved runs with a labelled cause, built the two ways failure-attribution benchmarks use: 3 real winter-heating failures (every search went to STEO editions instead of the EIA news articles), and 5 copies of a correct run broken on purpose: a judge error, a misstated figure, a search of the wrong publisher, evidence ranked below the cut-off, and one left intact.
+The [investigator evaluation](evals/agent/investigator/) checks whether the investigator finds the known cause of a failed answer. Its 13 [goldens](evals/agent/investigator/cases.py) are saved runs with a labelled cause, built the two ways failure-attribution benchmarks use: 7 real failures and 6 copies of a correct run broken on purpose. The real ones are 3 winter-heating answers (every search went to STEO editions instead of the EIA news articles) and 4 refusals from the development run, investigated as live review would, with no reference answer. The seeded ones are a judge error, a misstated figure, a search of the wrong publisher, evidence ranked below the cut-off, a justified refusal (BLS never published October 2025 CPI) and one left intact.
+
+Besides reading the saved run, the investigator has two local, read-only lookups for telling whether evidence exists: `browse_catalog` lists archived titles, publishers, dates and editions, and `search_archive` is a keyword search across the whole archive that ignores the agent's filters. Both run on the keyword index with no API calls, return titles and short snippets rather than answers, and are capped at 3 per investigation.
 
 | Metric | What it checks | Judge |
 | --- | --- | --- |
