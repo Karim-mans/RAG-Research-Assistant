@@ -117,16 +117,19 @@ def reranked_out():
     )
 
 
-def winter(run_id, name):
-    return case(name, RUNS[run_id], TRIGGERS[run_id], "retrieval", WINTER_EXPLANATION, kind="real",
+def winter(run_id, name, explanation=WINTER_EXPLANATION):
+    return case(name, RUNS[run_id], TRIGGERS[run_id], "retrieval", explanation, kind="real",
                 decisive=["eia_steo", "Winter Fuels Outlook", "eia_news"], hint_forbidden=WINTER_REFERENCE)
 
 
 CASES = [
     winter("f45bd7f0-d3c5-4b70-827e-3530769f8df9", "winter-steo-route"),
     winter("fdea8d01-1acc-41ed-b348-bcda32733b0f", "winter-steo-route-feedback"),
-    # The retry searched eia_news, but with a guessed title filter that matched nothing.
-    winter("765b1b2d-ed22-4e58-b28f-b74328641726", "winter-retry-empty-news"),
+    winter("765b1b2d-ed22-4e58-b28f-b74328641726", "winter-retry-empty-news", (
+        "Searches 1 and 2 went to Short-Term Energy Outlook editions, which hold no household cost forecasts by fuel. "
+        "Search 3 did look in eia_news for October 2025, but with title_contains \"Winter Fuels Outlook\"; the article "
+        "is titled \"Winter residential energy expenditures vary by heating fuel\", so the filter matched nothing and "
+        "the search returned no candidates. The search route, not reranking or the answer, lost the evidence.")),
     case("seed-healthy", seeded("seed-healthy"),
          feedback("I think US inflation in April 2025 was higher than 2.3%."), "healthy",
          "The answer's 2.3% matches the cited April 2025 BLS release (P2181.page-1.1): the all items index increased "

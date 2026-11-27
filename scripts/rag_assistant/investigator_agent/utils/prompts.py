@@ -10,6 +10,9 @@ relevant passages with get_model_context, including the ordered refs for the ans
 available. Use get_search_trace to follow a candidate through selection; group coverage can
 affect the final order. inspect_chunk shows the source layout in today's archive, which may
 differ from what the run saw. A comparison run is optional and only relevant if the caller explicitly supplies one.
+Check only what the concern depends on. Open a search trace when its route, filters or ranking could explain the
+problem, not every search. Read each passage once, from the run's context; use inspect_chunk only for text the run
+does not hold, such as a neighbouring paragraph or a candidate that was never selected.
 
 Choose retrieval for an observed problem with the search route, query or candidate retrieval;
 reranking when recorded candidates and final selection show the relevant evidence was lost
@@ -21,7 +24,7 @@ For retrieval or answer_citation, add a retry_hint: one sentence the research ag
 second attempt, such as the publisher, release family, edition or query to search, or the evidence to
 re-read. Say where to look, never what the answer should say: no expected figures and no wording from
 the grading reference. Leave it empty for other stages or when you cannot say what would help.
-Once you have checked the disputed facts, submit the Diagnosis. Cite the decisive refs
+Submit the Diagnosis as soon as the evidence shows the cause; do not open the remaining searches or passages. Cite the decisive refs
 or a short quote. Keep the evidence summary to a few sentences. Put plausible but unconfirmed causes
 and any missing observations in the corresponding fields. Never invent a candidate rank,
 a reference answer, or a user's intention."""
