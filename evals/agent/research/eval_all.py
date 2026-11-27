@@ -1,17 +1,21 @@
 """Run the research agent once per golden and score its actions with DeepEval.
 
 The trace metrics read the run DeepEval records while the agent works. The others score the tool calls and
-the answer from that same run. Every metric except agent loop detection and tool correctness calls the judge.
+the answer from that same run. Every metric except agent loop detection, reworded repeats and tool correctness
+calls the judge.
 Results are saved under data/agent-eval/.
 """
 
 import argparse
+import json
 import os
+import re
 
 from deepeval import evaluate
 from deepeval.metrics import (AgentLoopDetectionMetric, ArgumentCorrectnessMetric, StepEfficiencyMetric,
                               TaskCompletionMetric, ToolCorrectnessMetric)
 from deepeval.test_case import LLMTestCase, ToolCallParams
+from deepeval.tracing import update_current_trace
 from dotenv import load_dotenv
 
 from evals.answer_quality.files import write_rows
@@ -24,23 +28,19 @@ from .agent import run, structured
 from .dataset import dataset
 from ..common import deepeval_configs, eval_model, keep_result, results_path
 
-SUCCESSFUL_TASK_DESCRIPTION = """
-Answer the research question from the indexed archive of energy and economic releases.
-For a named recurring release, such as CPI from BLS or ONS or an EIA Short-Term Energy Outlook, look up that
-publisher's editions for the requested months. State figures only with cited evidence. If a requested
-edition or figure is not in the archive, say so instead of estimating it. If the archive cannot answer the
-question, decline and explain what is missing. Do not answer beyond what was asked.
-"""
-METRICS = ("task_completion", "step_efficiency", "agent_loop_detection",
+# Two searches with the same publisher and editions whose query words mostly overlap are a reworded repeat:
+# the same lookup again. DeepEval's loop detection counts only identical calls.
+REWORDED = 0.6
+METRICS = ("task_completion", "step_efficiency", "agent_loop_detection", "reworded_repeats",
            "argument_correctness", "answer_correctness", "tool_correctness")
 
 
 def build_metrics():
     """Return the trace metrics, the metrics on full tool calls, and the metric on structured search fields."""
     trace_metrics = {
-        "task_completion": TaskCompletionMetric(
-            threshold=0.8, model=eval_model, task=SUCCESSFUL_TASK_DESCRIPTION, include_reason=True,
-        ),
+        # No fixed task: the judge reads the user's question and the final answer recorded on the trace. A fixed
+        # policy text made it grade every golden against the same rules instead of against what was asked.
+        "task_completion": TaskCompletionMetric(threshold=0.8, model=eval_model, include_reason=True),
         "step_efficiency": StepEfficiencyMetric(threshold=0.8, model=eval_model, include_reason=True),
         # Deterministic: identical repeated calls, near-identical consecutive decisions and call cycles.
         "agent_loop_detection": AgentLoopDetectionMetric(threshold=0.5, include_reason=True),
@@ -56,6 +56,24 @@ def build_metrics():
         ),
     }
     return trace_metrics, call_metrics, structure_metrics
+
+
+def reworded_repeats(tool_calls):
+    """Pairs of searches (1-based) with the same publisher, editions and filing whose query words mostly overlap."""
+    def scope(args):
+        releases = dict(args.get("monthly_releases") or {})
+        releases["months"] = sorted(releases.get("months") or [])
+        return json.dumps([args.get("source_id"), releases, args.get("filing")], sort_keys=True)
+
+    searches = [(n, c["args"]) for n, c in enumerate(tool_calls, 1) if c["name"] == "search_articles"]
+    pairs = []
+    for i, (first, a) in enumerate(searches):
+        for second, b in searches[i + 1:]:
+            words_a, words_b = (set(re.findall(r"\w+", x.get("query", "").lower())) for x in (a, b))
+            overlap = len(words_a & words_b) / max(1, len(words_a | words_b))
+            if scope(a) == scope(b) and overlap >= REWORDED:
+                pairs.append((f"call {first}", f"call {second}"))
+    return pairs
 
 
 def score(goldens, names, collection, *, archive=None, print_results=True, pace=0):
@@ -76,9 +94,18 @@ def score(goldens, names, collection, *, archive=None, print_results=True, pace=
     for golden in iterator:
         pacer.wait()
         answer, tools_called = run(golden.input, collection, archive)
+        if trace_metrics:
+            # The trace metrics judge this question and the answer the user saw, not only the tool calls.
+            update_current_trace(input=golden.input, output=answer)
         rows[golden.name] = {"id": golden.name, "question": golden.input, "answer": answer,
                              "tool_calls": [{"name": c.name, "args": c.input_parameters} for c in tools_called],
                              "scores": {}, "passed": {}, "reasons": {}}
+        if "reworded_repeats" in names:
+            repeats = reworded_repeats(rows[golden.name]["tool_calls"])
+            rows[golden.name]["scores"]["reworded_repeats"] = 0.0 if repeats else 1.0
+            rows[golden.name]["passed"]["reworded_repeats"] = not repeats
+            rows[golden.name]["reasons"]["reworded_repeats"] = (
+                "Repeated searches: " + "; ".join(f"{a} and {b}" for a, b in repeats) if repeats else "No reworded repeats.")
         call_cases.append(LLMTestCase(name=golden.name, input=golden.input, actual_output=answer,
                                       expected_output=golden.expected_output, tools_called=tools_called))
         structure_cases.append(LLMTestCase(name=golden.name, input=golden.input, actual_output=answer,

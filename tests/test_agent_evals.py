@@ -67,6 +67,33 @@ class GoldenTests(unittest.TestCase):
                         self.assertIn(month, steo_editions, golden.name)
 
 
+class ArgumentAndRepeatTests(unittest.TestCase):
+    def test_reworded_searches_over_the_same_editions_are_flagged(self):
+        cpi = {"release_family": "consumer_price_index", "months": ["2025-12", "2025-02"]}
+        calls = [{"name": "search_articles", "args": {"query": "UK CPI annual rate February December", "source_id": "ons",
+                                                       "monthly_releases": cpi}},
+                 {"name": "read_context", "args": {"ref": "P1.1"}},
+                 {"name": "search_articles", "args": {"query": "UK annual CPI rate December February", "source_id": "ons",
+                                                       "monthly_releases": {**cpi, "months": ["2025-02", "2025-12"]}}},
+                 {"name": "search_articles", "args": {"query": "UK CPI annual rate February December", "source_id": "ons",
+                                                       "monthly_releases": {**cpi, "months": ["2026-02"]}}}]
+        # The same editions in another order and reworded is a repeat; other months are a new lookup.
+        self.assertEqual(eval_all.reworded_repeats(calls), [("call 1", "call 3")])
+        self.assertEqual(eval_all.reworded_repeats(calls[:2]), [])
+
+    def test_recorded_calls_carry_what_each_parameter_does(self):
+        from evals.agent.research.agent import DESCRIPTIONS
+        from scripts.rag_assistant.research_agent.utils.tools import BY_NAME
+
+        self.assertLessEqual(set(DESCRIPTIONS), set(BY_NAME))
+        self.assertIn("monthly_releases.months", DESCRIPTIONS["search_articles"])
+
+    def test_task_completion_has_no_fixed_task(self):
+        with patch.dict(os.environ, OPENAI_API_KEY="offline"):
+            task_completion = eval_all.build_metrics()[0]["task_completion"]
+        self.assertIsNone(task_completion.task)
+
+
 class EvalLoopTests(unittest.TestCase):
     def test_runs_are_paced_for_the_cohere_rate_limit(self):
         goldens = EvaluationDataset(goldens=[Golden(name=n, input="Q?", expected_tools=[search("ons")]) for n in "abc"])

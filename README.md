@@ -112,15 +112,16 @@ uv run --group eval python -m evals.answer_quality --resume data/answer-eval/run
 
 ### Evaluate the agent's actions
 
-The answer evaluation scores what the agent says. The [research agent evaluation](evals/agent/research/) scores what it does: which tools it chose, with which arguments, and how many steps it took. It runs the agent once on each of 11 development questions in [the goldens](evals/agent/research/dataset.py), which list the searches a well-behaved agent makes. DeepEval records each run while the agent works, and six metrics score it.
+The answer evaluation scores what the agent says. The [research agent evaluation](evals/agent/research/) scores what it does: which tools it chose, with which arguments, and how many steps it took. It runs the agent once on each of 11 development questions in [the goldens](evals/agent/research/dataset.py), which list the searches a well-behaved agent makes. DeepEval records each run while the agent works, and seven metrics score it.
 
 | Metric | What it checks | Judge |
 | --- | --- | --- |
 | Tool correctness | The expected searches were made: publisher, monthly-release lookup and filing, compared exactly | No |
-| Argument correctness | The search queries and other arguments suit the question | Yes |
+| Argument correctness | The search queries and other arguments suit the question; each call carries a description of what its parameters do | Yes |
 | Step efficiency | The run reached its answer without unnecessary steps | Yes |
 | Agent loop detection | No repeated identical calls or near-identical consecutive decisions | No |
-| Task completion | It answered, reported a missing edition, or declined as the question required | Yes |
+| Reworded repeats | No two searches with the same publisher and editions whose query words mostly overlap | No |
+| Task completion | The final answer does what the question asked, judged from the question, the steps and that answer | Yes |
 | Answer correctness | The answer agrees with the reference, using the answer evaluation's rubric | Yes |
 
 ```sh
