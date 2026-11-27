@@ -23,12 +23,18 @@ agent = create_agent(
 )
 
 
-def investigate(run_id: str, reason: str, *, run_dir: Path | None = None,
-                working_run_id: str | None = None, working_run_dir: Path | None = None,
-                archive: Path | None = None, graph=None) -> Diagnosis:
-    """Diagnose one run, optionally comparing it with a working run from another experiment.
+def investigate(run_id: str, reason: str, **options) -> Diagnosis:
+    """Diagnose one run, optionally comparing it with a working run from another experiment."""
+    return run_investigation(run_id, reason, **options)["structured_response"]
 
-    graph is the investigator agent to run; it defaults to the one defined above.
+
+def run_investigation(run_id: str, reason: str, *, run_dir: Path | None = None,
+                      working_run_id: str | None = None, working_run_dir: Path | None = None,
+                      archive: Path | None = None, graph=None) -> dict:
+    """Return the agent's final state: its messages, including tool results, and the Diagnosis.
+
+    graph is the investigator agent to run; it defaults to the one defined above. The evals read the
+    messages to check that a diagnosis mentions only refs and searches the investigator actually saw.
     """
     if working_run_dir and not working_run_id:
         raise ValueError("Supply a working run ID with its experiment directory.")
@@ -47,5 +53,4 @@ def investigate(run_id: str, reason: str, *, run_dir: Path | None = None,
         load_run(path, selected_id)
     config = {"recursion_limit": 24, "configurable": {"investigator_exports": exports, "investigator_archive": archive}}
     with tracing_context(enabled=False, parent=False):
-        result = (graph or agent).invoke({"messages": [("user", message)]}, config=config)
-    return result["structured_response"]
+        return (graph or agent).invoke({"messages": [("user", message)]}, config=config)

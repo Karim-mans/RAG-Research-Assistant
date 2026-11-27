@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from scripts.retrieval.hybrid import hybrid_search
 from scripts.retrieval.corpus import Passage, open_corpus
 from scripts.monitoring import ModelUsage
-from scripts.retrieval.rerank import rerank_passages
+from scripts.retrieval.rerank import RERANK_CANDIDATES, rerank_passages
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 
@@ -72,7 +72,7 @@ def _collect(case, directory, collection, keyword_path, catalog, client, embed_q
             embedding_ms = (perf_counter() - embedding_start) * 1000
             vector = response.data[0].embedding
             embedding_tokens = getattr(response.usage, "prompt_tokens", None)
-        found = hybrid_search(collection, case["question"], keyword_path, candidates=50, limit=20,
+        found = hybrid_search(collection, case["question"], keyword_path, candidates=50, limit=RERANK_CANDIDATES,
                               query_embedding=vector)
         metrics = {"bm25_ms": found.keyword_ms, "dense_ms": embedding_ms + found.vector_ms,
                    "rrf_ms": (perf_counter() - started) * 1000, "embedding_input_tokens": embedding_tokens}

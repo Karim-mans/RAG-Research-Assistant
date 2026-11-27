@@ -6,6 +6,10 @@ from functools import lru_cache
 import cohere
 
 RERANK_MODEL = "rerank-v5.0-pro"
+# Fused passages sent to Cohere, by the live agent and the retrieval eval alike. A wider pool lets the
+# reranker recover passages that keyword and vector ranks both placed low; Cohere bills by search units,
+# which cover up to 100 documents each.
+RERANK_CANDIDATES = 40
 # Seconds per request. The client already retries 408, 409, 429 and 5xx responses twice with backoff,
 # but its default timeout of 300 seconds lets one stalled request hold up a search for five minutes.
 RERANK_TIMEOUT = 30

@@ -18,10 +18,7 @@ from scripts.sources.filings.panels import aligned_panels
 from scripts.sources.filings.lookup import resolve_filings, statement_evidence
 from scripts.retrieval import rerank
 from scripts.retrieval.hybrid import RESULTS, hybrid_search
-
-# Fused passages sent to Cohere. A wider pool lets the reranker recover passages that keyword and vector
-# ranks both placed low; Cohere bills by search units, which cover up to 100 documents each.
-RERANK_CANDIDATES = 40
+from scripts.retrieval.rerank import RERANK_CANDIDATES
 from scripts.retrieval.keyword import open_keyword_index
 from scripts.security_patterns import evidence_for_model, redact_pii
 from scripts.sources.releases import release_openings

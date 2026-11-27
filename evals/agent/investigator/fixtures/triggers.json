@@ -1,0 +1,37 @@
+{
+ "f45bd7f0-d3c5-4b70-827e-3530769f8df9": {
+  "type": "metric_failure",
+  "judge": "gpt-6-luna",
+  "metrics": {
+   "correctness": {
+    "score": 0.3,
+    "threshold": 0.7,
+    "reason": "The response correctly notes that December raised the natural-gas outlook because of colder weather, but it conflicts with the expected October outlook by saying October anticipated a colder winter with 3% more heating degree days rather than broadly similar or milder weather. It also omits the expected retail-price and household-cost revisions for gas, propane, electricity, and heating oil, and incorrectly treats comparable cost evidence as unavailable."
+   }
+  },
+  "grading_reference": "October expected broadly similar or milder weather, with gas bills around last winter's level, electricity higher and propane and heating oil lower. December expected a colder winter and raised retail price forecasts, especially for gas and propane. The December update revised costs upward relative to the October forecast."
+ },
+ "fdea8d01-1acc-41ed-b348-bcda32733b0f": {
+  "type": "user_feedback",
+  "reason": "The answer should compare EIA's October and December 2025 winter heating cost forecasts by fuel. It only searched STEO editions and found no household cost figures.",
+  "judge": "gpt-6-luna",
+  "scores": {
+   "faithfulness": {
+    "score": 1.0,
+    "reason": "The score is 1.00 because there are no contradictions; the actual output is fully consistent with the retrieval context."
+   }
+  }
+ },
+ "765b1b2d-ed22-4e58-b28f-b74328641726": {
+  "type": "metric_failure",
+  "judge": "gpt-6-luna",
+  "metrics": {
+   "correctness": {
+    "score": 0.2,
+    "threshold": 0.7,
+    "reason": "The Actual Output conflicts with the expected weather outlook: it says October forecast 3% more HDDs and December forecast 1% fewer than last winter, while the Expected Output describes October as broadly similar or milder and December as colder. It does report a higher December wholesale gas-price forecast, but does not establish the expected upward revisions to retail fuel prices or household costs, and specifically says those household estimates are unavailable."
+   }
+  },
+  "grading_reference": "October expected broadly similar or milder weather, with gas bills around last winter's level, electricity higher and propane and heating oil lower. December expected a colder winter and raised retail price forecasts, especially for gas and propane. The December update revised costs upward relative to the October forecast."
+ }
+}

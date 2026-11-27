@@ -110,7 +110,7 @@ uv run --group eval python -m evals.answer_quality --resume data/answer-eval/run
 
 ### Evaluate the agent's actions
 
-The answer evaluation scores what the agent says. The [agent evaluation](evals/agent/) scores what it does: which tools it chose, with which arguments, and how many steps it took. It runs the agent once on each of 11 development questions in [the goldens](evals/agent/dataset.py), which list the searches a well-behaved agent makes. DeepEval records each run while the agent works, and six metrics score it.
+The answer evaluation scores what the agent says. The [research agent evaluation](evals/agent/research/) scores what it does: which tools it chose, with which arguments, and how many steps it took. It runs the agent once on each of 11 development questions in [the goldens](evals/agent/research/dataset.py), which list the searches a well-behaved agent makes. DeepEval records each run while the agent works, and six metrics score it.
 
 | Metric | What it checks | Judge |
 | --- | --- | --- |
@@ -122,11 +122,32 @@ The answer evaluation scores what the agent says. The [agent evaluation](evals/a
 | Answer correctness | The answer agrees with the reference, using the answer evaluation's rubric | Yes |
 
 ```sh
-uv run --group eval python -m evals.agent
-uv run --group eval python -m evals.agent --metric step_efficiency
+uv run --group eval python -m evals.agent.research
+uv run --group eval python -m evals.agent.research --metric step_efficiency
 ```
 
-Each run calls OpenAI and Cohere for the 11 answers, plus the judge for four of the metrics. Step efficiency and task completion read the whole run, so they cost more per question than the answer metrics. Results, including each run's tool calls and the judge's reasons, are saved to `data/agent-eval/<timestamp>/results.jsonl`. The pre-answer coverage check is turned off for this evaluation. DeepEval keeps the recorded runs on this machine unless a Confident AI API key is configured. Set `DEEPEVAL_TELEMETRY_OPT_OUT=1` in `.env` to stop its usage telemetry.
+Each run calls OpenAI and Cohere for the 11 answers, plus the judge for four of the metrics. Step efficiency and task completion read the whole run, so they cost more per question than the answer metrics. Results, including each run's tool calls and the judge's reasons, are saved to `data/agent-eval/<timestamp>/results.jsonl`. The pre-answer coverage check is turned off for this evaluation. DeepEval keeps the recorded runs on this machine unless a Confident AI API key is configured. Set `DEEPEVAL_TELEMETRY_OPT_OUT=1` in `.env` to stop its usage telemetry. A Cohere trial key allows 10 calls a minute, so runs start 25 seconds apart; pass `--pace 0` with a production key.
+
+### Evaluate the investigator
+
+The [investigator evaluation](evals/agent/investigator/) checks whether the investigator finds the known cause of a failed answer. Its 8 [goldens](evals/agent/investigator/cases.py) are saved runs with a labelled cause, built the two ways failure-attribution benchmarks use: 3 real winter-heating failures (every search went to STEO editions instead of the EIA news articles), and 5 copies of a correct run broken on purpose: a judge error, a misstated figure, a search of the wrong publisher, evidence ranked below the cut-off, and one left intact.
+
+| Metric | What it checks | Judge |
+| --- | --- | --- |
+| Stage | The diagnosed stage matches the label (some goldens accept a second stage) | No |
+| Decisive evidence | The explanation names the ref, search or publisher that shows the fault | No |
+| Grounded | Every ref, search ID and call ID it mentions came from its prompt or a tool result | No |
+| Retry hint | Retrieval and citation diagnoses give a hint that leaks no expected figure or reference wording; other stages give none | No |
+| Diagnosis correctness | The explanation describes the same cause as the label | Yes |
+| Step efficiency | It reached its diagnosis without unnecessary tool calls | Yes |
+| Agent loop detection | No repeated identical calls | No |
+
+```sh
+uv run --group eval python -m evals.agent.investigator
+uv run --group eval python -m evals.agent.investigator --case seed-reranked-out
+```
+
+The goldens are fixed files, so a run makes no searches or Cohere calls: it pays only for the investigator's model calls and two judge metrics. Results are saved to `data/agent-eval/investigator/<timestamp>/results.jsonl`.
 
 ### Investigate a user's answer
 
@@ -176,7 +197,7 @@ The public FinanceBench sample is by Islam et al. (2023). Its dataset card speci
 | Change the agent, citation checks, or privacy rules | [Graph wiring](scripts/rag_assistant/research_agent/agent.py), [citation checks](scripts/rag_assistant/research_agent/utils/citations.py), and [security patterns](scripts/security_patterns.py) |
 | Change the relevance rubric or answer metrics | [Retrieval evaluation](evals/retrieval.py) and [answer evaluation](evals/answer_quality/) |
 | Change or audit the benchmark questions | [Energy and economics benchmark](evals/benchmarks/) and [FinanceBench pilot](evals/financebench/) |
-| Change the agent evaluation's goldens or metrics | [Agent evaluation](evals/agent/) |
+| Change the agent evaluations' goldens or metrics | [Research agent](evals/agent/research/) and [investigator](evals/agent/investigator/) evaluations |
 | Inspect a passage or compare rankings interactively | [Notebooks](notebooks/) and [Python walkthroughs](examples/) |
 | Check behavior locally | [Unit tests](tests/) |
 

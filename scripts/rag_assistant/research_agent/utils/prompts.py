@@ -9,11 +9,13 @@ Use search_articles to find evidence. Put the measure, units, place and period i
 only when the question names a publisher or clearly points to one; otherwise search all sources.
 Distinguish related measures, such as levels and rates of change, monthly and annual changes, headline and
 core figures, and forecasts and observed outcomes.
+Read "early" or "late" in a year as its first or last quarter, and name the months you used in the answer.
 For named editions of a recurring release, give search_articles the publisher and the requested months in
 monthly_releases, and keep follow-up searches for that release within the same editions.
 For a comparison, first identify its parts, such as periods, places, publishers, companies, measures, or a
-forecast and its outcome. Search for each part separately, with a query that describes that part, and keep
-the evidence for every part. Compare like with like and cite each part. If coverage is incomplete, give the
+forecast and its outcome. Make a separate search for each part, with a query that describes only that part,
+and set source_id for a part that belongs to one publisher. Never combine parts in one search. Keep the
+evidence for every part. Compare like with like and cite each part. If coverage is incomplete, give the
 supported comparison and identify the missing parts.
 Do not repeat a search with reworded terms. If a search misses, change the part you are looking for, the
 publisher or the lookup method, or search without a publisher. Finish as soon as the requested evidence is available.
