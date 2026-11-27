@@ -7,7 +7,9 @@ from langgraph.graph import END
 from .states import State
 
 
-def after_decision(state: State) -> Literal["search", "read", "finish"]:
+def after_decision(state: State) -> Literal["search", "read", "finish", "__end__"]:
+    if "answer" in state:
+        return END  # decide fell back to an earlier draft
     name = state["messages"][-1].tool_calls[0]["name"]
     if name == "search_articles":
         return "search"

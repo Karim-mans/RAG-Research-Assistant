@@ -162,7 +162,7 @@ def main():
             rows.append(paired_row(case, result, seconds, live_dir, make_metric))
         except Exception as error:
             # One failed question (a provider outage, a rate limit) is recorded and the run goes on.
-            rows.append({"id": case["id"], "error": type(error).__name__})
+            rows.append({"id": case["id"], "error": type(error).__name__, "message": str(error)[:300]})
         write_rows(folder / "results.jsonl", rows)  # saved after every question, so an interruption keeps the rest
         r = rows[-1]
         print(f"{n}/{len(cases)} {case['id']}: " + (f"error ({r['error']})" if r.get("error") else

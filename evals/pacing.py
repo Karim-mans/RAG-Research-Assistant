@@ -5,9 +5,10 @@ from time import monotonic, sleep
 
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 
-# A Cohere trial key allows 10 calls a minute, and an agent run reranks at most once per search. Starting
-# runs this many seconds apart keeps any minute under the limit. Use a pace of 0 with a production key.
-TRIAL_PACE = 60 * MAX_RETRIEVALS / 10 + 1
+# A Cohere trial key allows 10 calls a minute, and an agent run reranks at most once per search, plus one
+# open search when it is about to give up after filtered searches. Starting runs this many seconds apart
+# keeps any minute under the limit. Use a pace of 0 with a production key.
+TRIAL_PACE = 60 * (MAX_RETRIEVALS + 1) / 10 + 1
 
 
 class Pacer:

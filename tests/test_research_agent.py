@@ -216,6 +216,44 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.llm.bind_tools.call_args_list[2].kwargs["tool_choice"], "search_articles")
         self.assertEqual(result.answer, INSUFFICIENT)
 
+    def test_a_cited_answer_with_a_gap_is_left_to_review(self):
+        self.mock_model()
+        self.invoke.side_effect = [
+            response("search_articles", query="gas storage", source_id="eia_news"),
+            response("finish_answer", claims=[{"statement": "Working gas stocks increased.", "ref": "P2.1",
+                                               "quote": "Working gas stocks increased."}],
+                     limitation="The regional split was not found."),
+        ]
+        with self.assertLogs(monitoring.logger) as log:
+            result = ask("How did storage change?", self.collection, Path("."))
+        summary = json.loads(log.records[0].getMessage())
+        self.assertEqual((summary["search_nudges"], summary["outcome"]), (0, "cited_answer"))
+        self.assertIn("Evidence gap: The regional split was not found.", result.answer)
+
+    def test_a_failed_reply_after_the_open_search_returns_the_earlier_draft(self):
+        self.mock_model()
+        cut_off = AIMessage(content=[], tool_calls=[], response_metadata={"status": "incomplete",
+                                                                          "incomplete_details": {"reason": "max_output_tokens"}})
+        self.invoke.side_effect = [
+            response("search_articles", query="winter outlook", source_id="eia_steo"),
+            response("finish_answer", claims=[], limitation="The editions do not give household costs."),
+            response("search_articles", query="winter household heating costs"),
+            cut_off,
+        ]
+        with self.assertLogs(monitoring.logger) as log:
+            result = ask("What changed in the winter outlook?", self.collection, Path("."))
+        summary = json.loads(log.records[0].getMessage())
+        self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
+        self.assertEqual(result.answer, INSUFFICIENT)
+
+    def test_a_cut_off_reply_says_why(self):
+        from scripts.rag_assistant.research_agent.utils.nodes import checked_tool_message
+
+        cut_off = AIMessage(content=[], tool_calls=[], response_metadata={"status": "incomplete",
+                                                                          "incomplete_details": {"reason": "max_output_tokens"}})
+        with self.assertRaisesRegex(RuntimeError, "status incomplete, reason max_output_tokens"):
+            checked_tool_message(cut_off, None)
+
     def test_an_open_search_or_a_full_answer_needs_no_nudge(self):
         self.mock_model()
         self.invoke.side_effect = [response("search_articles", query="gas storage"),

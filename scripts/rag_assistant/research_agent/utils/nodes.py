@@ -28,12 +28,14 @@ def open_search_done(run):
 
 
 def needs_open_search(run, draft, ctx):
-    """True once per run: finishing with no claims or a stated gap, and every search so far was filtered."""
-    if run.search_nudges or not run.searches or open_search_done(run):
+    """True once per run: finishing with no claims after filtered searches only.
+
+    An answer with claims and a stated gap is left to review: sending a good answer back made it longer
+    and, in a development run, cost three answers that the model then failed to complete.
+    """
+    if draft.claims or run.search_nudges or not run.searches or open_search_done(run):
         return False
-    if ctx.filters and ctx.filters.source_id:
-        return False  # the caller limited the publisher, so an open search is not possible
-    return not draft.claims or bool((draft.limitation or "").strip())
+    return not (ctx.filters and ctx.filters.source_id)  # the caller limited the publisher: no open search
 
 
 def decide(state: State, runtime: Runtime[AgentContext]):
@@ -70,15 +72,23 @@ def decide(state: State, runtime: Runtime[AgentContext]):
         response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=run.model)
     if response.usage_metadata:
         run.usage.record_tokens(response.usage_metadata["input_tokens"], response.usage_metadata["output_tokens"])
-
-    return {"messages": [checked_tool_message(response, required)]}
+    try:
+        return {"messages": [checked_tool_message(response, required)]}
+    except RuntimeError:
+        if run.fallback is None:
+            raise
+        run.outcome = run.fallback["outcome"]
+        return {"answer": run.fallback["answer"], "trace": ["The step after the open search failed; the earlier draft is returned."]}
 
 
 def checked_tool_message(response, required):
     """Replay the selected tool with screened arguments and its encrypted reasoning."""
     completed = response.response_metadata.get("status") == "completed"
     if not completed or len(response.tool_calls) != 1 or response.invalid_tool_calls:
-        raise RuntimeError("The answer model did not complete a tool call. Try the question again.")
+        status = response.response_metadata.get("status")
+        reason = (response.response_metadata.get("incomplete_details") or {}).get("reason")
+        raise RuntimeError("The answer model did not complete a tool call "
+                           f"(status {status}, reason {reason}, {len(response.tool_calls)} calls). Try the question again.")
     call = response.tool_calls[0]
     if not call["id"]:
         raise RuntimeError("The answer model returned a tool call without an ID.")
@@ -185,6 +195,8 @@ def finish(state: State, runtime: Runtime[AgentContext]):
         if not revising and needs_open_search(run, draft, runtime.context):
             run.search_nudges += 1
             run.open_search_due = True
+            # If anything after the nudge fails, the user still gets this draft rather than an error.
+            run.fallback = {"answer": answer, "outcome": "cited_answer" if draft.claims else "insufficient_evidence"}
             scope = ", ".join(sorted({s.get("source_id") or "the requested editions" for s in run.searches.values()}))
             return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
                     "trace": ["Asked for one search without filters before finishing."]}

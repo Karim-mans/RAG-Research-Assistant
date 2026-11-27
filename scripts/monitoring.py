@@ -101,6 +101,7 @@ class AgentRun:
     # Asked once to search without filters before finishing with no answer or a gap; the next step must search.
     search_nudges: int = 0
     open_search_due: bool = False
+    fallback: dict | None = None
     searches: dict = field(default_factory=dict)
     coverage: dict | None = None
     bm25_ms: float | None = None

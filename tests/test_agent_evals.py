@@ -78,7 +78,7 @@ class EvalLoopTests(unittest.TestCase):
             rows = eval_all.score(goldens, ["tool_correctness"], None, print_results=False, pace=25)
         self.assertEqual(len(rows), 3)
         self.assertEqual([c.args[0] for c in wait.call_args_list], [22.0, 0.0])
-        self.assertEqual(eval_all.TRIAL_PACE, 25)
+        self.assertEqual(eval_all.TRIAL_PACE, 31)
 
     """Run the real graph against an in-memory OpenAI server and score it with the deterministic metrics."""
 
