@@ -12,6 +12,7 @@ from time import perf_counter
 from filelock import FileLock
 
 from evals.benchmarks.cases import SPLITS, load_cases
+from evals.pacing import TRIAL_PACE, Pacer
 from scripts.rag_assistant.research_agent.utils.coverage import enabled as coverage_enabled
 from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.rerank import RERANK_MODEL
@@ -32,6 +33,9 @@ def main():
                         help="Save and resume completed answers in this experiment directory")
     parser.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                         help="Maximum number of questions to collect at once")
+    parser.add_argument("--pace", type=float, default=TRIAL_PACE,
+                        help=f"Minimum seconds between question starts, for Cohere rate limits (default: {TRIAL_PACE:g}, "
+                             "for a trial key; use 0 with a production key)")
     args = parser.parse_args()
     split = args.split or "pilot"
     run_dir = args.run_dir or (RUN_DIR if split == "pilot" else RUN_DIR / split)
@@ -45,7 +49,7 @@ def main():
     lock = FileLock(run_dir / "collection.lock") if args.checkpoint else nullcontext()
     with lock:
         collect_cases(cases, run_dir, checkpoint=args.checkpoint, custom=bool(args.dataset),
-                      concurrency=args.concurrency)
+                      concurrency=args.concurrency, pace=args.pace)
 
 
 def collect_answer(case_id, case, model, collection, custom, *, archive=None):
@@ -86,7 +90,8 @@ def collect_answer(case_id, case, model, collection, custom, *, archive=None):
     return row
 
 
-def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, archive=None, model=None):
+def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, archive=None, model=None, pace=0):
+    """Collect every unanswered case. pace is the minimum number of seconds between two question starts."""
     model = model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
     # DeepEval uses string case names, including for numeric IDs in custom datasets.
     by_id = {str(case.get("id", i)): case for i, case in enumerate(cases, 1)}
@@ -118,9 +123,11 @@ def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, archive=
         collection = local_collection(archive.parent / "chroma") if archive else local_collection()
         archive_arg = {"archive": archive} if archive else {}
         save_lock = Lock()
+        pacer = Pacer(pace)
 
         def collect_and_save(key):
             case = by_id[key]
+            pacer.wait()
             row = collect_answer(case.get("id", key), case, model, collection, custom, **archive_arg)
             with save_lock:
                 saved[key] = row

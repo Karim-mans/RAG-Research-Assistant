@@ -61,6 +61,17 @@ class AnswerEvaluationTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in read_rows(folder / "answers.jsonl")], ["a", "b", "c"])
         self.assertFalse((folder / "answers.partial.jsonl").exists())
 
+    def test_collection_waits_for_its_pace_before_each_question(self):
+        cases = [{"id": key, "question": key, "expected_answer": key} for key in ("a", "b")]
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.dict("os.environ", {"RAG_ANSWER_MODEL": "offline"}))
+        self.enterContext(patch.object(collect, "local_collection"))
+        answer = lambda key, case, *_: {**case, "answer_model": "offline", "elapsed_seconds": 0.01}  # noqa: E731
+        with patch.object(collect, "collect_answer", side_effect=answer), patch.object(collect, "Pacer") as pacer:
+            collect.collect_cases(cases, folder, checkpoint=False, custom=True, concurrency=2, pace=25)
+        pacer.assert_called_once_with(25)
+        self.assertEqual(pacer.return_value.wait.call_count, 2)
+
     def test_scoring_reuses_batches_only_for_matching_answers_and_judge(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         args = SimpleNamespace(run_dir=folder, checkpoint=True, concurrency=1, metric=None, case=None)

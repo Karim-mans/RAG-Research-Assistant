@@ -7,7 +7,6 @@ Results are saved under data/agent-eval/.
 
 import argparse
 import os
-from time import monotonic, sleep
 
 from deepeval import evaluate
 from deepeval.metrics import (AgentLoopDetectionMetric, ArgumentCorrectnessMetric, StepEfficiencyMetric,
@@ -17,9 +16,9 @@ from dotenv import load_dotenv
 
 from evals.answer_quality.files import write_rows
 from evals.answer_quality.metrics import make_metrics
+from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import local_collection
-from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 
 from .agent import run, structured
 from .dataset import dataset
@@ -32,9 +31,6 @@ publisher's editions for the requested months. State figures only with cited evi
 edition or figure is not in the archive, say so instead of estimating it. If the archive cannot answer the
 question, decline and explain what is missing. Do not answer beyond what was asked.
 """
-# A Cohere trial key allows 10 calls a minute, and an agent run reranks at most once per search. Starting
-# goldens this many seconds apart keeps any minute under the limit. Use --pace 0 with a production key.
-TRIAL_PACE = 60 * MAX_RETRIEVALS / 10 + 1
 METRICS = ("task_completion", "step_efficiency", "agent_loop_detection",
            "argument_correctness", "answer_correctness", "tool_correctness")
 
@@ -76,11 +72,9 @@ def score(goldens, names, collection, *, archive=None, print_results=True, pace=
     iterator = goldens.goldens
     if trace_metrics:
         iterator = keep_result(goldens.evals_iterator(metrics=list(trace_metrics.values()), **configs), results)
-    started = None
+    pacer = Pacer(pace)
     for golden in iterator:
-        if started is not None:
-            sleep(max(0.0, pace - (monotonic() - started)))
-        started = monotonic()
+        pacer.wait()
         answer, tools_called = run(golden.input, collection, archive)
         rows[golden.name] = {"id": golden.name, "question": golden.input, "answer": answer,
                              "tool_calls": [{"name": c.name, "args": c.input_parameters} for c in tools_called],

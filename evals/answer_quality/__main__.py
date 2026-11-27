@@ -8,6 +8,7 @@ import sys
 from tempfile import mkdtemp
 
 from evals.benchmarks.cases import SPLITS
+from evals.pacing import TRIAL_PACE
 from .files import DEFAULT_CONCURRENCY, RUN_DIR, positive_int
 
 
@@ -18,6 +19,9 @@ def main():
     parser.add_argument("--model", help="DeepEval judge override; RAG_ANSWER_MODEL selects the agent")
     parser.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                         help="Concurrent questions in collection and DeepEval scoring (default: 4)")
+    parser.add_argument("--pace", type=float, default=TRIAL_PACE,
+                        help=f"Minimum seconds between question starts during collection (default: {TRIAL_PACE:g}, "
+                             "for a Cohere trial key; use 0 with a production key)")
     parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Continue a saved experiment")
     args = parser.parse_args()
     if args.resume:
@@ -40,7 +44,7 @@ def main():
     common = ["--checkpoint", "--concurrency", str(args.concurrency)]
     judge_override = ["--model", args.model] if args.model else []
     for step, flags in [
-        ("collect", ["--split", split, *common]),
+        ("collect", ["--split", split, "--pace", str(args.pace), *common]),
         ("score", [*common, *judge_override]),
         ("summary", []),
         ("report", []),
@@ -51,7 +55,8 @@ def main():
         except KeyboardInterrupt:
             if (folder / "answers.partial.jsonl").exists() or (folder / "answers.jsonl").exists():
                 resume = ["uv", "run", "--group", "eval", "python", "-m", "evals.answer_quality",
-                          "--resume", str(folder), "--split", split, "--concurrency", str(args.concurrency), *judge_override]
+                          "--resume", str(folder), "--split", split, "--concurrency", str(args.concurrency),
+                          "--pace", str(args.pace), *judge_override]
                 print("\nResume with", shlex.join(resume), file=sys.stderr)
             raise SystemExit(130) from None
         if result.returncode:

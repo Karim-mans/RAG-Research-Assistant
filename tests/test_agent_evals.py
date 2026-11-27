@@ -12,6 +12,7 @@ from deepeval.test_case import ToolCall
 import httpx
 from openai import OpenAI
 
+from evals import pacing
 from evals.agent.research import eval_all
 from evals.agent.research.agent import structured
 from evals.agent.research.dataset import CASES, cpi, dataset, search
@@ -72,8 +73,8 @@ class EvalLoopTests(unittest.TestCase):
         # Run 1 starts at 0 and takes 3 s, so run 2 waits 22 s and starts at 25; it takes 35 s, so run 3 needs no wait.
         clock = iter([0.0, 3.0, 25.0, 60.0, 60.0])
         with patch.dict(os.environ, OPENAI_API_KEY="offline"), patch.object(eval_all, "run", return_value=("A.", [])), \
-                patch.object(eval_all, "monotonic", side_effect=lambda: next(clock)), \
-                patch.object(eval_all, "sleep") as wait:
+                patch.object(pacing, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(pacing, "sleep") as wait:
             rows = eval_all.score(goldens, ["tool_correctness"], None, print_results=False, pace=25)
         self.assertEqual(len(rows), 3)
         self.assertEqual([c.args[0] for c in wait.call_args_list], [22.0, 0.0])
