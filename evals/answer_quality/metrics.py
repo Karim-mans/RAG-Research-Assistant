@@ -11,11 +11,14 @@ from .files import CORRECTNESS_RUBRIC, THRESHOLD  # noqa: F401 - re-exported for
 # Change CORRECTNESS_RUBRIC (files.py) whenever these steps or the judge's inputs change.
 # v1 compared the answer with the reference alone. Without the question, the judge could not tell what was asked,
 # and it marked answers down for omitting background the reference happened to include, such as who made an estimate.
+# v3 adds the last step: v2 listed the required parts but let an answer missing one of them still pass.
 CORRECTNESS_STEPS = [
-    "Read the question in the input. List what it asks for: the figures, periods, places, comparisons, explanations "
-    "or stated limits a complete answer must give.",
-    "Treat the parts of the expected output that answer those requests as required. Treat its other details, such as "
-    "who produced an estimate, vote tallies or background, as optional: their absence must not lower the score.",
+    "Read the question in the input. List its required parts: each figure, period, place, comparison, explanation "
+    "or status the question explicitly asks for. Where the expected output says that something the question asks for "
+    "is unavailable, and why, stating that and why is a required part. Caveats the question does not ask about are "
+    "optional.",
+    "Treat the expected output's other details, such as who produced an estimate, exact shares the question did not "
+    "ask for, vote tallies or background, as optional: their absence must not lower the score.",
     "Check each required part in the actual output: the same figure, unit, period, place and direction. Accept "
     "equivalent wording, rounding and notation, for example 3-1/2 to 3-3/4 percent for 3.50%-3.75%.",
     "Lower the score heavily for a material error: a wrong figure, unit, period, place or direction, a forecast "
@@ -24,6 +27,9 @@ CORRECTNESS_STEPS = [
     "output.",
     "If the actual output declines or says it cannot verify an answer while the expected output gives the required "
     "facts, score it low.",
+    "If any required part is missing, wrong or left as a hedge such as 'could not find', score at most 6 out of 10 "
+    "however good the rest is; give partial credit below that. Score 7 or more only when every required part is "
+    "present and right.",
 ]
 
 
