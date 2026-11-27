@@ -69,20 +69,35 @@ def dispatch(folder, run_id, trigger, *, archive=None, agent=None, **comparison)
         return record
 
 
+# Outcomes where the user got no verified answer: no claims at all, or claims whose citations failed.
+NO_ANSWER_OUTCOMES = ("insufficient_evidence", "citation_failure")
+
+
 def no_answer(row):
-    """The research agent returned no verified claims. Faithfulness cannot catch this: an answer that
+    """The research agent returned no verified answer. Faithfulness cannot catch this: an answer that
     says nothing contradicts nothing, so it scores 1.0, and without a reference correctness is not graded."""
-    return row.get("outcome") == "insufficient_evidence"
+    return row.get("outcome") in NO_ANSWER_OUTCOMES
+
+
+def stated_gap(row):
+    """The agent answered part of the question and said what it could not support, in its own gap line."""
+    from scripts.rag_assistant.research_agent.utils.citations import EVIDENCE_GAP
+
+    body = row.get("actual_answer", "").partition("\n\n[P")[0]
+    return row.get("outcome") == "cited_answer" and any(line.startswith(EVIDENCE_GAP) for line in body.splitlines())
 
 
 def metric_trigger(row, limits):
-    """Trigger an investigation for failed metrics or for no answer. Empty limits turn automatic triggers off."""
+    """Trigger an investigation for failed metrics, no answer, or a stated gap. Empty limits turn triggers off."""
     failures = failed(metric_findings(row, limits))
-    if not limits or not (failures or no_answer(row)):
+    if not limits or not (failures or no_answer(row) or stated_gap(row)):
         return None
-    trigger = {"type": "metric_failure" if failures else "no_answer", "judge": row.get("judge"), "metrics": failures}
+    kind = "metric_failure" if failures else "no_answer" if no_answer(row) else "stated_gap"
+    trigger = {"type": kind, "judge": row.get("judge"), "metrics": failures}
     if no_answer(row):
         trigger["no_answer"] = "The research agent returned no verified answer."
+    if stated_gap(row):
+        trigger["stated_gap"] = "The research agent answered part of the question and said what it could not support."
     if "correctness" in failures and row.get("expected_answer"):
         trigger["grading_reference"] = redact_pii(row["expected_answer"])
     return trigger

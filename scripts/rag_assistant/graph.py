@@ -100,10 +100,10 @@ def pipeline(research_graph, investigator_agent):
         return END if state["review"] else "review"
 
     def after_review(state: AssistantState):
-        # A failed metric or no answer at all is investigated. A retry that fails again ends here;
-        # the user can still flag it with a reason. Empty thresholds turn automatic investigation off.
+        # A failed metric, no answer at all, or a stated gap is investigated. A retry that fails again ends
+        # here; the user can still flag it with a reason. Empty thresholds turn automatic investigation off.
         review = state["review"]
-        flagged = failed(review.get("metrics", {})) or review.get("no_answer")
+        flagged = failed(review.get("metrics", {})) or review.get("no_answer") or review.get("stated_gap")
         return "investigate" if flagged and limits and not state.get("first_attempt") else END
 
     def after_investigate(state: AssistantState):

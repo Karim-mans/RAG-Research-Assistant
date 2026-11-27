@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii, redact_tool_values
 
 from . import coverage, tools
-from .citations import cited_answer
+from .citations import EVIDENCE_GAP, cited_answer
 from .models import llm
 from .prompts import INSTRUCTIONS
 from .states import AgentContext, State
@@ -150,7 +150,7 @@ def finish(state: State, runtime: Runtime[AgentContext]):
                     draft.limitation = " ".join(filter(None, [draft.limitation, detail]))
                     answer = redact_pii(cited_answer(draft, state["evidence"]))
                 else:
-                    answer += "\nEvidence gap: " + redact_pii(detail)
+                    answer += "\n" + EVIDENCE_GAP + redact_pii(detail)
         elif review and review.get("needs"):
             question = next(m.content for m in state["messages"] if isinstance(m, HumanMessage))
             model = llm if runtime.context.client is None else llm.model_copy(update={"root_client": runtime.context.client})

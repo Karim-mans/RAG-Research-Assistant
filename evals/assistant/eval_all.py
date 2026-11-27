@@ -93,7 +93,8 @@ def paired_row(case, result, seconds, live_dir, make_metric):
         "id": case["id"], "question": case["question"], "answerability": case["answerability"],
         "first_run_id": first_row["run_id"], "final_run_id": result["run_id"],
         "first_outcome": first_row["outcome"], "investigated": investigated, "retried": bool(first),
-        "trigger": "no_answer" if review.get("no_answer") else ("metric" if investigated else None),
+        "trigger": ("no_answer" if review.get("no_answer") else "stated_gap" if review.get("stated_gap")
+                    else "metric" if investigated else None),
         "diagnosis_stage": diagnosis.get("stage"), "retry_hint": (first or {}).get("hint"),
         "first_correctness": first_score, "final_correctness": final_score,
         "first_scores": first_scores, "final_scores": final_scores,

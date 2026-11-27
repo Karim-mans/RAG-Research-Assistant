@@ -3,6 +3,9 @@
 from scripts.ingestion.sections import source_location
 from scripts.security_patterns import evidence_for_model
 
+# The line that states what the answer could not support. Review reads it to decide whether to investigate.
+EVIDENCE_GAP = "Evidence gap: "
+
 
 INSUFFICIENT = "I couldn’t verify an answer from the passages retrieved for this question."
 
@@ -44,7 +47,7 @@ def cited_answer(draft, evidence):
         refs = dict.fromkeys(citation.ref for citation in citations)
         lines.append(claim.statement.strip() + " " + " ".join(f"[{ref}]" for ref in refs))
     if draft.limitation and draft.limitation.strip():
-        lines.append("Evidence gap: " + draft.limitation.strip())
+        lines.append(EVIDENCE_GAP + draft.limitation.strip())
     lines.append("")
     for ref, source in sources.items():
         locator = source.get("locator") or source_location([], source["paragraph_start"], source["paragraph_end"])

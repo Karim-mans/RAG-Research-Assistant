@@ -209,11 +209,12 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual(retried["first_attempt"]["investigation"]["trigger"]["type"], "user_feedback")
         self.assertNotEqual(retried["run_id"], answered["run_id"])
 
-    def refusal_setup(self, diagnosis, thresholds='{"faithfulness":0.7}'):
+    def refusal_setup(self, diagnosis, thresholds='{"faithfulness":0.7}',
+                      first=("I couldn't verify an answer.", "insufficient_evidence")):
         """A first answer that declines, a second that answers, faithfulness 1.0 for both, no reference."""
         self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": thresholds}))
         prompts = []
-        replies = iter([("I couldn't verify an answer.", "insufficient_evidence"), ("It fell 0.4 points.", "cited_answer")])
+        replies = iter([first, ("It fell 0.4 points.", "cited_answer")])
 
         def ask(graph, prompt, run):
             prompts.append(prompt)
@@ -255,6 +256,33 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual(len(prompts), 1)
         self.assertTrue(result["review"]["no_answer"])
         self.diagnose.assert_not_called()
+
+    def test_a_citation_failure_counts_as_no_answer(self):
+        hint = "Search BoE minutes for November and December 2025."
+        prompts = self.refusal_setup(Diagnosis(stage="answer_citation", evidence="Quotes did not match.", retry_hint=hint),
+                                     first=("The model could not produce verifiable citations for this answer.",
+                                            "citation_failure"))
+        result = pipeline(Mock(), Mock()).invoke({"question": "Was the BoE vote close?"})
+        self.assertEqual(result["first_attempt"]["investigation"]["trigger"]["type"], "no_answer")
+        self.assertEqual(len(prompts), 2)
+
+    def test_a_stated_gap_is_investigated_and_a_real_gap_is_kept(self):
+        partial = ("September was 3.0%. [P1.1]\nEvidence gap: No October 2025 figure was found.", "cited_answer")
+        prompts = self.refusal_setup(Diagnosis(stage="healthy", evidence="BLS did not collect October data."),
+                                     first=partial)
+        result = pipeline(Mock(), Mock()).invoke({"question": "How did September compare with October?"})
+        self.assertEqual(result["review"]["investigation"]["trigger"]["type"], "stated_gap")
+        self.assertTrue(result["review"]["stated_gap"])
+        self.assertEqual((len(prompts), result["first_attempt"]), (1, None))
+        self.assertEqual(result["answer"], partial[0])
+
+    def test_only_the_agents_own_gap_line_counts(self):
+        from scripts.rag_assistant.investigator_agent.utils.triggers import stated_gap
+
+        answered = {"outcome": "cited_answer", "actual_answer": "It rose. [P1.1]\n\n[P1.1] Evidence gap: a title"}
+        self.assertFalse(stated_gap(answered))  # the phrase in a source listing is not the agent's gap line
+        self.assertTrue(stated_gap({**answered, "actual_answer": "It rose. [P1.1]\nEvidence gap: March is missing."}))
+        self.assertFalse(stated_gap({"outcome": "insufficient_evidence", "actual_answer": "Evidence gap: none."}))
 
     def test_a_refusal_that_also_fails_a_metric_says_both(self):
         from scripts.rag_assistant.investigator_agent.utils.triggers import metric_trigger
