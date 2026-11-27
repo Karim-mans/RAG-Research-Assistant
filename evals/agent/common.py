@@ -8,9 +8,10 @@ from deepeval.evaluate import AsyncConfig, CacheConfig, DisplayConfig
 from scripts.ingestion.storage import ROOT
 
 eval_model = os.getenv("RAG_EVAL_MODEL") or "gpt-6-luna"
-# Trace metrics send the judge a whole agent trace. DeepEval would send 20 at once, past OpenAI's
-# tokens-per-minute limit, so the judge scores two cases at a time.
-JUDGE_CONCURRENCY = 2
+# Trace metrics send the judge a whole agent trace, and OpenAI counts each request's prompt plus its maximum
+# output against the tokens-per-minute limit. Two at a time still reached it once the trace carried the
+# final answer, so the judge scores one case at a time.
+JUDGE_CONCURRENCY = 1
 
 
 def deepeval_configs(print_results=True):

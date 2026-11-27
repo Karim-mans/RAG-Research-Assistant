@@ -76,10 +76,11 @@ def reworded_repeats(tool_calls):
     return pairs
 
 
-def score(goldens, names, collection, *, archive=None, print_results=True, pace=0):
+def score(goldens, names, collection, *, archive=None, print_results=True, pace=0, checkpoint=None):
     """Run the agent once per golden, score the named metrics, and return one result row per golden.
 
-    pace is the minimum number of seconds between the starts of two agent runs.
+    pace is the minimum number of seconds between the starts of two agent runs. checkpoint, a file path, receives
+    each golden's answer and tool calls as soon as they are collected, so a judge failure does not lose the runs.
     """
     groups = [{name: metric for name, metric in group.items() if name in names} for group in build_metrics()]
     trace_metrics, call_metrics, structure_metrics = groups
@@ -106,6 +107,8 @@ def score(goldens, names, collection, *, archive=None, print_results=True, pace=
             rows[golden.name]["passed"]["reworded_repeats"] = not repeats
             rows[golden.name]["reasons"]["reworded_repeats"] = (
                 "Repeated searches: " + "; ".join(f"{a} and {b}" for a, b in repeats) if repeats else "No reworded repeats.")
+        if checkpoint:
+            write_rows(checkpoint, list(rows.values()))
         call_cases.append(LLMTestCase(name=golden.name, input=golden.input, actual_output=answer,
                                       expected_output=golden.expected_output, tools_called=tools_called))
         structure_cases.append(LLMTestCase(name=golden.name, input=golden.input, actual_output=answer,
@@ -138,8 +141,8 @@ def main():
     os.environ["RAG_COVERAGE_CHECK"] = "off"
 
     names = [args.metric] if args.metric else list(METRICS)
-    rows = score(dataset, names, local_collection(), pace=args.pace)
     path = results_path(None)
+    rows = score(dataset, names, local_collection(), pace=args.pace, checkpoint=path.with_name("answers.jsonl"))
     write_rows(path, rows)
     print(f"\n{len(rows)} goldens scored. Passed per metric:")
     for name in names:

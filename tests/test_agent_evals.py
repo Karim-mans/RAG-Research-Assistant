@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -13,6 +14,7 @@ import httpx
 from openai import OpenAI
 
 from evals import pacing
+from evals.answer_quality.files import read_rows
 from evals.agent.research import eval_all
 from evals.agent.research.agent import structured
 from evals.agent.research.dataset import CASES, cpi, dataset, search
@@ -102,6 +104,15 @@ class EvalLoopTests(unittest.TestCase):
         with patch.dict(os.environ, OPENAI_API_KEY="offline"), patch.object(eval_all, "run", return_value=("A.", [])), \
                 patch.object(pacing, "monotonic", side_effect=lambda: next(clock)), \
                 patch.object(pacing, "sleep") as wait:
+            with TemporaryDirectory() as tmp:
+                checkpoint = Path(tmp) / "answers.jsonl"
+                # A judge failure after collection must not lose the agent runs.
+                with patch.object(eval_all, "evaluate", side_effect=RuntimeError("judge rate limit")), \
+                        self.assertRaises(RuntimeError):
+                    eval_all.score(goldens, ["tool_correctness"], None, print_results=False, checkpoint=checkpoint)
+                self.assertEqual([r["id"] for r in read_rows(checkpoint)], ["a", "b", "c"])
+            clock = iter([0.0, 3.0, 25.0, 60.0, 60.0])
+            wait.reset_mock()
             rows = eval_all.score(goldens, ["tool_correctness"], None, print_results=False, pace=25)
         self.assertEqual(len(rows), 3)
         self.assertEqual([c.args[0] for c in wait.call_args_list], [22.0, 0.0])
