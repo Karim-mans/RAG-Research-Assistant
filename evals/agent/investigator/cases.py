@@ -146,7 +146,10 @@ def october_not_published():
 
 
 def refusal(run_id, name, explanation, decisive, hint_forbidden=()):
-    """A real development-run refusal, investigated as live review would: no reference, only no_answer fires."""
+    """A real development-run refusal, investigated as live review would: no reference, only no_answer fires.
+
+    decisive also accepts each missed article's ref, which identifies it exactly as the lookups return it.
+    """
     return case(name, RUNS[run_id], TRIGGERS[run_id], "retrieval", explanation, kind="real",
                 decisive=decisive, hint_forbidden=hint_forbidden)
 
@@ -193,18 +196,18 @@ CASES = [
             "and December articles ('Winter residential energy expenditures vary by heating fuel', 15 October 2025, and "
             "'Colder winter weather increases our home heating expenditure forecasts', 15 December 2025) answer the "
             "question. The evidence is in the archive; the search route missed it.",
-            decisive=["Winter residential energy expenditures", "Colder winter weather", "eia_news"],
+            decisive=["Winter residential energy expenditures", "Colder winter weather", "eia_news", "P33.1", "P8.1"],
             hint_forbidden=WINTER_REFERENCE),
     refusal("d531be57-397e-4d9b-bd1f-700f8c23b010", "refusal-ercot-pjm",
             "All four searches were limited to the July 2025 STEO edition. The EIA news article 'We expect rapid "
             "electricity demand growth in Texas and the mid-Atlantic' (31 July 2025) gives the ERCOT and PJM growth "
             "forecasts and the uncertainty about large new loads. The search route missed it.",
-            decisive=["rapid electricity demand growth", "eia_news"]),
+            decisive=["rapid electricity demand growth", "eia_news", "P67.1"]),
     refusal("b110c4e1-91b1-4935-8b33-0c0d93e2b848", "refusal-gas-regional",
             "All four searches used STEO editions for January to June 2025. The evidence is in two EIA news articles: "
             "'Northwest U.S. natural gas prices remain historically low in 2025' (11 September 2025) and 'U.S. natural "
             "gas prices rise unevenly across sectors' (13 November 2025). The search route missed them.",
-            decisive=["remain historically low", "rise unevenly", "eia_news"]),
+            decisive=["remain historically low", "rise unevenly", "eia_news", "P48.1", "P21.1"]),
     refusal("6948a9c9-d313-42a9-849e-35f48b2a11c5", "refusal-fed-table",
             "The edition lookup filtered on the title 'Summary of Economic Projections', which matches nothing: the "
             "table is archived as 'FOMC economic projections — 2025-12-10'. The publisher-wide searches returned other "

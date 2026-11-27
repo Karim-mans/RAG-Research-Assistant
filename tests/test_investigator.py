@@ -174,6 +174,7 @@ class ArchiveLookupTest(unittest.TestCase):
         found = tools.browse_catalog.invoke({"publisher": "bls", "published_from": "2025-10-01"}, config=self.config())
         self.assertEqual([d["edition"] for d in found["documents"]], ["2025-09", "2025-11"])
         self.assertEqual(found["documents"][1]["ref"], "P2.1")
+        self.assertEqual(found["note"], tools.LOOKUP_NOTE)
         titled = tools.browse_catalog.invoke({"title_contains": "winter"}, config=self.config())
         self.assertEqual([d["publisher"] for d in titled["documents"]], ["eia_news"])
         self.assertIn("error", tools.browse_catalog.invoke({}, config=self.config()))
@@ -184,6 +185,14 @@ class ArchiveLookupTest(unittest.TestCase):
         # A document whose title carries an instruction is dropped, not shown to the model.
         everything = tools.browse_catalog.invoke({"publisher": "eia_news"}, config=self.config())
         self.assertEqual(everything["matching"], 1)
+
+    def test_an_unknown_publisher_or_empty_result_says_what_to_try(self):
+        config = self.config(left=1)
+        wrong = tools.search_archive.invoke({"query": "winter", "publisher": "eia"}, config=config)
+        self.assertIn("Use one of: bls, eia_news", wrong["error"])
+        # A wrong publisher name costs no lookup, so the one left still runs.
+        empty = tools.browse_catalog.invoke({"title_contains": "Short-Term Energy Outlook"}, config=config)
+        self.assertEqual((empty["documents"], empty["hint"]), ([], tools.NOTHING_FOUND))
 
     def test_lookups_are_capped_per_investigation(self):
         config = self.config(left=1)

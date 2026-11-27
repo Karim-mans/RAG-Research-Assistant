@@ -85,6 +85,11 @@ class CheckTest(unittest.TestCase):
         case = BY_NAME["seed-reranked-out"]
         self.assertEqual(checks.decisive_evidence(case, self.diagnosis("reranking", "P2181.page-1.1 ranked sixth"))[0], 1.0)
         self.assertEqual(checks.decisive_evidence(case, self.diagnosis("reranking", "The ranking lost it."))[0], 0.0)
+        # A precise retry hint counts too: that is where a found title belongs.
+        winter = BY_NAME["refusal-winter"]
+        hinted = self.diagnosis("retrieval", "Only STEO editions were searched.",
+                                hint="Search eia_news for 'Winter residential energy expenditures vary by heating fuel'.")
+        self.assertEqual(checks.decisive_evidence(winter, hinted)[0], 1.0)
 
     def test_ids_must_come_from_the_prompt_or_a_tool_result(self):
         messages = [HumanMessage("Investigate run x."), AIMessage("P9.9 looks relevant"),

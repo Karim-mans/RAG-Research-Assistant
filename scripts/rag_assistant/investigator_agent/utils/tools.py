@@ -137,6 +137,8 @@ def compare_runs(run_id: str, working_run_id: str) -> dict:
 # not answer the question, so a few are enough.
 LOOKUPS = 3
 SHOWN = 25
+# The research agent never saw these documents unless its own trace shows them.
+LOOKUP_NOTE = "Archive lookup, not part of the research agent's run."
 
 
 def _lookup():
@@ -146,6 +148,17 @@ def _lookup():
         if budget["left"] <= 0:
             return {"error": "No archive lookups are left for this investigation. Decide from what you have."}
         budget["left"] -= 1
+    return None
+
+
+NOTHING_FOUND = "Nothing matched. Try fewer filters: drop the title words, widen the dates, or leave out the publisher."
+
+
+def _unknown_publisher(db, publisher):
+    """Name the valid publishers instead of silently matching nothing. Costs no lookup."""
+    known = sorted(row[0] for row in db.execute("SELECT DISTINCT source_id FROM releases") if row[0])
+    if publisher and publisher not in known:
+        return {"error": f"Unknown publisher {publisher!r}. Use one of: {', '.join(known)}."}
     return None
 
 
@@ -171,13 +184,13 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
     Uses one of a few lookups per investigation."""
     if not (publisher or published_from or published_through or title_contains):
         return {"error": "Give a publisher, a publication date range or title words."}
-    if (spent := _lookup()):
-        return spent
     try:
         filters = SearchFilters(source_id=publisher, published_from=published_from, published_through=published_through)
     except ValueError as error:
         return {"error": str(error)}
     with open_keyword_index(_index()) as (_, db):
+        if (wrong := _unknown_publisher(db, publisher)) or (wrong := _lookup()):
+            return wrong
         snapshots = filters.snapshot_ids(db)
         rows = db.execute("""
             SELECT p.id, p.metadata, r.reference_period FROM releases r
@@ -187,23 +200,27 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
             ORDER BY r.published_on, r.snapshot_id""",
             (None if snapshots is None else 1, json.dumps(snapshots or []), title_contains, title_contains)).fetchall()
     documents = [d for key, meta, period in rows if (d := _document(key, json.loads(meta), edition=period))]
-    return {"documents": documents[:SHOWN], "shown": min(len(documents), SHOWN), "matching": len(documents)}
+    if not documents:
+        return {"note": LOOKUP_NOTE, "documents": [], "hint": NOTHING_FOUND}
+    return {"note": LOOKUP_NOTE, "documents": documents[:SHOWN], "shown": min(len(documents), SHOWN),
+            "matching": len(documents)}
 
 
 @tool
 def search_archive(query: str, publisher: str | None = None) -> dict:
     """Keyword search across the whole archive, ignoring the research agent's edition and title filters, to find
-    where evidence is. Returns titles, dates and short snippets, not answers. Uses one of a few lookups."""
+    where evidence is. Leave publisher empty to search everything. Returns titles, dates and short snippets, not
+    answers. Uses one of a few lookups."""
     if has_instruction_override(query):
         return {"error": "Search query declined."}
-    if (spent := _lookup()):
-        return spent
     tokens = bm25s.tokenize([query], return_ids=False, **TOKEN_OPTIONS)[0]
     with open_keyword_index(_index()) as (model, db):
+        if (wrong := _unknown_publisher(db, publisher)) or (wrong := _lookup()):
+            return wrong
         snapshots = SearchFilters(source_id=publisher).snapshot_ids(db) if publisher else None
         hits = keyword_hits(model, db, tokens, 8, snapshots)
     found = [d for hit in hits if (d := _document(hit.id, hit.metadata, snippet=" ".join(hit.text.split())[:300]))]
-    return {"hits": found}
+    return {"note": LOOKUP_NOTE, "hits": found} if found else {"note": LOOKUP_NOTE, "hits": [], "hint": NOTHING_FOUND}
 
 
 TOOLS = [get_run_trace, inspect_chunk, get_search_trace, get_model_context, compare_runs, browse_catalog, search_archive]

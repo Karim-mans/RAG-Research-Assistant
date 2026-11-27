@@ -28,8 +28,8 @@ def stage(case, diagnosis):
 
 
 def decisive_evidence(case, diagnosis):
-    """The explanation must name at least one of the facts that show the fault."""
-    text = diagnosis.evidence.lower()
+    """The explanation or the retry hint must name at least one of the facts that show the fault."""
+    text = f"{diagnosis.evidence} {diagnosis.retry_hint or ''}".lower()
     found = [item for item in case["decisive"] if item.lower() in text]
     if found:
         return 1.0, f"Cites {', '.join(found)}."

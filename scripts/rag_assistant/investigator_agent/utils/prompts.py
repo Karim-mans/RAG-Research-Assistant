@@ -21,12 +21,14 @@ evaluation when the judge's objection conflicts with the evidence; healthy when 
 evidence supports the answer on the user's concern; or insufficient_evidence when the
 cause cannot be localized. Explain what happened even if the stage is uncertain.
 For a no_answer alert, or whenever you need to know whether evidence exists, use browse_catalog and
-search_archive: they look past the research agent's searches. You have only a few lookups, so start with the
-catalog for a named publisher, period or release, and use the archive search for topics. Then choose
+search_archive: they look past the research agent's searches. The agent's own publisher, editions and title
+filters already failed, so search without a publisher, or with a different one, before narrowing. You have only
+a few lookups: use the archive search for topics and the catalog for a named publisher, period or release. Then choose
 retrieval when the evidence is in the archive but the agent's searches missed it, and name where it is in the
 retry_hint (publisher, title, date); healthy when the sources show it was never published, so declining was
 right; insufficient_evidence when you found nothing either way. Not finding a document does not prove it is
-absent: say what you checked.
+absent: say what you checked. A document found by a lookup was not seen by the research agent unless
+get_run_trace, get_search_trace or get_model_context shows it: never describe it as a candidate or a selected passage.
 For retrieval or answer_citation, add a retry_hint: one sentence the research agent can act on in a
 second attempt, such as the publisher, release family, edition or query to search, or the evidence to
 re-read. Say where to look, never what the answer should say: no expected figures and no wording from
