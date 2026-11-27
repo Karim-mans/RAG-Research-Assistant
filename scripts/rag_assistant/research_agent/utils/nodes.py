@@ -17,6 +17,23 @@ from .states import AgentContext, State
 
 
 MAX_RETRIEVALS = 4
+# An edition lookup or a publisher filter can miss the publication that answers the question, such as a news
+# article about an outlook. Before the agent gives up or states a gap, it gets one search without them.
+OPEN_SEARCH = ("Every search so far was limited to {scope}. Before finishing, run one search_articles with neither "
+               "monthly_releases nor source_id: the answer may be in another publication. Then finish with what you found.")
+
+
+def open_search_done(run):
+    return any(s.get("route") == "hybrid" and not s.get("source_id") for s in run.searches.values())
+
+
+def needs_open_search(run, draft, ctx):
+    """True once per run: finishing with no claims or a stated gap, and every search so far was filtered."""
+    if run.search_nudges or not run.searches or open_search_done(run):
+        return False
+    if ctx.filters and ctx.filters.source_id:
+        return False  # the caller limited the publisher, so an open search is not possible
+    return not draft.claims or bool((draft.limitation or "").strip())
 
 
 def decide(state: State, runtime: Runtime[AgentContext]):
@@ -38,6 +55,9 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     elif review and review.get("needs") and run.retrievals == MAX_RETRIEVALS - 1:
         # Review a provisional answer while one targeted search is still possible.
         required = "finish_answer"
+    elif run.open_search_due:
+        # The finish step asked for one search without filters; it may exceed the usual search limit by one.
+        required = "search_articles"
     elif run.retrievals >= MAX_RETRIEVALS or run.citation_repairs:
         required = "finish_answer"
     client = runtime.context.client
@@ -110,6 +130,7 @@ def search(state: State, runtime: Runtime[AgentContext]):
     planned = ctx.run.retrievals == 1 and ctx.run.coverage is not None
     selected = coverage.planned_search if planned else tools.search_articles
     result = invoke_tool(selected, call, state, ctx)
+    ctx.run.open_search_due = False
     return evidence_update(call, *result)
 
 
@@ -161,6 +182,12 @@ def finish(state: State, runtime: Runtime[AgentContext]):
                 feedback = None
             if feedback:
                 return {"messages": [tool_reply(call, feedback)], "trace": [f"Coverage check → {review['action']}."]}
+        if not revising and needs_open_search(run, draft, runtime.context):
+            run.search_nudges += 1
+            run.open_search_due = True
+            scope = ", ".join(sorted({s.get("source_id") or "the requested editions" for s in run.searches.values()}))
+            return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
+                    "trace": ["Asked for one search without filters before finishing."]}
         run.outcome = "cited_answer" if draft.claims else "insufficient_evidence"
     except ValueError as error:
         if not run.citation_repairs:

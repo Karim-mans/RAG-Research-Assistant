@@ -130,7 +130,7 @@ def main():
     parser = argparse.ArgumentParser(prog="uv run --group eval python -m evals.assistant", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--split", choices=("pilot", *SPLITS), default="development")
-    parser.add_argument("--case", help="Run one benchmark case by ID")
+    parser.add_argument("--case", help="Run benchmark cases by ID, comma-separated")
     parser.add_argument("--pace", type=float, default=TRIAL_PACE,
                         help=f"Minimum seconds between research runs (default: {TRIAL_PACE:g}, for a Cohere trial key)")
     args = parser.parse_args()
@@ -147,9 +147,10 @@ def main():
     from scripts.rag_assistant.investigator_agent.utils.triggers import thresholds
     from scripts.rag_assistant.research_agent.agent import graph
 
-    cases = [c for c in load_cases(args.split) if args.case in (None, c["id"])]
-    if not cases:
-        parser.error(f"No case {args.case!r} in the {args.split} split.")
+    wanted = set(args.case.split(",")) if args.case else None
+    cases = [c for c in load_cases(args.split) if wanted is None or c["id"] in wanted]
+    if wanted and len(cases) != len(wanted):
+        parser.error(f"Unknown case IDs in the {args.split} split: {sorted(wanted - {c['id'] for c in cases})}")
     make_metric = lambda: make_metrics(eval_model)["correctness"]  # noqa: E731
     workflow, pacer, rows = pipeline(graph, investigator), Pacer(args.pace), []
     print(f"Saving this experiment in {folder}", flush=True)

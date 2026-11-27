@@ -95,7 +95,7 @@ class SecurityPatternTests(unittest.TestCase):
         counters = hosted.return_value.__enter__.return_value.end.call_args.kwargs["outputs"]
         self.assertEqual(set(counters), {
             "event", "timestamp", "run_id", "model", "outcome", "elapsed_ms", "retrievals",
-            "citation_repairs", "bm25_ms", "vector_ms", "rerank_calls", "rerank_ms", "rerank_search_units", "model_calls", "calls_with_usage",
+            "citation_repairs", "search_nudges", "bm25_ms", "vector_ms", "rerank_calls", "rerank_ms", "rerank_search_units", "model_calls", "calls_with_usage",
             "input_tokens", "output_tokens", "model_ms",
         })
         self.assertEqual(counters, json.loads(local.records[0].getMessage()))

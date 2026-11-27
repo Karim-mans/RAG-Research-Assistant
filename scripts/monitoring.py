@@ -98,6 +98,9 @@ class AgentRun:
     usage: ModelUsage = field(default_factory=ModelUsage)
     retrievals: int = 0
     citation_repairs: int = 0
+    # Asked once to search without filters before finishing with no answer or a gap; the next step must search.
+    search_nudges: int = 0
+    open_search_due: bool = False
     searches: dict = field(default_factory=dict)
     coverage: dict | None = None
     bm25_ms: float | None = None
@@ -138,7 +141,7 @@ def agent_run(model):
             "event": "research_agent.summary", "timestamp": datetime.now(timezone.utc).isoformat(),
             "run_id": run.run_id, "model": run.model, "outcome": run.outcome,
             "elapsed_ms": round((perf_counter() - started) * 1000, 2),
-            "retrievals": run.retrievals, "citation_repairs": run.citation_repairs,
+            "retrievals": run.retrievals, "citation_repairs": run.citation_repairs, "search_nudges": run.search_nudges,
             "rerank_calls": run.rerank_calls, "rerank_search_units": run.rerank_search_units,
             "rerank_ms": round(run.rerank_ms, 2), "bm25_ms": run.bm25_ms, "vector_ms": run.vector_ms, **asdict(run.usage),
         }

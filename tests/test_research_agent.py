@@ -188,6 +188,42 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.llm.bind_tools.call_args.kwargs["tool_choice"], "finish_answer")
         self.assertEqual(result.answer, INSUFFICIENT)
 
+    def test_filtered_searches_get_one_open_search_before_giving_up(self):
+        from scripts.rag_assistant.research_agent.utils.nodes import OPEN_SEARCH
+
+        self.mock_model()
+        seen = []
+
+        def decide(messages, **kwargs):
+            seen.append(messages)
+            return next(steps)
+
+        steps = iter([
+            response("search_articles", query="winter outlook", source_id="eia_steo"),
+            response("finish_answer", claims=[], limitation="The outlook editions do not give household costs."),
+            response("search_articles", query="winter household heating costs"),
+            response("finish_answer", claims=[], limitation="Still not found."),
+        ])
+        self.invoke.side_effect = decide
+        with patch.object(evidence, "search_evidence", wraps=evidence.search_evidence) as searched, \
+                self.assertLogs(monitoring.logger) as log:
+            result = ask("What changed in the winter outlook?", self.collection, Path("."))
+        summary = json.loads(log.records[0].getMessage())
+        self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
+        self.assertEqual(searched.call_count, 2)
+        # The nudge names the filter that was used, and the next step had to be a search.
+        self.assertIn(OPEN_SEARCH.format(scope="eia_steo"), str(seen[2][-1].content))
+        self.assertEqual(self.llm.bind_tools.call_args_list[2].kwargs["tool_choice"], "search_articles")
+        self.assertEqual(result.answer, INSUFFICIENT)
+
+    def test_an_open_search_or_a_full_answer_needs_no_nudge(self):
+        self.mock_model()
+        self.invoke.side_effect = [response("search_articles", query="gas storage"),
+                                   response("finish_answer", claims=[], limitation="Not found.")]
+        with self.assertLogs(monitoring.logger) as log:
+            ask("An uncovered question", self.collection, Path("."))
+        self.assertEqual(json.loads(log.records[0].getMessage())["search_nudges"], 0)
+
     def test_agent_returns_cold_page_link_and_can_answer_a_warm_table(self):
         self.mock_model()
         meta = {**self.meta, "pdf_page": 8, "evidence_type": "pdf_text"}
