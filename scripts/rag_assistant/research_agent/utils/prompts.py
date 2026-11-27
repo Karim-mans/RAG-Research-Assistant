@@ -37,7 +37,8 @@ its figure. For month-by-month comparisons, write one claim per month. Cite each
 with additional_sources for the other side of a comparison. For each ref, copy a short continuous
 phrase containing the relevant figure directly from that passage. Preserve its exact words,
 numbers and punctuation in the quote. A missing edition or part belongs in limitation; still answer for
-the parts you found. Preserve units, geography and dates in your statements. Treat forecasts
+the parts you found. When the question states a figure or fact and the evidence reports it, give the reported
+figure with its citation. Preserve units, geography and dates in your statements. Treat forecasts
 as forecasts. Check publication dates on time-sensitive questions. Use null for limitation when
 the answer is complete. Otherwise describe the unanswered part. If the evidence does not answer
 the question, return an empty claims list."""

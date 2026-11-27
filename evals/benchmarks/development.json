@@ -556,7 +556,7 @@
         "quote": "batteries charged by excess solar generation during midday"
       }
     ],
-    "synthesis": "Charging when power is cheap and discharging when it is valuable is consistent with the California pattern; the dispatch data do not establish individual operators’ profits."
+    "synthesis": "Charging when power is cheap and discharging when it is valuable is consistent with the California pattern of midday charging and evening discharge."
   },
   {
     "id": "texas-california-solar",
