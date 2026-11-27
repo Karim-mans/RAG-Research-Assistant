@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import Literal
+import unicodedata
 
 from filelock import FileLock
 from pydantic import BaseModel
@@ -139,27 +140,50 @@ def validate_label(case, grade, facts):
         raise ValueError("Use grade 0 or 1 alone, or grade 2 followed by valid supported fact IDs.")
 
 
+def comparable(text):
+    """Quote matching that ignores typography: curly quotes, dash variants, spacing and case."""
+    text = unicodedata.normalize("NFKC", text)
+    for variants, plain in (("\u2018\u2019\u201b\u2032", "'"), ("\u201c\u201d\u201f\u2033", '"'),
+                            ("\u2010\u2011\u2012\u2013\u2014\u2212", "-")):
+        for variant in variants:
+            text = text.replace(variant, plain)
+    return " ".join(text.split()).lower()
+
+
+QUOTE_RETRY = "Your quote was not found in the source. Copy a short excerpt exactly as the source writes it."
+
+
 def judge_passage(client, model, case, hit):
+    """Grade one pooled passage. Contact details are masked before sending, as the agent sees them.
+
+    A passage with instruction-like text still goes to a person. A quote that does not appear in the
+    masked source gets one more request; a second miss also goes to a person.
+    """
     meta = hit.metadata
     source = "\n".join(str(meta.get(key, "")) for key in ("title", "source_id", "published_on", "canonical_url", "locator"))
     source += "\n" + hit.text
-    payload = {"question": case["question"], "required_facts": case["facts"], "source": source}
-    # Keep the original passage intact for exact-quote grading; route sensitive pairs to a human.
     fields = [case["question"], *case["facts"].values(), source]
-    if any(has_instruction_override(v) or redact_pii(v) != v for v in fields):
+    if any(has_instruction_override(v) for v in fields):
         raise ValueError("This question/passage pair requires local manual grading.")
+    source = redact_pii(source)
+    payload = {"question": redact_pii(case["question"]),
+               "required_facts": {k: redact_pii(v) for k, v in case["facts"].items()}, "source": source}
     usage = ModelUsage()
-    response = usage.call(client.responses.parse, model=model, instructions=RUBRIC, input=json.dumps(payload),
-                          text_format=Judgment, store=False)
-    label = response.output_parsed
-    if label is None:
-        raise ValueError("The judge returned no structured grade. Retry or label this passage manually.")
-    validate_label(case, label.grade, label.facts)
-    quote = " ".join(label.quote.split())
-    if label.grade and (not quote or quote not in " ".join(source.split())):
+    instructions = RUBRIC
+    for attempt in range(2):
+        response = usage.call(client.responses.parse, model=model, instructions=instructions, input=json.dumps(payload),
+                              text_format=Judgment, store=False)
+        label = response.output_parsed
+        if label is None:
+            raise ValueError("The judge returned no structured grade. Retry or label this passage manually.")
+        validate_label(case, label.grade, label.facts)
+        if not label.grade or (label.quote.strip() and comparable(label.quote) in comparable(source)):
+            break
+        instructions = RUBRIC + "\n" + QUOTE_RETRY
+    else:
         raise ValueError("The judge's supporting quote was missing from the passage. Review it manually.")
     return {**label.model_dump(), "quote": redact_pii(label.quote), "reason": redact_pii(label.reason),
-            "model": response.model, "usage": asdict(usage)}
+            "model": response.model, "usage": asdict(usage), "attempts": attempt + 1}
 
 
 def resolved_labels(case, human, machine):

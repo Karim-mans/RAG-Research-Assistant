@@ -124,3 +124,21 @@ class EvalMonitoringTests(unittest.TestCase):
         label = retrieval.judge_passage(client, "offline", {"question": "Weather?", "facts": {"f": "Rain."}},
                                         Passage("a", "Rain fell.", {}))
         self.assertEqual((label["usage"]["input_tokens"], label["usage"]["output_tokens"]), (30, 5))
+
+    def test_judge_quotes_match_despite_typography_and_get_one_retry(self):
+        def judged(quote):
+            return SimpleNamespace(model="offline", usage=None, output_parsed=retrieval.Judgment(
+                grade=2, facts=["f"], quote=quote, reason="Direct."))
+
+        case = {"question": "Weather?", "facts": {"f": "Rain."}}
+        passage = Passage("a", "It said \u201cheavy rain\u201d \u2013 all day.", {})
+        client = Mock()
+        client.responses.parse.return_value = judged('"heavy rain" - all  DAY')
+        self.assertEqual(retrieval.judge_passage(client, "offline", case, passage)["attempts"], 1)
+        client.responses.parse.side_effect = [judged("light snow"), judged("heavy rain")]
+        label = retrieval.judge_passage(client, "offline", case, passage)
+        self.assertEqual(label["attempts"], 2)
+        self.assertIn(retrieval.QUOTE_RETRY, client.responses.parse.call_args.kwargs["instructions"])
+        client.responses.parse.side_effect = [judged("light snow"), judged("hail")]
+        with self.assertRaisesRegex(ValueError, "quote was missing"):
+            retrieval.judge_passage(client, "offline", case, passage)
