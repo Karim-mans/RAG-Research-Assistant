@@ -52,6 +52,23 @@ class PairedEvalTest(unittest.TestCase):
         score, _, scores = eval_all.grade(eval_all.saved_answer(self.live, "b"), "Ref.", self.metric({"Clear.": [1.0]}))
         self.assertEqual((score, scores), (1.0, [1.0]))
 
+    def test_a_lower_passing_score_is_still_an_unneeded_investigation(self):
+        self.assertEqual(eval_all.outcome(True, True, True, True, 1.0, 0.9), "unneeded")
+
+    def test_a_discarded_retry_reuses_the_grade_for_the_answer_that_was_kept(self):
+        self.save("first", "Costs rose.", "cited_answer")
+        result = {"run_id": "first", "first_attempt": {"run_id": "first"},
+                  "kept_first": {"retry_run_id": "discarded"}}
+        row = eval_all.paired_row(self.case, result, 45.0, self.live,
+                                  self.metric({"Costs rose.": [0.7, 0.8, 0.6]}))
+        self.assertEqual(row["first_correctness"], row["final_correctness"])
+        self.assertEqual(row["first_scores"], row["final_scores"])
+        self.assertEqual(row["first_reason"], row["final_reason"])
+        self.assertTrue(row["retried"])
+        self.assertTrue(row["kept_first"])
+        self.assertEqual(row["discarded_retry_run_id"], "discarded")
+        self.assertEqual(row["result"], "unneeded")
+
     def test_a_retried_refusal_is_paired_with_its_final_answer(self):
         self.save("first", "I couldn't verify an answer.", "insufficient_evidence")
         self.save("final", "Costs were revised up.", "cited_answer")

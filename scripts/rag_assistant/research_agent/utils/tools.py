@@ -40,7 +40,7 @@ def search_archive(config, request):
         if filters.source_id and filters.source_id != request.source_id:
             return EvidenceResult("Requested publisher is outside the active source filter.")
         filters = replace(filters, source_id=request.source_id)
-    route = "filing" if request.filing else "monthly_releases" if request.monthly_releases else "hybrid"
+    route = "monthly_releases" if request.monthly_releases else "hybrid"
     ctx.run.searches[f"search-{ctx.run.retrievals}"] = {
         "route": route, "query": query, "source_id": filters.source_id,
         "requested": request.model_dump(exclude_none=True, exclude={"query", "source_id"}),
@@ -48,13 +48,6 @@ def search_archive(config, request):
     question = next((m.content for m in reversed(state["messages"])
                      if isinstance(m, HumanMessage) and isinstance(m.content, str)), "")
     rank_query = f"{question}\nSearch focus: {query}" if question and question != query else query
-    if request.filing:
-        if filters.source_id not in (None, "company_filings") or request.monthly_releases:
-            return EvidenceResult("Choose a company filing under the active publisher filter.")
-        found, message = evidence.search_filing(ctx, replace(filters, source_id="company_filings"), request.filing,
-                                            query, question, rank_query=rank_query)
-        return EvidenceResult("Filing search → " + (("Cohere: " + ", ".join(found)) if found else "no matches"),
-                               found, message=message)
     if request.monthly_releases:
         try:
             found, gaps = evidence.search_monthly_releases(

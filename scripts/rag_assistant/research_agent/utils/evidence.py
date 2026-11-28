@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 from contextlib import closing
-from dataclasses import replace
 from io import BytesIO
 import json
 from pathlib import Path
@@ -13,9 +12,6 @@ from urllib.parse import urlsplit
 
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.ingestion import pdf_tables
-from scripts.sources.filings.statements import index_path
-from scripts.sources.filings.panels import aligned_panels
-from scripts.sources.filings.lookup import resolve_filings, statement_evidence
 from scripts.retrieval import rerank
 from scripts.retrieval.hybrid import RESULTS, hybrid_search
 from scripts.retrieval.rerank import RERANK_CANDIDATES
@@ -29,7 +25,7 @@ def rank_evidence(query, found, *, groups=(), run=None):
     """Screen the passages, rerank them with Cohere, and return the original citation records.
 
     Only screened text (instruction overrides removed, personal data masked) is sent to Cohere. With groups,
-    such as the editions of a multi-month question or the line items of a filing, each group keeps its
+    such as the editions of a multi-month question, each group keeps its
     best-ranked passage even below the top results, so every requested part reaches the model.
     """
     passages = {}
@@ -122,30 +118,6 @@ def search_evidence(collection, query, keywords=None, filters=None, *, run=None,
     return ranked, ", ".join(scores[ref] for ref in ranked)
 
 
-def search_filing(ctx, filters, filing, query, question="", *, rank_query=None):
-    path = index_path(ctx.db_path)
-    if not path.is_file() or not ctx.keywords:
-        return {}, "The active archive has no prepared corporate filing index."
-    with open_keyword_index(ctx.keywords) as (_, catalog):
-        eligible = set(filters.snapshot_ids(catalog) or [])
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        filings, message = resolve_filings(db, filing.company, filing.period, eligible, question)
-        if not filings:
-            return {}, message
-        groups = []
-        rows, missing = statement_evidence(db, filings, filing.line_items, filing.statement, query,
-                                           limit=8, groups=groups)
-    if missing or not rows:
-        scoped = replace(filters, snapshots=tuple(r["snapshot"] for r in filings))
-        passages, _ = passage_candidates(ctx.collection, query, ctx.keywords, scoped, ctx.run)
-        rows.update(passages)
-        if missing:
-            groups.append(set(passages))
-            message = " ".join(filter(None, [message, "No structured match for: " + ", ".join(missing)]))
-    return rank_evidence(rank_query or query, rows, groups=groups, run=ctx.run), message
-
-
 def search_monthly_releases(ctx, filters, request, query, *, rank_query=None):
     """Rerank release passages while retaining evidence from each available edition."""
     found, gaps = read_monthly_releases(ctx.keywords, filters, request, query=query, archive=ctx.db_path)
@@ -220,8 +192,6 @@ def load_pdf_table_rows(db_path, passage, focus, ref, *, limit=5):
     if not meta.get("pdf_text_version") or not 1 <= page <= len(pages):
         raise ValueError("The cited PDF page is unavailable.")
     result = pdf_tables.lookup(db_path.parent, meta["source_sha256"], page)
-    if passage.get("source_id") == "company_filings" and result["rows"]:
-        result = aligned_panels(pages[page - 1], result)
     base = {**passage, "locator": f"PDF p. {page}", "source_link": f"{meta['pdf_url']}#page={page}"}
     words = set(re.findall(r"[^\W_]+", focus.casefold()))
     rows = result["rows"]

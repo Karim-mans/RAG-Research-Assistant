@@ -1,3 +1,5 @@
+"""Shared settings for the answer evaluation and the JSONL files its runs read and write."""
+
 from argparse import ArgumentTypeError
 import json
 from pathlib import Path

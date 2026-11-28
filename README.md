@@ -2,6 +2,22 @@
 
 Ask questions about public energy and economic releases and follow each answer back to the publisher’s evidence. The assistant searches versioned snapshots with BM25 and Chroma, combines their rankings with reciprocal rank fusion (RRF), reranks candidates with Cohere, and uses a LangGraph agent to inspect passages, PDF tables, and workbook cells. Each supported claim includes a quote that the application checks against the saved evidence.
 
+## Evaluation results
+
+On the 20-question energy and economics release benchmark, **14 first answers passed and 15 final answers passed**. The complete assistant ran without a reference answer. Afterwards, the correctness judge graded the answers against the references using rubric v3 and a 0.7 pass threshold.
+
+| Measure | Result |
+| --- | --- |
+| Questions investigated | 5 of 20 |
+| Answers rescued by a retry | 1 of 1 retried |
+| Initially failing answers that review missed | 4 of 6 |
+| Top-five retrieval quality (nDCG) | 0.394 with RRF, 0.594 after Cohere reranking |
+| Required facts covered in the top five | 42.3% with RRF, 57.0% after reranking |
+
+The retrieval comparison uses the 25 fully judged questions among 37 eligible development questions. In the release run, the investigator directed a retry to the Dates sheets of two EIA workbooks. The answer then identified both historical cutoffs and went from 0.0 to 1.0. On an oil-shipping question, the answer described the recovery across routes but missed the limits on rerouting oil around Hormuz. Review let that answer through.
+
+The release run used the November 28, 2026 configuration before removal of the corporate-filings search option. The scorecard includes the model and rubric versions and per-question outcomes. [Evaluation scorecard](docs/evaluation-results.json)
+
 ## Run it locally
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run the following command from the repository root. It sets up Python 3.12 and installs the locked application, test, and notebook dependencies in `.venv`.
@@ -39,7 +55,7 @@ Start the local development server from the repository root with the same `.env`
 uv run langgraph dev
 ```
 
-Open the Studio link printed in the terminal, select `rag_assistant`, enter your question in the **question** field and submit. The graph runs `research`, then `review`, which grades the answer, and then `investigate` only when a score falls below its threshold (see [Investigate a user's answer](#investigate-a-users-answer)). Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`, and the `investigate` subgraph to see the investigator's model and tool calls. The result includes the answer, retrieval steps, review and monitoring run ID. To flag the answer, send a **reason** in the same thread instead of a question; the graph goes straight to `investigate` for that run. When the investigator finds a retrieval or citation problem, `research` runs once more with its hint and the new answer is reviewed (see below). The CLI runs the same graph. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
+Open the Studio link printed in the terminal, select `rag_assistant`, enter your question in the **question** field and submit. The graph runs `research`, then `review`, which grades the answer, and then `investigate` when a metric fails, the agent gives no verified answer, or the answer reports an evidence gap (see [Investigate a user's answer](#investigate-a-users-answer)). Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`, and the `investigate` subgraph to see the investigator's model and tool calls. The result includes the answer, retrieval steps, review and monitoring run ID. To flag the answer, send a **reason** in the same thread instead of a question; the graph goes straight to `investigate` for that run. When the investigator finds a retrieval or citation problem, `research` runs once more with its hint and the new answer is reviewed (see below). The CLI runs the same graph. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
 
 When the research agent is about to give up after searches that were all filtered (an edition lookup or a publisher), and has no cited claims, it is sent back once to search without those filters: an outlook question can be answered by a news article rather than by the outlook editions. If a step after that search fails, it returns the earlier draft instead. The run summary counts these as `search_nudges`.
 
@@ -91,10 +107,10 @@ Run the complete unit suite, audit all 80 reference cases and exercise the four 
 ```sh
 uv run python -m unittest discover -s tests -t .
 uv run python -m evals.benchmarks
-uv run python -m evals.benchmarks.release_coverage
+uv run python -m evals.benchmarks.cpi_coverage
 ```
 
-For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking. Filing line items and requested release months reserve evidence for each available group. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
+For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking. Requested release months reserve evidence for each available edition. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
 
 ```sh
 uv run --group eval python -m evals.answer_quality --split development
@@ -116,7 +132,7 @@ The answer evaluation scores what the agent says. The [research agent evaluation
 
 | Metric | What it checks | Judge |
 | --- | --- | --- |
-| Tool correctness | The expected searches were made: publisher, monthly-release lookup and filing, compared exactly | No |
+| Tool correctness | The expected searches were made: publisher and monthly-release lookup, compared exactly | No |
 | Argument correctness | The search queries and other arguments suit the question; each call carries a description of what its parameters do | Yes |
 | Step efficiency | The run reached its answer without unnecessary steps | Yes |
 | Agent loop detection | No repeated identical calls or near-identical consecutive decisions | No |
@@ -133,7 +149,7 @@ Each run calls OpenAI and Cohere for the 11 answers, plus the judge for four of 
 
 ### Evaluate the investigator
 
-The [investigator evaluation](evals/agent/investigator/) checks whether the investigator finds the known cause of a failed answer. Its 13 [goldens](evals/agent/investigator/cases.py) are saved runs with a labelled cause, built the two ways failure-attribution benchmarks use: 7 real failures and 6 copies of a correct run broken on purpose. The real ones are 3 winter-heating answers (every search went to STEO editions instead of the EIA news articles) and 4 refusals from the development run, investigated as live review would, with no reference answer. The seeded ones are a judge error, a misstated figure, a search of the wrong publisher, evidence ranked below the cut-off, a justified refusal (BLS never published October 2025 CPI) and one left intact.
+The [investigator evaluation](evals/agent/investigator/) checks whether the investigator finds the known cause of a failed answer. Its 13 [goldens](evals/agent/investigator/cases.py) are saved runs with a labelled cause, built the two ways failure-attribution benchmarks use: 7 real failures and 6 copies of a correct run broken on purpose. The real ones are 3 winter-heating answers (two searched only STEO editions and one also searched EIA news with a title filter that returned nothing) and 4 refusals from the development run, investigated as live review would, with no reference answer. The seeded ones are a judge error, a misstated figure, a search of the wrong publisher, evidence ranked below the cut-off, a justified refusal (BLS never published October 2025 CPI) and one left intact.
 
 Besides reading the saved run, the investigator has two local, read-only lookups for telling whether evidence exists: `browse_catalog` lists archived titles, publishers, dates and editions, and `search_archive` is a keyword search across the whole archive that ignores the agent's filters. Both run on the keyword index with no API calls, return titles and short snippets rather than answers, and are capped at 3 per investigation.
 
@@ -156,7 +172,7 @@ The goldens are fixed files, so a run makes no searches or Cohere calls: it pays
 
 ### Evaluate the whole assistant
 
-The [paired evaluation](evals/assistant/) runs each benchmark question through the full `rag_assistant` graph as a user would: research, review, then investigation and one retry when review flags the answer. Like a real user question it carries no reference answer, so live review can only check faithfulness and whether the agent answered at all. Afterwards the benchmark reference grades the first and the final answer with the correctness rubric. A score between 0.6 and 0.8 is graded three times and the median kept. Each question is reported as:
+The [paired evaluation](evals/assistant/) runs each benchmark question through the full `rag_assistant` graph as a user would: research, review, then investigation and one retry when review flags the answer. Like a real user question it carries no reference answer, so live review can only check faithfulness and whether the agent answered at all. Afterwards the benchmark reference grades the first and the final answer with the correctness rubric. When the first score falls between 0.6 and 0.8 inclusive, the evaluator takes the median of three grades. If the assistant keeps the first answer after a retry, its original grade also serves as the final grade. Each question is reported as:
 
 | Result | Meaning |
 | --- | --- |
@@ -178,7 +194,7 @@ A run calls OpenAI and Cohere for every answer, the faithfulness judge for live 
 
 Submit a question to `rag_assistant` in LangGraph Studio or to the CLI. Each completed live answer includes a run ID, the metric scores and judge reasons, and any automatic diagnosis. Set `RAG_INVESTIGATE_THRESHOLDS` in the project `.env` to a JSON object mapping the metrics you care about to their minimum acceptable scores. The default is `{"faithfulness":0.7,"correctness":0.7}`. The other supported keys are `context_relevancy` and `answer_relevancy`. A score strictly below its threshold triggers one investigation covering all failed metrics for that answer. Two signals from the agent itself also trigger an investigation, even when every metric passes: no verified answer ("I couldn't verify an answer", or citations that failed), and a partial answer whose `Evidence gap:` line says what it could not support. Without a reference, faithfulness is the only judged check, and an answer that says nothing, or says only what it found, contradicts nothing. The investigator decides from the saved searches whether the evidence was within reach (retrieval, with a retry hint) or not published, in which case the refusal stands. If the retry returns no answer while the first attempt had cited findings, the user keeps the first answer. An empty object disables automatic triggers. Live grading and triggered investigations use paid model calls.
 
-**Retry.** When a diagnosis is `retrieval` or `answer_citation`, the investigator also writes a one-sentence `retry_hint` saying where to look, such as the publisher, release or evidence to re-read. The graph then asks the research agent the same question once more with that hint, and reviews the new answer. The result shows the retry's `answer` and `review`, and keeps the original answer, its review and the diagnosis in `first_attempt`. There is at most one retry per question: if the retry fails again, the graph stops. Other diagnoses (`evaluation`, `reranking`, `healthy`, `insufficient_evidence`) never retry. The hint is screened like a question, and it is withheld if it repeats a figure from your reference answer, so the grade stays meaningful. The retry is saved as its own run with `retry_of` and `retry_hint`, and the judge grades it against your original question. Benchmarks and agent evals never retry. A retry costs another research run and another round of judging.
+**Retry.** When a diagnosis is `retrieval` or `answer_citation`, the investigator also writes a one-sentence `retry_hint` saying where to look, such as the publisher, release or evidence to re-read. The graph then asks the research agent the same question once more with that hint, and reviews the new answer. The result shows the retry's `answer` and `review`, and keeps the original answer, its review and the diagnosis in `first_attempt`. There is at most one retry per question: if the retry fails again, the graph stops. Other diagnoses (`evaluation`, `reranking`, `healthy`, `insufficient_evidence`) never retry. The hint is screened like a question, and it is withheld if it repeats a figure from your reference answer, so the grade stays meaningful. The retry is saved as its own run with `retry_of` and `retry_hint`, and the judge grades it against your original question. The standalone answer and agent evaluations score the initial research run. The paired assistant evaluation includes the review and retry. A retry costs another research run and another round of judging.
 
 Faithfulness can be evaluated against the retrieved evidence. To evaluate correctness, give Studio an optional `reference_answer` or use `--reference-answer` in the CLI. The reference goes to the correctness judge after the research agent answers. Without a reference, the review marks correctness unavailable. Benchmark runs already supply reference answers and use their saved scores for automatic investigations.
 
@@ -190,26 +206,6 @@ uv run python -m scripts.rag_assistant.investigator_agent RUN_ID --reason "The a
 
 Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (override the parent with `RAG_LIVE_RUN_DIR`). It contains the saved answer, scores, and any diagnoses in `investigations/`. The report records the trigger, observed evidence, possible causes and missing evidence. Repeated identical triggers reuse the saved diagnosis. To investigate a benchmark answer manually, add `--run-dir data/answer-eval/runs/EXPERIMENT`. For older exports from a custom archive, add `--archive PATH`. New runs record the agent's tool calls in order, candidate and selected refs, and the evidence refs shown to each model call. Older runs can still be investigated using the evidence they saved.
 
-
-### FinanceBench pilot
-
-Run the external benchmark from the repository root with OpenAI and Cohere API keys. The first invocation downloads the filings, indexes their native PDF text with BM25 and OpenAI embeddings, runs the research graph and grades all four DeepEval metrics with Luna. Repeating the command resumes that experiment. Use a fresh `--run-dir` after changing the agent.
-
-```sh
-uv run --group eval python -m evals.financebench
-open data/answer-eval/runs/financebench-pilot-v4/report.html
-```
-
-The pilot takes nine domain-relevant, eight metrics-generated and eight novel-generated questions, ordered within each group by the SHA-256 of the upstream question ID. All 25 questions search the same 24 full filings in `data/financebench/pilot-v1/`. Only the original question goes to the agent. The report checks the first five distinct physical pages shown to the agent against the human evidence labels, then checks whether one returned passage contains a whole annotated excerpt from its source page. The latter is a strict text match and can miss a correct table row inside a long annotation. The detailed per-question checks are in `retrieval.jsonl`.
-
-Before serving a filing, preparation finds financial statement and segment headings and extracts the detected table rows locally. It builds a searchable row index alongside the archive, with the physical page, table, row and available units for each citation. The agent can search multiple accounting line items within an issuer and preferred reporting period. Narrative questions still use hybrid passage search within those filings.
-
-The original 25-question Luna run (`financebench-pilot-v1`) found an annotated page in the first five distinct pages on 19 questions and all annotated pages on 16. At the 0.70 DeepEval threshold, 11 answers passed correctness and none passed context relevance. Seven final answers reported that local table extraction was still pending. A fresh run of those seven with the original agent and a warm table cache passed correctness on two.
-
-The Luna baseline before live Cohere reranking (`financebench-pilot-v3`) passed correctness on 18/25 questions and context relevance on 9/25 at the same 0.70 threshold. An annotated page appeared in the first five distinct pages for 21/25 questions, and all annotated pages appeared for 20/25. Of the seven previously pending cases, 6 passed correctness. The full run produced 0 answers reporting pending extraction. These 25 development cases were inspected while improving retrieval. A fresh sample is needed to assess generalization.
-
-The public FinanceBench sample is by Islam et al. (2023). Its dataset card specifies CC BY-NC 4.0. The downloader pins the upstream revision and keeps the questions, filings, and generated results under the ignored data directory. [Authors’ repository](https://github.com/patronus-ai/financebench) · [Dataset card](https://huggingface.co/datasets/PatronusAI/financebench)
-
 ## Where things live
 
 | Task | Location |
@@ -218,10 +214,10 @@ The public FinanceBench sample is by Islam et al. (2023). Its dataset card speci
 | Extend a collector or parse evidence | [Source collectors](scripts/ingestion/collectors/), [evidence preparation](scripts/ingestion/evidence.py), and [archive schema](scripts/ingestion/storage.py) |
 | Change chunking, the passage export, or embedding | [Indexing](scripts/indexing/) and [indexing guide](docs/indexing.md) |
 | Change keyword search, dense retrieval, fusion, or reranking | [Retrieval modules](scripts/retrieval/) |
-| Change how CPI editions, STEO editions, or corporate filings are indexed and looked up | [Source-specific handling](scripts/sources/) |
+| Change how CPI and STEO editions are indexed and looked up | [Source-specific handling](scripts/sources/) |
 | Change the agent, citation checks, or privacy rules | [Graph wiring](scripts/rag_assistant/research_agent/agent.py), [citation checks](scripts/rag_assistant/research_agent/utils/citations.py), and [security patterns](scripts/security_patterns.py) |
 | Change the relevance rubric or answer metrics | [Retrieval evaluation](evals/retrieval.py) and [answer evaluation](evals/answer_quality/) |
-| Change or audit the benchmark questions | [Energy and economics benchmark](evals/benchmarks/) and [FinanceBench pilot](evals/financebench/) |
+| Change or audit the benchmark questions | [Energy and economics benchmark](evals/benchmarks/) |
 | Change the agent evaluations' goldens or metrics | [Research agent](evals/agent/research/) and [investigator](evals/agent/investigator/) evaluations |
 | Inspect a passage or compare rankings interactively | [Notebooks](notebooks/) and [Python walkthroughs](examples/) |
 | Check behavior locally | [Unit tests](tests/) |

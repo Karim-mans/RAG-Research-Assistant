@@ -1,7 +1,7 @@
 """Goldens: development-split questions with the searches a well-behaved agent makes.
 
-Expected calls list only the structured search fields (see agent.structured): publisher, monthly-release
-lookup and filing. ArgumentCorrectness judges the free-text query instead.
+Expected calls list only the structured search fields (see agent.structured): publisher and monthly-release
+lookup. ArgumentCorrectness judges the free-text query instead.
 """
 
 from deepeval.dataset import EvaluationDataset, Golden

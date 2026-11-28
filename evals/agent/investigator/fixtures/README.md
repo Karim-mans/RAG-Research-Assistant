@@ -1,7 +1,7 @@
 # Investigator eval fixtures
 
-- `runs.jsonl`: four live research-agent runs copied unchanged from `data/answer-eval/live/` on 2026-11-27. Three answer the winter heating question and failed review: every search went to STEO editions instead of the EIA news articles that carry the Winter Fuels Outlook. The fourth, US CPI for April 2025, is correct, and the seeded cases in `../cases.py` break copies of it.
-- `triggers.json`: the trigger each winter run was investigated with: the saved investigation's trigger or, for the retry, the metric trigger built from its scores.
+- `runs.jsonl` contains eight saved runs. Two winter-heating runs searched only STEO editions. A third also searched EIA news but filtered out the relevant article by title. Four development runs declined to answer. The April 2025 US CPI run supplies the starting point for the seeded cases in [cases.py](../cases.py).
+- `triggers.json` records what prompted each real investigation, including user feedback, failed metrics and refusals.
 - `passages.json`: seven CPI passages from the passage corpus, screened with `evidence_for_model` exactly as the agent shows them. The seeded cases use them as wrong-publisher evidence and as ranked-out candidates.
 
 The investigator's `inspect_chunk` still reads today's archive (`data/eia.sqlite3`), so a rechunked archive can change what it sees there.

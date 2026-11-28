@@ -289,7 +289,7 @@ class InvestigationTriggersTest(unittest.TestCase):
 
         self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
         metric = Mock(score=1.0, reason="Consistent.")
-        judge = self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}))
+        self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}))
         self.diagnose.return_value = Diagnosis(stage="retrieval", evidence="The article exists.",
                                                retry_hint="Search EIA news for the Q3 margins article.")
         result = pipeline(Mock(), Mock()).invoke({"question": "Why did refinery margins rise?"})

@@ -13,21 +13,10 @@ class MonthlyReleases(BaseModel):
     steo_section: Literal["report", "overview", "workbook"] | None = Field(default=None, description="Optional EIA asset. Choose overview for the headline market indicators table or workbook for spreadsheet cells.")
 
 
-class FilingSearch(BaseModel):
-    company: str = Field(min_length=1, description="Company named in the question. Use its full name when known.")
-    period: str | None = Field(default=None, pattern=r"^\d{4}(Q[1-4])?$",
-                               description="Preferred filing period, e.g. 2023 or 2023Q2. A filing can cover several years.")
-    statement: Literal["balance", "income", "cash_flow", "segments"] | None = Field(default=None,
-                                description="Set when all requested rows come from one statement.")
-    line_items: list[str] = Field(default_factory=list, max_length=6,
-                                  description="One label per needed input, such as net income or purchases of equipment. Leave empty for narrative questions.")
-
-
 class Search(BaseModel):
     query: str
-    source_id: str | None = Field(default=None, description="Publisher ID if known: bls, ons, fed, boe, eia_news, eia_steo, ofgem, clew, or company_filings for corporate financial reports.")
+    source_id: str | None = Field(default=None, description="Publisher ID if known: bls, ons, fed, boe, eia_news, eia_steo, ofgem or clew.")
     monthly_releases: MonthlyReleases | None = Field(default=None, description="Search within each named EIA outlook edition, or read each monthly bulletin opening. Requires a publisher.")
-    filing: FilingSearch | None = Field(default=None, description="Use for questions about a company's financial reports. Scopes passages and searches verified statement rows.")
 
 
 class Read(BaseModel):

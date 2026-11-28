@@ -30,15 +30,10 @@ ABSENT = {("bls", "2025-10")}
 class StructuredCallTests(unittest.TestCase):
     def test_only_the_exactly_compared_fields_remain(self):
         call = ToolCall(name="search_articles", input_parameters={
-            "query": "UK CPI", "source_id": "ons", "filing": None,
+            "query": "UK CPI", "source_id": "ons",
             "monthly_releases": {"release_family": "consumer_price_index", "title_contains": None,
                                  "months": ["2025-12", "2025-02"], "steo_section": None}})
         self.assertEqual(structured(call).input_parameters, cpi("ons", "2025-02", "2025-12").input_parameters)
-        filing = ToolCall(name="search_articles", input_parameters={
-            "query": "capex", "source_id": "company_filings",
-            "filing": {"company": "3M", "period": "2018", "statement": None, "line_items": ["capital expenditure"]}})
-        self.assertEqual(structured(filing).input_parameters,
-                         {"source_id": "company_filings", "filing": {"company": "3M", "period": "2018"}})
         self.assertEqual(structured(ToolCall(name="read_context", input_parameters={"ref": "P2.1"})).input_parameters, {})
         self.assertEqual(structured(ToolCall(name="search_articles", input_parameters={"query": "gas"})).input_parameters, {})
 

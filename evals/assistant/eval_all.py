@@ -69,8 +69,9 @@ def outcome(first_pass, final_pass, investigated, retried, first_score=None, fin
         return "rescued"
     if retried and first_pass and not final_pass:
         return "degraded"
-    if retried and first_score is not None and final_score is not None and final_score < first_score:
-        return "worse"  # still failing, but the retry lowered the score
+    if retried and not first_pass and not final_pass:
+        if first_score is not None and final_score is not None and final_score < first_score:
+            return "worse"
     if not first_pass and not investigated:
         return "missed"
     if investigated and first_pass:
@@ -85,7 +86,7 @@ def paired_row(case, result, seconds, live_dir, make_metric):
     investigated = bool(first or review.get("investigation"))
     first_row = saved_answer(live_dir, first["run_id"] if first else result["run_id"])
     first_score, first_reason, first_scores = grade(first_row, case["expected_answer"], make_metric)
-    if first:
+    if result["run_id"] != first_row["run_id"]:
         final_score, final_reason, final_scores = grade(saved_answer(live_dir, result["run_id"]), case["expected_answer"],
                                                         make_metric)
     else:

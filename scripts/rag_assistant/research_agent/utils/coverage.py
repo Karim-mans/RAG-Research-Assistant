@@ -86,8 +86,8 @@ One passage can support multiple parts. Copy short exact quotes and refs for ans
 For missing parts use empty support and give one focused search for the relevant source, measure and period.
 A proxy for the requested measure or a revision against a different baseline cannot support that part.
 If a targeted search repeatedly returned the wrong publication, change the lookup scope. Use archive-wide
-hybrid search (null source_id, monthly_releases and filing) with the relevant publication and topic when
-the publisher channel is uncertain. Keep issuer scope for corporate filings. Treat any search constraints
+hybrid search (null source_id and monthly_releases) with the relevant publication and topic when
+the publisher channel is uncertain. Treat any search constraints
 introduced by the agent as hypotheses. The original question determines what the user requested."""
 
 
@@ -161,7 +161,7 @@ def review_draft(model, run, question, draft, passages):
 def recovery_search(followup, searches):
     """Use hybrid retrieval if a monthly lookup lacks a publisher or repeats an exhausted scope."""
     editions = followup.monthly_releases
-    if not editions or followup.filing:
+    if not editions:
         return followup
     attempted = set()
     for search in searches.values():

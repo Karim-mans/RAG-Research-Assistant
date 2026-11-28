@@ -1,4 +1,4 @@
-"""Select failed metrics and persist a single-run investigation for either trigger."""
+"""Decide when a run is investigated (a failed metric, no verified answer, a stated gap or user feedback) and save it."""
 
 from hashlib import sha256
 import json
@@ -52,10 +52,6 @@ def dispatch(folder, run_id, trigger, *, archive=None, agent=None, **comparison)
     from ..agent import investigate
 
     comparison = {k: v for k, v in comparison.items() if v is not None}
-    manifest = folder / "financebench.json"
-    if not archive and manifest.is_file() and json.loads(manifest.read_text()).get("dataset") == "FinanceBench":
-        from evals.financebench.prepare import ARCHIVE
-        archive = ARCHIVE
     encoded = json.dumps([run_id, trigger, str(archive or ""), comparison], sort_keys=True, default=str)
     target = folder / "investigations" / (sha256(encoded.encode()).hexdigest() + ".json")
     target.parent.mkdir(parents=True, exist_ok=True)

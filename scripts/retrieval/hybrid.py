@@ -90,8 +90,8 @@ def hybrid_search(collection, query, keyword_path, *, filters=None, candidates=C
             tokens = bm25s.tokenize(query, return_ids=False, **TOKEN_OPTIONS)[0]
             keyword = keyword_hits(model, db, tokens, candidates, snapshots)
         keyword_ms = (perf_counter() - start) * 1000
-    elif filters and (filters.published_from or filters.published_through or filters.snapshots is not None):
-        raise ValueError("Build the keyword index to use publication-date or snapshot filters.")
+    elif filters and (filters.published_from or filters.published_through):
+        raise ValueError("Build the keyword index to use publication-date filters.")
     start = perf_counter()
     vector = vector_hits(collection, query, candidates, snapshots, query_embedding,
                          source_id=filters.source_id if filters else None)

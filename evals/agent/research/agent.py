@@ -18,12 +18,11 @@ DESCRIPTIONS = {
         "Searches the indexed archive. `query` ranks passages; it does not limit which editions are read. "
         "`source_id` limits the publisher. `monthly_releases.months` chooses which monthly editions are fetched, so "
         "one call covers every listed month, and `release_family`, `title_contains` and `steo_section` narrow those "
-        "editions. `filing` scopes a company's financial reports."),
+        "editions."),
     "read_context": "Reads the paragraphs around a passage an earlier search returned, given its ref.",
     "inspect_pdf_table": "Reads the extracted table rows on the PDF page of a passage an earlier search returned.",
     "read_workbook_cells": "Reads cell ranges on one sheet of a workbook an earlier search returned.",
 }
-FILING_FIELDS = ("company", "period", "statement")
 
 
 def run(question, collection, archive=None):
@@ -37,7 +36,7 @@ def run(question, collection, archive=None):
 
 
 def structured(call):
-    """Keep the search fields that ToolCorrectness compares exactly: publisher, release lookup and filing."""
+    """Keep the search fields that ToolCorrectness compares exactly: publisher and release lookup."""
     if call.name != "search_articles":
         return ToolCall(name=call.name, input_parameters={})
     args = call.input_parameters
@@ -45,6 +44,4 @@ def structured(call):
     if releases := args.get("monthly_releases"):
         releases = {**releases, "months": sorted(releases.get("months") or [])}
         fields["monthly_releases"] = {k: releases[k] for k in RELEASE_FIELDS if releases.get(k)}
-    if filing := args.get("filing"):
-        fields["filing"] = {k: filing[k] for k in FILING_FIELDS if filing.get(k)}
     return ToolCall(name=call.name, input_parameters={k: v for k, v in fields.items() if v})

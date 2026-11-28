@@ -1,0 +1,187 @@
+{
+  "assistant": {
+    "run_id": "20261128T022053Z",
+    "split": "release",
+    "date_utc": "2026-11-28",
+    "version_note": "The run used the search tool schema before the corporate-filings option was removed. The run summary did not record a Git revision.",
+    "answer_model": "gpt-6-luna",
+    "reranker": "rerank-v5.0-pro",
+    "judge": "gpt-6-luna",
+    "judge_rubric": "correctness-v3",
+    "correctness_pass_threshold": 0.7,
+    "counts": {
+      "questions": 20,
+      "errors": 0,
+      "first_pass": 14,
+      "final_pass": 15,
+      "investigated": 5,
+      "retried": 1,
+      "rescued": 1,
+      "degraded": 0,
+      "worse": 0,
+      "unneeded": 3,
+      "missed": 4,
+      "unchanged": 12,
+      "kept_first": 0
+    },
+    "cases": [
+      {
+        "id": "autumn-policy-timeline",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unchanged"
+      },
+      {
+        "id": "uk-energy-risk-majority",
+        "first_correctness": 0.6,
+        "final_correctness": 0.6,
+        "result": "missed"
+      },
+      {
+        "id": "uk-inflation-forecast-boundary",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unneeded"
+      },
+      {
+        "id": "october-gb-fuel-vat",
+        "first_correctness": 0.9,
+        "final_correctness": 0.9,
+        "result": "unchanged"
+      },
+      {
+        "id": "energy-forecast-revision",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unchanged"
+      },
+      {
+        "id": "steo-shares",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unchanged"
+      },
+      {
+        "id": "forecast-history-boundary",
+        "first_correctness": 0.0,
+        "final_correctness": 1.0,
+        "result": "rescued"
+      },
+      {
+        "id": "forecast-not-outturn",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unchanged"
+      },
+      {
+        "id": "hormuz-denominators",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unchanged"
+      },
+      {
+        "id": "chokepoints-recovery",
+        "first_correctness": 0.5,
+        "final_correctness": 0.5,
+        "result": "missed"
+      },
+      {
+        "id": "brazil-imports-solar",
+        "first_correctness": 0.8,
+        "final_correctness": 0.8,
+        "result": "unchanged"
+      },
+      {
+        "id": "mexico-volume-value",
+        "first_correctness": 0.6,
+        "final_correctness": 0.6,
+        "result": "missed"
+      },
+      {
+        "id": "lng-actual-capacity",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unneeded"
+      },
+      {
+        "id": "hydro-geography",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unchanged"
+      },
+      {
+        "id": "nuclear-capacity-vs-exports",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unchanged"
+      },
+      {
+        "id": "nuclear-reactors-ranking",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unchanged"
+      },
+      {
+        "id": "outage-comparability",
+        "first_correctness": 0.8,
+        "final_correctness": 0.8,
+        "result": "unchanged"
+      },
+      {
+        "id": "outage-address",
+        "first_correctness": 1.0,
+        "final_correctness": 1.0,
+        "result": "unneeded"
+      },
+      {
+        "id": "supply-forecast-geography",
+        "first_correctness": 0.5,
+        "final_correctness": 0.5,
+        "result": "unchanged"
+      },
+      {
+        "id": "oil-growth-production-decline",
+        "first_correctness": 0.6,
+        "final_correctness": 0.6,
+        "result": "missed"
+      }
+    ]
+  },
+  "retrieval": {
+    "split": "development",
+    "configuration": "5d01080403f0005cc36b",
+    "experiment": "development-final-2",
+    "index_generation": "d1364e5561214768a24006a825e7483e",
+    "embedding": "text-embedding-3-small",
+    "reranker": "rerank-v5.0-pro",
+    "eligible_questions": 37,
+    "fully_judged_questions": 25,
+    "unjudged_question_passage_pairs": 30,
+    "means_over_fully_judged_questions": {
+      "BM25": {
+        "nDCG@5": 0.329,
+        "Hit@5": 0.52,
+        "Fact coverage@5": 0.37,
+        "All facts@5": 0.2
+      },
+      "Dense": {
+        "nDCG@5": 0.343,
+        "Hit@5": 0.44,
+        "Fact coverage@5": 0.283,
+        "All facts@5": 0.16
+      },
+      "RRF": {
+        "nDCG@5": 0.394,
+        "Hit@5": 0.64,
+        "Fact coverage@5": 0.423,
+        "All facts@5": 0.24
+      },
+      "Rerank": {
+        "nDCG@5": 0.594,
+        "Hit@5": 0.76,
+        "Fact coverage@5": 0.57,
+        "All facts@5": 0.36
+      }
+    }
+  }
+}

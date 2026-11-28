@@ -21,12 +21,11 @@ class Passage:
 
 @dataclass(frozen=True)
 class SearchFilters:
-    """Publisher, publication-date and snapshot limits, resolved against the corpus's releases table."""
+    """Publisher and publication-date limits, resolved against the corpus's releases table."""
 
     source_id: str | None = None
     published_from: str | None = None
     published_through: str | None = None
-    snapshots: tuple[int, ...] | None = None
 
     def __post_init__(self):
         for value in (self.published_from, self.published_through):
@@ -42,9 +41,6 @@ class SearchFilters:
             if value is not None:
                 conditions.append(condition)
                 values.append(value)
-        if self.snapshots is not None:
-            conditions.append("snapshot_id IN (SELECT value FROM json_each(?))")
-            values.append(json.dumps(self.snapshots))
         if not conditions:
             return None
         sql = "SELECT snapshot_id FROM releases WHERE " + " AND ".join(conditions)

@@ -1,4 +1,4 @@
-"""Answer a research question with a LangGraph agent and the indexed article evidence."""
+"""Answer a research question with the full assistant: research, review, and investigation of a failed answer."""
 
 import argparse
 import json

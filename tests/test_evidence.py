@@ -2,7 +2,6 @@ from contextlib import closing
 from datetime import date
 from io import BytesIO
 from pathlib import Path
-import json
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest

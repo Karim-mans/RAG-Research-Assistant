@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from evals.benchmarks.release_coverage import CASES, TRUTH, EvidenceSeen, check
+from evals.benchmarks.cpi_coverage import CASES, TRUTH, EvidenceSeen, check
 from scripts.rag_assistant.research_agent.utils.citations import cited_answer
 from scripts.rag_assistant.research_agent.utils.objects import Citation, Claim, Finish
 from scripts.sources.cpi import monthly_metadata

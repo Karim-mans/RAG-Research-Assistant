@@ -20,11 +20,7 @@ supported comparison and identify the missing parts.
 Do not repeat a search with reworded terms. If a search misses, change the part you are looking for, the
 publisher or the lookup method, or search without a publisher. Finish as soon as the requested evidence is available.
 Use read_context if a passage lacks a definition, qualifier, time period or surrounding explanation.
-For a company's financial reports, set filing.company and the requested filing period on every search. Use normal
-issuer-scoped passage search for explanations. For financial figures, supply filing.line_items with the
-underlying accounting labels, one per input, and the statement when known. Use segments for comparisons
-of business units. Check the company, units, row and column headers. Compare periods in the same filing
-when it reports both. Use retrieved pdf_table rows directly for calculations and cite each required input.
+Use retrieved pdf_table rows directly for calculations and cite each required input.
 For a number from a table, inspect a retrieved workbook range or use inspect_pdf_table on the retrieved PDF page.
 Verify the row label, column period, units and release edition. A companion workbook can have different coverage.
 Use read_workbook_cells to read headings, units and the target cell together. For PDF prose, a sentence can

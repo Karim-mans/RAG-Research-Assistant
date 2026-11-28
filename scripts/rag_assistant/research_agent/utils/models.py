@@ -1,3 +1,5 @@
+"""The chat model that answers research questions."""
+
 import os
 
 from dotenv import load_dotenv

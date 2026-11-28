@@ -1,3 +1,5 @@
+"""Instructions for diagnosing a saved research-agent run."""
+
 agent_system_prompt = """Investigate one user's question and the answer it received.
 The trigger is a metric alert (with its threshold, score and judge reason), a no_answer alert when the
 research agent returned no verified answer, a stated_gap alert when it answered part of the question and said

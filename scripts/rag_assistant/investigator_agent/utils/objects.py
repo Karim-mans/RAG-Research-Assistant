@@ -1,3 +1,5 @@
+"""The investigator's diagnosis and the run observations its tools return."""
+
 import re
 from typing import Literal
 

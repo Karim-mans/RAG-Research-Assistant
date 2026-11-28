@@ -16,9 +16,9 @@ from openai import OpenAI
 
 from scripts import monitoring
 from scripts.rag_assistant.research_agent.runner import ask
-from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT, cited_answer
+from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
-from scripts.rag_assistant.research_agent.utils.objects import Claim, Finish
+from scripts.rag_assistant.research_agent.utils.objects import Finish
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
 from scripts.rag_assistant.research_agent.utils import evidence
 
@@ -397,7 +397,6 @@ class AgentTests(unittest.TestCase):
 
     def test_coverage_uses_metadata_for_a_reported_missing_edition(self):
         from scripts.rag_assistant.research_agent.utils.coverage import check
-        from scripts.rag_assistant.research_agent.utils.objects import Finish
 
         needs = [{"detail": f"US annual CPI in {m}", "cpi_publisher": "bls", "month": m}
                  for m in ("2025-09", "2025-10")]
@@ -425,7 +424,6 @@ class AgentTests(unittest.TestCase):
 
     def test_coverage_requires_fresh_evidence_for_a_previous_miss(self):
         from scripts.rag_assistant.research_agent.utils.coverage import Resolution, unresolved_parts
-        from scripts.rag_assistant.research_agent.utils.objects import Finish
 
         run_review = {"needs": [{"detail": "October household bills"}], "outstanding": [0],
                       "prior_refs": ["P1"], "findings": [{"part": 0, "status": "missing"}]}
@@ -439,7 +437,6 @@ class AgentTests(unittest.TestCase):
 
     def test_coverage_budget_exhausted_permits_only_revision(self):
         from scripts.rag_assistant.research_agent.utils.coverage import check
-        from scripts.rag_assistant.research_agent.utils.objects import Finish
 
         run = monitoring.AgentRun("offline", retrievals=4, coverage={"needs": [
             {"detail": "household costs", "cpi_publisher": None, "month": None}]})

@@ -37,7 +37,7 @@ class PassageTests(unittest.TestCase):
         full = "Exports fell. " * 50
         size = len(self.encoding.encode_ordinary("Oil\n\n" + full.strip()))
         with patch.object(chunking, "TOKEN_LIMIT", size):
-            first, second = chunking.chunks_with_overlap("Oil", ["Prior fact.", full], None, self.encoding)
+            _, second = chunking.chunks_with_overlap("Oil", ["Prior fact.", full], None, self.encoding)
         self.assertEqual((second.overlap, second.paragraph_start), ("", 2))
         for tail in ("demand " * 55 + "increased.", "Preliminary estimate"):
             with self.subTest(tail=tail):

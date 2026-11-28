@@ -18,7 +18,6 @@ TRIGGERS = json.loads((FIXTURES / "triggers.json").read_text())
 PASSAGES = json.loads((FIXTURES / "passages.json").read_text())
 
 APRIL = "889be00d-5e69-45f0-895f-8b4ebf04a9a4"
-BLS_SOURCE = "\n\n[P2181.page-1.1] Consumer Price Index — April 2025 · 2025-05-13 · snapshot 2181 · PDF p. 1"
 # The October Winter Fuels Outlook article's wording, which a hint must not hand to the research agent.
 WINTER_REFERENCE = ("similar to or milder", "broadly similar")
 WINTER_EXPLANATION = (
@@ -83,8 +82,7 @@ def wrong_publisher():
         actual_answer=f"{statement} [P317.1]\n\n[P317.1] Consumer price inflation, UK: April 2025 · 2025-05-21 · snapshot 317",
         tool_calls=[{"name": "search_articles", "args": {"query": query, "source_id": "ons",
                                                           "monthly_releases": {**requested["monthly_releases"],
-                                                                               "title_contains": None, "steo_section": None},
-                                                          "filing": None}},
+                                                                               "title_contains": None, "steo_section": None}}},
                     finish("P317.1", quote, statement)],
         context=[PASSAGES["P317.1"]],
         searches={"search-1": search("monthly_releases", "ons", query, ["P317.1"], ["P317.1"], ["P317.1"], requested)},
@@ -110,8 +108,7 @@ def reranked_out():
         actual_answer=f"{statement} [P2182.page-1.1]\n\nLimitation: {limitation}\n\n"
                       "[P2182.page-1.1] Consumer Price Index — March 2025 · 2025-04-10 · snapshot 2182 · PDF p. 1",
         outcome="cited_answer",
-        tool_calls=[{"name": "search_articles", "args": {"query": query, "source_id": "bls", "monthly_releases": None,
-                                                          "filing": None}},
+        tool_calls=[{"name": "search_articles", "args": {"query": query, "source_id": "bls", "monthly_releases": None}},
                     finish("P2182.page-1.1", "Over the last 12 months, the all items index increased 2.4 percent",
                            statement, limitation)],
         context=[PASSAGES[ref] for ref in selected],
@@ -135,8 +132,7 @@ def october_not_published():
         actual_answer="I couldn’t verify an answer from the passages retrieved for this question.",
         tool_calls=[{"name": "search_articles", "args": {"query": query, "source_id": "bls",
                                                           "monthly_releases": {**requested["monthly_releases"],
-                                                                               "title_contains": None, "steo_section": None},
-                                                          "filing": None}},
+                                                                               "title_contains": None, "steo_section": None}}},
                     {"name": "finish_answer", "args": {"claims": [], "limitation": "No October 2025 release was found."}}],
         context=["2025-10: no matching title or edition"],
         searches={"search-1": {**search("monthly_releases", "bls", query, [], [], [], requested),
