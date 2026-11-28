@@ -26,8 +26,22 @@ jobs:
       - name: Validate the release scorecard
         run: uv run --locked --offline python -m json.tool docs/evaluation-results.json > /dev/null
 
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the image and wait for Studio
+        run: docker compose up --build --wait --wait-timeout 180
+      - name: Check the CLI and PDF dependencies
+        run: |
+          docker compose exec -T assistant python -m scripts.rag_assistant --help
+          docker compose exec -T assistant python -c "from docling.document_converter import DocumentConverter"
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs
+
   release:
-    needs: test
+    needs: [test, docker]
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:

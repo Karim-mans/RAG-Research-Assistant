@@ -136,7 +136,14 @@ def _upgrade_snapshots(db):
 
 def asset_path(path, data_dir):
     path = Path(path)
-    return data_dir.joinpath(*path.parts[1:]) if path.parts[:1] == ("data",) else path
+    if path.parts[:1] == ("data",):
+        return data_dir / path.relative_to("data")
+    # Older archives can contain absolute paths from the machine that collected them.
+    if path.is_absolute() and not path.exists():
+        for parent in path.parents:
+            if parent.name == "data":
+                return data_dir / path.relative_to(parent)
+    return path
 
 
 def _migrate_assets(db):
@@ -225,8 +232,9 @@ def store_asset(db, data_dir, source, kind, url, raw, directory, filename, metad
     """Keep each published version and register its location, including on retry."""
     digest = hashlib.sha256(raw).hexdigest()
     path = _write_asset(data_dir / directory, filename, raw, digest)
+    stored_path = Path("data") / path.relative_to(data_dir)
     stamp = datetime.now(timezone.utc).isoformat()
     with db:
         db.execute("INSERT OR IGNORE INTO source_assets VALUES (?, ?, ?, ?, ?, ?, ?)",
-                   (source, kind, url, digest, str(path), stamp, json.dumps(metadata, sort_keys=True)))
+                   (source, kind, url, digest, str(stored_path), stamp, json.dumps(metadata, sort_keys=True)))
     return path, digest, stamp

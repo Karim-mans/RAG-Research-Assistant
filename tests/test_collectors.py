@@ -13,7 +13,7 @@ from scripts.ingestion.collectors import bls, eia_news, eia_steo, fed, ons
 from scripts.ingestion.collectors.ons import read_bulletin
 from scripts.ingestion.common import Collection
 from scripts.ingestion.evidence import unprepared_files
-from scripts.ingestion.storage import prepare_database, store_asset
+from scripts.ingestion.storage import asset_path, prepare_database, store_asset
 
 
 class CollectorTest(unittest.TestCase):
@@ -61,7 +61,7 @@ class CollectorTest(unittest.TestCase):
                 bls.collect(run)
             row = db.execute("SELECT metadata_json->>'$.title', local_path FROM source_assets").fetchone()
             self.assertEqual(row[0], "New release title")
-            self.assertEqual(Path(row[1]).read_bytes(), raw)
+            self.assertEqual(asset_path(row[1], Path(tmp)).read_bytes(), raw)
 
     def test_steo_ingests_a_report_without_a_selected_metric_or_workbook(self):
         listing = b"<table><tr><td>April 2025</td><td>04/10/2025</td><td><a href='report.pdf'>Report</a></td></tr></table>"
@@ -113,7 +113,7 @@ class CollectorTest(unittest.TestCase):
                                  WHERE source_id='ons' AND kind='index_series' ORDER BY 1""").fetchall()
             self.assertEqual([series for series, _ in rows], ["D7G7", "L55O"])
             for series, path in rows:
-                self.assertEqual(json.loads(Path(path).read_bytes())["description"]["cdid"], series)
+                self.assertEqual(json.loads(asset_path(path, Path(tmp)).read_bytes())["description"]["cdid"], series)
 
     def test_ons_accepts_a_bulletin_without_the_expected_title_or_rate_phrasing(self):
         raw = b"<main><h1>A newly titled release</h1><p>The measurement method changed.</p></main>"
@@ -142,6 +142,18 @@ class CollectorTest(unittest.TestCase):
             self.assertEqual([call.args[1] for call in ocr.call_args_list], [1, 2])
             _, revised = pdf.parse_download(source([120]), "source.pdf", Path(tmp))
             self.assertNotEqual(revised, path)
+
+    def test_asset_paths_survive_moving_an_archive(self):
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            data = Path(tmp) / "data"
+            original, _, _ = store_asset(db, data, "ons", "index_series", "https://example.org/series",
+                                         b"{}", Path("research_sources/ons"), "D7G7.json", {})
+            stored = db.execute("SELECT local_path FROM source_assets").fetchone()[0]
+            self.assertEqual(Path(stored), original.relative_to(tmp))
+            moved = data.rename(Path(tmp) / "mounted")
+            for path in (stored, original):
+                self.assertEqual(asset_path(path, moved).read_bytes(), b"{}")
 
     def test_asset_revision_keeps_both_files_and_retries_deduplicate(self):
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:

@@ -26,14 +26,27 @@ dependencies = [
     "pypdfium2>=5,<6",
     "python-dotenv>=1,<2",
     "tiktoken>=0.9,<1",
+    "torch; sys_platform == 'linux'",
+    "torchvision; sys_platform == 'linux'",
 ]
 
 [dependency-groups]
 dev = [
+    { include-group = "studio" },
     "httpx>=0.28,<1",
     "ipykernel>=7,<8",
     "ipython>=9,<10",
-    "langgraph-cli[inmem]>=0.4.43,<0.5",
     "pandas>=2.1.4,<4",
 ]
+studio = ["langgraph-cli[inmem]>=0.4.43,<0.5"]
 eval = []
+
+# The local assistant uses CPU inference for PDF layout and table extraction.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+torchvision = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

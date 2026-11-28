@@ -47,6 +47,27 @@ To see the first-stage hybrid results on their own, use `uv run python -m script
 
 [agent.py](scripts/rag_assistant/research_agent/agent.py) wires the four nodes together. In [nodes.py](scripts/rag_assistant/research_agent/utils/nodes.py), `decide` binds the available tools to the [chat model](scripts/rag_assistant/research_agent/utils/models.py) and calls it with the conversation in `state["messages"]`. The graph routes each tool call to `search`, `read`, or `finish`. A failed citation check gives the model one chance to correct the answer. The [runner](scripts/rag_assistant/research_agent/runner.py) screens the question and supplies the index and monitoring context for each run.
 
+## Run with Docker
+
+From the repository root, start the assistant with Docker Desktop or Docker Engine and Compose v2.24 or later.
+
+```sh
+mkdir -p data
+docker compose up --build --wait
+```
+
+Open [LangGraph Studio](https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024), select `rag_assistant` and enter a question. Compose binds the server to localhost, reads API keys from your local `.env` at runtime and mounts `./data` for the archive, indexes and evaluation results. Existing indexes are available immediately. Studio threads persist in a Docker volume. The first build downloads the CPU libraries for PDF extraction.
+
+You can also use the CLI from the running container:
+
+```sh
+docker compose exec assistant python -m scripts.indexing --query "natural gas storage" --keyword-only -k 3
+docker compose exec assistant python -m scripts.rag_assistant "What changed between the October and December winter heating outlooks?"
+docker compose down
+```
+
+For an empty archive, follow the collection and indexing commands in [Run it locally](#run-it-locally), replacing `uv run python` with `docker compose run --rm assistant python`. To run an evaluation, use the same module and flags, for example `docker compose run --rm assistant python -m evals.benchmarks --split development`. On Linux the mounted `data/` directory must be writable by the container user (UID 1000).
+
 ## Run in LangGraph Studio
 
 Start the local development server from the repository root with the same `.env` and indexes as the CLI.
@@ -208,7 +229,7 @@ Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (ove
 
 ## CI and releases
 
-GitHub Actions runs the offline test suite and validates the evaluation scorecard on branch pushes, pull requests, and version tags. To publish the first release, merge the tested changes into `main`, then tag that commit:
+GitHub Actions runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on branch pushes, pull requests, and version tags. To publish the first release, merge the tested changes into `main`, then tag that commit:
 
 ```sh
 git switch main
