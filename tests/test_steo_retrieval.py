@@ -4,7 +4,6 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from scripts.ingestion.storage import SOURCE_ASSETS_SQL
 from scripts.rag_assistant.research_agent.utils.citations import verified_source
@@ -36,9 +35,9 @@ class SteoRetrievalTests(unittest.TestCase):
                 meta = dict(snapshot_id=sid, source_id="eia_steo", canonical_url=url, published_on=day, title=name)
                 records.append(Passage(f"asset:{sid}:1", text, meta))
             records.append(Passage("asset:5:1", "January gas prices", dict(meta, snapshot_id=5, source_id="eia_news")))
-        corpus = root / "passages.sqlite3"
-        save_corpus(corpus, records)
-        build_keyword_index(self.keywords, corpus)
+        self.records, self.corpus = records, root / "passages.sqlite3"
+        save_corpus(self.corpus, records)
+        build_keyword_index(self.keywords, self.corpus)
 
     def lookup(self, months, section=None, *, query="gas prices", filters=None):
         request = MonthlyReleases(months=months, steo_section=section)
@@ -70,17 +69,20 @@ class SteoRetrievalTests(unittest.TestCase):
             self.assertEqual(list(found), ["P3.1"], change)
             self.assertFalse(gap)
 
-    def test_warm_overview_returns_verified_rows_and_cold_edition_keeps_prose(self):
-        preview = dict(text="Indicator value 10", evidence_type="pdf_table_preview", reference_period="2025-01")
-        prose = dict(text="Output rose.", evidence_type="pdf_text", reference_period="2025-01")
-        passages = {"P1.1": preview, "P1.2": prose, "P2.1": dict(preview, reference_period="2025-02"),
-                    "P2.2": dict(prose, reference_period="2025-02")}
-        row = dict(preview, evidence_type="pdf_table", text="Output | 2025 / 10")
-        module = "scripts.rag_assistant.research_agent.utils.evidence."
-        with patch(module + "search_steo_editions", return_value=(passages, "")), patch(
-            module + "load_pdf_table_rows", side_effect=[{"P1.1-t1r1": row}, {"P2.1-page": dict(preview, evidence_type="unverified")}]
-        ):
-            found, _ = self.lookup(["2025-01", "2025-02"], "overview")
-        self.assertEqual(list(found), ["P1.1-t1r1", "P2.1", "P2.2"])
+    def test_overview_returns_the_extracted_indicator_table_or_else_the_page_text(self):
+        # January's indicator page has an extracted table. February's has only its page text.
+        page = {"evidence_type": "pdf_text", "pdf_page": 3}
+        records = [Passage(r.id, r.text, {**r.metadata, **page}) if r.metadata["snapshot_id"] in (1, 2) else r
+                   for r in self.records]
+        table = {**records[0].metadata, "evidence_type": "pdf_table", "table": 1}
+        records.append(Passage("asset:1:page-3-table-1.1", "report.pdf · PDF p. 3, table 1\n\nHenry Hub | 2025 / $3.50", table))
+        save_corpus(self.corpus, records)
+        build_keyword_index(self.keywords, self.corpus)
+        found, _ = self.lookup(["2025-01", "2025-02"], "overview")
+        self.assertIn("P1.page-3-table-1.1", found)
+        self.assertNotIn("P1.1", found)
+        self.assertEqual(found["P2.1"]["evidence_type"], "pdf_text")
+        verified_source(Citation(ref="P1.page-3-table-1.1", quote="2025 / $3.50", table_value=True),
+                        "Henry Hub was $3.50.", found)
         with self.assertRaisesRegex(ValueError, "verified table row"):
-            verified_source(Citation(ref="P2.1", quote="value 10"), "Output was 10.", found)
+            verified_source(Citation(ref="P2.1", quote="February gas prices", table_value=True), "Gas rose.", found)

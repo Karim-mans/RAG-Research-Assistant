@@ -31,15 +31,15 @@ def prepare(db, data_dir):
     return count
 
 
-def extract(db, data_dir):
+def extract(db, data_dir, source=None):
     """Extract the table rows on every PDF page without saved rows. Dense tables take about 10-20 seconds a page."""
-    pages, failed = prepare_tables(db, data_dir)
+    pages, failed = prepare_tables(db, data_dir, source=source)
     print(f"Extracted tables from {pages} PDF pages." + (
         f" {failed} pages failed; run --extract-tables again to retry them." if failed else ""), flush=True)
 
 
 def refresh(source, since, until, db_path, *, recent=False):
-    """Run the source's collector, then prepare its files.
+    """Run the source's collector, prepare its files, then extract the tables in that source's PDFs.
 
     Every collector module exposes collect(run); feeds also expose recent(run).
     """
@@ -62,6 +62,7 @@ def refresh(source, since, until, db_path, *, recent=False):
             collector.recent(run)
             report(source, run)
             prepare(db, data_dir)
+            extract(db, data_dir, source)
             return
         last = db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
         checkpoint = date.fromisoformat(last[0]) if last else baseline
@@ -80,8 +81,9 @@ def refresh(source, since, until, db_path, *, recent=False):
                 db.execute("""INSERT INTO source_refresh_state VALUES (?, ?) ON CONFLICT(source_id)
                               DO UPDATE SET through_date=max(through_date, excluded.through_date)""",
                            (source, min(until, date.today()).isoformat()))
-        # Collection is complete and checkpointed. A preparation failure is retried by the next run.
+        # Collection is complete and checkpointed. A preparation or extraction failure is retried by the next run.
         prepare(db, data_dir)
+        extract(db, data_dir, source)
 
 
 def migrate(db_path):

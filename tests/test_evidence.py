@@ -18,14 +18,13 @@ from scripts.ingestion.evidence import prepare_files
 from scripts.ingestion.storage import prepare_database, store_article, store_asset
 from scripts.rag_assistant.research_agent.utils.citations import cited_answer
 from scripts.rag_assistant.research_agent.utils.evidence import (load_adjacent_paragraphs as read_context,
-                                                   load_pdf_table_rows as inspect_pdf_table,
-                                                   load_workbook_range_values as read_workbook_cells)
+                                                   load_whole_table, load_workbook_range_values as read_workbook_cells)
 from scripts.rag_assistant.research_agent.utils.objects import Claim, Finish
 from scripts.ingestion import pdf, pdf_tables
 
 
 class SourceEvidenceTests(unittest.TestCase):
-    def test_unfamiliar_pdf_table_is_retrievable_with_page_and_row_after_refresh(self):
+    def test_extracted_pdf_table_becomes_a_citable_passage_after_the_page_text(self):
         parsed = DoclingDocument(name="unfamiliar")
         prov = ProvenanceItem(page_no=8, bbox=BoundingBox(l=0, t=1, r=1, b=0), charspan=(0, 0))
         grid = [["Location", "Rainfall (mm)"], ["Station C", "17.25"]]
@@ -56,20 +55,28 @@ class SourceEvidenceTests(unittest.TestCase):
             self.assertIn("PDF p. 8", read_context(Path(tmp) / "test.db", hit)["text"])
             old = {**hit, "section": "body", "paragraph_end": 1}
             self.assertEqual(read_context(Path(tmp) / "test.db", old)["text"], "Original citation")
-            # Answering only reads what ingestion extracted. A page without rows stays unverified.
-            with patch.object(pdf, "parse_pdf", side_effect=AssertionError("Answering must not extract tables")):
-                found = inspect_pdf_table(Path(tmp) / "test.db", hit, "rainfall", "P")
-            self.assertEqual(found["P-page"]["evidence_type"], "unverified")
-            self.assertEqual(found["P-page"]["text"], pdf_tables.NOT_EXTRACTED)
             quiet = {"report": lambda _: None}
             with patch.object(pdf, "parse_pdf", return_value=parsed) as slow:
-                self.assertEqual(pdf_tables.prepare_tables(db, Path(tmp), **quiet), (8, 0))
+                # Extraction for another publisher leaves this one's PDF alone.
+                self.assertEqual(pdf_tables.prepare_tables(db, Path(tmp), source="other", **quiet), (0, 0))
+                self.assertEqual(pdf_tables.prepare_tables(db, Path(tmp), source="example", **quiet), (8, 0))
                 self.assertEqual(pdf_tables.prepare_tables(db, Path(tmp), **quiet), (0, 0))
                 self.assertEqual(slow.call_count, 1)
                 self.assertEqual(slow.call_args.kwargs["pages"], (1, 8))
-            rows = inspect_pdf_table(Path(tmp) / "test.db", hit, "rainfall", "P")
-            self.assertIn("Rainfall (mm) / 17.25", rows["P-t1r2"]["text"])
-            self.assertIn("#page=8", rows["P-t1r2"]["source_link"])
+            # The page text keeps its passage ID and the table follows it as its own passage.
+            text, table = passages(db, tiktoken.encoding_for_model(MODEL))
+            self.assertEqual(text, records[0])
+            self.assertEqual(table.id, records[0].id.rsplit(":", 1)[0] + ":page-8-table-1.1")
+            self.assertIn("Rainfall (mm) / 17.25", table.text)
+            self.assertEqual((table.metadata["evidence_type"], table.metadata["pdf_page"], table.metadata["table"]),
+                             ("pdf_table", 8, 1))
+            self.assertEqual(table.metadata["locator"], "PDF p. 8, detected table 1, row 2")
+            self.assertTrue(table.metadata["source_link"].endswith("#page=8"))
+            whole = load_whole_table(Path(tmp) / "test.db", table.metadata)
+            self.assertEqual(whole["text"], "Location / Station C | Rainfall (mm) / 17.25")
+            draft = Finish(claims=[Claim(statement="Station C had 17.25 mm.", ref="P", quote="17.25", table_value=True)],
+                           limitation=None)
+            self.assertIn("17.25 mm", cited_answer(draft, {"P": {**table.metadata, "text": table.text}}))
             self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0], 1)
 
     def test_workbook_json_and_html_rows_reach_the_index(self):
@@ -120,14 +127,10 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertTrue(pdf._needs_ocr(page, "\ufffd" * 12))
         self.assertTrue(pdf._needs_ocr(page, "(cid:42)" * 6))
 
-    def test_unextracted_or_flattened_pdf_cannot_verify_a_table_claim(self):
+    def test_flattened_pdf_text_cannot_verify_a_table_claim(self):
         source = {"text": "Station C 17.25", "title": "Weather", "locator": "PDF p. 8",
                   "evidence_type": "pdf_text", "source_link": "https://example.org/doc.pdf#page=8"}
         draft = Finish(claims=[Claim(statement="Rainfall was 17.25 mm.", ref="P", quote="17.25", table_value=True)],
                        limitation=None)
         with self.assertRaises(ValueError):
             cited_answer(draft, {"P": source})
-        unextracted = dict(source, evidence_type="unverified", text="No table rows were extracted for this page.")
-        msg = cited_answer(Finish(claims=[], limitation=None), {"P": unextracted})
-        self.assertIn("unverified", msg)
-        self.assertIn("#page=8", msg)

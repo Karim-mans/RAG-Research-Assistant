@@ -19,8 +19,8 @@ DESCRIPTIONS = {
         "`source_id` limits the publisher. `monthly_releases.months` chooses which monthly editions are fetched, so "
         "one call covers every listed month, and `release_family`, `title_contains` and `steo_section` narrow those "
         "editions."),
-    "read_context": "Reads the paragraphs around a passage an earlier search returned, given its ref.",
-    "inspect_pdf_table": "Reads the extracted table rows on the PDF page of a passage an earlier search returned.",
+    "read_context": ("Reads the paragraphs around a passage an earlier search returned, given its ref, or every "
+                     "row of the table a table passage belongs to."),
     "read_workbook_cells": "Reads cell ranges on one sheet of a workbook an earlier search returned.",
 }
 

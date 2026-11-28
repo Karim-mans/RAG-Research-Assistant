@@ -12,7 +12,7 @@ from scripts.security_patterns import has_instruction_override
 
 from . import evidence
 from .citations import cited_answer
-from .objects import Finish, InspectTable, Read, Search, WorkbookCells
+from .objects import Finish, Read, Search, WorkbookCells
 
 
 class EvidenceResult(NamedTuple):
@@ -69,28 +69,17 @@ def search_archive(config, request):
 
 @tool(args_schema=Read)
 def read_context(ref: str, config: RunnableConfig) -> EvidenceResult:
-    """Read the adjacent original paragraphs for a search result ref."""
+    """Read the original paragraphs around a search result ref, or every row of the table a table passage is from."""
     ctx = config["configurable"]["research_context"]
     source = config["configurable"]["research_state"]["evidence"][ref]
     found = {}
-    if source.get("evidence_type") not in {"pdf_table", "unverified", "workbook_cells"} and not ref.endswith("-context"):
+    if ref.endswith(("-context", "-table")) or source.get("evidence_type") == "workbook_cells":
+        pass
+    elif source.get("evidence_type") == "pdf_table":
+        found[f"{ref}-table"] = evidence.load_whole_table(ctx.db_path, source)
+    else:
         found[f"{ref}-context"] = evidence.load_adjacent_paragraphs(ctx.db_path, source)
     return EvidenceResult(f"read_context for {ref}", found)
-
-
-@tool(args_schema=InspectTable)
-def inspect_pdf_table(ref: str, focus: str, config: RunnableConfig) -> EvidenceResult:
-    """Retrieve the extracted table rows on the PDF page of this ref. Use row labels and period as focus."""
-    ctx = config["configurable"]["research_context"]
-    source = config["configurable"]["research_state"]["evidence"][ref]
-    rows = evidence.load_pdf_table_rows(ctx.db_path, source, focus, ref, limit=20)
-    verified = {key: row for key, row in rows.items() if row["evidence_type"] == "pdf_table"}
-    found = evidence.rank_evidence(focus, verified, run=ctx.run)
-    event = f"inspect_pdf_table for {ref}"
-    if found:
-        event += " → Cohere: " + ", ".join(found)
-    found.update((key, row) for key, row in rows.items() if row["evidence_type"] == "unverified")
-    return EvidenceResult(event, found)
 
 
 @tool(args_schema=WorkbookCells)
@@ -113,5 +102,5 @@ def finish_answer(config: RunnableConfig, **fields):
     return render_finish(config, Finish(**fields))
 
 
-TOOLS = [search_articles, read_context, inspect_pdf_table, read_workbook_cells, finish_answer]
+TOOLS = [search_articles, read_context, read_workbook_cells, finish_answer]
 BY_NAME = {item.name: item for item in TOOLS}

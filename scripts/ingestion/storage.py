@@ -48,6 +48,13 @@ SOURCE_ASSETS_SQL = """CREATE TABLE IF NOT EXISTS source_assets (
 REFRESH_STATE_SQL = """CREATE TABLE IF NOT EXISTS source_refresh_state (
     source_id TEXT PRIMARY KEY, through_date TEXT NOT NULL)"""
 
+# Table rows detected on each page of a saved PDF revision, kept per extractor version. Rows live outside the
+# snapshot document so that extracting them never changes a snapshot's content hash or its passage IDs.
+PDF_TABLE_PAGES_SQL = """CREATE TABLE IF NOT EXISTS pdf_table_pages (
+    sha256 TEXT NOT NULL, page INTEGER NOT NULL, extractor TEXT NOT NULL,
+    rows_json TEXT NOT NULL, notes_json TEXT NOT NULL,
+    PRIMARY KEY(sha256, extractor, page))"""
+
 
 def store_article(db, document, raw, *, retrieved_at=None):
     evidence = {k: v for k, v in document.items() if k != "metadata"}
@@ -204,7 +211,13 @@ def _add_refresh_state(db):
     return 0
 
 
-MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state)
+def _add_pdf_table_pages(db):
+    """Version 4: extracted PDF table rows, so indexing reads them from the archive."""
+    db.execute(PDF_TABLE_PAGES_SQL)
+    return 0
+
+
+MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

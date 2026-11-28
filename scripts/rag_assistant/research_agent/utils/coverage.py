@@ -101,8 +101,7 @@ def supported(items, passages):
 
 
 def visible_passages(evidence):
-    return {ref: view for ref, source in evidence.items() if (view := evidence_for_model(source))
-            and view.get("evidence_type") not in {"unverified", "pdf_table_preview"}}
+    return {ref: view for ref, source in evidence.items() if (view := evidence_for_model(source))}
 
 
 def edition_findings(needs, passages, draft, known_gaps):

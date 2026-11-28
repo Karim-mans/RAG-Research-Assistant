@@ -262,29 +262,26 @@ class AgentTests(unittest.TestCase):
             ask("An uncovered question", self.collection, Path("."))
         self.assertEqual(json.loads(log.records[0].getMessage())["search_nudges"], 0)
 
-    def test_agent_returns_cold_page_link_and_can_answer_a_warm_table(self):
+    def test_agent_cites_a_row_from_the_whole_table_of_a_table_passage(self):
         self.mock_model()
-        meta = {**self.meta, "pdf_page": 8, "evidence_type": "pdf_text"}
-        self.collection.query.return_value["metadatas"] = [[meta]]
-        key = "P2.1"
-        source = {**meta, "locator": "PDF p. 8", "source_link": "https://example.org/report.pdf#page=8"}
-        for ready in (False, True):
-            if ready:
-                ref = key + "-t2r3"
-                result = {ref: dict(source, evidence_type="pdf_table", text="Rainfall (mm) / March / 17.25")}
-                claims = [dict(statement="March rainfall was 17.25 mm.", ref=ref, quote="March / 17.25", table_value=True)]
-            else:
-                result = {key + "-page": dict(source, evidence_type="unverified", text="Table extraction is running locally.")}
-                claims = []
-            self.invoke.side_effect = [
-                response("search_articles", query="March rainfall"),
-                response("inspect_pdf_table", ref=key, focus="rainfall March"),
-                response("finish_answer", claims=claims, limitation=None)]
-            with self.subTest(ready=ready), patch.object(evidence, "load_pdf_table_rows", return_value=result) as lookup:
-                answer = ask("What was March rainfall?", self.collection, Path(".")).answer
-                lookup.assert_called_once()
-                self.assertIn("#page=8", answer)
-                self.assertIn("17.25 mm" if ready else "unverified", answer)
+        meta = {**self.meta, "pdf_page": 8, "table": 2, "evidence_type": "pdf_table", "section": "page-8-table-2",
+                "locator": "PDF p. 8, detected table 2, rows 2\u20133", "source_link": "https://example.org/report.pdf#page=8"}
+        self.collection.query.return_value.update(ids=[["doc:2:abc:page-8-table-2.1"]], metadatas=[[meta]],
+                                                  documents=[["Report · PDF p. 8, table 2\n\nRainfall (mm) / January / 4.5"]])
+        # The search returns the January part of the table; March is in the rest of it.
+        ref = "P2.page-8-table-2.1"
+        whole = dict(meta, text="Rainfall (mm) / January / 4.5\nRainfall (mm) / March / 17.25",
+                     locator="PDF p. 8, detected table 2, rows 2\u20134")
+        claims = [dict(statement="March rainfall was 17.25 mm.", ref=ref + "-table", quote="March / 17.25", table_value=True)]
+        self.invoke.side_effect = [response("search_articles", query="March rainfall"),
+                                   response("read_context", ref=ref),
+                                   response("finish_answer", claims=claims, limitation=None)]
+        with patch.object(evidence, "load_whole_table", return_value=whole) as table:
+            answer = ask("What was March rainfall?", self.collection, Path(".")).answer
+        table.assert_called_once()
+        self.assertIn("March rainfall was 17.25 mm. [P2.page-8-table-2.1-table]", answer)
+        self.assertIn("#page=8", answer)
+        self.assertNotIn("inspect_pdf_table", [t.name for t in TOOLS])
 
     def test_concurrent_questions_keep_their_evidence_and_budgets_separate(self):
         overlap = Barrier(2)

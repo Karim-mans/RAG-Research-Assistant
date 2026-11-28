@@ -49,6 +49,26 @@ def edition_snapshots(db, archive, filters, months, section):
     return editions
 
 
+def overview_table(db, snapshots):
+    """The headline indicators table of an edition: its extracted table passages, or the page text if none.
+
+    The table is found by its title on the page, so an edition with a different layout still matches.
+    """
+    pages = db.execute("""SELECT id, text, metadata FROM passages
+          WHERE snapshot_id IN (SELECT value FROM json_each(?))
+            AND instr(lower(text), 'u.s. energy market indicators') > 0
+          ORDER BY position LIMIT 2""", (json.dumps(snapshots),)).fetchall()
+    tables = []
+    for _, _, metadata in pages:
+        meta = json.loads(metadata)
+        if meta.get("evidence_type") == "pdf_text":
+            tables += db.execute("""SELECT id, text, metadata FROM passages WHERE snapshot_id = ?
+                  AND json_extract(metadata, '$.evidence_type') = 'pdf_table'
+                  AND json_extract(metadata, '$.pdf_page') = ? ORDER BY position""",
+                                 (meta["snapshot_id"], meta["pdf_page"])).fetchall()
+    return tables or pages
+
+
 def search_steo_editions(model, db, archive, filters, months, query, section=None):
     months = requested_months(months)
     tokens = bm25s.tokenize(query, return_ids=False, **TOKEN_OPTIONS)[0]
@@ -58,24 +78,17 @@ def search_steo_editions(model, db, archive, filters, months, query, section=Non
         if not snapshots:
             gaps.append(f"{month}: no matching title or edition for the requested files")
             continue
-        rows = []
-        if section == "overview":
-            # Find the named table on its actual page, including editions with a different layout.
-            rows = db.execute("""SELECT id, text, metadata FROM passages
-                  WHERE snapshot_id IN (SELECT value FROM json_each(?))
-                    AND instr(lower(text), 'u.s. energy market indicators') > 0
-                  ORDER BY position LIMIT 2""", (json.dumps(snapshots),)).fetchall()
-        # Keep a prose lead from the same edition when a newly encountered table is still being parsed.
-        hits = keyword_hits(model, db, tokens, 3 if rows else 2, snapshots)
-        rows.extend((hit.id, hit.text, hit.metadata) for hit in hits)
+        rows = overview_table(db, snapshots) if section == "overview" else []
+        if not any(json.loads(meta).get("evidence_type") == "pdf_table" for _, _, meta in rows):
+            # Without the extracted table, add prose leads from the same edition.
+            hits = keyword_hits(model, db, tokens, 3 if rows else 2, snapshots)
+            rows.extend((hit.id, hit.text, hit.metadata) for hit in hits)
         if not rows:
             gaps.append(f"{month}: indexed edition found, but no matching passages for this query")
         for key, text, metadata in rows:
             meta = json.loads(metadata) if isinstance(metadata, str) else metadata
             if not meta.get("evidence_type") and urlsplit(meta["canonical_url"]).path.lower().endswith(".xlsx"):
                 meta = {**meta, "evidence_type": "workbook"}
-            if meta.get("evidence_type") == "pdf_text" and "u.s. energy market indicators" in text.lower():
-                meta = {**meta, "evidence_type": "pdf_table_preview"}
             ref = f"P{meta['snapshot_id']}.{key.rsplit(':', 1)[-1]}"
             found[ref] = {**meta, "text": text, "release_family": "short_term_energy_outlook", "reference_period": month}
     return found, ", ".join(gaps)

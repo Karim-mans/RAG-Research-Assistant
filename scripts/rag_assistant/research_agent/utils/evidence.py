@@ -11,7 +11,7 @@ from time import perf_counter
 from urllib.parse import urlsplit
 
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
-from scripts.ingestion import pdf_tables
+from scripts.ingestion.pdf_tables import saved_rows
 from scripts.retrieval import rerank
 from scripts.retrieval.hybrid import RESULTS, hybrid_search
 from scripts.retrieval.rerank import RERANK_CANDIDATES
@@ -138,21 +138,7 @@ def read_monthly_releases(keywords, filters, request, *, query, archive):
             if request.steo_section or request.release_family == "short_term_energy_outlook":
                 raise ValueError("EIA outlook editions require source_id=eia_steo.")
             return release_openings(db, filters, request.title_contains, request.months, release_family=request.release_family)
-    # Read table rows after releasing the search index lock.
-    evidence = {}
-    for month in dict.fromkeys(request.months):
-        passages = {ref: p for ref, p in found.items() if p["reference_period"] == month}
-        verified = {}
-        for ref, p in passages.items():
-            if p.get("evidence_type") == "pdf_table_preview":
-                table = load_pdf_table_rows(archive, p, query, ref)
-                verified.update((k, row) for k, row in table.items() if row["evidence_type"] == "pdf_table")
-        evidence.update(verified)
-        if not verified or request.steo_section != "overview":
-            for ref, p in passages.items():
-                if not verified or p.get("evidence_type") != "pdf_table_preview":
-                    evidence[ref] = p
-    return evidence, gaps
+    return found, gaps
 
 
 def saved_snapshot(db_path, passage, fields="document_json"):
@@ -182,34 +168,19 @@ def load_adjacent_paragraphs(db_path: Path, passage):
             "locator": source_location(locations, first, last)}
 
 
-def load_pdf_table_rows(db_path, passage, focus, ref, *, limit=5):
-    page = passage.get("pdf_page")
-    if not isinstance(page, int) or passage.get("evidence_type") not in {"pdf_text", "pdf_table_preview"}:
-        raise ValueError("Choose a PDF page returned by search.")
-    doc = json.loads(saved_snapshot(db_path, passage)[0])
-    meta = doc["metadata"]
-    pages = meta.get("pdf_pages", doc.get("paragraphs", []))
-    if not meta.get("pdf_text_version") or not 1 <= page <= len(pages):
-        raise ValueError("The cited PDF page is unavailable.")
-    result = pdf_tables.lookup(db_path.parent, meta["source_sha256"], page)
-    base = {**passage, "locator": f"PDF p. {page}", "source_link": f"{meta['pdf_url']}#page={page}"}
-    words = set(re.findall(r"[^\W_]+", focus.casefold()))
-    rows = result["rows"]
-    vocab = [set(re.findall(r"[^\W_]+", row["text"].casefold())) for row in rows]
-    weights = {w: 1 / max(1, sum(w in terms for terms in vocab)) for w in words}
-    ranked = sorted(range(len(rows)), key=lambda i: -sum(weights[w] for w in words & vocab[i]))
-    found = {}
-    for i in ranked[:limit]:
-        r = rows[i]
-        if len(r["text"]) > 6000 or (words and not words & vocab[i]):
-            continue
-        found[f"{ref}-t{r['table']}r{r['row']}"] = {
-            **base, "evidence_type": "pdf_table", "text": r["text"],
-            "locator": f"PDF p. {page}, detected table {r['table']}, row {r['row']}"}
-    if not found or result["notes"]:
-        found[f"{ref}-page"] = {**base, "evidence_type": "unverified",
-            "text": " ".join(result["notes"]) or "No matching structured table row was verified on this page."}
-    return found
+def load_whole_table(db_path, passage):
+    """Every saved row of the detected table that a table passage belongs to."""
+    page, table = passage["pdf_page"], passage["table"]
+    digest = json.loads(saved_snapshot(db_path, passage)[0])["metadata"]["source_sha256"]
+    with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        rows = [row for _, saved in saved_rows(db, digest, page) for row in saved if row["table"] == table]
+    if not rows:
+        raise ValueError("The table's rows are unavailable in the archive.")
+    text = "\n".join(row["text"] for row in rows)
+    if len(text) > 12000:
+        raise ValueError("The table is too large to read whole. Use the indexed table passages.")
+    first, last = rows[0]["row"], rows[-1]["row"]
+    return {**passage, "text": text, "locator": f"PDF p. {page}, detected table {table}, rows {first}\u2013{last}"}
 
 
 def load_workbook_range_values(db_path, passage, sheet, ranges):

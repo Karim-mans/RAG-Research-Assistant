@@ -104,3 +104,19 @@ def article_chunks(title, paragraphs, byline, encoding):
     """Yield title-prefixed text and one-based positions in the saved paragraph array."""
     for chunk in chunks_with_overlap(title, paragraphs, byline, encoding):
         yield chunk.text, chunk.paragraph_start, chunk.paragraph_end
+
+
+def row_chunks(heading, rows, encoding, limit=TOKEN_LIMIT):
+    """Pack whole table rows under the heading, at most limit tokens per group where rows allow.
+
+    Each extracted row repeats its own labels, so a table can split between any two rows without overlap.
+    A row too long for the limit is kept whole in its own group, because a citation quotes rows exactly.
+    """
+    group = []
+    for row in rows:
+        if group and len(encoding.encode_ordinary("\n".join([heading, "", *group, row]))) > limit:
+            yield group
+            group = []
+        group.append(row)
+    if group:
+        yield group

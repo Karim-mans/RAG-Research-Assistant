@@ -25,18 +25,13 @@ def verified_source(citation, statement, evidence):
                          "Copy a short, continuous phrase from that passage, including the reported value when relevant.")
     kind = source.get("evidence_type")
     needs_cells = citation.table_value or (kind == "workbook" and any(c.isdigit() for c in statement))
-    if kind in {"unverified", "pdf_table_preview"} or (needs_cells and kind not in {"pdf_table", "workbook_cells", "html_table"}):
+    if needs_cells and kind not in {"pdf_table", "workbook_cells", "html_table"}:
         raise ValueError("Cite a verified table row or workbook cells for a table value.")
     return source
 
 
 def cited_answer(draft, evidence):
     if not draft.claims:
-        unresolved = next((e for e in evidence.values() if e.get("evidence_type") == "unverified"), None)
-        visible = evidence_for_model(unresolved) if unresolved else None
-        if visible:
-            return (f"The requested table value is unverified. {visible['text']}\n"
-                    f"{unresolved['title']} · {unresolved['locator']}\n{unresolved['source_link']}")
         return INSUFFICIENT
     lines = []
     sources = {}

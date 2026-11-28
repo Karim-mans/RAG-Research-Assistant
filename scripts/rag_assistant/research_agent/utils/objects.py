@@ -23,10 +23,6 @@ class Read(BaseModel):
     ref: str
 
 
-class InspectTable(Read):
-    focus: str
-
-
 class WorkbookCells(Read):
     sheet: str
     ranges: list[str]

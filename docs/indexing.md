@@ -1,10 +1,14 @@
 # Passage indexing and search
 
-The indexing code lives in [scripts/indexing/](../scripts/indexing/): `chunking.py` splits sections into passages, `export.py` writes the passage corpus and `embeddings.py` fills the Chroma collection. How a snapshot divides into citable sections is defined in [ingestion/sections.py](../scripts/ingestion/sections.py). The indexer reads saved snapshots from `data/eia.sqlite3` and exports a passage corpus alongside the archive. Passage IDs include the snapshot and a content hash. The index covers article text, HTML table rows, figure captions, and parsed source files. Citation locations can identify a paragraph span, a PDF page, or a workbook range, depending on the source.
+The indexing code lives in [scripts/indexing/](../scripts/indexing/): `chunking.py` splits sections into passages, `export.py` writes the passage corpus and `embeddings.py` fills the Chroma collection. How a snapshot divides into citable sections is defined in [ingestion/sections.py](../scripts/ingestion/sections.py). The indexer reads saved snapshots from `data/eia.sqlite3` and exports a passage corpus alongside the archive. Passage IDs include the snapshot and a content hash. The index covers article text, HTML table rows, figure captions, parsed source files, and the tables extracted from PDFs. Citation locations can identify a paragraph span, a PDF page, or a workbook range, depending on the source.
 
 ## Chunking
 
 Each passage has a 256-token budget shared by its title, overlap, and new text. At a boundary, the next passage includes the previous passage’s final sentence if it is complete, is at most 48 tokens, and fits alongside the new text. Long paragraphs split at sentence boundaries where possible. Oversized sentences split at word boundaries where possible. The citation range includes the paragraph supplying the overlap, and `overlap_tokens` counts repeated body text. The first export downloads the tokenizer vocabulary.
+
+## PDF tables
+
+Each table extracted from a PDF page (see the [ingestion guide](ingestion.md)) becomes its own passages, after the PDF's page text, with IDs such as `…:page-3-table-1.1`. Adding tables therefore never changes an existing passage ID. Every row names its own labels and column headings, so a table splits between rows to fit the token budget, without overlap; a row longer than the budget stays whole, because citations quote rows exactly. A table passage is verified table evidence (`evidence_type` `pdf_table`) and links to its PDF page. In the agent, `read_context` on a table passage returns every row of that table.
 
 ## Refresh the indexes
 

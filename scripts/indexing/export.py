@@ -1,19 +1,25 @@
 """Export the archive's snapshots as the passage corpus that both search indexes are built from."""
 
 from contextlib import closing
+from itertools import groupby
 import json
 import sqlite3
 
 from scripts.ingestion.evidence import unprepared_files
+from scripts.ingestion.pdf_tables import saved_rows
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.sources.cpi import monthly_metadata
 
-from .chunking import chunks_with_overlap
+from .chunking import chunks_with_overlap, row_chunks
 
 
 def passages(db, encoding):
-    """Yield every snapshot's passages in snapshot order, with the metadata needed to cite each one."""
+    """Yield every snapshot's passages in snapshot order, with the metadata needed to cite each one.
+
+    A PDF's extracted tables follow its page text, so the text passages keep their IDs as tables are added.
+    """
+    has_tables = db.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_table_pages'").fetchone()
     rows = db.execute("""
         SELECT m.document_id, m.source_id, m.snapshot_id, m.content_hash, m.title,
                m.canonical_url, m.published_on, m.retrieved_at, m.byline, s.document_json
@@ -46,6 +52,29 @@ def passages(db, encoding):
                 yield Passage(f"{prefix}:{suffix}", chunk.text, {
                     **metadata, **detail, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
                     "overlap_tokens": len(encoding.encode_ordinary(chunk.overlap)),
+                })
+        if has_tables and doc["metadata"].get("pdf_text_version"):
+            yield from table_passages(db, prefix, doc, metadata, encoding)
+
+
+def table_passages(db, prefix, doc, metadata, encoding):
+    """One passage per detected table, split between rows to stay within the token limit."""
+    link = doc["metadata"].get("pdf_url") or metadata["canonical_url"]
+    for page, rows in saved_rows(db, doc["metadata"]["source_sha256"]):
+        for table, entries in groupby(rows, key=lambda r: r["table"]):
+            entries = list(entries)
+            heading = f"{metadata['title']} · PDF p. {page}, table {table}"
+            section = f"page-{page}-table-{table}"
+            start = 0
+            for ordinal, group in enumerate(row_chunks(heading, [r["text"] for r in entries], encoding), 1):
+                first, last = entries[start]["row"], entries[start + len(group) - 1]["row"]
+                start += len(group)
+                rows_label = f"row {first}" if first == last else f"rows {first}\u2013{last}"
+                yield Passage(f"{prefix}:{section}.{ordinal}", "\n".join([heading, "", *group]), {
+                    **metadata, "section": section, "pdf_page": page, "table": table, "evidence_type": "pdf_table",
+                    "locator": f"PDF p. {page}, detected table {table}, {rows_label}",
+                    "source_link": f"{link}#page={page}", "paragraph_start": page, "paragraph_end": page,
+                    "overlap_tokens": 0,
                 })
 
 
