@@ -1,6 +1,10 @@
-name: Offline tests
+name: Tests and releases
 
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -19,3 +23,37 @@ jobs:
         run: uv run --locked python -c "import tiktoken; tiktoken.encoding_for_model('text-embedding-3-small')"
       - name: Run the test suite
         run: uv run --locked --offline python -m unittest discover -s tests -t .
+      - name: Validate the release scorecard
+        run: uv run --locked --offline python -m json.tool docs/evaluation-results.json > /dev/null
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Publish the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          tagged_commit=$(gh api "repos/{owner}/{repo}/commits/$tag" --jq '.sha')
+          if [[ "$tagged_commit" != "$(git rev-parse HEAD)" ]]; then
+            echo "The tag no longer points to the tested commit." >&2
+            exit 1
+          fi
+          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$draft" == false ]]; then
+              echo "Release $tag is already published."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft --generate-notes
+          fi
+          gh release upload "$tag" docs/evaluation-results.json --clobber
+          gh release edit "$tag" --draft=false
