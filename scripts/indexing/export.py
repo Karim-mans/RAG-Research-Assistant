@@ -14,12 +14,27 @@ from scripts.sources.cpi import monthly_metadata
 from .chunking import chunks_with_overlap, row_chunks
 
 
+def asset_editions(db):
+    """The edition month of each registered file that has one, such as an outlook report or workbook, by digest.
+
+    A file registered under two editions is left untagged rather than guessed.
+    """
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='source_assets'").fetchone():
+        return {}
+    editions = {}
+    for digest, month in db.execute("""SELECT sha256, metadata_json->>'$.edition' FROM source_assets
+                                       WHERE metadata_json->>'$.edition' IS NOT NULL"""):
+        editions.setdefault(digest, set()).add(month)
+    return {digest: months.pop() for digest, months in editions.items() if len(months) == 1}
+
+
 def passages(db, encoding):
     """Yield every snapshot's passages in snapshot order, with the metadata needed to cite each one.
 
     A PDF's extracted tables follow its page text, so the text passages keep their IDs as tables are added.
     """
     has_tables = db.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_table_pages'").fetchone()
+    editions = asset_editions(db)
     rows = db.execute("""
         SELECT m.document_id, m.source_id, m.snapshot_id, m.content_hash, m.title,
                m.canonical_url, m.published_on, m.retrieved_at, m.byline, s.document_json
@@ -29,6 +44,8 @@ def passages(db, encoding):
         metadata = dict(row)
         doc = json.loads(metadata.pop("document_json"))
         metadata.update(monthly_metadata(doc))
+        if month := editions.get(doc["metadata"].get("source_sha256")):
+            metadata.setdefault("reference_period", month)
         byline = metadata.pop("byline")
         if not metadata["document_id"]:
             raise ValueError("Document ID missing. Run uv run python -m scripts.ingestion --migrate-metadata.")

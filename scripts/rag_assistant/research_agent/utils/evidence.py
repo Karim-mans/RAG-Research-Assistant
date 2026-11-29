@@ -1,7 +1,7 @@
 """Retrieve archive evidence and read its original source locations."""
 
-from collections import defaultdict
 from contextlib import closing
+from dataclasses import replace
 from io import BytesIO
 import json
 from pathlib import Path
@@ -15,10 +15,7 @@ from scripts.ingestion.pdf_tables import saved_rows
 from scripts.retrieval import rerank
 from scripts.retrieval.hybrid import RESULTS, hybrid_search
 from scripts.retrieval.rerank import RERANK_CANDIDATES
-from scripts.retrieval.keyword import open_keyword_index
 from scripts.security_patterns import evidence_for_model, redact_pii
-from scripts.sources.releases import release_openings
-from scripts.sources.steo import search_steo_editions
 
 
 def rank_evidence(query, found, *, groups=(), run=None):
@@ -87,8 +84,8 @@ def _include_each_group(ranked, groups):
     return [ref for ref in ranked if ref in selected]
 
 
-def passage_candidates(collection, query, keywords, filters, run):
-    hits = hybrid_search(collection, query, keywords, filters=filters, candidates=50, limit=RERANK_CANDIDATES)
+def passage_candidates(collection, query, keywords, filters, run, limit=RERANK_CANDIDATES):
+    hits = hybrid_search(collection, query, keywords, filters=filters, candidates=50, limit=limit)
     if run is not None:
         run.record_search(hits)
     found = {}
@@ -113,32 +110,24 @@ def passage_candidates(collection, query, keywords, filters, run):
 
 
 def search_evidence(collection, query, keywords=None, filters=None, *, run=None, rank_query=None):
-    found, scores = passage_candidates(collection, query, keywords, filters, run)
-    ranked = rank_evidence(rank_query or query, found, run=run)
-    return ranked, ", ".join(scores[ref] for ref in ranked)
+    """Hybrid search and rerank. Return the ranked passages, their fusion scores and the months with no edition.
 
-
-def search_monthly_releases(ctx, filters, request, query, *, rank_query=None):
-    """Rerank release passages while retaining evidence from each available edition."""
-    found, gaps = read_monthly_releases(ctx.keywords, filters, request, query=query, archive=ctx.db_path)
-    editions = defaultdict(set)
-    for ref, passage in found.items():
-        editions[passage.get("reference_period") or passage["snapshot_id"]].add(ref)
-    ranked = rank_evidence(rank_query or query, found, groups=list(editions.values()), run=ctx.run)
-    return ranked, gaps
-
-
-def read_monthly_releases(keywords, filters, request, *, query, archive):
-    if keywords is None:
-        raise ValueError("Monthly release lookup needs the keyword index. Use publisher-scoped passage search instead.")
-    with open_keyword_index(keywords) as (model, db):
-        if filters.source_id == "eia_steo" and request.release_family in (None, "short_term_energy_outlook"):
-            found, gaps = search_steo_editions(model, db, archive, filters, request.months, query, request.steo_section)
-        else:
-            if request.steo_section or request.release_family == "short_term_energy_outlook":
-                raise ValueError("EIA outlook editions require source_id=eia_steo.")
-            return release_openings(db, filters, request.title_contains, request.months, release_family=request.release_family)
-    return found, gaps
+    With reference months, each month is searched on its own and keeps its best passage after reranking, so one
+    edition cannot crowd the others out of a multi-month comparison.
+    """
+    months = filters.reference_months if filters else ()
+    parts = [replace(filters, reference_months=(month,)) for month in months] or [filters]
+    found, scores, groups, missing = {}, {}, [], []
+    for part in parts:
+        hits, part_scores = passage_candidates(collection, query, keywords, part, run,
+                                               limit=max(10, RERANK_CANDIDATES // len(parts)))
+        if months and not hits:
+            missing.append(part.reference_months[0])
+        found.update(hits)
+        scores.update(part_scores)
+        groups.append(set(hits))
+    ranked = rank_evidence(rank_query or query, found, groups=groups if len(parts) > 1 else (), run=run)
+    return ranked, ", ".join(scores[ref] for ref in ranked), missing
 
 
 def saved_snapshot(db_path, passage, fields="document_json"):

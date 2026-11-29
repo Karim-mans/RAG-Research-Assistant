@@ -1,54 +1,98 @@
 from contextlib import closing, redirect_stdout
 from io import StringIO
+import json
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from evals.benchmarks.cpi_coverage import CASES, TRUTH, EvidenceSeen, check
-from scripts.rag_assistant.research_agent.utils.citations import cited_answer
-from scripts.rag_assistant.research_agent.utils.objects import Citation, Claim, Finish
-from scripts.sources.cpi import monthly_metadata
+from evals.benchmarks.cpi_coverage import CASES, TRUTH, EvidenceSeen, check, edition_openings
+from scripts.indexing.export import asset_editions
+from scripts.ingestion.storage import SOURCE_ASSETS_SQL
+from scripts.monitoring import AgentRun
+from scripts.rag_assistant.research_agent.utils import evidence, tools
+from scripts.rag_assistant.research_agent.utils.citations import cited_answer, verified_source
+from scripts.rag_assistant.research_agent.utils.objects import Citation, Claim, Finish, Search
 from scripts.retrieval.corpus import Passage, SearchFilters, open_corpus, save_corpus
 from scripts.retrieval.hybrid import hybrid_search
-from scripts.sources.releases import release_openings
+from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.sources.cpi import monthly_metadata
 
 
-class MonthlyReleaseTests(unittest.TestCase):
+def edition(sid, source, month, text, **meta):
+    """One passage of an edition that reports on month (None for an untagged publication)."""
+    tags = {"reference_period": month} if month else {}
+    return Passage(f"{source}:{sid}:1", text, {"source_id": source, "snapshot_id": sid, "title": f"Release {sid}",
+                   "canonical_url": f"https://example.org/{sid}", "published_on": "2026-01-01", **tags, **meta})
+
+
+class ReferenceMonthTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        records = []
-        for year in (2025, 2026):
-            for i, month in enumerate(("January", "February", "March"), 1):
-                sid = year * 100 + i
-                title = f"Consumer Price Index — {month} {year}"
-                meta = {"source_id": "bls", "title": title, "snapshot_id": sid, "canonical_url": f"https://example.org/{sid}",
-                        "published_on": f"{year}-0{i+1}-12"}
-                for part in (1, 2):
-                    records.append(Passage(f"bls:{sid}:page-{part}.1", f"{title} page {part}", meta))
-        meta = dict(records[0].metadata, source_id="ons", snapshot_id=1)
-        records.append(Passage("ons:1:body.1", "UK release", meta))
-        path = root / "passages.sqlite3"
-        save_corpus(path, records)
-        self.db = open_corpus(path)
-        self.addCleanup(self.db.close)
+        records = [edition(1, "bls", "2025-01", "US consumer prices rose in January", published_on="2025-02-12"),
+                   edition(2, "bls", "2025-02", "US consumer prices rose in February", published_on="2025-03-12"),
+                   edition(3, "ons", "2025-01", "UK consumer prices rose in January", published_on="2025-02-19"),
+                   edition(4, "eia_steo", "2025-01", "Henry Hub forecast for January", published_on="2025-01-14"),
+                   edition(5, "eia_news", None, "News about January consumer prices", published_on="2025-01-20")]
+        self.corpus = root / "passages.sqlite3"
+        save_corpus(self.corpus, records)
+        self.keywords = keyword_index_path(root / "archive.sqlite3")
+        build_keyword_index(self.keywords, self.corpus)
+        self.db = self.enterContext(closing(open_corpus(self.corpus)))
 
-    def test_early_year_comparison_returns_six_local_citable_openings_in_order(self):
-        months = [f"{year}-0{month}" for year in (2026, 2025) for month in (1, 2, 3)]
-        found, gaps = release_openings(self.db, SearchFilters(source_id="bls"), "consumer price index", months)
-        self.assertEqual(gaps, "")
-        self.assertEqual(list(found), [f"P{month.replace('-', '')}.page-1.1" for month in months])
-        self.assertTrue(all(p["source_id"] == "bls" for p in found.values()))
+    def test_months_select_the_editions_that_report_on_them(self):
+        self.assertEqual(sorted(SearchFilters(reference_months=("2025-01",)).snapshot_ids(self.db)), [1, 3, 4])
+        self.assertEqual(SearchFilters("bls", reference_months=("2025-01", "2025-02")).snapshot_ids(self.db), [1, 2])
+        # Publication dates still apply: the February edition was published in March.
+        self.assertEqual(SearchFilters("bls", published_through="2025-02-28",
+                                       reference_months=("2025-01", "2025-02")).snapshot_ids(self.db), [1])
+        self.assertEqual(SearchFilters("eia_news", reference_months=("2025-01",)).snapshot_ids(self.db), [])
+        with self.assertRaisesRegex(ValueError, "YYYY-MM"):
+            SearchFilters(reference_months=("January 2025",))
 
-    def test_missing_reference_months_and_publication_cutoff_remain_explicit(self):
-        filters = SearchFilters(source_id="bls", published_through="2025-03-31")
-        found, gaps = release_openings(self.db, filters, "Consumer Price Index", ["2025-02", "2025-03", "2026-02"])
-        self.assertEqual(list(found), ["P202502.page-1.1"])
-        self.assertIn("2025-03: no matching title", gaps)
-        self.assertIn("2026-02: no matching title", gaps)
-        with self.assertRaises(ValueError):
-            release_openings(self.db, SearchFilters(), "Consumer Price Index", ["2025-02"])
+    def test_hybrid_search_stays_within_the_edition_and_labels_its_month(self):
+        collection = Mock()
+        collection.count.return_value = 5
+        collection.query.return_value = {"ids": [["bls:1:1"]], "documents": [["US consumer prices rose in January"]],
+                                         "metadatas": [[{"snapshot_id": 1, "source_id": "bls"}]], "distances": [[0.2]]}
+        result = hybrid_search(collection, "consumer prices", self.keywords,
+                               filters=SearchFilters("bls", reference_months=("2025-01",)))
+        # The vector branch is restricted by passage ID, which Chroma answers far faster than a metadata filter.
+        self.assertEqual(collection.query.call_args.kwargs["ids"], ["bls:1:1"])
+        self.assertNotIn("where", collection.query.call_args.kwargs)
+        self.assertEqual([hit.id for hit in result.keyword], ["bls:1:1"])
+        self.assertEqual({hit.metadata["reference_period"] for hit in result.fused}, {"2025-01"})
+        # No edition for the month: neither branch searches anything.
+        collection.query.reset_mock()
+        result = hybrid_search(collection, "consumer prices", self.keywords,
+                               filters=SearchFilters("bls", reference_months=("2025-03",)))
+        self.assertEqual(result.fused, [])
+        collection.query.assert_not_called()
+
+    def test_an_empty_month_search_says_whether_the_edition_is_missing_or_the_publisher_is_untagged(self):
+        ctx = SimpleNamespace(filters=None, keywords=self.keywords, collection=None, run=AgentRun("test"))
+        config = {"configurable": {"research_context": ctx, "research_state": {"messages": []}}}
+
+        def search(source_id, months):
+            with patch.object(evidence, "search_evidence", return_value=({}, "", months)):
+                return tools.search_archive(config, Search(query="prices", source_id=source_id, reference_months=months))
+
+        self.assertEqual(search("bls", ["2025-03"]).message, "2025-03: no indexed edition from bls reports on this month")
+        self.assertIn("No editions from eia_news are tagged with a reference month", search("eia_news", ["2025-01"]).message)
+        self.assertEqual(search("bls", ["2025-13"]).message, "Use reference months as YYYY-MM.")
+        self.assertIn("at most six", search("bls", [f"2025-0{m}" for m in range(1, 8)]).event)
+
+    def test_registered_files_are_tagged_with_their_edition_month_unless_ambiguous(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            self.assertEqual(asset_editions(db), {})
+            db.execute(SOURCE_ASSETS_SQL)
+            for digest, month in [("a", "2025-01"), ("b", "2025-02"), ("b", "2025-03"), ("c", None)]:
+                meta = {"edition": month} if month else {}
+                db.execute("INSERT INTO source_assets VALUES (?,?,?,?,?,?,?)",
+                           ("eia_steo", "report", f"https://example.org/{digest}/{month}", digest, "x", "t", json.dumps(meta)))
+            self.assertEqual(asset_editions(db), {"a": "2025-01"})
 
     def test_trust_publisher_period_and_handle_conflicts_and_series(self):
         doc = {"source": "bls", "title": "New release title", "url": "https://www.bls.gov/news.release/archives/cpi_02132026.htm",
@@ -61,39 +105,18 @@ class MonthlyReleaseTests(unittest.TestCase):
         series = dict(doc, url="https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0",
                       metadata={"document_type": "source_file"})
         self.assertEqual(monthly_metadata(series), {})
-        ons = dict(doc, source="ons", url="https://www.ons.gov.uk/bulletins/consumerpriceinflation/january2026/previous/v1",
-                   metadata={"document_type": "statistical_bulletin"})
+        ons = dict(doc, source="ons", url="https://www.ons.gov.uk/bulletins/consumerpriceinflation/january2026",
+                   title="Consumer price inflation, UK: January 2026", metadata={"document_type": "statistical_bulletin"})
         self.assertEqual(monthly_metadata(ons), expected)
+        # A superseded version is not the month's edition, so a month search finds only the current one.
+        superseded = dict(ons, url=ons["url"] + "/previous/v1")
+        self.assertEqual(monthly_metadata(superseded), {"release_family": "consumer_price_index"})
 
-    def test_stored_period_survives_renamed_title_and_selects_current_ons_edition(self):
-        current = "https://www.ons.gov.uk/bulletins/consumerpriceinflation/april2025"
-        releases = [(1, "ons", current), (2, "ons", current + "/previous/v1"), (3, "bls", "https://www.bls.gov/release")]
-        records = [Passage(f"p{sid}:1", "Published figures", {"source_id": source, "snapshot_id": sid, "title": "Renamed series",
-                   "published_on": "2025-05-20", "release_family": "consumer_price_index", "reference_period": "2025-04",
-                   "canonical_url": url}) for sid, source, url in releases]
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test.sqlite3"
-        save_corpus(path, records)
-        with closing(open_corpus(path)) as db:
-            for publisher, expected_ref in [("ons", "P1.1"), ("bls", "P3.1")]:
-                hits, gaps = release_openings(db, SearchFilters(source_id=publisher), None, ["2025-04"],
-                                             release_family="consumer_price_index")
-                self.assertEqual(list(hits), [expected_ref])
-                self.assertEqual(hits[expected_ref]["reference_period"], "2025-04")
-                self.assertFalse(gaps)
-            hits, gaps = release_openings(db, SearchFilters("ons", published_through="2025-05-01"), None,
-                                         ["2025-04"], release_family="consumer_price_index")
-            self.assertFalse(hits)
-            self.assertIn("2025-04", gaps)
-
-    def test_old_catalog_still_finds_cpi_editions_by_title(self):
-        with closing(sqlite3.connect(":memory:")) as db:
-            self.db.backup(db)
-            db.execute("DROP INDEX by_release_period")
-            db.execute("ALTER TABLE releases DROP COLUMN reference_period")
-            db.execute("ALTER TABLE releases DROP COLUMN release_family")
-            hits, gaps = release_openings(db, SearchFilters("bls"), None, ["2025-01"], release_family="consumer_price_index")
-            self.assertEqual(list(hits), ["P202501.page-1.1"])
-            self.assertEqual(gaps, "")
+    def test_offline_coverage_audit_reads_each_month_and_reports_the_gap(self):
+        found, gaps = edition_openings(self.db, "bls", ["2025-02", "2025-01", "2025-03"])
+        self.assertEqual(list(found), ["P2.1", "P1.1"])
+        self.assertEqual(found["P2.1"]["reference_period"], "2025-02")
+        self.assertEqual(gaps, "2025-03: no indexed edition from bls reports on this month")
 
     def test_live_eval_requires_retrieved_editions_in_answer_and_disclosure_of_gap(self):
         case = CASES[-1]
@@ -104,7 +127,7 @@ class MonthlyReleaseTests(unittest.TestCase):
         save_corpus(path, records)
         seen = EvidenceSeen()
         seen.observe({"P1.body.1": {"text": "Available release", "source_id": "bls", "reference_period": "2025-09"},
-                      "message": "2025-10: no matching title or edition"})
+                      "message": "2025-10: no indexed edition from bls reports on this month"})
         with closing(open_corpus(path)) as db, redirect_stdout(StringIO()):
             self.assertTrue(check(case, db, seen))
             self.assertFalse(check(case, db, seen, outcome="insufficient_evidence"))
@@ -114,12 +137,12 @@ class MonthlyReleaseTests(unittest.TestCase):
             self.assertTrue(check(case, db, seen, outcome="cited_answer", answer=gap + "\n" + url))
 
     def test_cross_release_claim_checks_and_prints_both_sources(self):
-        found, _ = release_openings(self.db, SearchFilters(source_id="bls"), "Consumer Price Index", ["2025-01", "2026-01"])
+        found, _ = edition_openings(self.db, "bls", ["2025-01", "2025-02"])
         for source in found.values():
             source["locator"] = "PDF p. 1"
         earlier, later = found
         other = Citation(ref=earlier, quote=found[earlier]["text"])
-        claim = Claim(statement="Both January releases are available.", ref=later, quote=found[later]["text"],
+        claim = Claim(statement="Both releases are available.", ref=later, quote=found[later]["text"],
                       additional_sources=[other])
         draft = Finish(claims=[claim], limitation=None)
         self.assertIn(f"[{later}] [{earlier}]", cited_answer(draft, found))
@@ -127,9 +150,18 @@ class MonthlyReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact supporting quote"):
             cited_answer(draft, found)
 
+    def test_a_table_value_needs_a_table_row(self):
+        found = {"P1.page-3-table-1.1": {"text": "Henry Hub | 2025 / $3.50", "evidence_type": "pdf_table"},
+                 "P1.page-3.1": {"text": "Henry Hub | 2025 / $3.50", "evidence_type": "pdf_text"}}
+        verified_source(Citation(ref="P1.page-3-table-1.1", quote="2025 / $3.50", table_value=True), "Henry Hub was $3.50.", found)
+        with self.assertRaisesRegex(ValueError, "verified table row"):
+            verified_source(Citation(ref="P1.page-3.1", quote="2025 / $3.50", table_value=True), "Henry Hub was $3.50.", found)
+
     def test_vector_only_search_applies_the_publisher_filter(self):
         collection = Mock()
         collection.count.return_value = 10
         collection.query.return_value = {k: [[]] for k in ("ids", "documents", "metadatas", "distances")}
         hybrid_search(collection, "consumer prices", None, filters=SearchFilters(source_id="bls"))
         self.assertEqual(collection.query.call_args.kwargs["where"], {"source_id": "bls"})
+        with self.assertRaisesRegex(ValueError, "keyword index"):
+            hybrid_search(collection, "prices", None, filters=SearchFilters(reference_months=("2025-01",)))

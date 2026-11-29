@@ -10,15 +10,13 @@ from scripts.rag_assistant.research_agent.agent import graph
 from scripts.rag_assistant.research_agent.runner import ask_local
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
-RELEASE_FIELDS = ("release_family", "title_contains", "months", "steo_section")
 # The argument judge sees only the call. Without the meaning of each parameter it read a query that names one
-# month as a search for that month alone, although monthly_releases.months fetched both requested editions.
+# month as a search for that month alone, although the months parameter searched both requested editions.
 DESCRIPTIONS = {
     "search_articles": (
-        "Searches the indexed archive. `query` ranks passages; it does not limit which editions are read. "
-        "`source_id` limits the publisher. `monthly_releases.months` chooses which monthly editions are fetched, so "
-        "one call covers every listed month, and `release_family`, `title_contains` and `steo_section` narrow those "
-        "editions."),
+        "Searches the indexed archive. `query` ranks passages; it does not limit which editions are searched. "
+        "`source_id` limits the publisher. `reference_months` searches each listed month's editions separately, "
+        "so one call covers every listed month."),
     "read_context": ("Reads the paragraphs around a passage an earlier search returned, given its ref, or every "
                      "row of the table a table passage belongs to."),
     "read_workbook_cells": "Reads cell ranges on one sheet of a workbook an earlier search returned.",
@@ -36,12 +34,9 @@ def run(question, collection, archive=None):
 
 
 def structured(call):
-    """Keep the search fields that ToolCorrectness compares exactly: publisher and release lookup."""
+    """Keep the search fields that ToolCorrectness compares exactly: publisher and reference months."""
     if call.name != "search_articles":
         return ToolCall(name=call.name, input_parameters={})
     args = call.input_parameters
-    fields = {"source_id": args.get("source_id")}
-    if releases := args.get("monthly_releases"):
-        releases = {**releases, "months": sorted(releases.get("months") or [])}
-        fields["monthly_releases"] = {k: releases[k] for k in RELEASE_FIELDS if releases.get(k)}
+    fields = {"source_id": args.get("source_id"), "reference_months": sorted(args.get("reference_months") or [])}
     return ToolCall(name=call.name, input_parameters={k: v for k, v in fields.items() if v})

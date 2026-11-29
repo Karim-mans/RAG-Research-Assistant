@@ -34,6 +34,9 @@ def monthly_metadata(doc):
     else:
         return {}
     periods = {month_key(match) for match in matches if match}
+    if doc["source"] == "ons" and "/previous/" in path + urlsplit(doc["url"]).path:
+        # ONS keeps a corrected bulletin's earlier versions under /previous/vN; the current one is the edition.
+        return {"release_family": CPI_FAMILY}
     if len(periods) == 1:
         return {"release_family": CPI_FAMILY, "reference_period": periods.pop()}
     # Keep conflicting editions out of the untagged-title fallback.

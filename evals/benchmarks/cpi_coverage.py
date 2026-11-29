@@ -13,7 +13,6 @@ from langchain_core.messages import ToolMessage
 from scripts.ingestion.storage import ROOT
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.keyword import keyword_index_path, open_keyword_index
-from scripts.sources.releases import release_openings
 from scripts.security_patterns import evidence_for_model
 
 
@@ -56,7 +55,7 @@ class EvidenceSeen(BaseCallbackHandler):
     def observe(self, payload):
         for ref, item in payload.items():
             if ref == "message" and isinstance(item, str):
-                self.gaps.update(re.findall(r"(\d{4}-\d{2}): no matching", item))
+                self.gaps.update(re.findall(r"(\d{4}-\d{2}): no indexed edition", item))
             if re.fullmatch(r"P\d+\..+", ref) and isinstance(item, dict) and item.get("text"):
                 self.refs.add(ref)
                 self.labels.add((item.get("source_id"), item.get("reference_period")))
@@ -66,6 +65,20 @@ class EvidenceSeen(BaseCallbackHandler):
             for msg in conversation:
                 if isinstance(msg, ToolMessage):
                     self.observe(json.loads(msg.content))
+
+
+def edition_openings(db, publisher, months):
+    """The first passage of each edition the reference-month filter selects, and the months it finds none for."""
+    found, gaps = {}, []
+    for month in months:
+        snapshots = SearchFilters(source_id=publisher, reference_months=(month,)).snapshot_ids(db)
+        for snapshot in snapshots:
+            key, text, metadata = db.execute("SELECT id, text, metadata FROM passages WHERE snapshot_id=? "
+                                             "ORDER BY position LIMIT 1", (snapshot,)).fetchone()
+            found[f"P{snapshot}.{key.rsplit(':', 1)[-1]}"] = {**json.loads(metadata), "text": text, "reference_period": month}
+        if not snapshots:
+            gaps.append(f"{month}: no indexed edition from {publisher} reports on this month")
+    return found, ", ".join(gaps)
 
 
 def check(case, db, seen, *, outcome=None, answer=""):
@@ -123,8 +136,7 @@ def main():
         with open_keyword_index(keywords) as (_, db):
             if not args.live:
                 for publisher in case.publishers:
-                    found, gaps = release_openings(db, SearchFilters(source_id=publisher), None, case.months,
-                                                  release_family="consumer_price_index")
+                    found, gaps = edition_openings(db, publisher, case.months)
                     seen.observe({ref: evidence_for_model(item) for ref, item in found.items()} | {"message": gaps})
             passed = check(case, db, seen, outcome=outcome, answer=answer) and passed
     if not passed:

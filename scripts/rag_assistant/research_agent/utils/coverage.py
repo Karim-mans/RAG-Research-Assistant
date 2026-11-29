@@ -86,7 +86,7 @@ One passage can support multiple parts. Copy short exact quotes and refs for ans
 For missing parts use empty support and give one focused search for the relevant source, measure and period.
 A proxy for the requested measure or a revision against a different baseline cannot support that part.
 If a targeted search repeatedly returned the wrong publication, change the lookup scope. Use archive-wide
-hybrid search (null source_id and monthly_releases) with the relevant publication and topic when
+hybrid search (null source_id and no reference_months) with the relevant publication and topic when
 the publisher channel is uncertain. Treat any search constraints
 introduced by the agent as hypotheses. The original question determines what the user requested."""
 
@@ -112,8 +112,7 @@ def edition_findings(needs, passages, draft, known_gaps):
         publisher, month = need["cpi_publisher"], need["month"]
         if not publisher or not month:
             return None
-        refs = [ref for ref, p in passages.items() if p.get("source_id") == publisher
-                and p.get("release_family") == "consumer_price_index" and p.get("reference_period") == month]
+        refs = [ref for ref, p in passages.items() if p.get("source_id") == publisher and p.get("reference_period") == month]
         if refs:
             used = [ref for ref in refs if ref in cited]
             findings.append({"part": part, "status": "answered" if used else "omitted", "refs": used or refs})
@@ -158,23 +157,19 @@ def review_draft(model, run, question, draft, passages):
 
 
 def recovery_search(followup, searches):
-    """Use hybrid retrieval if a monthly lookup lacks a publisher or repeats an exhausted scope."""
-    editions = followup.monthly_releases
-    if not editions:
+    """Use an open search if an edition search lacks a publisher or repeats months already searched."""
+    months = followup.reference_months
+    if not months:
         return followup
     attempted = set()
     for search in searches.values():
-        if search.get("route") == "monthly_releases" and search.get("source_id") == followup.source_id:
-            requested = search.get("requested", {}).get("monthly_releases", {})
-            if requested.get("steo_section") == editions.steo_section:
-                attempted.update(requested.get("months", []))
-    repeated = bool(editions.months) and set(editions.months).issubset(attempted)
-    if followup.source_id and not repeated:
+        if search.get("source_id") == followup.source_id:
+            attempted.update(search.get("requested", {}).get("reference_months", []))
+    if followup.source_id and not set(months).issubset(attempted):
         return followup
     # The question, requested publication and months still guide the hybrid search.
     # Any application-level source filter is enforced by the regular search node.
-    terms = [editions.title_contains, *editions.months, followup.query]
-    return Search(query=" ".join(term for term in terms if term))
+    return Search(query=" ".join([*months, followup.query]))
 
 
 def check(model, run, question, draft, evidence, limit):

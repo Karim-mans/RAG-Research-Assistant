@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from scripts.monitoring import AgentRun
 from scripts.rag_assistant.research_agent.utils import evidence
-from scripts.rag_assistant.research_agent.utils.objects import MonthlyReleases
+from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.hybrid import Hit, SearchResult
 from scripts.rag_assistant.research_agent.utils.evidence import rank_evidence
 from scripts.retrieval.rerank import RerankError
@@ -27,29 +27,43 @@ class RerankTests(unittest.TestCase):
                 "evidence_type": "pdf_text"}
         hits = [Hit(f"report:{i}", f"passage {i}", meta) for i in range(12)]
         with patch.object(evidence, "hybrid_search", return_value=SearchResult([], [], hits, 1, 2)) as search:
-            found, scores = evidence.search_evidence(None, "rate", run=self.run)
+            found, scores, missing = evidence.search_evidence(None, "rate", run=self.run)
         self.assertEqual(search.call_args.kwargs["limit"], evidence.RERANK_CANDIDATES)
         self.assertEqual(evidence.RERANK_CANDIDATES, 40)
         self.assertEqual(list(found), ["P1.11", "P1.10", "P1.9", "P1.8", "P1.7"])
         self.assertEqual(found["P1.11"]["text"], "passage 11")
         self.assertNotIn("P1.0 ", scores)
+        self.assertEqual(missing, [])
         self.assertEqual((self.run.rerank_calls, self.run.rerank_search_units), (1, 1))
 
-    def test_monthly_search_reranks_once_and_preserves_all_six_editions_and_original_rows(self):
+    def test_each_month_is_searched_alone_then_reranked_once_keeping_every_edition(self):
         self.client.rerank.side_effect = self.reverse_order
-        months = [f"2025-{month:02}" for month in range(1, 7)]
-        # Three candidate rows belong to June. Each earlier month has one.
-        periods = [*months, months[-1], months[-1]]
-        found = {str(i): {"text": str(i), "reference_period": period} for i, period in enumerate(periods)}
-        ctx = SimpleNamespace(keywords=None, db_path=None, run=self.run)
-        with patch.object(evidence, "read_monthly_releases", return_value=(found, "")):
-            ranked, _ = evidence.search_monthly_releases(
-                ctx, None, MonthlyReleases(months=months), "CPI", rank_query="compare months"
-            )
+        months = [f"2025-{month:02}" for month in range(1, 8)]
+
+        def month_hits(collection, query, keywords, *, filters, candidates, limit):
+            month = filters.reference_months
+            self.assertEqual(len(month), 1)
+            if month[0] == "2025-07":
+                return SearchResult([], [], [], 1, 2)  # no edition reports on July
+            # June has three candidate rows. Each earlier month has one.
+            count = 3 if month[0] == "2025-06" else 1
+            snapshot = int(month[0][-2:])
+            hits = [Hit(f"cpi:{snapshot}:{i}", f"{month[0]} row {i}", {"snapshot_id": snapshot, "canonical_url": "u"})
+                    for i in range(count)]
+            return SearchResult([], [], hits, 1, 2)
+
+        filters = SearchFilters("bls", reference_months=tuple(months))
+        with patch.object(evidence, "hybrid_search", side_effect=month_hits) as search:
+            ranked, _, missing = evidence.search_evidence(None, "CPI", filters=filters, run=self.run,
+                                                          rank_query="compare months")
+        self.assertEqual(search.call_count, 7)
+        self.assertEqual({c.kwargs["limit"] for c in search.call_args_list}, {10})
         self.client.rerank.assert_called_once()
         self.assertEqual(self.client.rerank.call_args.kwargs["query"], "compare months")
-        self.assertEqual(list(ranked), ["7", "4", "3", "2", "1", "0"])
-        self.assertIs(ranked["7"], found["7"])
+        # Reranking reverses the candidates, so June's last row ranks first. Every month keeps its best passage,
+        # and June's other rows give way because six editions already fill the results.
+        self.assertEqual(list(ranked), ["P6.2", "P5.0", "P4.0", "P3.0", "P2.0", "P1.0"])
+        self.assertEqual(missing, ["2025-07"])
 
     def test_cohere_positions_match_the_screened_passages_and_trace(self):
         self.client.rerank.side_effect = self.reverse_order

@@ -33,7 +33,7 @@ right; insufficient_evidence when you found nothing either way. Not finding a do
 absent: say what you checked. A document found by a lookup was not seen by the research agent unless
 get_run_trace, get_search_trace or get_model_context shows it: never describe it as a candidate or a selected passage.
 For retrieval or answer_citation, add a retry_hint: one sentence the research agent can act on in a
-second attempt, such as the publisher, release family, edition or query to search, or the evidence to
+second attempt, such as the publisher, edition month or query to search, or the evidence to
 re-read. Say where to look, never what the answer should say: no expected figures and no wording from
 the grading reference. Leave it empty for other stages or when you cannot say what would help.
 Submit the Diagnosis as soon as the evidence shows the cause; do not open the remaining searches or passages. Cite the decisive refs

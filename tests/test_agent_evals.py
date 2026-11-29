@@ -17,7 +17,7 @@ from evals import pacing
 from evals.answer_quality.files import read_rows
 from evals.agent.research import eval_all
 from evals.agent.research.agent import structured
-from evals.agent.research.dataset import CASES, cpi, dataset, search
+from evals.agent.research.dataset import CASES, dataset, search
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils import nodes
 
@@ -30,10 +30,8 @@ ABSENT = {("bls", "2025-10")}
 class StructuredCallTests(unittest.TestCase):
     def test_only_the_exactly_compared_fields_remain(self):
         call = ToolCall(name="search_articles", input_parameters={
-            "query": "UK CPI", "source_id": "ons",
-            "monthly_releases": {"release_family": "consumer_price_index", "title_contains": None,
-                                 "months": ["2025-12", "2025-02"], "steo_section": None}})
-        self.assertEqual(structured(call).input_parameters, cpi("ons", "2025-02", "2025-12").input_parameters)
+            "query": "UK CPI", "source_id": "ons", "reference_months": ["2025-12", "2025-02"]})
+        self.assertEqual(structured(call).input_parameters, search("ons", "2025-02", "2025-12").input_parameters)
         self.assertEqual(structured(ToolCall(name="read_context", input_parameters={"ref": "P2.1"})).input_parameters, {})
         self.assertEqual(structured(ToolCall(name="search_articles", input_parameters={"query": "gas"})).input_parameters, {})
 
@@ -42,38 +40,29 @@ class StructuredCallTests(unittest.TestCase):
 class GoldenTests(unittest.TestCase):
     def test_goldens_ask_for_editions_and_publishers_the_archive_holds(self):
         catalog = CATALOG_POINTER.parent / CATALOG_POINTER.read_text().strip() / "passages.sqlite3"
-        with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True)) as db, \
-                closing(sqlite3.connect(ARCHIVE.resolve().as_uri() + "?mode=ro", uri=True)) as archive:
+        with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             publishers = {row[0] for row in db.execute("SELECT DISTINCT source_id FROM releases")}
-            cpi_months = set(db.execute("SELECT source_id, reference_period FROM releases "
-                                        "WHERE release_family = 'consumer_price_index'"))
-            steo_editions = {row[0] for row in archive.execute(
-                "SELECT metadata_json->>'$.edition' FROM source_assets WHERE source_id = 'eia_steo' AND kind = 'report'")}
+            editions = set(db.execute("SELECT source_id, reference_period FROM releases WHERE reference_period IS NOT NULL"))
         for golden in dataset.goldens:
             self.assertIn(golden.name, CASES)
             self.assertEqual(golden.input, CASES[golden.name]["question"])
             for tool in golden.expected_tools:
                 fields = tool.input_parameters
                 self.assertIn(fields["source_id"], publishers, golden.name)
-                releases = fields.get("monthly_releases", {})
-                for month in releases.get("months", []):
-                    if releases.get("release_family") == "consumer_price_index":
-                        held = (fields["source_id"], month) in cpi_months
-                        self.assertEqual(held, (fields["source_id"], month) not in ABSENT, (golden.name, month))
-                    else:
-                        self.assertIn(month, steo_editions, golden.name)
+                for month in fields.get("reference_months", []):
+                    held = (fields["source_id"], month) in editions
+                    self.assertEqual(held, (fields["source_id"], month) not in ABSENT, (golden.name, month))
 
 
 class ArgumentAndRepeatTests(unittest.TestCase):
     def test_reworded_searches_over_the_same_editions_are_flagged(self):
-        cpi = {"release_family": "consumer_price_index", "months": ["2025-12", "2025-02"]}
         calls = [{"name": "search_articles", "args": {"query": "UK CPI annual rate February December", "source_id": "ons",
-                                                       "monthly_releases": cpi}},
+                                                       "reference_months": ["2025-12", "2025-02"]}},
                  {"name": "read_context", "args": {"ref": "P1.1"}},
                  {"name": "search_articles", "args": {"query": "UK annual CPI rate December February", "source_id": "ons",
-                                                       "monthly_releases": {**cpi, "months": ["2025-02", "2025-12"]}}},
+                                                       "reference_months": ["2025-02", "2025-12"]}},
                  {"name": "search_articles", "args": {"query": "UK CPI annual rate February December", "source_id": "ons",
-                                                       "monthly_releases": {**cpi, "months": ["2026-02"]}}}]
+                                                       "reference_months": ["2026-02"]}}]
         # The same editions in another order and reworded is a repeat; other months are a new lookup.
         self.assertEqual(eval_all.reworded_repeats(calls), [("call 1", "call 3")])
         self.assertEqual(eval_all.reworded_repeats(calls[:2]), [])
@@ -83,7 +72,7 @@ class ArgumentAndRepeatTests(unittest.TestCase):
         from scripts.rag_assistant.research_agent.utils.tools import BY_NAME
 
         self.assertLessEqual(set(DESCRIPTIONS), set(BY_NAME))
-        self.assertIn("monthly_releases.months", DESCRIPTIONS["search_articles"])
+        self.assertIn("reference_months", DESCRIPTIONS["search_articles"])
 
     def test_task_completion_has_no_fixed_task(self):
         with patch.dict(os.environ, OPENAI_API_KEY="offline"):

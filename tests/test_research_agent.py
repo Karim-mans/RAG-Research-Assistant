@@ -449,17 +449,16 @@ class AgentTests(unittest.TestCase):
         from scripts.rag_assistant.research_agent.utils.coverage import recovery_search
         from scripts.rag_assistant.research_agent.utils.objects import Search
 
-        prior = {"s1": {"route": "monthly_releases", "source_id": "publisher",
-                        "requested": {"monthly_releases": {"months": ["2025-10", "2025-12"]}}}}
-        retry = Search(query="household bills", source_id="publisher", monthly_releases={
-            "title_contains": "Household Outlook", "months": ["2025-10", "2025-12"]})
+        prior = {"s1": {"route": "hybrid", "source_id": "publisher",
+                        "requested": {"reference_months": ["2025-10", "2025-12"]}}}
+        retry = Search(query="household bills", source_id="publisher", reference_months=["2025-10", "2025-12"])
         broader = recovery_search(retry, prior)
-        self.assertIsNone(broader.monthly_releases)
+        self.assertEqual(broader.reference_months, [])
         self.assertIsNone(broader.source_id)
-        self.assertIn("Household Outlook", broader.query)
+        self.assertEqual(broader.query, "2025-10 2025-12 household bills")
         unscoped = retry.model_copy(update={"source_id": None})
-        self.assertIsNone(recovery_search(unscoped, {}).monthly_releases)
-        retry.monthly_releases.months = ["2026-01"]
+        self.assertEqual(recovery_search(unscoped, {}).reference_months, [])
+        retry.reference_months = ["2026-01"]
         self.assertEqual(recovery_search(retry, prior), retry)
 
     def test_empty_collection_skips_paid_calls(self):

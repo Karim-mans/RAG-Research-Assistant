@@ -61,9 +61,7 @@ def build_metrics():
 def reworded_repeats(tool_calls):
     """Pairs of searches (1-based) with the same publisher and editions whose query words mostly overlap."""
     def scope(args):
-        releases = dict(args.get("monthly_releases") or {})
-        releases["months"] = sorted(releases.get("months") or [])
-        return json.dumps([args.get("source_id"), releases], sort_keys=True)
+        return json.dumps([args.get("source_id"), sorted(args.get("reference_months") or [])])
 
     searches = [(n, c["args"]) for n, c in enumerate(tool_calls, 1) if c["name"] == "search_articles"]
     pairs = []

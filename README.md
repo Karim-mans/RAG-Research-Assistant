@@ -78,7 +78,7 @@ uv run langgraph dev
 
 Open the Studio link printed in the terminal, select `rag_assistant`, enter your question in the **question** field and submit. The graph runs `research`, then `review`, which grades the answer, and then `investigate` when a metric fails, the agent gives no verified answer, or the answer reports an evidence gap (see [Investigate a user's answer](#investigate-a-users-answer)). Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`, and the `investigate` subgraph to see the investigator's model and tool calls. The result includes the answer, retrieval steps, review and monitoring run ID. To flag the answer, send a **reason** in the same thread instead of a question; the graph goes straight to `investigate` for that run. When the investigator finds a retrieval or citation problem, `research` runs once more with its hint and the new answer is reviewed (see below). The CLI runs the same graph. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
 
-When the research agent is about to give up after searches that were all filtered (an edition lookup or a publisher), and has no cited claims, it is sent back once to search without those filters: an outlook question can be answered by a news article rather than by the outlook editions. If a step after that search fails, it returns the earlier draft instead. The run summary counts these as `search_nudges`.
+When the research agent is about to give up after searches that were all filtered (by reference month or publisher), and has no cited claims, it is sent back once to search without those filters: an outlook question can be answered by a news article rather than by the outlook editions. If a step after that search fails, it returns the earlier draft instead. The run summary counts these as `search_nudges`.
 
 ### Experimental pre-answer coverage check
 
@@ -131,7 +131,7 @@ uv run python -m evals.benchmarks
 uv run python -m evals.benchmarks.cpi_coverage
 ```
 
-For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking. Requested release months reserve evidence for each available edition. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
+For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking. With reference months, each month's editions are searched separately and keep their best passage after reranking. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
 
 ```sh
 uv run --group eval python -m evals.answer_quality --split development
@@ -248,7 +248,7 @@ Pushing a `vMAJOR.MINOR.PATCH` tag runs CI on the tagged commit. Once the checks
 | Extend a collector or parse evidence | [Source collectors](scripts/ingestion/collectors/), [evidence preparation](scripts/ingestion/evidence.py), and [archive schema](scripts/ingestion/storage.py) |
 | Change chunking, the passage export, or embedding | [Indexing](scripts/indexing/) and [indexing guide](docs/indexing.md) |
 | Change keyword search, dense retrieval, fusion, or reranking | [Retrieval modules](scripts/retrieval/) |
-| Change how CPI and STEO editions are indexed and looked up | [Source-specific handling](scripts/sources/) |
+| Change how editions are tagged with the month they report on | [Source-specific handling](scripts/sources/) and the [indexing guide](docs/indexing.md#reference-months) |
 | Change the agent, citation checks, or privacy rules | [Graph wiring](scripts/rag_assistant/research_agent/agent.py), [citation checks](scripts/rag_assistant/research_agent/utils/citations.py), and [security patterns](scripts/security_patterns.py) |
 | Change the relevance rubric or answer metrics | [Retrieval evaluation](evals/retrieval.py) and [answer evaluation](evals/answer_quality/) |
 | Change or audit the benchmark questions | [Energy and economics benchmark](evals/benchmarks/) |

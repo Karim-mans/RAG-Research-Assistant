@@ -20,11 +20,11 @@ MAX_RETRIEVALS = 4
 # An edition lookup or a publisher filter can miss the publication that answers the question, such as a news
 # article about an outlook. Before the agent gives up or states a gap, it gets one search without them.
 OPEN_SEARCH = ("Every search so far was limited to {scope}. Before finishing, run one search_articles with neither "
-               "monthly_releases nor source_id: the answer may be in another publication. Then finish with what you found.")
+               "reference_months nor source_id: the answer may be in another publication. Then finish with what you found.")
 
 
 def open_search_done(run):
-    return any(s.get("route") == "hybrid" and not s.get("source_id") for s in run.searches.values())
+    return any(not s.get("source_id") and not s.get("requested", {}).get("reference_months") for s in run.searches.values())
 
 
 def needs_open_search(run, draft, ctx):

@@ -1,11 +1,12 @@
 """Combine independent keyword and dense rankings using reciprocal rank fusion."""
 
 from dataclasses import dataclass
+import json
 from time import perf_counter
 
 import bm25s
 
-from .corpus import Passage, SearchFilters
+from .corpus import Passage, SearchFilters, reference_periods
 from .dense import DenseHit, vector_hits
 from .fusion import reciprocal_rank_fusion
 from .keyword import TOKEN_OPTIONS, KeywordHit, keyword_hits, open_keyword_index
@@ -52,6 +53,11 @@ def redundant(hit, previous):
     return False
 
 
+def passage_ids(db, snapshots):
+    return [key for (key,) in db.execute("SELECT id FROM passages WHERE snapshot_id IN (SELECT value FROM json_each(?))",
+                                         (json.dumps(snapshots),))]
+
+
 def fuse(keyword, vector, limit):
     by_id = {}
     keyword_ranks = {}
@@ -82,18 +88,24 @@ def hybrid_search(collection, query, keyword_path, *, filters=None, candidates=C
     """
     if not query.strip() or not 1 <= limit <= candidates:
         raise ValueError("Provide a question and choose 1 <= limit <= candidates.")
-    snapshots, keyword, keyword_ms = None, [], None
+    ids, keyword, keyword_ms, periods = None, [], None, {}
     if keyword_path is not None:
         start = perf_counter()
         with open_keyword_index(keyword_path) as (model, db):
             snapshots = (filters or SearchFilters()).snapshot_ids(db)
             tokens = bm25s.tokenize(query, return_ids=False, **TOKEN_OPTIONS)[0]
             keyword = keyword_hits(model, db, tokens, candidates, snapshots)
+            ids = None if snapshots is None else passage_ids(db, snapshots)
+            periods = reference_periods(db)
         keyword_ms = (perf_counter() - start) * 1000
-    elif filters and (filters.published_from or filters.published_through):
-        raise ValueError("Build the keyword index to use publication-date filters.")
+    elif filters and (filters.published_from or filters.published_through or filters.reference_months):
+        raise ValueError("Build the keyword index to use publication-date or reference-month filters.")
     start = perf_counter()
-    vector = vector_hits(collection, query, candidates, snapshots, query_embedding,
+    vector = vector_hits(collection, query, candidates, ids, query_embedding,
                          source_id=filters.source_id if filters else None)
     vector_ms = (perf_counter() - start) * 1000
+    for hit in (*keyword, *vector):
+        # The edition's reference month lives in the releases table, not in each passage's metadata.
+        if period := periods.get(hit.metadata["snapshot_id"]):
+            hit.metadata = {**hit.metadata, "reference_period": period}
     return SearchResult(keyword, vector, fuse(keyword, vector, limit), keyword_ms, vector_ms)

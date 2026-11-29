@@ -7,7 +7,8 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from scripts.retrieval.corpus import SearchFilters
+from scripts.retrieval.corpus import SearchFilters, has_reference_months
+from scripts.retrieval.keyword import open_keyword_index
 from scripts.security_patterns import has_instruction_override
 
 from . import evidence
@@ -23,7 +24,7 @@ class EvidenceResult(NamedTuple):
 
 @tool(args_schema=Search)
 def search_articles(config: RunnableConfig, **fields) -> EvidenceResult:
-    """Search passages by keywords and meaning. Use monthly_releases for named editions, including EIA outlook reports and workbooks."""
+    """Search passages by keywords and meaning, optionally within one publisher or the editions for given months."""
     return search_archive(config, Search(**fields))
 
 
@@ -40,31 +41,36 @@ def search_archive(config, request):
         if filters.source_id and filters.source_id != request.source_id:
             return EvidenceResult("Requested publisher is outside the active source filter.")
         filters = replace(filters, source_id=request.source_id)
-    route = "monthly_releases" if request.monthly_releases else "hybrid"
+    months = list(dict.fromkeys(request.reference_months))
+    if len(months) > 6:
+        return EvidenceResult("Search needs at most six reference months.")
+    try:
+        filters = replace(filters, reference_months=tuple(months))
+    except ValueError as error:
+        return EvidenceResult("Search needs different parameters.", message=str(error))
     ctx.run.searches[f"search-{ctx.run.retrievals}"] = {
-        "route": route, "query": query, "source_id": filters.source_id,
-        "requested": request.model_dump(exclude_none=True, exclude={"query", "source_id"}),
+        "route": "hybrid", "query": query, "source_id": filters.source_id,
+        "requested": request.model_dump(exclude_defaults=True, exclude={"query", "source_id"}),
     }
     question = next((m.content for m in reversed(state["messages"])
                      if isinstance(m, HumanMessage) and isinstance(m.content, str)), "")
     rank_query = f"{question}\nSearch focus: {query}" if question and question != query else query
-    if request.monthly_releases:
-        try:
-            found, gaps = evidence.search_monthly_releases(
-                ctx, filters, request.monthly_releases, query, rank_query=rank_query
-            )
-        except ValueError as error:
-            return EvidenceResult("Monthly release lookup needs different parameters.", message=str(error))
-        if ctx.run.coverage is not None and gaps:
-            absent = ctx.run.coverage.setdefault("unavailable_editions", [])
-            for month in request.monthly_releases.months:
-                if f"{month}: no matching title or edition" in gaps and request.monthly_releases.release_family == "consumer_price_index":
-                    absent.append([filters.source_id, month])
-        event = "Monthly release search → " + (("Cohere: " + ", ".join(found)) if found else "no matches")
-        return EvidenceResult(event, found, message=gaps)
-
-    found, scores = evidence.search_evidence(ctx.collection, query, ctx.keywords, filters, run=ctx.run, rank_query=rank_query)
-    return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", found)
+    found, scores, missing = evidence.search_evidence(ctx.collection, query, ctx.keywords, filters, run=ctx.run,
+                                                      rank_query=rank_query)
+    gaps = None
+    if missing:
+        with open_keyword_index(ctx.keywords) as (_, db):
+            tagged = has_reference_months(db, filters.source_id)
+        publisher = f" from {filters.source_id}" if filters.source_id else ""
+        if not tagged:
+            # Not a missing edition: this publisher's releases carry no reference month, so the filter cannot match.
+            gaps = (f"No editions{publisher} are tagged with a reference month. Search without reference_months "
+                    "and name the period in the query.")
+        else:
+            gaps = ", ".join(f"{month}: no indexed edition{publisher} reports on this month" for month in missing)
+            if ctx.run.coverage is not None:
+                ctx.run.coverage.setdefault("unavailable_editions", []).extend([filters.source_id, m] for m in missing)
+    return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", found, message=gaps)
 
 
 @tool(args_schema=Read)

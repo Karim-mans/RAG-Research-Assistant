@@ -6,6 +6,7 @@ from datetime import date
 from itertools import batched
 import json
 from pathlib import Path
+import re
 import sqlite3
 from tempfile import TemporaryDirectory
 
@@ -21,11 +22,16 @@ class Passage:
 
 @dataclass(frozen=True)
 class SearchFilters:
-    """Publisher and publication-date limits, resolved against the corpus's releases table."""
+    """Publisher, publication-date and reference-month limits, resolved against the corpus's releases table.
+
+    A reference month is the period an edition reports on, such as the month of a CPI bulletin or of an outlook
+    edition, which differs from the day it was published. Only editions tagged at export have one.
+    """
 
     source_id: str | None = None
     published_from: str | None = None
     published_through: str | None = None
+    reference_months: tuple[str, ...] = ()
 
     def __post_init__(self):
         for value in (self.published_from, self.published_through):
@@ -33,6 +39,8 @@ class SearchFilters:
                 raise ValueError("Use ISO publication dates (YYYY-MM-DD).")
         if self.published_from and self.published_through and self.published_from > self.published_through:
             raise ValueError("The publication start date must precede or equal the end date.")
+        if any(not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month) for month in self.reference_months):
+            raise ValueError("Use reference months as YYYY-MM.")
 
     def snapshot_ids(self, db):
         conditions, values = [], []
@@ -41,10 +49,24 @@ class SearchFilters:
             if value is not None:
                 conditions.append(condition)
                 values.append(value)
+        if self.reference_months:
+            conditions.append("reference_period IN (SELECT value FROM json_each(?))")
+            values.append(json.dumps(self.reference_months))
         if not conditions:
             return None
         sql = "SELECT snapshot_id FROM releases WHERE " + " AND ".join(conditions)
         return [row[0] for row in db.execute(sql, values)]
+
+
+def has_reference_months(db, source_id=None):
+    """Whether any edition, of this publisher if given, is tagged with the month it reports on."""
+    return bool(db.execute("SELECT 1 FROM releases WHERE reference_period IS NOT NULL AND (? IS NULL OR source_id = ?) "
+                           "LIMIT 1", (source_id, source_id)).fetchone())
+
+
+def reference_periods(db):
+    """The reference month of every tagged edition, by snapshot."""
+    return dict(db.execute("SELECT snapshot_id, reference_period FROM releases WHERE reference_period IS NOT NULL"))
 
 
 def corpus_path(archive: Path) -> Path:

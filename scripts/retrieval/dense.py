@@ -11,16 +11,19 @@ class DenseHit(Passage):
     cosine: float
 
 
-def vector_hits(collection, query, limit, snapshots=None, query_embedding=None, *, source_id=None):
-    """Rank passages by cosine similarity, within the snapshots or publisher when given."""
-    if snapshots == []:
+def vector_hits(collection, query, limit, ids=None, query_embedding=None, *, source_id=None):
+    """Rank passages by cosine similarity, within the given passage IDs or publisher.
+
+    Restricting by IDs is much faster in Chroma than a metadata filter, which scans every record's metadata.
+    """
+    if ids == []:
         return []
-    count = min(limit, collection.count())
+    count = min(limit, collection.count() if ids is None else len(ids))
     if not count:
         return []
     inputs = {"query_texts": [query]} if query_embedding is None else {"query_embeddings": [query_embedding]}
-    if snapshots is not None:
-        inputs["where"] = {"snapshot_id": {"$in": snapshots}}
+    if ids is not None:
+        inputs["ids"] = ids
     elif source_id:
         inputs["where"] = {"source_id": source_id}
     response = collection.query(**inputs, n_results=count, include=["metadatas", "documents", "distances"])
