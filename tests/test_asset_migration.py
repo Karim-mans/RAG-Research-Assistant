@@ -1,0 +1,139 @@
+from contextlib import closing
+from hashlib import sha256
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+
+from scripts.ingestion.evidence import prepare_files
+from scripts.ingestion.storage import SCHEMA_VERSION, SOURCE_ASSETS_SQL, prepare_database
+
+
+class AssetMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.data = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.db = self.enterContext(closing(sqlite3.connect(self.data / "archive.sqlite3")))
+        self.db.executescript("""
+            PRAGMA user_version=1;
+            CREATE TABLE steo_assets(edition, released_on, kind, sha256, url, local_path, retrieved_at);
+            CREATE TABLE ons_series_snapshots(cdid, url, retrieved_at, sha256, raw_json);
+        """)
+        self.steo = ("2025-01", "2025-01-14", "report", "digest", "https://eia/report", "data/eia_steo/report.pdf", "first")
+        with self.db:
+            self.db.execute("INSERT INTO steo_assets VALUES (?,?,?,?,?,?,?)", self.steo)
+
+    def manifest(self, raw=b'{"values": [1]}'):
+        path = self.data / "research_sources/bls/series.json"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(raw)
+        entry = dict(url="https://bls/series", path="data/research_sources/bls/series.json", kind="index_series",
+                     retrieved_at="second", sha256=sha256(raw).hexdigest(), series_id="CU", bytes=len(raw),
+                     archive_label="BLS series", published_on="2025-01-14", publisher_url="https://bls/")
+        (self.data / "research_sources/assets.json").write_text(json.dumps([entry]))
+        return path, entry
+
+    def test_migrates_all_sources_and_is_idempotent(self):
+        _, entry = self.manifest()
+        raw = b'{"description": {"cdid": "D7G7"}}'
+        digest = sha256(raw).hexdigest()
+        with self.db:
+            self.db.execute(SOURCE_ASSETS_SQL)
+            self.db.execute("INSERT INTO source_assets VALUES (?,?,?,?,?,?,?)",
+                            ("bls", entry["kind"], entry["url"], entry["sha256"], entry["path"], entry["retrieved_at"],
+                             '{"parsed_file":"cached"}'))
+            self.db.execute("INSERT INTO ons_series_snapshots VALUES (?,?,?,?,?)",
+                            ("D7G7", "https://ons/series", "third", digest, raw))
+        self.assertEqual(prepare_database(self.db), 0)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+        rows = {source: (kind, url, sha, path, stamp, json.loads(meta))
+                for source, kind, url, sha, path, stamp, meta in self.db.execute("SELECT * FROM source_assets")}
+        self.assertEqual(rows["eia_steo"], ("report", "https://eia/report", "digest", "data/eia_steo/report.pdf",
+                                           "first", {"edition": "2025-01", "released_on": "2025-01-14"}))
+        self.assertEqual(rows["bls"], ("index_series", entry["url"], entry["sha256"], entry["path"], "second",
+                                      {k: entry[k] for k in ("archive_label", "bytes", "published_on", "publisher_url", "series_id")} | {"parsed_file": "cached"}))
+        path = self.data / "research_sources/ons" / digest[:16] / "D7G7.json"
+        self.assertEqual(rows["ons"], ("index_series", "https://ons/series", digest, str(path), "third",
+                                      {"title": "D7G7", "series_id": "D7G7"}))
+        self.assertEqual(path.read_bytes(), raw)
+        self.assertEqual(len(rows), 3)
+        stamp, changes = path.stat().st_mtime_ns, self.db.total_changes
+        self.assertEqual(prepare_database(self.db), 0)
+        self.assertEqual((path.stat().st_mtime_ns, self.db.total_changes), (stamp, changes))
+
+    def test_bad_manifest_rolls_back_registry_and_version(self):
+        path, _ = self.manifest()
+        path.write_bytes(b"changed")
+        self.db.execute(SOURCE_ASSETS_SQL)
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            prepare_database(self.db)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 0)
+
+    def test_fills_missing_edition_metadata_and_rejects_conflicts(self):
+        self.db.execute(SOURCE_ASSETS_SQL)
+        with self.db:
+            self.db.execute("INSERT INTO source_assets VALUES (?,?,?,?,?,?,?)",
+                            ("eia_steo", "report", "https://eia/report", "digest", "path", "first",
+                             '{"parsed_file": "cached", "released_on": "wrong"}'))
+        with self.assertRaisesRegex(ValueError, "Conflicting STEO"):
+            prepare_database(self.db)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], 1)
+        with self.db:
+            self.db.execute("""UPDATE source_assets SET metadata_json = '{"parsed_file":"cached"}'""")
+        prepare_database(self.db)
+        self.assertEqual(json.loads(self.db.execute("SELECT metadata_json FROM source_assets").fetchone()[0]),
+                         {"parsed_file": "cached", "edition": "2025-01", "released_on": "2025-01-14"})
+
+    def test_fresh_database_and_in_memory_ons(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            self.assertEqual(prepare_database(db), 0)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+            self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 0)
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""CREATE TABLE ons_series_snapshots(cdid,url,retrieved_at,sha256,raw_json);
+                                INSERT INTO ons_series_snapshots VALUES ('A','url','stamp','digest',X'7B7D');""")
+            with self.assertRaisesRegex(ValueError, "file-backed database"):
+                prepare_database(db)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT name FROM sqlite_master").fetchall(), [("ons_series_snapshots",)])
+
+    def test_prepare_files_requires_the_migration(self):
+        with self.assertRaisesRegex(ValueError, "uv run python -m scripts.ingestion --migrate-metadata"):
+            prepare_files(self.db, self.data)
+
+
+class SchemaTests(unittest.TestCase):
+    def objects(self, db):
+        return db.execute("SELECT type, name FROM sqlite_master WHERE sql IS NOT NULL ORDER BY 1, 2").fetchall()
+
+    def test_fresh_archive_gets_the_complete_schema(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            self.assertEqual(self.objects(db), [
+                ("index", "snapshots_by_document"), ("index", "snapshots_by_url"), ("table", "pdf_table_pages"),
+                ("table", "snapshots"), ("table", "source_assets"), ("table", "source_refresh_state"),
+                ("view", "document_metadata")])
+
+    def test_version_two_archive_gains_only_refresh_checkpoints_and_table_rows(self):
+        # The live archive is at version 2, so this is the upgrade its next ingest applies.
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            with db:
+                db.execute("DROP TABLE source_refresh_state")
+                db.execute("DROP TABLE pdf_table_pages")
+                db.execute("PRAGMA user_version = 2")
+                db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
+            before = self.objects(db)
+            self.assertEqual(prepare_database(db), 0)
+            self.assertEqual(self.objects(db), sorted(before + [("table", "pdf_table_pages"),
+                                                                ("table", "source_refresh_state")]))
+            self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+
+    def test_newer_schema_is_rejected_without_changes(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+            with self.assertRaisesRegex(ValueError, "Unsupported database schema version"):
+                prepare_database(db)
+            self.assertEqual(self.objects(db), [])

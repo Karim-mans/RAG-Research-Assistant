@@ -1,0 +1,84 @@
+# Collect and inspect source evidence
+
+Run collector commands from the repository root. The [source inventory](../sources.json) lists publisher URLs, coverage, and publication history. Use `uv run python -m scripts.ingestion --help` for the available source IDs.
+
+## Find a collector
+
+Each [collector module](../scripts/ingestion/collectors/) has the same name as its source ID. `eia_news.py` handles Today in Energy articles, `eia_steo.py` handles Short-Term Energy Outlook editions, and `ons.py` handles ONS inflation releases. The same command accepts all eight sources. This example collects Federal Reserve releases for January 2025.
+
+```sh
+uv run python -m scripts.ingestion fed --since 2025-01-01 --until 2025-01-31
+```
+
+Without `--since`, a source resumes from its last completed day. Each run ends by preparing citable snapshots from downloaded files: PDF page text (with OCR only for unreadable pages), workbook cells and data records. Preparation also picks up files left by an earlier failed run, and `uv run python -m scripts.ingestion --prepare-only` runs it on its own.
+
+Each run then extracts the table rows in that source's PDFs that have none saved yet (usually just the new ones) with Docling, locally: about 1.5 seconds for an ordinary page and 10–20 seconds for a dense statistical table. The rows are saved in the archive's `pdf_table_pages` table, per extractor version, outside the snapshot so that a snapshot's content hash and passage IDs never change. `uv run python -m scripts.ingestion --extract-tables` extracts every PDF page without saved rows, for a first backfill of the whole archive (a few hours) or to retry failed pages; an interrupted run keeps the pages it finished. A Docling upgrade changes the extractor version, so the pages are extracted again. Pass `--db` to extract the tables of another archive. Every collector module exposes `collect(run)`, which receives a shared `Collection` with the database, the date window and the HTTP reader, and saves documents through `run.save` and files through `run.asset`. A collector for a source with a current feed also exposes `recent(run)`. A collector that sets `REQUEST_INTERVAL` gets that many seconds between requests.
+
+Shared HTTP and source lookup live in [common.py](../scripts/ingestion/common.py). [storage.py](../scripts/ingestion/storage.py) saves snapshots and assets. [evidence.py](../scripts/ingestion/evidence.py) prepares saved files for indexing and uses the shared [PDF reader](../scripts/ingestion/pdf.py) and [PDF table extractor](../scripts/ingestion/pdf_tables.py).
+
+Downloaded files are registered in the SQLite `source_assets` table. Each row identifies the publisher, URL, file revision (SHA-256) and local path. For STEO files, `metadata_json` records the edition and release date (`edition` and `released_on`). ONS series files store the series code in `series_id` and `title`. Run `uv run python -m scripts.ingestion --migrate-metadata` to import the legacy registries in an older archive.
+
+## Collect EIA articles
+
+The EIA connector reads the Today in Energy feed and archive URLs from
+`sources.json`. It saves each article's publication date, title, passages,
+links, HTML tables and visual references in `data/eia.sqlite3`.
+
+Collect all articles in an inclusive date range, or refresh the items currently in the RSS feed.
+
+```sh
+uv run python -m scripts.ingestion eia_news --since 2026-11-13 --until 2026-11-19
+uv run python -m scripts.ingestion eia_news --recent
+```
+
+Rerun the same command after an interruption. Each article is committed independently.
+A feed refresh does not move the resume point for date-window collection.
+A change in extracted content creates a new snapshot with the retrieved HTML and UTC
+retrieval time. Compare that time with the article's publication date when establishing
+which version was available for a historical answer.
+
+## Document metadata
+
+The SQLite view `document_metadata` returns one row per saved snapshot. Future
+connectors can use the same fields. `document_id` combines the source ID from
+`sources.json` with the publisher's stable record ID, for example `eia_news:68484`.
+Revisions share that ID and have distinct `snapshot_id` values.
+
+| Fields | Meaning |
+| --- | --- |
+| `source_id`, `canonical_url`, `title` | Publisher collection, original URL and title |
+| `document_type`, `publisher_document_type`, `language` | Common type such as `article`, the publisher's own type label and its declared language |
+| `byline`, `authors`, `publisher_tags` | Original credit line and JSON arrays of credited names and original topic labels |
+| `published_on`, `published_at`, `published_at_source` | Publication day and, when supplied, exact UTC timestamp and its source (`article` or `rss`) |
+| `updated_at`, `retrieved_at`, `content_hash` | Publisher's exact update time if supplied, local UTC snapshot capture time, and SHA-256 of the extracted evidence payload |
+
+Unknown scalar values are SQL `NULL`. Missing lists are `[]`. An RSS refresh
+can supply a previously unknown publication time on an otherwise identical
+snapshot. The original capture time and evidence hash are preserved.
+
+The archive's tables and views are defined in [storage.py](../scripts/ingestion/storage.py), and
+`PRAGMA user_version` records which of its migrations have been applied. To upgrade an older
+database from its saved HTML and file registries, run
+`uv run python -m scripts.ingestion --migrate-metadata`. Ingestion and indexing also upgrade
+the database automatically. For a schema change, append a migration rather than editing one.
+The following SQLite queries inspect metadata and filter by tag.
+
+```sql
+SELECT document_id, published_on, title, authors, publisher_tags
+FROM document_metadata ORDER BY published_on DESC;
+
+SELECT m.document_id, m.title
+FROM document_metadata AS m, json_each(m.publisher_tags) AS tag
+WHERE tag.value = 'natural gas';
+```
+
+## Chart evidence
+
+Each visual reference records its position in the article, original asset or embed URL,
+publisher description, adjacent caption or source credit, and links in that caption
+when available. A missing credit or description stays empty. The collector stores
+references to graphics. Pixel data and linked datasets are outside this first pass.
+
+For an exact number, cite a passage that states it or a published table cell with
+its series, units and period. A link to a dataset provides a lead for retrieving
+the appropriate edition. An image-only chart can be linked for visual inspection.

@@ -1,0 +1,8 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "rag_assistant": "scripts.rag_assistant.graph:make_graph",
+    "investigate_answer": "scripts.rag_assistant.graph:make_feedback_graph"
+  },
+  "env": ".env"
+}

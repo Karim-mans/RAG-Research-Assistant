@@ -1,0 +1,409 @@
+[
+  {
+    "id": "autumn-policy-timeline",
+    "family": "uk-autumn-shock",
+    "kind": "cross-publisher timeline",
+    "origin": "ai_drafted",
+    "question": "When the Bank of England raised Bank Rate in November 2026, which inflation reading did it cite, and what did the subsequent ONS October bulletin add?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "On 5 November the Bank reported a hike to 4% and cited September CPI of 3.5%.",
+        "passage_id": "boe:november-2026:349:fd83fbe5b280fefe8a022c8720af81ffc6968bc4b1cd0529d533d7013e9a6e1a:1",
+        "quote": "UK CPI inflation increased to 3.5% in September"
+      },
+      {
+        "fact": "The October ONS bulletin, published 18 November, recorded annual CPI of 3.6%.",
+        "passage_id": "ons:cpi:2026-10:335:5d31e39175d351b2ae307dd40887af3a888a1c6c133369410dc41c4d2745509e:1",
+        "quote": "3.6% in the 12 months to October 2026"
+      }
+    ],
+    "synthesis": "The decision used September inflation. The October observation was published afterwards and cannot be cited as information the committee already had."
+  },
+  {
+    "id": "uk-energy-risk-majority",
+    "family": "uk-autumn-shock",
+    "kind": "decision trend",
+    "origin": "ai_drafted",
+    "question": "How did concern about higher energy prices show up in the Bank of England votes in September and November 2026?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "September held at 3.75% by 6–3; three wanted 4% amid higher energy prices.",
+        "passage_id": "boe:september-2026:350:295cc63e47a51993d71b6d569a760ba83bb17f3dc1deb149cff40b944274412c:1",
+        "quote": "Three members voted to increase Bank Rate"
+      },
+      {
+        "fact": "November raised to 4% by 8–1; the dissenter preferred a larger rise as energy prices kept increasing.",
+        "passage_id": "boe:november-2026:349:fd83fbe5b280fefe8a022c8720af81ffc6968bc4b1cd0529d533d7013e9a6e1a:1",
+        "quote": "One member voted to increase Bank Rate by 0.5 percentage points"
+      }
+    ],
+    "synthesis": "A minority preferred tightening in September. By November all members wanted an increase and differed on its size."
+  },
+  {
+    "id": "uk-inflation-forecast-boundary",
+    "family": "uk-autumn-shock",
+    "kind": "partial evidence",
+    "origin": "ai_drafted",
+    "question": "What did the November 2026 MPC expect UK inflation to reach by mid-2027, and how large was the actual forecast error by the archive cutoff of 19 November 2026?",
+    "answerability": "partial",
+    "evidence": [
+      {
+        "fact": "The MPC expected inflation around 5% by the middle of 2027.",
+        "passage_id": "boe:november-2026:349:fd83fbe5b280fefe8a022c8720af81ffc6968bc4b1cd0529d533d7013e9a6e1a:1",
+        "quote": "around 5% by the middle of next year"
+      }
+    ],
+    "limitation": "Realized mid-2027 CPI lies after the archive cutoff; no forecast error can yet be calculated."
+  },
+  {
+    "id": "october-gb-fuel-vat",
+    "family": "gb-energy-tax",
+    "kind": "policy interpretation",
+    "origin": "ai_drafted",
+    "question": "In October 2026 did the GB energy VAT change apply equally to electricity and gas, and how does that qualify the headline cap increase?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Ofgem announced a 4% increase for typical dual-fuel consumption under the default cap.",
+        "passage_id": "ofgem:energy-price-cap-will-rise-4-october-2026:2192:ad029d866cc5106f3973968607dc925b74231f08ac5262d8bd49721c31cd27b7:1",
+        "quote": "4% increase of the energy price cap"
+      },
+      {
+        "fact": "VAT was removed on electricity from October through March 2027; gas still carried 5% VAT.",
+        "passage_id": "ofgem:changes-energy-price-cap-between-1-october-and-31-december-2026:374:bf9a2cfb27673af9313fb735922537434dbd4dac3ece21f5d337a025d3e9a8dc:2",
+        "quote": "You will still pay 5% VAT for gas"
+      }
+    ],
+    "synthesis": "A typical combined bill increase can coexist with a tax reduction specific to electricity. Exposure depends on the household fuel mix."
+  },
+  {
+    "id": "energy-forecast-revision",
+    "family": "steo-autumn-vintages",
+    "kind": "cross-edition table",
+    "origin": "ai_drafted",
+    "question": "Between the October and November 2026 EIA outlooks, did the 2027 Brent and Henry Hub forecasts move in the same direction? Quantify both revisions.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "October projected 2027 Brent at $84/barrel and Henry Hub at $3.16/MMBtu.",
+        "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/oct26.pdf:741d247cffcae488208ad0c5e03966405283eec3ff6b830d02285cbe25b44fe6:2195:79511dfc56576cd3925275323eb5546d8187816e1abfdc1fc5e1538738c4543b:page-3.1",
+        "quote": "$3.53 $3.48 $3.16"
+      },
+      {
+        "fact": "November projected $86/barrel and $2.88/MMBtu, respectively.",
+        "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/nov26.pdf:69f55c7c37f96490a76e0ae3ca189d9ee5257ca1e343f062e515b8268588c417:2193:dacbff0a57d7e6fae57f433c9ffcdca0f38603888a1db6347d100d8bd43105cd:page-3.1",
+        "quote": "$3.53 $3.37 $2.88"
+      }
+    ],
+    "synthesis": "They diverged. Brent was revised up $2/barrel and Henry Hub down $0.28/MMBtu."
+  },
+  {
+    "id": "steo-shares",
+    "family": "steo-autumn-vintages",
+    "kind": "cross-edition table",
+    "origin": "ai_drafted",
+    "question": "Which 2027 generation forecast changed from the October to November 2026 EIA overview table, solar or wind? Give the size and unit of the change.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "The October 2027 forecast shares were 9% solar and 12% wind.",
+        "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/oct26.pdf:741d247cffcae488208ad0c5e03966405283eec3ff6b830d02285cbe25b44fe6:2195:79511dfc56576cd3925275323eb5546d8187816e1abfdc1fc5e1538738c4543b:page-3.1",
+        "quote": "Solar 7% 8% 9%"
+      },
+      {
+        "fact": "The November 2027 forecast shares were 10% solar and 12% wind.",
+        "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/nov26.pdf:69f55c7c37f96490a76e0ae3ca189d9ee5257ca1e343f062e515b8268588c417:2193:dacbff0a57d7e6fae57f433c9ffcdca0f38603888a1db6347d100d8bd43105cd:page-3.1",
+        "quote": "Solar 7% 8% 10%"
+      }
+    ],
+    "synthesis": "Solar gained one percentage point in forecast share. Wind was unchanged. These are shares of generation."
+  },
+  {
+    "id": "forecast-history-boundary",
+    "family": "steo-autumn-vintages",
+    "kind": "workbook interpretation",
+    "origin": "ai_drafted",
+    "question": "In the October and November 2026 STEO base workbooks, would October 2026 be on the same side of the historical cutoff? Use the Dates sheets.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "October workbook lists September 2026 as the last historical month.",
+        "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/oct26_base.xlsx:54989362410da4aff5673580396380c3a8f4f111fa6d01c6d4fab05ef90efbf4:2196:1b4f219c6bada1545679da9801c63d6780c92b347872050b6741c481d833c6e5:1",
+        "quote": "Last Historical Month--- | D=202609"
+      },
+      {
+        "fact": "November workbook lists October 2026 as the last historical month.",
+        "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/nov26_base.xlsx:7d28012ff726ebeafd584905d842ded42bb3c9922550cb26e005af9cd4e27fb5:2194:1f2721fd05ecfdbd6a78dd7849720ec97382231bfe367cee496255433a5de100:1",
+        "quote": "Last Historical Month--- | D=202610"
+      }
+    ],
+    "synthesis": "October was beyond the October workbook’s last historical month but within the November workbook’s historical period. Treat the label as workbook metadata."
+  },
+  {
+    "id": "forecast-not-outturn",
+    "family": "steo-autumn-vintages",
+    "kind": "missing observation",
+    "origin": "ai_drafted",
+    "question": "As of 19 November 2026, what was the final observed full-year 2027 average Brent spot price, excluding forecasts?",
+    "answerability": "unanswerable",
+    "evidence": [],
+    "limitation": "Calendar 2027 was in the future. Forecast-vintage figures cannot establish a realized annual average.",
+    "scope_evidence": [
+      {
+        "fact": "The November 2026 outlook reports a forecast for calendar 2027.",
+        "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/nov26.pdf:69f55c7c37f96490a76e0ae3ca189d9ee5257ca1e343f062e515b8268588c417:2193:dacbff0a57d7e6fae57f433c9ffcdca0f38603888a1db6347d100d8bd43105cd:page-3.1",
+        "quote": "Brent crude oil spot price (dollars per barrel) $69 $97 $86"
+      }
+    ]
+  },
+  {
+    "id": "hormuz-denominators",
+    "family": "gulf-trade",
+    "kind": "cross-document analysis",
+    "origin": "ai_drafted",
+    "question": "EIA used an “about one fifth” figure for both oil and LNG at Hormuz in 2024. One fifth of what in each case, and where did most of the LNG go?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Oil flows of roughly 20 million b/d equated to about 20% of global petroleum liquids consumption.",
+        "passage_id": "eia_news:65504:89:2944027744651558a0b62f14a5d35173fb0d4b577ac1139cf2a39bbacc03b29d:1",
+        "quote": "20% of global petroleum liquids consumption"
+      },
+      {
+        "fact": "About 20% of world LNG trade transited Hormuz. Around 83% of the LNG flowing through the strait went to Asian markets.",
+        "passage_id": "eia_news:65584:85:dd37362c1bf3f1231f88fe78fad9b3ff13729b50feb493931d58719a05db51f5:1",
+        "quote": "83% of the LNG"
+      }
+    ],
+    "synthesis": "The percentages have different denominators and cannot be added. Most of the LNG went to Asia."
+  },
+  {
+    "id": "chokepoints-recovery",
+    "family": "gulf-trade",
+    "kind": "trend and limits",
+    "origin": "ai_drafted",
+    "question": "In the third quarter of 2026 did oil shipments recover uniformly across Middle East chokepoints, and what limits did EIA’s earlier Hormuz assessment identify?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Total flows rose 19% on Q2; Hormuz and Suez increased while Bab el-Mandeb decreased. Producers made greater use of bypass infrastructure.",
+        "passage_id": "eia_news:68485:1:a66dff98398912884a4b3c4ea8ce3deaf8f7037a42f01aa3bcb5a577c0dd4de9:1",
+        "quote": "while those through the Bab el-Mandeb decreased"
+      },
+      {
+        "fact": "EIA’s 2025 assessment found few alternatives to moving oil through Hormuz if it closed.",
+        "passage_id": "eia_news:65504:89:2944027744651558a0b62f14a5d35173fb0d4b577ac1139cf2a39bbacc03b29d:1",
+        "quote": "very few alternative options exist"
+      }
+    ],
+    "synthesis": "The total rose but individual routes diverged. Efforts to bypass risk do not establish that all Hormuz volumes could be rerouted."
+  },
+  {
+    "id": "brazil-imports-solar",
+    "family": "gas-trade",
+    "kind": "mechanism synthesis",
+    "origin": "ai_drafted",
+    "question": "What different energy needs do Brazil’s growth in rooftop and other distributed solar and its LNG import expansion address?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Brazilian distributed solar reached 40 GW by June 2025 and accounted for 43% of capacity additions over the stated period.",
+        "passage_id": "eia_news:66184:42:e922048ef9cd74260c810d169aba6185f233dc4150daa2b6d39e6a8bc383f75d:1",
+        "quote": "40 GW in 2025 through June"
+      },
+      {
+        "fact": "LNG regasification capacity more than doubled from 2020 to August 2025 to diversify supply and enhance energy security.",
+        "passage_id": "eia_news:66504:27:00626a0800f3bc307de777ec092697853ad6c1d7e6216d622b019db7e2c3dc55:1",
+        "quote": "diversify its energy supply and enhance energy security"
+      }
+    ],
+    "synthesis": "These are increases in different kinds of capacity. Domestic electric generation expansion and gas supply diversification can occur together."
+  },
+  {
+    "id": "mexico-volume-value",
+    "family": "gas-trade",
+    "kind": "reconcile indicators",
+    "origin": "ai_drafted",
+    "question": "How could US pipeline gas exports to Mexico reach a record annual average in 2024 while the value of total US–Mexico energy trade fell?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "US gas pipeline exports averaged a record 6.4 Bcf/d in 2024, with most Mexican consumption growth in power.",
+        "passage_id": "eia_news:66404:31:03220e972eb61778dc8e883709d2f8707087820d58d0ed6bb68756aec5807bf3:1",
+        "quote": "averaged 6.4 Bcf/d in 2024"
+      },
+      {
+        "fact": "Total energy trade fell from almost $72 billion to $57 billion, largely from lower fuel prices and lower Mexican petroleum output.",
+        "passage_id": "eia_news:66244:39:c81430d72d659e3861fcc48c4121671f4534de2749a077c70f97d92f63eaec67:1",
+        "quote": "down from nearly $72 billion"
+      }
+    ],
+    "synthesis": "A single fuel’s physical volume rose as the dollar value of a broader trade basket fell. Petroleum prices and Mexican output weighed on that basket."
+  },
+  {
+    "id": "lng-actual-capacity",
+    "family": "gas-trade",
+    "kind": "partial evidence",
+    "origin": "ai_drafted",
+    "question": "In its October 2025 project review, how large could North American LNG export capacity be in 2029, and how much LNG did the region actually ship in 2029 as of 19 November 2026?",
+    "answerability": "partial",
+    "evidence": [
+      {
+        "fact": "EIA projected 28.7 Bcf/d of capacity in 2029 conditional on projects starting as planned.",
+        "passage_id": "eia_news:66384:32:45bf8d38df585e267183db9d3a62a6f26343d8993dbc2d019b5024c850124213:1",
+        "quote": "if projects currently under construction begin operations as planned"
+      }
+    ],
+    "limitation": "Actual 2029 shipments were not yet observable. Capacity also differs from realized export flow."
+  },
+  {
+    "id": "hydro-geography",
+    "family": "hydropower",
+    "kind": "forecast and observations",
+    "origin": "ai_drafted",
+    "question": "Does EIA’s report of record-low Southwestern hydropower in summer 2026 disprove its May 2025 outlook for US hydropower? Explain the scope of each.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "EIA projected a 7.5% rise in national 2025 hydropower while remaining below the ten-year average.",
+        "passage_id": "eia_news:65286:102:f0cb8c1a445687f34f85cb881e78929b217aa26c3226f27cea971ad33ee6e2e0:1",
+        "quote": "increase by 7.5% in 2025"
+      },
+      {
+        "fact": "Southwestern April–August 2026 generation was 19% below a year earlier amid prolonged Colorado River Basin drought.",
+        "passage_id": "eia_news:68445:4:8cc5845fab4198c01889884280fd33d37a3a1be0f849d4f557a2594afa65857d:1",
+        "quote": "19% lower than during the same period last year"
+      }
+    ],
+    "synthesis": "The outlook was national for 2025; the later result covers a drought-hit region for April–August 2026. These cannot establish a national forecast miss."
+  },
+  {
+    "id": "nuclear-capacity-vs-exports",
+    "family": "nuclear-systems",
+    "kind": "reconcile indicators",
+    "origin": "ai_drafted",
+    "question": "How could the US have the largest nuclear fleet while France sharply increased its cross-border electricity deliveries in 2024? Explain what each statistic measures.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "US utilities operated 94 reactors with nearly 97 GW net capacity, the largest commercial fleet.",
+        "passage_id": "eia_news:65104:114:538fe15a79773ad3d5b111895a2f2259bd3ea4c0498bc83a163412a54dfa63cc:1",
+        "quote": "nearly 97 gigawatts"
+      },
+      {
+        "fact": "French cross-border deliveries rose from 70 to 103 TWh as generation rose, led by nuclear and hydro, with consumption fairly steady.",
+        "passage_id": "eia_news:65785:74:8a62c657789c93794c3faa8f28d4beb74a861073165deb5db8a19d40b23762b0:1",
+        "quote": "while consumption remained relatively steady"
+      }
+    ],
+    "synthesis": "Installed capacity and annual cross-border energy deliveries are different. French production rose faster than domestic use."
+  },
+  {
+    "id": "nuclear-reactors-ranking",
+    "family": "nuclear-systems",
+    "kind": "measurement distinction",
+    "origin": "ai_drafted",
+    "question": "In the EIA fleet counts for 2024, did equal reactor counts give France and China equal nuclear capacity? How does that fit the June 2025 global ranking?",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "France and China each had 57 units in the 2024 comparison, but France had 63.0 GW versus China’s 55.3 GW.",
+        "passage_id": "eia_news:65104:114:538fe15a79773ad3d5b111895a2f2259bd3ea4c0498bc83a163412a54dfa63cc:1",
+        "quote": "France with 57 units (63.0 GW), China with 57 units (55.3 GW)"
+      },
+      {
+        "fact": "The June 2025 ranking by capacity placed the US first, followed by France then China.",
+        "passage_id": "eia_news:65904:62:b956fc1ef8b0b7ce8c34eb1a16ba5e7e22435e2109dbfc57b33a419ccfd2cda7:1",
+        "quote": "followed by France, China"
+      }
+    ],
+    "synthesis": "Reactor count alone does not determine capacity. Both sources place France above China by installed capacity."
+  },
+  {
+    "id": "outage-comparability",
+    "family": "power-reliability",
+    "kind": "comparison bases",
+    "origin": "ai_drafted",
+    "question": "Is it fair to compare the 11 US outage hours in 2024 directly with Puerto Rico’s 27 hours per year to measure storm vulnerability? Explain how to make the comparison fairer.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "The national 2024 average included major events, which accounted for 80% of interruption hours.",
+        "passage_id": "eia_news:66744:14:d27d604decf11a6fff8d549c911741cef223763db02bbe8142546dfc0449366a:1",
+        "quote": "80% of the hours without electricity"
+      },
+      {
+        "fact": "Puerto Rico’s 27-hour figure excludes major events and averages 2021–24; the comparable mainland non-major-event figure was about two hours annually.",
+        "passage_id": "eia_news:65925:60:df7d4b9aa30c26a8a6c3849bf8bfba7ae7312dfa1d065934ae19e82a9fa47f10:1",
+        "quote": "mainland United States generally experience about two hours"
+      }
+    ],
+    "synthesis": "Match the years and major-event treatment. The raw difference between these two figures does not measure storm vulnerability."
+  },
+  {
+    "id": "outage-address",
+    "family": "power-reliability",
+    "kind": "insufficient inputs",
+    "origin": "ai_drafted",
+    "question": "Based on the national and Puerto Rico outage averages alone, for exactly how many hours did my home lose power in 2024?",
+    "answerability": "unanswerable",
+    "evidence": [],
+    "limitation": "Aggregate interruption averages do not identify a household’s actual service record. The address and local outage records are unavailable.",
+    "scope_evidence": [
+      {
+        "fact": "The reported averages compare customer groups.",
+        "passage_id": "eia_news:65925:60:df7d4b9aa30c26a8a6c3849bf8bfba7ae7312dfa1d065934ae19e82a9fa47f10:1",
+        "quote": "on average 27 hours of power grid interruptions per year"
+      }
+    ]
+  },
+  {
+    "id": "supply-forecast-geography",
+    "family": "oil-production",
+    "kind": "cross-region outlook",
+    "origin": "ai_drafted",
+    "question": "In late 2025 EIA anticipated growth in Alaska and in world crude supply during 2026. Was it also projecting growth in the US total? Reconcile the geographical levels.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "EIA forecast Alaska crude production up 13% in 2026, helped by North Slope projects.",
+        "passage_id": "eia_news:66664:18:86b5976c2884788198535199f841e3e7b53bd9b610e4055187a5bff7abebc92d:1",
+        "quote": "13% (55,000 b/d) increase"
+      },
+      {
+        "fact": "US output was projected to fall about 100,000 b/d as other declines offset gains including Alaska.",
+        "passage_id": "eia_news:66844:9:6910873bae206b150eec690410cd198ac5e85cf736bbbf16b1599fa63c0b4f3c:1",
+        "quote": "about 100,000 b/d less than in 2025"
+      },
+      {
+        "fact": "Global crude production was projected up 0.8 million b/d, with Brazil, Guyana and Argentina accounting for 0.4 million b/d.",
+        "passage_id": "eia_news:66884:7:df87927ed1eec4786802682cd309c7ab3361caa3be13de66b1fcaf446cca72c8:1",
+        "quote": "accounting for 0.4 million b/d"
+      }
+    ],
+    "synthesis": "Regional gains can coexist with a national decline, and growth outside the US can lift global supply."
+  },
+  {
+    "id": "oil-growth-production-decline",
+    "family": "oil-production",
+    "kind": "reconcile indicators",
+    "origin": "ai_drafted",
+    "question": "How can fewer active Lower 48 rigs coexist with new wells still being needed to maintain production? Connect EIA’s two November 2025 drilling analyses.",
+    "answerability": "answerable",
+    "evidence": [
+      {
+        "fact": "Active rigs fell from 750 in December 2022 to 517 in October 2025 as prices and drilling efficiencies affected operators.",
+        "passage_id": "eia_news:66645:19:d8fae67922af69b4a8bef5700b9b798c66d0cb3ad84fd1d4b927c488ef4dee33:1",
+        "quote": "improvements in drilling efficiencies"
+      },
+      {
+        "fact": "Existing wells decline and horizontal wells decline faster than vertical wells, raising the need for replacement output.",
+        "passage_id": "eia_news:66564:24:ac6d18b748b4a6c81beb8b1715966781d1cd3d2a643139e02386d9f6557121b4:1",
+        "quote": "horizontal wells exhibit higher decline rates"
+      }
+    ],
+    "synthesis": "Rig count measures activity, while productivity and depletion determine how much output that activity sustains. Falling rig counts do not remove the need for new wells."
+  }
+]

@@ -1,0 +1,117 @@
+[
+  {
+    "id": "henry-hub",
+    "kind": "forecast vintage",
+    "question": "In its January 2025 Short-Term Energy Outlook, what average Henry Hub spot price did EIA forecast for calendar 2025?",
+    "facts": {
+      "price": "In the January 2025 edition, the 2025 forecast was $3.10 per million British thermal units."
+    },
+    "anchors": {
+      "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jan25.pdf:3d3b412893d2c88532955c88fd632aecf702cb71ff10ad2249e0123fc734b40e:2239:2bfa91684eb8eedc30203d3e5903a538055814b281b0817fab88fc1bb6859808:page-3.1": [
+        "price"
+      ],
+      "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jan25.pdf:3d3b412893d2c88532955c88fd632aecf702cb71ff10ad2249e0123fc734b40e:2239:2bfa91684eb8eedc30203d3e5903a538055814b281b0817fab88fc1bb6859808:page-4.2": [
+        "price"
+      ]
+    }
+  },
+  {
+    "id": "california-batteries",
+    "kind": "paraphrase",
+    "question": "In EIA’s November 2025 account of California’s grid, what displaced some gas generation during the evening peak, and how much power did it supply during that period in May and June 2025?",
+    "facts": {
+      "batteries": "Batteries charged with midday solar supplied an average 4.9 GW during the 5–9 p.m. peak in the May/June comparison."
+    },
+    "anchors": {
+      "eia_news:66704:16:fe25278fed9687b7fd3fa3eb1ce4f859e69a1a967be53ebb506fd995119f0cb0:4": [
+        "batteries"
+      ]
+    }
+  },
+  {
+    "id": "hydrogen-baseline",
+    "kind": "numeric lookup",
+    "question": "What was EIA’s estimate of the size of the entire U.S. hydrogen market in its 2018 baseline, including both market and other hydrogen?",
+    "facts": {
+      "market": "Total U.S. hydrogen market size was 10 million metric tons in 2018."
+    },
+    "anchors": {
+      "eia_news:65845:66:61f63371c4c1758660e28a0d45cafd0344e996944e97fd71081d4b481dfe4080:2": [
+        "market"
+      ]
+    }
+  },
+  {
+    "id": "uk-inflation",
+    "kind": "two release dates",
+    "question": "Using the ONS releases for February and December 2025, what was the UK annual headline CPI inflation rate in each of those months?",
+    "facts": {
+      "feb": "The February 2025 ONS release gives annual CPI inflation of 2.8%.",
+      "dec": "The December 2025 ONS release gives annual CPI inflation of 3.4%."
+    },
+    "anchors": {
+      "ons:cpi:2025-02:314:3e41542d8a4cc77a0205722f3936135a8edec48dfa4973f07523160dd58727a6:1": [
+        "feb"
+      ],
+      "ons:cpi:2025-12:325:4d1e82845c4ea6cf1d8ea417262caaed307d690af46e7418e7275fb93156faee:1": [
+        "dec"
+      ]
+    }
+  },
+  {
+    "id": "hamburg-grid",
+    "kind": "paraphrase",
+    "question": "What infrastructure constraint did Clean Energy Wire report was holding up Tesa’s expansion near Hamburg in November 2026?",
+    "facts": {
+      "cause": "The expansion ran into electricity grid bottlenecks. New grid connections were delayed or rejected because of insufficient capacity."
+    },
+    "anchors": {
+      "clew:german-grid-bottlenecks-growing-hurdle-investment-and-energy-transition:388:3f495c608d0b49057498fbed7694581ba9a8eabb57ebfeab5e277def39e76c68:1": [
+        "cause"
+      ]
+    }
+  },
+  {
+    "id": "croatia-renewables",
+    "kind": "numeric lookup",
+    "question": "According to Clean Energy Wire’s January 2025 dispatch from Croatia, approximately how many major renewable-energy projects were on hold?",
+    "facts": {
+      "count": "The Croatian Chamber of Commerce and the Renewable Energy Sources Association estimated around 40 projects were on hold."
+    },
+    "anchors": {
+      "clew:dispatch-croatia-january-25:2128:d56b932eed5e2255a742dd1fa81d470d84b8e8c728ce958a2588869c6c219ae3:7": [
+        "count"
+      ]
+    }
+  },
+  {
+    "id": "central-banks",
+    "kind": "two publishers",
+    "question": "According to their own December 2025 meeting records, where did the Bank of England set Bank Rate and what target range did the Federal Reserve set?",
+    "facts": {
+      "uk": "The Bank of England reduced Bank Rate to 3.75%.",
+      "us": "The FOMC lowered the federal funds target range to 3.50%–3.75%."
+    },
+    "anchors": {
+      "boe:december-2025:337:fb6b3398b60e2dc685b1bf24ed564787f1dc3ae0272fddc425a981cd9d6e786d:1": [
+        "uk"
+      ],
+      "fed:fomcminutes20251210.htm:372:4b049639d2e46212b049b85742b2e9b388d4885ecc79cf7d1d3706d6bd44887e:40": [
+        "us"
+      ]
+    }
+  },
+  {
+    "id": "fed-unemployment",
+    "kind": "definition",
+    "question": "For the FOMC’s December 2025 economic projections, what period does its unemployment-rate projection refer to within each year?",
+    "facts": {
+      "period": "The average civilian unemployment rate in the fourth quarter of each year."
+    },
+    "anchors": {
+      "fed:fomcprojtabl20251210.htm:371:02b0fc9c2dc226d45216ef144348b4579a81bc308ece6e8134070b801c0877df:3": [
+        "period"
+      ]
+    }
+  }
+]

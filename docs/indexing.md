@@ -1,0 +1,48 @@
+# Passage indexing and search
+
+The indexing code lives in [scripts/indexing/](../scripts/indexing/): `chunking.py` splits sections into passages, `export.py` writes the passage corpus and `embeddings.py` fills the Chroma collection. How a snapshot divides into citable sections is defined in [ingestion/sections.py](../scripts/ingestion/sections.py). The indexer reads saved snapshots from `data/eia.sqlite3` and exports a passage corpus alongside the archive. Passage IDs include the snapshot and a content hash. The index covers article text, HTML table rows, figure captions, parsed source files, and the tables extracted from PDFs. Citation locations can identify a paragraph span, a PDF page, or a workbook range, depending on the source.
+
+## Chunking
+
+Each passage has a 256-token budget shared by its title, overlap, and new text. At a boundary, the next passage includes the previous passage’s final sentence if it is complete, is at most 48 tokens, and fits alongside the new text. Long paragraphs split at sentence boundaries where possible. Oversized sentences split at word boundaries where possible. The citation range includes the paragraph supplying the overlap, and `overlap_tokens` counts repeated body text. The first export downloads the tokenizer vocabulary.
+
+## PDF tables
+
+Each table extracted from a PDF page (see the [ingestion guide](ingestion.md)) becomes its own passages, after the PDF's page text, with IDs such as `…:page-3-table-1.1`. Adding tables therefore never changes an existing passage ID. Every row names its own labels and column headings, so a table splits between rows to fit the token budget, without overlap; a row longer than the budget stays whole, because citations quote rows exactly. A table passage is verified table evidence (`evidence_type` `pdf_table`) and links to its PDF page. In the agent, `read_context` on a table passage returns every row of that table.
+
+## Refresh the indexes
+
+After collecting new releases, run these commands from the repository root.
+
+```sh
+uv run python -m scripts.indexing
+uv run python -m scripts.indexing --build-keywords
+```
+
+The indexer only reads the archive. Ingestion has already turned downloaded PDFs, workbooks and data files into snapshots. The first command exports passages and embeds new passage IDs with OpenAI’s `text-embedding-3-small`. Chroma stores the vectors in the `article-passages-openai-3-small-v2` collection under `data/chroma/`. IDs already present in the collection are skipped. The second command builds BM25 locally from the same export.
+
+For keyword search alone, run `uv run python -m scripts.indexing --export-passages` and `uv run python -m scripts.indexing --build-keywords`, then search with `uv run python -m scripts.indexing --query "natural gas storage" --keyword-only`. Keyword search runs locally and needs no API keys. If an export reports downloaded files without a prepared snapshot, for example after a failed ingestion run, run `uv run python -m scripts.ingestion --prepare-only` and export again.
+
+## Inspect a result
+
+```sh
+uv run python -m scripts.indexing --query "How much natural gas was in US storage going into winter?"
+```
+
+The query command returns up to five fused passages and shows each branch’s rank, the source URL, publication date, snapshot ID, and location. Older revisions remain searchable. With a vector collection alone, the command falls back to vector search. Publisher and publication-date filters require the keyword index.
+
+To inspect a vector and trace a result back to its source, open the [article search notebook](../notebooks/explore_eia_search.ipynb). To inspect the sparse and dense rankings side by side, open the [hybrid search notebook](../notebooks/hybrid_search.ipynb).
+
+
+## Reference months
+
+A recurring release is published after the period it reports on: the March CPI bulletin appears in April. The release catalog in the corpus (`releases`) therefore records a `reference_period` (YYYY-MM) for each edition that has one, separately from `published_on`:
+
+- BLS and ONS CPI bulletins: the month is read from the BLS release heading, or from the ONS bulletin identifier and title ([scripts/sources/cpi.py](../scripts/sources/cpi.py)). A conflicting month stays unknown, and a multi-year series file has none. ONS keeps a corrected bulletin's earlier versions under `/previous/vN`; those stay untagged, so the current version is the month's edition.
+- Files registered with an edition in the archive's `source_assets`, such as each Short-Term Energy Outlook report, workbook and notice: the registered edition month. A file registered under two editions is left untagged.
+
+Search takes these months as a filter (`reference_months`), like the publisher and publication-date filters. The agent's `search_articles` runs the normal hybrid search and Cohere rerank once per requested month, within that month's editions, and keeps the best passage from each month, so one edition cannot crowd out the others in a comparison. A month with no edition comes back as an explicit gap. For a publisher with no month-tagged editions at all, such as the Fed, the filter could never match, so the search ignores it, searches the whole publisher and says so; the period then has to be in the query. The months live only in the `releases` table, not in passage IDs, text or vectors, so retagging needs only `uv run python -m scripts.indexing --export-passages` followed by `--build-keywords`. Both run locally and reuse the existing vectors.
+
+Within a filter, the vector branch restricts Chroma by passage ID rather than by a metadata `where` filter: on this corpus a metadata filter took 3.5–8 seconds per query because Chroma scans every record's metadata, and an ID restriction under a second.
+
+Run `uv run python -m evals.benchmarks.cpi_coverage` to check US, UK, cross-country and missing-month retrieval against known publisher URLs in the development archive. Add `--live` to run the same questions with OpenAI and score the evidence delivered in tool messages to the answer model. The live check requires a cited answer with links to every available expected edition. For the missing-month case it also requires the answer to name the gap. These checks measure retrieval and citation coverage. They do not grade whether the prose interprets each figure correctly.

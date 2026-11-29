@@ -1,0 +1,52 @@
+[project]
+name = "rag-research-assistant"
+version = "0.1.0"
+description = "Research public energy and economic releases with hybrid retrieval and verifiable citations."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "bm25s>=0.3.16,<0.4",
+    "chromadb>=1.1,<2",
+    "cohere>=7.3,<8",
+    "deepeval==4.3.4",
+    "docling==2.151.1",
+    "docling-core>=2.106,<3",
+    "filelock>=3,<5",
+    "langchain>=1.5.2,<2",
+    "langchain-core>=1.8.4,<2",
+    "langchain-openai>=1.8.5,<2",
+    "langgraph>=1,<2",
+    "langsmith>=0.14.9,<1",
+    "lxml>=6.1.1,<7",
+    "numpy>=1.24,<3",
+    "openai>=2,<3",
+    "openpyxl>=3.1,<4",
+    "pydantic>=2.7,<3",
+    "pypdf>=6,<7",
+    "pypdfium2>=5,<6",
+    "python-dotenv>=1,<2",
+    "tiktoken>=0.9,<1",
+    "torch; sys_platform == 'linux'",
+    "torchvision; sys_platform == 'linux'",
+]
+
+[dependency-groups]
+dev = [
+    { include-group = "studio" },
+    "httpx>=0.28,<1",
+    "ipykernel>=7,<8",
+    "ipython>=9,<10",
+    "pandas>=2.1.4,<4",
+]
+studio = ["langgraph-cli[inmem]>=0.4.43,<0.5"]
+eval = []
+
+# The local assistant uses CPU inference for PDF layout and table extraction.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+torchvision = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

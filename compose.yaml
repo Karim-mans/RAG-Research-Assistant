@@ -1,0 +1,20 @@
+services:
+  assistant:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "127.0.0.1:2024:2024"
+    volumes:
+      - ./data:/app/data
+      - studio-state:/app/.langgraph_api
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:2024/ok', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 30s
+
+volumes:
+  studio-state:

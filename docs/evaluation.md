@@ -1,0 +1,118 @@
+# Evaluation
+
+How the retrieval, answers, agent actions, investigator and whole assistant are evaluated, and how to rerun each evaluation. The latest results are in the [README](../README.md#results) and the [scorecard](evaluation-results.json).
+
+## Evaluate retrieval
+
+Open the [retrieval evaluation notebook](../notebooks/retrieval_eval.ipynb) and select the project’s `.venv` as the Python kernel. The default uv setup includes ipykernel and pandas. It starts with one case from the [eight-question pilot](../evals/benchmarks/pilot.json). Set `split = "development"` in the notebook for the expanded development questions. The reference passage IDs refer to specific snapshots in the development archive. The notebook checks those IDs against your local index before collection. A small fresh archive is enough to try search, but matching snapshots are required to reproduce the benchmark.
+
+The notebook compares BM25, dense search, RRF, and RRF followed by Cohere reranking. It reports nDCG@5, Hit@5, MRR@5, and coverage of the required facts. You can grade the pooled passages by hand or enable the OpenAI relevance judge and check its agreement with human grades. Human grades take precedence. Fresh ranking collection uses OpenAI and Cohere credentials. The search and judge switches both default to off. Rankings and judgments are saved under `data/retrieval-eval/`.
+
+
+## Evaluate answers with DeepEval
+
+The [80-question benchmark](../evals/benchmarks/README.md) includes trend analysis, cross-document synthesis, and partial or missing evidence. Run `uv run python -m evals.benchmarks` to check the references offline. The commands below collect and score the eight original pilot questions.
+
+```sh
+uv run --group eval python -m evals.answer_quality.collect
+uv run --group eval python -m evals.answer_quality.score
+uv run --group eval python -m evals.answer_quality.summary
+```
+
+To collect a larger split, pass `--split development` or `--split validation` to collection. Pass the matching `--run-dir data/answer-eval/development` or `--run-dir data/answer-eval/validation` to scoring and summary. Reserve `--split release` until the configuration is frozen.
+
+Collection calls the normal research agent once per question. It saves the answer, LangSmith run ID, expected facts, and screened passages actually delivered by search and read under `data/answer-eval/answers.jsonl`. For your own cases, pass `--dataset path/to/cases.jsonl` to collection with one object per line containing `question`, `expected_answer`, and an optional unique `id`. Use the same `--run-dir` on each command to keep a separate experiment.
+
+Scoring reuses saved answers and calls the OpenAI judge for answer relevancy, faithfulness, contextual relevancy, and G-Eval correctness. Correctness reads the question as well as the answer and the reference: it requires what the question asks for, treats other reference details such as attributions or vote tallies as optional, keeps an answer that misses or hedges a required part below the pass mark, and scores a refusal low when the reference has the facts. Each score records its rubric (`correctness-v3`); a resumed run refuses scores from an earlier rubric. The judge defaults to `gpt-6-luna`. Set `RAG_EVAL_MODEL` or pass `--model` to select another judge. Full runs write scores and reasons to `scores.jsonl`. The summary writes `experiment.jsonl` and uses the original 0.7 pass threshold. Use `--sequential` for the original one-at-a-time scoring flow. To inspect one metric with its reason and pass status, run:
+
+```sh
+uv run --group eval python -m evals.answer_quality.score --case uk-inflation --metric faithfulness
+```
+
+The other metric names are `answer_relevancy`, `context_relevancy`, and `correctness`. Individual checks print their results and preserve the full scorecard.
+
+## Run a benchmark and view the results
+
+Open the saved eight-question pilot in a browser with these macOS commands. Generating the HTML report reads local scores and requires no API calls. Expand a question to compare the agent answer, reference, evidence and judge reasons, or filter to questions with a failed metric.
+
+```sh
+uv run python -m evals.answer_quality.report
+open data/answer-eval/report.html
+```
+
+Run the complete unit suite, audit all 80 reference cases and exercise the four CPI edition-retrieval checks offline:
+
+```sh
+uv run python -m unittest discover -s tests -t .
+uv run python -m evals.benchmarks
+uv run python -m evals.benchmarks.cpi_coverage
+```
+
+For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking. With reference months, each month's editions are searched separately and keep their best passage after reranking. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
+
+```sh
+uv run --group eval python -m evals.answer_quality --split development
+
+## Evaluate the agent's actions
+
+The answer evaluation scores what the agent says. The [research agent evaluation](../evals/agent/research/) scores what it does: which tools it chose, with which arguments, and how many steps it took. It runs the agent once on each of 11 development questions in [the goldens](../evals/agent/research/dataset.py), which list the searches a well-behaved agent makes. DeepEval records each run while the agent works, and seven metrics score it.
+
+| Metric | What it checks | Judge |
+| --- | --- | --- |
+| Tool correctness | The expected searches were made: publisher and reference months, compared exactly | No |
+| Argument correctness | The search queries and other arguments suit the question; each call carries a description of what its parameters do | Yes |
+| Step efficiency | The run reached its answer without unnecessary steps | Yes |
+| Agent loop detection | No repeated identical calls or near-identical consecutive decisions | No |
+| Reworded repeats | No two searches with the same publisher and editions whose query words mostly overlap | No |
+| Task completion | The final answer does what the question asked, judged from the question, the steps and that answer | Yes |
+| Answer correctness | The answer agrees with the reference, using the answer evaluation's rubric | Yes |
+
+```sh
+uv run --group eval python -m evals.agent.research
+uv run --group eval python -m evals.agent.research --metric step_efficiency
+```
+
+Each run calls OpenAI and Cohere for the 11 answers, plus the judge for four of the metrics. Step efficiency and task completion read the whole run, so they cost more per question than the answer metrics. Results, including each run's tool calls and the judge's reasons, are saved to `data/agent-eval/<timestamp>/results.jsonl`. The pre-answer coverage check is turned off for this evaluation. DeepEval keeps the recorded runs on this machine unless a Confident AI API key is configured. Set `DEEPEVAL_TELEMETRY_OPT_OUT=1` in `.env` to stop its usage telemetry. A Cohere trial key allows 10 calls a minute, so runs start 31 seconds apart; pass `--pace 0` with a production key.
+
+## Evaluate the investigator
+
+The [investigator evaluation](../evals/agent/investigator/) checks whether the investigator finds the known cause of a failed answer. Its 13 [goldens](../evals/agent/investigator/cases.py) are saved runs with a labelled cause, built the two ways failure-attribution benchmarks use: 7 real failures and 6 copies of a correct run broken on purpose. The real ones are 3 winter-heating answers (two searched only STEO editions and one also searched EIA news with a title filter that returned nothing) and 4 refusals from the development run, investigated as live review would, with no reference answer. The seeded ones are a judge error, a misstated figure, a search of the wrong publisher, evidence ranked below the cut-off, a justified refusal (BLS never published October 2025 CPI) and one left intact.
+
+Besides reading the saved run, the investigator has two local, read-only lookups for telling whether evidence exists: `browse_catalog` lists archived titles, publishers, dates and editions, and `search_archive` is a keyword search across the whole archive that ignores the agent's filters. Both run on the keyword index with no API calls, return titles and short snippets rather than answers, and are capped at 3 per investigation.
+
+| Metric | What it checks | Judge |
+| --- | --- | --- |
+| Stage | The diagnosed stage matches the label (some goldens accept a second stage) | No |
+| Decisive evidence | The explanation names the ref, search or publisher that shows the fault | No |
+| Grounded | Every ref, search ID and call ID it mentions came from its prompt or a tool result | No |
+| Retry hint | Retrieval and citation diagnoses give a hint that leaks no expected figure or reference wording; other stages give none | No |
+| Diagnosis correctness | The explanation describes the same cause as the label | Yes |
+| Step efficiency | It reached its diagnosis without unnecessary tool calls | Yes |
+| Agent loop detection | No repeated identical calls | No |
+
+```sh
+uv run --group eval python -m evals.agent.investigator
+uv run --group eval python -m evals.agent.investigator --case seed-reranked-out
+```
+
+The goldens are fixed files, so a run makes no searches or Cohere calls: it pays only for the investigator's model calls and two judge metrics. Results are saved to `data/agent-eval/investigator/<timestamp>/results.jsonl`.
+
+## Evaluate the whole assistant
+
+The [paired evaluation](../evals/assistant/) runs each benchmark question through the full `rag_assistant` graph as a user would: research, review, then investigation and one retry when review flags the answer. Like a real user question it carries no reference answer, so live review can only check faithfulness and whether the agent answered at all. Afterwards the benchmark reference grades the first and the final answer with the correctness rubric. When the first score falls between 0.6 and 0.8 inclusive, the evaluator takes the median of three grades. If the assistant keeps the first answer after a retry, its original grade also serves as the final grade. Each question is reported as:
+
+| Result | Meaning |
+| --- | --- |
+| Rescued | The first answer failed and the retried answer passes |
+| Degraded | The first answer passed and the retried answer fails |
+| Worse | Both fail, but the retried answer scores lower |
+| Unneeded | The answer was investigated although it already passed |
+| Missed | The answer failed, but review let it through, so nothing was investigated |
+| Unchanged | Anything else, such as a pass left alone or a failure the retry did not fix |
+
+```sh
+uv run --group eval python -m evals.assistant
+uv run --group eval python -m evals.assistant --case winter-outlook-update
+```
+
+A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key, and a retry takes a second slot. Live runs, per-question results and a summary are saved under `data/assistant-eval/<timestamp>/`.

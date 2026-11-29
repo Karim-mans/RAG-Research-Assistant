@@ -1,0 +1,144 @@
+"""Refresh one publisher for an inclusive publication-date window, or its current feed.
+
+Each run ends by preparing citable snapshots from the downloaded files, so the indexer only reads the archive.
+"""
+
+import argparse
+from contextlib import closing
+from datetime import date, timedelta
+from importlib import import_module
+import json
+from pathlib import Path
+import sqlite3
+
+from .common import Collection, fetch, paced
+from .evidence import prepare_files
+from .pdf_tables import prepare_tables
+from .storage import ROOT, SCHEMA_VERSION, prepare_database
+
+
+SOURCES = ("eia_news", "eia_steo", "ons", "boe", "fed", "ofgem", "bls", "clew")
+
+
+def report(source, run):
+    print(f"{source}: {run.processed} records checked, {run.added} new, {run.files} source files verified.")
+
+
+def prepare(db, data_dir):
+    """Snapshot every registered file that lacks one, including files left by an earlier failed run."""
+    count = prepare_files(db, data_dir)
+    print(f"Prepared {count} source files for indexing.", flush=True)
+    return count
+
+
+def extract(db, data_dir, source=None):
+    """Extract the table rows on every PDF page without saved rows. Dense tables take about 10-20 seconds a page."""
+    pages, failed = prepare_tables(db, data_dir, source=source)
+    print(f"Extracted tables from {pages} PDF pages." + (
+        f" {failed} pages failed; run --extract-tables again to retry them." if failed else ""), flush=True)
+
+
+def refresh(source, since, until, db_path, *, recent=False):
+    """Run the source's collector, prepare its files, then extract the tables in that source's PDFs.
+
+    Every collector module exposes collect(run); feeds also expose recent(run).
+    """
+    if source not in SOURCES:
+        raise ValueError(f"Unknown source: {source}")
+    collector = import_module(f"scripts.ingestion.collectors.{source}")
+    if recent and not hasattr(collector, "recent"):
+        raise ValueError(f"{source} has no current feed to collect.")
+    read = paced(fetch, getattr(collector, "REQUEST_INTERVAL", 0))
+    baseline = date.fromisoformat(json.loads((ROOT / "sources.json").read_text())["coverage_start"])
+    data_dir = db_path.resolve().parent
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        prepare_database(db)
+        db.execute("PRAGMA foreign_keys=ON")
+        if recent:
+            # A feed is not a contiguous date window, so it never advances the resume checkpoint.
+            print(f"Collecting the current {source} feed.", flush=True)
+            run = Collection(db, data_dir, date.min, date.max, read)
+            collector.recent(run)
+            report(source, run)
+            prepare(db, data_dir)
+            extract(db, data_dir, source)
+            return
+        last = db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
+        checkpoint = date.fromisoformat(last[0]) if last else baseline
+        start = since or (checkpoint if checkpoint <= until else baseline)
+        if start > until:
+            raise ValueError("--since must be on or before --until")
+        print(f"Collecting {source} releases from {start} through {until}.", flush=True)
+        run = Collection(db, data_dir, start, until, read)
+        collector.collect(run)
+        report(source, run)
+        # Advance only after a complete, contiguous run. An isolated backfill
+        # or an interrupted request must not mark an unvisited window complete.
+        next_uncollected = checkpoint + timedelta(days=1) if last else baseline
+        if start <= next_uncollected and until >= checkpoint:
+            with db:
+                db.execute("""INSERT INTO source_refresh_state VALUES (?, ?) ON CONFLICT(source_id)
+                              DO UPDATE SET through_date=max(through_date, excluded.through_date)""",
+                           (source, min(until, date.today()).isoformat()))
+        # Collection is complete and checkpointed. A preparation or extraction failure is retried by the next run.
+        prepare(db, data_dir)
+        extract(db, data_dir, source)
+
+
+def migrate(db_path):
+    """Return the starting schema version, snapshots given metadata, and files in the registry."""
+    with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        before = db.execute("PRAGMA user_version").fetchone()[0]
+        snapshots = prepare_database(db)
+        files = db.execute("SELECT count(*) FROM source_assets").fetchone()[0]
+    return before, snapshots, files
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="uv run python -m scripts.ingestion", description=__doc__,
+        epilog="Examples: uv run python -m scripts.ingestion fed --since 2025-01-01 · "
+               "uv run python -m scripts.ingestion eia_news --recent · uv run python -m scripts.ingestion --prepare-only")
+    parser.add_argument("source", nargs="?", choices=SOURCES)
+    parser.add_argument("--since", type=date.fromisoformat,
+                        help="First publication date (default: resume, or start at the inventory coverage date)")
+    parser.add_argument("--until", type=date.fromisoformat, help="Last publication date (default: today)")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--recent", action="store_true", help="Collect the items in the publisher's current feed")
+    modes.add_argument("--migrate-metadata", action="store_true",
+                       help="Upgrade the archive schema offline and exit. Collection also does this automatically.")
+    modes.add_argument("--prepare-only", action="store_true",
+                       help="Prepare downloaded files that lack a snapshot, without collecting. Runs locally.")
+    modes.add_argument("--extract-tables", action="store_true",
+                       help="Extract table rows on every PDF page without saved rows. Runs locally and can take hours.")
+    parser.add_argument("--db", type=Path, default=ROOT / "data/eia.sqlite3",
+                        help="SQLite database. Supplementary files are saved alongside it.")
+    args = parser.parse_args()
+    if args.migrate_metadata or args.prepare_only or args.extract_tables:
+        if args.source or args.since or args.until:
+            parser.error("--migrate-metadata, --prepare-only and --extract-tables take no source or dates")
+        if not args.db.is_file():
+            parser.error(f"Database does not exist: {args.db}")
+    if args.prepare_only or args.extract_tables:
+        with closing(sqlite3.connect(args.db, timeout=30)) as db:
+            prepare_database(db)
+            (prepare if args.prepare_only else extract)(db, args.db.resolve().parent)
+        return
+    if args.migrate_metadata:
+        before, snapshots, files = migrate(args.db)
+        if before == SCHEMA_VERSION:
+            print(f"Already at schema version {SCHEMA_VERSION}. {files} source files registered.")
+        else:
+            print(f"Upgraded schema version {before} → {SCHEMA_VERSION}. Snapshot metadata upgraded: {snapshots}. "
+                  f"Source files registered: {files}.")
+        return
+    if not args.source:
+        parser.error("Choose a source")
+    if args.recent and (args.since or args.until):
+        parser.error("--recent collects the current feed and takes no dates")
+    until = args.until or date.today()
+    if args.since and args.since > until:
+        parser.error("--since must be on or before --until")
+    refresh(args.source, args.since, until, args.db, recent=args.recent)
+
