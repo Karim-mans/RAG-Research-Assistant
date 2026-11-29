@@ -48,6 +48,15 @@ def search_archive(config, request):
         filters = replace(filters, reference_months=tuple(months))
     except ValueError as error:
         return EvidenceResult("Search needs different parameters.", message=str(error))
+    note = None
+    if months and ctx.keywords is not None:
+        with open_keyword_index(ctx.keywords) as (_, db):
+            tagged = has_reference_months(db, filters.source_id)
+        if not tagged:
+            # The filter cannot match this publisher, so search it as a whole rather than spend a search on nothing.
+            filters = replace(filters, reference_months=())
+            note = (f"No editions from {filters.source_id or 'any publisher'} are tagged with a reference month, so this "
+                    "searched without reference_months. Name the period in the query.")
     ctx.run.searches[f"search-{ctx.run.retrievals}"] = {
         "route": "hybrid", "query": query, "source_id": filters.source_id,
         "requested": request.model_dump(exclude_defaults=True, exclude={"query", "source_id"}),
@@ -57,20 +66,12 @@ def search_archive(config, request):
     rank_query = f"{question}\nSearch focus: {query}" if question and question != query else query
     found, scores, missing = evidence.search_evidence(ctx.collection, query, ctx.keywords, filters, run=ctx.run,
                                                       rank_query=rank_query)
-    gaps = None
     if missing:
-        with open_keyword_index(ctx.keywords) as (_, db):
-            tagged = has_reference_months(db, filters.source_id)
         publisher = f" from {filters.source_id}" if filters.source_id else ""
-        if not tagged:
-            # Not a missing edition: this publisher's releases carry no reference month, so the filter cannot match.
-            gaps = (f"No editions{publisher} are tagged with a reference month. Search without reference_months "
-                    "and name the period in the query.")
-        else:
-            gaps = ", ".join(f"{month}: no indexed edition{publisher} reports on this month" for month in missing)
-            if ctx.run.coverage is not None:
-                ctx.run.coverage.setdefault("unavailable_editions", []).extend([filters.source_id, m] for m in missing)
-    return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", found, message=gaps)
+        note = ", ".join(f"{month}: no indexed edition{publisher} reports on this month" for month in missing)
+        if ctx.run.coverage is not None:
+            ctx.run.coverage.setdefault("unavailable_editions", []).extend([filters.source_id, m] for m in missing)
+    return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", found, message=note)
 
 
 @tool(args_schema=Read)

@@ -71,18 +71,24 @@ class ReferenceMonthTests(unittest.TestCase):
         self.assertEqual(result.fused, [])
         collection.query.assert_not_called()
 
-    def test_an_empty_month_search_says_whether_the_edition_is_missing_or_the_publisher_is_untagged(self):
+    def test_months_are_dropped_for_an_untagged_publisher_and_a_missing_edition_is_reported(self):
         ctx = SimpleNamespace(filters=None, keywords=self.keywords, collection=None, run=AgentRun("test"))
         config = {"configurable": {"research_context": ctx, "research_state": {"messages": []}}}
 
-        def search(source_id, months):
-            with patch.object(evidence, "search_evidence", return_value=({}, "", months)):
-                return tools.search_archive(config, Search(query="prices", source_id=source_id, reference_months=months))
+        def search(source_id, months, missing=()):
+            with patch.object(evidence, "search_evidence", return_value=({}, "", list(missing))) as searched:
+                result = tools.search_archive(config, Search(query="prices", source_id=source_id, reference_months=months))
+            return result, searched.call_args.args[3] if searched.called else None
 
-        self.assertEqual(search("bls", ["2025-03"]).message, "2025-03: no indexed edition from bls reports on this month")
-        self.assertIn("No editions from eia_news are tagged with a reference month", search("eia_news", ["2025-01"]).message)
-        self.assertEqual(search("bls", ["2025-13"]).message, "Use reference months as YYYY-MM.")
-        self.assertIn("at most six", search("bls", [f"2025-0{m}" for m in range(1, 8)]).event)
+        result, filters = search("bls", ["2025-03"], missing=["2025-03"])
+        self.assertEqual(filters.reference_months, ("2025-03",))
+        self.assertEqual(result.message, "2025-03: no indexed edition from bls reports on this month")
+        # News articles carry no reference month: the filter could never match, so the publisher is searched whole.
+        result, filters = search("eia_news", ["2025-01"])
+        self.assertEqual((filters.source_id, filters.reference_months), ("eia_news", ()))
+        self.assertIn("No editions from eia_news are tagged with a reference month", result.message)
+        self.assertEqual(search("bls", ["2025-13"])[0].message, "Use reference months as YYYY-MM.")
+        self.assertIn("at most six", search("bls", [f"2025-0{m}" for m in range(1, 8)])[0].event)
 
     def test_registered_files_are_tagged_with_their_edition_month_unless_ambiguous(self):
         with closing(sqlite3.connect(":memory:")) as db:
