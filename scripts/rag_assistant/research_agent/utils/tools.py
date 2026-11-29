@@ -49,7 +49,12 @@ def search_archive(config, request):
     except ValueError as error:
         return EvidenceResult("Search needs different parameters.", message=str(error))
     note = None
-    if months and ctx.keywords is not None:
+    if months and ctx.keywords is None:
+        # Reference months live in the keyword index's catalog; without it, search dense vectors unfiltered.
+        filters = replace(filters, reference_months=())
+        note = ("The keyword index is not built, so this searched without reference_months. "
+                "Name the period in the query.")
+    elif months:
         with open_keyword_index(ctx.keywords) as (_, db):
             tagged = has_reference_months(db, filters.source_id)
         if not tagged:

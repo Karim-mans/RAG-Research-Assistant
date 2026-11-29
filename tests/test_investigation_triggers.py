@@ -300,6 +300,66 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual(result["review"], result["first_attempt"]["review"])
         self.assertEqual(metric.measure.call_count, 1)  # the discarded retry is not reviewed
 
+    def test_a_retry_that_raises_keeps_the_first_answer(self):
+        from scripts.retrieval.rerank import RerankError
+
+        self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"correctness":0.7}'}))
+        calls = [{"name": "search_articles", "args": {"query": "inflation"}}]
+
+        def ask(graph, prompt, run):
+            if steps.RETRY_NOTE in prompt:
+                run.outcome = "rerank_error"
+                raise RerankError("Cohere reranking failed (ReadTimeout).")
+            run.outcome = "cited_answer"
+            return ResearchAnswer("test", "It rose. [P1.1]", [], run.run_id, calls)
+
+        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        metric = Mock(score=0.3, reason="Wrong direction.")
+        self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"correctness": metric}))
+        self.diagnose.return_value = Diagnosis(stage="retrieval", evidence="Wrong publisher.",
+                                               retry_hint="Search BLS CPI releases.")
+        result = pipeline(Mock(), Mock()).invoke({"question": "How did US inflation change?", "reference_answer": "It fell."})
+        self.assertEqual((result["answer"], result["run_id"]), ("It rose. [P1.1]", result["first_attempt"]["run_id"]))
+        self.assertEqual(result["kept_first"]["retry_error"], "RerankError")
+        self.assertEqual((result["tool_calls"], result["review"]), (calls, result["first_attempt"]["review"]))
+        self.assertIn("The retry failed (RerankError)", result["trace"][-1])
+        self.assertEqual(metric.measure.call_count, 1)
+
+    def test_feedback_retry_that_finds_nothing_keeps_the_first_answer_ungraded(self):
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"faithfulness":0.7}'}))
+        first_calls = [{"name": "search_articles", "args": {"query": "winter outlook"}}]
+        replies = iter([("It fell 0.4 points. [P1.1]", "cited_answer", first_calls),
+                        ("I couldn't verify an answer.", "insufficient_evidence",
+                         [{"name": "search_articles", "args": {"query": "retry"}}])])
+
+        def ask(graph, prompt, run):
+            text, run.outcome, calls = next(replies)
+            return ResearchAnswer("test", text, [], run.run_id, calls)
+
+        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        metric = Mock(score=0.9, reason="Consistent.")
+        self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}))
+        self.diagnose.return_value = Diagnosis(stage="retrieval", evidence="STEO only.", retry_hint="Search EIA news.")
+        workflow = pipeline(Mock(), Mock()).builder.compile(checkpointer=InMemorySaver())
+        thread = {"configurable": {"thread_id": "kept"}}
+        answered = workflow.invoke({"question": "What changed in the winter outlook?"}, thread)
+        scores = read_rows(live_folder(answered["run_id"]) / "scores.jsonl")
+        result = workflow.invoke({"reason": "It only searched STEO editions."}, thread)
+        self.assertEqual((result["answer"], result["run_id"]), (answered["answer"], answered["run_id"]))
+        self.assertEqual(result["tool_calls"], first_calls)
+        self.assertEqual(result["review"]["status"], "kept_first")
+        self.assertEqual(metric.measure.call_count, 1)  # neither the first answer nor the discarded retry is graded again
+        self.assertEqual(read_rows(live_folder(answered["run_id"]) / "scores.jsonl"), scores)
+
+    def test_edition_numbers_in_a_hint_are_not_a_copied_figure(self):
+        row = {"question": "What did the December outlook say?", "expected_answer": "Prices rose 2.4% over 12 months."}
+        self.assertFalse(steps.repeats_reference("Search the 2025-12 STEO edition.", row))
+        for hint in ("Find the release that reports 2.4 percent.", "Look for the 2.4% rise.", "Look for 1,250 rigs."):
+            with self.subTest(hint):
+                self.assertTrue(steps.repeats_reference(hint, {**row, "expected_answer": row["expected_answer"] + " 1,250 rigs"}))
+
     def test_only_the_agents_own_gap_line_counts(self):
         from scripts.rag_assistant.investigator_agent.utils.triggers import stated_gap
 

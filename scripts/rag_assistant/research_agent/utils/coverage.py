@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_tool_values
 
 from . import tools
-from .citations import comparable
+from .citations import comparable, contains
 from .objects import Finish, Search
 
 
@@ -98,7 +98,7 @@ def cited_refs(draft):
 
 def supported(items, passages):
     return [s.model_dump() for s in items if s.ref in passages and s.quote.strip()
-            and comparable(s.quote) in comparable(passages[s.ref]["text"])]
+            and contains(comparable(passages[s.ref]["text"]), comparable(s.quote))]
 
 
 def visible_passages(evidence):

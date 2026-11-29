@@ -112,6 +112,20 @@ class DiagnosticToolsTest(unittest.TestCase):
                                          working_run_dir=baseline), expected)
 
 
+class ExpandedRefLookupTest(unittest.TestCase):
+    def test_an_expanded_ref_opens_its_base_passage(self):
+        from scripts.rag_assistant.investigator_agent.utils import archive_chunk
+
+        with patch.object(archive_chunk, "inspect", return_value={"status": "archive_lookup"}) as inspected:
+            context = archive_chunk.lookup("P123.4-context")
+            table = archive_chunk.lookup("P2215.page-8-table-2.1-table")
+            plain = archive_chunk.lookup("P2215.page-8-table-2.1")
+        self.assertEqual([c.args[1] for c in inspected.call_args_list],
+                         ["P123.4", "P2215.page-8-table-2.1", "P2215.page-8-table-2.1"])
+        self.assertEqual((context["cited_expansion"], table["cited_expansion"]), ("-context", "-table"))
+        self.assertNotIn("cited_expansion", plain)
+
+
 class ArchivedTableTest(unittest.TestCase):
     """The investigator re-reads a cited table with the rules its collector used to save it."""
 

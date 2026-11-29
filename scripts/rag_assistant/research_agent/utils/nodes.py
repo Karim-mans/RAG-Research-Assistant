@@ -68,17 +68,22 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     messages = state["messages"]
     if available is coverage.FINAL_TOOLS:
         messages = coverage.revision_messages(messages, review)
-    with run.usage.measure_call():
-        response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=run.model)
-    if response.usage_metadata:
-        run.usage.record_tokens(response.usage_metadata["input_tokens"], response.usage_metadata["output_tokens"])
     try:
+        with run.usage.measure_call():
+            response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=run.model)
+        if response.usage_metadata:
+            run.usage.record_tokens(response.usage_metadata["input_tokens"], response.usage_metadata["output_tokens"])
         return {"messages": [checked_tool_message(response, required)]}
-    except RuntimeError:
+    except (OpenAIError, RuntimeError):
         if run.fallback is None:
             raise
-        run.outcome = run.fallback["outcome"]
-        return {"answer": run.fallback["answer"], "trace": ["The step after the open search failed; the earlier draft is returned."]}
+        return fallback_answer(run)
+
+
+def fallback_answer(run):
+    """The draft saved before the open-search nudge, returned when a later step fails."""
+    run.outcome = run.fallback["outcome"]
+    return {"answer": run.fallback["answer"], "trace": ["The step after the open search failed; the earlier draft is returned."]}
 
 
 def checked_tool_message(response, required):
@@ -139,7 +144,13 @@ def search(state: State, runtime: Runtime[AgentContext]):
     call = state["messages"][-1].tool_calls[0]
     planned = ctx.run.retrievals == 1 and ctx.run.coverage is not None
     selected = coverage.planned_search if planned else tools.search_articles
-    result = invoke_tool(selected, call, state, ctx)
+    try:
+        result = invoke_tool(selected, call, state, ctx)
+    except (OpenAIError, RuntimeError, ValueError):
+        # A failed rerank or embedding call after the open-search nudge must not discard the draft.
+        if ctx.run.fallback is None:
+            raise
+        return fallback_answer(ctx.run)
     ctx.run.open_search_due = False
     return evidence_update(call, *result)
 

@@ -246,6 +246,38 @@ class AgentTests(unittest.TestCase):
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
         self.assertEqual(result.answer, INSUFFICIENT)
 
+    def test_a_failed_open_search_returns_the_earlier_draft(self):
+        self.mock_model()
+        ranked = self.reranker.rerank.side_effect
+        self.reranker.rerank.side_effect = [ranked(top_n=1), TimeoutError("read timeout")]
+        self.invoke.side_effect = [
+            response("search_articles", query="winter outlook", source_id="eia_steo"),
+            response("finish_answer", claims=[], limitation="The editions do not give household costs."),
+            response("search_articles", query="winter household heating costs"),
+        ]
+        with self.assertLogs(monitoring.logger) as log:
+            result = ask("What changed in the winter outlook?", self.collection, Path("."))
+        summary = json.loads(log.records[0].getMessage())
+        self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
+        self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertIn("the earlier draft is returned", result.trace[-1])
+
+    def test_reference_months_without_a_keyword_index_search_unfiltered(self):
+        self.mock_model()
+        seen = []
+
+        def decide(messages, **kwargs):
+            seen.append(messages)
+            return next(steps)
+
+        claim = {"ref": "P2.1", "quote": "stocks increased", "statement": "Stocks increased."}
+        steps = iter([response("search_articles", query="stocks", reference_months=["2026-01"]),
+                      response("finish_answer", claims=[claim], limitation=None)])
+        self.invoke.side_effect = decide
+        result = ask("What happened to gas stocks in January 2026?", self.collection, Path("."))
+        self.assertIn("Stocks increased. [P2.1]", result.answer)
+        self.assertIn("keyword index is not built", str(seen[1][-1].content))
+
     def test_a_cut_off_reply_says_why(self):
         from scripts.rag_assistant.research_agent.utils.nodes import checked_tool_message
 

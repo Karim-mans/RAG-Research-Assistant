@@ -10,6 +10,7 @@ runs, so Studio draws it as an expandable subgraph and streams its steps.
 """
 
 from contextlib import contextmanager
+import logging
 import os
 
 from langgraph.graph import END, START, StateGraph
@@ -24,6 +25,8 @@ from .investigator_agent.agent import agent as investigator
 from .investigator_agent.utils.triggers import failed, feedback, thresholds
 from .research_agent.agent import graph
 from .research_agent.utils.models import ANSWER_MODEL
+
+logger = logging.getLogger(__name__)
 
 
 class Request(TypedDict, total=False):
@@ -61,31 +64,46 @@ def route(state: AssistantState):
     raise ValueError("Enter a question, or a reason about an earlier answer.")
 
 
+def keep_first(first, retry_run_id, trace, error=None):
+    """Show the first attempt's saved answer, tool calls and review instead of the retry's."""
+    kept = {"retry_run_id": retry_run_id, **({"retry_error": error} if error else {})}
+    # After a user's reason the first answer has no review in this thread. Its saved scores stand and are
+    # not graded again, so review says so rather than staying empty (which would send it to review).
+    review = first["review"] or {"status": "kept_first", "detail": "The first answer's saved scores are unchanged."}
+    return {**steps.saved_answer(first["run_id"]), "review": review, "trace": trace, "kept_first": kept}
+
+
 def pipeline(research_graph, investigator_agent):
     # Check the thresholds before any paid model call.
     limits = thresholds()
 
     def research(state: AssistantState):
         retry = state.get("retry")
-        # The run summary covers the research agent only, not grading or investigation.
-        with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
-            if retry:
-                result = steps.answer_again(research_graph, retry, run)
-            else:
-                result = steps.answer(research_graph, state["question"], run, state.get("reference_answer"))
-        declined = run.outcome == "security_decline"
         # Inputs are consumed, so the next message in a Studio thread can be a question or a reason.
-        update = {**result, "question": None, "reference_answer": None, "investigation": None, "retry": None,
-                  "review": {"status": "declined"} if declined else None}
+        consumed = {"question": None, "reference_answer": None, "investigation": None, "retry": None}
+        try:
+            # The run summary covers the research agent only, not grading or investigation.
+            with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
+                if retry:
+                    result = steps.answer_again(research_graph, retry, run)
+                else:
+                    result = steps.answer(research_graph, state["question"], run, state.get("reference_answer"))
+        except Exception as error:
+            if not retry:
+                raise
+            # The first answer is saved, so a failed retry (a provider timeout, say) must not turn it into an error.
+            logger.warning("Retry %s failed (%s); keeping the first answer", run.run_id, type(error).__name__)
+            note = f"The retry failed ({type(error).__name__}), so the first answer is kept."
+            return {**consumed, **keep_first(state["first_attempt"], run.run_id, [note], type(error).__name__)}
+        declined = run.outcome == "security_decline"
+        update = {**result, **consumed, "review": {"status": "declined"} if declined else None}
         if not retry:
             update["first_attempt"] = None
             update["kept_first"] = None
         elif steps.retry_lost_the_answer(run.outcome, state["first_attempt"]):
-            # A retry must not replace cited findings with nothing. Show the first answer and its review.
-            first = state["first_attempt"]
-            update.update(answer=first["answer"], run_id=first["run_id"], review=first["review"],
-                          trace=[*result["trace"], "The retry found no answer, so the first answer is kept."],
-                          kept_first={"retry_run_id": result["run_id"]})
+            # A retry must not replace cited findings with nothing.
+            note = "The retry found no answer, so the first answer is kept."
+            update.update(keep_first(state["first_attempt"], result["run_id"], [*result["trace"], note]))
         return update
 
     def review(state: AssistantState):

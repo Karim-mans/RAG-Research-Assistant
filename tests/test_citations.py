@@ -26,6 +26,15 @@ class QuoteCheckTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exact supporting quote"):
                 verified_source(Citation(ref="P1.1", quote=quote), "Biofuels.", evidence)
 
+    def test_a_quote_must_match_whole_numbers_and_words(self):
+        evidence = {"P1.1": source("Prices rose 0.5% in March and fell 2.5 points in April, 1,250 rigs.")}
+        for quote in ("5% in March", "fell 2", "250 rigs", "rices rose"):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Prices.", evidence)
+        for quote in ("0.5% in March", "fell 2.5 points", "1,250 rigs.", "Prices rose"):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Prices.", evidence), evidence["P1.1"])
+
     def test_a_quote_from_the_expanded_passage_cites_that_passage(self):
         evidence = {"P1.2": source("Refinery closures present risk."),
                     "P1.2-context": source("Refinery closures present risk. If realized, the closures are likely to "

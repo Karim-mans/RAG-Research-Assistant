@@ -18,5 +18,6 @@ def after_decision(state: State) -> Literal["search", "read", "finish", "__end__
     return "read"
 
 
-def after_finish(state: State) -> Literal["__end__", "decide"]:
+def unless_answered(state: State) -> Literal["__end__", "decide"]:
+    # After finish, or after a search that failed and fell back to an earlier draft.
     return END if "answer" in state else "decide"

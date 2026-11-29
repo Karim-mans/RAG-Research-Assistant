@@ -28,9 +28,20 @@ def comparable(text):
     return re.sub(r"([(\[]) ", r"\1", re.sub(r" ([,.;:!?%)\]])", r"\1", text))
 
 
+def contains(text, quote):
+    """True when a comparable quote appears in comparable text as whole words and numbers.
+
+    A bare substring test would verify "5% in March" against "prices rose 0.5% in March", or "rose 2" against
+    "rose 2.5", so a quote that starts or ends with a letter or digit may not continue a word or number.
+    """
+    start = r"(?<!\w)(?<!\d[.,])" if quote[:1].isalnum() else ""
+    end = r"(?!\w)(?![.,]\d)" if quote[-1:].isalnum() else ""
+    return re.search(start + re.escape(quote) + end, text) is not None
+
+
 def quoted_in(quote, source):
     visible = evidence_for_model(source)
-    return bool(visible) and quote in comparable(visible["text"]) and quote in comparable(source["text"])
+    return bool(visible) and contains(comparable(visible["text"]), quote) and contains(comparable(source["text"]), quote)
 
 
 def verified_source(citation, statement, evidence):

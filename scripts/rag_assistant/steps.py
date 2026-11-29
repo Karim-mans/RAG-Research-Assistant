@@ -100,8 +100,23 @@ def investigate_failures(run_id, review, limits, agent=None):
     return {**review, "investigation": record} if record else review
 
 
+NUMBER = r"\d+(?:,\d{3})*(?:\.\d+)?"
+
+
 def numbers(text):
-    return set(re.findall(r"\d+(?:\.\d+)?", text))
+    return {value.replace(",", "") for value in re.findall(NUMBER, text)}
+
+
+def figures(text):
+    """Numbers distinctive enough to be a copied value: decimals, percentages, and three or more digits
+    other than a year. Months, edition numbers and years ("the 2025-12 edition") are not."""
+    found = set()
+    for match in re.finditer(NUMBER + r"(\s*%)?", text):
+        value = match.group().rstrip(" %").replace(",", "")
+        year = len(value) == 4 and 1900 <= int(value) <= 2099
+        if match.group(1) or "." in value or (len(value) >= 3 and not year):
+            found.add(value)
+    return found
 
 
 def repeats_reference(hint, row):
@@ -110,7 +125,7 @@ def repeats_reference(hint, row):
     The prompt forbids repeating the reference; this catches the plainest leak, a copied figure.
     """
     reference = row.get("expected_answer") or ""
-    return bool(numbers(hint) & (numbers(reference) - numbers(row["question"])))
+    return bool(figures(hint) & (numbers(reference) - numbers(row["question"])))
 
 
 def retry_request(run_id, investigation):
@@ -129,6 +144,13 @@ def retry_request(run_id, investigation):
         return None
     return {"retry_of": run_id, "stage": diagnosis["stage"], "hint": redact_pii(hint),
             "first_answer": row["actual_answer"]}
+
+
+def saved_answer(run_id):
+    """A saved run's answer as the graph returns it."""
+    row = read_rows(live_folder(run_id) / "answers.jsonl")[0]
+    return {"answer": row["actual_answer"], "run_id": row["run_id"], "model": row["answer_model"],
+            "tool_calls": row.get("tool_calls") or []}
 
 
 def retry_lost_the_answer(outcome, first_attempt):

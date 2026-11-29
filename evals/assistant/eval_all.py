@@ -107,6 +107,7 @@ def paired_row(case, result, seconds, live_dir, make_metric):
         "kept_first": bool(result.get("kept_first")), "seconds": round(seconds, 1),
         # When the first answer was kept, the final run is the first one; the discarded retry is recorded here.
         "discarded_retry_run_id": (result.get("kept_first") or {}).get("retry_run_id"),
+        "retry_error": (result.get("kept_first") or {}).get("retry_error"),
         "judge_rubric": CORRECTNESS_RUBRIC,
     }
 

@@ -13,11 +13,20 @@ from scripts.ingestion.storage import ROOT
 
 def lookup(location: str, archive=None) -> dict:
     """Read the local archive when the saved run has no chunk layout."""
+    from scripts.rag_assistant.research_agent.utils.citations import EXPANSIONS
+
     if not re.fullmatch(r"P\d+\.[\w.-]+|\d+:[\w-]+:[1-9]\d*", location):
         return {"status": "unknown", "detail": "Use a base ref or snapshot:section:paragraph."}
+    # An answer can cite a passage's read_context expansion (P1.4-context, P1.page-2.1-table). The archive
+    # holds the base passage, so open that and say which expansion was cited.
+    expansion = next((suffix for suffix in EXPANSIONS if location.startswith("P") and location.endswith(suffix)), None)
     try:
         path = Path(archive).expanduser() if archive else ROOT / "data/eia.sqlite3"
-        return inspect(path, location)
+        if expansion is None:
+            return inspect(path, location)
+        return {**inspect(path, location.removesuffix(expansion)), "cited_expansion": expansion,
+                "expansion_note": "The answer cited this passage expanded by read_context "
+                                  f"({'adjacent paragraphs' if expansion == '-context' else 'the whole table'})."}
     except Exception:
         # A missing or unreadable archive is optional evidence for the investigation.
         logging.getLogger(__name__).debug("Archive lookup failed for %r", location, exc_info=True)
