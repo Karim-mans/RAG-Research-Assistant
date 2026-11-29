@@ -356,6 +356,7 @@ class InvestigationTriggersTest(unittest.TestCase):
     def test_edition_numbers_in_a_hint_are_not_a_copied_figure(self):
         row = {"question": "What did the December outlook say?", "expected_answer": "Prices rose 2.4% over 12 months."}
         self.assertFalse(steps.repeats_reference("Search the 2025-12 STEO edition.", row))
+        self.assertFalse(steps.repeats_reference("Compare the $3.52 forecast with 2025.", row))  # a four-character decimal
         for hint in ("Find the release that reports 2.4 percent.", "Look for the 2.4% rise.", "Look for 1,250 rigs."):
             with self.subTest(hint):
                 self.assertTrue(steps.repeats_reference(hint, {**row, "expected_answer": row["expected_answer"] + " 1,250 rigs"}))
