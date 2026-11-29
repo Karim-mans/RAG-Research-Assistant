@@ -1,0 +1,110 @@
+# Using the assistant
+
+How to run the assistant from the terminal, in Docker and in LangGraph Studio, how live answers are reviewed and investigated, and how CI, security screening and tracing work. For an overview, see the [README](../README.md).
+
+## Run it locally
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run the following command from the repository root. It sets up Python 3.12 and installs the locked application, test, and notebook dependencies in `.venv`.
+
+```sh
+uv sync --locked
+```
+
+**Try keyword search.** On a fresh checkout, collect a small date range, export its passages, and build the BM25 index. Collection needs access to the publisher, and the first export downloads the tokenizer vocabulary. If you already have the keyword index, start with the last command.
+
+```sh
+uv run python -m scripts.ingestion eia_news --since 2026-11-13 --until 2026-11-19
+uv run python -m scripts.indexing --export-passages
+uv run python -m scripts.indexing --build-keywords
+uv run python -m scripts.indexing --query "natural gas storage" --keyword-only -k 3
+```
+
+**Ask the agent.** Set `OPENAI_API_KEY` and `COHERE_API_KEY` in your environment or the local `.env` file. Run the indexer to embed new passages, then build the keyword index from the exported corpus for hybrid search. If both indexes already cover your archive, go straight to the question. Embedding, reranking and answer generation use provider APIs.
+
+```sh
+uv run python -m scripts.indexing
+uv run python -m scripts.indexing --build-keywords
+uv run python -m scripts.rag_assistant "How much working natural gas was in storage in the Lower 48 at the end of the 2026 injection season?"
+```
+
+To see the first-stage hybrid results on their own, use `uv run python -m scripts.indexing --query "natural gas storage"`. Set `RAG_ANSWER_MODEL` to select an OpenAI Responses model with strict function calling. The default answer model is `gpt-6-luna`. The agent can take up to four retrieval steps before it must answer.
+
+[agent.py](../scripts/rag_assistant/research_agent/agent.py) wires the four nodes together. In [nodes.py](../scripts/rag_assistant/research_agent/utils/nodes.py), `decide` binds the available tools to the [chat model](../scripts/rag_assistant/research_agent/utils/models.py) and calls it with the conversation in `state["messages"]`. The graph routes each tool call to `search`, `read`, or `finish`. A failed citation check gives the model one chance to correct the answer. The [runner](../scripts/rag_assistant/research_agent/runner.py) screens the question and supplies the index and monitoring context for each run.
+
+## Run with Docker
+
+From the repository root, start the assistant with Docker Desktop or Docker Engine and Compose v2.24 or later.
+
+```sh
+mkdir -p data
+docker compose up --build --wait
+```
+
+Open [LangGraph Studio](https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024), select `rag_assistant` and enter a question. Compose binds the server to localhost, reads API keys from your local `.env` at runtime and mounts `./data` for the archive, indexes and evaluation results. Existing indexes are available immediately. Studio threads persist in a Docker volume. The first build downloads the CPU libraries for PDF extraction.
+
+You can also use the CLI from the running container:
+
+```sh
+docker compose exec assistant python -m scripts.indexing --query "natural gas storage" --keyword-only -k 3
+docker compose exec assistant python -m scripts.rag_assistant "What changed between the October and December winter heating outlooks?"
+docker compose down
+```
+
+For an empty archive, follow the collection and indexing commands in [Run it locally](#run-it-locally), replacing `uv run python` with `docker compose run --rm assistant python`. To run an evaluation, use the same module and flags, for example `docker compose run --rm assistant python -m evals.benchmarks --split development`. On Linux the mounted `data/` directory must be writable by the container user (UID 1000).
+
+## Run in LangGraph Studio
+
+Start the local development server from the repository root with the same `.env` and indexes as the CLI.
+
+```sh
+uv run langgraph dev
+```
+
+Open the Studio link printed in the terminal, select `rag_assistant`, enter your question in the **question** field and submit. The graph runs `research`, then `review`, which grades the answer, and then `investigate` when a metric fails, the agent gives no verified answer, or the answer reports an evidence gap (see [Investigate a user's answer](#investigate-a-users-answer)). Expand the `research` subgraph to see `decide`, `search`, `read`, and `finish`, and the `investigate` subgraph to see the investigator's model and tool calls. The result includes the answer, retrieval steps, review and monitoring run ID. To flag the answer, send a **reason** in the same thread instead of a question; the graph goes straight to `investigate` for that run. When the investigator finds a retrieval or citation problem, `research` runs once more with its hint and the new answer is reviewed (see below). The CLI runs the same graph. Studio keeps thread state in the local `.langgraph_api/` directory. Press Ctrl+C in the terminal to stop the server.
+
+When the research agent is about to give up after searches that were all filtered (by reference month or publisher), and has no cited claims, it is sent back once to search without those filters: an outlook question can be answered by a news article rather than by the outlook editions. If a step after that search fails, it returns the earlier draft instead. The run summary counts these as `search_nudges`.
+
+### Experimental pre-answer coverage check
+
+Start Studio with `RAG_COVERAGE_CHECK=on uv run langgraph dev` to try the check. It defaults to off. The first search also identifies the parts of a comparison or multi-part question. For a proposed answer, the graph checks named CPI editions against metadata when possible. For other requirements it asks Luna to compare the draft and screened passages with the original question. The graph can use existing passages to revise or spend one of its four search/read actions on a targeted search. It reserves the fourth action for that opportunity. Unsupported parts appear in the answer’s evidence gap.
+
+Live and evaluation exports include a `coverage` field with the findings, action, follow-up parameters and any unresolved parts, accessible through the investigator. A reviewer error is recorded there and the validated draft is returned. Benchmark references are used only after answering. See the [development pilot](../evals/benchmarks/README.md#pre-answer-coverage-pilot) for results and replay commands.
+
+## Investigate a user's answer
+
+Submit a question to `rag_assistant` in LangGraph Studio or to the CLI. Each completed live answer includes a run ID, the metric scores and judge reasons, and any automatic diagnosis. Set `RAG_INVESTIGATE_THRESHOLDS` in the project `.env` to a JSON object mapping the metrics you care about to their minimum acceptable scores. The default is `{"faithfulness":0.7,"correctness":0.7}`. The other supported keys are `context_relevancy` and `answer_relevancy`. A score strictly below its threshold triggers one investigation covering all failed metrics for that answer. Two signals from the agent itself also trigger an investigation, even when every metric passes: no verified answer ("I couldn't verify an answer", or citations that failed), and a partial answer whose `Evidence gap:` line says what it could not support. Without a reference, faithfulness is the only judged check, and an answer that says nothing, or says only what it found, contradicts nothing. The investigator decides from the saved searches whether the evidence was within reach (retrieval, with a retry hint) or not published, in which case the refusal stands. If the retry returns no answer while the first attempt had cited findings, the user keeps the first answer. An empty object disables automatic triggers. Live grading and triggered investigations use paid model calls.
+
+**Retry.** When a diagnosis is `retrieval` or `answer_citation`, the investigator also writes a one-sentence `retry_hint` saying where to look, such as the publisher, release or evidence to re-read. The graph then asks the research agent the same question once more with that hint, and reviews the new answer. The result shows the retry's `answer` and `review`, and keeps the original answer, its review and the diagnosis in `first_attempt`. There is at most one retry per question: if the retry fails again, the graph stops. Other diagnoses (`evaluation`, `reranking`, `healthy`, `insufficient_evidence`) never retry. The hint is screened like a question, and it is withheld if it repeats a figure from your reference answer, so the grade stays meaningful. The retry is saved as its own run with `retry_of` and `retry_hint`, and the judge grades it against your original question. The standalone answer and agent evaluations score the initial research run. The paired assistant evaluation includes the review and retry. A retry costs another research run and another round of judging.
+
+Faithfulness can be evaluated against the retrieved evidence. To evaluate correctness, give Studio an optional `reference_answer` or use `--reference-answer` in the CLI. The reference goes to the correctness judge after the research agent answers. Without a reference, the review marks correctness unavailable. Benchmark runs already supply reference answers and use their saved scores for automatic investigations.
+
+Users can flag a passing or ungraded answer. In the `rag_assistant` thread that produced it, submit only a `reason`. For an answer from another thread or a benchmark, add its `run_id`, or select `investigate_answer`, which runs the investigation step on its own. Give the `run_id` plus a `reason`, such as “I asked for the change since October, but the answer compares against November.” The same feedback works from the terminal:
+
+```sh
+uv run python -m scripts.rag_assistant.investigator_agent RUN_ID --reason "The answer compares the wrong months."
+```
+
+Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (override the parent with `RAG_LIVE_RUN_DIR`). It contains the saved answer, scores, and any diagnoses in `investigations/`. The report records the trigger, observed evidence, possible causes and missing evidence. Repeated identical triggers reuse the saved diagnosis. To investigate a benchmark answer manually, add `--run-dir data/answer-eval/runs/EXPERIMENT`. For older exports from a custom archive, add `--archive PATH`. New runs record the agent's tool calls in order, candidate and selected refs, and the evidence refs shown to each model call. Older runs can still be investigated using the evidence they saved.
+
+## CI and releases
+
+GitHub Actions runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on branch pushes, pull requests, and version tags. To publish the first release, merge the tested changes into `main`, then tag that commit:
+
+```sh
+git switch main
+git pull --ff-only
+git tag -a v0.1.0 -m "Release v0.1.0"
+git push origin v0.1.0
+```
+
+Pushing a `vMAJOR.MINOR.PATCH` tag runs CI on the tagged commit. Once the checks pass, the workflow creates a GitHub Release with generated notes, source archives and the evaluation scorecard from that commit. If uploading the scorecard fails, rerunning the failed job resumes the draft. [Workflow](../.github/workflows/tests.yml)
+
+## Security and tracing
+
+The agent screens questions and retrieved text for common instruction overrides and masks common email, formatted phone, SSN, payment-card, and IPv4 patterns. It checks quotes against both the evidence shown to the model and the original source. These rules are heuristic. Names, free-form addresses, and unfamiliar formats may remain. The evaluation judge routes flagged question–passage pairs to local human review. The agent sends screened question and passage text to Cohere and retains original references for citation checks.
+
+Each agent question emits one JSON summary on stderr, including early exits and provider errors. It covers the research agent only: grading and investigation are not counted in its time or model calls, and feedback on an earlier answer emits none. When LangSmith tracing is configured, the summary is exported even though the graph keeps prompts and evidence out of traces, because it holds only counts. The `run_id` matches the returned answer and the optional LangSmith summary. Fields cover outcome, elapsed time, model-call time, completed BM25 and vector search timings, retrieval attempts, citation repairs, and provider-reported answer-model input and output tokens. Compare `calls_with_usage` with `model_calls` to identify incomplete token totals. Summaries contain no questions, answers, passage text, tool arguments, or exception messages. To keep a CLI run’s summaries and other stderr diagnostics, append `2>>data/agent-runs.log` to the command. The implementation draws on the course’s [structured monitoring example](https://github.com/pdichone/production-course-main-code/blob/main/monitoring.py).
+
+The retrieval evaluation notebook saves per-configuration scorecards alongside its rankings. Each method has its own latency, embedding input tokens, and Cohere billed search units. These measurements cover successful collection stages and are reused with the rankings. Failed attempts can incur additional charges. Missing measurements on older runs stay empty. Judge usage is recorded separately for saved grades.
+
+The security module adapts Paulo Dichone’s course code with permission. [Original security patterns](https://github.com/pdichone/production-course-main-code/blob/main/security_patterns.py)
