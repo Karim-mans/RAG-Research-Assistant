@@ -3,7 +3,7 @@
     "split": "release",
     "date_utc": "2026-11-29",
     "git_revision": "42321eb",
-    "version_note": "Three fresh passes of the held-out release split on the final code (PDF table passages, reference-month search, quote matching). Nothing was changed in response to release results; an earlier single run on e6fb8f1 is kept under earlier_release_run.",
+    "version_note": "Three passes over the same 20 release questions. The recorded revision is 42321eb (PDF table passages, reference-month search and quote matching). An earlier single run on e6fb8f1 is preserved under earlier_release_run.",
     "answer_model": "gpt-6-luna",
     "reranker": "rerank-v5.0-pro",
     "judge": "gpt-6-luna",

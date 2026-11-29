@@ -113,7 +113,7 @@ def figures(text):
     found = set()
     for match in re.finditer(NUMBER + r"(\s*%)?", text):
         value = match.group().rstrip(" %").replace(",", "")
-        year = len(value) == 4 and 1900 <= int(value) <= 2099
+        year = value.isdigit() and len(value) == 4 and 1900 <= int(value) <= 2099
         if match.group(1) or "." in value or (len(value) >= 3 and not year):
             found.add(value)
     return found
