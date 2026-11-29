@@ -152,7 +152,3 @@ The [usage guide](docs/usage.md) covers the CLI, Docker, Studio, investigating a
 | [notebooks/](notebooks/), [examples/](examples/) | Retrieval evaluation notebook and walkthroughs |
 
 The archive, indexes and evaluation runs live in the gitignored `data/` directory.
-
-## Acknowledgements
-
-The security screening adapts Paulo Dichone's [production course code](https://github.com/pdichone/production-course-main-code) with permission, and the monitoring summaries draw on the same course's example.
