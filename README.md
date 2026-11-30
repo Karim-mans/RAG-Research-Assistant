@@ -72,7 +72,7 @@ Optional LangSmith traces carry run metadata, stage timings, token counts and re
 
 ## Results
 
-The assistant receives only the question. After research, review and any retry, an AI judge grades correctness against the reference answer using rubric v3 and a pass mark of 0.7.
+The assistant receives only the question. After research, review and any retry, an AI judge grades correctness against the reference answer with a pass mark of 0.7.
 
 | Split | Questions | First answer passes | Final answer passes |
 | --- | --- | --- | --- |
