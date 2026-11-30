@@ -1,6 +1,6 @@
 # Evaluation
 
-How the retrieval, answers, agent actions, investigator and whole assistant are evaluated, and how to rerun each evaluation. The latest results are in the [README](../README.md#results) and the [scorecard](evaluation-results.json).
+How the retrieval, answers, agent actions, investigator and whole assistant are evaluated, and how to rerun each evaluation. The latest results are in the [README](../README.md#evaluation) and the [scorecard](evaluation-results.json).
 
 ## Evaluate retrieval
 
