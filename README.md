@@ -97,16 +97,12 @@ Retrieval on the 32 fully judged development questions (top five passages):
 
 Per-question outcomes, Git revisions, models and rubric versions are in the [scorecard](docs/evaluation-results.json). How each evaluation works, and how to rerun it, is in the [evaluation guide](docs/evaluation.md).
 
-The scorecard records [`42321eb`](https://github.com/Karim-mans/RAG-Research-Assistant/commit/42321eb) for these three runs and preserves an earlier release run on [`e6fb8f1`](https://github.com/Karim-mans/RAG-Research-Assistant/commit/e6fb8f1). The validation result includes a quote-matching fix developed from validation failures. Resampling the 20 release questions gives a 95% interval of roughly 85–97% for the judge's pass rate on this benchmark.
-
 ## Engineering decisions
 
 - Sending up to 40 fused passages to Cohere adds a paid request to a search with candidates. On 32 fully judged development questions, it raised nDCG@5 from 0.36 to 0.60 and the share of required facts in the top five from 41% to 56%.
 - Every question goes through the same hybrid search, narrowed by metadata filters (publisher, publication date, the month an edition reports on). An earlier version had custom readers for particular releases, one of which always returned a bulletin's first passage. Replacing them with filters fixed questions the readers could not answer and removed every hardcoded publication name.
 - Filtered vector queries took 3.5 to 8 seconds because Chroma scans metadata for a `where` filter. Restricting the query by passage ID brought them under a second.
-- Passage IDs and content hashes are part of the benchmark, so the 46,575 table passages were added without changing any existing passage. Exports were verified byte-identical on a copy of the archive before the live migration, and only the new passages were embedded (about $0.17).
-- Quotes must match the source word for word, but text extracted from web pages keeps stray spaces before punctuation ("Administration , declined"), so correct quotes were rejected and whole answers discarded. Ignoring spacing and typography when comparing quotes cut citation failures on the validation split from 6 to 1 and raised its score from 12/20 to 15/20. A quote must still match whole words and numbers, so "5%" does not verify against "0.5%".
-- Without a reference answer, a refusal looks faithful, so the graph also investigates answers with no verified claims or a stated evidence gap. If a retry fails or returns no answer, the user keeps the first one, and the evaluation reports any retry that lowers a score.
+- Passage IDs and content hashes are part of the benchmark, so the 46,575 table passages were added without changing any existing passage. Exports were verified byte-identical on a copy of the archive before the live migration, and only the new passages were embedded.
 - The correctness rubric was calibrated against 30 AI-reviewed grades. When the paired evaluator's first grade falls between 0.6 and 0.8 inclusive, it takes the median of three grades. Human calibration remains open.
 
 ## Limitations and next steps
