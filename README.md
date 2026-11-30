@@ -2,34 +2,34 @@
 
 [![Tests and releases](https://github.com/Karim-mans/RAG-Research-Assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/Karim-mans/RAG-Research-Assistant/actions/workflows/tests.yml)
 
-A research assistant that answers questions about energy and economic statistics from official publishers (EIA, BLS, ONS, the Federal Reserve, the Bank of England, Ofgem and Clean Energy Wire), with every claim tied to an exact quote from the source. It combines hybrid search and reranking with a LangGraph agent. A second agent investigates answers that fail review and can send the question back for one better-informed retry. The project includes its own 80-question benchmark and evaluates retrieval, answers, agent actions and the whole loop.
+RAG Research Assistant answers questions about energy and economic statistics using releases from EIA, BLS, ONS, the Federal Reserve, the Bank of England and Ofgem, alongside reporting from Clean Energy Wire. A LangGraph agent searches the archive, reranks the evidence and cites its sources. When review flags an answer, or a user explains what it missed, an investigator can direct one retry. An 80-question benchmark measures how often that process improves the final answer.
 
-**Example.** A real answer from the evaluation run, with its two citations: one to the bulletin text and one to a row of a table extracted from the PDF.
+This answer comes from an evaluation run. One citation points to the bulletin text, the other to a row of a table extracted from the PDF.
 
 > **Q: In the BLS March 2026 CPI table, how can food prices be flat and also up 2.7%?**
 >
 > There's no contradiction: in March 2026, the U.S. CPI food index was unchanged from February (the month-to-month change, seasonally adjusted). [P2171.page-3.1]
 > The 2.7% figure is food prices' increase over the 12 months from March 2025 to March 2026 (unadjusted), not the change during March alone. [P2171.page-10-table-1.2]
 >
-> [P2171.page-3.1] Consumer Price Index — March 2026 · 2026-04-10 · PDF p. 3
-> [P2171.page-10-table-1.2] Consumer Price Index — March 2026 · 2026-04-10 · PDF p. 10, detected table 1, row 4
+> [P2171.page-3.1] [Consumer Price Index — March 2026](https://www.bls.gov/news.release/archives/cpi_04102026.htm) · PDF p. 3
+>
+> [P2171.page-10-table-1.2] [Table row in the same release](https://www.bls.gov/news.release/archives/cpi_04102026.htm) · PDF p. 10, detected table 1, row 4
 
 ## Highlights
 
-- **Grounded answers.** Every claim carries a quote that is checked word for word against the saved source before the answer is returned. An answer the evidence cannot support says what is missing instead of guessing.
-- **Hybrid retrieval.** BM25 and dense vectors over about 218,000 passages, fused with reciprocal rank fusion (RRF) and reranked by Cohere. Search filters by publisher, publication date and the month an edition reports on.
-- **Tables as evidence.** Tables are extracted from PDFs (Docling) and indexed as their own passages, so a figure can be cited from the table row it appears in.
-- **An agent that checks itself.** Each answer is reviewed. A failed or partial answer goes to an investigator agent that reads the saved run, searches the archive and diagnoses the failing stage (retrieval, reranking, citation or evaluation). It can send the question back for one retry with a hint.
-- **Measured, not assumed.** A benchmark split into development, validation and a held-out release set. Retrieval metrics (nDCG, Hit@5, fact coverage), answer correctness with a calibrated judge rubric, agent-action metrics, and a paired evaluation that shows what the review loop rescues or breaks.
-- **Built like a service.** Versioned archive with schema migrations, an offline test suite of 161 tests, GitHub Actions CI with a container smoke test and tagged releases, Docker Compose, LangGraph Studio, privacy screening of everything sent to model providers, and per-run monitoring summaries.
+- Every quote is checked word for word against the saved source before the answer is returned. When the evidence falls short, the answer says what is missing.
+- Search combines BM25 and dense vectors over about 218,000 passages, fuses them with reciprocal rank fusion (RRF) and reranks the results with Cohere. It can filter by publisher, publication date and the month an edition reports on.
+- Tables extracted from PDFs with Docling are indexed as passages of their own, so a figure can be cited from its table row.
+- Seven checks on 11 research questions assess tool selection, arguments, repeated searches and task completion, among other behaviours. The investigator has 13 labelled cases, including seven real failures and a healthy control. [Agent evaluations](docs/evaluation.md#evaluate-the-agents-actions)
+- The versioned archive has schema migrations. GitHub Actions runs the offline tests and starts the Docker container before publishing a tagged release with its evaluation scorecard.
 
 ## Architecture
 
-Ingestion and indexing run offline. Questions run through one LangGraph graph, the same in the CLI and in LangGraph Studio.
+Collection and indexing run before a question arrives. The CLI and LangGraph Studio use the same graph at query time.
 
 ```mermaid
 flowchart LR
-    subgraph offline["Offline: collect and index"]
+    subgraph offline["Collect and index"]
         P["Publishers<br/>EIA · BLS · ONS · Fed<br/>BoE · Ofgem · CLEW"] --> C["Collectors<br/>one per source"]
         C --> A[("SQLite archive<br/>versioned snapshots,<br/>files, PDF table rows")]
         A --> E["Export<br/>chunk into passages,<br/>tag edition months"]
@@ -64,21 +64,27 @@ flowchart LR
 | Ingestion | Collectors fetch each publisher's releases, files and PDFs into a versioned SQLite archive; PDF tables are extracted during ingestion | [scripts/ingestion/](scripts/ingestion/) |
 | Indexing | The archive is exported as passages with stable IDs; BM25 and Chroma are built from the same corpus | [scripts/indexing/](scripts/indexing/) |
 | Retrieval | Keyword and dense search, RRF fusion and Cohere reranking, with publisher, date and reference-month filters | [scripts/retrieval/](scripts/retrieval/) |
-| Research agent | Tool-calling loop (search, read context, read workbook cells, finish) with at most four retrieval steps and quote verification | [research_agent/](scripts/rag_assistant/research_agent/) |
+| Research agent | Each attempt has four retrieval steps, with one extra unfiltered search allowed after filtered searches find too little. The agent can repair citations once. | [research_agent/](scripts/rag_assistant/research_agent/) |
 | Review and investigation | Judges the answer, investigates failures and refusals, retries once | [graph.py](scripts/rag_assistant/graph.py), [investigator_agent/](scripts/rag_assistant/investigator_agent/) |
 | Evaluation | Benchmark, retrieval, answer, agent and paired whole-assistant evaluations | [evals/](evals/) |
 
+Optional LangSmith traces carry run metadata, stage timings, token counts and rerank usage. The monitoring code excludes prompt and passage text from those traces. OpenAI receives content for embeddings, answers and grading, and Cohere receives candidate passages for reranking. [Monitoring](scripts/monitoring.py)
+
 ## Results
 
-Correctness is graded by an AI judge (rubric v3, pass mark 0.7) against reference answers written for this benchmark. The assistant itself never sees the references. Each split was run through the whole assistant: research, review, and investigation with one retry when review flags the answer.
+The assistant receives only the question. After research, review and any retry, an AI judge grades correctness against the reference answer using rubric v3 and a pass mark of 0.7.
 
 | Split | Questions | First answer passes | Final answer passes |
 | --- | --- | --- | --- |
-| **Release** (held out, 3 passes) | 20 | 17.7 (17, 17, 19) | **18.3** (18, 18, 19) |
-| Validation | 20 | 13 | **15** |
-| Development | 40 | 30 | **32** |
+| Release (three runs of the same questions) | 20 | 17, 17, 19 | 18, 18, 19 |
+| Validation | 20 | 13 | 15 |
+| Development | 40 | 30 | 32 |
 
-On the release split, 55 of 60 final answers pass (92%). Fifteen questions passed in every pass, and the other five failed once each, so no question fails consistently. The review loop rescued 6 failing answers across the splits and made none worse. The validation result includes a quote-matching fix that was found by examining validation failures, so only the release split is fully held out.
+Across the 60 release answers, **53 first answers and 55 final answers passed**. Review flagged five of the seven failing first answers and 12 passing answers. Six got a retry and two recovered. Fifteen of the 20 questions passed all three times.
+
+One question asked whether October 2026 was historical in both the October and November EIA outlooks. The investigator pointed the retry to cell `Dates!A7` in each workbook. The revised answer compared the two historical cutoffs and its correctness score rose from 0.0 to 1.0. [Case in the scorecard](docs/evaluation-results.json)
+
+Median elapsed time across those 60 benchmark runs was 34.8 seconds, with a 90th percentile of about 84 seconds. The six runs with a retry had a median of 89.1 seconds. These measurements cover the graph and any benchmark pacing during a retry. Correctness grading against the reference happens afterwards.
 
 Retrieval on the 32 fully judged development questions (top five passages):
 
@@ -91,24 +97,23 @@ Retrieval on the 32 fully judged development questions (top five passages):
 
 Per-question outcomes, Git revisions, models and rubric versions are in the [scorecard](docs/evaluation-results.json). How each evaluation works, and how to rerun it, is in the [evaluation guide](docs/evaluation.md).
 
-**How to read these numbers.** The questions were written for this archive and the judge is a model, so they are not directly comparable with public benchmarks. Answers vary from run to run (one question scored 0.3 in one pass and 1.0 in another), so the release split was run three times rather than once. Resampling its 20 questions gives a 95% interval of roughly 85–97% for the release pass rate. For context, the CRAG benchmark reported that the best industry RAG systems answered about 63% of its questions without hallucination.
+The scorecard records [`42321eb`](https://github.com/Karim-mans/RAG-Research-Assistant/commit/42321eb) for these three runs and preserves an earlier release run on [`e6fb8f1`](https://github.com/Karim-mans/RAG-Research-Assistant/commit/e6fb8f1). The validation result includes a quote-matching fix developed from validation failures. Resampling the 20 release questions gives a 95% interval of roughly 85 to 97% for the judge's pass rate on this benchmark.
 
 ## Engineering decisions
 
-- **Rerank a wide pool.** Cohere reranks 40 fused candidates rather than the top five. It raises nDCG@5 from 0.36 to 0.60 and the share of required facts in the top five from 41% to 56%.
-- **Filters, not special cases.** An earlier version had custom readers for particular releases, including one that always returned a bulletin's first passage. They were replaced by metadata filters (publisher, publication date, the month an edition reports on) on the same hybrid search. That fixed questions the readers could not answer and removed every hardcoded publication name.
-- **Measure before optimizing.** Filtered vector queries took 3.5–8 seconds because Chroma scans metadata for a `where` filter. Restricting by passage ID instead brought them under a second.
-- **Stable evidence IDs.** Passage IDs and content hashes are part of the benchmark, so adding 46,575 table passages was done without changing any existing passage. Exports were verified byte-identical on a copy of the archive before the live migration, and only the new passages were embedded (about $0.17).
-- **Check quotes strictly, but fairly.** Quotes must match the source word for word, yet text extracted from web pages keeps stray spaces before punctuation ("Administration , declined"), so correct quotes were rejected and whole answers discarded. Comparing quotes regardless of spacing and typography cut citation failures on the validation split from 6 to 1 and raised it from 12/20 to 15/20.
-- **Investigate refusals, not just wrong answers.** Without a reference answer, a refusal looks faithful. The graph also investigates answers with no verified claims or a stated evidence gap. If a retry returns no answer, the user keeps the first one, and the evaluation reports any retry that lowers a score.
-- **Honest evaluation.** The release split was held out during development and run only at the end, three times on the final code; nothing was changed in response to its results. The correctness rubric was calibrated against 30 grades from two independent AI reviewers; human grades are still to come.
-- **Privacy by default.** Questions and passages are screened for prompt-injection phrases and personal data before they reach OpenAI or Cohere, and DeepEval runs locally.
+- Each search that finds candidates sends up to 40 fused passages to Cohere, at the cost of one paid request. On 32 fully judged development questions, reranking raised nDCG@5 from 0.36 to 0.60 and the share of required facts in the top five from 41% to 56%.
+- Every question goes through the same hybrid search, narrowed by metadata filters (publisher, publication date, the month an edition reports on). An earlier version had custom readers for particular releases, one of which always returned a bulletin's first passage. Replacing them with filters fixed questions the readers could not answer and removed every hardcoded publication name.
+- Filtered vector queries took 3.5 to 8 seconds because Chroma scans metadata for a `where` filter. Restricting the query by passage ID brought them under a second.
+- Passage IDs and content hashes are part of the benchmark, so the 46,575 table passages were added without changing any existing passage. Exports were verified byte-identical on a copy of the archive before the live migration, and only the new passages were embedded (about $0.17).
+- Quotes must match the source word for word, but text extracted from web pages keeps stray spaces before punctuation ("Administration , declined"), so correct quotes were rejected and whole answers discarded. Ignoring spacing and typography when comparing quotes cut citation failures on the validation split from 6 to 1 and raised its score from 12/20 to 15/20. A quote must still match whole words and numbers, so "5%" does not verify against "0.5%".
+- Without a reference answer, a refusal looks faithful, so the graph also investigates answers with no verified claims or a stated evidence gap. If a retry fails or returns no answer, the user keeps the first one, and the evaluation reports any retry that lowers a score.
+- The correctness rubric was calibrated against 30 AI-reviewed grades. When the paired evaluator's first grade falls between 0.6 and 0.8 inclusive, it takes the median of three grades. Human calibration remains open.
 
 ## Limitations and next steps
 
-- **Partial answers.** Most remaining failures had the evidence but missed one required part of a multi-part question. An experimental pre-answer coverage check exists and is off by default.
-- **Table rows crowd dense search.** Adding 46,575 single-row table passages lowered dense Hit@5 from 0.46 to 0.29 on the questions judged both before and after; reranking absorbs almost all of it (0.79 to 0.75). Monthly and quarterly releases also repeat the same tables across editions. Giving each table passage its table title and edition as context is the next retrieval step.
-- **Evaluation scale.** 80 self-written questions and an AI judge are enough to catch regressions, but not to make fine-grained claims. Human grades on a held-out sample would strengthen them.
+- Most remaining failures had the evidence but missed one required part of a multi-part question. An experimental coverage check, run before the agent answers, exists but is off by default.
+- Table rows crowd dense search. Adding 46,575 single-row table passages lowered dense Hit@5 from 0.46 to 0.29 on the questions judged both before and after, and reranking absorbs almost all of it (0.79 to 0.75). Monthly and quarterly releases also repeat the same tables across editions. The next retrieval step is to give each table passage its table title and edition as context.
+- Eighty self-written questions and an AI judge are enough to catch regressions, but not to make fine-grained claims. Human grades on a held-out sample would strengthen them.
 
 ## Tech stack
 
@@ -121,12 +126,19 @@ uv sync --locked                                     # Python 3.12 and locked de
 uv run python -m unittest discover -s tests -t .     # offline test suite, no API keys needed
 ```
 
-Keyword search works offline on a small collection. The agent needs `OPENAI_API_KEY` and `COHERE_API_KEY` in `.env`.
+To try keyword search without API keys, collect a small sample and build its index. Collection and the initial tokenizer download need internet access.
 
 ```sh
 uv run python -m scripts.ingestion eia_news --since 2026-11-13 --until 2026-11-19
-uv run python -m scripts.indexing                    # export passages and embed them
+uv run python -m scripts.indexing --export-passages
 uv run python -m scripts.indexing --build-keywords
+uv run python -m scripts.indexing --query "natural gas storage" --keyword-only -k 3
+```
+
+To ask the full assistant, set `OPENAI_API_KEY` and `COHERE_API_KEY` in `.env`, then embed the sample and ask a question.
+
+```sh
+uv run python -m scripts.indexing
 uv run python -m scripts.rag_assistant "How much working gas was in storage at the end of the 2026 injection season?"
 ```
 
@@ -152,7 +164,3 @@ The [usage guide](docs/usage.md) covers the CLI, Docker, Studio, investigating a
 | [notebooks/](notebooks/), [examples/](examples/) | Retrieval evaluation notebook and walkthroughs |
 
 The archive, indexes and evaluation runs live in the gitignored `data/` directory.
-
-## Acknowledgements
-
-The security screening adapts Paulo Dichone's [production course code](https://github.com/pdichone/production-course-main-code) with permission, and the monitoring summaries draw on the same course's example.
