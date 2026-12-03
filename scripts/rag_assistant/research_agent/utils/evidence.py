@@ -13,7 +13,9 @@ from urllib.parse import urlsplit
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.ingestion.pdf_tables import saved_rows
 from scripts.retrieval import rerank
-from scripts.retrieval.hybrid import RESULTS, hybrid_search
+from scripts.retrieval.corpus import opening_passage
+from scripts.retrieval.hybrid import RESULTS, SearchResult, hybrid_search
+from scripts.retrieval.keyword import open_keyword_index
 from scripts.retrieval.rerank import RERANK_CANDIDATES
 from scripts.security_patterns import evidence_for_model, redact_pii
 
@@ -89,6 +91,20 @@ def passage_ref(hit):
     return f"P{hit.metadata['snapshot_id']}.{hit.id.rsplit(':', 1)[-1]}"
 
 
+def evidence_record(hit):
+    """The citation record of a passage: its metadata, text and evidence type."""
+    meta = hit.metadata
+    if not meta.get("evidence_type") and urlsplit(meta["canonical_url"]).path.lower().endswith(".xlsx"):
+        meta = {**meta, "evidence_type": "workbook"}
+    if not meta.get("evidence_type"):
+        # Legacy structured PDF chunks can still point at a single unambiguous page.
+        spans = meta.get("locator", "").split(" – ")
+        matches = [re.fullmatch(r"PDF p\. (\d+)(?:, table \d+, row \d+)?", loc) for loc in spans]
+        if all(matches) and len({match[1] for match in matches}) == 1:
+            meta = {**meta, "evidence_type": "pdf_text", "pdf_page": int(matches[0][1])}
+    return {**meta, "text": hit.text}
+
+
 def passage_candidates(collection, query, keywords, filters, run, limit=RERANK_CANDIDATES):
     hits = hybrid_search(collection, query, keywords, filters=filters, candidates=50, limit=limit)
     if run is not None:
@@ -96,17 +112,8 @@ def passage_candidates(collection, query, keywords, filters, run, limit=RERANK_C
     found = {}
     scores = {}
     for hit in hits.fused:
-        meta = hit.metadata
         ref = passage_ref(hit)
-        if not meta.get("evidence_type") and urlsplit(meta["canonical_url"]).path.lower().endswith(".xlsx"):
-            meta = {**meta, "evidence_type": "workbook"}
-        if not meta.get("evidence_type"):
-            # Legacy structured PDF chunks can still point at a single unambiguous page.
-            spans = meta.get("locator", "").split(" – ")
-            matches = [re.fullmatch(r"PDF p\. (\d+)(?:, table \d+, row \d+)?", loc) for loc in spans]
-            if all(matches) and len({match[1] for match in matches}) == 1:
-                meta = {**meta, "evidence_type": "pdf_text", "pdf_page": int(matches[0][1])}
-        found[ref] = {**meta, "text": hit.text}
+        found[ref] = evidence_record(hit)
         if hits.keyword_ms is None:
             scores[ref] = f"{ref} {hit.cosine:.4f} (cosine, vector only)"
         else:
@@ -114,11 +121,40 @@ def passage_candidates(collection, query, keywords, filters, run, limit=RERANK_C
     return found, scores
 
 
+def with_openings(ranked, groups, keywords, run):
+    """Put each month's edition opening before that month's best passage, unless it is already there.
+
+    The edition is the document of the month's best-ranked passage. Its opening is usually the headline, which a
+    reranker often prefers to leave out in favour of passages deeper in the document. The opening comes from the
+    keyword index's catalog, so no passage is sent to Cohere for this.
+    """
+    openings = {}
+    with open_keyword_index(keywords) as (_, db):
+        for group in groups:
+            best = next((ref for ref in ranked if ref in group), None)
+            opening = best and opening_passage(db, ranked[best]["snapshot_id"])
+            if opening and (ref := passage_ref(opening)) not in ranked and ref not in openings:
+                openings[best] = (ref, opening)
+    if openings and run is not None:
+        # Recording them as a search result lets a run's passage log (and the retrieval eval) resolve their refs.
+        run.record_search(SearchResult([], [], [opening for _, opening in openings.values()], None, 0.0))
+        run.searches.setdefault(f"search-{run.retrievals}", {})["opening_refs"] = [ref for ref, _ in openings.values()]
+    result = {}
+    for ref, source in ranked.items():
+        if ref in openings:
+            opening_ref, opening = openings[ref]
+            result[opening_ref] = evidence_record(opening)
+        result[ref] = source
+    return result
+
+
 def search_evidence(collection, query, keywords=None, filters=None, *, run=None, rank_query=None):
     """Hybrid search and rerank. Return the ranked passages, their fusion scores and the months with no edition.
 
     With reference months, each month is searched on its own and keeps its best passage after reranking, so one
-    edition cannot crowd the others out of a multi-month comparison.
+    edition cannot crowd the others out of a multi-month comparison. Each month's edition (the document of that
+    best passage) also contributes its opening passage, which usually holds the headline figures. Without
+    reference months the result is the reranked passages alone.
     """
     months = filters.reference_months if filters else ()
     parts = [replace(filters, reference_months=(month,)) for month in months] or [filters]
@@ -132,7 +168,9 @@ def search_evidence(collection, query, keywords=None, filters=None, *, run=None,
         scores.update(part_scores)
         groups.append(set(hits))
     ranked = rank_evidence(rank_query or query, found, groups=groups if len(parts) > 1 else (), run=run)
-    return ranked, ", ".join(scores[ref] for ref in ranked), missing
+    if months and keywords is not None:
+        ranked = with_openings(ranked, groups, keywords, run)
+    return ranked, ", ".join(scores[ref] for ref in ranked if ref in scores), missing
 
 
 def saved_snapshot(db_path, passage, fields="document_json"):

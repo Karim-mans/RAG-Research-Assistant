@@ -69,6 +69,29 @@ def reference_periods(db):
     return dict(db.execute("SELECT snapshot_id, reference_period FROM releases WHERE reference_period IS NOT NULL"))
 
 
+# A first passage with less text than this under its heading is a cover page or a title block, not an opening.
+MIN_OPENING_CHARS = 300
+
+
+def opening_passage(db, snapshot_id):
+    """The first passage of a document in reading order, or None if it is not prose.
+
+    Table and workbook passages are not openings, and a very short first passage is a cover page. Position order
+    is document order, with extracted tables after the page text. The edition's reference month is added to the
+    metadata, as a search does.
+    """
+    row = db.execute("SELECT id, text, metadata FROM passages WHERE snapshot_id=? ORDER BY position LIMIT 1",
+                     (snapshot_id,)).fetchone()
+    if row is None:
+        return None
+    key, text, metadata = row
+    meta = json.loads(metadata)
+    if meta.get("evidence_type") in ("workbook", "pdf_table") or len(text.partition("\n\n")[2]) < MIN_OPENING_CHARS:
+        return None
+    period = db.execute("SELECT reference_period FROM releases WHERE snapshot_id=?", (snapshot_id,)).fetchone()
+    return Passage(key, text, {**meta, "reference_period": period[0]} if period and period[0] else meta)
+
+
 def corpus_path(archive: Path) -> Path:
     return archive.with_suffix(".passages.sqlite3")
 

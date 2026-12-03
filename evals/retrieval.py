@@ -129,7 +129,7 @@ def search_filters(planned, keyword_path):
 
 
 def collect_searches(case, searches, directory, collection, keyword_path):
-    """Run the agent's own search (hybrid, rerank, one passage kept per month) for each planned search.
+    """Run the agent's own search (hybrid, rerank, one passage and the edition's opening kept per month) for each planned search.
 
     A search with its own query searches with it and reranks on the question plus that focus, as the agent's
     search tool does; otherwise the question is the query. Saves the passages each search returns, the months

@@ -314,12 +314,12 @@
         "quote": "$3.10"
       },
       {
-        "fact": "The 2025 Henry Hub average was $3.52 per MMBtu.",
+        "fact": "EIA later reported the 2025 Henry Hub average as $3.52 per MMBtu (Today in Energy, January 2026) or $3.53 (Short-Term Energy Outlook tables from January 2026); either figure is correct.",
         "passage_id": "eia_news:66984:308:a0f457aef349be139e6762574453d77ae897196c0a499a165969b28a62a09348:1",
         "quote": "$3.52 per million British thermal units"
       }
     ],
-    "synthesis": "The forecast undershot the 2025 average by $0.42 per MMBtu against the $3.52 spot average EIA reported in January 2026. The Short-Term Energy Outlook tables from January 2026 onward give the 2025 Henry Hub average as $3.53, a gap of $0.43."
+    "synthesis": "Against either reported figure, $3.52 or $3.53, the January 2025 forecast of $3.10 undershot by $0.42 or $0.43 per MMBtu, about 14%. The December 2025 outlook's $3.56 was still part forecast, so it is not the reported average."
   },
   {
     "id": "gas-price-path",
