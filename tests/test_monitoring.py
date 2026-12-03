@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +12,8 @@ from langsmith import tracing_context
 from openai import APIConnectionError
 
 from evals import retrieval
+from evals.benchmarks.cases import load_cases, retrieval_cases
+from evals.benchmarks.searches import SEARCHES
 from scripts import monitoring
 from scripts.rag_assistant.research_agent.runner import ask
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
@@ -115,6 +118,85 @@ class EvalMonitoringTests(unittest.TestCase):
             rows = retrieval.measured_scores(case, ranks, labels, directory / "older", "old-config")
             self.assertTrue(all(r["latency_ms"] is None for r in rows))
             self.assertIsNone(next(r for r in rows if r["method"] == "Rerank")["cohere_search_units"])
+
+    def test_capped_recall_divides_by_at_most_five_supporting_passages(self):
+        case = {"id": "q", "facts": {"f": "Rain."}, "anchors": {}}
+        grade = lambda g: {"grade": g, "facts": ["f"] if g == 2 else []}
+        labels = {f"s{i}": grade(2) for i in range(7)} | {"p": grade(1), "x": grade(0)}
+        ranks = {"RRF": [f"s{i}" for i in range(7)], "Rerank": ["s0", "p", "s1", "x"]}
+        rows = {r["method"]: r for r in retrieval.score(case, ranks, labels)}
+        self.assertEqual(rows["RRF"]["Capped recall@5"], 1)
+        self.assertEqual(rows["Rerank"]["Capped recall@5"], 0.4)
+        few = {"s0": grade(2), "p": grade(1)}
+        self.assertEqual(retrieval.score(case, {"RRF": ["p", "s0"]}, few)[0]["Capped recall@5"], 1)
+
+    def test_planned_searches_are_scored_together_against_a_rerank_of_the_same_length(self):
+        case = {"id": "q", "facts": {"a": "A.", "b": "B."}, "anchors": {}}
+        labels = {"pa": {"grade": 2, "facts": ["a"]}, "pb": {"grade": 2, "facts": ["b"]},
+                  "x": {"grade": 0, "facts": []}, "y": {"grade": 1, "facts": []}}
+        saved = {"searches": [{"source_id": "bls", "passages": ["pa", "x"], "missing_months": ["2025-10"]},
+                              {"source_id": "ons", "passages": ["x", "pb"], "missing_months": []}]}
+        self.assertEqual(retrieval.searched_passages(saved), ["pa", "x", "pb"])
+        rows = {r["method"]: r for r in retrieval.search_scores(case, saved, {"Rerank": ["pa", "y", "x", "pb"]}, labels)}
+        self.assertEqual((rows["Planned searches"]["passages"], rows["Planned searches"]["All facts"]), (3, 1))
+        self.assertEqual(rows["Rerank, same count"]["Fact coverage"], 0.5)
+        self.assertEqual(rows["Planned searches"]["months without an edition"], 1)
+        # A run that saved only Cohere's top five has no same-length comparison.
+        rows = retrieval.search_scores(case, saved, {"Rerank": ["pa", "y"]}, labels)
+        self.assertEqual([r["method"] for r in rows], ["Planned searches"])
+        self.assertIn("pb", retrieval.review_pool(case, {"RRF": ["x"]}, retrieval.searched_passages(saved)))
+
+    def test_planned_searches_save_the_passage_ids_the_agent_search_returned(self):
+        hit = Passage("bls:cpi.htm:7:hash:page-1.1", "Prices rose.", {"snapshot_id": 7})
+        calls = []
+
+        def agent_search(collection, query, keywords, filters, *, run, rank_query):
+            calls.append((query, rank_query))
+            run.record_search(SimpleNamespace(fused=[hit], keyword_ms=1.0, vector_ms=2.0))
+            return {"P7.page-1.1": {}}, "", ["2025-10"]
+
+        with TemporaryDirectory() as tmp, patch.object(retrieval, "search_evidence", side_effect=agent_search), \
+             patch.object(retrieval, "search_filters", side_effect=lambda planned, _: planned):
+            planned = [{"source_id": "bls", "reference_months": ["2025-09", "2025-10"]},
+                       {"source_id": "bls", "query": "September CPI"}]
+            saved = retrieval.collect_searches({"question": "CPI?"}, planned, Path(tmp), None, None)
+            self.assertEqual(retrieval.collect_searches({"question": "CPI?"}, planned, Path(tmp), None, None), saved)
+        # Without its own query a search uses the question; with one, Cohere also sees the question, as in the agent.
+        self.assertEqual(calls, [("CPI?", "CPI?"), ("September CPI", "CPI?\nSearch focus: September CPI")])
+        self.assertEqual(saved["searches"][0]["passages"], [hit.id])
+        self.assertEqual(saved["searches"][0]["missing_months"], ["2025-10"])
+
+    def test_months_are_refused_for_a_publisher_without_tagged_editions(self):
+        @contextmanager
+        def index(_):
+            yield None, None
+
+        with patch.object(retrieval, "open_keyword_index", index), \
+             patch.object(retrieval, "has_reference_months", side_effect=lambda db, source: source == "bls"):
+            self.assertEqual(retrieval.search_filters({"source_id": "bls", "reference_months": ["2025-09"]}, "k")
+                             .reference_months, ("2025-09",))
+            self.assertIsNone(retrieval.search_filters({"source_id": "fed"}, "k").reference_months or None)
+            with self.assertRaisesRegex(ValueError, "fed editions have no reference months"):
+                retrieval.search_filters({"source_id": "fed", "reference_months": ["2025-09"]}, "k")
+
+    def test_every_development_retrieval_question_has_planned_searches(self):
+        cases = {case["id"] for case in retrieval_cases("development")}
+        self.assertLessEqual(cases, SEARCHES.keys())
+        self.assertLessEqual(SEARCHES.keys(), {case["id"] for case in load_cases("development")})
+        for case_id, planned in SEARCHES.items():
+            for fields in planned:
+                self.assertLessEqual(fields.keys(), {"source_id", "reference_months", "query"}, case_id)
+                self.assertLessEqual(len(fields.get("reference_months", ())), 6, case_id)
+
+    def test_grades_carry_over_only_for_passages_with_the_same_body(self):
+        from scripts.retrieval.corpus import save_corpus
+        meta = {"snapshot_id": 1, "source_id": "eia_news"}
+        with TemporaryDirectory() as tmp:
+            earlier, current = Path(tmp) / "a.sqlite3", Path(tmp) / "b.sqlite3"
+            save_corpus(earlier, [Passage("x", "Title\n\nRain fell.", meta), Passage("y", "Title\n\nSnow fell.", meta)])
+            save_corpus(current, [Passage("x", "Title\nPublisher · 2 January 2025\n\nRain fell.", meta),
+                                  Passage("y", "Title\nPublisher · 2 January 2025\n\nHail fell.", meta)])
+            self.assertEqual(retrieval.unchanged_bodies(earlier, current, ["x", "y"]), {"x"})
 
     def test_saved_judge_grade_has_separate_reported_usage(self):
         client = Mock()

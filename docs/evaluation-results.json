@@ -645,24 +645,28 @@
       "BM25": {
         "nDCG@5": 0.318,
         "Hit@5": 0.469,
+        "Capped recall@5": 0.289,
         "Fact coverage@5": 0.333,
         "All facts@5": 0.188
       },
       "Dense": {
         "nDCG@5": 0.285,
         "Hit@5": 0.312,
+        "Capped recall@5": 0.164,
         "Fact coverage@5": 0.211,
         "All facts@5": 0.125
       },
       "RRF": {
         "nDCG@5": 0.359,
         "Hit@5": 0.625,
+        "Capped recall@5": 0.323,
         "Fact coverage@5": 0.409,
         "All facts@5": 0.219
       },
       "Rerank": {
         "nDCG@5": 0.6,
         "Hit@5": 0.75,
+        "Capped recall@5": 0.501,
         "Fact coverage@5": 0.56,
         "All facts@5": 0.344
       }

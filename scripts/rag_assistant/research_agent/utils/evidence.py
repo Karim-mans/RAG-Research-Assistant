@@ -84,6 +84,11 @@ def _include_each_group(ranked, groups):
     return [ref for ref in ranked if ref in selected]
 
 
+def passage_ref(hit):
+    """The short ref the model cites: snapshot and the passage's place in it."""
+    return f"P{hit.metadata['snapshot_id']}.{hit.id.rsplit(':', 1)[-1]}"
+
+
 def passage_candidates(collection, query, keywords, filters, run, limit=RERANK_CANDIDATES):
     hits = hybrid_search(collection, query, keywords, filters=filters, candidates=50, limit=limit)
     if run is not None:
@@ -92,7 +97,7 @@ def passage_candidates(collection, query, keywords, filters, run, limit=RERANK_C
     scores = {}
     for hit in hits.fused:
         meta = hit.metadata
-        ref = f"P{meta['snapshot_id']}.{hit.id.rsplit(':', 1)[-1]}"
+        ref = passage_ref(hit)
         if not meta.get("evidence_type") and urlsplit(meta["canonical_url"]).path.lower().endswith(".xlsx"):
             meta = {**meta, "evidence_type": "workbook"}
         if not meta.get("evidence_type"):

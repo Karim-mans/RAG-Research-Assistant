@@ -114,12 +114,14 @@ Median elapsed time across those 60 runs was 34.8 seconds, with a 90th percentil
 
 A judge grades each pooled passage for relevance and for which of the question's required facts it contains. Results on the 32 fully judged development questions (top five passages):
 
-| Method | nDCG@5 | Hit@5 | Required facts covered |
-| --- | --- | --- | --- |
-| BM25 | 0.318 | 0.47 | 33% |
-| Dense | 0.285 | 0.31 | 21% |
-| RRF (BM25 + dense) | 0.359 | 0.63 | 41% |
-| **RRF + Cohere rerank** | **0.600** | **0.75** | **56%** |
+| Method | nDCG@5 | Hit@5 | Capped recall@5 | Required facts covered |
+| --- | --- | --- | --- | --- |
+| BM25 | 0.318 | 0.47 | 0.29 | 33% |
+| Dense | 0.285 | 0.31 | 0.16 | 21% |
+| RRF (BM25 + dense) | 0.359 | 0.63 | 0.32 | 41% |
+| **RRF + Cohere rerank** | **0.600** | **0.75** | **0.50** | **56%** |
+
+Capped recall@5 counts the passages in the top five that support a required fact, divided by five or by the number of supporting passages in the judged pool, whichever is smaller. Monthly releases repeat the same figures, so most questions have more than five supporting passages and plain recall@5 could not reach 1 even for a perfect top five.
 
 ### Agent actions
 

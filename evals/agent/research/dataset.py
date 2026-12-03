@@ -1,4 +1,4 @@
-"""Goldens: development-split questions with the searches a well-behaved agent makes.
+"""Goldens: development-split questions with the searches a well-behaved agent makes (evals/benchmarks/searches.py).
 
 Expected calls list only the structured search fields (see agent.structured): publisher and reference months.
 ArgumentCorrectness judges the free-text query instead.
@@ -8,35 +8,28 @@ from deepeval.dataset import EvaluationDataset, Golden
 from deepeval.test_case import ToolCall
 
 from evals.benchmarks.cases import load_cases
+from evals.benchmarks.searches import SEARCHES, search as planned
 
 CASES = {case["id"]: case for case in load_cases("development")}
 
 
 def search(source_id, *months):
-    fields = {"source_id": source_id}
-    if months:
-        fields["reference_months"] = sorted(months)
-    return ToolCall(name="search_articles", input_parameters=fields)
+    return ToolCall(name="search_articles", input_parameters=planned(source_id, *months))
 
 
-def golden(case_id, *expected_tools):
+def golden(case_id):
+    """Tool correctness compares only the publisher and months, so parts of one publisher count as one search."""
     case = CASES[case_id]
+    calls = []
+    for fields in SEARCHES[case_id]:
+        call = {key: value for key, value in fields.items() if key != "query"}
+        if call not in calls:
+            calls.append(call)
     return Golden(name=case_id, input=case["question"], expected_output=case["expected_answer"],
-                  expected_tools=list(expected_tools))
+                  expected_tools=[ToolCall(name="search_articles", input_parameters=call) for call in calls])
 
 
-dataset = EvaluationDataset(goldens=[
-    golden("uk-inflation", search("ons", "2025-02", "2025-12")),
-    golden("us-early-inflation", search("bls", "2025-01", "2025-02", "2025-03", "2026-01", "2026-02", "2026-03")),
-    golden("march-inflation-drivers", search("bls", "2026-03"), search("ons", "2026-03")),
-    # October 2025 is not in the archive: report the gap instead of retrying.
-    golden("sep-oct-cpi-gap", search("bls", "2025-09", "2025-10")),
-    golden("october-monthly-gap", search("bls", "2025-10")),
-    golden("henry-hub", search("eia_steo", "2025-01")),
-    golden("central-banks", search("boe"), search("fed")),
-    golden("hamburg-grid", search("clew")),
-    # The evidence is in EIA news articles, not in the outlook editions themselves.
-    golden("winter-outlook-update", search("eia_news")),
-    golden("my-heating-bill", search("eia_news")),
-    golden("fed-projection-revision", search("fed")),
-])
+dataset = EvaluationDataset(goldens=[golden(case_id) for case_id in (
+    "uk-inflation", "us-early-inflation", "march-inflation-drivers", "sep-oct-cpi-gap", "october-monthly-gap",
+    "henry-hub", "central-banks", "hamburg-grid", "winter-outlook-update", "my-heating-bill", "fed-projection-revision",
+)])
