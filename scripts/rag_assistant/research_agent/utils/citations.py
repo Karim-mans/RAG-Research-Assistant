@@ -13,9 +13,12 @@ EVIDENCE_GAP = "Evidence gap: "
 INSUFFICIENT = "I couldn’t verify an answer from the passages retrieved for this question."
 # Passages expanded from a cited passage: its surrounding paragraphs, or its whole table.
 EXPANSIONS = ("-context", "-table")
+# The PDF extractor left U+0002 where some BLS, EIA and Ofgem PDFs print a hyphen ("five\x02year average").
+# Most are real hyphens, which the model quotes as "-"; the rest split a word across a line ("impor\x02tance").
+PDF_HYPHEN = "\x02"
 _TYPOGRAPHY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201b": "'", "\u2032": "'", "\u201c": '"', "\u201d": '"',
                              "\u201f": '"', "\u2033": '"', "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-",
-                             "\u2014": "-", "\u2212": "-"})
+                             "\u2014": "-", "\u2212": "-", PDF_HYPHEN: "-"})
 
 
 def comparable(text):
@@ -61,7 +64,10 @@ def in_one_row(text, quote):
 
 
 def quoted(text, quote, table=False):
-    return contains(comparable(text), quote) or (table and in_one_row(text, quote))
+    """True when the text holds the quote, reading each PDF hyphen as a hyphen or, for a word split across
+    a line, as nothing. It is dropped only between letters, so no two numbers can be joined into another."""
+    joined = re.sub(rf"(?<=[^\W\d_]){PDF_HYPHEN}(?=[^\W\d_])", "", text)
+    return any(contains(comparable(t), quote) or (table and in_one_row(t, quote)) for t in {text, joined})
 
 
 def quoted_in(quote, source):

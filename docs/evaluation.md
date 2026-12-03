@@ -117,4 +117,22 @@ uv run --group eval python -m evals.assistant
 uv run --group eval python -m evals.assistant --case winter-outlook-update
 ```
 
-A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key, and a retry takes a second slot. Live runs, per-question results and a summary are saved under `data/assistant-eval/<timestamp>/`.
+A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key, and a retry takes a second slot. Live runs, per-question results and a summary are saved under `data/assistant-eval/<timestamp>/`, and the results file is rewritten after every question, so an interrupted run keeps what it finished.
+
+`--workers N` runs N questions at once as threads that share one copy of the index; use it with a production Cohere key and `--pace 0`. `--coverage-check` turns on the experimental coverage check, which is otherwise off so the default agent is scored.
+
+Between two runs of the same code, 10 to 16 of the 40 development questions can flip between pass and fail, so one run cannot be compared with another. `--repeats N` runs the selected questions N times in one command. Each repeat keeps its own `results.jsonl`, `live/` and `summary.json` in `run-1/`, `run-2/` and so on, and the top-level `summary.json` combines them: per question, how many repeats passed on the first and on the final answer; the mean, minimum and maximum final pass count across repeats; and which questions passed every time, failed every time, or flipped. A question that errored in a repeat is counted over the repeats where it was graded. With the default of one repeat the folder keeps the flat layout above.
+
+```sh
+uv run --group eval python -m evals.assistant --repeats 3 --workers 4 --pace 0
+```
+
+Each result also says whether the reference facts reached the model, which separates a retrieval problem from an answer problem. `facts_seen` gives every fact of the case a status, judged on the passages in the context of the first and the final run:
+
+| Status | Meaning |
+| --- | --- |
+| Seen | The fact's reference passage, or a `-context` or `-table` expansion of it, was in the context, or the fact's quote appears in a passage of the same document |
+| Figures | Neither, but every number in the fact appears in one context passage; another passage may state the same fact, so it needs a manual read |
+| Missing | Neither |
+
+`failure_kind` is empty when the final answer passes. Otherwise it is `retrieval` when some fact is missing, `check` when none is missing but some are only figures, `answer` when every fact was seen, and `no_reference_facts` for unanswerable or personal questions that have no reference facts. The summary counts each kind. The labelling is in [`facts_seen.py`](../evals/assistant/facts_seen.py).

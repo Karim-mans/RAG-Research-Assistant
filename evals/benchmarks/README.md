@@ -8,6 +8,8 @@ This first edition contains 80 questions about the November 2026 development arc
 | Validation | 20 | 14 | 17 | 2 | 1 |
 | Release | 20 | 16 | 16 | 2 | 2 |
 
+**Revision, 2026-12-03.** Ten development references were revised. Seven `synthesis` texts and one `limitation` were instructions to the judge rather than facts, so the judge treated things the questions never asked for as required: us-early-inflation, sep-oct-cpi-gap, fed-boe-september, fed-projections-promise, winter-outlook-update, solar-pipeline-risk and load-growth-horizons now state the answer as facts from their own evidence. Three references were tied to one source although another archived source gives an equally defensible answer: henry-hub-vintage-check also accepts the $3.53 2025 average in the Short-Term Energy Outlook tables from January 2026, gas-regional-exception also accepts the full-year 2025 Northwest Sumas decline, and dual-mandate-vs-uk's UK fact now matches the December 2025 Monetary Policy Summary, including its view of persistence and demand risks. Questions, evidence passages and quotes are unchanged. Development scores from before this revision are not comparable with later ones.
+
 Development includes the eight [original pilot questions](pilot.json) plus 32 [additions](development.json). The early-2026 US inflation question came from a real Studio session. The other 71 new prompts are AI-drafted. The references for all 72 additions were prepared using archived releases, independently of the agent’s answers. The new answer keys await human review. Their source excerpts have been checked against the local index. An excerpt locates a fact in a passage. The full passage and its metadata supply the surrounding evidence.
 
 ## How to use the splits

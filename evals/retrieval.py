@@ -208,10 +208,13 @@ def validate_label(case, grade, facts):
 
 
 def comparable(text):
-    """Quote matching that ignores typography: curly quotes, dash variants, spacing and case."""
+    """Quote matching that ignores typography: curly quotes, dash variants, spacing and case.
+
+    U+0002 is where the PDF extractor lost a hyphen ("five\x02year average"); the judge quotes it as "-".
+    """
     text = unicodedata.normalize("NFKC", text)
     for variants, plain in (("\u2018\u2019\u201b\u2032", "'"), ("\u201c\u201d\u201f\u2033", '"'),
-                            ("\u2010\u2011\u2012\u2013\u2014\u2212", "-")):
+                            ("\u2010\u2011\u2012\u2013\u2014\u2212\x02", "-")):
         for variant in variants:
             text = text.replace(variant, plain)
     return " ".join(text.split()).lower()

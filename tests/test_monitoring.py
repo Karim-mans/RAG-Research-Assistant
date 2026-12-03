@@ -224,3 +224,9 @@ class EvalMonitoringTests(unittest.TestCase):
         client.responses.parse.side_effect = [judged("light snow"), judged("hail")]
         with self.assertRaisesRegex(ValueError, "quote was missing"):
             retrieval.judge_passage(client, "offline", case, passage)
+
+    def test_judge_quotes_read_the_pdf_hyphen_as_a_hyphen(self):
+        # The PDF extractor left U+0002 where the printed text has a hyphen.
+        source = retrieval.comparable("Inventories are below the five\x02year average.")
+        self.assertIn(retrieval.comparable("below the Five-Year average"), source)
+        self.assertNotIn(retrieval.comparable("below the four-year average"), source)

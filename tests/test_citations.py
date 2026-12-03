@@ -35,6 +35,19 @@ class QuoteCheckTests(unittest.TestCase):
             with self.subTest(quote):
                 self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Prices.", evidence), evidence["P1.1"])
 
+    def test_a_pdf_hyphen_reads_as_a_hyphen_or_a_line_break(self):
+        # The PDF extractor left U+0002 for a printed hyphen, or where a word was split across a line.
+        evidence = {"P1.1": source("Stocks were 4% below the five\x02year average for non\x02OPEC producers, "
+                                   "weighted by relative impor\x02tance in pages 2\x025.")}
+        for quote in ("below the five-year average", "non-OPEC producers", "relative importance",
+                      "relative impor-tance", "pages 2-5."):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Stocks.", evidence), evidence["P1.1"])
+        for quote in ("below the four-year average", "non-OECD producers", "relative importances",
+                      "five-year averages", "pages 25", "pages 2-6"):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Stocks.", evidence)
+
     def test_a_quote_from_the_expanded_passage_cites_that_passage(self):
         evidence = {"P1.2": source("Refinery closures present risk."),
                     "P1.2-context": source("Refinery closures present risk. If realized, the closures are likely to "
