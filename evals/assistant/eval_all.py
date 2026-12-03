@@ -15,6 +15,7 @@ Live runs and results are saved under data/assistant-eval/<timestamp>/.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
 import os
@@ -41,6 +42,17 @@ def run_case(workflow, question, pacer):
     if result.get("first_attempt"):
         pacer.wait()
     return result, perf_counter() - started
+
+
+def evaluate(case, workflow, pacer, live_dir, make_metric):
+    """Run and grade one question. A failure (a provider outage, a rate limit) is recorded and the run goes on."""
+    try:
+        # The same tracing boundary as Studio and the CLI.
+        with tracing_context(enabled=False, parent=False):
+            result, seconds = run_case(workflow, case["question"], pacer)
+        return paired_row(case, result, seconds, live_dir, make_metric)
+    except Exception as error:
+        return {"id": case["id"], "error": type(error).__name__, "message": str(error)[:300]}
 
 
 def saved_answer(live_dir, run_id):
@@ -135,12 +147,17 @@ def main():
     parser.add_argument("--case", help="Run benchmark cases by ID, comma-separated")
     parser.add_argument("--pace", type=float, default=TRIAL_PACE,
                         help=f"Minimum seconds between research runs (default: {TRIAL_PACE:g}, for a Cohere trial key)")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="Questions run at once, as threads sharing one index (default: 1; use more with a "
+                             "production Cohere key and --pace 0)")
+    parser.add_argument("--coverage-check", action="store_true",
+                        help="Turn on the experimental coverage check (off by default, so the default agent is scored)")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     folder = ROOT / "data/assistant-eval" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     live_dir = folder / "live"
-    # Keep this experiment's live runs out of the real live folder, and score the default agent.
-    os.environ.update(RAG_LIVE_RUN_DIR=str(live_dir), RAG_COVERAGE_CHECK="off")
+    # Keep this experiment's live runs out of the real live folder, and score the default agent unless asked.
+    os.environ.update(RAG_LIVE_RUN_DIR=str(live_dir), RAG_COVERAGE_CHECK="on" if args.coverage_check else "off")
 
     from evals.answer_quality.metrics import make_metrics
     from evals.agent.common import eval_model
@@ -156,20 +173,21 @@ def main():
     make_metric = lambda: make_metrics(eval_model)["correctness"]  # noqa: E731
     workflow, pacer, rows = pipeline(graph, investigator), Pacer(args.pace), []
     print(f"Saving this experiment in {folder}", flush=True)
-    for n, case in enumerate(cases, 1):
-        # The same tracing boundary as Studio and the CLI.
-        try:
-            with tracing_context(enabled=False, parent=False):
-                result, seconds = run_case(workflow, case["question"], pacer)
-            rows.append(paired_row(case, result, seconds, live_dir, make_metric))
-        except Exception as error:
-            # One failed question (a provider outage, a rate limit) is recorded and the run goes on.
-            rows.append({"id": case["id"], "error": type(error).__name__, "message": str(error)[:300]})
-        write_rows(folder / "results.jsonl", rows)  # saved after every question, so an interruption keeps the rest
-        r = rows[-1]
-        print(f"{n}/{len(cases)} {case['id']}: " + (f"error ({r['error']})" if r.get("error") else
-              f"{r['result']} ({r['first_correctness']:.2f} -> {r['final_correctness']:.2f}, {r['seconds']}s)"), flush=True)
-    summary = {**summarize(rows), "split": args.split, "thresholds": thresholds(), "judge": eval_model,
+    # Threads share one copy of the vector index; separate processes would each load it into memory. Chroma's
+    # first connection to a folder is not thread-safe, so open it here; later opens reuse this connection.
+    from scripts.rag_assistant.research_agent.runner import local_collection
+    index = local_collection()  # noqa: F841 (kept open for the threads)
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        running = [pool.submit(evaluate, case, workflow, pacer, live_dir, make_metric) for case in cases]
+        for n, done in enumerate(as_completed(running), 1):
+            rows.append(r := done.result())
+            write_rows(folder / "results.jsonl", rows)  # saved after every question, so an interruption keeps the rest
+            print(f"{n}/{len(cases)} {r['id']}: " + (f"error ({r['error']})" if r.get("error") else
+                  f"{r['result']} ({r['first_correctness']:.2f} -> {r['final_correctness']:.2f}, {r['seconds']}s)"), flush=True)
+    order = {case["id"]: n for n, case in enumerate(cases)}
+    rows.sort(key=lambda row: order[row["id"]])
+    write_rows(folder / "results.jsonl", rows)
+    summary = {**summarize(rows), "split": args.split, "coverage_check": args.coverage_check, "thresholds": thresholds(), "judge": eval_model,
                "judge_rubric": CORRECTNESS_RUBRIC}
     (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

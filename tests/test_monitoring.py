@@ -49,7 +49,7 @@ class AgentMonitoringTests(unittest.TestCase):
         usage = dict(input_tokens=71, output_tokens=9, total_tokens=80)
         failure = APIConnectionError(request=httpx.Request("POST", "https://private.test/secret"))
         llm.bind_tools.return_value.invoke.side_effect = [
-            tool_response("search_articles", {"query": "private question"}, usage),
+            tool_response("search_articles", {"parts": [{"query": "private question"}]}, usage),
             tool_response("search_articles", {"query": "second search"}, usage),
             failure,
         ]

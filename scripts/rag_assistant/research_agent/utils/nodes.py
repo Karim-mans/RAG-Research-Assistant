@@ -44,11 +44,13 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     required = None
     available = tools.TOOLS
     review = run.coverage
-    if run.retrievals == 0 and coverage.enabled():
-        run.coverage = {}
-        available = coverage.FIRST_TOOLS
     if run.retrievals == 0:
+        # The first search lists the question's parts; with the coverage check it also lists what each must answer.
         required = "search_articles"
+        available = tools.FIRST_TOOLS
+        if coverage.enabled():
+            run.coverage = {}
+            available = coverage.FIRST_TOOLS
     elif review and review.get("action") in {"search", "revise"}:
         if review["action"] == "search" and run.retrievals == review["at_retrieval"]:
             return {"messages": [coverage.followup_call(review)]}
@@ -142,8 +144,9 @@ def search(state: State, runtime: Runtime[AgentContext]):
     ctx = runtime.context
     ctx.run.retrievals += 1
     call = state["messages"][-1].tool_calls[0]
-    planned = ctx.run.retrievals == 1 and ctx.run.coverage is not None
-    selected = coverage.planned_search if planned else tools.search_articles
+    selected = tools.search_articles
+    if ctx.run.retrievals == 1:  # the first search runs each part of the question separately
+        selected = coverage.planned_search if ctx.run.coverage is not None else tools.plan_searches
     try:
         result = invoke_tool(selected, call, state, ctx)
     except (OpenAIError, RuntimeError, ValueError):

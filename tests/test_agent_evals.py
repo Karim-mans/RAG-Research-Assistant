@@ -107,7 +107,7 @@ class EvalLoopTests(unittest.TestCase):
     """Run the real graph against an in-memory OpenAI server and score it with the deterministic metrics."""
 
     def test_trace_and_tool_metrics_are_saved_per_golden(self):
-        steps = [("search_articles", {"query": "UK CPI", "source_id": "ons"}),
+        steps = [("search_articles", {"parts": [{"query": "UK CPI", "source_id": "ons"}]}),
                  ("search_articles", {"query": "UK CPI", "source_id": "ons"}),
                  ("finish_answer", {"claims": [dict(statement="CPI rose 3.0%.", ref="P2.1", quote="CPI rose 3.0%.")],
                                     "limitation": None})]

@@ -16,6 +16,7 @@ from .utils.citations import INSUFFICIENT
 from .utils.models import ANSWER_MODEL
 from .utils.objects import ResearchAnswer
 from .utils.states import AgentContext
+from .utils.tools import executed_calls
 
 
 def ask(question, collection, db_path, client=None, model=None, *, filters=None):
@@ -61,6 +62,6 @@ def _ask(graph, question, collection, db_path, run, *, client=None, filters=None
 
     context = AgentContext(collection, db_path, client, run, keywords, filters)
     result = graph.invoke({"messages": [HumanMessage(content=question)]}, context=context)
-    calls = [{"name": call["name"], "args": call["args"]}
-             for message in result["messages"] for call in getattr(message, "tool_calls", None) or []]
+    calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
+             for executed in executed_calls(call)]
     return ResearchAnswer(model, result["answer"], result["trace"], run.run_id, calls)

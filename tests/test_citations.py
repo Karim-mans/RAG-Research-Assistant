@@ -45,3 +45,20 @@ class QuoteCheckTests(unittest.TestCase):
         self.assertIn("Closures may add volatility. [P1.2-context]", answer)
         self.assertIn("[P1.2-context] Report", answer)
         self.assertNotIn("[P1.2] ", answer)
+
+    def test_a_table_quote_may_skip_cells_of_one_row(self):
+        row = ("January 2026...... | 1-month change / C-CPI-U / 0.4 r | 1-month change / CPI-U / 0.4 | "
+               "12-month change / C-CPI-U / 2.2 r | 12-month change / CPI-U / 2.4")
+        evidence = {"P1.1": source("CPI table\n\n" + row + "\nFebruary 2026...... | 1-month change / CPI-U / 0.5 | "
+                                   "12-month change / CPI-U / 2.6", evidence_type="pdf_table")}
+        quote = "January 2026...... | 1-month change / CPI-U / 0.4 | 12-month change / CPI-U / 2.4"
+        self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "CPI-U rose 2.4%.", evidence), evidence["P1.1"])
+        # Cells from different rows, out of order, or with a changed figure are still rejected.
+        for bad in ("January 2026...... | 12-month change / CPI-U / 2.6", "12-month change / CPI-U / 2.4 | January 2026",
+                    "January 2026...... | 12-month change / CPI-U / 2.5", "January 2026...... | 1-month change / CPI-U / 0.5"):
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=bad), "CPI-U.", evidence)
+        # Prose passages still need one continuous quote.
+        prose = {"P1.2": source(row)}
+        with self.assertRaisesRegex(ValueError, "exact supporting quote"):
+            verified_source(Citation(ref="P1.2", quote=quote), "CPI-U rose 2.4%.", prose)

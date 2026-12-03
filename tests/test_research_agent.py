@@ -28,6 +28,11 @@ def response(name, **args):
                      response_metadata={"status": "completed"})
 
 
+def first_search(needs=None, **search):
+    """The first step's search: a list of parts, with the coverage check's needs when it is on."""
+    return response("search_articles", parts=[search], **({} if needs is None else {"needs": needs}))
+
+
 class AgentTests(unittest.TestCase):
     def setUp(self):
         self.reranker = self.enterContext(patch("scripts.retrieval.rerank.cohere_client")).return_value
@@ -68,13 +73,13 @@ class AgentTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="off"))
         self.mock_model()
         claim = {"ref": "P2.1", "quote": "stocks increased", "statement": "Stocks increased."}
-        self.invoke.side_effect = [response("search_articles", query="stocks"),
+        self.invoke.side_effect = [first_search(query="stocks"),
                                    response("finish_answer", claims=[claim], limitation=None)]
         ctx = AgentContext(collection=self.collection, db_path=Path("."), client=None, run=monitoring.AgentRun("test"),
                            keywords=None, filters=None)
         result = graph.invoke({"messages": [HumanMessage(content="What happened to gas stocks?")]},
                               context=ctx, config={"callbacks": [ToolCalls()]})
-        self.assertEqual(calls, [("search_articles", {"query": "stocks"}),
+        self.assertEqual(calls, [("search_articles", {"parts": [{"query": "stocks"}]}),
                                  ("finish_answer", {"claims": [claim], "limitation": None})])
         self.assertIn("Stocks increased. [P2.1]", result["answer"])
 
@@ -98,7 +103,7 @@ class AgentTests(unittest.TestCase):
         results = []
         for question in ("Gas stocks rose.", "Oil stocks fell."):
             self.collection.query.return_value["documents"] = [[question]]
-            replies = iter([response("search_articles", query=question),
+            replies = iter([first_search(query=question),
                             response("finish_answer", claims=[dict(statement=question, ref="P2.1", quote=question)],
                                      limitation=None)])
 
@@ -128,7 +133,7 @@ class AgentTests(unittest.TestCase):
             db.commit()
             db.close()
             self.invoke.side_effect = [
-                response("search_articles", query="working gas stocks"),
+                first_search(query="working gas stocks"),
                 response("read_context", ref="P2.1"),
                 response("finish_answer", claims=[dict(statement=paragraphs[0], ref="P2.1-context",
                                                        quote="stocks were 3,810 Bcf.")], limitation=""),
@@ -145,12 +150,36 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result.tool_calls[0]["args"]["query"], "working gas stocks")
         self.assertEqual(result.tool_calls[1]["args"], {"ref": "P2.1"})
 
+    def test_the_first_search_runs_each_part_separately(self):
+        from scripts.rag_assistant.research_agent.utils.tools import MAX_PARTS
+
+        self.mock_model()
+        parts = [{"query": f"part {n}"} for n in range(MAX_PARTS + 1)]
+        seen = []
+
+        def decide(messages, **kwargs):
+            seen.append(messages)
+            return next(steps)
+
+        steps = iter([response("search_articles", parts=parts), response("finish_answer", claims=[], limitation=None)])
+        self.invoke.side_effect = decide
+        with patch.object(evidence, "search_evidence", wraps=evidence.search_evidence) as searched, \
+                self.assertLogs(monitoring.logger) as log:
+            result = ask("Compare three things.", self.collection, Path("."))
+        # Each part is its own search with its own query, and counts toward the search budget.
+        self.assertEqual([call.args[1] for call in searched.call_args_list], ["part 0", "part 1", "part 2"])
+        self.assertEqual(json.loads(log.records[0].getMessage())["retrievals"], MAX_PARTS)
+        self.assertEqual([c["args"] for c in result.tool_calls[:-1]], parts[:MAX_PARTS])
+        self.assertIn(f"Only the first {MAX_PARTS} parts were searched.", str(seen[1][-1].content))
+        # With one step left, the agent may still read or search once more before it must finish.
+        self.assertEqual(self.llm.bind_tools.call_args_list[1].kwargs["tool_choice"], "required")
+
     def test_citation_correction_rejects_unknown_refs_and_fabricated_quotes(self):
         self.mock_model()
         bad_ref = dict(statement="Storage rose.", ref="P99.1", quote="stocks increased.")
         bad_quote = dict(statement="Storage rose.", ref="P2.1", quote="stocks doubled.")
         self.invoke.side_effect = [
-            response("search_articles", query="gas"), response("finish_answer", claims=[bad_ref], limitation=""),
+            first_search(query="gas"), response("finish_answer", claims=[bad_ref], limitation=""),
             response("finish_answer", claims=[bad_quote], limitation=""),
         ]
         with self.assertLogs(monitoring.logger) as log:
@@ -165,7 +194,7 @@ class AgentTests(unittest.TestCase):
         self.mock_model()
         claim = dict(statement="Gas stocks increased.", ref="P2.1", quote="invented quote")
         self.invoke.side_effect = [
-            response("search_articles", query="gas stocks"),
+            first_search(query="gas stocks"),
             response("finish_answer", claims=[claim], limitation=None),
             response("finish_answer", claims=[dict(claim, quote="gas stocks increased.")], limitation=None),
         ]
@@ -178,7 +207,8 @@ class AgentTests(unittest.TestCase):
     def test_agent_can_search_again_and_must_finish_at_the_limit(self):
         self.mock_model()
         self.invoke.side_effect = [
-            *(response("search_articles", query=f"follow-up {i}") for i in range(MAX_RETRIEVALS)),
+            first_search(query="follow-up 0"),
+            *(response("search_articles", query=f"follow-up {i}") for i in range(1, MAX_RETRIEVALS)),
             response("finish_answer", claims=[], limitation=""),
         ]
         with self.assertLogs(monitoring.logger) as log:
@@ -199,7 +229,7 @@ class AgentTests(unittest.TestCase):
             return next(steps)
 
         steps = iter([
-            response("search_articles", query="winter outlook", source_id="eia_steo"),
+            first_search(query="winter outlook", source_id="eia_steo"),
             response("finish_answer", claims=[], limitation="The outlook editions do not give household costs."),
             response("search_articles", query="winter household heating costs"),
             response("finish_answer", claims=[], limitation="Still not found."),
@@ -219,7 +249,7 @@ class AgentTests(unittest.TestCase):
     def test_a_cited_answer_with_a_gap_is_left_to_review(self):
         self.mock_model()
         self.invoke.side_effect = [
-            response("search_articles", query="gas storage", source_id="eia_news"),
+            first_search(query="gas storage", source_id="eia_news"),
             response("finish_answer", claims=[{"statement": "Working gas stocks increased.", "ref": "P2.1",
                                                "quote": "Working gas stocks increased."}],
                      limitation="The regional split was not found."),
@@ -235,7 +265,7 @@ class AgentTests(unittest.TestCase):
         cut_off = AIMessage(content=[], tool_calls=[], response_metadata={"status": "incomplete",
                                                                           "incomplete_details": {"reason": "max_output_tokens"}})
         self.invoke.side_effect = [
-            response("search_articles", query="winter outlook", source_id="eia_steo"),
+            first_search(query="winter outlook", source_id="eia_steo"),
             response("finish_answer", claims=[], limitation="The editions do not give household costs."),
             response("search_articles", query="winter household heating costs"),
             cut_off,
@@ -251,7 +281,7 @@ class AgentTests(unittest.TestCase):
         ranked = self.reranker.rerank.side_effect
         self.reranker.rerank.side_effect = [ranked(top_n=1), TimeoutError("read timeout")]
         self.invoke.side_effect = [
-            response("search_articles", query="winter outlook", source_id="eia_steo"),
+            first_search(query="winter outlook", source_id="eia_steo"),
             response("finish_answer", claims=[], limitation="The editions do not give household costs."),
             response("search_articles", query="winter household heating costs"),
         ]
@@ -271,7 +301,7 @@ class AgentTests(unittest.TestCase):
             return next(steps)
 
         claim = {"ref": "P2.1", "quote": "stocks increased", "statement": "Stocks increased."}
-        steps = iter([response("search_articles", query="stocks", reference_months=["2026-01"]),
+        steps = iter([first_search(query="stocks", reference_months=["2026-01"]),
                       response("finish_answer", claims=[claim], limitation=None)])
         self.invoke.side_effect = decide
         result = ask("What happened to gas stocks in January 2026?", self.collection, Path("."))
@@ -288,7 +318,7 @@ class AgentTests(unittest.TestCase):
 
     def test_an_open_search_or_a_full_answer_needs_no_nudge(self):
         self.mock_model()
-        self.invoke.side_effect = [response("search_articles", query="gas storage"),
+        self.invoke.side_effect = [first_search(query="gas storage"),
                                    response("finish_answer", claims=[], limitation="Not found.")]
         with self.assertLogs(monitoring.logger) as log:
             ask("An uncovered question", self.collection, Path("."))
@@ -305,7 +335,7 @@ class AgentTests(unittest.TestCase):
         whole = dict(meta, text="Rainfall (mm) / January / 4.5\nRainfall (mm) / March / 17.25",
                      locator="PDF p. 8, detected table 2, rows 2\u20134")
         claims = [dict(statement="March rainfall was 17.25 mm.", ref=ref + "-table", quote="March / 17.25", table_value=True)]
-        self.invoke.side_effect = [response("search_articles", query="March rainfall"),
+        self.invoke.side_effect = [first_search(query="March rainfall"),
                                    response("read_context", ref=ref),
                                    response("finish_answer", claims=claims, limitation=None)]
         with patch.object(evidence, "load_whole_table", return_value=whole) as table:
@@ -336,16 +366,16 @@ class AgentTests(unittest.TestCase):
                 self.assertIs(payload["parallel_tool_calls"], False)
                 self.assertTrue(all(tool["strict"] for tool in payload["tools"]))
                 self.assertEqual(payload["include"], ["reasoning.encrypted_content"])
-                self.assertEqual(payload["max_output_tokens"], 1800)
+                self.assertEqual(payload["max_output_tokens"], 4000)
                 if len(history) == 2:
                     self.assertEqual(payload["tool_choice"]["name"], "search_articles")
                     overlap.wait(timeout=10)
-                    name, args = "search_articles", {"query": question + " user@example.test"}
+                    name, args = "search_articles", {"parts": [{"query": question + " user@example.test"}]}
                 else:
                     self.assertEqual(payload["tool_choice"], "required")
                     self.assertNotIn("user@example.test", request.content.decode())
                     self.assertEqual(history[-3]["encrypted_content"], "offline-reasoning")
-                    self.assertEqual(json.loads(history[-2]["arguments"]), {"query": question + " [EMAIL]"})
+                    self.assertEqual(json.loads(history[-2]["arguments"]), {"parts": [{"query": question + " [EMAIL]"}]})
                     self.assertEqual(history[-2]["call_id"], history[-1]["call_id"])
                     self.assertEqual(json.loads(history[-1]["output"])["P2.1"]["text"], question)
                     name = "finish_answer"
@@ -386,7 +416,7 @@ class AgentTests(unittest.TestCase):
         claim = {"ref": "P2.1", "quote": "Working gas stocks increased.", "statement": "October stocks increased."}
         draft = {"claims": [claim], "limitation": None}
         self.invoke.side_effect = [
-            response("search_articles", query="winter stocks", needs=needs),
+            first_search(query="winter stocks", needs=needs),
             response("finish_answer", **draft),
             response("assess_coverage", findings=[
                 {"part": 0, "status": "answered", "support": [{"ref": "P2.1", "quote": claim["quote"]}]},
@@ -399,7 +429,8 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(choices, ["search_articles", "required", "assess_coverage", "finish_answer"])
         self.assertEqual(self.reranker.rerank.call_count, 2)
         revision = self.invoke.call_args.args[0]
-        self.assertEqual([m.tool_calls[0]["args"]["query"] for m in revision if isinstance(m, AIMessage)],
+        searched = [m.tool_calls[0]["args"] for m in revision if isinstance(m, AIMessage)]
+        self.assertEqual([args.get("query") or args["parts"][0]["query"] for args in searched],
                          ["December stocks", "winter stocks"])
         self.assertNotIn("fabricated", str(revision))
         self.assertIn("Coverage check → search.", result.trace)
@@ -413,7 +444,7 @@ class AgentTests(unittest.TestCase):
         quote = "Working gas stocks increased."
         support = {"ref": "P2.1", "quote": quote}
         self.invoke.side_effect = [
-            response("search_articles", query="gas stocks", needs=needs),
+            first_search(query="gas stocks", needs=needs),
             response("finish_answer", claims=[], limitation=None),
             response("assess_coverage", findings=[{"part": 0, "status": "omitted", "support": [support]}], followup=None),
             response("finish_answer", claims=[{**support, "statement": quote}], limitation=None,
@@ -445,7 +476,7 @@ class AgentTests(unittest.TestCase):
         draft = response("finish_answer", claims=[{"ref": "P2.1", "quote": "increased", "statement": "Gas increased."}],
                          limitation=None)
         for needs in ([], [{"detail": "A comparison", "cpi_publisher": None, "month": None}]):
-            self.invoke.side_effect = [response("search_articles", query="stocks", needs=needs), draft, RuntimeError()]
+            self.invoke.side_effect = [first_search(query="stocks", needs=needs), draft, RuntimeError()]
             result = ask("Gas stocks?", self.collection, Path("."))
             self.assertIn("Gas increased. [P2.1]", result.answer)
             self.assertEqual(self.invoke.call_count, 3 if needs else 2)

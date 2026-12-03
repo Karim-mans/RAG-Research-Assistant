@@ -17,5 +17,7 @@ llm = ChatOpenAI(
     store=False,
     cache=False,
     include=["reasoning.encrypted_content"],
-    max_tokens=1800,
+    # Reasoning counts toward this cap. A first search that lists parts and, with the coverage check, every
+    # requested month ran out at 1,800. Only the tokens used are billed.
+    max_tokens=4000,
 )

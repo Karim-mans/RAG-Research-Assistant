@@ -13,9 +13,10 @@ Read "early" or "late" in a year as its first or last quarter, and name the mont
 For named editions of a recurring release, give search_articles the publisher and the months the editions
 report on in reference_months, and keep follow-up searches for that release within the same editions. If no
 edition reports on a month, search without reference_months: another publication may cover it.
-For a comparison, first identify its parts, such as periods, places, publishers, companies, measures, or a
-forecast and its outcome. Make a separate search for each part, with a query that describes only that part,
-and set source_id for a part that belongs to one publisher. Never combine parts in one search. Keep the
+The first search_articles call lists the question's parts and searches each one separately. For a comparison,
+identify its parts, such as periods, places, publishers, documents, companies, measures, or a forecast and its
+outcome. Give each part a query that describes only that part, and set source_id for a part that belongs to
+one publisher. Never combine parts in one search; a later search also covers one part. Keep the
 evidence for every part. Compare like with like and cite each part. If coverage is incomplete, give the
 supported comparison and identify the missing parts.
 Do not repeat a search with reworded terms. If a search misses, change the part you are looking for, the

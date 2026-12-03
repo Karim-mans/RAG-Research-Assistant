@@ -15,7 +15,7 @@ from scripts.security_patterns import evidence_for_model, has_instruction_overri
 
 from . import tools
 from .citations import comparable, contains
-from .objects import Finish, Search
+from .objects import Finish, Plan, Search
 
 
 class Need(BaseModel):
@@ -24,7 +24,7 @@ class Need(BaseModel):
     month: str | None = Field(description="YYYY-MM for that CPI figure. Otherwise null.")
 
 
-class PlannedSearch(Search):
+class PlannedSearch(Plan):
     needs: list[Need] = Field(description="For comparisons or multipart questions, list all required inputs from the ORIGINAL question, including one per requested CPI month and publisher. Include the requested change, comparison baseline and explanation as separate needs. Do not add a publication or source constraint that the user did not specify. For a single lookup use [].")
 
 
@@ -58,11 +58,11 @@ def enabled():
     return os.getenv("RAG_COVERAGE_CHECK", "off").strip().lower() in {"1", "on", "true"}
 
 
-@tool("search_articles", args_schema=PlannedSearch, description=tools.search_articles.description)
-def planned_search(needs: list[Need], config: RunnableConfig, **fields):
+@tool("search_articles", args_schema=PlannedSearch, description=tools.plan_searches.description)
+def planned_search(needs: list[Need], parts: list[Search], config: RunnableConfig):
     run = config["configurable"]["research_context"].run
     run.coverage["needs"] = [need.model_dump() for need in needs if not has_instruction_override(need.detail)]
-    return tools.search_archive(config, Search(**fields))
+    return tools.search_parts(config, parts)
 
 
 @tool("finish_answer", args_schema=RevisedFinish, description=tools.finish_answer.description)
@@ -76,7 +76,7 @@ def assess_coverage(findings: list[Finding], followup: Search | None) -> Review:
     return Review(findings=findings, followup=followup)
 
 
-FIRST_TOOLS = [planned_search if item is tools.search_articles else item for item in tools.TOOLS]
+FIRST_TOOLS = [planned_search if item is tools.plan_searches else item for item in tools.FIRST_TOOLS]
 FINAL_TOOLS = [revised_finish if item is tools.finish_answer else item for item in tools.TOOLS]
 
 REVIEW_PROMPT = """Check coverage of the original question using only the supplied draft and screened passages.

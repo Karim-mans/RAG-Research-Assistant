@@ -14,6 +14,13 @@ class Search(BaseModel):
         "search covers every listed month."))
 
 
+class Plan(BaseModel):
+    parts: list[Search] = Field(description=(
+        "The first search, split into the question's parts: one search per period, place, publisher, measure, "
+        "document, or forecast and its outcome, each with a query that describes only that part. A single "
+        "lookup is one part. At most three parts; months of one release belong in one part's reference_months."))
+
+
 class Read(BaseModel):
     ref: str
 

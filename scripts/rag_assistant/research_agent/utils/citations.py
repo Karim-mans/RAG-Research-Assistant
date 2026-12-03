@@ -39,9 +39,35 @@ def contains(text, quote):
     return re.search(start + re.escape(quote) + end, text) is not None
 
 
+def in_one_row(text, quote):
+    """True when every cell of a table quote is in one row of the table, in order, skipping cells between them.
+
+    A table passage keeps each row on one line with " | " between cells, and a model quoting a wide row keeps the
+    cells it needs (the row label and the CPI-U columns, say) and leaves out the rest. Each quoted cell must still
+    sit inside one cell of that row, so a figure stays tied to its row label and column heading.
+    """
+    pieces = [piece.strip() for piece in quote.split("|") if piece.strip()]
+    if len(pieces) < 2:
+        return False
+    for row in text.splitlines():
+        cells, at = [comparable(cell) for cell in row.split("|")], 0
+        for piece in pieces:
+            at = next((n + 1 for n in range(at, len(cells)) if contains(cells[n], piece)), None)
+            if at is None:
+                break
+        else:
+            return True
+    return False
+
+
+def quoted(text, quote, table=False):
+    return contains(comparable(text), quote) or (table and in_one_row(text, quote))
+
+
 def quoted_in(quote, source):
     visible = evidence_for_model(source)
-    return bool(visible) and contains(comparable(visible["text"]), quote) and contains(comparable(source["text"]), quote)
+    table = source.get("evidence_type") == "pdf_table"
+    return bool(visible) and quoted(visible["text"], quote, table) and quoted(source["text"], quote, table)
 
 
 def verified_source(citation, statement, evidence):
