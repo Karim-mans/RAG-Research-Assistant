@@ -63,7 +63,7 @@ def embed(client, db_path, corpus):
     export_corpus(db_path, corpus, tiktoken.encoding_for_model(MODEL))
     with closing(open_corpus(corpus)) as db:
         added, skipped = index_passages(collection, read_passages(db))
-    print(f"Embedded {added} new passages. Skipped {skipped} already indexed.")
+    print(f"Embedded {added} new or changed passages. Skipped {skipped} already indexed.")
 
 
 def main():

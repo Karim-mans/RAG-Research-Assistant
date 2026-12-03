@@ -1,3 +1,4 @@
+from dataclasses import replace
 from contextlib import closing
 from datetime import date
 import os
@@ -122,10 +123,28 @@ class PassageTests(unittest.TestCase):
                 self.assertEqual(embeddings.index_passages(collection, records[:1]), (1, 0))
                 self.assertEqual(embeddings.index_passages(collection, records), (1, 1))
                 self.assertEqual(embeddings.index_passages(collection, records), (0, 2))
+                # Same ID, new heading: the passage is embedded again.
+                changed = [replace(records[0], text=records[0].text + " "), records[1]]
+                self.assertEqual(embeddings.index_passages(collection, changed), (1, 1))
                 self.assertEqual([call.kwargs["input"] for call in api.call_args_list],
-                                 [[records[0].text], [records[1].text]])
+                                 [[records[0].text], [records[1].text], [changed[0].text]])
                 hits = collection.query(query_texts=["Gas storage?"], n_results=2)
                 api.assert_called_with(model=embeddings.MODEL, input=["Gas storage?"])
             self.assertEqual({m["snapshot_id"] for m in hits["metadatas"][0]}, {1, 2})
             self.assertTrue(all(m["canonical_url"] == url for m in hits["metadatas"][0]))
-            self.assertEqual(set(hits["documents"][0]), {r.text for r in records})
+            self.assertEqual(set(hits["documents"][0]), {r.text for r in changed})
+        self.assertIn("\nU.S. Energy Information Administration (EIA), Today in Energy · published 2 January 2025\n\n",
+                      records[0].text)
+
+    def test_context_line_names_the_publisher_and_a_date_in_words(self):
+        line = export.context_line
+        self.assertEqual(line({"source_id": "bls", "title": "Consumer Price Index — March 2026",
+                               "reference_period": "2026-03", "published_on": "2026-04-10"}),
+                         "U.S. Bureau of Labor Statistics (BLS) · reports on March 2026")
+        self.assertEqual(line({"source_id": "fed", "title": "Minutes of the Federal Open Market Committee — 2026-01-28",
+                               "published_on": "2026-02-18"}),
+                         "Federal Reserve, Federal Open Market Committee (FOMC) · 28 January 2026")
+        self.assertEqual(line({"source_id": "new", "title": "Untitled"}), "new")
+        text = export.with_context("Report · PDF p. 2\n\nPrices rose.\n\nThen fell.", {"source_id": "clew", "title": "Report",
+                                                                                         "published_on": "2025-01-10"})
+        self.assertEqual(text, "Report · PDF p. 2\nClean Energy Wire · published 10 January 2025\n\nPrices rose.\n\nThen fell.")

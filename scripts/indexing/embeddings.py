@@ -17,16 +17,18 @@ def article_embedder():
 
 
 def index_passages(collection, records):
+    """Embed passages that are new or whose text changed (an ID keeps its chunk, but its heading can change)."""
     added = skipped = 0
     for batch in batched(records, 64):
-        existing = set(collection.get(ids=[record.id for record in batch], include=[])["ids"])
-        missing = [record for record in batch if record.id not in existing]
-        if missing:
+        existing = collection.get(ids=[record.id for record in batch], include=["documents"])
+        stored = dict(zip(existing["ids"], existing["documents"]))
+        changed = [record for record in batch if stored.get(record.id) != record.text]
+        if changed:
             collection.upsert(
-                ids=[record.id for record in missing],
-                documents=[record.text for record in missing],
-                metadatas=[record.metadata for record in missing],
+                ids=[record.id for record in changed],
+                documents=[record.text for record in changed],
+                metadatas=[record.metadata for record in changed],
             )
-        added += len(missing)
-        skipped += len(existing)
+        added += len(changed)
+        skipped += len(batch) - len(changed)
     return added, skipped
