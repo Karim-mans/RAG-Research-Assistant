@@ -1,5 +1,6 @@
 """Retrieve archive evidence and read its original source locations."""
 
+from collections import Counter
 from contextlib import closing
 from dataclasses import replace
 from io import BytesIO
@@ -10,6 +11,7 @@ import sqlite3
 from time import perf_counter
 from urllib.parse import urlsplit
 
+from scripts.indexing.summaries import split_summary, with_summary
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.ingestion.pdf_tables import saved_rows
 from scripts.retrieval import rerank
@@ -17,21 +19,38 @@ from scripts.retrieval.corpus import opening_passage
 from scripts.retrieval.hybrid import RESULTS, SearchResult, hybrid_search
 from scripts.retrieval.keyword import open_keyword_index
 from scripts.retrieval.rerank import RERANK_CANDIDATES
-from scripts.security_patterns import evidence_for_model, redact_pii
+from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
 
 
-def rank_evidence(query, found, *, groups=(), run=None):
+def reranker_text(source, visible):
+    """What Cohere reads for a passage: its title, edition month and screened text, with the document summary.
+
+    The summary is model-written, so it is kept out of the evidence text (see evidence_record) and joins the
+    heading only here, where it helps tell similar documents apart and nothing can quote it.
+    """
+    summary = redact_pii(source.get("summary") or "")
+    text = visible["text"] if not summary or has_instruction_override(summary) else with_summary(visible["text"], summary)
+    return "\n".join(str(value) for value in (visible.get("title"), visible.get("reference_period"), text) if value)
+
+
+# One article can fill every shown slot with passages that say much the same. Two per document leave room for
+# others, and a search whose candidates all come from one document still shows its best five.
+MAX_PER_DOCUMENT = 2
+
+
+def rank_evidence(query, found, *, groups=(), run=None, per_document=MAX_PER_DOCUMENT):
     """Screen the passages, rerank them with Cohere, and return the original citation records.
 
     Only screened text (instruction overrides removed, personal data masked) is sent to Cohere. With groups,
     such as the editions of a multi-month question, each group keeps its
-    best-ranked passage even below the top results, so every requested part reaches the model.
+    best-ranked passage even below the top results, so every requested part reaches the model. At most
+    per_document passages of one document are kept while others can take the place.
     """
     passages = {}
     for ref, source in found.items():
         visible = evidence_for_model(source)
         if visible:
-            passages[ref] = "\n".join(str(visible[k]) for k in ("title", "reference_period", "text") if visible.get(k))
+            passages[ref] = reranker_text(source, visible)
 
     query = redact_pii(query)
     trace = run.searches.setdefault(f"search-{run.retrievals}", {"route": "table_inspection"}) if run else {}
@@ -39,7 +58,8 @@ def rank_evidence(query, found, *, groups=(), run=None):
     if not passages:
         return {}
 
-    limit = len(passages) if groups else min(RESULTS, len(passages))
+    # Cohere bills per search, not per result, so ask for the whole order and apply the per-document cap here.
+    limit = len(passages)
     try:
         ranked = _rerank(query, passages, limit, run)
     except Exception as error:
@@ -50,7 +70,7 @@ def rank_evidence(query, found, *, groups=(), run=None):
         status = getattr(error, "status_code", None)
         detail = f"HTTP {status}" if status else type(error).__name__
         raise rerank.RerankError(f"Cohere reranking failed ({detail}).") from error
-    selected = _include_each_group(ranked, groups) if groups else ranked
+    selected = _select(ranked, found, groups, per_document)
     trace.update(ranked_refs=ranked, ranking_requested=limit, selected_refs=selected)
     return {ref: found[ref] for ref in selected}
 
@@ -73,17 +93,31 @@ def _rerank(query, passages, limit, run):
                 run.rerank_search_units = None if units is None else run.rerank_search_units + units
 
 
-def _include_each_group(ranked, groups):
-    selected = set()
+def _select(ranked, found, groups, per_document=MAX_PER_DOCUMENT):
+    """The passages to keep, in ranked order: each group's best, then the best of the rest up to RESULTS.
+
+    The rest skips a passage whose document already has per_document kept, unless too few others exist.
+    """
+    kept = []
     for group in groups:
         best = next((ref for ref in ranked if ref in group), None)
-        if best is not None:
-            selected.add(best)
+        if best is not None and best not in kept:
+            kept.append(best)
+    documents = Counter(found[ref].get("snapshot_id", ref) for ref in kept)
+    skipped = []
     for ref in ranked:
-        if len(selected) >= RESULTS:
+        if len(kept) >= RESULTS:
             break
-        selected.add(ref)
-    return [ref for ref in ranked if ref in selected]
+        if ref in kept:
+            continue
+        document = found[ref].get("snapshot_id", ref)
+        if documents[document] < per_document:
+            kept.append(ref)
+            documents[document] += 1
+        else:
+            skipped.append(ref)
+    kept += skipped[:RESULTS - len(kept)]
+    return [ref for ref in ranked if ref in kept]
 
 
 def passage_ref(hit):
@@ -92,7 +126,12 @@ def passage_ref(hit):
 
 
 def evidence_record(hit):
-    """The citation record of a passage: its metadata, text and evidence type."""
+    """The citation record of a passage: its metadata, text and evidence type.
+
+    The document summary is taken out of the text and kept under "summary": it is not what the publisher wrote, so
+    the answer model must not see it as evidence and a quote from it must not verify a claim. Only the reranker
+    reads it (reranker_text); evidence_for_model passes on a fixed list of fields that does not include it.
+    """
     meta = hit.metadata
     if not meta.get("evidence_type") and urlsplit(meta["canonical_url"]).path.lower().endswith(".xlsx"):
         meta = {**meta, "evidence_type": "workbook"}
@@ -102,7 +141,8 @@ def evidence_record(hit):
         matches = [re.fullmatch(r"PDF p\. (\d+)(?:, table \d+, row \d+)?", loc) for loc in spans]
         if all(matches) and len({match[1] for match in matches}) == 1:
             meta = {**meta, "evidence_type": "pdf_text", "pdf_page": int(matches[0][1])}
-    return {**meta, "text": hit.text}
+    text, summary = split_summary(hit.text)
+    return {**meta, "text": text, **({"summary": summary} if summary else {})}
 
 
 def passage_candidates(collection, query, keywords, filters, run, limit=RERANK_CANDIDATES):
@@ -167,7 +207,10 @@ def search_evidence(collection, query, keywords=None, filters=None, *, run=None,
         found.update(hits)
         scores.update(part_scores)
         groups.append(set(hits))
-    ranked = rank_evidence(rank_query or query, found, groups=groups if len(parts) > 1 else (), run=run)
+    # The per-document cap is for open searches across many articles. A search with reference months already names
+    # its documents, and capping it pushed passages of other meetings or editions into the five.
+    ranked = rank_evidence(rank_query or query, found, groups=groups if len(parts) > 1 else (), run=run,
+                           per_document=RESULTS if months else MAX_PER_DOCUMENT)
     if months and keywords is not None:
         ranked = with_openings(ranked, groups, keywords, run)
     return ranked, ", ".join(scores[ref] for ref in ranked if ref in scores), missing

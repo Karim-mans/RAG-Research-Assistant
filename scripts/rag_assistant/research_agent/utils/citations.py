@@ -3,6 +3,7 @@
 import re
 import unicodedata
 
+from scripts.indexing.summaries import split_summary
 from scripts.ingestion.sections import source_location
 from scripts.security_patterns import evidence_for_model
 
@@ -73,7 +74,9 @@ def quoted(text, quote, table=False):
 def quoted_in(quote, source):
     visible = evidence_for_model(source)
     table = source.get("evidence_type") == "pdf_table"
-    return bool(visible) and quoted(visible["text"], quote, table) and quoted(source["text"], quote, table)
+    # A document summary is model-written, not source text: even if one reached the text, it cannot be quoted.
+    original = split_summary(source["text"])[0]
+    return bool(visible) and quoted(split_summary(visible["text"])[0], quote, table) and quoted(original, quote, table)
 
 
 def verified_source(citation, statement, evidence):

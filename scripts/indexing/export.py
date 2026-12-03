@@ -11,9 +11,11 @@ from scripts.ingestion.pdf_tables import saved_rows
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.sources.cpi import MONTHS, monthly_metadata
+from scripts.sources.meetings import meeting_metadata
 from scripts.sources.publishers import PUBLISHERS
 
 from .chunking import chunks_with_overlap, row_chunks
+from .summaries import current_summaries, is_workbook, with_summary
 
 
 def asset_editions(db):
@@ -67,9 +69,13 @@ def passages(db, encoding):
     """Yield every snapshot's passages in snapshot order, with the metadata needed to cite each one.
 
     A PDF's extracted tables follow its page text, so the text passages keep their IDs as tables are added.
+    A document's summary, when it has a current one, is added to each text passage after the chunks are cut, so
+    it never changes a passage ID or boundary. Table and workbook passages get none: a table's heading names
+    its table, and one summary repeated on thousands of table passages would only make them alike.
     """
     has_tables = db.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_table_pages'").fetchone()
     editions = asset_editions(db)
+    summaries = current_summaries(db)
     rows = db.execute("""
         SELECT m.document_id, m.source_id, m.snapshot_id, m.content_hash, m.title,
                m.canonical_url, m.published_on, m.retrieved_at, m.byline, s.document_json
@@ -81,6 +87,9 @@ def passages(db, encoding):
         metadata.update(monthly_metadata(doc))
         if month := editions.get(doc["metadata"].get("source_sha256")):
             metadata.setdefault("reference_period", month)
+        # A meeting's month is tagged only in the releases table. Kept out of `metadata`, the context line would
+        # say the passage "reports on" it and change the text of every Bank of England and Fed passage.
+        release = meeting_metadata(doc)
         byline = metadata.pop("byline")
         if not metadata["document_id"]:
             raise ValueError("Document ID missing. Run uv run python -m scripts.ingestion --migrate-metadata.")
@@ -97,14 +106,17 @@ def passages(db, encoding):
                     detail.update(pdf_page=page, evidence_type="pdf_text")
                 elif section.startswith("table-"):
                     detail["evidence_type"] = "html_table"
-                elif doc["metadata"].get("document_type") == "source_file" and row["canonical_url"].split("?")[0].lower().endswith(".xlsx"):
+                elif is_workbook(doc["metadata"].get("document_type"), row["canonical_url"]):
                     detail["evidence_type"] = "workbook"
                 if locations:
                     detail["locator"] = source_location(locations, chunk.paragraph_start, chunk.paragraph_end)
                 # Workbook rows are searched by edition month and are two thirds of the corpus: they keep the plain heading.
                 text = chunk.text if detail.get("evidence_type") == "workbook" else with_context(chunk.text, metadata)
+                summary = summaries.get(row["snapshot_id"])
+                if summary and detail.get("evidence_type") != "workbook":
+                    text = with_summary(text, summary)
                 yield Passage(f"{prefix}:{suffix}", text, {
-                    **metadata, **detail, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
+                    **metadata, **release, **detail, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
                     "overlap_tokens": len(encoding.encode_ordinary(chunk.overlap)),
                 })
         if has_tables and doc["metadata"].get("pdf_text_version"):

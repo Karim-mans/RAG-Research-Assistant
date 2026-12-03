@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 from statistics import mean, median
 from time import perf_counter
+import traceback
 
 from dotenv import load_dotenv
 from langsmith import tracing_context
@@ -57,7 +58,9 @@ def evaluate(case, workflow, pacer, live_dir, make_metric):
             result, seconds = run_case(workflow, case["question"], pacer)
         return paired_row(case, result, seconds, live_dir, make_metric)
     except Exception as error:
-        return {"id": case["id"], "error": type(error).__name__, "message": str(error)[:300]}
+        # The last frames say where it failed; without them a rare threading error cannot be traced afterwards.
+        where = "".join(traceback.format_tb(error.__traceback__)[-3:])[-1200:]
+        return {"id": case["id"], "error": type(error).__name__, "message": str(error)[:300], "where": where}
 
 
 def saved_answer(live_dir, run_id):

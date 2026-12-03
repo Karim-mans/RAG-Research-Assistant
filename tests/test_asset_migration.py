@@ -111,22 +111,39 @@ class SchemaTests(unittest.TestCase):
         with closing(sqlite3.connect(":memory:")) as db:
             prepare_database(db)
             self.assertEqual(self.objects(db), [
-                ("index", "snapshots_by_document"), ("index", "snapshots_by_url"), ("table", "pdf_table_pages"),
+                ("index", "snapshots_by_document"), ("index", "snapshots_by_url"), ("table", "document_summaries"),
+                ("table", "pdf_table_pages"),
                 ("table", "snapshots"), ("table", "source_assets"), ("table", "source_refresh_state"),
                 ("view", "document_metadata")])
 
+    def test_version_four_archive_gains_only_the_summaries_table(self):
+        # The live archive is at version 4, so this is the upgrade the maintainer applies before summarizing.
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            with db:
+                db.execute("DROP TABLE document_summaries")
+                db.execute("PRAGMA user_version = 4")
+                db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
+            before = self.objects(db)
+            self.assertEqual(prepare_database(db), 0)
+            self.assertEqual(self.objects(db), sorted(before + [("table", "document_summaries")]))
+            self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+
     def test_version_two_archive_gains_only_refresh_checkpoints_and_table_rows(self):
-        # The live archive is at version 2, so this is the upgrade its next ingest applies.
+        # An older archive still upgrades through every later migration.
         with closing(sqlite3.connect(":memory:")) as db:
             prepare_database(db)
             with db:
                 db.execute("DROP TABLE source_refresh_state")
                 db.execute("DROP TABLE pdf_table_pages")
+                db.execute("DROP TABLE document_summaries")
                 db.execute("PRAGMA user_version = 2")
                 db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
             before = self.objects(db)
             self.assertEqual(prepare_database(db), 0)
-            self.assertEqual(self.objects(db), sorted(before + [("table", "pdf_table_pages"),
+            self.assertEqual(self.objects(db), sorted(before + [("table", "document_summaries"),
+                                                                ("table", "pdf_table_pages"),
                                                                 ("table", "source_refresh_state")]))
             self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 1)
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)

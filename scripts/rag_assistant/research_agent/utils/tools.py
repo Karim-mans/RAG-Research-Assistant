@@ -10,6 +10,7 @@ from langchain_core.tools import tool
 from scripts.retrieval.corpus import SearchFilters, has_reference_months
 from scripts.retrieval.keyword import open_keyword_index
 from scripts.security_patterns import has_instruction_override
+from scripts.sources.publishers import SOURCE_IDS
 
 from . import evidence
 from .citations import cited_answer
@@ -44,6 +45,7 @@ def search_parts(config, parts):
     if not parts:
         return EvidenceResult("Search needs at least one part.")
     run = config["configurable"]["research_context"].run
+    run.multi_part = len(parts) > 1
     results = []
     for number, part in enumerate(parts[:MAX_PARTS], 1):
         if number > 1:
@@ -65,6 +67,11 @@ def search_archive(config, request):
     if has_instruction_override(query):
         return EvidenceResult("Search query declined.")
     filters = ctx.filters or SearchFilters()
+    # The schema only offers valid IDs, but one can still arrive through ctx.filters or an old saved call.
+    unknown = next((s for s in (request.source_id, filters.source_id) if s and s not in SOURCE_IDS), None)
+    if unknown:
+        return EvidenceResult("Search needs a different publisher.",
+                              message=f"Unknown publisher {unknown!r}. Valid source_id values: {', '.join(SOURCE_IDS)}.")
     if request.source_id:
         if filters.source_id and filters.source_id != request.source_id:
             return EvidenceResult("Requested publisher is outside the active source filter.")
@@ -96,7 +103,9 @@ def search_archive(config, request):
     }
     question = next((m.content for m in reversed(state["messages"])
                      if isinstance(m, HumanMessage) and isinstance(m.content, str)), "")
-    rank_query = f"{question}\nSearch focus: {query}" if question and question != query else query
+    # In a multi-part run the whole question would favour one article for every part, so each part is judged alone.
+    with_question = question and question != query and not ctx.run.multi_part
+    rank_query = f"{question}\nSearch focus: {query}" if with_question else query
     found, scores, missing = evidence.search_evidence(ctx.collection, query, ctx.keywords, filters, run=ctx.run,
                                                       rank_query=rank_query)
     if missing:

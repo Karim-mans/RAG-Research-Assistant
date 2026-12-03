@@ -174,6 +174,24 @@ class AgentTests(unittest.TestCase):
         # With one step left, the agent may still read or search once more before it must finish.
         self.assertEqual(self.llm.bind_tools.call_args_list[1].kwargs["tool_choice"], "required")
 
+    def rerank_queries(self, first, question="Compare Texas with California."):
+        """Run the first search, one follow-up and a finish, and return what Cohere was asked for each rerank."""
+        self.mock_model()
+        self.invoke.side_effect = [first, response("search_articles", query="follow-up"),
+                                   response("finish_answer", claims=[], limitation="")]
+        with self.assertLogs(monitoring.logger):
+            ask(question, self.collection, Path("."))
+        return [call.kwargs["query"] for call in self.reranker.rerank.call_args_list]
+
+    def test_a_multi_part_run_reranks_every_search_on_its_own_query(self):
+        first = response("search_articles", parts=[{"query": "Texas solar"}, {"query": "California solar"}])
+        self.assertEqual(self.rerank_queries(first), ["Texas solar", "California solar", "follow-up"])
+
+    def test_a_single_part_run_reranks_on_the_question_and_the_focus(self):
+        question = "Compare Texas with California."
+        self.assertEqual(self.rerank_queries(first_search(query="Texas solar"), question),
+                         [f"{question}\nSearch focus: Texas solar", f"{question}\nSearch focus: follow-up"])
+
     def test_citation_correction_rejects_unknown_refs_and_fabricated_quotes(self):
         self.mock_model()
         bad_ref = dict(statement="Storage rose.", ref="P99.1", quote="stocks increased.")
@@ -307,6 +325,39 @@ class AgentTests(unittest.TestCase):
         result = ask("What happened to gas stocks in January 2026?", self.collection, Path("."))
         self.assertIn("Stocks increased. [P2.1]", result.answer)
         self.assertIn("keyword index is not built", str(seen[1][-1].content))
+
+    def test_the_schema_offers_only_real_publishers(self):
+        from langchain_core.utils.function_calling import convert_to_openai_tool
+        from pydantic import ValidationError
+        from scripts.rag_assistant.research_agent.utils import coverage, tools
+        from scripts.rag_assistant.research_agent.utils.objects import Search
+        from scripts.sources.publishers import PUBLISHERS
+
+        with self.assertRaises(ValidationError):
+            Search(query="gas", source_id="eia")
+        self.assertIsNone(Search(query="gas").source_id)
+        for tool in (tools.search_articles, tools.plan_searches, coverage.planned_search):
+            schema = json.dumps(convert_to_openai_tool(tool, strict=True))
+            self.assertIn(json.dumps({"enum": list(PUBLISHERS), "type": "string"}), schema)
+        description = Search.model_fields["source_id"].description
+        for source_id in PUBLISHERS:
+            self.assertIn(source_id, description)
+
+    def test_an_unknown_publisher_gets_the_valid_list_instead_of_a_search(self):
+        from scripts.rag_assistant.research_agent.utils.objects import Search
+        from scripts.rag_assistant.research_agent.utils.tools import search_archive
+        from scripts.retrieval.corpus import SearchFilters
+        from scripts.sources.publishers import PUBLISHERS
+
+        ctx = SimpleNamespace(filters=SearchFilters(source_id="eia"), run=SimpleNamespace(searches={}, retrievals=1))
+        config = {"configurable": {"research_context": ctx, "research_state": {"messages": []}}}
+        for request, filters in ((Search.model_construct(query="gas", source_id="eia", reference_months=[]), None),
+                                 (Search(query="gas"), SearchFilters(source_id="eia"))):
+            ctx.filters = filters
+            result = search_archive(config, request)
+            self.assertIsNone(result.found)
+            self.assertIn(", ".join(PUBLISHERS), result.message)
+        self.assertEqual(ctx.run.searches, {})
 
     def test_a_cut_off_reply_says_why(self):
         from scripts.rag_assistant.research_agent.utils.nodes import checked_tool_message
@@ -512,9 +563,9 @@ class AgentTests(unittest.TestCase):
         from scripts.rag_assistant.research_agent.utils.coverage import recovery_search
         from scripts.rag_assistant.research_agent.utils.objects import Search
 
-        prior = {"s1": {"route": "hybrid", "source_id": "publisher",
+        prior = {"s1": {"route": "hybrid", "source_id": "bls",
                         "requested": {"reference_months": ["2025-10", "2025-12"]}}}
-        retry = Search(query="household bills", source_id="publisher", reference_months=["2025-10", "2025-12"])
+        retry = Search(query="household bills", source_id="bls", reference_months=["2025-10", "2025-12"])
         broader = recovery_search(retry, prior)
         self.assertEqual(broader.reference_months, [])
         self.assertIsNone(broader.source_id)

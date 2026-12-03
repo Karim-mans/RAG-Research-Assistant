@@ -14,6 +14,7 @@ import unicodedata
 from filelock import FileLock
 from pydantic import BaseModel
 
+from scripts.indexing.summaries import split_summary
 from scripts.rag_assistant.research_agent.utils.evidence import passage_ref, search_evidence
 from scripts.retrieval.hybrid import hybrid_search
 from scripts.retrieval.corpus import Passage, SearchFilters, has_reference_months, open_corpus
@@ -231,7 +232,8 @@ def judge_passage(client, model, case, hit):
     """
     meta = hit.metadata
     source = "\n".join(str(meta.get(key, "")) for key in ("title", "source_id", "published_on", "canonical_url", "locator"))
-    source += "\n" + hit.text
+    # The judge reads what the answer model could be shown: the passage without its model-written summary.
+    source += "\n" + split_summary(hit.text)[0]
     fields = [case["question"], *case["facts"].values(), source]
     if any(has_instruction_override(v) for v in fields):
         raise ValueError("This question/passage pair requires local manual grading.")

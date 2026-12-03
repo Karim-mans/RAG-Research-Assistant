@@ -1,7 +1,8 @@
 """Build the search indexes from the archive, or preview a search.
 
 With no action, export the passage corpus and embed new passages into Chroma (uses OpenAI). Then run
---build-keywords for the BM25 index. --query previews hybrid search; add --keyword-only to search BM25 alone.
+--build-keywords for the BM25 index. --summarize SOURCE_ID first writes a model summary of each document into the
+archive (uses OpenAI, changes the archive); the next export puts it in every passage heading. --query previews hybrid search; add --keyword-only to search BM25 alone.
 """
 
 import argparse
@@ -12,6 +13,7 @@ from pathlib import Path
 import bm25s
 import chromadb
 from dotenv import load_dotenv
+from openai import OpenAI
 import tiktoken
 
 from scripts.ingestion.sections import source_location
@@ -22,6 +24,7 @@ from scripts.retrieval.keyword import TOKEN_OPTIONS, build_keyword_index, keywor
 
 from .embeddings import COLLECTION, MODEL, article_embedder, index_passages
 from .export import export_corpus
+from .summaries import summarize_source
 
 
 def print_hit(rank, hit, scores):
@@ -74,7 +77,11 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--export-passages", action="store_true", help="Write the passage corpus from the archive. Runs locally.")
     actions.add_argument("--build-keywords", action="store_true", help="Build the BM25 index from the passage corpus. Runs locally.")
+    actions.add_argument("--summarize", metavar="SOURCE_ID",
+                         help="Write a model summary for each document of this publisher that has none, into the archive. "
+                              "Paid, and it writes to the archive; run it after migrating and before exporting.")
     actions.add_argument("--query", help="Preview a search and show the source passages")
+    parser.add_argument("--limit", type=int, help="With --summarize, summarize at most this many documents")
     search = parser.add_argument_group("search options (with --query)")
     search.add_argument("--keyword-only", action="store_true", help="Search only the BM25 index: no API keys or vectors needed")
     search.add_argument("-k", type=int, default=RESULTS, help=f"Results to show (default {RESULTS}, at most {CANDIDATES})")
@@ -83,6 +90,17 @@ def main():
     search.add_argument("--published-through", help="Latest release date (YYYY-MM-DD, inclusive)")
     args = parser.parse_args()
     keywords, corpus = keyword_index_path(args.db), corpus_path(args.db)
+
+    if args.limit is not None and (not args.summarize or args.limit < 1):
+        parser.error("--limit takes a positive number and applies to --summarize.")
+    if args.summarize:
+        if not args.db.is_file():
+            parser.error(f"Snapshot database does not exist: {args.db}")
+        load_dotenv(ROOT / ".env")
+        if not os.getenv("OPENAI_API_KEY"):
+            parser.error("Set OPENAI_API_KEY in the project .env file or your environment.")
+        summarize_source(args.db, args.summarize, OpenAI(), tiktoken.encoding_for_model(MODEL), limit=args.limit)
+        return
 
     if args.query is None:
         if any((args.keyword_only, args.source_id, args.published_from, args.published_through)):

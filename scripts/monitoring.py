@@ -102,6 +102,8 @@ class AgentRun:
     search_nudges: int = 0
     open_search_due: bool = False
     fallback: dict | None = None
+    # The first search listed several parts, so every search of the run is reranked against its own query alone.
+    multi_part: bool = False
     searches: dict = field(default_factory=dict)
     coverage: dict | None = None
     bm25_ms: float | None = None
