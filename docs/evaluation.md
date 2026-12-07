@@ -50,10 +50,11 @@ uv run python -m evals.benchmarks
 uv run python -m evals.benchmarks.cpi_coverage
 ```
 
-For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking. With reference months, each month's editions are searched separately and keep their best passage after reranking, plus the opening passage of that edition. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
+For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking, at most two from one document unless the search names months. The first search can list up to three parts, each searched and reranked on its own query. With reference months, each month's editions are searched separately and keep their best passage after reranking, plus the opening passage of that edition. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
 
 ```sh
 uv run --group eval python -m evals.answer_quality --split development
+```
 
 ## Evaluate the agent's actions
 
@@ -121,7 +122,7 @@ A run calls OpenAI and Cohere for every answer, the faithfulness judge for live 
 
 `--workers N` runs N questions at once as threads that share one copy of the index; use it with a production Cohere key and `--pace 0`. `--coverage-check` turns on the experimental coverage check, which is otherwise off so the default agent is scored.
 
-Between two runs of the same code, 10 to 16 of the 40 development questions can flip between pass and fail, so one run cannot be compared with another. `--repeats N` runs the selected questions N times in one command. Each repeat keeps its own `results.jsonl`, `live/` and `summary.json` in `run-1/`, `run-2/` and so on, and the top-level `summary.json` combines them: per question, how many repeats passed on the first and on the final answer; the mean, minimum and maximum final pass count across repeats; and which questions passed every time, failed every time, or flipped. A question that errored in a repeat is counted over the repeats where it was graded. With the default of one repeat the folder keeps the flat layout above.
+One run is a noisy measure of a single question: in the latest release run, 9 of the 20 questions passed in some repeats and failed in others. Two single runs therefore cannot be compared question by question. `--repeats N` runs the selected questions N times in one command. Each repeat keeps its own `results.jsonl`, `live/` and `summary.json` in `run-1/`, `run-2/` and so on, and the top-level `summary.json` combines them: per question, how many repeats passed on the first and on the final answer; the mean, minimum and maximum final pass count across repeats; and which questions passed every time, failed every time, or flipped. A question that errored in a repeat is counted over the repeats where it was graded. With the default of one repeat the folder keeps the flat layout above.
 
 ```sh
 uv run --group eval python -m evals.assistant --repeats 3 --workers 4 --pace 0
