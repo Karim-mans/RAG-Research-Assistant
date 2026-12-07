@@ -3,6 +3,7 @@
 import re
 import unicodedata
 
+from scripts.indexing.summaries import split_summary
 from scripts.ingestion.sections import source_location
 from scripts.security_patterns import evidence_for_model
 
@@ -13,9 +14,12 @@ EVIDENCE_GAP = "Evidence gap: "
 INSUFFICIENT = "I couldn’t verify an answer from the passages retrieved for this question."
 # Passages expanded from a cited passage: its surrounding paragraphs, or its whole table.
 EXPANSIONS = ("-context", "-table")
+# The PDF extractor left U+0002 where some BLS, EIA and Ofgem PDFs print a hyphen ("five\x02year average").
+# Most are real hyphens, which the model quotes as "-"; the rest split a word across a line ("impor\x02tance").
+PDF_HYPHEN = "\x02"
 _TYPOGRAPHY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201b": "'", "\u2032": "'", "\u201c": '"', "\u201d": '"',
                              "\u201f": '"', "\u2033": '"', "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-",
-                             "\u2014": "-", "\u2212": "-"})
+                             "\u2014": "-", "\u2212": "-", PDF_HYPHEN: "-"})
 
 
 def comparable(text):
@@ -39,9 +43,40 @@ def contains(text, quote):
     return re.search(start + re.escape(quote) + end, text) is not None
 
 
+def in_one_row(text, quote):
+    """True when every cell of a table quote is in one row of the table, in order, skipping cells between them.
+
+    A table passage keeps each row on one line with " | " between cells, and a model quoting a wide row keeps the
+    cells it needs (the row label and the CPI-U columns, say) and leaves out the rest. Each quoted cell must still
+    sit inside one cell of that row, so a figure stays tied to its row label and column heading.
+    """
+    pieces = [piece.strip() for piece in quote.split("|") if piece.strip()]
+    if len(pieces) < 2:
+        return False
+    for row in text.splitlines():
+        cells, at = [comparable(cell) for cell in row.split("|")], 0
+        for piece in pieces:
+            at = next((n + 1 for n in range(at, len(cells)) if contains(cells[n], piece)), None)
+            if at is None:
+                break
+        else:
+            return True
+    return False
+
+
+def quoted(text, quote, table=False):
+    """True when the text holds the quote, reading each PDF hyphen as a hyphen or, for a word split across
+    a line, as nothing. It is dropped only between letters, so no two numbers can be joined into another."""
+    joined = re.sub(rf"(?<=[^\W\d_]){PDF_HYPHEN}(?=[^\W\d_])", "", text)
+    return any(contains(comparable(t), quote) or (table and in_one_row(t, quote)) for t in {text, joined})
+
+
 def quoted_in(quote, source):
     visible = evidence_for_model(source)
-    return bool(visible) and contains(comparable(visible["text"]), quote) and contains(comparable(source["text"]), quote)
+    table = source.get("evidence_type") == "pdf_table"
+    # A document summary is model-written, not source text: even if one reached the text, it cannot be quoted.
+    original = split_summary(source["text"])[0]
+    return bool(visible) and quoted(split_summary(visible["text"])[0], quote, table) and quoted(original, quote, table)
 
 
 def verified_source(citation, statement, evidence):

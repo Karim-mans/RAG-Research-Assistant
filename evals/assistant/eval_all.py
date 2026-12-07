@@ -11,26 +11,33 @@ first answer and the final one with the correctness rubric, which shows what the
 - unneeded: the answer was investigated although it already passed
 - missed: the answer failed but review let it through, so nothing was investigated
 
-Live runs and results are saved under data/assistant-eval/<timestamp>/.
+Each failed answer is also labelled by whether the reference facts reached the model (see facts_seen.py).
+
+Live runs and results are saved under data/assistant-eval/<timestamp>/, in one run-N folder per repeat when
+--repeats is above 1, with a summary of how often each question passed at the top.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 from time import perf_counter
+import traceback
 
 from dotenv import load_dotenv
 from langsmith import tracing_context
 
 from evals.answer_quality.files import CORRECTNESS_RUBRIC, ROOT, THRESHOLD, read_rows, write_rows
+from evals.assistant.facts_seen import facts_seen, failure_kind
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
 
 # A score this close to the pass mark flips between runs, so it is scored three times and the median kept.
 BORDERLINE = (0.6, 0.8)
+FAILURE_KINDS = ("retrieval", "check", "answer", "no_reference_facts")
 
 
 def run_case(workflow, question, pacer):
@@ -41,6 +48,19 @@ def run_case(workflow, question, pacer):
     if result.get("first_attempt"):
         pacer.wait()
     return result, perf_counter() - started
+
+
+def evaluate(case, workflow, pacer, live_dir, make_metric):
+    """Run and grade one question. A failure (a provider outage, a rate limit) is recorded and the run goes on."""
+    try:
+        # The same tracing boundary as Studio and the CLI.
+        with tracing_context(enabled=False, parent=False):
+            result, seconds = run_case(workflow, case["question"], pacer)
+        return paired_row(case, result, seconds, live_dir, make_metric)
+    except Exception as error:
+        # The last frames say where it failed; without them a rare threading error cannot be traced afterwards.
+        where = "".join(traceback.format_tb(error.__traceback__)[-3:])[-1200:]
+        return {"id": case["id"], "error": type(error).__name__, "message": str(error)[:300], "where": where}
 
 
 def saved_answer(live_dir, run_id):
@@ -87,11 +107,14 @@ def paired_row(case, result, seconds, live_dir, make_metric):
     first_row = saved_answer(live_dir, first["run_id"] if first else result["run_id"])
     first_score, first_reason, first_scores = grade(first_row, case["expected_answer"], make_metric)
     if result["run_id"] != first_row["run_id"]:
-        final_score, final_reason, final_scores = grade(saved_answer(live_dir, result["run_id"]), case["expected_answer"],
-                                                        make_metric)
+        final_row = saved_answer(live_dir, result["run_id"])
+        final_score, final_reason, final_scores = grade(final_row, case["expected_answer"], make_metric)
     else:
+        final_row = first_row
         final_score, final_reason, final_scores = first_score, first_reason, first_scores
     first_pass, final_pass = first_score >= THRESHOLD, final_score >= THRESHOLD
+    # A fact reached the model if either attempt saw it, so a retry that lost it still counts as an answer problem.
+    seen = facts_seen(case, first_row["context"] + (final_row["context"] if final_row is not first_row else []))
     diagnosis = ((first or {}).get("investigation") or review.get("investigation") or {}).get("diagnosis") or {}
     return {
         "id": case["id"], "question": case["question"], "answerability": case["answerability"],
@@ -108,6 +131,7 @@ def paired_row(case, result, seconds, live_dir, make_metric):
         # When the first answer was kept, the final run is the first one; the discarded retry is recorded here.
         "discarded_retry_run_id": (result.get("kept_first") or {}).get("retry_run_id"),
         "retry_error": (result.get("kept_first") or {}).get("retry_error"),
+        "facts_seen": seen, "failure_kind": failure_kind(seen, final_pass),
         "judge_rubric": CORRECTNESS_RUBRIC,
     }
 
@@ -125,6 +149,53 @@ def summarize(rows):
         "kept_first": count("kept_first"),
         "seconds_without_retry": round(sum(r["seconds"] for r in rows if not r["retried"]), 1),
         "seconds_with_retry": round(sum(r["seconds"] for r in rows if r["retried"]), 1),
+        "failure_kinds": {kind: count("failure_kind", kind) for kind in FAILURE_KINDS},
+    }
+
+
+def run_repeat(cases, folder, workflow, pacer, make_metric, workers=1):
+    """One pass over the questions, with its live runs in folder/live and its rows in folder/results.jsonl."""
+    live_dir = folder / "live"
+    os.environ["RAG_LIVE_RUN_DIR"] = str(live_dir)  # read at every save, so each repeat keeps its own live runs
+    rows = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        running = [pool.submit(evaluate, case, workflow, pacer, live_dir, make_metric) for case in cases]
+        for n, done in enumerate(as_completed(running), 1):
+            rows.append(r := done.result())
+            write_rows(folder / "results.jsonl", rows)  # saved after every question, so an interruption keeps the rest
+            print(f"{n}/{len(cases)} {r['id']}: " + (f"error ({r['error']})" if r.get("error") else
+                  f"{r['result']} ({r['first_correctness']:.2f} -> {r['final_correctness']:.2f}, {r['seconds']}s)"), flush=True)
+    order = {case["id"]: n for n, case in enumerate(cases)}
+    rows.sort(key=lambda row: order[row["id"]])
+    write_rows(folder / "results.jsonl", rows)
+    return rows
+
+
+def combine(repeats):
+    """Several runs of the same questions: how often each passed, and which questions flipped between runs.
+
+    A single run cannot be compared with another, since a third of the questions can flip between identical runs.
+    A question's pass counts are over the repeats where it was graded, so an error is not counted as a failure.
+    """
+    questions = {}
+    for rows in repeats:
+        for r in rows:
+            if not r.get("error"):
+                q = questions.setdefault(r["id"], {"graded": 0, "final_pass": 0, "first_pass": 0})
+                q["graded"] += 1
+                q["final_pass"] += r["final_correctness"] >= THRESHOLD
+                q["first_pass"] += r["first_correctness"] >= THRESHOLD
+    summaries = [summarize(rows) for rows in repeats]
+    final, first = [s["final_pass"] for s in summaries], [s["first_pass"] for s in summaries]
+    return {
+        "repeats": len(repeats), "questions": len(questions), "errors": sum(s["errors"] for s in summaries),
+        "mean_final_pass": round(mean(final), 2), "min_final_pass": min(final), "max_final_pass": max(final),
+        "mean_first_pass": round(mean(first), 2), "final_pass_per_repeat": final, "first_pass_per_repeat": first,
+        "always_pass": [i for i, q in questions.items() if q["final_pass"] == q["graded"]],
+        "always_fail": [i for i, q in questions.items() if q["final_pass"] == 0],
+        "flipped": [i for i, q in questions.items() if 0 < q["final_pass"] < q["graded"]],
+        "failure_kinds": {kind: sum(s["failure_kinds"][kind] for s in summaries) for kind in FAILURE_KINDS},
+        "per_question": questions,
     }
 
 
@@ -135,12 +206,24 @@ def main():
     parser.add_argument("--case", help="Run benchmark cases by ID, comma-separated")
     parser.add_argument("--pace", type=float, default=TRIAL_PACE,
                         help=f"Minimum seconds between research runs (default: {TRIAL_PACE:g}, for a Cohere trial key)")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="Questions run at once, as threads sharing one index (default: 1; use more with a "
+                             "production Cohere key and --pace 0)")
+    parser.add_argument("--coverage-check", action="store_true",
+                        help="Turn on the experimental coverage check (off by default, so the default agent is scored)")
+    parser.add_argument("--repeats", type=int, default=1,
+                        help="Run the questions this many times, each run in its own run-N folder, and summarize how "
+                             "often each question passed (default: 1)")
     args = parser.parse_args()
+    if args.repeats < 1:
+        parser.error("--repeats must be at least 1")
     load_dotenv(ROOT / ".env")
     folder = ROOT / "data/assistant-eval" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    live_dir = folder / "live"
-    # Keep this experiment's live runs out of the real live folder, and score the default agent.
-    os.environ.update(RAG_LIVE_RUN_DIR=str(live_dir), RAG_COVERAGE_CHECK="off")
+    # One run keeps the flat layout that existing readers of results.jsonl, summary.json and live/ expect.
+    run_folders = [folder] if args.repeats == 1 else [folder / f"run-{n}" for n in range(1, args.repeats + 1)]
+    # Keep this experiment's live runs out of the real live folder, and score the default agent unless asked.
+    os.environ.update(RAG_LIVE_RUN_DIR=str(run_folders[0] / "live"),
+                      RAG_COVERAGE_CHECK="on" if args.coverage_check else "off")
 
     from evals.answer_quality.metrics import make_metrics
     from evals.agent.common import eval_model
@@ -154,22 +237,23 @@ def main():
     if wanted and len(cases) != len(wanted):
         parser.error(f"Unknown case IDs in the {args.split} split: {sorted(wanted - {c['id'] for c in cases})}")
     make_metric = lambda: make_metrics(eval_model)["correctness"]  # noqa: E731
-    workflow, pacer, rows = pipeline(graph, investigator), Pacer(args.pace), []
+    workflow, pacer = pipeline(graph, investigator), Pacer(args.pace)
     print(f"Saving this experiment in {folder}", flush=True)
-    for n, case in enumerate(cases, 1):
-        # The same tracing boundary as Studio and the CLI.
-        try:
-            with tracing_context(enabled=False, parent=False):
-                result, seconds = run_case(workflow, case["question"], pacer)
-            rows.append(paired_row(case, result, seconds, live_dir, make_metric))
-        except Exception as error:
-            # One failed question (a provider outage, a rate limit) is recorded and the run goes on.
-            rows.append({"id": case["id"], "error": type(error).__name__, "message": str(error)[:300]})
-        write_rows(folder / "results.jsonl", rows)  # saved after every question, so an interruption keeps the rest
-        r = rows[-1]
-        print(f"{n}/{len(cases)} {case['id']}: " + (f"error ({r['error']})" if r.get("error") else
-              f"{r['result']} ({r['first_correctness']:.2f} -> {r['final_correctness']:.2f}, {r['seconds']}s)"), flush=True)
-    summary = {**summarize(rows), "split": args.split, "thresholds": thresholds(), "judge": eval_model,
-               "judge_rubric": CORRECTNESS_RUBRIC}
-    (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(json.dumps(summary, indent=2))
+    # Threads share one copy of the vector index; separate processes would each load it into memory. Chroma's
+    # first connection to a folder is not thread-safe, so open it here; later opens reuse this connection.
+    from scripts.rag_assistant.research_agent.runner import local_collection
+    index = local_collection()  # noqa: F841 (kept open for the threads)
+    settings = {"split": args.split, "coverage_check": args.coverage_check, "thresholds": thresholds(),
+                "judge": eval_model, "judge_rubric": CORRECTNESS_RUBRIC}
+    repeats = []
+    for n, run_folder in enumerate(run_folders, 1):
+        if args.repeats > 1:
+            print(f"Repeat {n}/{args.repeats}: {run_folder}", flush=True)
+        repeats.append(run_repeat(cases, run_folder, workflow, pacer, make_metric, args.workers))
+        summary = {**summarize(repeats[-1]), **settings}
+        (run_folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        print(json.dumps(summary, indent=2), flush=True)
+    if args.repeats > 1:
+        combined = {**combine(repeats), **settings}
+        (folder / "summary.json").write_text(json.dumps(combined, indent=2) + "\n")
+        print(json.dumps(combined, indent=2))

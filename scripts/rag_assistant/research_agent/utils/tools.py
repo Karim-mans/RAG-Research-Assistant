@@ -10,10 +10,11 @@ from langchain_core.tools import tool
 from scripts.retrieval.corpus import SearchFilters, has_reference_months
 from scripts.retrieval.keyword import open_keyword_index
 from scripts.security_patterns import has_instruction_override
+from scripts.sources.publishers import SOURCE_IDS
 
 from . import evidence
 from .citations import cited_answer
-from .objects import Finish, Read, Search, WorkbookCells
+from .objects import Finish, Plan, Read, Search, WorkbookCells
 
 
 class EvidenceResult(NamedTuple):
@@ -28,6 +29,35 @@ def search_articles(config: RunnableConfig, **fields) -> EvidenceResult:
     return search_archive(config, Search(**fields))
 
 
+# Each part is its own search and counts toward the agent's search budget, so one step or more stays for reading.
+MAX_PARTS = 3
+
+
+@tool("search_articles", args_schema=Plan, description=(
+    "Search passages for each part of the question separately. Each part is searched by keywords and meaning, "
+    "optionally within one publisher or the editions for given months."))
+def plan_searches(parts: list[Search], config: RunnableConfig) -> EvidenceResult:
+    return search_parts(config, parts)
+
+
+def search_parts(config, parts):
+    """Run the first step's parts as separate searches, so one part cannot crowd another out of the results."""
+    if not parts:
+        return EvidenceResult("Search needs at least one part.")
+    run = config["configurable"]["research_context"].run
+    run.multi_part = len(parts) > 1
+    results = []
+    for number, part in enumerate(parts[:MAX_PARTS], 1):
+        if number > 1:
+            run.retrievals += 1  # the search node counted the first part
+        results.append(search_archive(config, Search.model_validate(part)))
+    found = {ref: source for result in results for ref, source in (result.found or {}).items()}
+    notes = [f"Part {n}: {r.message}" for n, r in enumerate(results, 1) if r.message]
+    if len(parts) > MAX_PARTS:
+        notes.append(f"Only the first {MAX_PARTS} parts were searched.")
+    return EvidenceResult(" | ".join(r.event for r in results), found or None, " ".join(notes) or None)
+
+
 def search_archive(config, request):
     ctx = config["configurable"]["research_context"]
     state = config["configurable"]["research_state"]
@@ -37,6 +67,11 @@ def search_archive(config, request):
     if has_instruction_override(query):
         return EvidenceResult("Search query declined.")
     filters = ctx.filters or SearchFilters()
+    # The schema only offers valid IDs, but one can still arrive through ctx.filters or an old saved call.
+    unknown = next((s for s in (request.source_id, filters.source_id) if s and s not in SOURCE_IDS), None)
+    if unknown:
+        return EvidenceResult("Search needs a different publisher.",
+                              message=f"Unknown publisher {unknown!r}. Valid source_id values: {', '.join(SOURCE_IDS)}.")
     if request.source_id:
         if filters.source_id and filters.source_id != request.source_id:
             return EvidenceResult("Requested publisher is outside the active source filter.")
@@ -68,7 +103,9 @@ def search_archive(config, request):
     }
     question = next((m.content for m in reversed(state["messages"])
                      if isinstance(m, HumanMessage) and isinstance(m.content, str)), "")
-    rank_query = f"{question}\nSearch focus: {query}" if question and question != query else query
+    # In a multi-part run the whole question would favour one article for every part, so each part is judged alone.
+    with_question = question and question != query and not ctx.run.multi_part
+    rank_query = f"{question}\nSearch focus: {query}" if with_question else query
     found, scores, missing = evidence.search_evidence(ctx.collection, query, ctx.keywords, filters, run=ctx.run,
                                                       rank_query=rank_query)
     if missing:
@@ -116,3 +153,12 @@ def finish_answer(config: RunnableConfig, **fields):
 
 TOOLS = [search_articles, read_context, read_workbook_cells, finish_answer]
 BY_NAME = {item.name: item for item in TOOLS}
+# The first step must search, and it searches each part of the question separately.
+FIRST_TOOLS = [plan_searches if item is search_articles else item for item in TOOLS]
+
+
+def executed_calls(call):
+    """The searches a tool call ran: a first-step plan becomes one search_articles call per part."""
+    if call["name"] == "search_articles" and "parts" in call["args"]:
+        return [{"name": "search_articles", "args": part} for part in call["args"]["parts"][:MAX_PARTS]]
+    return [{"name": call["name"], "args": call["args"]}]

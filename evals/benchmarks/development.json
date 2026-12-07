@@ -38,7 +38,7 @@
         "quote": "all items index increased 3.3 percent"
       }
     ],
-    "synthesis": "Compare like months. The 2026 rate was lower in January and February but higher in March. Early 2025 cooled each month; early 2026 started flat and accelerated in March."
+    "synthesis": "US annual inflation was lower in January and February 2026 than a year earlier (2.4% against 3.0% and 2.8%) but higher in March (3.3% against 2.4%). Early 2025 cooled each month; early 2026 held at 2.4% for two months and accelerated in March."
   },
   {
     "id": "march-inflation-drivers",
@@ -143,8 +143,8 @@
         "quote": "did not collect survey data for October 2025"
       }
     ],
-    "synthesis": "Report the available September figure and explain why the month-to-month comparison of annual rates cannot be made.",
-    "limitation": "The October headline annual rate is unavailable. Do not interpolate it or use November as October."
+    "synthesis": "BLS reported annual CPI-U inflation of 3.0% for September 2025. There is no October 2025 annual rate to compare it with, because BLS did not collect October survey data during the lapse in appropriations.",
+    "limitation": "The October headline annual rate is unavailable. The 2.7% reported in the November 2025 release is the rate for November, not October."
   },
   {
     "id": "october-monthly-gap",
@@ -182,7 +182,7 @@
         "quote": "Two members voted to reduce Bank Rate"
       }
     ],
-    "synthesis": "The Fed eased while the UK held. Distinguish a voting minority from the implemented UK decision."
+    "synthesis": "No. The Fed eased, cutting by a quarter point, while the Bank of England held Bank Rate at 4%; two MPC members voted for a cut, but the majority decision was to hold."
   },
   {
     "id": "boe-majority-reversal",
@@ -250,12 +250,12 @@
         "quote": "downside risks to employment had risen"
       },
       {
-        "fact": "The UK cited subdued growth, building labour-market slack and easing pay and services inflation as it cut.",
+        "fact": "The UK Monetary Policy Summary cited subdued growth, building labour-market slack and easing pay growth and services inflation as it cut, and said the risk from greater inflation persistence had become somewhat less pronounced while the risk from weaker demand remained.",
         "passage_id": "boe:december-2025:337:fb6b3398b60e2dc685b1bf24ed564787f1dc3ae0272fddc425a981cd9d6e786d:1",
         "quote": "pay growth and services price inflation have continued to ease"
       }
     ],
-    "synthesis": "Both eased, with US minutes pointing to employment downside and UK policymakers describing easing domestic inflation pressures."
+    "synthesis": "Both eased. The US minutes emphasised that downside risks to employment had risen; the UK summary emphasised easing pay and services inflation, a less pronounced inflation-persistence risk and a remaining risk from weaker demand."
   },
   {
     "id": "fed-projection-revision",
@@ -297,7 +297,7 @@
         "quote": "considerable uncertainty associated with economic forecasts"
       }
     ],
-    "synthesis": "Give the projection and explain the uncertainty.",
+    "synthesis": "The December 2025 table projected median 2026 real GDP growth of 2.3%. It guaranteed no growth rate: the figures are projections, not promised outcomes.",
     "limitation": "The projection makes no guarantee of an exact realized outcome."
   },
   {
@@ -314,12 +314,12 @@
         "quote": "$3.10"
       },
       {
-        "fact": "The 2025 Henry Hub average was $3.52 per MMBtu.",
+        "fact": "EIA later reported the 2025 Henry Hub average as $3.52 per MMBtu (Today in Energy, January 2026) or $3.53 (Short-Term Energy Outlook tables from January 2026); either figure is correct.",
         "passage_id": "eia_news:66984:308:a0f457aef349be139e6762574453d77ae897196c0a499a165969b28a62a09348:1",
         "quote": "$3.52 per million British thermal units"
       }
     ],
-    "synthesis": "The forecast undershot the observed average by $0.42 per MMBtu."
+    "synthesis": "Against either reported figure, $3.52 or $3.53, the January 2025 forecast of $3.10 undershot by $0.42 or $0.43 per MMBtu, about 14%. The December 2025 outlook's $3.56 was still part forecast, so it is not the reported average."
   },
   {
     "id": "gas-price-path",
@@ -361,7 +361,7 @@
         "quote": "commercial and residential sectors will increase by less, at 4% each"
       }
     ],
-    "synthesis": "The Northwest spot market was an exception to broad national price pressure, and national retail forecasts differed by sector. The periods and markets differ."
+    "synthesis": "No. Northwest Sumas spot prices fell while national price pressure pushed retail prices up, and the national retail forecasts differed by sector. EIA's January 2026 review of the full year also found Northwest Sumas the exception among major hubs, with its 2025 annual average down $0.24/MMBtu; the through-August and full-year declines describe the same exception over different periods."
   },
   {
     "id": "winter-outlook-update",
@@ -387,7 +387,7 @@
         "quote": "we now expect generally similar weather to last winter"
       }
     ],
-    "synthesis": "The December update revised costs upward relative to the October forecast. Distinguish that revision from a comparison with the previous winter."
+    "synthesis": "The December update raised EIA's winter heating expenditure forecasts above the October ones because it then expected a colder winter than in October and retail natural gas and propane prices had risen above its initial forecasts."
   },
   {
     "id": "heating-exposure",
@@ -598,7 +598,7 @@
         "quote": "a decrease from 25%"
       }
     ],
-    "synthesis": "Separate completed additions, planned additions and projects reporting delays."
+    "synthesis": "No. Only the 12 GW added in the first half had been completed; the 21 GW for the second half was still planned, and in the third quarter projects representing about 20% of planned capacity reported delays."
   },
   {
     "id": "solar-project-date",
@@ -657,7 +657,7 @@
         "quote": "commercial sector, which includes data centers"
       }
     ],
-    "synthesis": "Distinguish the short-lived cooling shock from structural commercial and industrial demand growth."
+    "synthesis": "The July records combined hot weather, which raised cooling demand, with an underlying upward trend in demand. Much of that growth comes from the commercial sector, which includes data centres, and the industrial sector, which includes manufacturing, so data centres are only part of it."
   },
   {
     "id": "demand-forecast-regions",

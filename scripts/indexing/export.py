@@ -3,15 +3,19 @@
 from contextlib import closing
 from itertools import groupby
 import json
+import re
 import sqlite3
 
 from scripts.ingestion.evidence import unprepared_files
 from scripts.ingestion.pdf_tables import saved_rows
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
-from scripts.sources.cpi import monthly_metadata
+from scripts.sources.cpi import MONTHS, monthly_metadata
+from scripts.sources.meetings import meeting_metadata
+from scripts.sources.publishers import PUBLISHERS
 
 from .chunking import chunks_with_overlap, row_chunks
+from .summaries import current_summaries, is_workbook, with_summary
 
 
 def asset_editions(db):
@@ -28,13 +32,50 @@ def asset_editions(db):
     return {digest: months.pop() for digest, months in editions.items() if len(months) == 1}
 
 
+ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+
+
+def in_words(match):
+    year, month, day = match.groups()
+    return f"{int(day)} {MONTHS[int(month) - 1]} {year}"
+
+
+def context_line(metadata):
+    """The publisher and a date in words, which many titles lack or give as an ISO date only.
+
+    An edition tagged with the month it reports on names that month and not its publication date, so a March
+    bulletin published in April does not match searches for April. Otherwise a date in the title (a Fed meeting)
+    is written in words, or else the publication date.
+    """
+    parts = [PUBLISHERS.get(metadata["source_id"], metadata["source_id"])]
+    if month := metadata.get("reference_period"):
+        year, number = month.split("-")
+        parts.append(f"reports on {MONTHS[int(number) - 1]} {year}")
+    elif match := ISO_DATE.search(metadata.get("title") or ""):
+        parts.append(in_words(match))
+    elif match := ISO_DATE.match(metadata.get("published_on") or ""):
+        parts.append(f"published {in_words(match)}")
+    return " · ".join(parts)
+
+
+def with_context(text, metadata):
+    """Add the context line under the heading. Chunks are cut with the plain heading first, so their
+    boundaries and IDs do not change; a passage can end up a few tokens over the chunk limit."""
+    heading, _, body = text.partition("\n\n")
+    return f"{heading}\n{context_line(metadata)}\n\n{body}"
+
+
 def passages(db, encoding):
     """Yield every snapshot's passages in snapshot order, with the metadata needed to cite each one.
 
     A PDF's extracted tables follow its page text, so the text passages keep their IDs as tables are added.
+    A document's summary, when it has a current one, is added to each text passage after the chunks are cut, so
+    it never changes a passage ID or boundary. Table and workbook passages get none: a table's heading names
+    its table, and one summary repeated on thousands of table passages would only make them alike.
     """
     has_tables = db.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_table_pages'").fetchone()
     editions = asset_editions(db)
+    summaries = current_summaries(db)
     rows = db.execute("""
         SELECT m.document_id, m.source_id, m.snapshot_id, m.content_hash, m.title,
                m.canonical_url, m.published_on, m.retrieved_at, m.byline, s.document_json
@@ -46,6 +87,9 @@ def passages(db, encoding):
         metadata.update(monthly_metadata(doc))
         if month := editions.get(doc["metadata"].get("source_sha256")):
             metadata.setdefault("reference_period", month)
+        # A meeting's month is tagged only in the releases table. Kept out of `metadata`, the context line would
+        # say the passage "reports on" it and change the text of every Bank of England and Fed passage.
+        release = meeting_metadata(doc)
         byline = metadata.pop("byline")
         if not metadata["document_id"]:
             raise ValueError("Document ID missing. Run uv run python -m scripts.ingestion --migrate-metadata.")
@@ -62,12 +106,17 @@ def passages(db, encoding):
                     detail.update(pdf_page=page, evidence_type="pdf_text")
                 elif section.startswith("table-"):
                     detail["evidence_type"] = "html_table"
-                elif doc["metadata"].get("document_type") == "source_file" and row["canonical_url"].split("?")[0].lower().endswith(".xlsx"):
+                elif is_workbook(doc["metadata"].get("document_type"), row["canonical_url"]):
                     detail["evidence_type"] = "workbook"
                 if locations:
                     detail["locator"] = source_location(locations, chunk.paragraph_start, chunk.paragraph_end)
-                yield Passage(f"{prefix}:{suffix}", chunk.text, {
-                    **metadata, **detail, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
+                # Workbook rows are searched by edition month and are two thirds of the corpus: they keep the plain heading.
+                text = chunk.text if detail.get("evidence_type") == "workbook" else with_context(chunk.text, metadata)
+                summary = summaries.get(row["snapshot_id"])
+                if summary and detail.get("evidence_type") != "workbook":
+                    text = with_summary(text, summary)
+                yield Passage(f"{prefix}:{suffix}", text, {
+                    **metadata, **release, **detail, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
                     "overlap_tokens": len(encoding.encode_ordinary(chunk.overlap)),
                 })
         if has_tables and doc["metadata"].get("pdf_text_version"):
@@ -87,7 +136,7 @@ def table_passages(db, prefix, doc, metadata, encoding):
                 first, last = entries[start]["row"], entries[start + len(group) - 1]["row"]
                 start += len(group)
                 rows_label = f"row {first}" if first == last else f"rows {first}\u2013{last}"
-                yield Passage(f"{prefix}:{section}.{ordinal}", "\n".join([heading, "", *group]), {
+                yield Passage(f"{prefix}:{section}.{ordinal}", with_context("\n".join([heading, "", *group]), metadata), {
                     **metadata, "section": section, "pdf_page": page, "table": table, "evidence_type": "pdf_table",
                     "locator": f"PDF p. {page}, detected table {table}, {rows_label}",
                     "source_link": f"{link}#page={page}", "paragraph_start": page, "paragraph_end": page,

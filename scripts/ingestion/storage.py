@@ -55,6 +55,12 @@ PDF_TABLE_PAGES_SQL = """CREATE TABLE IF NOT EXISTS pdf_table_pages (
     rows_json TEXT NOT NULL, notes_json TEXT NOT NULL,
     PRIMARY KEY(sha256, extractor, page))"""
 
+# A model-written summary of each whole document, used by indexing. A summary is current only while the
+# snapshot's content hash still equals the one it was written for.
+DOCUMENT_SUMMARIES_SQL = """CREATE TABLE IF NOT EXISTS document_summaries (
+    snapshot_id INTEGER PRIMARY KEY, content_hash TEXT NOT NULL, model TEXT NOT NULL,
+    summary TEXT NOT NULL, created_at TEXT NOT NULL)"""
+
 
 def store_article(db, document, raw, *, retrieved_at=None):
     evidence = {k: v for k, v in document.items() if k != "metadata"}
@@ -217,7 +223,13 @@ def _add_pdf_table_pages(db):
     return 0
 
 
-MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages)
+def _add_document_summaries(db):
+    """Version 5: model-written document summaries, which indexing adds to every passage heading."""
+    db.execute(DOCUMENT_SUMMARIES_SQL)
+    return 0
+
+
+MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

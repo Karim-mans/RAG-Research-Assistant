@@ -66,7 +66,7 @@ class SecurityPatternTests(unittest.TestCase):
             "metadatas": [[{"snapshot_id": 2, "canonical_url": "https://example.org/report",
                             "title": "Gas outlook", "published_on": "2025-01-14",
                             "paragraph_start": 1, "paragraph_end": 3}]], "distances": [[0.25]]}
-        calls = iter([tool_call("search_articles", query=f"forecast for {contact}"),
+        calls = iter([tool_call("search_articles", parts=[{"query": f"forecast for {contact}"}]),
                       tool_call("finish_answer", claims=[{"statement": clean, "ref": "P2.1", "quote": clean}],
                                 limitation=f"Contact {contact}")])
 

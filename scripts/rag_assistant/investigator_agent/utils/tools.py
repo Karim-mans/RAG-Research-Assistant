@@ -10,6 +10,7 @@ from langchain_core.runnables.config import ensure_config
 from langchain_core.tools import tool
 
 from evals.answer_quality.files import RUN_DIR
+from scripts.indexing.summaries import split_summary
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.keyword import ARCHIVE, TOKEN_OPTIONS, keyword_hits, keyword_index_path, open_keyword_index
 from scripts.security_patterns import has_instruction_override, redact_pii
@@ -219,7 +220,7 @@ def search_archive(query: str, publisher: str | None = None) -> dict:
             return wrong
         snapshots = SearchFilters(source_id=publisher).snapshot_ids(db) if publisher else None
         hits = keyword_hits(model, db, tokens, 8, snapshots)
-    found = [d for hit in hits if (d := _document(hit.id, hit.metadata, snippet=" ".join(hit.text.split())[:300]))]
+    found = [d for hit in hits if (d := _document(hit.id, hit.metadata, snippet=" ".join(split_summary(hit.text)[0].split())[:300]))]
     return {"note": LOOKUP_NOTE, "hits": found} if found else {"note": LOOKUP_NOTE, "hits": [], "hint": NOTHING_FOUND}
 
 

@@ -14,9 +14,12 @@ import unicodedata
 from filelock import FileLock
 from pydantic import BaseModel
 
+from scripts.indexing.summaries import split_summary
+from scripts.rag_assistant.research_agent.utils.evidence import passage_ref, search_evidence
 from scripts.retrieval.hybrid import hybrid_search
-from scripts.retrieval.corpus import Passage, open_corpus
-from scripts.monitoring import ModelUsage
+from scripts.retrieval.corpus import Passage, SearchFilters, has_reference_months, open_corpus
+from scripts.retrieval.keyword import open_keyword_index
+from scripts.monitoring import AgentRun, ModelUsage
 from scripts.retrieval.rerank import RERANK_CANDIDATES, rerank_passages
 from scripts.security_patterns import has_instruction_override, redact_pii
 
@@ -47,6 +50,16 @@ def passages_by_id(catalog, ids):
     if missing:
         raise ValueError(f"These passages are missing from this index generation: {sorted(missing)}")
     return passages
+
+
+def unchanged_bodies(earlier_catalog, catalog, ids):
+    """The passages whose text below the heading is the same in both index generations.
+
+    A grade carries over for these: the judge already sees the title, publisher and dates as source details,
+    so a heading line built from them does not change what it can judge.
+    """
+    earlier, current = passages_by_id(earlier_catalog, ids), passages_by_id(catalog, ids)
+    return {key for key in ids if earlier[key].text.partition("\n\n")[2] == current[key].text.partition("\n\n")[2]}
 
 
 def collect(case, directory, collection, keyword_path, catalog, client, *, embed_query=None):
@@ -86,11 +99,66 @@ def _collect(case, directory, collection, keyword_path, catalog, client, embed_q
         ids = ranks["RRF"]
         passages = passages_by_id(catalog, ids)
         texts = {ref: passages[ref].text for ref in ids}
-        ranks["Rerank"], units = rerank_passages(case["question"], texts, client, top_n=5)
+        # Keep Cohere's whole order (same price as the top five) so a longer list can be compared with the agent's searches.
+        ranks["Rerank"], units = rerank_passages(case["question"], texts, client, top_n=len(ids))
         metrics.update(rerank_extra_ms=(perf_counter() - started) * 1000, rerank_search_units=units)
         save_json(metrics_path, metrics)
         save_json(path, ranks)
     return ranks
+
+
+class RecordingRun(AgentRun):
+    """An agent run that also remembers which passage each short ref stands for."""
+
+    def __init__(self):
+        super().__init__(model="retrieval-eval")
+        self.passages = {}
+
+    def record_search(self, result):
+        super().record_search(result)
+        self.passages.update((passage_ref(hit), hit.id) for hit in result.fused)
+
+
+def search_filters(planned, keyword_path):
+    """The planned search as filters. Months only apply to publishers whose editions are tagged with them."""
+    filters = SearchFilters(source_id=planned.get("source_id"), reference_months=tuple(planned.get("reference_months", ())))
+    if filters.reference_months:
+        with open_keyword_index(keyword_path) as (_, db):
+            if not has_reference_months(db, filters.source_id):
+                raise ValueError(f"{filters.source_id} editions have no reference months. Plan the search without them.")
+    return filters
+
+
+def collect_searches(case, searches, directory, collection, keyword_path):
+    """Run the agent's own search (hybrid, rerank, one passage and the edition's opening kept per month) for each planned search.
+
+    A search with its own query searches with it and reranks on the question plus that focus, as the agent's
+    search tool does; otherwise the question is the query. Saves the passages each search returns, the months
+    with no edition, and the search's cost, so a resumed run reads the cache.
+    """
+    path = directory / "searches.json"
+    if path.exists():
+        return read_json(path)
+    run = RecordingRun()
+    started = perf_counter()
+    returned = []
+    for planned in searches:
+        query = planned.get("query", case["question"])
+        rank_query = case["question"] if query == case["question"] else f"{case['question']}\nSearch focus: {query}"
+        found, _, missing = search_evidence(collection, query, keyword_path, search_filters(planned, keyword_path),
+                                            run=run, rank_query=rank_query)
+        returned.append({**planned, "passages": [run.passages[ref] for ref in found], "missing_months": missing})
+    saved = {"searches": returned, "metrics": {"elapsed_ms": (perf_counter() - started) * 1000,
+                                               "rerank_calls": run.rerank_calls,
+                                               "rerank_search_units": run.rerank_search_units}}
+    directory.mkdir(parents=True, exist_ok=True)
+    save_json(path, saved)
+    return saved
+
+
+def searched_passages(saved):
+    """Every passage the planned searches returned, in order, once each."""
+    return list(dict.fromkeys(key for item in saved["searches"] for key in item["passages"]))
 
 
 def measured_scores(case, ranks, labels, directory, config_id):
@@ -109,9 +177,9 @@ def measured_scores(case, ranks, labels, directory, config_id):
     return rows
 
 
-def review_pool(case, ranks):
+def review_pool(case, ranks, searched=()):
     # Include reference passages even when every method misses them.
-    ids = set(case["anchors"]) | set(ranks["RRF"])
+    ids = set(case["anchors"]) | set(ranks["RRF"]) | set(searched)
     for ranked in ranks.values():
         ids.update(ranked[:5])
     return sorted(ids, key=lambda key: digest([case["id"], key]))
@@ -141,10 +209,13 @@ def validate_label(case, grade, facts):
 
 
 def comparable(text):
-    """Quote matching that ignores typography: curly quotes, dash variants, spacing and case."""
+    """Quote matching that ignores typography: curly quotes, dash variants, spacing and case.
+
+    U+0002 is where the PDF extractor lost a hyphen ("five\x02year average"); the judge quotes it as "-".
+    """
     text = unicodedata.normalize("NFKC", text)
     for variants, plain in (("\u2018\u2019\u201b\u2032", "'"), ("\u201c\u201d\u201f\u2033", '"'),
-                            ("\u2010\u2011\u2012\u2013\u2014\u2212", "-")):
+                            ("\u2010\u2011\u2012\u2013\u2014\u2212\x02", "-")):
         for variant in variants:
             text = text.replace(variant, plain)
     return " ".join(text.split()).lower()
@@ -161,7 +232,8 @@ def judge_passage(client, model, case, hit):
     """
     meta = hit.metadata
     source = "\n".join(str(meta.get(key, "")) for key in ("title", "source_id", "published_on", "canonical_url", "locator"))
-    source += "\n" + hit.text
+    # The judge reads what the answer model could be shown: the passage without its model-written summary.
+    source += "\n" + split_summary(hit.text)[0]
     fields = [case["question"], *case["facts"].values(), source]
     if any(has_instruction_override(v) for v in fields):
         raise ValueError("This question/passage pair requires local manual grading.")
@@ -210,6 +282,9 @@ def score(case, ranks, labels):
     ideal = dcg(sorted((labels[key]["grade"] for key in pool), reverse=True)[:5])
     if not ideal:
         raise ValueError(f"Check the reference evidence for {case['id']}. Its pool has no relevant passages.")
+    # Repeated releases put one fact in many passages, so plain recall@5 cannot reach 1 when a question has
+    # more than five supporting passages. Dividing by min(5, supporting) makes a perfect top five score 1.
+    supporting = sum(labels[key]["grade"] == 2 for key in pool)
     rows = []
     for method, ids in ranks.items():
         top = ids[:5]
@@ -218,5 +293,29 @@ def score(case, ranks, labels):
         coverage = fact_coverage(case, top, labels)
         rows.append({"question": case["id"], "method": method, "nDCG@5": dcg(grades) / ideal,
                      "Hit@5": int(first is not None), "MRR@5": 1 / first if first else 0.0,
+                     "Capped recall@5": grades.count(2) / min(5, supporting) if supporting else 0.0,
                      "Fact coverage@5": coverage, "All facts@5": int(coverage == 1)})
+    return rows
+
+
+def search_scores(case, saved, ranks, labels):
+    """Score the passages the planned searches returned together, as the agent would read them.
+
+    The comparison is Cohere's ranking of one unfiltered search cut at the same number of passages, so a gain
+    comes from searching by publisher and month rather than from reading more passages.
+    """
+    searched = searched_passages(saved)
+    compared = {"Planned searches": searched, "Rerank, same count": ranks["Rerank"][:len(searched)]}
+    if len(ranks["Rerank"]) < len(searched):
+        compared.pop("Rerank, same count")  # Older runs saved only Cohere's top five.
+    if missing := {key for ids in compared.values() for key in ids} - labels.keys():
+        raise ValueError(f"{case['id']} still needs {len(missing)} passage judgments.")
+    rows = []
+    for method, ids in compared.items():
+        coverage = fact_coverage(case, ids, labels)
+        rows.append({"question": case["id"], "method": method, "passages": len(ids),
+                     "Hit": int(any(labels[key]["grade"] == 2 for key in ids)),
+                     "Fact coverage": coverage, "All facts": int(coverage == 1),
+                     "searches": len(saved["searches"]),
+                     "months without an edition": sum(len(item["missing_months"]) for item in saved["searches"])})
     return rows

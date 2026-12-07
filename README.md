@@ -2,7 +2,7 @@
 
 [![Tests and releases](https://github.com/Karim-mans/RAG-Research-Assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/Karim-mans/RAG-Research-Assistant/actions/workflows/tests.yml)
 
-RAG Research Assistant answers questions about energy and economic statistics using releases from EIA, BLS, ONS, the Federal Reserve, the Bank of England and Ofgem, alongside reporting from Clean Energy Wire. A LangGraph agent searches the archive, reranks the evidence and cites its sources. When review flags an answer, or a user explains what it missed, an investigator can direct one retry. An 80-question benchmark measures how often that process improves the final answer.
+RAG Research Assistant answers questions about energy and economic statistics using releases from EIA, BLS, ONS, the Federal Reserve, the Bank of England and Ofgem, alongside reporting from Clean Energy Wire. A LangGraph agent searches the archive, reranks the evidence and cites its sources. When review flags an answer, or a user explains what it missed, an investigator can direct one retry. An 80-question benchmark grades the answer before and after that retry, so it shows what the retry changed.
 
 This answer comes from an evaluation run. One citation points to the bulletin text, the other to a row of a table extracted from the PDF.
 
@@ -18,9 +18,9 @@ This answer comes from an evaluation run. One citation points to the bulletin te
 ## Highlights
 
 - Every quote is checked word for word against the saved source before the answer is returned. When the evidence falls short, the answer says what is missing.
-- Search combines BM25 and dense vectors over about 218,000 passages, fuses them with reciprocal rank fusion (RRF) and reranks the results with Cohere. It can filter by publisher, publication date and the month an edition reports on.
-- Tables extracted from PDFs with Docling are indexed as passages of their own, so a figure can be cited from its table row.
-- Seven checks on 11 research questions assess tool selection, arguments, repeated searches and task completion, among other behaviours. The investigator has 13 labelled cases, including seven real failures and a healthy control. [Agent evaluations](docs/evaluation.md#evaluate-the-agents-actions)
+- Search combines BM25 and dense vectors over about 218,000 passages, fuses them with reciprocal rank fusion (RRF) and reranks the results with Cohere. It can filter by publisher, publication date and the month an edition reports on, or the month of a Bank of England or Federal Reserve meeting. The agent's first search can list up to three parts of a question, each searched and reranked on its own query.
+- Tables extracted from PDFs with Docling are indexed as passages of their own, so a figure can be cited from its table row. EIA news passages carry a short model-written summary of their document that search and the reranker read; the answer model and the quote check do not see it.
+- Evaluations cover retrieval, answer quality, each agent's actions and the whole assistant, including whether a retry helps or hurts. See [Evaluation](#evaluation).
 - The versioned archive has schema migrations. GitHub Actions runs the offline tests and starts the Docker container before publishing a tagged release with its evaluation scorecard.
 
 ## Architecture
@@ -40,7 +40,7 @@ flowchart LR
     subgraph online["Per question"]
         Q(["Question"]) --> R
         subgraph R["Research agent"]
-            D{"decide"} --> S["search"]
+            D{"decide"} --> S["search<br/>(up to 3 parts)"]
             D --> RD["read context<br/>or workbook cells"]
             D --> F["finish:<br/>verify every quote"]
             S --> D
@@ -63,53 +63,90 @@ flowchart LR
 | --- | --- | --- |
 | Ingestion | Collectors fetch each publisher's releases, files and PDFs into a versioned SQLite archive; PDF tables are extracted during ingestion | [scripts/ingestion/](scripts/ingestion/) |
 | Indexing | The archive is exported as passages with stable IDs; BM25 and Chroma are built from the same corpus | [scripts/indexing/](scripts/indexing/) |
-| Retrieval | Keyword and dense search, RRF fusion and Cohere reranking, with publisher, date and reference-month filters | [scripts/retrieval/](scripts/retrieval/) |
+| Retrieval | Keyword and dense search, RRF fusion and Cohere reranking, with publisher, date and reference-month filters. A search keeps five passages, at most two per document unless it names months | [scripts/retrieval/](scripts/retrieval/) |
 | Research agent | Each attempt has four retrieval steps, with one extra unfiltered search allowed after filtered searches find too little. The agent can repair citations once. | [research_agent/](scripts/rag_assistant/research_agent/) |
 | Review and investigation | Judges the answer, investigates failures and refusals, retries once | [graph.py](scripts/rag_assistant/graph.py), [investigator_agent/](scripts/rag_assistant/investigator_agent/) |
 | Evaluation | Benchmark, retrieval, answer, agent and paired whole-assistant evaluations | [evals/](evals/) |
 
 Optional LangSmith traces carry run metadata, stage timings, token counts and rerank usage. The monitoring code excludes prompt and passage text from those traces. OpenAI receives content for embeddings, answers and grading, and Cohere receives candidate passages for reranking. [Monitoring](scripts/monitoring.py)
 
-## Results
-
-The assistant receives only the question. After research, review and any retry, an AI judge grades correctness against the reference answer with a pass mark of 0.7.
-
-| Split | Questions | First answer passes | Final answer passes |
-| --- | --- | --- | --- |
-| Release (three runs of the same questions) | 20 | 17, 17, 19 | 18, 18, 19 |
-| Validation | 20 | 13 | 15 |
-| Development | 40 | 30 | 32 |
-
-Across the 60 release answers, **53 first answers and 55 final answers passed**. Review flagged five of the seven failing first answers and 12 passing answers. Six got a retry and two recovered. Fifteen of the 20 questions passed all three times.
-
-One question asked whether October 2026 was historical in both the October and November EIA outlooks. The investigator pointed the retry to cell `Dates!A7` in each workbook. The revised answer compared the two historical cutoffs and its correctness score rose from 0.0 to 1.0. [Case in the scorecard](docs/evaluation-results.json)
-
-Median elapsed time across those 60 benchmark runs was **34.8 seconds**, with a 90th percentile of about **84 seconds**. The six runs with a retry had a median of **89.1 seconds**. These measurements cover the graph and any benchmark pacing during a retry. Correctness grading against the reference happens afterwards.
-
-Retrieval on the 32 fully judged development questions (top five passages):
-
-| Method | nDCG@5 | Hit@5 | Required facts covered |
-| --- | --- | --- | --- |
-| BM25 | 0.318 | 0.47 | 33% |
-| Dense | 0.285 | 0.31 | 21% |
-| RRF (BM25 + dense) | 0.359 | 0.63 | 41% |
-| **RRF + Cohere rerank** | **0.600** | **0.75** | **56%** |
-
-Per-question outcomes, Git revisions, models and rubric versions are in the [scorecard](docs/evaluation-results.json). How each evaluation works, and how to rerun it, is in the [evaluation guide](docs/evaluation.md).
-
 ## Engineering decisions
 
-- Sending up to 40 fused passages to Cohere adds a paid request to a search with candidates. On 32 fully judged development questions, it raised nDCG@5 from 0.36 to 0.60 and the share of required facts in the top five from 41% to 56%.
-- Every question goes through the same hybrid search, narrowed by metadata filters (publisher, publication date, the month an edition reports on). An earlier version had custom readers for particular releases, one of which always returned a bulletin's first passage. Replacing them with filters fixed questions the readers could not answer and removed every hardcoded publication name.
-- Filtered vector queries took 3.5 to 8 seconds because Chroma scans metadata for a `where` filter. Restricting the query by passage ID brought them under a second.
-- Passage IDs and content hashes are part of the benchmark, so the 46,575 table passages were added without changing any existing passage. Exports were verified byte-identical on a copy of the archive before the live migration, and only the new passages were embedded.
-- The correctness rubric was calibrated against 30 AI-reviewed grades. When the paired evaluator's first grade falls between 0.6 and 0.8 inclusive, it takes the median of three grades. Human calibration remains open.
+- The research agent is a hand-written LangGraph state machine. The model picks tools and arguments, and the graph sets the rules (search first, four retrieval steps, then finish), so each run's cost and length are predictable. [nodes.py](scripts/rag_assistant/research_agent/utils/nodes.py)
+- Citations are checked in code. The agent returns structured claims with exact quotes, and the answer is built only from claims whose quotes match the source word for word. The agent gets one repair; if that fails too, the run ends as a citation failure and shows no answer. An answer that states a gap says what is missing and why the evidence cannot settle it. [citations.py](scripts/rag_assistant/research_agent/utils/citations.py)
+- A second agent diagnoses failures. The investigator reads the saved run, names the failing stage and can search the whole archive to tell a document the archive lacks from one the agent missed. Only retrieval and citation faults get a retry, and a hint that copies a figure from the reference answer is withheld. [investigator_agent/](scripts/rag_assistant/investigator_agent/)
+- Cohere reranks the 40 fused candidates of each search. On the development questions, reranked top fives score nDCG@5 0.677 against 0.454 for RRF alone (see [Retrieval](#retrieval)).
+- A search keeps five passages and at most two from any one document, so one long document cannot fill the results. A search that names months is exempt, because it already names its documents and keeps each month's best passage plus that edition's opening passage.
+- The publisher in the search tool is a fixed list with a description of each source, and a Bank of England or Federal Reserve document is tagged with the month of its meeting, so a month search reaches the right statement, minutes or summary.
+- One search path with metadata filters (publisher, date, reference month) replaced custom per-release readers and every hardcoded publication name. Filtering Chroma by passage ID cut filtered queries from 3.5 to 8 seconds to under one.
+- Passage IDs are stable, so 46,575 table passages were added without changing any existing passage or re-embedding the corpus.
+- Everything sent to a model is screened for personal data and prompt-injection text. [security_patterns.py](scripts/security_patterns.py)
+
+## Evaluation
+
+Two evaluations have results for this version: the whole assistant and retrieval. DeepEval runs them locally, and an OpenAI model is the judge. The answer model and the judge are the same model, `gpt-6-luna`, and no result below has human grades.
+
+| Evaluation | What it checks | Size | Latest result |
+| --- | --- | --- | --- |
+| Whole assistant | The final answer after research, review and any retry | 80 questions in three splits | Release split, three repeats of 20 questions: 51 of 60 final answers passed |
+| Retrieval | Whether search puts the needed passages in the top five | 36 fully judged development questions | Reranked top five: nDCG@5 0.677, Hit@5 0.833 |
+
+How each evaluation works, and how to rerun it, is in the [evaluation guide](docs/evaluation.md), which also covers the answer-quality, research-agent and investigator evaluations. Those three have not been run on this version, so no results are shown for them. Per-question outcomes, Git revisions, models and rubric versions for the whole-assistant and retrieval results are in the [scorecard](docs/evaluation-results.json).
+
+### Whole assistant
+
+The [benchmark](evals/benchmarks/README.md) has 80 questions, covering trend analysis, comparisons across documents and questions with partial or missing evidence. They are split into development (40), validation (20) and release (20). The assistant receives only the question. After research, review and any retry, an AI judge grades correctness against the reference answer using rubric v3 and a pass mark of 0.7. Both the first and the final answer are graded, so the evaluation shows what the retry changed. The judge is the same model as the answer model.
+
+The release split was not used for tuning. Validation is not fully held out, because one fix came from reading its traces. Development questions were used to tune the system, so no development score is reported.
+
+| Split (commit 6f8ca41) | Questions | Repeats | First answer passes | Final answer passes |
+| --- | --- | --- | --- | --- |
+| Release | 20 | 3 | 18, 15, 15 | 18, 16, 17 |
+| Validation | 20 | 2 | 15, 15 | 15, 15 |
+
+On the release split, **48 of 60 first answers and 51 of 60 final answers passed**, with no errors. Resampling the 20 questions gives a 95% interval of about 78 to 92% for the final pass rate; that interval does not include the judge's own error. Eleven questions passed in every repeat, none failed in every repeat and nine failed at least once, so one run is a noisy measure of any single question. Review flagged 9 of the 12 failing first answers and 16 passing ones. Eleven answers were retried; three failing answers then passed and none got worse. Each failing final answer is labelled from the passages the model saw. Three had a required fact that never reached the model (retrieval), three had only the figures of a fact in the context (check) and three had every fact in the context and still failed (answer).
+
+On the validation split, 30 of 40 answers passed in both the first and final grading. Two questions failed in both repeats and six passed once. Its 10 failing final answers were 6 retrieval, 1 check and 3 answer failures.
+
+One release question asked whether October 2026 was on the same side of the historical cutoff in the October and November EIA outlook workbooks. In one repeat the first answer failed. The investigator pointed the retry to the `Dates!A1:D1` and `Dates!A7:D7` cells of each workbook, and the retried answer scored 1.0 against 0.0 for the first. [Case in the scorecard](docs/evaluation-results.json)
+
+Across the 60 release runs, the median recorded time per question was **62.9 seconds** and the 90th percentile about **139 seconds**. The 11 runs with a retry had a median of **138.6 seconds**. These times cover the graph and any retry; grading against the reference happens afterwards.
+
+### Retrieval
+
+A judge grades each pooled passage for relevance and for which of the question's required facts it contains. All grades come from the LLM judge. The results below are on the 36 of 37 development questions that were fully judged (one has a passage still ungraded) and cover 72 required facts. These are the questions the retrieval changes were tuned on, so they say nothing about unseen questions. The index has 217,960 passages. Top five passages of one unfiltered search:
+
+| Method | nDCG@5 | Hit@5 | Capped recall@5 | Required facts covered | All facts of a question |
+| --- | --- | --- | --- | --- | --- |
+| BM25 | 0.388 | 0.556 | 0.338 | 0.400 (25 of 72) | 0.222 |
+| Dense | 0.428 | 0.528 | 0.299 | 0.361 (21 of 72) | 0.194 |
+| RRF (BM25 + dense) | 0.454 | 0.694 | 0.401 | 0.509 (31 of 72) | 0.306 |
+| **RRF + Cohere rerank** | **0.677** | **0.833** | **0.551** | **0.655 (45 of 72)** | **0.444** |
+
+Capped recall@5 counts the passages in the top five that support a required fact, divided by five or by the number of supporting passages in the judged pool, whichever is smaller. Monthly releases repeat the same figures, so most questions have more than five supporting passages and plain recall@5 could not reach 1 even for a perfect top five. Required facts covered is a mean over questions; the count in brackets pools the facts of all 36 questions.
+
+The agent does not run one unfiltered search. It runs one search per part of a question, publisher and month. The evaluation runs the searches that a well-behaved agent would make for each question ([searches.py](evals/benchmarks/searches.py), written from the question alone) and pools the passages they return, then compares that pool with a single reranked search cut to the same number of passages:
+
+| Passages read | Searches | Hit | Required facts covered | All facts of a question |
+| --- | --- | --- | --- | --- |
+| Planned searches (7.6 passages on average) | 1.7 per question | 0.972 | 0.907 (65 of 72) | 0.833 |
+| One reranked search, same number of passages | 1 | 0.861 | 0.692 (48 of 72) | 0.500 |
+
+The planned searches read more of the archive than one search does, and they are the searches written for these questions, not the searches the agent chose in a run. The agent's own searches are scored through the whole-assistant evaluation.
+
+### Judge
+
+The correctness rubric separates what the question asks for from optional detail in the reference, and an answer that misses or hedges a required part scores below the pass mark. When a first grade falls between 0.6 and 0.8 inclusive, the evaluator takes the median of three grades. No human has graded any answer.
 
 ## Limitations and next steps
 
-- Most remaining failures had the evidence but missed one required part of a multi-part question. An experimental coverage check, run before the agent answers, exists but is off by default.
-- Table rows crowd dense search. Adding 46,575 single-row table passages lowered dense Hit@5 from 0.46 to 0.29 on the questions judged both before and after, and reranking absorbs almost all of it (0.79 to 0.75). Monthly and quarterly releases also repeat the same tables across editions. The next retrieval step is to give each table passage its table title and edition as context.
-- Eighty self-written questions and an AI judge are enough to catch regressions, but not to make fine-grained claims. Human grades on a held-out sample would strengthen them.
+- The judge and the answer model are the same model, and no answer has a human grade. A judge from a different model family, or human grades on a sample, would show whether the judge is too kind.
+- Results are small samples. The release result is 20 questions repeated three times, and its interval comes from resampling those 20 questions. Nine of them failed at least once, so a single run says little about any one question.
+- The retrieval figures are on development questions, which the retrieval changes were tuned on, and every grade there is from the LLM judge. Even the planned searches missed 7 of the 72 required facts.
+- Failures of the release runs are split evenly between retrieval, a fact present only as figures in the context, and answers that had every fact. The experimental pre-answer coverage check is off by default; a development test did not show a net gain.
+- The research agent, the investigator and every judge use the same OpenAI model, gpt-6-luna. A stronger reasoning model has not been tried.
+- The research-agent and investigator evaluations need calibrating before they are run on this version: their judged metrics have not been checked against human grades.
+- Eighty self-written questions and an AI judge are enough to catch regressions, but not to make fine-grained claims.
 
 ## Tech stack
 

@@ -114,6 +114,7 @@ def original_excerpt(raw, document, section, paragraphs, locations, start, end):
 
 def inspect(archive: Path, location: str) -> dict:
     from scripts.ingestion.sections import evidence_sections
+    from scripts.indexing.summaries import split_summary
     from scripts.retrieval.corpus import corpus_path, open_corpus
     from scripts.security_patterns import evidence_for_model
 
@@ -153,7 +154,7 @@ def inspect(archive: Path, location: str) -> dict:
         key, text, meta = chunks[i]
         return {"passage_id": key, "ref": f"P{snapshot}.{key.rsplit(':', 1)[-1]}",
                 "paragraph_start": meta["paragraph_start"], "paragraph_end": meta["paragraph_end"],
-                "text": excerpt(text)}
+                "text": excerpt(split_summary(text)[0])}
 
     first, last = matches[0], matches[-1]
     meta = chunks[first][2]

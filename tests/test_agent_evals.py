@@ -18,6 +18,7 @@ from evals.answer_quality.files import read_rows
 from evals.agent.research import eval_all
 from evals.agent.research.agent import structured
 from evals.agent.research.dataset import CASES, dataset, search
+from evals.benchmarks.searches import SEARCHES
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils import nodes
 
@@ -46,12 +47,13 @@ class GoldenTests(unittest.TestCase):
         for golden in dataset.goldens:
             self.assertIn(golden.name, CASES)
             self.assertEqual(golden.input, CASES[golden.name]["question"])
-            for tool in golden.expected_tools:
-                fields = tool.input_parameters
-                self.assertIn(fields["source_id"], publishers, golden.name)
+        # The goldens draw on the retrieval evaluation's planned searches, so check them all.
+        for case_id, planned in SEARCHES.items():
+            for fields in planned:
+                self.assertIn(fields["source_id"], publishers, case_id)
                 for month in fields.get("reference_months", []):
                     held = (fields["source_id"], month) in editions
-                    self.assertEqual(held, (fields["source_id"], month) not in ABSENT, (golden.name, month))
+                    self.assertEqual(held, (fields["source_id"], month) not in ABSENT, (case_id, month))
 
 
 class ArgumentAndRepeatTests(unittest.TestCase):
@@ -105,7 +107,7 @@ class EvalLoopTests(unittest.TestCase):
     """Run the real graph against an in-memory OpenAI server and score it with the deterministic metrics."""
 
     def test_trace_and_tool_metrics_are_saved_per_golden(self):
-        steps = [("search_articles", {"query": "UK CPI", "source_id": "ons"}),
+        steps = [("search_articles", {"parts": [{"query": "UK CPI", "source_id": "ons"}]}),
                  ("search_articles", {"query": "UK CPI", "source_id": "ons"}),
                  ("finish_answer", {"claims": [dict(statement="CPI rose 3.0%.", ref="P2.1", quote="CPI rose 3.0%.")],
                                     "limitation": None})]

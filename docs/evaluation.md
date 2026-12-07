@@ -1,12 +1,14 @@
 # Evaluation
 
-How the retrieval, answers, agent actions, investigator and whole assistant are evaluated, and how to rerun each evaluation. The latest results are in the [README](../README.md#results) and the [scorecard](evaluation-results.json).
+How the retrieval, answers, agent actions, investigator and whole assistant are evaluated, and how to rerun each evaluation. The latest results are in the [README](../README.md#evaluation) and the [scorecard](evaluation-results.json).
 
 ## Evaluate retrieval
 
 Open the [retrieval evaluation notebook](../notebooks/retrieval_eval.ipynb) and select the project’s `.venv` as the Python kernel. The default uv setup includes ipykernel and pandas. It starts with one case from the [eight-question pilot](../evals/benchmarks/pilot.json). Set `split = "development"` in the notebook for the expanded development questions. The reference passage IDs refer to specific snapshots in the development archive. The notebook checks those IDs against your local index before collection. A small fresh archive is enough to try search, but matching snapshots are required to reproduce the benchmark.
 
-The notebook compares BM25, dense search, RRF, and RRF followed by Cohere reranking. It reports nDCG@5, Hit@5, MRR@5, and coverage of the required facts. You can grade the pooled passages by hand or enable the OpenAI relevance judge and check its agreement with human grades. Human grades take precedence. Fresh ranking collection uses OpenAI and Cohere credentials. The search and judge switches both default to off. Rankings and judgments are saved under `data/retrieval-eval/`.
+The notebook compares BM25, dense search, RRF, and RRF followed by Cohere reranking. It reports nDCG@5, Hit@5, MRR@5, capped recall@5 and coverage of the required facts. Capped recall@5 divides the supporting passages in the top five by five or by the number of supporting passages in the judged pool, whichever is smaller, because repeated releases give most questions more than five. You can grade the pooled passages by hand or enable the OpenAI relevance judge and check its agreement with human grades. Human grades take precedence. Fresh ranking collection uses OpenAI and Cohere credentials. The search and judge switches both default to off. Rankings and judgments are saved under `data/retrieval-eval/`.
+
+The research agent splits a comparison into one search per publisher and per month, so the notebook also runs each development question's planned searches ([searches.py](../evals/benchmarks/searches.py), written from the question alone and shared with the research agent's goldens) through the agent's own search code. A comparison whose parts sit in different documents of one publisher, such as two meetings or two articles, gets one search per part with its own focused query. It scores the passages they return together, against Cohere's ranking of the single unfiltered search cut at the same number of passages. Grades from an earlier run can be reused with `REUSE_GRADES_FROM`, so only newly surfaced passages need the judge. For a run on another index generation, also set `REUSE_CATALOG` to that generation's `passages.sqlite3`: a grade carries over only when the passage's text below its heading is unchanged.
 
 
 ## Evaluate answers with DeepEval
@@ -48,10 +50,11 @@ uv run python -m evals.benchmarks
 uv run python -m evals.benchmarks.cpi_coverage
 ```
 
-For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking. With reference months, each month's editions are searched separately and keep their best passage after reranking. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
+For a paid end-to-end answer evaluation, choose one command below. Each creates a separate experiment under `data/answer-eval/runs/`, collects model answers, scores all four DeepEval metrics, prints a summary, and writes a browser report. The terminal prints its path. The live agent and answer evaluations use Cohere after candidate retrieval. Passage search collects up to 50 hits per branch, fuses up to 40, and returns the top five after reranking, at most two from one document unless the search names months. The first search can list up to three parts, each searched and reranked on its own query. With reference months, each month's editions are searched separately and keep their best passage after reranking, plus the opening passage of that edition. Exact citation reads and workbook coordinates use their specified locations directly. Run summaries record rerank calls, latency and any search units reported by Cohere.
 
 ```sh
 uv run --group eval python -m evals.answer_quality --split development
+```
 
 ## Evaluate the agent's actions
 
@@ -115,4 +118,22 @@ uv run --group eval python -m evals.assistant
 uv run --group eval python -m evals.assistant --case winter-outlook-update
 ```
 
-A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key, and a retry takes a second slot. Live runs, per-question results and a summary are saved under `data/assistant-eval/<timestamp>/`.
+A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key, and a retry takes a second slot. Live runs, per-question results and a summary are saved under `data/assistant-eval/<timestamp>/`, and the results file is rewritten after every question, so an interrupted run keeps what it finished.
+
+`--workers N` runs N questions at once as threads that share one copy of the index; use it with a production Cohere key and `--pace 0`. `--coverage-check` turns on the experimental coverage check, which is otherwise off so the default agent is scored.
+
+One run is a noisy measure of a single question: in the latest release run, 9 of the 20 questions passed in some repeats and failed in others. Two single runs therefore cannot be compared question by question. `--repeats N` runs the selected questions N times in one command. Each repeat keeps its own `results.jsonl`, `live/` and `summary.json` in `run-1/`, `run-2/` and so on, and the top-level `summary.json` combines them: per question, how many repeats passed on the first and on the final answer; the mean, minimum and maximum final pass count across repeats; and which questions passed every time, failed every time, or flipped. A question that errored in a repeat is counted over the repeats where it was graded. With the default of one repeat the folder keeps the flat layout above.
+
+```sh
+uv run --group eval python -m evals.assistant --repeats 3 --workers 4 --pace 0
+```
+
+Each result also says whether the reference facts reached the model, which separates a retrieval problem from an answer problem. `facts_seen` gives every fact of the case a status, judged on the passages in the context of the first and the final run:
+
+| Status | Meaning |
+| --- | --- |
+| Seen | The fact's reference passage, or a `-context` or `-table` expansion of it, was in the context, or the fact's quote appears in a passage of the same document |
+| Figures | Neither, but every number in the fact appears in one context passage; another passage may state the same fact, so it needs a manual read |
+| Missing | Neither |
+
+`failure_kind` is empty when the final answer passes. Otherwise it is `retrieval` when some fact is missing, `check` when none is missing but some are only figures, `answer` when every fact was seen, and `no_reference_facts` for unanswerable or personal questions that have no reference facts. The summary counts each kind. The labelling is in [`facts_seen.py`](../evals/assistant/facts_seen.py).
