@@ -11,17 +11,18 @@ import unittest
 from unittest.mock import Mock, patch
 
 import httpx
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from openai import OpenAI
 
 from scripts import monitoring
 from scripts.rag_assistant.research_agent.runner import ask
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
-from scripts.rag_assistant.research_agent.utils.objects import Finish
+from scripts.rag_assistant.research_agent.utils.objects import Finish, Search
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
 from scripts.rag_assistant.research_agent.utils import evidence, tools
-from scripts.retrieval.rerank import rerank_passages
+from scripts.retrieval.rerank import RerankError, rerank_passages
+from scripts.retrieval.search import SearchRequest, Shown
 
 
 def response(name, **args):
@@ -168,30 +169,12 @@ class AgentTests(unittest.TestCase):
                 self.assertLogs(monitoring.logger) as log:
             result = ask("Compare three things.", self.collection, Path("."))
         # Each part is its own search with its own query, and counts toward the search budget.
-        self.assertEqual([call.args[1] for call in searched.call_args_list], ["part 0", "part 1", "part 2"])
+        self.assertEqual([call.args[1].query for call in searched.call_args_list], ["part 0", "part 1", "part 2"])
         self.assertEqual(json.loads(log.records[0].getMessage())["retrievals"], MAX_PARTS)
         self.assertEqual([c["args"] for c in result.tool_calls[:-1]], parts[:MAX_PARTS])
         self.assertIn(f"Only the first {MAX_PARTS} parts were searched.", str(seen[1][-1].content))
         # With one step left, the agent may still read or search once more before it must finish.
         self.assertEqual(self.llm.bind_tools.call_args_list[1].kwargs["tool_choice"], "required")
-
-    def rerank_queries(self, first, question="Compare Texas with California."):
-        """Run the first search, one follow-up and a finish, and return what Cohere was asked for each rerank."""
-        self.mock_model()
-        self.invoke.side_effect = [first, response("search_articles", query="follow-up"),
-                                   response("finish_answer", claims=[], limitation="")]
-        with self.assertLogs(monitoring.logger):
-            ask(question, self.collection, Path("."))
-        return [call.kwargs["query"] for call in self.reranker.rerank.call_args_list]
-
-    def test_a_multi_part_run_reranks_every_search_on_its_own_query(self):
-        first = response("search_articles", parts=[{"query": "Texas solar"}, {"query": "California solar"}])
-        self.assertEqual(self.rerank_queries(first), ["Texas solar", "California solar", "follow-up"])
-
-    def test_a_single_part_run_reranks_on_the_question_and_the_focus(self):
-        question = "Compare Texas with California."
-        self.assertEqual(self.rerank_queries(first_search(query="Texas solar"), question),
-                         [f"{question}\nSearch focus: Texas solar", f"{question}\nSearch focus: follow-up"])
 
     def test_citation_correction_rejects_unknown_refs_and_fabricated_quotes(self):
         self.mock_model()
@@ -311,22 +294,6 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result.answer, INSUFFICIENT)
         self.assertIn("the earlier draft is returned", result.trace[-1])
 
-    def test_reference_months_without_a_keyword_index_search_unfiltered(self):
-        self.mock_model()
-        seen = []
-
-        def decide(messages, **kwargs):
-            seen.append(messages)
-            return next(steps)
-
-        claim = {"ref": "P2.1", "quote": "stocks increased", "statement": "Stocks increased."}
-        steps = iter([first_search(query="stocks", reference_months=["2026-01"]),
-                      response("finish_answer", claims=[claim], limitation=None)])
-        self.invoke.side_effect = decide
-        result = ask("What happened to gas stocks in January 2026?", self.collection, Path("."))
-        self.assertIn("Stocks increased. [P2.1]", result.answer)
-        self.assertIn("keyword index is not built", str(seen[1][-1].content))
-
     def test_the_schema_offers_only_real_publishers(self):
         from langchain_core.utils.function_calling import convert_to_openai_tool
         from pydantic import ValidationError
@@ -343,22 +310,6 @@ class AgentTests(unittest.TestCase):
         description = Search.model_fields["source_id"].description
         for source_id in PUBLISHERS:
             self.assertIn(source_id, description)
-
-    def test_an_unknown_publisher_gets_the_valid_list_instead_of_a_search(self):
-        from scripts.rag_assistant.research_agent.utils.objects import Search
-        from scripts.rag_assistant.research_agent.utils.tools import search_archive
-        from scripts.retrieval.corpus import SearchFilters
-        from scripts.sources.publishers import PUBLISHERS
-
-        ctx = SimpleNamespace(filters=SearchFilters(source_id="eia"), run=SimpleNamespace(searches={}, retrievals=1))
-        config = {"configurable": {"research_context": ctx, "research_state": {"messages": []}}}
-        for request, filters in ((Search.model_construct(query="gas", source_id="eia", reference_months=[]), None),
-                                 (Search(query="gas"), SearchFilters(source_id="eia"))):
-            ctx.filters = filters
-            result = search_archive(config, request)
-            self.assertIsNone(result.found)
-            self.assertIn(", ".join(PUBLISHERS), result.message)
-        self.assertEqual(ctx.run.searches, {})
 
     def test_a_cut_off_reply_says_why(self):
         from scripts.rag_assistant.research_agent.utils.nodes import checked_tool_message
@@ -582,3 +533,61 @@ class AgentTests(unittest.TestCase):
         result = ask("Gas storage?", self.collection, Path("."))
         self.invoke.assert_not_called()
         self.assertEqual(result.answer, INSUFFICIENT)
+
+
+class SearchToolTests(unittest.TestCase):
+    """The search tool only translates: the search module checks the request, searches and writes the log entry."""
+
+    def setUp(self):
+        self.run, self.calls = monitoring.AgentRun("test"), []
+        self.run.retrievals = 1  # the search node counts the first search before the tool runs
+        ctx = SimpleNamespace(collection="collection", keywords="keywords", filters=None, reranker="reranker", run=self.run)
+        state = {"messages": [HumanMessage("Compare A with B?"), AIMessage("Searching.")]}
+        self.config = {"configurable": {"research_context": ctx, "research_state": state}}
+        self.enterContext(patch.object(tools, "shown_passages", side_effect=self.search_module))
+
+    def search_module(self, collection, request, keywords, filters, *, question, multi_part, reranker, run):
+        self.assertEqual((collection, keywords, filters, reranker, run), ("collection", "keywords", None, "reranker", self.run))
+        self.calls.append((request, question, multi_part))
+        if request.query == "bad months":
+            return Shown({}, {}, {}, [], ["Use reference months as YYYY-MM."], {}, declined="Search needs different parameters.")
+        if request.query == "fails":
+            error = RerankError("Cohere reranking failed (TimeoutError).")
+            error.search_log = {"query": "fails"}
+            raise error
+        ref = f"P{len(self.calls)}.1"
+        return Shown({ref: {"text": request.query}}, {ref: "id"}, {ref: f"{ref} RRF 0.01000"}, ["2025-03"],
+                     ["2025-03: no indexed edition from bls reports on this month"], {"source_id": "bls", "query": request.query})
+
+    def test_each_part_is_one_search_filed_under_its_step_and_counted(self):
+        result = tools.search_parts(self.config, [{"query": f"part {n}"} for n in range(4)])
+        self.assertEqual([(request.query, question, multi_part) for request, question, multi_part in self.calls],
+                         [(f"part {n}", "Compare A with B?", True) for n in range(3)])
+        # Parts after the first count against the search budget; only the first three are searched.
+        self.assertEqual(self.run.retrievals, 3)
+        self.assertEqual(list(self.run.searches), ["search-1", "search-2", "search-3"])
+        self.assertEqual(self.run.searches["search-2"], {"source_id": "bls", "query": "part 1"})
+        self.assertEqual(list(result.found), ["P1.1", "P2.1", "P3.1"])
+        self.assertEqual(result.event, "Search → Cohere: P1.1 RRF 0.01000 | Search → Cohere: P2.1 RRF 0.01000 | "
+                                       "Search → Cohere: P3.1 RRF 0.01000")
+        self.assertIn("Only the first 3 parts were searched.", result.message)
+        # A later search in the same run is still part of a multi-part question.
+        tools.search_archive(self.config, Search(query="follow-up"))
+        self.assertEqual(self.calls[-1][1:], ("Compare A with B?", True))
+
+    def test_a_single_search_passes_the_request_and_the_runs_flag(self):
+        self.run.coverage = {}
+        result = tools.search_archive(self.config, Search(query="prices", source_id="bls", reference_months=["2025-03"]))
+        self.assertEqual(self.calls, [(SearchRequest("prices", "bls", ("2025-03",)), "Compare A with B?", False)])
+        self.assertEqual(result.message, "2025-03: no indexed edition from bls reports on this month")
+        self.assertEqual(self.run.coverage, {"unavailable_editions": [["bls", "2025-03"]]})
+
+    def test_a_declined_request_returns_its_reason_and_files_nothing(self):
+        result = tools.search_archive(self.config, Search(query="bad months"))
+        self.assertEqual(tuple(result), ("Search needs different parameters.", None, "Use reference months as YYYY-MM."))
+        self.assertEqual(self.run.searches, {})
+
+    def test_a_failed_search_is_still_filed(self):
+        with self.assertRaises(RerankError):
+            tools.search_archive(self.config, Search(query="fails"))
+        self.assertEqual(self.run.searches, {"search-1": {"query": "fails"}})

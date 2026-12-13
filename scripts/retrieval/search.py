@@ -1,4 +1,4 @@
-"""Turn a search request into its shown passages: candidates, reranking, the per-document cap and openings.
+"""Turn a search request into its shown passages: request checks, candidates, reranking, the per-document cap and openings.
 
 The research agent's search tool and the retrieval eval both call shown_passages, so the eval measures the search
 the agent runs. The reranker is passed in: rerank.rerank_passages (Cohere) in production, a pretend one in tests.
@@ -12,9 +12,10 @@ import re
 
 from scripts.indexing.summaries import split_summary, with_summary
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
+from scripts.sources.publishers import SOURCE_IDS
 
 from . import rerank
-from .corpus import opening_passage
+from .corpus import SearchFilters, has_reference_months, opening_passage
 from .hybrid import RESULTS, hybrid_search
 from .keyword import open_keyword_index
 from .rerank import RERANK_CANDIDATES
@@ -24,6 +25,15 @@ from .rerank import RERANK_CANDIDATES
 MAX_PER_DOCUMENT = 2
 
 
+@dataclass(frozen=True)
+class SearchRequest:
+    """One ask for evidence: a query, optionally narrowed to one publisher and to reference months."""
+
+    query: str
+    source_id: str | None = None
+    reference_months: tuple[str, ...] = ()
+
+
 @dataclass
 class Shown:
     passages: dict  # ref → citation record, in shown order
@@ -31,17 +41,82 @@ class Shown:
     scores: dict  # ref → fusion score line, for shown passages that came from the search (not openings)
     missing_months: list
     notes: list
-    log: dict  # the search's entry in the run's search log, from the rerank query on
+    log: dict  # the search's entry in the run's search log
+    declined: str | None = None  # why the request was not searched; its notes say how to fix it
 
 
-def shown_passages(collection, query, keywords, filters, *, reranker, run, rank_query=None):
-    """Hybrid search, rerank, and keep the passages the answer model will see.
+def _declined(reason, note=None):
+    return Shown({}, {}, {}, [], [note] if note else [], {}, declined=reason)
 
-    With reference months, each month is searched on its own and keeps its best passage after reranking, so one
-    edition cannot crowd the others out of a multi-month comparison. Each month's edition (the document of that
-    best passage) also contributes its opening passage, which usually holds the headline figures. Without
-    reference months at most MAX_PER_DOCUMENT passages of one document are shown while others can take the place.
+
+def shown_passages(collection, request, keywords, filters=None, *, question, multi_part, reranker, run):
+    """Check a search request, search it, and keep the passages the answer model will see.
+
+    filters are the run's active limits; the request narrows them. With reference months, each month is searched on
+    its own and keeps its best passage after reranking, so one edition cannot crowd the others out of a multi-month
+    comparison. Each month's edition (the document of that best passage) also contributes its opening passage, which
+    usually holds the headline figures. Without reference months at most MAX_PER_DOCUMENT passages of one document
+    are shown while others can take the place.
+
+    A failed search raises with the log entry so far as the error's search_log, so the run can still save it.
     """
+    query = request.query.strip()
+    if not query:
+        return _declined("Search needs a nonempty query.")
+    if has_instruction_override(query):
+        return _declined("Search query declined.")
+    filters = filters or SearchFilters()
+    # The agent's schema only offers valid IDs, but one can still arrive through the active filters or an old saved call.
+    unknown = next((s for s in (request.source_id, filters.source_id) if s and s not in SOURCE_IDS), None)
+    if unknown:
+        return _declined("Search needs a different publisher.",
+                        f"Unknown publisher {unknown!r}. Valid source_id values: {', '.join(SOURCE_IDS)}.")
+    if request.source_id:
+        if filters.source_id and filters.source_id != request.source_id:
+            return _declined("Requested publisher is outside the active source filter.")
+        filters = replace(filters, source_id=request.source_id)
+    months = tuple(dict.fromkeys(request.reference_months))
+    if len(months) > 6:
+        return _declined("Search needs at most six reference months.")
+    try:
+        filters = replace(filters, reference_months=months)
+    except ValueError as error:
+        return _declined("Search needs different parameters.", str(error))
+    filters, notes = _applicable_months(filters, keywords)
+    log = {"route": "hybrid", "query": query, "source_id": filters.source_id,
+           "requested": {"reference_months": list(request.reference_months)} if request.reference_months else {}}
+    # In a multi-part question the whole question would favour one article for every part, so each part is judged alone.
+    with_question = question and question != query and not multi_part
+    rank_query = f"{question}\nSearch focus: {query}" if with_question else query
+    try:
+        shown = _search(collection, query, rank_query, keywords, filters, reranker, run, log)
+    except Exception as error:
+        error.search_log = log
+        raise
+    shown.notes = shown.notes or notes
+    return shown
+
+
+def _applicable_months(filters, keywords):
+    """The filters without their months, and a note saying so, when no edition could match them."""
+    if not filters.reference_months:
+        return filters, []
+    if keywords is None:
+        # Reference months live in the keyword index's catalog; without it, search dense vectors unfiltered.
+        return replace(filters, reference_months=()), [
+            "The keyword index is not built, so this searched without reference_months. Name the period in the query."]
+    with open_keyword_index(keywords) as (_, db):
+        tagged = has_reference_months(db, filters.source_id)
+    if tagged:
+        return filters, []
+    # The filter cannot match this publisher, so search it as a whole rather than spend a search on nothing.
+    return replace(filters, reference_months=()), [
+        f"No editions from {filters.source_id or 'any publisher'} are tagged with a reference month, so this "
+        "searched without reference_months. Name the period in the query."]
+
+
+def _search(collection, query, rank_query, keywords, filters, reranker, run, log):
+    """Hybrid search each month (or the whole filter), rerank, and keep the shown passages."""
     months = filters.reference_months
     parts = [replace(filters, reference_months=(month,)) for month in months] or [filters]
     found, ids, scores, groups, missing = {}, {}, {}, [], []
@@ -59,8 +134,7 @@ def shown_passages(collection, query, keywords, filters, *, reranker, run, rank_
         groups.append({passage_ref(hit) for hit in candidates.fused})
     # The per-document cap is for open searches across many articles. A search with reference months already names
     # its documents, and capping it pushed passages of other meetings or editions into the five.
-    log = {}
-    ranked = _rank(rank_query or query, found, reranker, run, log, groups=groups if len(parts) > 1 else (),
+    ranked = _rank(rank_query, found, reranker, run, log, groups=groups if len(parts) > 1 else (),
                    per_document=RESULTS if months else MAX_PER_DOCUMENT)
     if months and keywords is not None:
         ranked = _with_openings(ranked, groups, keywords, ids, log)
@@ -105,14 +179,10 @@ def _rank(query, found, reranker, run, log, *, groups, per_document):
         ranked = _rerank(reranker, query, passages, limit, run)
     except Exception as error:
         run.outcome = "rerank_error"
-        # A search that fails after the open-search nudge is still saved with the run, so its log goes with the error.
         if isinstance(error, rerank.RerankError):
-            error.search_log = log
             raise
         status = getattr(error, "status_code", None)
-        failure = rerank.RerankError(f"Cohere reranking failed ({f'HTTP {status}' if status else type(error).__name__}).")
-        failure.search_log = log
-        raise failure from error
+        raise rerank.RerankError(f"Cohere reranking failed ({f'HTTP {status}' if status else type(error).__name__}).") from error
     selected = _select(ranked, found, groups, per_document)
     log.update(ranked_refs=ranked, ranking_requested=limit, selected_refs=selected)
     return {ref: found[ref] for ref in selected}

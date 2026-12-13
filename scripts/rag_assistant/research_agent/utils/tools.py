@@ -1,18 +1,12 @@
 """Callable LangChain tools used by the research graph."""
 
-from dataclasses import replace
 from typing import NamedTuple
 
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from scripts.retrieval.corpus import SearchFilters, has_reference_months
-from scripts.retrieval.keyword import open_keyword_index
-from scripts.retrieval.rerank import RerankError
-from scripts.retrieval.search import shown_passages
-from scripts.security_patterns import has_instruction_override
-from scripts.sources.publishers import SOURCE_IDS
+from scripts.retrieval.search import SearchRequest, shown_passages
 
 from . import evidence
 from .citations import cited_answer
@@ -61,67 +55,31 @@ def search_parts(config, parts):
 
 
 def search_archive(config, request):
+    """Run one search request through the search module and file its log entry under this step's search."""
     ctx = config["configurable"]["research_context"]
     state = config["configurable"]["research_state"]
-    query = request.query.strip()
-    if not query:
-        return EvidenceResult("Search needs a nonempty query.")
-    if has_instruction_override(query):
-        return EvidenceResult("Search query declined.")
-    filters = ctx.filters or SearchFilters()
-    # The schema only offers valid IDs, but one can still arrive through ctx.filters or an old saved call.
-    unknown = next((s for s in (request.source_id, filters.source_id) if s and s not in SOURCE_IDS), None)
-    if unknown:
-        return EvidenceResult("Search needs a different publisher.",
-                              message=f"Unknown publisher {unknown!r}. Valid source_id values: {', '.join(SOURCE_IDS)}.")
-    if request.source_id:
-        if filters.source_id and filters.source_id != request.source_id:
-            return EvidenceResult("Requested publisher is outside the active source filter.")
-        filters = replace(filters, source_id=request.source_id)
-    months = list(dict.fromkeys(request.reference_months))
-    if len(months) > 6:
-        return EvidenceResult("Search needs at most six reference months.")
-    try:
-        filters = replace(filters, reference_months=tuple(months))
-    except ValueError as error:
-        return EvidenceResult("Search needs different parameters.", message=str(error))
-    note = None
-    if months and ctx.keywords is None:
-        # Reference months live in the keyword index's catalog; without it, search dense vectors unfiltered.
-        filters = replace(filters, reference_months=())
-        note = ("The keyword index is not built, so this searched without reference_months. "
-                "Name the period in the query.")
-    elif months:
-        with open_keyword_index(ctx.keywords) as (_, db):
-            tagged = has_reference_months(db, filters.source_id)
-        if not tagged:
-            # The filter cannot match this publisher, so search it as a whole rather than spend a search on nothing.
-            filters = replace(filters, reference_months=())
-            note = (f"No editions from {filters.source_id or 'any publisher'} are tagged with a reference month, so this "
-                    "searched without reference_months. Name the period in the query.")
-    log = ctx.run.searches[f"search-{ctx.run.retrievals}"] = {
-        "route": "hybrid", "query": query, "source_id": filters.source_id,
-        "requested": request.model_dump(exclude_defaults=True, exclude={"query", "source_id"}),
-    }
     question = next((m.content for m in reversed(state["messages"])
                      if isinstance(m, HumanMessage) and isinstance(m.content, str)), "")
-    # In a multi-part run the whole question would favour one article for every part, so each part is judged alone.
-    with_question = question and question != query and not ctx.run.multi_part
-    rank_query = f"{question}\nSearch focus: {query}" if with_question else query
+    key = f"search-{ctx.run.retrievals}"
     try:
-        shown = shown_passages(ctx.collection, query, ctx.keywords, filters, reranker=ctx.reranker, run=ctx.run,
-                               rank_query=rank_query)
-    except RerankError as error:
-        log.update(error.search_log)
+        shown = shown_passages(ctx.collection, SearchRequest(request.query, request.source_id,
+                                                             tuple(request.reference_months)),
+                               ctx.keywords, ctx.filters, question=question, multi_part=ctx.run.multi_part,
+                               reranker=ctx.reranker, run=ctx.run)
+    except Exception as error:
+        # A search that fails after the open-search nudge is still saved with the run.
+        if getattr(error, "search_log", None) is not None:
+            ctx.run.searches[key] = error.search_log
         raise
-    log.update(shown.log)
-    if shown.missing_months:
-        note = " ".join(shown.notes)
-        if ctx.run.coverage is not None:
-            ctx.run.coverage.setdefault("unavailable_editions", []).extend(
-                [filters.source_id, month] for month in shown.missing_months)
+    message = " ".join(shown.notes) or None
+    if shown.declined:
+        return EvidenceResult(shown.declined, message=message)
+    ctx.run.searches[key] = shown.log
+    if shown.missing_months and ctx.run.coverage is not None:
+        ctx.run.coverage.setdefault("unavailable_editions", []).extend(
+            [shown.log["source_id"], month] for month in shown.missing_months)
     scores = ", ".join(shown.scores.values())
-    return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", shown.passages, message=note)
+    return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", shown.passages, message=message)
 
 
 @tool(args_schema=Read)

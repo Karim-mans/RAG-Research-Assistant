@@ -18,7 +18,7 @@ from scripts.indexing.summaries import split_summary
 from scripts.retrieval.hybrid import hybrid_search
 from scripts.retrieval.corpus import Passage, SearchFilters, has_reference_months, open_corpus
 from scripts.retrieval.keyword import open_keyword_index
-from scripts.retrieval.search import shown_passages
+from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.monitoring import AgentRun, ModelUsage
 from scripts.retrieval.rerank import RERANK_CANDIDATES, rerank_passages
 from scripts.security_patterns import has_instruction_override, redact_pii
@@ -131,10 +131,13 @@ def collect_searches(case, searches, directory, collection, keyword_path):
     started = perf_counter()
     returned = []
     for planned in searches:
-        query = planned.get("query", case["question"])
-        rank_query = case["question"] if query == case["question"] else f"{case['question']}\nSearch focus: {query}"
-        shown = shown_passages(collection, query, keyword_path, search_filters(planned, keyword_path),
-                               reranker=rerank_passages, run=run, rank_query=rank_query)
+        search_filters(planned, keyword_path)  # refuses months the publisher's editions are not tagged with
+        request = SearchRequest(planned.get("query", case["question"]), planned.get("source_id"),
+                                tuple(planned.get("reference_months", ())))
+        shown = shown_passages(collection, request, keyword_path, question=case["question"], multi_part=False,
+                               reranker=rerank_passages, run=run)
+        if shown.declined:
+            raise ValueError(f"{shown.declined} {' '.join(shown.notes)}".strip())
         returned.append({**planned, "passages": list(shown.passage_ids.values()), "missing_months": shown.missing_months})
     saved = {"searches": returned, "metrics": {"elapsed_ms": (perf_counter() - started) * 1000,
                                                "rerank_calls": run.rerank_calls,

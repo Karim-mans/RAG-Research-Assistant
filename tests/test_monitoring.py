@@ -151,8 +151,8 @@ class EvalMonitoringTests(unittest.TestCase):
         passage_id = "bls:cpi.htm:7:hash:page-1.1"
         calls = []
 
-        def agent_search(collection, query, keywords, filters, *, reranker, run, rank_query):
-            calls.append((query, rank_query))
+        def agent_search(collection, request, keywords, *, question, multi_part, reranker, run):
+            calls.append((request.query, question, multi_part))
             return Shown({"P7.page-1.1": {}}, {"P7.page-1.1": passage_id}, {}, ["2025-10"], [], {})
 
         with TemporaryDirectory() as tmp, patch.object(retrieval, "shown_passages", side_effect=agent_search), \
@@ -161,8 +161,9 @@ class EvalMonitoringTests(unittest.TestCase):
                        {"source_id": "bls", "query": "September CPI"}]
             saved = retrieval.collect_searches({"question": "CPI?"}, planned, Path(tmp), None, None)
             self.assertEqual(retrieval.collect_searches({"question": "CPI?"}, planned, Path(tmp), None, None), saved)
-        # Without its own query a search uses the question; with one, Cohere also sees the question, as in the agent.
-        self.assertEqual(calls, [("CPI?", "CPI?"), ("September CPI", "CPI?\nSearch focus: September CPI")])
+        # Without its own query a search uses the question. The eval does not set the multi-part flag yet, so every
+        # planned search is ranked on the question plus its focus.
+        self.assertEqual(calls, [("CPI?", "CPI?", False), ("September CPI", "CPI?", False)])
         self.assertEqual(saved["searches"][0]["passages"], [passage_id])
         self.assertEqual(saved["searches"][0]["missing_months"], ["2025-10"])
 
