@@ -144,15 +144,33 @@ def _search(collection, query, rank_query, keywords, filters, reranker, run, log
                  missing, notes, log)
 
 
-def reranker_text(source, visible):
-    """What the reranker reads for a passage: its title, reference month and screened text, with the document summary.
+def reranker_texts(records):
+    """What the reranker reads for each citation record: its title, reference month and screened text, with the summary.
 
-    The summary is model-written, so it is kept out of the evidence text (see evidence_record) and joins the
-    heading only here, where it helps tell similar documents apart and nothing can quote it.
+    Only screened text is sent (instruction overrides removed, personal data masked); a record that cannot be shown
+    is left out. The summary is model-written, so it is kept out of the evidence text (see evidence_record) and joins
+    the heading only here, where it helps tell similar documents apart and nothing can quote it. The retrieval eval's
+    single-search baseline ranks this same text.
     """
-    summary = redact_pii(source.get("summary") or "")
-    text = visible["text"] if not summary or has_instruction_override(summary) else with_summary(visible["text"], summary)
-    return "\n".join(str(value) for value in (visible.get("title"), visible.get("reference_period"), text) if value)
+    texts = {}
+    for key, source in records.items():
+        visible = evidence_for_model(source)
+        if not visible:
+            continue
+        summary = redact_pii(source.get("summary") or "")
+        text = visible["text"] if not summary or has_instruction_override(summary) else with_summary(visible["text"], summary)
+        texts[key] = "\n".join(str(value) for value in (visible.get("title"), visible.get("reference_period"), text) if value)
+    return texts
+
+
+def screened_for_reranking(question, passages):
+    """The rerank query and reranker text for one unfiltered search of the question, screened as a search is.
+
+    The retrieval eval's single-search baseline ranks these, so it reads what the agent's search sends the reranker.
+    """
+    if has_instruction_override(question):
+        raise ValueError("Search query declined.")
+    return redact_pii(question), reranker_texts({passage.id: evidence_record(passage) for passage in passages})
 
 
 def _rank(query, found, reranker, run, log, *, groups, per_document):
@@ -163,11 +181,7 @@ def _rank(query, found, reranker, run, log, *, groups, per_document):
     results, so every requested part reaches the model. At most per_document passages of one document are kept
     while others can take the place.
     """
-    passages = {}
-    for ref, source in found.items():
-        visible = evidence_for_model(source)
-        if visible:
-            passages[ref] = reranker_text(source, visible)
+    passages = reranker_texts(found)
     query = redact_pii(query)
     log.update(query_for_reranking=query, candidate_refs=list(passages), ranked_refs=[], selected_refs=[])
     if not passages:
@@ -269,7 +283,7 @@ def evidence_record(hit):
 
     The document summary is taken out of the text and kept under "summary": it is not what the publisher wrote, so
     the answer model must not see it as evidence and a quote from it must not verify a claim. Only the reranker
-    reads it (reranker_text); evidence_for_model passes on a fixed list of fields that does not include it.
+    reads it (reranker_texts); evidence_for_model passes on a fixed list of fields that does not include it.
     """
     meta = hit.metadata
     if not meta.get("evidence_type") and urlsplit(meta["canonical_url"]).path.lower().endswith(".xlsx"):

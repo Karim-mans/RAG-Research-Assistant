@@ -16,11 +16,10 @@ from pydantic import BaseModel
 
 from scripts.indexing.summaries import split_summary
 from scripts.retrieval.hybrid import hybrid_search
-from scripts.retrieval.corpus import Passage, SearchFilters, has_reference_months, open_corpus
-from scripts.retrieval.keyword import open_keyword_index
-from scripts.retrieval.search import SearchRequest, shown_passages
+from scripts.retrieval.corpus import Passage, open_corpus
+from scripts.retrieval.search import SearchRequest, screened_for_reranking, shown_passages
 from scripts.monitoring import AgentRun, ModelUsage
-from scripts.retrieval.rerank import RERANK_CANDIDATES, rerank_passages
+from scripts.retrieval.rerank import RERANK_CANDIDATES
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 
@@ -62,14 +61,17 @@ def unchanged_bodies(earlier_catalog, catalog, ids):
     return {key for key in ids if earlier[key].text.partition("\n\n")[2] == current[key].text.partition("\n\n")[2]}
 
 
-def collect(case, directory, collection, keyword_path, catalog, client, *, embed_query=None):
-    """Checkpoint each stage with its measurements. A resumed stage keeps its original timing."""
+def collect(case, directory, collection, keyword_path, catalog, reranker, *, embed_query=None):
+    """Run one unfiltered search for the question, ranked by the reranker passed in.
+
+    Checkpoint each stage with its measurements. A resumed stage keeps its original timing.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     with FileLock(str(directory / "collection.lock")):
-        return _collect(case, directory, collection, keyword_path, catalog, client, embed_query)
+        return _collect(case, directory, collection, keyword_path, catalog, reranker, embed_query)
 
 
-def _collect(case, directory, collection, keyword_path, catalog, client, embed_query):
+def _collect(case, directory, collection, keyword_path, catalog, reranker, embed_query):
     path = directory / "rankings.json"
     metrics_path = directory / "collection_metrics.json"
     metrics = read_json(metrics_path) if path.exists() and metrics_path.exists() else {}
@@ -98,31 +100,24 @@ def _collect(case, directory, collection, keyword_path, catalog, client, embed_q
         started = perf_counter()
         ids = ranks["RRF"]
         passages = passages_by_id(catalog, ids)
-        texts = {ref: passages[ref].text for ref in ids}
+        # The reranker reads the same screened text as in the agent's search, so the two are comparable and
+        # nothing unscreened reaches Cohere.
+        query, texts = screened_for_reranking(case["question"], [passages[key] for key in ids])
         # Keep Cohere's whole order (same price as the top five) so a longer list can be compared with the agent's searches.
-        ranks["Rerank"], units = rerank_passages(case["question"], texts, client, top_n=len(ids))
+        ranks["Rerank"], units = reranker(query, texts, top_n=len(ids))
         metrics.update(rerank_extra_ms=(perf_counter() - started) * 1000, rerank_search_units=units)
         save_json(metrics_path, metrics)
         save_json(path, ranks)
     return ranks
 
 
-def search_filters(planned, keyword_path):
-    """The planned search as filters. Months only apply to publishers whose editions are tagged with them."""
-    filters = SearchFilters(source_id=planned.get("source_id"), reference_months=tuple(planned.get("reference_months", ())))
-    if filters.reference_months:
-        with open_keyword_index(keyword_path) as (_, db):
-            if not has_reference_months(db, filters.source_id):
-                raise ValueError(f"{filters.source_id} editions have no reference months. Plan the search without them.")
-    return filters
+def collect_searches(case, searches, directory, collection, keyword_path, reranker):
+    """Run the agent's own search for each planned search of a question, ranked by the reranker passed in.
 
-
-def collect_searches(case, searches, directory, collection, keyword_path):
-    """Run the agent's own search (hybrid, rerank, one passage and the edition's opening kept per month) for each planned search.
-
-    A search with its own query searches with it and reranks on the question plus that focus, as the agent's
-    search tool does; otherwise the question is the query. Saves the passages each search returns, the months
-    with no edition, and the search's cost, so a resumed run reads the cache.
+    A question with more than one planned search is a multi-part question, so each part is ranked on its own
+    focus, as the agent does; a single planned search is ranked on the question plus its focus. A planned search
+    without its own query searches with the question. Saves the passages each search returns, the months with no
+    edition, the search's notes (such as months it could not apply), and its cost, so a resumed run reads the cache.
     """
     path = directory / "searches.json"
     if path.exists():
@@ -131,14 +126,14 @@ def collect_searches(case, searches, directory, collection, keyword_path):
     started = perf_counter()
     returned = []
     for planned in searches:
-        search_filters(planned, keyword_path)  # refuses months the publisher's editions are not tagged with
         request = SearchRequest(planned.get("query", case["question"]), planned.get("source_id"),
                                 tuple(planned.get("reference_months", ())))
-        shown = shown_passages(collection, request, keyword_path, question=case["question"], multi_part=False,
-                               reranker=rerank_passages, run=run)
+        shown = shown_passages(collection, request, keyword_path, question=case["question"],
+                               multi_part=len(searches) > 1, reranker=reranker, run=run)
         if shown.declined:
             raise ValueError(f"{shown.declined} {' '.join(shown.notes)}".strip())
-        returned.append({**planned, "passages": list(shown.passage_ids.values()), "missing_months": shown.missing_months})
+        returned.append({**planned, "passages": list(shown.passage_ids.values()),
+                         "missing_months": shown.missing_months, "notes": shown.notes})
     saved = {"searches": returned, "metrics": {"elapsed_ms": (perf_counter() - started) * 1000,
                                                "rerank_calls": run.rerank_calls,
                                                "rerank_search_units": run.rerank_search_units}}
