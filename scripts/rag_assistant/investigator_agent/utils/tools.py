@@ -11,6 +11,7 @@ from langchain_core.tools import tool
 
 from evals.answer_quality.files import RUN_DIR
 from scripts.indexing.summaries import split_summary
+from scripts.retrieval import refs
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.keyword import ARCHIVE, TOKEN_OPTIONS, keyword_hits, keyword_index_path, open_keyword_index
 from scripts.security_patterns import has_instruction_override, redact_pii
@@ -61,7 +62,8 @@ def get_run_trace(run_id: str) -> dict:
 
 @tool
 def inspect_chunk(run_id: str, source_location: str) -> dict:
-    """Read a passage's archived source using a ref or snapshot:section:paragraph."""
+    """Read a passage's archived source and its neighbours by ref (P2164.page-1.3). An expansion ref (-context,
+    -table, -cellsN) opens the passage it expands."""
     run = _run(run_id, "inspect_chunk")
     if isinstance(run, dict):
         return run
@@ -170,7 +172,7 @@ def _index():
 
 def _document(passage_id, meta, **extra):
     """One archived document as the model sees it: screened, with a ref inspect_chunk can open."""
-    fields = {"ref": f"P{meta['snapshot_id']}.{passage_id.rsplit(':', 1)[-1]}", "title": meta.get("title"),
+    fields = {"ref": refs.passage_ref(passage_id), "title": meta.get("title"),
               "publisher": meta.get("source_id"), "published_on": meta.get("published_on"), **extra}
     if any(has_instruction_override(v) for v in fields.values() if isinstance(v, str)):
         return None

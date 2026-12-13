@@ -1,8 +1,9 @@
 """Read observations from the research agent's JSONL export."""
 
 import json
-import re
 from pathlib import Path
+
+from scripts.retrieval import refs
 
 from .objects import RunTrace
 
@@ -75,8 +76,8 @@ def _group_by_source(run):
     groups = {}
     for ref, p in passages_by_ref(run).items():
         source = p.get("document_id") or p.get("canonical_url") or p.get("title") or ref
-        match = re.fullmatch(r"P\d+\.([\w-]+)\.\d+", ref)
-        section = p.get("section") or (match[1] if match else "body")
+        parsed = refs.parse(ref)
+        section = p.get("section") or (parsed.section if parsed else "body")
         edition = p.get("reference_period") or p.get("edition_id")
         groups.setdefault((p.get("source_id"), source, edition, section), []).append({**p, "ref": ref})
     return groups

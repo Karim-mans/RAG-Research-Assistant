@@ -5,34 +5,39 @@ from io import BytesIO
 import json
 import logging
 from pathlib import Path
-import re
 import sqlite3
 
 from scripts.ingestion.storage import ROOT
 from scripts.retrieval import refs
 
 
-def lookup(location: str, archive=None) -> dict:
-    """Read the local archive when the saved run has no chunk layout."""
-    from scripts.rag_assistant.research_agent.utils.citations import EXPANSIONS
+REF_HELP = ("Use a passage ref such as P2164.page-1.3, or an expansion ref such as P2164.page-1.3-context, "
+             "P2164.page-10-table-1.1-table or P2194.1-cells2.")
+# The archive holds passages, not the agent's readings of them, so an expansion ref opens its passage with a note.
+EXPANSION_NOTES = {
+    **{kind: f"The answer cited this passage expanded by read_context ({what})."
+       for kind, what in ((refs.CONTEXT, "adjacent paragraphs"), (refs.TABLE, "the whole table"))},
+    refs.CELLS: "The answer cited cells that read_workbook_cells read from this workbook passage. The archive can't "
+                "rebuild which ranges were read: the values are in the run's evidence under {ref} "
+                "(get_model_context with that ref).",
+}
 
-    if not re.fullmatch(r"P\d+\.[\w.-]+|\d+:[\w-]+:[1-9]\d*", location):
-        return {"status": "unknown", "detail": "Use a base ref or snapshot:section:paragraph."}
-    # An answer can cite a passage's read_context expansion (P1.4-context, P1.page-2.1-table). The archive
-    # holds the base passage, so open that and say which expansion was cited.
-    parsed = refs.parse(location)
-    expansion = parsed.expansion if parsed and parsed.expansion in EXPANSIONS else None
+
+def lookup(location: str, archive=None) -> dict:
+    """Open a cited ref's passage in the local archive. The saved run has no chunk layout."""
+    ref = refs.parse(location)
+    if ref is None:
+        return {"status": "unknown", "detail": REF_HELP}
     try:
-        path = Path(archive).expanduser() if archive else ROOT / "data/eia.sqlite3"
-        if expansion is None:
-            return inspect(path, location)
-        return {**inspect(path, parsed.passage_ref), "cited_expansion": f"-{expansion}",
-                "expansion_note": "The answer cited this passage expanded by read_context "
-                                  f"({'adjacent paragraphs' if expansion == refs.CONTEXT else 'the whole table'})."}
+        result = inspect(Path(archive).expanduser() if archive else ROOT / "data/eia.sqlite3", ref)
     except Exception:
         # A missing or unreadable archive is optional evidence for the investigation.
         logging.getLogger(__name__).debug("Archive lookup failed for %r", location, exc_info=True)
         return {"status": "unknown", "detail": "The local archive reader was unavailable."}
+    if ref.expansion and result["status"] == "archive_lookup":
+        result |= {"cited_expansion": location.removeprefix(ref.passage_ref),
+                   "expansion_note": EXPANSION_NOTES[ref.expansion].format(ref=location)}
+    return result
 
 
 def saved_table_reader(source):
@@ -114,7 +119,7 @@ def original_excerpt(raw, document, section, paragraphs, locations, start, end):
     return None
 
 
-def inspect(archive: Path, location: str) -> dict:
+def inspect(archive: Path, ref: refs.Ref) -> dict:
     from scripts.ingestion.sections import evidence_sections
     from scripts.indexing.summaries import split_summary
     from scripts.retrieval.corpus import corpus_path, open_corpus
@@ -125,36 +130,20 @@ def inspect(archive: Path, location: str) -> dict:
         passage = evidence_for_model({"text": text})
         return passage["text"] if passage else "[passage omitted]"
 
-    if location.startswith("P"):
-        snapshot, suffix = location[1:].split(".", 1)
-        section, _, _ = suffix.rpartition(".")
-        section = section or "body"
-        paragraph = None
-    else:
-        snapshot, section, number = location.split(":")
-        paragraph = int(number)
-        suffix = None
-
+    # Read the passage's whole section, so its neighbours can be shown too.
     with closing(open_corpus(corpus_path(archive))) as db:
-        rows = db.execute("""
+        chunks = [(key, text, json.loads(metadata)) for key, text, metadata in db.execute("""
             SELECT id, text, metadata FROM passages
             WHERE snapshot_id = ? AND coalesce(json_extract(metadata, '$.section'), 'body') = ?
             ORDER BY position
-        """, (snapshot, section))
-        chunks = []
-        matches = []
-        for key, text, metadata in rows:
-            meta = json.loads(metadata)
-            ordinal = key.rsplit(":", 1)[-1]
-            if ordinal == suffix or (paragraph is not None and meta["paragraph_start"] <= paragraph <= meta["paragraph_end"]):
-                matches.append(len(chunks))
-            chunks.append((key, text, meta))
+        """, (ref.snapshot_id, ref.section))]
+    matches = [i for i, (key, _, _) in enumerate(chunks) if refs.passage_ref(key) == ref.passage_ref]
     if not matches:
         return {"status": "unknown", "detail": "No passage at that location in the local passage export."}
 
     def chunk_view(i):
         key, text, meta = chunks[i]
-        return {"passage_id": key, "ref": f"P{snapshot}.{key.rsplit(':', 1)[-1]}",
+        return {"passage_id": key, "ref": refs.passage_ref(key),
                 "paragraph_start": meta["paragraph_start"], "paragraph_end": meta["paragraph_end"],
                 "text": excerpt(split_summary(text)[0])}
 
@@ -162,19 +151,19 @@ def inspect(archive: Path, location: str) -> dict:
     meta = chunks[first][2]
     neighbors = [i for i in (first - 1, last + 1) if 0 <= i < len(chunks)]
     result = {
-        "status": "archive_lookup", "snapshot_id": int(snapshot), "section": section,
+        "status": "archive_lookup", "snapshot_id": ref.snapshot_id, "section": ref.section,
         "snapshot_hash": meta["content_hash"], "source_url": meta["canonical_url"],
         "indexed_chunks": [chunk_view(i) for i in matches], "neighboring_chunks": [chunk_view(i) for i in neighbors],
         "parsed_excerpt": None, "original_excerpt": None,
     }
     with closing(sqlite3.connect(archive.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         row = db.execute("SELECT document_json, raw_html FROM snapshots WHERE id=? AND content_hash=? AND url=?",
-                         (snapshot, meta["content_hash"], meta["canonical_url"])).fetchone()
+                         (ref.snapshot_id, meta["content_hash"], meta["canonical_url"])).fetchone()
     if row is None:
         return result
     document = json.loads(row[0])
     for name, paragraphs, locations in evidence_sections(document, include_original=True):
-        if name != section:
+        if name != ref.section:
             continue
         # Paragraph numbers are one-based and inclusive. Add one on either side for boundary inspection.
         start = max(0, chunks[first][2]["paragraph_start"] - 2)
@@ -183,7 +172,7 @@ def inspect(archive: Path, location: str) -> dict:
             {"paragraph": i + 1, "location": locations[i] if locations else f"paragraph {i + 1}",
              "text": excerpt(paragraphs[i])} for i in range(start, end)
         ]
-        original = original_excerpt(row[1], document, section, paragraphs, locations, start, end)
+        original = original_excerpt(row[1], document, ref.section, paragraphs, locations, start, end)
         if original:
             result["original_excerpt"] = {**original, "text": excerpt(original["text"])}
         break

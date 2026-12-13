@@ -112,18 +112,76 @@ class DiagnosticToolsTest(unittest.TestCase):
                                          working_run_dir=baseline), expected)
 
 
-class ExpandedRefLookupTest(unittest.TestCase):
-    def test_an_expanded_ref_opens_its_base_passage(self):
+class RefLookupTest(unittest.TestCase):
+    """The investigator opens a cited ref in a tiny corpus, next to an archive whose snapshots table is empty."""
+
+    def setUp(self):
+        import sqlite3
+        from scripts.retrieval.corpus import Passage, save_corpus
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.archive = root / "eia.sqlite3"
+        with sqlite3.connect(self.archive) as db:
+            db.execute("CREATE TABLE snapshots(id INTEGER, content_hash TEXT, url TEXT, document_json TEXT, raw_html BLOB)")
+
+        def passage(document, snapshot, position, text, section=None):
+            meta = {"snapshot_id": snapshot, "source_id": document.split(":")[0], "content_hash": "hash",
+                    "canonical_url": f"https://example.org/{snapshot}", "paragraph_start": 1, "paragraph_end": 1}
+            return Passage(f"{document}:{snapshot}:hash:{position}", text, meta | ({"section": section} if section else {}))
+
+        workbook = "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/nov26_base.xlsx:hash"
+        save_corpus(root / "eia.passages.sqlite3", [
+            passage("eia_news:1", 123, "3", "Stocks fell."),
+            passage("eia_news:1", 123, "4", "Stocks fell 2 percent."),
+            passage("eia_news:1", 123, "5", "Prices rose."),
+            passage("bls:cpi", 2215, "page-8-table-2.1", "All items | 3.0", "page-8-table-2"),
+            passage(workbook, 2194, "1", "Sheet 2tab, Henry Hub spot price"),
+        ])
+
+    def lookup(self, location):
         from scripts.rag_assistant.investigator_agent.utils import archive_chunk
 
-        with patch.object(archive_chunk, "inspect", return_value={"status": "archive_lookup"}) as inspected:
-            context = archive_chunk.lookup("P123.4-context")
-            table = archive_chunk.lookup("P2215.page-8-table-2.1-table")
-            plain = archive_chunk.lookup("P2215.page-8-table-2.1")
-        self.assertEqual([c.args[1] for c in inspected.call_args_list],
-                         ["P123.4", "P2215.page-8-table-2.1", "P2215.page-8-table-2.1"])
-        self.assertEqual((context["cited_expansion"], table["cited_expansion"]), ("-context", "-table"))
-        self.assertNotIn("cited_expansion", plain)
+        return archive_chunk.lookup(location, self.archive)
+
+    def test_a_passage_ref_opens_its_passage_and_its_neighbours(self):
+        found = self.lookup("P123.4")
+        self.assertEqual(found["status"], "archive_lookup")
+        self.assertEqual([c["ref"] for c in found["indexed_chunks"]], ["P123.4"])
+        self.assertEqual([c["ref"] for c in found["neighboring_chunks"]], ["P123.3", "P123.5"])
+        self.assertNotIn("cited_expansion", found)
+
+    def test_each_expansion_opens_its_passage_and_names_the_cited_expansion(self):
+        for location, passage, expansion in (("P123.4-context", "P123.4", "-context"),
+                                             ("P2215.page-8-table-2.1-table", "P2215.page-8-table-2.1", "-table"),
+                                             ("P2194.1-cells2", "P2194.1", "-cells2")):
+            with self.subTest(location):
+                found = self.lookup(location)
+                self.assertEqual([c["ref"] for c in found["indexed_chunks"]], [passage])
+                self.assertEqual(found["cited_expansion"], expansion)
+
+    def test_a_cells_expansion_points_to_the_runs_evidence_for_the_values(self):
+        # Which ranges were read is not in the archive, only in the run's evidence under the cited ref.
+        note = self.lookup("P2194.1-cells2")["expansion_note"]
+        self.assertIn("read_workbook_cells", note)
+        self.assertIn("P2194.1-cells2", note)
+        self.assertIn("get_model_context", note)
+
+    def test_the_old_location_form_is_rejected_with_a_request_for_a_ref(self):
+        rejected = self.lookup("123:body:4")
+        self.assertEqual(rejected["status"], "unknown")
+        self.assertIn("passage ref", rejected["detail"])
+        self.assertNotIn("snapshot:section:paragraph", rejected["detail"])
+
+    def test_a_ref_with_no_passage_is_reported(self):
+        for location in ("P123.9", "P999.1-cells0"):
+            with self.subTest(location):
+                missing = self.lookup(location)
+                self.assertEqual(missing["status"], "unknown")
+                self.assertIn("No passage", missing["detail"])
+                self.assertNotIn("cited_expansion", missing)
+
+    def test_the_tool_description_names_refs_only(self):
+        self.assertNotIn("snapshot:section:paragraph", tools.inspect_chunk.description)
 
 
 class ArchivedTableTest(unittest.TestCase):
