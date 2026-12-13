@@ -75,7 +75,7 @@ Optional LangSmith traces carry run metadata, stage timings, token counts and re
 - The research agent is a hand-written LangGraph state machine. The model picks tools and arguments, and the graph sets the rules (search first, four retrieval steps, then finish), so each run's cost and length are predictable. [nodes.py](scripts/rag_assistant/research_agent/utils/nodes.py)
 - Citations are checked in code. The agent returns structured claims with exact quotes, and the answer is built only from claims whose quotes match the source word for word. The agent gets one repair; if that fails too, the run ends as a citation failure and shows no answer. An answer that states a gap says what is missing and why the evidence cannot settle it. [citations.py](scripts/rag_assistant/research_agent/utils/citations.py)
 - A second agent diagnoses failures. The investigator reads the saved run, names the failing stage and can search the whole archive to tell a document the archive lacks from one the agent missed. Only retrieval and citation faults get a retry, and a hint that copies a figure from the reference answer is withheld. [investigator_agent/](scripts/rag_assistant/investigator_agent/)
-- Cohere reranks the 40 fused candidates of each search. On the development questions, reranked top fives score nDCG@5 0.677 against 0.454 for RRF alone (see [Retrieval](#retrieval)).
+- Cohere reranks the 40 fused candidates of each search. On the development questions, reranked top fives score nDCG@5 0.660 against 0.442 for RRF alone (see [Retrieval](#retrieval)).
 - A search keeps five passages and at most two from any one document, so one long document cannot fill the results. A search that names months is exempt, because it already names its documents and keeps each month's best passage plus that edition's opening passage.
 - The publisher in the search tool is a fixed list with a description of each source, and a Bank of England or Federal Reserve document is tagged with the month of its meeting, so a month search reaches the right statement, minutes or summary.
 - One search path with metadata filters (publisher, date, reference month) replaced custom per-release readers and every hardcoded publication name. Filtering Chroma by passage ID cut filtered queries from 3.5 to 8 seconds to under one.
@@ -89,7 +89,7 @@ Two evaluations have results for this version: the whole assistant and retrieval
 | Evaluation | What it checks | Size | Latest result |
 | --- | --- | --- | --- |
 | Whole assistant | The final answer after research, review and any retry | 80 questions in three splits | Release split, three repeats of 20 questions: 51 of 60 final answers passed |
-| Retrieval | Whether search puts the needed passages in the top five | 36 fully judged development questions | Reranked top five: nDCG@5 0.677, Hit@5 0.833 |
+| Retrieval | Whether search puts the needed passages in the top five | 36 fully judged development questions | Reranked top five: nDCG@5 0.660, Hit@5 0.833 |
 
 How each evaluation works, and how to rerun it, is in the [evaluation guide](docs/evaluation.md), which also covers the answer-quality, research-agent and investigator evaluations. Those three have not been run on this version, so no results are shown for them. Per-question outcomes, Git revisions, models and rubric versions for the whole-assistant and retrieval results are in the [scorecard](docs/evaluation-results.json).
 
@@ -118,19 +118,19 @@ A judge grades each pooled passage for relevance and for which of the question's
 
 | Method | nDCG@5 | Hit@5 | Capped recall@5 | Required facts covered | All facts of a question |
 | --- | --- | --- | --- | --- | --- |
-| BM25 | 0.388 | 0.556 | 0.338 | 0.400 (25 of 72) | 0.222 |
-| Dense | 0.428 | 0.528 | 0.299 | 0.361 (21 of 72) | 0.194 |
-| RRF (BM25 + dense) | 0.454 | 0.694 | 0.401 | 0.509 (31 of 72) | 0.306 |
-| **RRF + Cohere rerank** | **0.677** | **0.833** | **0.551** | **0.655 (45 of 72)** | **0.444** |
+| BM25 | 0.389 | 0.556 | 0.338 | 0.400 (25 of 72) | 0.222 |
+| Dense | 0.417 | 0.500 | 0.290 | 0.347 (20 of 72) | 0.194 |
+| RRF (BM25 + dense) | 0.442 | 0.667 | 0.392 | 0.495 (30 of 72) | 0.306 |
+| **RRF + Cohere rerank** | **0.660** | **0.833** | **0.532** | **0.623 (43 of 72)** | **0.389** |
 
 Capped recall@5 counts the passages in the top five that support a required fact, divided by five or by the number of supporting passages in the judged pool, whichever is smaller. Monthly releases repeat the same figures, so most questions have more than five supporting passages and plain recall@5 could not reach 1 even for a perfect top five. Required facts covered is a mean over questions; the count in brackets pools the facts of all 36 questions.
 
-The agent does not run one unfiltered search. It runs one search per part of a question, publisher and month. The evaluation runs the searches that a well-behaved agent would make for each question ([searches.py](evals/benchmarks/searches.py), written from the question alone) and pools the passages they return, then compares that pool with a single reranked search cut to the same number of passages:
+The agent does not run one unfiltered search. It runs one search per part of a question, publisher and month. The evaluation runs the searches that a well-behaved agent would make for each question ([searches.py](evals/benchmarks/searches.py), written from the question alone) through the agent's own search code and pools the passages they return. As in the agent, each part of a multi-part question is ranked on its own query. The pool is compared with a single reranked search cut to the same number of passages:
 
 | Passages read | Searches | Hit | Required facts covered | All facts of a question |
 | --- | --- | --- | --- | --- |
-| Planned searches (7.6 passages on average) | 1.7 per question | 0.972 | 0.907 (65 of 72) | 0.833 |
-| One reranked search, same number of passages | 1 | 0.861 | 0.692 (48 of 72) | 0.500 |
+| Planned searches (8.3 passages on average) | 1.7 per question | 0.972 | 0.898 (64 of 72) | 0.833 |
+| One reranked search, same number of passages | 1 | 0.861 | 0.722 (51 of 72) | 0.583 |
 
 The planned searches read more of the archive than one search does, and they are the searches written for these questions, not the searches the agent chose in a run. The agent's own searches are scored through the whole-assistant evaluation.
 
@@ -142,7 +142,7 @@ The correctness rubric separates what the question asks for from optional detail
 
 - The judge and the answer model are the same model, and no answer has a human grade. A judge from a different model family, or human grades on a sample, would show whether the judge is too kind.
 - Results are small samples. The release result is 20 questions repeated three times, and its interval comes from resampling those 20 questions. Nine of them failed at least once, so a single run says little about any one question.
-- The retrieval figures are on development questions, which the retrieval changes were tuned on, and every grade there is from the LLM judge. Even the planned searches missed 7 of the 72 required facts.
+- The retrieval figures are on development questions, which the retrieval changes were tuned on, and every grade there is from the LLM judge. Even the planned searches missed 8 of the 72 required facts.
 - Failures of the release runs are split evenly between retrieval, a fact present only as figures in the context, and answers that had every fact. The experimental pre-answer coverage check is off by default; a development test did not show a net gain.
 - The research agent, the investigator and every judge use the same OpenAI model, gpt-6-luna. A stronger reasoning model has not been tried.
 - The research-agent and investigator evaluations need calibrating before they are run on this version: their judged metrics have not been checked against human grades.

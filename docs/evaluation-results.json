@@ -597,11 +597,11 @@
   },
   "retrieval": {
     "split": "development",
-    "configuration": "9b9166ee8b0e26dc96bb",
-    "scorecard": "data/retrieval-eval/9b9166ee8b0e26dc96bb/scorecard-acd83cbb8200e1ada55f.json",
-    "date_utc": "2026-12-04",
-    "git_revision": "6f8ca41",
-    "version_note": "One run on the development questions, which the retrieval changes were tuned on. Every grade comes from an LLM judge (gpt-6-luna); there are no human grades. Grades from earlier runs were reused where the passage text below its heading was unchanged.",
+    "configuration": "2e62ad3f21606685911d",
+    "scorecard": "data/retrieval-eval/2e62ad3f21606685911d/scorecard-7f8fd90b02a28705c7b1.json",
+    "date_utc": "2026-12-13",
+    "git_revision": "52a6d61",
+    "version_note": "One run on the development questions, which the retrieval changes were tuned on. The planned searches run through the agent's own search module, and the single search ranks the same screened text the agent's search sends to Cohere. Every grade comes from an LLM judge (gpt-6-luna); there are no human grades. Grades from an earlier run on the same index were reused. The code was this revision plus an uncommitted change that counts the vector collection once per process; it does not change any result.",
     "index_chroma_collection": "22ab8af0-5342-453d-99c3-1316c44c59b3",
     "index_passages": 217960,
     "embedding": "text-embedding-3-small",
@@ -613,16 +613,16 @@
     "eligible_questions": 37,
     "fully_judged_questions": 36,
     "unjudged_questions": [
-      "dual-mandate-vs-uk"
+      "texas-california-solar"
     ],
     "required_facts_in_fully_judged_questions": 72,
     "grades_by_source": {
-      "LLM": 1523,
+      "LLM": 1539,
       "human": 0
     },
     "means_over_fully_judged_questions": {
       "BM25": {
-        "nDCG@5": 0.388,
+        "nDCG@5": 0.389,
         "Hit@5": 0.556,
         "MRR@5": 0.362,
         "Capped recall@5": 0.338,
@@ -630,52 +630,52 @@
         "All facts@5": 0.222
       },
       "Dense": {
-        "nDCG@5": 0.428,
-        "Hit@5": 0.528,
-        "MRR@5": 0.333,
-        "Capped recall@5": 0.299,
-        "Fact coverage@5": 0.361,
+        "nDCG@5": 0.417,
+        "Hit@5": 0.5,
+        "MRR@5": 0.305,
+        "Capped recall@5": 0.29,
+        "Fact coverage@5": 0.347,
         "All facts@5": 0.194
       },
       "RRF": {
-        "nDCG@5": 0.454,
-        "Hit@5": 0.694,
-        "MRR@5": 0.414,
-        "Capped recall@5": 0.401,
-        "Fact coverage@5": 0.509,
+        "nDCG@5": 0.442,
+        "Hit@5": 0.667,
+        "MRR@5": 0.405,
+        "Capped recall@5": 0.392,
+        "Fact coverage@5": 0.495,
         "All facts@5": 0.306
       },
       "Rerank": {
-        "nDCG@5": 0.677,
+        "nDCG@5": 0.66,
         "Hit@5": 0.833,
-        "MRR@5": 0.65,
-        "Capped recall@5": 0.551,
-        "Fact coverage@5": 0.655,
-        "All facts@5": 0.444
+        "MRR@5": 0.635,
+        "Capped recall@5": 0.532,
+        "Fact coverage@5": 0.623,
+        "All facts@5": 0.389
       }
     },
     "required_facts_covered_by_top_five": {
       "BM25": 25,
-      "Dense": 21,
-      "RRF": 31,
-      "Rerank": 45
+      "Dense": 20,
+      "RRF": 30,
+      "Rerank": 43
     },
     "agent_planned_searches_over_fully_judged_questions": {
       "Planned searches": {
-        "passages_per_question": 7.639,
+        "passages_per_question": 8.333,
         "searches_per_question": 1.722,
         "Hit": 0.972,
-        "Fact coverage": 0.907,
+        "Fact coverage": 0.898,
         "All facts": 0.833,
-        "facts_covered": 65
+        "facts_covered": 64
       },
       "Rerank, same count": {
-        "passages_per_question": 7.639,
+        "passages_per_question": 8.333,
         "searches_per_question": 1.722,
         "Hit": 0.861,
-        "Fact coverage": 0.692,
-        "All facts": 0.5,
-        "facts_covered": 48
+        "Fact coverage": 0.722,
+        "All facts": 0.583,
+        "facts_covered": 51
       }
     }
   },
