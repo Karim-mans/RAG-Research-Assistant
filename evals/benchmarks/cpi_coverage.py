@@ -11,6 +11,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import ToolMessage
 
 from scripts.ingestion.storage import ROOT
+from scripts.retrieval import refs
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.keyword import keyword_index_path, open_keyword_index
 from scripts.security_patterns import evidence_for_model
@@ -75,7 +76,7 @@ def edition_openings(db, publisher, months):
         for snapshot in snapshots:
             key, text, metadata = db.execute("SELECT id, text, metadata FROM passages WHERE snapshot_id=? "
                                              "ORDER BY position LIMIT 1", (snapshot,)).fetchone()
-            found[f"P{snapshot}.{key.rsplit(':', 1)[-1]}"] = {**json.loads(metadata), "text": text, "reference_period": month}
+            found[refs.passage_ref(key)] = {**json.loads(metadata), "text": text, "reference_period": month}
         if not snapshots:
             gaps.append(f"{month}: no indexed edition from {publisher} reports on this month")
     return found, ", ".join(gaps)

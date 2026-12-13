@@ -10,6 +10,8 @@ from openai import OpenAI
 from pydantic import BaseModel
 
 from evals.benchmarks.cases import ROOT, active_catalog, open_catalog
+from scripts.indexing.summaries import split_summary
+from scripts.retrieval import refs
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 
@@ -36,26 +38,27 @@ from forecasts, quantities from rates, and association from causation. Use a des
 id and the supplied source labels. Never infer corpus-wide absence from selected passages."""
 
 
-def source_pack(db, selectors):
+def source_pack(db, sources):
+    """The passages behind the given refs, labelled S1, S2, ..., as the drafting model will see them."""
     pack = {}
-    for i, selector in enumerate(selectors, 1):
-        sid, _, suffix = selector.partition(":")
-        if not sid.isdecimal() or not suffix:
-            raise ValueError(f"Use snapshot:suffix for a source, received {selector!r}")
-        rows = db.execute("SELECT id, text, metadata FROM passages WHERE snapshot_id = ?", (int(sid),))
-        for key, text, raw in rows:
-            if key.rsplit(":", 1)[-1] != suffix:
-                continue
-            meta = json.loads(raw)
-            original = " ".join(text.split())
-            cleaned = redact_pii(original)
-            if has_instruction_override(cleaned):
-                raise ValueError(f"Review source {selector} locally before drafting")
-            pack[f"S{i}"] = dict(key=key, document=meta["document_id"], title=meta["title"],
-                                 published_on=meta.get("published_on"), text=cleaned, original=original)
-            break
-        else:
-            raise ValueError(f"No archived passage for {selector}")
+    for i, ref in enumerate(sources, 1):
+        if refs.parse(ref) is None:
+            # The old snapshot:suffix selector (33:1) names the passage P33.1.
+            snapshot, sep, position = ref.partition(":")
+            example = f"P{snapshot}.{position}" if sep and snapshot.isdecimal() and position else "P33.1"
+            raise ValueError(f"Give each source as a passage ref, such as {example}; received {ref!r}")
+        passage = refs.find_passage(db, ref)
+        if passage is None:
+            raise ValueError(f"No archived passage for {ref}")
+        # The agents never see a passage's summary line, so neither does the drafting model.
+        text, _summary = split_summary(passage.text)
+        original = " ".join(text.split())
+        cleaned = redact_pii(original)
+        if has_instruction_override(cleaned):
+            raise ValueError(f"Review source {ref} locally before drafting")
+        meta = passage.metadata
+        pack[f"S{i}"] = dict(key=passage.id, document=meta["document_id"], title=meta["title"],
+                             published_on=meta.get("published_on"), text=cleaned, original=original)
     if len({s["document"] for s in pack.values()}) < 2:
         raise ValueError("Choose at least two distinct documents for a synthesis question")
     return pack
@@ -80,7 +83,7 @@ def candidate(draft, pack, family):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", action="append", required=True, help="Repeat with snapshot:suffix, e.g. 33:1")
+    parser.add_argument("--source", action="append", required=True, help="A passage ref; repeat for each source, e.g. P33.1")
     parser.add_argument("--family", required=True, help="Benchmark question family")
     parser.add_argument("--model", help="Defaults to RAG_DRAFT_MODEL or gpt-4.1-mini")
     args = parser.parse_args()

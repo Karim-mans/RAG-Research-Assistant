@@ -21,7 +21,7 @@ from tests.offline_search import tiny_index
 def edition(sid, source, month, text, **meta):
     """One passage of an edition that reports on month (None for an untagged publication)."""
     tags = {"reference_period": month} if month else {}
-    return Passage(f"{source}:{sid}:1", text, {"source_id": source, "snapshot_id": sid, "title": f"Release {sid}",
+    return Passage(f"{source}:{sid}:hash:1", text, {"source_id": source, "snapshot_id": sid, "title": f"Release {sid}",
                    "canonical_url": f"https://example.org/{sid}", "published_on": "2026-01-01", **tags, **meta})
 
 
@@ -50,14 +50,14 @@ class ReferenceMonthTests(unittest.TestCase):
     def test_hybrid_search_stays_within_the_edition_and_labels_its_month(self):
         collection = Mock()
         collection.count.return_value = 5
-        collection.query.return_value = {"ids": [["bls:1:1"]], "documents": [["US consumer prices rose in January"]],
+        collection.query.return_value = {"ids": [["bls:1:hash:1"]], "documents": [["US consumer prices rose in January"]],
                                          "metadatas": [[{"snapshot_id": 1, "source_id": "bls"}]], "distances": [[0.2]]}
         result = hybrid_search(collection, "consumer prices", self.keywords,
                                filters=SearchFilters("bls", reference_months=("2025-01",)))
         # The vector branch is restricted by passage ID, which Chroma answers far faster than a metadata filter.
-        self.assertEqual(collection.query.call_args.kwargs["ids"], ["bls:1:1"])
+        self.assertEqual(collection.query.call_args.kwargs["ids"], ["bls:1:hash:1"])
         self.assertNotIn("where", collection.query.call_args.kwargs)
-        self.assertEqual([hit.id for hit in result.keyword], ["bls:1:1"])
+        self.assertEqual([hit.id for hit in result.keyword], ["bls:1:hash:1"])
         self.assertEqual({hit.metadata["reference_period"] for hit in result.fused}, {"2025-01"})
         # No edition for the month: neither branch searches anything.
         collection.query.reset_mock()

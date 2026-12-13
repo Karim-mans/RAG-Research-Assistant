@@ -43,10 +43,10 @@ uv run --group eval python -m evals.answer_quality.summary --run-dir data/answer
 ## Adding and reviewing questions
 
 1. Save naturally worded questions and failures from Studio when available. Keep their original wording and record the origin. For gaps in coverage, choose two or more archived documents that address different parts of the same problem.
-2. Draft the question, one reference fact per piece of evidence, and the conclusion an analyst should draw. For a paid AI-assisted draft, the following command takes the October and December heating outlook passages and prints a JSON candidate. The `--source` values are snapshot ID and passage suffix. Each run sends the selected screened passages to the drafting model. Set `RAG_DRAFT_MODEL` or pass `--model` to change it.
+2. Draft the question, one reference fact per piece of evidence, and the conclusion an analyst should draw. For a paid AI-assisted draft, the following command takes the October and December heating outlook passages and prints a JSON candidate. The `--source` values are passage refs, as answers and investigations show them; the summary line of a news passage is left out, as the agents leave it out. Each run sends the selected screened passages to the drafting model. Set `RAG_DRAFT_MODEL` or pass `--model` to change it.
 
    ```sh
-   uv run python -m evals.benchmarks.draft --family winter-heating --source 33:1 --source 8:1
+   uv run python -m evals.benchmarks.draft --family winter-heating --source P33.1 --source P8.1
    ```
 
 3. Read the full sources before accepting a draft. Check geography, dates, units, direction, and whether a figure was forecast or observed. For a comparison, try answering from just one release. If that covers the entire question, revise the question or classify it as a single-document case. Accept equivalent wording or evidence in the agent’s answer.

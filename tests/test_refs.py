@@ -86,6 +86,47 @@ class ParseTests(unittest.TestCase):
                 self.assertIsNone(refs.parse(text))
 
 
+class FindTests(unittest.TestCase):
+    """Finding a ref's passage in a tiny corpus written to a temporary folder."""
+
+    def setUp(self):
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
+
+        path = Path(self.enterContext(TemporaryDirectory())) / "eia.passages.sqlite3"
+        workbook = "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/nov26_base.xlsx:hash"
+        rows = [("eia_news:68485:1", 1, "1", "Stocks\nEIA · 1 May 2026\nSummary: Stocks fell.\n\nStocks fell."),
+                ("eia_news:68485:1", 1, "11", "Stocks\n\nPrices rose."),
+                ("bls:cpi", 2164, "page-10-table-1.1", "Table 1\n\nAll items | 3.0"),
+                (workbook, 2194, "1", "Sheet 2tab\n\nHenry Hub spot price")]
+        save_corpus(path, [Passage(f"{document}:{snapshot}:hash:{position}", text,
+                                   {"snapshot_id": snapshot, "source_id": document.split(":")[0]})
+                           for document, snapshot, position, text in rows])
+        self.db = self.enterContext(closing(open_corpus(path)))
+
+    def test_a_passage_ref_finds_its_stored_passage(self):
+        found = refs.find_passage(self.db, "P1.1")
+        # The stored row, summary line included: stripping it is the caller's choice.
+        self.assertEqual(found.id, "eia_news:68485:1:1:hash:1")
+        self.assertEqual(found.text, "Stocks\nEIA · 1 May 2026\nSummary: Stocks fell.\n\nStocks fell.")
+        self.assertEqual(found.metadata, {"snapshot_id": 1, "source_id": "eia_news"})
+        self.assertEqual(refs.find_passage(self.db, "P1.11").text, "Stocks\n\nPrices rose.")
+
+    def test_an_expansion_ref_finds_the_passage_it_expands(self):
+        expected = {"P1.1-context": "eia_news:68485:1:1:hash:1",
+                    "P2164.page-10-table-1.1-table": "bls:cpi:2164:hash:page-10-table-1.1",
+                    "P2194.1-cells2": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/nov26_base.xlsx:hash:2194:hash:1"}
+        for ref, passage_id in expected.items():
+            with self.subTest(ref):
+                self.assertEqual(refs.find_passage(self.db, ref).id, passage_id)
+
+    def test_a_ref_with_no_passage_or_text_that_is_not_a_ref_finds_nothing(self):
+        for text in ("P1.2", "P3.1", "P2164.page-1.1", "P1.1-summary", "33:1", ""):
+            with self.subTest(text):
+                self.assertIsNone(refs.find_passage(self.db, text))
+
 
 class InTextTests(unittest.TestCase):
     def test_every_ref_in_free_text_is_found_whole(self):

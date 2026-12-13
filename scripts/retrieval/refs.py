@@ -5,7 +5,10 @@ passage ID). The format is frozen: saved runs, benchmark references and investig
 """
 
 from dataclasses import dataclass
+import json
 import re
+
+from scripts.retrieval.corpus import Passage
 
 # Expansions: extra readings the agent takes from a shown passage, each cited by its own ref (P1.4-context).
 CONTEXT, TABLE, CELLS = "context", "table", "cells"  # neighbouring paragraphs, whole table, chosen workbook cells
@@ -59,3 +62,17 @@ def parse(text):
     if expansion and expansion.startswith(CELLS):
         expansion, reading = CELLS, int(expansion.removeprefix(CELLS))
     return Ref(int(snapshot_id), position, section, f"P{snapshot_id}.{position}", expansion, reading)
+
+
+def find_passage(db, ref):
+    """The corpus row of a ref's passage (an expansion ref finds the passage it expands), or None.
+
+    The text is as stored, summary line included. None also when the text isn't a ref.
+    """
+    parsed = parse(ref)
+    if parsed is None:
+        return None
+    # A passage ID ends in ":<position>"; matching the whole last segment keeps P1.1 from finding position 11.
+    row = db.execute("SELECT id, text, metadata FROM passages WHERE snapshot_id = ? AND substr(id, -?) = ?",
+                     (parsed.snapshot_id, len(parsed.position) + 1, f":{parsed.position}")).fetchone()
+    return Passage(row[0], row[1], json.loads(row[2])) if row else None

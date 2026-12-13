@@ -8,10 +8,12 @@ import re
 from langchain_core.messages import HumanMessage, ToolMessage
 
 from scripts.rag_assistant.steps import RETRY_STAGES, repeats_reference
+from scripts.retrieval.refs import REF_IN_TEXT
 from scripts.security_patterns import has_instruction_override
 
-# Passage refs such as P2181.page-1.1 or P325.1, and the IDs of saved searches and model calls.
-IDS = re.compile(r"\bP\d+\.[\w-]+(?:\.[\w-]+)*|\bsearch-\d+\b|\bcall-\d+\b")
+# Every ref the ref module can build (P2181.page-1.1, P325.1-context, P2194.1-cells2), and the IDs of saved
+# searches and model calls.
+IDS = re.compile(rf"{REF_IN_TEXT.pattern}|\bsearch-\d+\b|\bcall-\d+\b")
 
 
 def diagnosis_text(diagnosis):

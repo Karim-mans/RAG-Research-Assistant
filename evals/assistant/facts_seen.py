@@ -2,7 +2,7 @@
 
 Each fact of a benchmark case is anchored to the passage that states it. A fact is:
 
-- seen: its passage (or an expansion of it) was in the model's context, or its quote was in a passage of the
+- seen: its passage (or any expansion of it) was in the model's context, or its quote was in a passage of the
   same document
 - figures: neither, but every number in the fact sits in one context passage; another passage may state the
   same fact, so this needs a manual read
@@ -12,22 +12,16 @@ Each fact of a benchmark case is anchored to the passage that states it. A fact 
 import json
 import re
 
-from scripts.rag_assistant.research_agent.utils.citations import EXPANSIONS, comparable, contains
-from scripts.retrieval.refs import parse
+from scripts.rag_assistant.research_agent.utils.citations import comparable, contains
+from scripts.retrieval.refs import parse, passage_ref
 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
-def ref_of(passage_id):
-    """The ref the model sees for a passage ID (`...:<snapshot_id>:<hash>:<position>`), as `refs.passage_ref` builds it."""
-    parts = passage_id.split(":")
-    return f"P{parts[-3]}.{parts[-1]}"
-
-
 def base_ref(ref):
-    """An expanded read (`-context`, `-table`) stands for the passage it was expanded from."""
+    """An expansion (neighbouring paragraphs, whole table, workbook cells) stands for the passage it expands."""
     parsed = parse(ref)
-    return parsed.passage_ref if parsed and parsed.expansion in EXPANSIONS else ref
+    return parsed.passage_ref if parsed else ref
 
 
 def context_passages(context):
@@ -57,7 +51,7 @@ def has_numbers(text, wanted):
 
 
 def fact_status(passage_ids, quotes, fact, passages):
-    refs = {ref_of(p) for p in passage_ids}
+    refs = {passage_ref(p) for p in passage_ids}
     if refs & {base_ref(ref) for ref in passages}:
         return "seen"
     # A quote is checked only in the same document: short quotes like "all items index increased 2.4 percent"
