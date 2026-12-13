@@ -15,10 +15,10 @@ from filelock import FileLock
 from pydantic import BaseModel
 
 from scripts.indexing.summaries import split_summary
-from scripts.rag_assistant.research_agent.utils.evidence import passage_ref, search_evidence
 from scripts.retrieval.hybrid import hybrid_search
 from scripts.retrieval.corpus import Passage, SearchFilters, has_reference_months, open_corpus
 from scripts.retrieval.keyword import open_keyword_index
+from scripts.retrieval.search import shown_passages
 from scripts.monitoring import AgentRun, ModelUsage
 from scripts.retrieval.rerank import RERANK_CANDIDATES, rerank_passages
 from scripts.security_patterns import has_instruction_override, redact_pii
@@ -107,18 +107,6 @@ def _collect(case, directory, collection, keyword_path, catalog, client, embed_q
     return ranks
 
 
-class RecordingRun(AgentRun):
-    """An agent run that also remembers which passage each short ref stands for."""
-
-    def __init__(self):
-        super().__init__(model="retrieval-eval")
-        self.passages = {}
-
-    def record_search(self, result):
-        super().record_search(result)
-        self.passages.update((passage_ref(hit), hit.id) for hit in result.fused)
-
-
 def search_filters(planned, keyword_path):
     """The planned search as filters. Months only apply to publishers whose editions are tagged with them."""
     filters = SearchFilters(source_id=planned.get("source_id"), reference_months=tuple(planned.get("reference_months", ())))
@@ -139,15 +127,15 @@ def collect_searches(case, searches, directory, collection, keyword_path):
     path = directory / "searches.json"
     if path.exists():
         return read_json(path)
-    run = RecordingRun()
+    run = AgentRun(model="retrieval-eval")
     started = perf_counter()
     returned = []
     for planned in searches:
         query = planned.get("query", case["question"])
         rank_query = case["question"] if query == case["question"] else f"{case['question']}\nSearch focus: {query}"
-        found, _, missing = search_evidence(collection, query, keyword_path, search_filters(planned, keyword_path),
-                                            run=run, reranker=rerank_passages, rank_query=rank_query)
-        returned.append({**planned, "passages": [run.passages[ref] for ref in found], "missing_months": missing})
+        shown = shown_passages(collection, query, keyword_path, search_filters(planned, keyword_path),
+                               reranker=rerank_passages, run=run, rank_query=rank_query)
+        returned.append({**planned, "passages": list(shown.passage_ids.values()), "missing_months": shown.missing_months})
     saved = {"searches": returned, "metrics": {"elapsed_ms": (perf_counter() - started) * 1000,
                                                "rerank_calls": run.rerank_calls,
                                                "rerank_search_units": run.rerank_search_units}}

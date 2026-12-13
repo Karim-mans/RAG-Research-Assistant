@@ -16,12 +16,11 @@ from scripts.indexing.embeddings import MODEL
 from scripts.ingestion.common import document
 from scripts.ingestion.evidence import prepare_files
 from scripts.ingestion.storage import prepare_database, store_article, store_asset
-from scripts.monitoring import AgentRun
-from scripts.rag_assistant.research_agent.utils import evidence
 from scripts.rag_assistant.research_agent.utils.citations import cited_answer, quoted_in
 from scripts.rag_assistant.research_agent.utils.objects import Claim, Finish
 from scripts.retrieval.corpus import open_corpus, opening_passage, save_corpus
 from scripts.retrieval.hybrid import Hit
+from scripts.retrieval.search import evidence_record
 from scripts.security_patterns import evidence_for_model
 
 SUMMARY = "Quarterly gas storage report: inventories reached a record 9,999 Bcf."
@@ -193,7 +192,7 @@ class SummaryIsNotEvidenceTests(unittest.TestCase):
         return Hit("n:1:h:1", summaries.with_summary(self.TEXT, SUMMARY), meta)
 
     def test_a_quote_from_the_summary_is_rejected_by_the_citation_check(self):
-        source = evidence.evidence_record(self.hit())
+        source = evidence_record(self.hit())
         self.assertEqual(source["text"], self.TEXT)
         self.assertTrue(quoted_in("Inventories reached 400 Bcf.", source))
         self.assertFalse(quoted_in("record 9,999 Bcf", source))
@@ -205,21 +204,12 @@ class SummaryIsNotEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact supporting quote"):
             cited_answer(draft, {"P1.1": source})
 
-    def test_the_reranker_reads_the_summary_but_the_model_does_not(self):
-        source = evidence.evidence_record(self.hit())
+    def test_the_answer_model_never_sees_the_summary(self):
+        # The reranker does read it: see tests/test_search.py.
+        source = evidence_record(self.hit())
         self.assertEqual(source["summary"], SUMMARY)
         self.assertNotIn("9,999", evidence_for_model(source)["text"])
         self.assertNotIn("summary", evidence_for_model(source))
-        sent = []
-
-        def reranker(query, passages, *, top_n):
-            sent.extend(passages.values())
-            return list(passages)[:top_n], 1
-        ranked = evidence.rank_evidence("gas storage", {"P1.1": source}, reranker=reranker, run=AgentRun("test"))
-        document_sent, = sent
-        self.assertIn(summaries.SUMMARY_PREFIX + SUMMARY, document_sent)
-        self.assertEqual(list(ranked), ["P1.1"])
-        self.assertNotIn(SUMMARY, ranked["P1.1"]["text"])
 
 
 if __name__ == "__main__":

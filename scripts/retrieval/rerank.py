@@ -16,7 +16,8 @@ RERANK_TIMEOUT = 30
 
 
 class RerankError(RuntimeError):
-    pass
+    # The search's log entry up to the failure, filed by the caller: a failed search can still be saved with its run.
+    search_log = None
 
 
 class MissingKeyError(RerankError):

@@ -18,6 +18,7 @@ from scripts import monitoring
 from scripts.rag_assistant.research_agent.runner import ask
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.retrieval.corpus import Passage
+from scripts.retrieval.search import Shown
 
 
 def tool_response(name, arguments, usage=None):
@@ -147,15 +148,14 @@ class EvalMonitoringTests(unittest.TestCase):
         self.assertIn("pb", retrieval.review_pool(case, {"RRF": ["x"]}, retrieval.searched_passages(saved)))
 
     def test_planned_searches_save_the_passage_ids_the_agent_search_returned(self):
-        hit = Passage("bls:cpi.htm:7:hash:page-1.1", "Prices rose.", {"snapshot_id": 7})
+        passage_id = "bls:cpi.htm:7:hash:page-1.1"
         calls = []
 
-        def agent_search(collection, query, keywords, filters, *, run, reranker, rank_query):
+        def agent_search(collection, query, keywords, filters, *, reranker, run, rank_query):
             calls.append((query, rank_query))
-            run.record_search(SimpleNamespace(fused=[hit], keyword_ms=1.0, vector_ms=2.0))
-            return {"P7.page-1.1": {}}, "", ["2025-10"]
+            return Shown({"P7.page-1.1": {}}, {"P7.page-1.1": passage_id}, {}, ["2025-10"], [], {})
 
-        with TemporaryDirectory() as tmp, patch.object(retrieval, "search_evidence", side_effect=agent_search), \
+        with TemporaryDirectory() as tmp, patch.object(retrieval, "shown_passages", side_effect=agent_search), \
              patch.object(retrieval, "search_filters", side_effect=lambda planned, _: planned):
             planned = [{"source_id": "bls", "reference_months": ["2025-09", "2025-10"]},
                        {"source_id": "bls", "query": "September CPI"}]
@@ -163,7 +163,7 @@ class EvalMonitoringTests(unittest.TestCase):
             self.assertEqual(retrieval.collect_searches({"question": "CPI?"}, planned, Path(tmp), None, None), saved)
         # Without its own query a search uses the question; with one, Cohere also sees the question, as in the agent.
         self.assertEqual(calls, [("CPI?", "CPI?"), ("September CPI", "CPI?\nSearch focus: September CPI")])
-        self.assertEqual(saved["searches"][0]["passages"], [hit.id])
+        self.assertEqual(saved["searches"][0]["passages"], [passage_id])
         self.assertEqual(saved["searches"][0]["missing_months"], ["2025-10"])
 
     def test_months_are_refused_for_a_publisher_without_tagged_editions(self):

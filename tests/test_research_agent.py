@@ -20,7 +20,7 @@ from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 from scripts.rag_assistant.research_agent.utils.objects import Finish
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
-from scripts.rag_assistant.research_agent.utils import evidence
+from scripts.rag_assistant.research_agent.utils import evidence, tools
 from scripts.retrieval.rerank import rerank_passages
 
 
@@ -164,7 +164,7 @@ class AgentTests(unittest.TestCase):
 
         steps = iter([response("search_articles", parts=parts), response("finish_answer", claims=[], limitation=None)])
         self.invoke.side_effect = decide
-        with patch.object(evidence, "search_evidence", wraps=evidence.search_evidence) as searched, \
+        with patch.object(tools, "shown_passages", wraps=tools.shown_passages) as searched, \
                 self.assertLogs(monitoring.logger) as log:
             result = ask("Compare three things.", self.collection, Path("."))
         # Each part is its own search with its own query, and counts toward the search budget.
@@ -254,7 +254,7 @@ class AgentTests(unittest.TestCase):
             response("finish_answer", claims=[], limitation="Still not found."),
         ])
         self.invoke.side_effect = decide
-        with patch.object(evidence, "search_evidence", wraps=evidence.search_evidence) as searched, \
+        with patch.object(tools, "shown_passages", wraps=tools.shown_passages) as searched, \
                 self.assertLogs(monitoring.logger) as log:
             result = ask("What changed in the winter outlook?", self.collection, Path("."))
         summary = json.loads(log.records[0].getMessage())

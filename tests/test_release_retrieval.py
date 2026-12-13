@@ -6,19 +6,19 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from evals.benchmarks.cpi_coverage import CASES, TRUTH, EvidenceSeen, check, edition_openings
 from scripts.indexing.export import asset_editions
 from scripts.ingestion.storage import SOURCE_ASSETS_SQL
 from scripts.monitoring import AgentRun
-from scripts.rag_assistant.research_agent.utils import evidence, tools
+from scripts.rag_assistant.research_agent.utils import tools
 from scripts.rag_assistant.research_agent.utils.citations import cited_answer, verified_source
 from scripts.rag_assistant.research_agent.utils.objects import Citation, Claim, Finish, Search
 from scripts.retrieval.corpus import Passage, SearchFilters, open_corpus, save_corpus
 from scripts.retrieval.hybrid import hybrid_search
-from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 from scripts.sources.cpi import monthly_metadata
+from tests.offline_search import PretendReranker, tiny_index
 
 
 def edition(sid, source, month, text, **meta):
@@ -36,10 +36,8 @@ class ReferenceMonthTests(unittest.TestCase):
                    edition(3, "ons", "2025-01", "UK consumer prices rose in January", published_on="2025-02-19"),
                    edition(4, "eia_steo", "2025-01", "Henry Hub forecast for January", published_on="2025-01-14"),
                    edition(5, "eia_news", None, "News about January consumer prices", published_on="2025-01-20")]
-        self.corpus = root / "passages.sqlite3"
-        save_corpus(self.corpus, records)
-        self.keywords = keyword_index_path(root / "archive.sqlite3")
-        build_keyword_index(self.keywords, self.corpus)
+        self.keywords, self.collection = tiny_index(root, records)
+        self.corpus = root / "archive.passages.sqlite3"
         self.db = self.enterContext(closing(open_corpus(self.corpus)))
 
     def test_months_select_the_editions_that_report_on_them(self):
@@ -72,23 +70,22 @@ class ReferenceMonthTests(unittest.TestCase):
         collection.query.assert_not_called()
 
     def test_months_are_dropped_for_an_untagged_publisher_and_a_missing_edition_is_reported(self):
-        ctx = SimpleNamespace(filters=None, keywords=self.keywords, collection=None, run=AgentRun("test"), reranker=None)
+        ctx = SimpleNamespace(filters=None, keywords=self.keywords, collection=self.collection, run=AgentRun("test"),
+                              reranker=PretendReranker(), coverage=None)
         config = {"configurable": {"research_context": ctx, "research_state": {"messages": []}}}
 
-        def search(source_id, months, missing=()):
-            with patch.object(evidence, "search_evidence", return_value=({}, "", list(missing))) as searched:
-                result = tools.search_archive(config, Search(query="prices", source_id=source_id, reference_months=months))
-            return result, searched.call_args.args[3] if searched.called else None
+        def search(source_id, months):
+            return tools.search_archive(config, Search(query="consumer prices", source_id=source_id, reference_months=months))
 
-        result, filters = search("bls", ["2025-03"], missing=["2025-03"])
-        self.assertEqual(filters.reference_months, ("2025-03",))
-        self.assertEqual(result.message, "2025-03: no indexed edition from bls reports on this month")
+        result = search("bls", ["2025-01"])
+        self.assertEqual((list(result.found), result.message), (["P1.1"], None))
+        self.assertEqual(search("bls", ["2025-03"]).message, "2025-03: no indexed edition from bls reports on this month")
         # News articles carry no reference month: the filter could never match, so the publisher is searched whole.
-        result, filters = search("eia_news", ["2025-01"])
-        self.assertEqual((filters.source_id, filters.reference_months), ("eia_news", ()))
+        result = search("eia_news", ["2025-01"])
+        self.assertEqual(list(result.found), ["P5.1"])
         self.assertIn("No editions from eia_news are tagged with a reference month", result.message)
-        self.assertEqual(search("bls", ["2025-13"])[0].message, "Use reference months as YYYY-MM.")
-        self.assertIn("at most six", search("bls", [f"2025-0{m}" for m in range(1, 8)])[0].event)
+        self.assertEqual(search("bls", ["2025-13"]).message, "Use reference months as YYYY-MM.")
+        self.assertIn("at most six", search("bls", [f"2025-0{m}" for m in range(1, 8)]).event)
 
     def test_registered_files_are_tagged_with_their_edition_month_unless_ambiguous(self):
         with closing(sqlite3.connect(":memory:")) as db:

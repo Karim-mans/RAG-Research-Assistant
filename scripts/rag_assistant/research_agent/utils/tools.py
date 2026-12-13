@@ -9,6 +9,8 @@ from langchain_core.tools import tool
 
 from scripts.retrieval.corpus import SearchFilters, has_reference_months
 from scripts.retrieval.keyword import open_keyword_index
+from scripts.retrieval.rerank import RerankError
+from scripts.retrieval.search import shown_passages
 from scripts.security_patterns import has_instruction_override
 from scripts.sources.publishers import SOURCE_IDS
 
@@ -97,7 +99,7 @@ def search_archive(config, request):
             filters = replace(filters, reference_months=())
             note = (f"No editions from {filters.source_id or 'any publisher'} are tagged with a reference month, so this "
                     "searched without reference_months. Name the period in the query.")
-    ctx.run.searches[f"search-{ctx.run.retrievals}"] = {
+    log = ctx.run.searches[f"search-{ctx.run.retrievals}"] = {
         "route": "hybrid", "query": query, "source_id": filters.source_id,
         "requested": request.model_dump(exclude_defaults=True, exclude={"query", "source_id"}),
     }
@@ -106,14 +108,20 @@ def search_archive(config, request):
     # In a multi-part run the whole question would favour one article for every part, so each part is judged alone.
     with_question = question and question != query and not ctx.run.multi_part
     rank_query = f"{question}\nSearch focus: {query}" if with_question else query
-    found, scores, missing = evidence.search_evidence(ctx.collection, query, ctx.keywords, filters, run=ctx.run,
-                                                      reranker=ctx.reranker, rank_query=rank_query)
-    if missing:
-        publisher = f" from {filters.source_id}" if filters.source_id else ""
-        note = ", ".join(f"{month}: no indexed edition{publisher} reports on this month" for month in missing)
+    try:
+        shown = shown_passages(ctx.collection, query, ctx.keywords, filters, reranker=ctx.reranker, run=ctx.run,
+                               rank_query=rank_query)
+    except RerankError as error:
+        log.update(error.search_log)
+        raise
+    log.update(shown.log)
+    if shown.missing_months:
+        note = " ".join(shown.notes)
         if ctx.run.coverage is not None:
-            ctx.run.coverage.setdefault("unavailable_editions", []).extend([filters.source_id, m] for m in missing)
-    return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", found, message=note)
+            ctx.run.coverage.setdefault("unavailable_editions", []).extend(
+                [filters.source_id, month] for month in shown.missing_months)
+    scores = ", ".join(shown.scores.values())
+    return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", shown.passages, message=note)
 
 
 @tool(args_schema=Read)
