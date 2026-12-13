@@ -410,6 +410,13 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual(seen.model_contexts, {"call-1": {"ordered_evidence": []},
                                                "call-2": {"ordered_evidence": ["P2", "P1"]}})
 
+    def test_recorded_context_keeps_missing_month_notes(self):
+        seen = RetrievedContext()
+        note = "2025-03: no indexed edition from bls reports on this month"
+        reply = ToolMessage(tool_call_id="search", content=json.dumps({"P1": {"text": "one"}, "message": note}))
+        seen.on_chat_model_start({}, [[HumanMessage(content="question"), reply]])
+        self.assertEqual(seen.passages[note], note)
+
     def test_threshold_configuration_rejects_typos_and_invalid_values(self):
         for value in ('{"wrong": 0.7}', '{"correctness": 2}', '{"correctness": true}', '[]'):
             with self.subTest(value=value), patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": value}):

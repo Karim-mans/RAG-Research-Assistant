@@ -1,9 +1,10 @@
 """The investigator's diagnosis and the run observations its tools return."""
 
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+from scripts.retrieval.refs import REF_IN_TEXT
 
 
 class Diagnosis(BaseModel):
@@ -71,4 +72,4 @@ class RunTrace(BaseModel):
     @property
     def citations(self) -> list[str]:
         """References in the answer, in order of first mention."""
-        return list(dict.fromkeys(re.findall(r"\[([\w.:-]+)\]", self.actual_answer)))
+        return list(dict.fromkeys(REF_IN_TEXT.findall(self.actual_answer)))

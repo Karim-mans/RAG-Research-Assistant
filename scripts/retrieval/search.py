@@ -24,6 +24,8 @@ from .rerank import RERANK_CANDIDATES
 # One article can fill every shown slot with passages that say much the same. Two per document leave room for
 # others, and a search whose candidates all come from one document still shows its best five.
 MAX_PER_DOCUMENT = 2
+# How a search's note says a requested month has no edition. Run records find missing months by this phrase.
+NO_EDITION = "no indexed edition"
 
 
 @dataclass(frozen=True)
@@ -140,7 +142,7 @@ def _search(collection, query, rank_query, keywords, filters, reranker, run, log
     if months and keywords is not None:
         ranked = _with_openings(ranked, groups, keywords, ids, log)
     publisher = f" from {filters.source_id}" if filters.source_id else ""
-    notes = [", ".join(f"{month}: no indexed edition{publisher} reports on this month" for month in missing)] if missing else []
+    notes = [", ".join(f"{month}: {NO_EDITION}{publisher} reports on this month" for month in missing)] if missing else []
     return Shown(ranked, {ref: ids[ref] for ref in ranked}, {ref: scores[ref] for ref in ranked if ref in scores},
                  missing, notes, log)
 

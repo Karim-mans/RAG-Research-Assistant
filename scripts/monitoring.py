@@ -18,6 +18,8 @@ from langsmith import trace, tracing_context
 from langsmith.utils import tracing_is_enabled
 from openai import APIError
 
+from scripts.retrieval.search import NO_EDITION
+
 
 logger = logging.getLogger("rag.monitoring")
 if not logger.handlers:
@@ -52,7 +54,7 @@ class RetrievedContext(BaseCallbackHandler):
             if isinstance(entry, dict) and entry.get("text"):
                 self.passages[ref] = f"[{ref}] {json.dumps(entry, ensure_ascii=False)}"
                 refs.append(ref)
-            elif ref == "message" and isinstance(entry, str) and "no matching title or edition" in entry:
+            elif ref == "message" and isinstance(entry, str) and NO_EDITION in entry:
                 self.passages[entry] = entry
         return refs
 
