@@ -146,7 +146,7 @@ def collect_searches(case, searches, directory, collection, keyword_path):
         query = planned.get("query", case["question"])
         rank_query = case["question"] if query == case["question"] else f"{case['question']}\nSearch focus: {query}"
         found, _, missing = search_evidence(collection, query, keyword_path, search_filters(planned, keyword_path),
-                                            run=run, rank_query=rank_query)
+                                            run=run, reranker=rerank_passages, rank_query=rank_query)
         returned.append({**planned, "passages": [run.passages[ref] for ref in found], "missing_months": missing})
     saved = {"searches": returned, "metrics": {"elapsed_ms": (perf_counter() - started) * 1000,
                                                "rerank_calls": run.rerank_calls,

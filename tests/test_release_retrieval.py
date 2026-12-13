@@ -72,7 +72,7 @@ class ReferenceMonthTests(unittest.TestCase):
         collection.query.assert_not_called()
 
     def test_months_are_dropped_for_an_untagged_publisher_and_a_missing_edition_is_reported(self):
-        ctx = SimpleNamespace(filters=None, keywords=self.keywords, collection=None, run=AgentRun("test"))
+        ctx = SimpleNamespace(filters=None, keywords=self.keywords, collection=None, run=AgentRun("test"), reranker=None)
         config = {"configurable": {"research_context": ctx, "research_state": {"messages": []}}}
 
         def search(source_id, months, missing=()):

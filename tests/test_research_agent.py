@@ -21,6 +21,7 @@ from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 from scripts.rag_assistant.research_agent.utils.objects import Finish
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
 from scripts.rag_assistant.research_agent.utils import evidence
+from scripts.retrieval.rerank import rerank_passages
 
 
 def response(name, **args):
@@ -76,7 +77,7 @@ class AgentTests(unittest.TestCase):
         self.invoke.side_effect = [first_search(query="stocks"),
                                    response("finish_answer", claims=[claim], limitation=None)]
         ctx = AgentContext(collection=self.collection, db_path=Path("."), client=None, run=monitoring.AgentRun("test"),
-                           keywords=None, filters=None)
+                           keywords=None, filters=None, reranker=rerank_passages)
         result = graph.invoke({"messages": [HumanMessage(content="What happened to gas stocks?")]},
                               context=ctx, config={"callbacks": [ToolCalls()]})
         self.assertEqual(calls, [("search_articles", {"parts": [{"query": "stocks"}]}),

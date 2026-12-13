@@ -19,11 +19,15 @@ class RerankError(RuntimeError):
     pass
 
 
+class MissingKeyError(RerankError):
+    """No API key, so no request was sent (and none is counted on the run)."""
+
+
 @lru_cache(maxsize=1)
 def cohere_client():
     key = os.getenv("COHERE_API_KEY")
     if not key:
-        raise RerankError("Set COHERE_API_KEY in the project .env or environment to rerank evidence.")
+        raise MissingKeyError("Set COHERE_API_KEY in the project .env or environment to rerank evidence.")
     return cohere.ClientV2(api_key=key, timeout=RERANK_TIMEOUT)
 
 

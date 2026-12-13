@@ -210,12 +210,13 @@ class SummaryIsNotEvidenceTests(unittest.TestCase):
         self.assertEqual(source["summary"], SUMMARY)
         self.assertNotIn("9,999", evidence_for_model(source)["text"])
         self.assertNotIn("summary", evidence_for_model(source))
-        with patch("scripts.retrieval.rerank.cohere_client") as cohere:
-            cohere.return_value.rerank.return_value = SimpleNamespace(
-                results=[SimpleNamespace(index=0, relevance_score=1.0)],
-                meta=SimpleNamespace(billed_units=SimpleNamespace(search_units=1)))
-            ranked = evidence.rank_evidence("gas storage", {"P1.1": source}, run=AgentRun("test"))
-        document_sent, = cohere.return_value.rerank.call_args.kwargs["documents"]
+        sent = []
+
+        def reranker(query, passages, *, top_n):
+            sent.extend(passages.values())
+            return list(passages)[:top_n], 1
+        ranked = evidence.rank_evidence("gas storage", {"P1.1": source}, reranker=reranker, run=AgentRun("test"))
+        document_sent, = sent
         self.assertIn(summaries.SUMMARY_PREFIX + SUMMARY, document_sent)
         self.assertEqual(list(ranked), ["P1.1"])
         self.assertNotIn(SUMMARY, ranked["P1.1"]["text"])

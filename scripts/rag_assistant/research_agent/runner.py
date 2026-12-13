@@ -9,6 +9,7 @@ from scripts.indexing.embeddings import COLLECTION, article_embedder
 from scripts.ingestion.storage import ROOT
 from scripts.monitoring import agent_run
 from scripts.retrieval.keyword import keyword_index_path
+from scripts.retrieval.rerank import rerank_passages
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 from .agent import graph
@@ -60,7 +61,7 @@ def _ask(graph, question, collection, db_path, run, *, client=None, filters=None
     if keywords is not None and not keywords.is_file():
         keywords = None
 
-    context = AgentContext(collection, db_path, client, run, keywords, filters)
+    context = AgentContext(collection, db_path, client, run, keywords, filters, rerank_passages)
     result = graph.invoke({"messages": [HumanMessage(content=question)]}, context=context)
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]

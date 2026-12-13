@@ -1,5 +1,6 @@
 """Graph data and the resources supplied for a single question."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from operator import add, or_
 from pathlib import Path
@@ -27,3 +28,6 @@ class AgentContext:
     run: AgentRun
     keywords: Path | None
     filters: SearchFilters | None
+    # reranker(query, {ref: text}, *, top_n) -> (refs best first, billed search units or None):
+    # rerank.rerank_passages (Cohere) in production, a pretend one in tests.
+    reranker: Callable

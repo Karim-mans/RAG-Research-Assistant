@@ -38,13 +38,13 @@ def reranker_text(source, visible):
 MAX_PER_DOCUMENT = 2
 
 
-def rank_evidence(query, found, *, groups=(), run=None, per_document=MAX_PER_DOCUMENT):
-    """Screen the passages, rerank them with Cohere, and return the original citation records.
+def rank_evidence(query, found, *, reranker, groups=(), run=None, per_document=MAX_PER_DOCUMENT):
+    """Screen the passages, rerank them, and return the original citation records.
 
-    Only screened text (instruction overrides removed, personal data masked) is sent to Cohere. With groups,
-    such as the editions of a multi-month question, each group keeps its
-    best-ranked passage even below the top results, so every requested part reaches the model. At most
-    per_document passages of one document are kept while others can take the place.
+    The reranker is passed in (rerank.rerank_passages for Cohere) so tests can rank offline. Only screened text
+    (instruction overrides removed, personal data masked) is sent to it. With groups, such as the editions of a
+    multi-month question, each group keeps its best-ranked passage even below the top results, so every requested
+    part reaches the model. At most per_document passages of one document are kept while others can take the place.
     """
     passages = {}
     for ref, source in found.items():
@@ -61,7 +61,7 @@ def rank_evidence(query, found, *, groups=(), run=None, per_document=MAX_PER_DOC
     # Cohere bills per search, not per result, so ask for the whole order and apply the per-document cap here.
     limit = len(passages)
     try:
-        ranked = _rerank(query, passages, limit, run)
+        ranked = _rerank(reranker, query, passages, limit, run)
     except Exception as error:
         if run:
             run.outcome = "rerank_error"
@@ -75,18 +75,20 @@ def rank_evidence(query, found, *, groups=(), run=None, per_document=MAX_PER_DOC
     return {ref: found[ref] for ref in selected}
 
 
-def _rerank(query, passages, limit, run):
-    """Call Cohere, recording the request, its time and its billed search units on the run."""
+def _rerank(reranker, query, passages, limit, run):
+    """Call the reranker, recording the request, its time and its billed search units on the run."""
     started = perf_counter()
     units = None
+    sent = True
     try:
-        client = rerank.cohere_client()
-        if run:
-            run.rerank_calls += 1
-        ranked, units = rerank.rerank_passages(query, passages, client, top_n=limit)
+        ranked, units = reranker(query, passages, top_n=limit)
         return ranked
+    except rerank.MissingKeyError:
+        sent = False
+        raise
     finally:
         if run:
+            run.rerank_calls += sent
             run.rerank_ms += (perf_counter() - started) * 1000
             # One unreported total makes the run's total unknown rather than understated.
             if run.rerank_search_units is not None:
@@ -188,7 +190,7 @@ def with_openings(ranked, groups, keywords, run):
     return result
 
 
-def search_evidence(collection, query, keywords=None, filters=None, *, run=None, rank_query=None):
+def search_evidence(collection, query, keywords=None, filters=None, *, reranker, run=None, rank_query=None):
     """Hybrid search and rerank. Return the ranked passages, their fusion scores and the months with no edition.
 
     With reference months, each month is searched on its own and keeps its best passage after reranking, so one
@@ -209,8 +211,8 @@ def search_evidence(collection, query, keywords=None, filters=None, *, run=None,
         groups.append(set(hits))
     # The per-document cap is for open searches across many articles. A search with reference months already names
     # its documents, and capping it pushed passages of other meetings or editions into the five.
-    ranked = rank_evidence(rank_query or query, found, groups=groups if len(parts) > 1 else (), run=run,
-                           per_document=RESULTS if months else MAX_PER_DOCUMENT)
+    ranked = rank_evidence(rank_query or query, found, reranker=reranker, groups=groups if len(parts) > 1 else (),
+                           run=run, per_document=RESULTS if months else MAX_PER_DOCUMENT)
     if months and keywords is not None:
         ranked = with_openings(ranked, groups, keywords, run)
     return ranked, ", ".join(scores[ref] for ref in ranked if ref in scores), missing

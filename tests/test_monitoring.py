@@ -150,7 +150,7 @@ class EvalMonitoringTests(unittest.TestCase):
         hit = Passage("bls:cpi.htm:7:hash:page-1.1", "Prices rose.", {"snapshot_id": 7})
         calls = []
 
-        def agent_search(collection, query, keywords, filters, *, run, rank_query):
+        def agent_search(collection, query, keywords, filters, *, run, reranker, rank_query):
             calls.append((query, rank_query))
             run.record_search(SimpleNamespace(fused=[hit], keyword_ms=1.0, vector_ms=2.0))
             return {"P7.page-1.1": {}}, "", ["2025-10"]

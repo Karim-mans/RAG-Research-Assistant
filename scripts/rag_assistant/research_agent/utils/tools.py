@@ -107,7 +107,7 @@ def search_archive(config, request):
     with_question = question and question != query and not ctx.run.multi_part
     rank_query = f"{question}\nSearch focus: {query}" if with_question else query
     found, scores, missing = evidence.search_evidence(ctx.collection, query, ctx.keywords, filters, run=ctx.run,
-                                                      rank_query=rank_query)
+                                                      reranker=ctx.reranker, rank_query=rank_query)
     if missing:
         publisher = f" from {filters.source_id}" if filters.source_id else ""
         note = ", ".join(f"{month}: no indexed edition{publisher} reports on this month" for month in missing)
