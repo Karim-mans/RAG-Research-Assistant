@@ -18,6 +18,7 @@ from . import rerank
 from .corpus import SearchFilters, has_reference_months, opening_passage
 from .hybrid import RESULTS, hybrid_search
 from .keyword import open_keyword_index
+from .refs import passage_ref
 from .rerank import RERANK_CANDIDATES
 
 # One article can fill every shown slot with passages that say much the same. Two per document leave room for
@@ -127,11 +128,11 @@ def _search(collection, query, rank_query, keywords, filters, reranker, run, log
         if months and not candidates.fused:
             missing.append(part.reference_months[0])
         for hit in candidates.fused:
-            ref = passage_ref(hit)
+            ref = passage_ref(hit.id)
             found[ref], ids[ref] = evidence_record(hit), hit.id
             scores[ref] = (f"{ref} {hit.cosine:.4f} (cosine, vector only)" if candidates.keyword_ms is None else
                            f"{ref} RRF {hit.rrf:.5f} (keyword #{hit.keyword_rank or '–'}, vector #{hit.vector_rank or '–'})")
-        groups.append({passage_ref(hit) for hit in candidates.fused})
+        groups.append({passage_ref(hit.id) for hit in candidates.fused})
     # The per-document cap is for open searches across many articles. A search with reference months already names
     # its documents, and capping it pushed passages of other meetings or editions into the five.
     ranked = _rank(rank_query, found, reranker, run, log, groups=groups if len(parts) > 1 else (),
@@ -260,7 +261,7 @@ def _with_openings(ranked, groups, keywords, ids, log):
         for group in groups:
             best = next((ref for ref in ranked if ref in group), None)
             opening = best and opening_passage(db, ranked[best]["snapshot_id"])
-            if opening and (ref := passage_ref(opening)) not in ranked and ref not in openings:
+            if opening and (ref := passage_ref(opening.id)) not in ranked and ref not in openings:
                 openings[best] = (ref, opening)
     if openings:
         log["opening_refs"] = [ref for ref, _ in openings.values()]
@@ -271,11 +272,6 @@ def _with_openings(ranked, groups, keywords, ids, log):
             result[opening_ref], ids[opening_ref] = evidence_record(opening), opening.id
         result[ref] = source
     return result
-
-
-def passage_ref(hit):
-    """The short ref the model cites: snapshot and the passage's place in it."""
-    return f"P{hit.metadata['snapshot_id']}.{hit.id.rsplit(':', 1)[-1]}"
 
 
 def evidence_record(hit):

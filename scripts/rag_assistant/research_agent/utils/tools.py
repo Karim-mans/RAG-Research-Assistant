@@ -6,6 +6,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from scripts.retrieval import refs
 from scripts.retrieval.search import SearchRequest, shown_passages
 
 from . import evidence
@@ -88,12 +89,13 @@ def read_context(ref: str, config: RunnableConfig) -> EvidenceResult:
     ctx = config["configurable"]["research_context"]
     source = config["configurable"]["research_state"]["evidence"][ref]
     found = {}
-    if ref.endswith(("-context", "-table")) or source.get("evidence_type") == "workbook_cells":
+    parsed = refs.parse(ref)
+    if (parsed and parsed.expansion) or source.get("evidence_type") == "workbook_cells":
         pass
     elif source.get("evidence_type") == "pdf_table":
-        found[f"{ref}-table"] = evidence.load_whole_table(ctx.db_path, source)
+        found[refs.expansion_ref(ref, refs.TABLE)] = evidence.load_whole_table(ctx.db_path, source)
     else:
-        found[f"{ref}-context"] = evidence.load_adjacent_paragraphs(ctx.db_path, source)
+        found[refs.expansion_ref(ref, refs.CONTEXT)] = evidence.load_adjacent_paragraphs(ctx.db_path, source)
     return EvidenceResult(f"read_context for {ref}", found)
 
 
@@ -103,7 +105,7 @@ def read_workbook_cells(ref: str, sheet: str, ranges: list[str], config: Runnabl
     ctx = config["configurable"]["research_context"]
     source = config["configurable"]["research_state"]["evidence"][ref]
     cells = evidence.load_workbook_range_values(ctx.db_path, source, sheet, ranges)
-    return EvidenceResult(f"read_workbook_cells for {ref}", {f"{ref}-cells{ctx.run.retrievals - 1}": cells})
+    return EvidenceResult(f"read_workbook_cells for {ref}", {refs.expansion_ref(ref, refs.CELLS, ctx.run.retrievals - 1): cells})
 
 
 def render_finish(config, draft):

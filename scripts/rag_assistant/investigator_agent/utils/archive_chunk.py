@@ -9,6 +9,7 @@ import re
 import sqlite3
 
 from scripts.ingestion.storage import ROOT
+from scripts.retrieval import refs
 
 
 def lookup(location: str, archive=None) -> dict:
@@ -19,14 +20,15 @@ def lookup(location: str, archive=None) -> dict:
         return {"status": "unknown", "detail": "Use a base ref or snapshot:section:paragraph."}
     # An answer can cite a passage's read_context expansion (P1.4-context, P1.page-2.1-table). The archive
     # holds the base passage, so open that and say which expansion was cited.
-    expansion = next((suffix for suffix in EXPANSIONS if location.startswith("P") and location.endswith(suffix)), None)
+    parsed = refs.parse(location)
+    expansion = parsed.expansion if parsed and parsed.expansion in EXPANSIONS else None
     try:
         path = Path(archive).expanduser() if archive else ROOT / "data/eia.sqlite3"
         if expansion is None:
             return inspect(path, location)
-        return {**inspect(path, location.removesuffix(expansion)), "cited_expansion": expansion,
+        return {**inspect(path, parsed.passage_ref), "cited_expansion": f"-{expansion}",
                 "expansion_note": "The answer cited this passage expanded by read_context "
-                                  f"({'adjacent paragraphs' if expansion == '-context' else 'the whole table'})."}
+                                  f"({'adjacent paragraphs' if expansion == refs.CONTEXT else 'the whole table'})."}
     except Exception:
         # A missing or unreadable archive is optional evidence for the investigation.
         logging.getLogger(__name__).debug("Archive lookup failed for %r", location, exc_info=True)

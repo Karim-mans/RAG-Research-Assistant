@@ -13,22 +13,21 @@ import json
 import re
 
 from scripts.rag_assistant.research_agent.utils.citations import EXPANSIONS, comparable, contains
+from scripts.retrieval.refs import parse
 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
 def ref_of(passage_id):
-    """The ref the model sees for a passage ID (`...:<snapshot_id>:<hash>:<position>`), as `passage_ref` builds it."""
+    """The ref the model sees for a passage ID (`...:<snapshot_id>:<hash>:<position>`), as `refs.passage_ref` builds it."""
     parts = passage_id.split(":")
     return f"P{parts[-3]}.{parts[-1]}"
 
 
 def base_ref(ref):
     """An expanded read (`-context`, `-table`) stands for the passage it was expanded from."""
-    for suffix in EXPANSIONS:
-        if ref.endswith(suffix):
-            return ref[: -len(suffix)]
-    return ref
+    parsed = parse(ref)
+    return parsed.passage_ref if parsed and parsed.expansion in EXPANSIONS else ref
 
 
 def context_passages(context):

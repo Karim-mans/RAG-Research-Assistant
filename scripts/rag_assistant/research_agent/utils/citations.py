@@ -5,6 +5,7 @@ import unicodedata
 
 from scripts.indexing.summaries import split_summary
 from scripts.ingestion.sections import source_location
+from scripts.retrieval import refs
 from scripts.security_patterns import evidence_for_model
 
 # The line that states what the answer could not support. Review reads it to decide whether to investigate.
@@ -12,8 +13,9 @@ EVIDENCE_GAP = "Evidence gap: "
 
 
 INSUFFICIENT = "I couldn’t verify an answer from the passages retrieved for this question."
-# Passages expanded from a cited passage: its surrounding paragraphs, or its whole table.
-EXPANSIONS = ("-context", "-table")
+# Where a quote missing from its cited passage is looked for: that passage's neighbouring paragraphs and whole
+# table. The passage's cells expansions are not tried.
+EXPANSIONS = (refs.CONTEXT, refs.TABLE)
 # The PDF extractor left U+0002 where some BLS, EIA and Ofgem PDFs print a hyphen ("five\x02year average").
 # Most are real hyphens, which the model quotes as "-"; the rest split a word across a line ("impor\x02tance").
 PDF_HYPHEN = "\x02"
@@ -89,8 +91,8 @@ def verified_source(citation, statement, evidence):
         raise ValueError("Include a factual statement for each claim.")
     if quote and not quoted_in(quote, source):
         # A quote from the surrounding paragraphs or the whole table read for this passage cites that reading.
-        expanded = next((citation.ref + suffix for suffix in EXPANSIONS
-                         if citation.ref + suffix in evidence and quoted_in(quote, evidence[citation.ref + suffix])), None)
+        expanded = next((ref for ref in (refs.expansion_ref(citation.ref, kind) for kind in EXPANSIONS)
+                         if ref in evidence and quoted_in(quote, evidence[ref])), None)
         if expanded:
             citation.ref, source = expanded, evidence[expanded]
     if not quote or not quoted_in(quote, source):
