@@ -100,23 +100,43 @@ class ReferenceMonthTests(unittest.TestCase):
         self.assertEqual(found["P2.1"]["reference_period"], "2025-02")
         self.assertEqual(gaps, "2025-03: no indexed edition from bls reports on this month")
 
+    def september_corpus(self):
+        """A corpus holding only the September 2025 BLS edition; October 2025 is missing from the archive."""
+        records = [Passage("bls:cpi_10242025.htm:1:hash:1", "Available release", {
+            "source_id": "bls", "snapshot_id": 1, "canonical_url": TRUTH[("bls", "2025-09")], "title": "September edition"})]
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test.sqlite3"
+        save_corpus(path, records)
+        return self.enterContext(closing(open_corpus(path)))
+
+    GAP_NOTE = "2025-10: no indexed edition from bls reports on this month"
+
     def test_live_eval_requires_retrieved_editions_in_answer_and_disclosure_of_gap(self):
         case = CASES[-1]
         url = TRUTH[("bls", "2025-09")]
-        records = [Passage("bls:1:body.1", "Available release", {"source_id": "bls", "snapshot_id": 1,
-                           "canonical_url": url, "title": "September edition"})]
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test.sqlite3"
-        save_corpus(path, records)
+        db = self.september_corpus()
         seen = EvidenceSeen()
-        seen.observe({"P1.body.1": {"text": "Available release", "source_id": "bls", "reference_period": "2025-09"},
-                      "message": "2025-10: no indexed edition from bls reports on this month"})
-        with closing(open_corpus(path)) as db, redirect_stdout(StringIO()):
+        seen.observe({"P1.1": {"text": "Available release", "source_id": "bls", "reference_period": "2025-09"},
+                      "message": self.GAP_NOTE})
+        with redirect_stdout(StringIO()):
             self.assertTrue(check(case, db, seen))
             self.assertFalse(check(case, db, seen, outcome="insufficient_evidence"))
             gap = "Evidence gap: No October 2025 edition in the archive."
             self.assertFalse(check(case, db, seen, outcome="cited_answer", answer=gap))
             self.assertFalse(check(case, db, seen, outcome="cited_answer", answer=url))
             self.assertTrue(check(case, db, seen, outcome="cited_answer", answer=gap + "\n" + url))
+
+    def test_an_expansion_ref_counts_as_its_passage_and_a_key_that_is_not_a_ref_is_ignored(self):
+        case = CASES[-1]
+        db = self.september_corpus()
+        seen = EvidenceSeen()
+        # The model read only the neighbouring paragraphs of the September passage. A key that is not a ref, even
+        # one labelled with the missing month, is not evidence and must not hide the gap.
+        seen.observe({"P1.1-context": {"text": "Available release", "source_id": "bls", "reference_period": "2025-09"},
+                      "P1.1x": {"text": "Not a passage", "source_id": "bls", "reference_period": "2025-10"},
+                      "message": self.GAP_NOTE})
+        self.assertEqual(seen.refs, {"P1.1-context"})
+        with redirect_stdout(StringIO()):
+            self.assertTrue(check(case, db, seen))
 
     def test_cross_release_claim_checks_and_prints_both_sources(self):
         found, _ = edition_openings(self.db, "bls", ["2025-01", "2025-02"])

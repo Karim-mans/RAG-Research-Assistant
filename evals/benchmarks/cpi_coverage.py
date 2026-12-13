@@ -57,7 +57,7 @@ class EvidenceSeen(BaseCallbackHandler):
         for ref, item in payload.items():
             if ref == "message" and isinstance(item, str):
                 self.gaps.update(re.findall(r"(\d{4}-\d{2}): no indexed edition", item))
-            if re.fullmatch(r"P\d+\..+", ref) and isinstance(item, dict) and item.get("text"):
+            if refs.parse(ref) and isinstance(item, dict) and item.get("text"):
                 self.refs.add(ref)
                 self.labels.add((item.get("source_id"), item.get("reference_period")))
 
@@ -86,12 +86,8 @@ def check(case, db, seen, *, outcome=None, answer=""):
     wanted = {(s, m) for s in case.publishers for m in case.months}
     available = wanted & TRUTH.keys()
     missing = wanted - available
-    urls = set()
-    for ref in seen.refs:
-        sid, suffix = ref[1:].split(".", 1)
-        rows = db.execute("SELECT id, json_extract(metadata, '$.canonical_url') FROM passages WHERE snapshot_id=?",
-                          (int(sid),))
-        urls.update(url for key, url in rows if key.rsplit(":", 1)[-1] == suffix)
+    # An expansion ref finds the passage it expands, so reading its neighbours counts as seeing its edition.
+    urls = {passage.metadata.get("canonical_url") for ref in seen.refs if (passage := refs.find_passage(db, ref))}
     covered = {pair for pair in available if TRUTH[pair] in urls}
     gaps = all(month in seen.gaps and (source, month) not in seen.labels for source, month in missing)
     report = [f"{len(covered)}/{len(available)} available editions reached retrieval output",

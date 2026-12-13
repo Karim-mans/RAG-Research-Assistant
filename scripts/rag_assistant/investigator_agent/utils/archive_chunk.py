@@ -64,20 +64,6 @@ def original_excerpt(raw, document, section, paragraphs, locations, start, end):
         reader = PdfReader(BytesIO(raw))
         return {"location": f"PDF p. {page_no}", "text": reader.pages[page_no - 1].extract_text()}
 
-    if raw.startswith(b"PK") and section == "file" and locations:
-        from openpyxl import load_workbook
-        from openpyxl.utils.cell import range_boundaries
-
-        rows = []
-        with closing(load_workbook(BytesIO(raw), read_only=True, data_only=True)) as book:
-            for location in locations[start:end]:
-                sheet, sep, cells = location.rpartition("!")
-                if sep and sheet in book.sheetnames:
-                    x1, y1, x2, y2 = range_boundaries(cells)
-                    for row in book[sheet].iter_rows(min_row=y1, max_row=y2, min_col=x1, max_col=x2):
-                        rows.append(" | ".join(f"{c.coordinate}={c.value}" for c in row if c.value is not None))
-        return {"location": locations[start:end], "text": "\n".join(rows)} if rows else None
-
     if not raw.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
         return None
     root = parse_html(raw)

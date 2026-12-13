@@ -17,11 +17,7 @@ def evidence_sections(doc, *, include_original=False):
                 yield f"page-{number}", lines, [f"PDF p. {number}"] * len(lines)
         if not include_original:
             return
-    parsed = meta.get("parsed_evidence")
-    if parsed:
-        yield "file", parsed["paragraphs"], parsed["locations"]
-    if not parsed or include_original:
-        yield "body", doc.get("paragraphs", []), doc.get("locations", [])
+    yield "body", doc.get("paragraphs", []), doc.get("locations", [])
     for n, table in enumerate(doc.get("tables", []), 1):
         if rows := list(html_table_blocks([dict(table, ordinal=n)])):
             locations, text = zip(*rows)
