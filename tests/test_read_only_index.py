@@ -1,6 +1,7 @@
 """The keyword index opened from a read-only folder, as the server mounts the served index, and the lock that keeps a
 rebuild from deleting a generation a reader is still using."""
 
+import os
 from pathlib import Path
 import stat
 from tempfile import TemporaryDirectory
@@ -37,6 +38,8 @@ class ReadOnlyIndexTests(unittest.TestCase):
             folder.chmod(stat.S_IRUSR | stat.S_IXUSR)
             self.addCleanup(folder.chmod, stat.S_IRWXU)
 
+    # Root may write a folder whatever its mode, so a mode cannot make the folder read-only for root.
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write a read-only folder")
     def test_a_read_only_index_is_searched_without_creating_a_lock_file(self):
         self.read_only()
         self.assertEqual(search(self.keywords, "storage"), ["eia_news:1:h:1"])
@@ -49,7 +52,8 @@ class ReadOnlyIndexTests(unittest.TestCase):
             rebuild = threading.Thread(target=build_keyword_index, args=(self.keywords, corpus))
             rebuild.start()
             rebuild.join(1)
-            # The rebuild is waiting on the reader: the generation it reads is still there and still answers.
+            # The rebuild is waiting on the reader (were it slow to reach the lock, this would pass without proving it,
+            # never fail falsely): the generation it reads is still there and still answers.
             self.assertTrue(rebuild.is_alive())
             self.assertTrue(generation.is_dir())
             self.assertEqual(db.execute("SELECT COUNT(*) FROM passages").fetchone()[0], 2)
