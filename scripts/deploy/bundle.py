@@ -429,7 +429,10 @@ def served_index(root, archive, *, registry=REGISTRY):
 
     Lookups by reference (whole tables, adjacent paragraphs, workbook cells) read the full archive on the app's
     private disk, which is never served whole; they refuse the publishers the registry keeps off the public index.
+    Refused if the bundle holds a publisher the registry no longer allows publicly: install checked it against the
+    registry of its day, and a switch or rollback does not check again.
     """
     current = served(root)
+    _check_publishers(Manifest.from_json((current.archive.parent / MANIFEST).read_text()).publishers, registry)
     return SearchIndex("public", Path(archive), current.keywords, current.collection, current.chroma_dir,
                        public_publishers(registry))

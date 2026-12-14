@@ -159,6 +159,12 @@ class InstallTests(BundleTest):
         self.assertTrue(serves(index.publishers, "ons"))
         self.assertFalse(serves(index.publishers, "boe"))
 
+    def test_the_app_refuses_a_current_bundle_whose_publisher_is_no_longer_public(self):
+        # Installed while ons was public; a switch or rollback does not check the registry again, so the app does.
+        with self.assertRaisesRegex(bundle.BundleError, "ons"):
+            bundle.served_index(self.server, self.root / "private" / "eia.sqlite3",
+                                registry=registry(self.root, public=("eia_news",)))
+
     def test_there_is_nothing_to_roll_back_to_after_the_first_install(self):
         with self.assertRaisesRegex(bundle.BundleError, "no previous"):
             bundle.rollback(self.server)
