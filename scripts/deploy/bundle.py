@@ -27,6 +27,7 @@ import chromadb
 from filelock import FileLock
 
 from scripts.retrieval.corpus import corpus_path, open_corpus
+from scripts.retrieval.index import SearchIndex
 from scripts.retrieval.keyword import keyword_index_path, open_keyword_index
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -421,3 +422,17 @@ def served(root):
         raise BundleError(f"No bundle is installed under {root}.")
     directory = current.resolve()
     return bundled(directory, Manifest.from_json((directory / MANIFEST).read_text()).collection)
+
+
+def served_index(root, archive, *, registry=REGISTRY):
+    """The public index the app answers from: the current bundle's keyword index and collection.
+
+    Lookups by reference (whole tables, adjacent paragraphs, workbook cells) read the full archive on the app's
+    private disk, which is never served whole; they refuse the publishers the registry keeps off the public index.
+    Refused if the bundle holds a publisher the registry no longer allows publicly: install checked it against the
+    registry of its day, and a switch or rollback does not check again.
+    """
+    current = served(root)
+    _check_publishers(Manifest.from_json((current.archive.parent / MANIFEST).read_text()).publishers, registry)
+    return SearchIndex("public", Path(archive), current.keywords, current.collection, current.chroma_dir,
+                       public_publishers(registry))
