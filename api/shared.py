@@ -1,15 +1,16 @@
-"""Mark an answer for the public list of shared answers, or take it off: python -m api.shared add|remove RUN_ID.
+"""Take an answer off the public list of shared answers, or put it back: python -m api.shared remove|add RUN_ID.
 
-RUN_ID is the ID in the answer's share link or the saved run's own run ID. Only a finished, cited answer can be
-listed; an unknown ID or any other run is refused. The list is kept in the run store beside the runs (the store
-from RAG_API_RUN_STORE, as for the API), so marking never edits a saved run. Spec 4's shared-list check will
-replace this hand-marking.
+The list fills itself: every finished answer that passes the shared-list check (`answer.listable`: a cited answer,
+in scope, nothing redacted from its question) is listed. This command is Karim's way to keep one off it anyway, and
+to undo that. RUN_ID is the ID in the answer's share link or the saved run's own run ID. Hiding is kept in the run
+store beside the runs (the store from RAG_API_RUN_STORE, as for the API), so it never edits a saved run, and the
+answer's link keeps working.
 """
 
 import argparse
 import os
 
-from .answer import shared_view
+from .answer import listable
 from .config import from_environment
 from .store import RunStore
 
@@ -23,17 +24,19 @@ def main(argv=None, env=os.environ):
     entry = store.find(args.run_id)
     if entry is None:
         parser.exit(1, f"No run has the ID {args.run_id}.\n")
-    if args.action == "add":
-        if shared_view(entry) is None:
-            parser.exit(1, f"Run {args.run_id} is not a finished, cited answer, so it cannot be shared.\n")
-        store.share(entry.id)
-        # A clarified answer is listed with the visitor's reply, which its link shows too.
-        asked_about = f" (asked about: {entry.run.detail_reply})" if entry.run.detail_reply else ""
-        print(f"Listed {entry.id}: {entry.run.question}{asked_about}")
-    elif store.unshare(entry.id):
+    if args.action == "remove":
+        if not store.hide(entry.id):
+            parser.exit(1, f"Run {args.run_id} is already off the shared list.\n")
         print(f"Removed {entry.id} from the shared list.")
-    else:
-        parser.exit(1, f"Run {args.run_id} is not on the shared list.\n")
+        return
+    if not listable(entry):
+        parser.exit(1, f"Run {args.run_id} does not pass the shared-list check (a cited answer, in scope, nothing "
+                       "redacted), so it cannot be listed.\n")
+    if not store.unhide(entry.id):
+        parser.exit(1, f"Run {args.run_id} is already on the shared list.\n")
+    # A clarified answer is listed with the visitor's reply, which its link shows too.
+    asked_about = f" (asked about: {entry.run.detail_reply})" if entry.run.detail_reply else ""
+    print(f"Listed {entry.id} again: {entry.run.question}{asked_about}")
 
 
 if __name__ == "__main__":

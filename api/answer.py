@@ -7,6 +7,7 @@ from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.question_checks import OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.retrieval import refs
+from scripts.security_patterns import was_redacted
 from scripts.sources.publishers import PUBLISHERS
 
 
@@ -69,3 +70,19 @@ def shared_view(entry) -> dict | None:
         return None
     view = answer_view(entry.run)
     return view if view["kind"] == "answer" else None
+
+
+LISTABLE_VERDICTS = ("in_scope", "needs_detail")
+
+
+def listable(entry) -> bool:
+    """Whether an answer may appear in the public list of shared answers (its link works either way): a cited
+    answer whose question passed the scope check and lost nothing to the personal-data screen."""
+    if shared_view(entry) is None:
+        return False
+    # A failed or late check lets a run answer, but only a check that ran and passed lets its question be published.
+    # needs_detail is in scope too: the visitor chose to have it answered without the detail.
+    if (entry.run.scope_check or {}).get("verdict") not in LISTABLE_VERDICTS:
+        return False
+    # The list shows the question and the visitor's reply to a clarifying question; both are stored redacted.
+    return not any(was_redacted(text) for text in (entry.run.question, entry.run.detail_reply or ""))
