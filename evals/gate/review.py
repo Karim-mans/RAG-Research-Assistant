@@ -63,7 +63,8 @@ def _section(row, saved, grade):
                 "not marked; rerun it with --rerun-errors\n")
     answer = "\n".join("> " + line if line else ">" for line in (saved.actual_answer or "").splitlines())
     lines = [f"<!-- question {row['id']} run {saved.run_id} -->", f"## {row['id']}", "",
-             f"Question: {row['question']}", f"Outcome: {row['outcome']}", "", answer or "> (no answer)", ""]
+             f"Question: {row['question']}", *([f"Reply: {row['reply']}"] if row.get("reply") else []),
+             f"Outcome: {row['outcome']}", "", answer or "> (no answer)", ""]
     if quoted := quotes(saved.cited):
         lines += ["Quotes:", *(f"- {q}" for q in quoted), ""]
     if row["outcome"] == "citation_failure" and (draft := refused_draft(saved.tool_calls)):
