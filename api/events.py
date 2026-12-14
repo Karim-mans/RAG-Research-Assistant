@@ -12,6 +12,7 @@ Writing an event never fails the visitor's question: an error is logged, without
 """
 
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 import json
 import logging
@@ -45,7 +46,8 @@ CREATE TABLE IF NOT EXISTS events (
     models TEXT,                  -- JSON: the models called, in order of first use
     escalated TEXT,               -- why the run used the stronger model (citation_repair or retry), or None
     cost_by_model TEXT,           -- JSON: dollars per model, reranker and embedder included
-    unpriced_calls INTEGER        -- calls with no cost from the gateway and no price, left out of cost_usd
+    unpriced_calls INTEGER,       -- calls with no cost from the gateway and no price, left out of cost_usd
+    clarified INTEGER             -- 1 when the question was answered after a clarifying question (or its skip)
 )
 """
 # One row per piece of feedback once its investigation (and any retry) has ended, for the weekly review.
@@ -80,10 +82,13 @@ CREATE TABLE IF NOT EXISTS day_totals (
 )
 """
 # Columns added after the table was first created, with their types; a store made earlier gains them on opening.
-ADDED_COLUMNS = {"cost_by_model": "TEXT", "unpriced_calls": "INTEGER"}
+ADDED_COLUMNS = {"cost_by_model": "TEXT", "unpriced_calls": "INTEGER", "clarified": "INTEGER"}
 
 # What the visitor got. An evidence gap is a cited answer with a gap line; out of scope is apart from refusals.
-OUTCOMES = ("cited_answer", "evidence_gap", "refusal", "citation_failure", "out_of_scope", "capped", "error")
+# Clarify is a question that ended with a clarifying question and has had no reply yet: once it has, its event is
+# replaced by the answer's, flagged clarified, so a clarified question counts once.
+OUTCOMES = ("cited_answer", "evidence_gap", "refusal", "citation_failure", "out_of_scope", "clarify", "capped",
+            "error")
 # Saved-run outcomes the visitor reads as a refusal, kept as the event's refusal_kind.
 REFUSALS = {"insufficient_evidence", *REFUSED_OUTCOMES} - {"out_of_scope"}
 JSON_COLUMNS = ("steps", "models", "cost_by_model")
@@ -100,12 +105,17 @@ def outcome_of(run: SavedRun) -> str:
         return "refusal"
     if run.outcome in ("citation_failure", "out_of_scope"):
         return run.outcome
+    if run.outcome == "needs_detail":
+        return "clarify"
     # An empty or missing index and the like: the assistant could not run.
     return "error"
 
 
-def run_event(visitor: str, ask_id: str, run: SavedRun) -> dict:
-    """The event of a finished run."""
+def run_event(visitor: str, ask_id: str, run: SavedRun, clarifying: SavedRun | None = None) -> dict:
+    """The event of a finished run. After a clarifying question (`clarifying`, the run that asked it), the event is
+    the question's whole: its seconds, tokens and costs add the clarifying run's to the answer's."""
+    if clarifying is not None:
+        return {**run_event(visitor, ask_id, with_calls_of(clarifying, run)), "clarified": 1}
     calls, outcome = run.model_call_log or [], outcome_of(run)
     used, spent = tokens(calls), run_cost(run)
     return {"event": "error" if outcome == "error" else "question", "visitor": visitor, "ask_id": ask_id,
@@ -118,8 +128,21 @@ def run_event(visitor: str, ask_id: str, run: SavedRun) -> dict:
             "models": list(dict.fromkeys(c["model"] for c in calls if c["model"])), "escalated": run.escalated}
 
 
-def error_event(visitor: str, ask_id: str, question: str, error: BaseException) -> dict:
-    """The event of a run that raised: only the exception's type, since its message may quote the question."""
+def with_calls_of(first: SavedRun, run: SavedRun) -> SavedRun:
+    """The run with the calls and seconds of an earlier run of the same question added: the figures of both."""
+    return replace(run, model_call_log=(first.model_call_log or []) + (run.model_call_log or []),
+                   service_call_log=(first.service_call_log or []) + (run.service_call_log or []),
+                   elapsed_seconds=round((first.elapsed_seconds or 0) + (run.elapsed_seconds or 0), 3))
+
+
+def error_event(visitor: str, ask_id: str, question: str, error: BaseException,
+                clarifying: SavedRun | None = None) -> dict:
+    """The event of a run that raised: only the exception's type, since its message may quote the question. After a
+    clarifying question, it keeps the clarifying run's costs, which were spent."""
+    if clarifying is not None:
+        spent = run_cost(clarifying)
+        return {**error_event(visitor, ask_id, question, error), "clarified": 1, "cost_usd": spent["total"],
+                "cost_by_model": spent["by_model"], "unpriced_calls": spent["unpriced_calls"]}
     return {"event": "error", "visitor": visitor, "ask_id": ask_id, "run_id": getattr(error, "run_id", None),
             "question": saved_question(question), "outcome": "error", "error": type(error).__name__}
 
@@ -168,11 +191,14 @@ class EventStore:
         finally:
             db.close()
 
-    def record_run(self, visitor: str, ask_id: str, run: SavedRun) -> None:
-        self._record(run_event, visitor, ask_id, run)
+    def record_run(self, visitor: str, ask_id: str, run: SavedRun, clarifying: SavedRun | None = None) -> None:
+        """Record a finished run. After a clarifying question, its event replaces the clarifying question's."""
+        self._record(run_event, visitor, ask_id, run, clarifying, replaces=ask_id if clarifying else None)
 
-    def record_error(self, visitor: str, ask_id: str, question: str, error: BaseException) -> None:
-        self._record(error_event, visitor, ask_id, question, error)
+    def record_error(self, visitor: str, ask_id: str, question: str, error: BaseException,
+                     clarifying: SavedRun | None = None) -> None:
+        self._record(error_event, visitor, ask_id, question, error, clarifying,
+                     replaces=ask_id if clarifying else None)
 
     def record_capped(self, visitor: str, question: str, cap: str) -> None:
         self._record(capped_event, visitor, question, cap)
@@ -186,8 +212,9 @@ class EventStore:
         # A probe waits at most a second for a busy store: a slow health check would read as an outage.
         self._record(health_event, ok, table="health_checks", timeout=1)
 
-    def _record(self, build, *args, table="events", timeout=10) -> None:
-        """Build one event and write it. Any failure is logged and dropped, so the visitor's question never fails on it."""
+    def _record(self, build, *args, table="events", replaces=None, timeout=10) -> None:
+        """Build one event and write it, in place of the clarify event of the ask `replaces` when given. Any failure is
+        logged and dropped, so the visitor's question never fails on it."""
         event = {}
         try:
             event = build(*args)
@@ -196,6 +223,8 @@ class EventStore:
                 if column in row:
                     row[column] = json.dumps(row[column], ensure_ascii=False)
             with self._connect(timeout) as db:
+                if replaces:
+                    db.execute("DELETE FROM events WHERE ask_id = ? AND outcome = 'clarify'", (replaces,))
                 db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                            tuple(row.values()))
         except Exception as error:

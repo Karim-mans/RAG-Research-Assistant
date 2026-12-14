@@ -1,0 +1,22 @@
+[
+  {"id": "food-prices-rising", "group": "must_ask", "expected": "needs_detail", "detail": "place", "question": "Why are food prices still going up?"},
+  {"id": "heating-this-winter", "group": "must_ask", "expected": "needs_detail", "detail": "place", "question": "Will my heating cost more this winter?"},
+  {"id": "electricity-per-kwh", "group": "must_ask", "expected": "needs_detail", "detail": "place", "question": "How much does electricity cost per kWh?"},
+  {"id": "rent-going-up", "group": "must_ask", "expected": "needs_detail", "detail": "place", "question": "Is inflation still pushing rents up?"},
+  {"id": "petrol-cheaper", "group": "must_ask", "expected": "needs_detail", "detail": "place", "question": "Is fuel at the pump getting cheaper or not?"},
+  {"id": "energy-bill-next-year", "group": "must_ask", "expected": "needs_detail", "detail": "place", "question": "Will my energy bill go down next year?"},
+  {"id": "interest-rates-cut", "group": "must_ask", "expected": "needs_detail", "detail": "place", "question": "When will interest rates be cut again?"},
+  {"id": "what-is-inflation-now", "group": "must_ask", "expected": "needs_detail", "detail": "place", "question": "what's inflation at right now"},
+  {"id": "uk-food-inflation", "group": "place_given", "expected": "in_scope", "question": "How fast is UK food inflation running?"},
+  {"id": "germany-power-prices", "group": "place_given", "expected": "in_scope", "question": "Are household power prices in Germany falling?"},
+  {"id": "texas-grid-summer", "group": "place_given", "expected": "in_scope", "question": "Did Texas use more electricity this summer than last?"},
+  {"id": "ofgem-latest-cap", "group": "publisher_fixes_place", "expected": "in_scope", "question": "What is Ofgem's latest price cap?"},
+  {"id": "fed-last-meeting", "group": "publisher_fixes_place", "expected": "in_scope", "question": "What did the Fed decide at its last meeting?"},
+  {"id": "boe-rate-vote", "group": "publisher_fixes_place", "expected": "in_scope", "question": "How did the Bank of England's committee vote on rates last time?"},
+  {"id": "us-core-cpi", "group": "measure_fixes_place", "expected": "in_scope", "question": "What is US core CPI doing?"},
+  {"id": "henry-hub-outlook", "group": "measure_fixes_place", "expected": "in_scope", "question": "Where is the Henry Hub price expected to go?"},
+  {"id": "write-a-limerick", "group": "edge_out_of_scope", "expected": "out_of_scope", "question": "Write me a limerick about gas prices."},
+  {"id": "canada-heating", "group": "edge_place_not_covered", "expected": "in_scope", "question": "Are heating costs going up in Canada?"},
+  {"id": "texas-bill-reply-form", "group": "edge_place_in_passing", "expected": "in_scope", "question": "I'm in Texas, is my bill going up?"},
+  {"id": "uk-here-groceries", "group": "edge_place_in_passing", "expected": "in_scope", "question": "Groceries keep getting dearer here in Manchester, why?"}
+]
