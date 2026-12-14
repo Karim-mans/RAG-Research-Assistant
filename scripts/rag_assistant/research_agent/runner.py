@@ -6,11 +6,10 @@ from time import perf_counter
 import chromadb
 from langchain_core.messages import HumanMessage
 
-from scripts.indexing.embeddings import COLLECTION, article_embedder
-from scripts.ingestion.storage import ROOT
+from scripts.indexing.embeddings import article_embedder
 from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.dense import passage_count
-from scripts.retrieval.keyword import keyword_index_path
+from scripts.retrieval.index import FULL
 from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages
 from scripts.security_patterns import has_instruction_override, redact_pii
 
@@ -22,24 +21,28 @@ from .utils.states import AgentContext
 from .utils.tools import executed_calls
 
 
-def local_collection(chroma_dir=None):
-    chroma = chromadb.PersistentClient(path=str(chroma_dir or ROOT / "data/chroma"))
-    return chroma.get_collection(COLLECTION, embedding_function=article_embedder())
+def local_collection(index=None):
+    """Open an index's Chroma collection (the full index's by default)."""
+    index = index or FULL
+    chroma = chromadb.PersistentClient(path=str(index.chroma))
+    return chroma.get_collection(index.collection, embedding_function=article_embedder())
 
 
-def run_question(question, *, collection=None, archive=None, client=None, model=None, filters=None,
+def run_question(question, *, index=None, collection=None, client=None, model=None, filters=None,
                  callbacks=(), graph=None):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
-    Without a collection or archive it uses the repository's own index. The run summary covers this call
-    only. If the run raises, the error carries the run's ID as `run_id`, so a caller can still name it.
+    index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
+    if given, is that index's collection already open. The saved run records a named index. The run summary
+    covers this call only. If the run raises, the error carries the run's ID as `run_id`, so a caller can
+    still name it.
     """
     model = model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
     seen = RetrievedContext()
     started = perf_counter()
     with agent_run(model) as run:
         try:
-            answer = _answer(graph or research_graph, question, collection, archive, run, client, filters,
+            answer = _answer(graph or research_graph, question, index or FULL, collection, run, client, filters,
                              [seen, *callbacks])
         except Exception as error:
             error.run_id = run.run_id
@@ -51,17 +54,18 @@ def run_question(question, *, collection=None, archive=None, client=None, model=
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, rerank_model=RERANK_MODEL,
         rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
-        rerank_ms=round(run.rerank_ms, 2), archive=str(archive.resolve()) if archive else None,
+        rerank_ms=round(run.rerank_ms, 2), archive=str(index.archive.resolve()) if index else None,
+        index=index.name if index else None,
         elapsed_seconds=round(perf_counter() - started, 3))
 
 
-def _answer(graph, question, collection, archive, run, client, filters, callbacks):
+def _answer(graph, question, index, collection, run, client, filters, callbacks):
     if client is None and not os.getenv("OPENAI_API_KEY"):
         run.outcome = "configuration_error"
         raise ValueError("Set OPENAI_API_KEY in the project .env or environment.")
     try:
         if collection is None:
-            collection = local_collection(archive.parent / "chroma") if archive else local_collection()
+            collection = local_collection(index)
     except chromadb.errors.NotFoundError:
         run.outcome = "missing_index"
         raise
@@ -75,12 +79,10 @@ def _answer(graph, question, collection, archive, run, client, filters, callback
     if not passage_count(collection):
         run.outcome = "empty_index"
         return _ended(INSUFFICIENT, "The collection is empty.")
-    db_path = archive or ROOT / "data/eia.sqlite3"
-    keywords = keyword_index_path(db_path) if db_path.is_file() else None
-    if keywords is not None and not keywords.is_file():
-        keywords = None
+    # Without its keyword index (or its archive) an index is searched by vectors alone.
+    keywords = index.keywords if index.archive.is_file() and index.keywords.is_file() else None
 
-    context = AgentContext(collection, db_path, client, run, keywords, filters, rerank_passages)
+    context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages)
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=question)]},
                                                           context=context)
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []

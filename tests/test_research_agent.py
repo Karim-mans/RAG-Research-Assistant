@@ -21,13 +21,32 @@ from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 from scripts.rag_assistant.research_agent.utils.objects import Search
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
 from scripts.rag_assistant.research_agent.utils import evidence, tools
+from scripts.retrieval.index import SearchIndex, archive_index
 from scripts.retrieval.rerank import RerankError, rerank_passages
 from scripts.retrieval.search import SearchRequest, Shown
+
+# No archive or keyword index on disk, so searches use the test's collection alone.
+NO_ARCHIVE = archive_index(Path("missing.sqlite3"))
 
 
 def response(name, **args):
     return AIMessage(content=[], tool_calls=[{"name": name, "args": args, "id": str(uuid4())}],
                      response_metadata={"status": "completed"})
+
+
+def keyword_fixture(root, name):
+    """An index with a one-passage archive and keyword index, named like the full or the public index."""
+    from scripts.retrieval.corpus import Passage, save_corpus
+    from scripts.retrieval.keyword import build_keyword_index
+
+    index = SearchIndex(name, root / f"{name}.sqlite3", root / f"{name}.bm25s" / "CURRENT", f"{name}-passages",
+                        root / "chroma")
+    sqlite3.connect(index.archive).close()
+    meta = {"snapshot_id": 2, "source_id": "eia_news", "published_on": "2026-11-18", "title": "Gas storage",
+            "canonical_url": "https://example.com/gas"}
+    save_corpus(root / f"{name}.passages.sqlite3", [Passage("doc:2:abc:1", "Working gas stocks increased.", meta)])
+    build_keyword_index(index.keywords, root / f"{name}.passages.sqlite3")
+    return index
 
 
 def first_search(**search):
@@ -97,8 +116,7 @@ class AgentTests(unittest.TestCase):
         self.enterContext(patch("scripts.rag_assistant.research_agent.runner.article_embedder"))
         chroma = self.enterContext(patch("scripts.rag_assistant.research_agent.runner.chromadb.PersistentClient"))
         chroma.return_value.get_collection.return_value = self.collection
-        archive_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch("scripts.rag_assistant.research_agent.runner.ROOT", archive_dir))
+        self.enterContext(patch("scripts.rag_assistant.research_agent.runner.FULL", NO_ARCHIVE))
         runtime = SimpleNamespace(access_context="threads.create_run")
         memory = InMemorySaver()
         config = {"configurable": {"thread_id": "studio-test"}}
@@ -123,6 +141,38 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("Gas stocks rose.", results[1]["answer"])
         self.assertNotEqual(results[0]["run_id"], results[1]["run_id"])
 
+    def run_on(self, index):
+        """Answer one question on an index whose Chroma folder holds this test's collection."""
+        self.mock_model()
+        self.invoke.side_effect = [first_search(query="gas"), response("finish_answer", claims=[], limitation=None)]
+        self.enterContext(patch("scripts.rag_assistant.research_agent.runner.article_embedder"))
+        chroma = self.enterContext(patch("scripts.rag_assistant.research_agent.runner.chromadb.PersistentClient"))
+        chroma.return_value.get_collection.return_value = self.collection
+        searched = self.enterContext(patch.object(tools, "shown_passages", wraps=tools.shown_passages))
+        return run_question("How much gas?", index=index), chroma, searched
+
+    def test_a_named_index_answers_the_question_and_is_recorded(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        index = keyword_fixture(root, "public")
+        saved, chroma, searched = self.run_on(index)
+        chroma.assert_called_once_with(path=str(index.chroma))
+        self.assertEqual(chroma.return_value.get_collection.call_args.args, ("public-passages",))
+        # Keyword search reads the index's own keyword index.
+        self.assertEqual(searched.call_args.args[2], index.keywords)
+        row = saved.to_row()
+        self.assertEqual((row["index"], row["archive"]), ("public", str(index.archive.resolve())))
+
+    def test_without_an_index_the_full_index_answers_and_the_row_is_unchanged(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        full = keyword_fixture(root, "full")
+        with patch("scripts.rag_assistant.research_agent.runner.FULL", full):
+            saved, chroma, searched = self.run_on(None)
+        chroma.assert_called_once_with(path=str(full.chroma))
+        self.assertEqual(searched.call_args.args[2], full.keywords)
+        row = saved.to_row()
+        self.assertNotIn("index", row)
+        self.assertIsNone(row["archive"])
+
     def test_model_can_expand_evidence_and_cite_the_exact_snapshot(self):
         self.mock_model()
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,7 +190,7 @@ class AgentTests(unittest.TestCase):
                 response("finish_answer", claims=[dict(statement=paragraphs[0], ref="P2.1-context",
                                                        quote="stocks were 3,810 Bcf.")], limitation=""),
             ]
-            result = run_question("How much gas?", collection=self.collection, archive=path)
+            result = run_question("How much gas?", collection=self.collection, index=archive_index(path))
         self.reranker.rerank.assert_called_once()
         self.assertIn("Cohere", result.trace[0])
         self.assertIn("3,810 Bcf.", result.actual_answer)
@@ -167,7 +217,7 @@ class AgentTests(unittest.TestCase):
         self.invoke.side_effect = decide
         with patch.object(tools, "shown_passages", wraps=tools.shown_passages) as searched, \
                 self.assertLogs(monitoring.logger) as log:
-            result = run_question("Compare three things.", collection=self.collection, archive=Path("."))
+            result = run_question("Compare three things.", collection=self.collection, index=NO_ARCHIVE)
         # Each part is its own search with its own query, and counts toward the search budget.
         self.assertEqual([call.args[1].query for call in searched.call_args_list], ["part 0", "part 1", "part 2"])
         self.assertEqual(json.loads(log.records[0].getMessage())["retrievals"], MAX_PARTS)
@@ -185,7 +235,7 @@ class AgentTests(unittest.TestCase):
             response("finish_answer", claims=[bad_quote], limitation=""),
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = run_question("What happened?", collection=self.collection, archive=Path("."))
+            result = run_question("What happened?", collection=self.collection, index=NO_ARCHIVE)
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["outcome"], summary["citation_repairs"]), ("citation_failure", 1))
         self.assertIn("could not produce verifiable citations", result.actual_answer)
@@ -201,7 +251,7 @@ class AgentTests(unittest.TestCase):
             response("finish_answer", claims=[claim], limitation=None),
             response("finish_answer", claims=[dict(claim, quote="gas stocks increased.")], limitation=None),
         ]
-        result = run_question("How did gas stocks change?", collection=self.collection, archive=Path("."))
+        result = run_question("How did gas stocks change?", collection=self.collection, index=NO_ARCHIVE)
         repair = json.loads(self.invoke.call_args.args[0][-1].content)
         self.assertIn("P2.1 needs an exact supporting quote", repair["error"])
         self.assertEqual(repair["available_refs"], ["P2.1"])
@@ -215,7 +265,7 @@ class AgentTests(unittest.TestCase):
             response("finish_answer", claims=[], limitation=""),
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = run_question("An uncovered question", collection=self.collection, archive=Path("."))
+            result = run_question("An uncovered question", collection=self.collection, index=NO_ARCHIVE)
         self.assertEqual(json.loads(log.records[0].getMessage())["outcome"], "insufficient_evidence")
         self.assertEqual(self.collection.query.call_count, MAX_RETRIEVALS)
         self.assertEqual(self.llm.bind_tools.call_args.kwargs["tool_choice"], "finish_answer")
@@ -241,7 +291,7 @@ class AgentTests(unittest.TestCase):
         self.invoke.side_effect = decide
         with patch.object(tools, "shown_passages", wraps=tools.shown_passages) as searched, \
                 self.assertLogs(monitoring.logger) as log:
-            result = run_question("What changed in the winter outlook?", collection=self.collection, archive=Path("."))
+            result = run_question("What changed in the winter outlook?", collection=self.collection, index=NO_ARCHIVE)
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
         self.assertEqual(searched.call_count, 2)
@@ -259,7 +309,7 @@ class AgentTests(unittest.TestCase):
                      limitation="The regional split was not found."),
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = run_question("How did storage change?", collection=self.collection, archive=Path("."))
+            result = run_question("How did storage change?", collection=self.collection, index=NO_ARCHIVE)
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (0, "cited_answer"))
         self.assertIn("Evidence gap: The regional split was not found.", result.actual_answer)
@@ -282,7 +332,7 @@ class AgentTests(unittest.TestCase):
             cut_off,
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = run_question("What changed in the winter outlook?", collection=self.collection, archive=Path("."))
+            result = run_question("What changed in the winter outlook?", collection=self.collection, index=NO_ARCHIVE)
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
         self.assertEqual(result.actual_answer, INSUFFICIENT)
@@ -297,7 +347,7 @@ class AgentTests(unittest.TestCase):
             response("search_articles", query="winter household heating costs"),
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = run_question("What changed in the winter outlook?", collection=self.collection, archive=Path("."))
+            result = run_question("What changed in the winter outlook?", collection=self.collection, index=NO_ARCHIVE)
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
         self.assertEqual(result.actual_answer, INSUFFICIENT)
@@ -334,7 +384,7 @@ class AgentTests(unittest.TestCase):
         self.invoke.side_effect = [first_search(query="gas storage"),
                                    response("finish_answer", claims=[], limitation="Not found.")]
         with self.assertLogs(monitoring.logger) as log:
-            run_question("An uncovered question", collection=self.collection, archive=Path("."))
+            run_question("An uncovered question", collection=self.collection, index=NO_ARCHIVE)
         self.assertEqual(json.loads(log.records[0].getMessage())["search_nudges"], 0)
 
     def test_agent_cites_a_row_from_the_whole_table_of_a_table_passage(self):
@@ -352,7 +402,7 @@ class AgentTests(unittest.TestCase):
                                    response("read_context", ref=ref),
                                    response("finish_answer", claims=claims, limitation=None)]
         with patch.object(evidence, "load_whole_table", return_value=whole) as table:
-            answer = run_question("What was March rainfall?", collection=self.collection, archive=Path(".")).actual_answer
+            answer = run_question("What was March rainfall?", collection=self.collection, index=NO_ARCHIVE).actual_answer
         table.assert_called_once()
         self.assertIn("March rainfall was 17.25 mm. [P2.page-8-table-2.1-table]", answer)
         self.assertIn("#page=8", answer)
@@ -401,7 +451,7 @@ class AgentTests(unittest.TestCase):
 
             with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
                 with OpenAI(api_key="offline", http_client=transport, max_retries=0) as client:
-                    return run_question(question, collection=collection, archive=Path("."), client=client, model="offline-model")
+                    return run_question(question, collection=collection, index=NO_ARCHIVE, client=client, model="offline-model")
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             gas, oil = pool.map(ask_one, ("Gas rose.", "Oil fell."))
@@ -418,13 +468,13 @@ class AgentTests(unittest.TestCase):
         for reply in (incomplete, multiple, wrong_first_tool, response("unavailable")):
             with self.subTest(reply=reply), self.assertRaises(RuntimeError):
                 self.invoke.return_value = reply
-                run_question("Gas storage?", collection=self.collection, archive=Path("."))
+                run_question("Gas storage?", collection=self.collection, index=NO_ARCHIVE)
         self.collection.query.assert_not_called()
 
     def test_empty_collection_skips_paid_calls(self):
         self.mock_model()
         self.collection.count.return_value = 0
-        result = run_question("Gas storage?", collection=self.collection, archive=Path("."))
+        result = run_question("Gas storage?", collection=self.collection, index=NO_ARCHIVE)
         self.invoke.assert_not_called()
         self.assertEqual(result.actual_answer, INSUFFICIENT)
         self.assertIsNone(result.cited)
