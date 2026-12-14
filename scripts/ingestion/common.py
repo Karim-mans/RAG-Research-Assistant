@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import IncompleteRead
-import json
 from pathlib import Path
 import sqlite3
 import time
@@ -15,7 +14,8 @@ from urllib.request import Request, urlopen
 
 from lxml import html
 
-from scripts.ingestion.storage import ROOT, store_article, store_asset
+from scripts.ingestion.storage import store_article, store_asset
+from scripts.sources.registry import sources as registry_sources
 
 
 def fetch(url):
@@ -56,8 +56,7 @@ def paced(read, seconds):
 
 
 def source_entry(source):
-    catalog = json.loads((ROOT / "sources.json").read_text())["sources"]
-    return next(record for record in catalog if record["id"] == source)
+    return next(record for record in registry_sources() if record["id"] == source)
 
 
 def endpoints(source):
