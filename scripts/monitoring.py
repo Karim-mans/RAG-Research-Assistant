@@ -94,6 +94,14 @@ class ModelUsage:
             self.calls[-1].update(input_tokens=inputs, output_tokens=outputs,
                                   cached_tokens=cached if isinstance(cached, int) else None)
 
+    def add_call(self, model, seconds, inputs, outputs):
+        """Count a call made outside measure_call (the scope check, on its own thread). Its seconds overlap the
+        run's other calls, so they stay out of model_ms."""
+        self.model_calls += 1
+        self.calls.append({"model": model, "seconds": seconds, "input_tokens": None, "output_tokens": None,
+                           "cached_tokens": None})
+        self.record_tokens(inputs, outputs)
+
     def totals(self):
         """The counts without the per-call records, for the content-free run summary."""
         return {key: value for key, value in asdict(self).items() if key != "calls"}
@@ -127,6 +135,8 @@ class AgentRun:
     fallback: dict | None = None
     # The first search listed several parts, so every search of the run is reranked against its own query alone.
     multi_part: bool = False
+    # The scope check's verdict, model tokens and seconds (see question_checks.scope_verdict); None when not run.
+    scope_check: dict | None = None
     searches: dict = field(default_factory=dict)
     bm25_ms: float | None = None
     vector_ms: float | None = None
@@ -165,6 +175,7 @@ def agent_run(model):
         summary = {
             "event": "research_agent.summary", "timestamp": datetime.now(timezone.utc).isoformat(),
             "run_id": run.run_id, "model": run.model, "escalated": run.escalated, "outcome": run.outcome,
+            "scope_check": (run.scope_check or {}).get("verdict"),
             "elapsed_ms": round((perf_counter() - started) * 1000, 2),
             "retrievals": run.retrievals, "citation_repairs": run.citation_repairs, "search_nudges": run.search_nudges,
             "rerank_calls": run.rerank_calls, "rerank_search_units": run.rerank_search_units,

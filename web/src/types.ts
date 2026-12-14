@@ -20,3 +20,33 @@ export type Answer = {
   gap: string | null;
   message: string | null;
 };
+
+// A finished answer read by its share link (/api/answers/{id}).
+export type SharedAnswer = Answer & { id: string };
+
+// A run's progress: step names and safe labels only (api/progress.py).
+export type Search = { publisher: string | null; months: string[] };
+
+export type Step =
+  | { step: "start" | "read" | "check" }
+  | { step: "search"; searches: Search[] };
+
+export type End =
+  | { status: "finished"; kind: Answer["kind"] }
+  | { status: "failed"; message: string };
+
+// The stream of one run: progress steps, then the verified answer without its claims, each claim, then end.
+export type RunEvent =
+  | { event: "progress"; data: Step }
+  | { event: "answer"; data: Answer }
+  | { event: "claim"; data: Claim }
+  | { event: "end"; data: End };
+
+// One entry of the Sources page (api/sources.py); licence and credit are null where the registry records none.
+export type Source = {
+  id: string;
+  publisher: string;
+  licence: string | null;
+  credit: string | null;
+  terms_url: string | null;
+};

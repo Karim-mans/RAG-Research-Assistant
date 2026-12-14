@@ -92,7 +92,8 @@ class SavedRunTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"RAG_LIVE_RUN_DIR": str(self.folder / "live")}))
         asked = self.enterContext(patch.object(steps, "run_question", return_value=research_run()))
         saved = steps.answer(None, "How did gas stocks change?", hint="Search EIA news.", retry_of="run-0")
-        self.assertIn(steps.RETRY_NOTE + "Search EIA news.", asked.call_args.args[0])
+        self.assertEqual((asked.call_args.args[0], asked.call_args.kwargs["hint"]),
+                         ("How did gas stocks change?", "Search EIA news."))
         row = read_rows(steps.live_folder(saved.run_id) / "answers.jsonl")[0]
         self.assertEqual((row["question"], row["retry_of"], row["retry_hint"]),
                          ("How did gas stocks change?", "run-0", "Search EIA news."))

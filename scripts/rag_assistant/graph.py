@@ -22,6 +22,7 @@ from . import steps
 from .investigator_agent.agent import agent as investigator
 from .investigator_agent.utils.triggers import failed, feedback, thresholds
 from .research_agent.agent import graph
+from .research_agent.utils.question_checks import REFUSED_OUTCOMES
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +95,7 @@ def pipeline(research_graph, investigator_agent, index=None):
             note = f"The retry failed ({type(error).__name__}), so the first answer is kept."
             return {**consumed, **keep_first(state["first_attempt"], run_id, [note], type(error).__name__)}
         result = saved.graph_result()
-        declined = saved.outcome == "security_decline"
+        declined = saved.outcome in REFUSED_OUTCOMES
         update = {**result, **consumed, "review": {"status": "declined"} if declined else None}
         if not retry:
             update["first_attempt"] = None

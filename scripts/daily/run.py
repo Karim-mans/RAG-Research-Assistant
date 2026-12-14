@@ -1,0 +1,248 @@
+"""One daily run, step by step, each step being what an existing command does:
+
+1. backup: copy the archive to data/backups (the last KEEP_BACKUPS daily copies are kept);
+2. collect: each daily source from its resume checkpoint (`source_refresh_state`) through today, through the licence
+   gate, as `python -m scripts.ingestion SOURCE --server` does; a missed day is caught up by the next run, and a
+   failed collection does not advance its checkpoint;
+3. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
+   in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
+4. export, 5. keywords, 6. embed (paid, new or changed passages only), 7. public_index: as `python -m
+   scripts.indexing` with --export-passages, --build-keywords, no action and --build-public;
+8. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
+   text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`);
+9. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+   which serves it only once it matches its manifest.
+
+The run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
+previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
+failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
+outcome, what was added and, for a successful run, each publisher's coverage dates.
+"""
+
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import date, datetime, UTC
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+from time import perf_counter
+import traceback
+
+import chromadb
+from filelock import FileLock, Timeout
+import tiktoken
+
+from scripts.daily.checks import CheckFailed, check_index
+from scripts.deploy import bundle
+from scripts.indexing.cli import build_public, embed_corpus
+from scripts.indexing.embeddings import MODEL
+from scripts.indexing.export import export_corpus
+from scripts.indexing.summaries import summarize_source
+from scripts.ingestion.cli import refresh
+from scripts.retrieval.corpus import corpus_path
+from scripts.retrieval.index import public_index, public_name
+from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.sources.registry import REGISTRY
+
+# Mostly web text, so they can run unattended; STEO and Ofgem need PDF table extraction and are refreshed from the Mac.
+DAILY_SOURCES = ("eia_news", "ons", "bls", "fed")
+SUMMARIZED = ("eia_news",)
+STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "switch")
+KEEP_BACKUPS = 7
+BACKUP_SUFFIX = "-before-daily.sqlite3"
+
+
+class Busy(Exception):
+    """Another run holds the archive."""
+
+
+@contextmanager
+def archive_lock(archive):
+    """One writer of the archive at a time; a run that finds it taken stops rather than waits."""
+    lock = FileLock(f"{archive}.writer.lock")
+    try:
+        lock.acquire(timeout=0)
+    except Timeout as error:
+        raise Busy(f"Another run is writing {archive}; try again once it ends.") from error
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+@dataclass(frozen=True)
+class Paths:
+    archive: Path
+    chroma: Path
+    # Where the app serves bundles from: bundles/<version>, with current and previous links (scripts.deploy).
+    bundle_root: Path
+
+    @property
+    def backups(self):
+        return self.archive.parent / "backups"
+
+    @property
+    def records(self):
+        return self.archive.parent / "daily-runs"
+
+
+def new_version(paths, now):
+    """A name for the run and its bundle, unused by any earlier run."""
+    stem = f"daily-{now:%Y%m%dT%H%M%SZ}"
+    version, n = stem, 1
+    while (paths.records / f"{version}.json").exists() or (paths.bundle_root / "bundles" / version).exists():
+        n += 1
+        version = f"{stem}-{n}"
+    return version
+
+
+class Steps:
+    """The steps of one run, as methods named in STEPS. Each returns what it did, for the record.
+
+    Tests pass a fake embedder and summary client, and fake collectors through the collector modules.
+    """
+
+    def __init__(self, paths, *, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
+                 summary_client=None, sanity_searches=None):
+        self.paths = paths
+        self.today = today or date.today()
+        self.sources = sources
+        self.registry = registry
+        self.embedder = embedder
+        self.summary_client = summary_client
+        self.sanity_searches = sanity_searches  # None: the fixed list in sanity_searches.json
+        self.version = new_version(paths, datetime.now(UTC))
+        self.added = {}
+        self.coverage = None  # set once the new index is served
+        self._chroma = None
+
+    @property
+    def corpus(self):
+        return corpus_path(self.paths.archive)
+
+    def chroma(self):
+        if self._chroma is None:
+            self._chroma = chromadb.PersistentClient(path=str(self.paths.chroma))
+        return self._chroma
+
+    def backup(self):
+        backups = self.paths.backups
+        backups.mkdir(parents=True, exist_ok=True)
+        target = backups / f"{self.paths.archive.stem}-{self.version}{BACKUP_SUFFIX}"
+        with closing(sqlite3.connect(self.paths.archive)) as source, closing(sqlite3.connect(target)) as copy:
+            source.backup(copy)
+        # Names start with the archive and a sortable time, so the oldest come first. Other backups are left alone.
+        daily = sorted(backups.glob(f"{self.paths.archive.stem}-daily-*{BACKUP_SUFFIX}"))
+        for old in daily[:-KEEP_BACKUPS]:
+            old.unlink()
+        return {"file": target.name}
+
+    def collect(self):
+        for source in self.sources:
+            try:
+                run = refresh(source, None, self.today, self.paths.archive, server=True, registry=self.registry)
+            except Exception as error:
+                raise RuntimeError(f"Collecting {source} failed: {type(error).__name__}: {error}") from error
+            self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
+        return self.added
+
+    def summarize(self):
+        if self.summary_client is None:
+            from openai import OpenAI
+            self.summary_client = OpenAI()
+        encoding = tiktoken.encoding_for_model(MODEL)
+        return {source: summarize_source(self.paths.archive, source, self.summary_client, encoding)
+                for source in SUMMARIZED if source in self.sources}
+
+    def export(self):
+        return {"passages": export_corpus(self.paths.archive, self.corpus, tiktoken.encoding_for_model(MODEL))}
+
+    def keywords(self):
+        return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus)}
+
+    def embed(self):
+        added, skipped = embed_corpus(self.chroma(), self.corpus, self.embedder)
+        return {"embedded": added, "already_embedded": skipped}
+
+    def public_index(self):
+        return build_public(self.chroma(), self.paths.archive, self.embedder, self.registry)
+
+    def built(self):
+        """The public index the public_index step builds."""
+        return bundle.Index(public_name(self.paths.archive), self.paths.chroma,
+                            public_index(self.paths.archive, self.registry).collection)
+
+    def check(self):
+        """Raise CheckFailed, naming the check, unless the new public index is fit to replace the served one."""
+        served = None  # nothing to compare with before the first index is served
+        if bundle.status(self.paths.bundle_root)["current"]:
+            served = bundle.served(self.paths.bundle_root).corpus
+        return check_index(self.built(), served, registry=self.registry, searches=self.sanity_searches)
+
+    def switch(self):
+        """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
+        index = self.built()
+        manifest = bundle.describe(index, self.version)
+        root = self.paths.bundle_root
+        root.mkdir(parents=True, exist_ok=True)
+        staging = root / f".staging-{self.version}"  # on the served disk, so activating it is a rename
+        try:
+            bundle.stage(index, staging)
+            bundle.activate(root, staging, manifest, registry=self.registry)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        try:  # the new index is served now, so a failure here must not mark the run failed
+            self.coverage = coverage(self.paths)
+        except Exception as error:
+            self.coverage = {"error": f"{type(error).__name__}: {error}"}
+        return {"bundle": manifest.version, "passages": manifest.passage_count, "publishers": list(manifest.publishers)}
+
+
+def coverage(paths):
+    """Per publisher in the served index: the latest release date it holds, and the date collection has reached."""
+    served = bundle.served(paths.bundle_root)
+    with closing(sqlite3.connect(served.corpus)) as db:
+        latest = dict(db.execute("SELECT source_id, max(published_on) FROM releases GROUP BY source_id"))
+    with closing(sqlite3.connect(paths.archive)) as db:
+        through = dict(db.execute("SELECT source_id, through_date FROM source_refresh_state"))
+    return {source: {"latest_release": latest[source], "collected_through": through.get(source)}
+            for source in sorted(latest)}
+
+
+def run(steps):
+    """Run every step in order, stopping at the first failure, and save the record. Returns the record.
+
+    The record is saved even if the run is interrupted, which it then reports as such.
+    """
+    record = {"version": steps.version, "started_at": datetime.now(UTC).isoformat(), "status": "interrupted",
+              "steps": []}
+    with archive_lock(steps.paths.archive):
+        try:
+            failed = False
+            for name in STEPS:
+                if failed:
+                    record["steps"].append({"step": name, "outcome": "not run"})
+                    continue
+                print(f"Daily run {steps.version}: {name}.", flush=True)
+                started = perf_counter()
+                entry = {"step": name}
+                try:
+                    entry.update(outcome="ok", detail=getattr(steps, name)())
+                except (Exception, SystemExit) as error:  # summarizing exits when the archive lacks its table
+                    failed = True
+                    entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
+                                 where=traceback.format_exc(limit=-3).splitlines()[-8:])
+                    if isinstance(error, CheckFailed):
+                        entry["failed_check"] = error.check
+                entry["seconds"] = round(perf_counter() - started, 2)
+                record["steps"].append(entry)
+            record["status"] = "failed" if failed else "succeeded"
+            if not failed:
+                record["coverage"] = steps.coverage
+        finally:
+            record["added"] = steps.added
+            record["ended_at"] = datetime.now(UTC).isoformat()
+            steps.paths.records.mkdir(parents=True, exist_ok=True)
+            (steps.paths.records / f"{steps.version}.json").write_text(json.dumps(record, indent=2, default=str))
+    return record
