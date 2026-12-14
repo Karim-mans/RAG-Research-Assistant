@@ -80,6 +80,8 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         except Exception as error:
             error.run_id = run.run_id
             raise
+    # A cited passage no model call saw (a citation moved to a table row) is saved too, marked as not shown.
+    seen.cited_unshown(answer.get("cited_evidence", {}))
     return SavedRun(
         run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
         outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
@@ -125,9 +127,12 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
                                                           context=context)
     if scope is not None and run.scope_check is None:  # the run ended without a first search
         settle_scope_check(run, scope, 0)
+    evidence = result.get("evidence") or {}
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]
-    return {"answer": result["answer"], "trace": result["trace"], "tool_calls": calls, "cited": result.get("cited")}
+    cited = result.get("cited")
+    return {"answer": result["answer"], "trace": result["trace"], "tool_calls": calls, "cited": cited,
+            "cited_evidence": {ref: evidence[ref] for ref in (cited or {}).get("sources", {}) if ref in evidence}}
 
 
 def _ended(answer, note):

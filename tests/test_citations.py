@@ -1,3 +1,6 @@
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.rag_assistant.research_agent.utils.citations import cited_answer, comparable, verified_source
@@ -20,11 +23,23 @@ class QuoteCheckTests(unittest.TestCase):
                       passage)
         self.assertEqual(comparable("a – b  ,c"), "a - b,c")
 
-    def test_a_changed_word_or_an_added_full_stop_is_still_rejected(self):
+    def test_a_changed_word_is_still_rejected(self):
         evidence = {"P1.1": source("Other biofuels include renewable naphtha and other emerging fuels that are in use.")}
-        for quote in ("Other biofuels include renewable diesel", "Other biofuels include renewable naphtha and other emerging."):
-            with self.assertRaisesRegex(ValueError, "exact supporting quote"):
-                verified_source(Citation(ref="P1.1", quote=quote), "Biofuels.", evidence)
+        with self.assertRaisesRegex(ValueError, "exact supporting quote"):
+            verified_source(Citation(ref="P1.1", quote="Other biofuels include renewable diesel"), "Biofuels.", evidence)
+
+    def test_trailing_sentence_punctuation_does_not_change_a_quote(self):
+        # A model ends a quote with a full stop where the passage's sentence goes on (", down from 3.8%").
+        evidence = {"P1.1": source("CPIH rose by 3.6% in the 12 months to October 2025, down from 3.8% in September; "
+                                   "prices rose 2.5 points in the U.S. economy.")}
+        for quote in ("CPIH rose by 3.6% in the 12 months to October 2025.", "down from 3.8% in September:",
+                      "in the 12 months to October 2025;", "in September!", "prices rose 2.5.", "in the U.S."):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "CPIH.", evidence), evidence["P1.1"])
+        # Without its full stop a quote still may not cut a number or a word short.
+        for quote in ("prices rose 2.", "prices rose 2.5 point.", "down from 3.", "in the U."):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "CPIH.", evidence)
 
     def test_a_quote_must_match_whole_numbers_and_words(self):
         evidence = {"P1.1": source("Prices rose 0.5% in March and fell 2.5 points in April, 1,250 rigs.")}
@@ -75,3 +90,119 @@ class QuoteCheckTests(unittest.TestCase):
         prose = {"P1.2": source(row)}
         with self.assertRaisesRegex(ValueError, "exact supporting quote"):
             verified_source(Citation(ref="P1.2", quote=quote), "CPI-U rose 2.4%.", prose)
+
+
+PAGE = ("Consumer Price Index · PDF p. 36\n\nMotor vehicle repair4\n\n.................. 0.543 7.2 0.037 3.09 S-Sep.2024 6.0\n\n"
+        "Motor vehicle insurance.............. 3.015 11.3 0.316 1.11 S-Sep.2022 10.3")
+ROWS = {"P9.page-36-table-1.25": "Expenditure category / Motor vehicle repair 4 ....... | Relative importance / 0.543 | "
+                                 "Unadjusted percent change / 7.2 | Effect / 0.037",
+        "P9.page-36-table-1.26": "Expenditure category / Motor vehicle insurance....... | Relative importance / 3.015 | "
+                                 "Unadjusted percent change / 11.3 | Effect / 0.316"}
+
+
+class PageRowTests(unittest.TestCase):
+    """A table value quoted from a PDF page's dotted row cites the table passage that holds the same row."""
+
+    def setUp(self):
+        self.evidence = {"P9.page-36.5": source(PAGE, evidence_type="pdf_text", pdf_page=36, section="page-36")}
+        self.looked_up = []
+
+    def page_tables(self, ref, page):
+        self.looked_up.append(ref)
+        return {key: source("CPI table\n\n" + text, evidence_type="pdf_table", pdf_page=36, table=1,
+                            locator=f"PDF p. 36, detected table 1, row {key[-2:]}") for key, text in ROWS.items()}
+
+    def verify(self, quote, table_value=True, page_tables=None):
+        citation = Citation(ref="P9.page-36.5", quote=quote, table_value=table_value)
+        source = verified_source(citation, "Insurance rose 11.3%.", self.evidence, page_tables or self.page_tables)
+        return citation, source
+
+    def test_a_dotted_page_row_moves_to_its_table_row(self):
+        for quote, ref, cells in (
+                ("Motor vehicle insurance.............. 3.015 11.3", "P9.page-36-table-1.26",
+                 "Motor vehicle insurance | 3.015 | 11.3"),
+                ("Motor vehicle repair4\n\n.................. 0.543 7.2", "P9.page-36-table-1.25",
+                 "Motor vehicle repair 4 | 0.543 | 7.2")):
+            with self.subTest(quote):
+                citation, found = self.verify(quote)
+                self.assertEqual((citation.ref, citation.quote), (ref, cells))
+                self.assertEqual(found["evidence_type"], "pdf_table")
+                self.assertIs(verified_source(citation, "Insurance rose 11.3%.", {ref: found}), found)
+
+    def test_the_cited_answer_lists_the_table_row(self):
+        claim = Claim(statement="Insurance rose 11.3%.", ref="P9.page-36.5", table_value=True,
+                      quote="Motor vehicle insurance.............. 3.015 11.3")
+        answer = cited_answer(Finish(claims=[claim], limitation=None), self.evidence, self.page_tables)
+        self.assertIn("Insurance rose 11.3%. [P9.page-36-table-1.26]", answer)
+        self.assertIn("detected table 1, row 26", answer)
+
+    def test_no_table_row_with_those_cells_no_acceptance(self):
+        # The page holds the row, but no table passage has the label with these figures in order.
+        for quote, page_tables in (("Motor vehicle insurance.............. 3.015 11.3", lambda ref, page: {}),
+                                   ("Motor vehicle insurance.............. 3.015 11.3 0.316 1.11", None),
+                                   ("3.015 11.3", None)):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "verified table row"):
+                self.verify(quote, page_tables=page_tables)
+        # The figures must fill the columns right after the label, as the page prints them.
+        skipped = {"P9.page-36-table-1.26": source("Motor vehicle insurance | Weight / 3.015 | Monthly / 9.9 | "
+                                                   "Annual / 11.3", evidence_type="pdf_table")}
+        with self.assertRaisesRegex(ValueError, "verified table row"):
+            self.verify("Motor vehicle insurance.............. 3.015 11.3", page_tables=lambda ref, page: skipped)
+        self.evidence["P9.page-36.5"]["text"] = PAGE.replace("11.3 0.316", "11.4 0.316")
+        with self.assertRaisesRegex(ValueError, "verified table row"):
+            self.verify("Motor vehicle insurance.............. 3.015 11.4")
+
+    def test_a_quote_missing_from_the_page_is_not_looked_up(self):
+        with self.assertRaisesRegex(ValueError, "exact supporting quote"):
+            self.verify("Motor vehicle insurance.............. 3.015 11.4")
+        citation, _ = self.verify("Motor vehicle insurance", table_value=False)
+        self.assertEqual((citation.ref, self.looked_up), ("P9.page-36.5", []))
+
+
+class FinishToolPageRowTests(unittest.TestCase):
+    """The finish tool finds a cited page's table passages in the index's keyword catalog."""
+
+    def setUp(self):
+        from scripts import monitoring
+        from scripts.rag_assistant.research_agent.utils.states import AgentContext
+        from scripts.retrieval.corpus import Passage, save_corpus
+        from scripts.retrieval.keyword import build_keyword_index
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        meta = {"snapshot_id": 9, "source_id": "bls", "content_hash": "h", "title": "CPI", "published_on": "2025-01-15",
+                "canonical_url": "https://example.org/cpi", "retrieved_at": "2026-11-19", "paragraph_start": 36,
+                "paragraph_end": 36, "pdf_page": 36}
+        page = {**meta, "section": "page-36", "evidence_type": "pdf_text", "locator": "PDF p. 36"}
+        passages = [Passage("bls:cpi:9:h:page-36.5", PAGE, page)]
+        passages += [Passage(f"bls:cpi:9:h:{ref.removeprefix('P9.')}", "CPI · PDF p. 36, table 1\n\n" + text,
+                             {**meta, "section": "page-36-table-1", "table": 1, "evidence_type": "pdf_table",
+                              "locator": f"PDF p. 36, detected table 1, row {ref[-2:]}"}) for ref, text in ROWS.items()]
+        # Another page's table holds the same row; only the cited page's tables are read.
+        passages.append(Passage("bls:cpi:9:h:page-37-table-1.1", "CPI · PDF p. 37\n\n" + ROWS["P9.page-36-table-1.26"],
+                                {**meta, "section": "page-37-table-1", "pdf_page": 37, "evidence_type": "pdf_table"}))
+        save_corpus(root / "c.sqlite3", passages)
+        keywords = root / "c.bm25s" / "CURRENT"
+        build_keyword_index(keywords, root / "c.sqlite3")
+        self.ctx = AgentContext(collection=None, db_path=root / "a.sqlite3", client=None, run=monitoring.AgentRun("t"),
+                                keywords=keywords, filters=None, reranker=None)
+        self.evidence = {"P9.page-36.5": {**page, "text": PAGE}}
+
+    def finish(self, ctx):
+        from scripts.rag_assistant.research_agent.utils.tools import finish_answer
+
+        claim = {"ref": "P9.page-36.5", "quote": "Motor vehicle insurance.............. 3.015 11.3", "table_value": True,
+                 "statement": "Insurance rose 11.3%."}
+        config = {"configurable": {"research_state": {"evidence": self.evidence}, "research_context": ctx}}
+        return finish_answer.invoke({"claims": [claim], "limitation": None}, config=config)[1]
+
+    def test_a_page_row_cites_the_table_passage_from_the_catalog(self):
+        cited = self.finish(self.ctx)
+        self.assertEqual(cited.claims[0]["citations"],
+                         [{"ref": "P9.page-36-table-1.26", "quote": "Motor vehicle insurance | 3.015 | 11.3"}])
+        self.assertEqual(cited.sources["P9.page-36-table-1.26"]["locator"], "PDF p. 36, detected table 1, row 26")
+
+    def test_no_catalog_or_an_unserved_publisher_finds_no_table(self):
+        for ctx in (replace(self.ctx, keywords=None), replace(self.ctx, keywords=Path("missing") / "CURRENT"),
+                    replace(self.ctx, publishers=frozenset({"eia_news"}))):
+            with self.subTest(ctx.keywords), self.assertRaisesRegex(ValueError, "verified table row"):
+                self.finish(ctx)
