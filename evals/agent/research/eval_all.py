@@ -73,8 +73,9 @@ def reworded_repeats(tool_calls):
     return pairs
 
 
-def score(goldens, names, collection, *, archive=None, print_results=True, pace=0, checkpoint=None):
-    """Run the agent once per golden, score the named metrics, and return one result row per golden.
+def score(goldens, names, collection, *, index=None, print_results=True, pace=0, checkpoint=None):
+    """Run the agent once per golden on an index (the full one by default; collection is its collection, open),
+    score the named metrics, and return one result row per golden.
 
     pace is the minimum number of seconds between the starts of two agent runs. checkpoint, a file path, receives
     each golden's answer and tool calls as soon as they are collected, so a judge failure does not lose the runs.
@@ -91,7 +92,7 @@ def score(goldens, names, collection, *, archive=None, print_results=True, pace=
     pacer = Pacer(pace)
     for golden in iterator:
         pacer.wait()
-        answer, tools_called = run(golden.input, collection, archive)
+        answer, tools_called = run(golden.input, collection, index)
         if trace_metrics:
             # The trace metrics judge this question and the answer the user saw, not only the tool calls.
             update_current_trace(input=golden.input, output=answer)

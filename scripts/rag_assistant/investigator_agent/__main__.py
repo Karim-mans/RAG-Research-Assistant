@@ -12,11 +12,13 @@ def main():
     parser.add_argument("--run-dir", type=Path, help="Directory containing a benchmark answer (live run IDs resolve automatically)")
     parser.add_argument("--working-run-id", help="A reference run for the same question")
     parser.add_argument("--working-run-dir", type=Path, help="Reference experiment (defaults to the suspect experiment)")
-    parser.add_argument("--archive", type=Path, help="Source archive for chunk lookups (default: data/eia.sqlite3)")
+    parser.add_argument("--archive", type=Path, help="Source archive for chunk lookups and archive searches "
+                        "(default: the index the run answered from)")
     args = parser.parse_args()
 
     from dotenv import load_dotenv
     from scripts.ingestion.storage import ROOT
+    from scripts.retrieval.index import archive_index
     from .utils.triggers import feedback
     import json
 
@@ -24,7 +26,9 @@ def main():
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(message)s")
     try:
-        record = feedback(**vars(args))
+        options = vars(args)
+        archive = options.pop("archive")
+        record = feedback(**options, index=archive_index(archive) if archive else None)
     except (OSError, KeyError, ValueError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
     print(json.dumps(record, ensure_ascii=False, indent=2))

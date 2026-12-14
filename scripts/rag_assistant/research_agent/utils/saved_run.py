@@ -53,6 +53,8 @@ class SavedRun:
     rerank_search_units: float | None = None
     rerank_ms: float | None = None
     archive: str | None = None
+    # The named index that answered (see scripts.retrieval.index); absent for a run on the default index.
+    index: str | None = None
     elapsed_seconds: float | None = None
     # Live review only: the reference to grade against, and for a retry the earlier run and the investigator's hint.
     expected_answer: str | None = None
@@ -74,8 +76,9 @@ class SavedRun:
 
     def to_row(self) -> dict:
         row = asdict(self)
-        # Live runs never had the retry fields unless they were retries; keep their rows as they were.
-        for key in ("retry_of", "retry_hint"):
+        # Live runs never had the retry fields unless they were retries, nor an index unless one was named;
+        # keep their rows as they were.
+        for key in ("retry_of", "retry_hint", "index"):
             if row[key] is None:
                 del row[key]
         labels = row.pop("labels")

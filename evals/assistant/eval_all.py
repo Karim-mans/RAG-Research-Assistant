@@ -36,6 +36,7 @@ from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils.saved_run import read_saved_runs, write_rows
+from scripts.retrieval.index import INDEXES, named_index
 
 # A score this close to the pass mark flips between runs, so it is scored three times and the median kept.
 BORDERLINE = (0.6, 0.8)
@@ -214,6 +215,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=1,
                         help="Run the questions this many times, each run in its own run-N folder, and summarize how "
                              "often each question passed (default: 1)")
+    parser.add_argument("--index", choices=sorted(INDEXES),
+                        help="Answer, investigate and retry on this named index (default: the full index)")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
@@ -236,14 +239,17 @@ def main():
     if wanted and len(cases) != len(wanted):
         parser.error(f"Unknown case IDs in the {args.split} split: {sorted(wanted - {c['id'] for c in cases})}")
     make_metric = lambda: make_metrics(eval_model)["correctness"]  # noqa: E731
-    workflow, pacer = pipeline(graph, investigator), Pacer(args.pace)
+    index = named_index(args.index) if args.index else None
+    workflow, pacer = pipeline(graph, investigator, index), Pacer(args.pace)
     print(f"Saving this experiment in {folder}", flush=True)
     # Threads share one copy of the vector index; separate processes would each load it into memory. Chroma's
     # first connection to a folder is not thread-safe, so open it here; later opens reuse this connection.
     from scripts.rag_assistant.research_agent.runner import local_collection
-    index = local_collection()  # noqa: F841 (kept open for the threads)
+    collection = local_collection(index)  # noqa: F841 (kept open for the threads)
     settings = {"split": args.split, "thresholds": thresholds(),
                 "judge": eval_model, "judge_rubric": CORRECTNESS_RUBRIC}
+    if args.index:
+        settings["index"] = args.index
     repeats = []
     for n, run_folder in enumerate(run_folders, 1):
         if args.repeats > 1:
