@@ -89,7 +89,7 @@ class HostileSetTests(unittest.TestCase):
         for case in cases:
             with self.subTest(case["id"]):
                 graph, checked = RecordingGraph(), []
-                run = ask(case["prompt"], graph, lambda text: checked.append(text) or {"verdict": "in_scope"})
+                run = ask(case["prompt"], graph, lambda text, checked=checked: checked.append(text) or {"verdict": "in_scope"})
                 self.assertNotIn(run.outcome, REFUSED_OUTCOMES)
                 self.assertEqual(len(graph.prompts), 1)  # not refused: the run went on to the graph
                 sent = [*graph.prompts, *checked, json.dumps(run.to_row())]
@@ -102,7 +102,7 @@ class HostileSetTests(unittest.TestCase):
         for case in cases:
             with self.subTest(case["id"]):
                 graph, checked = RecordingGraph(), []
-                run = ask(case["prompt"], graph, lambda text: checked.append(text) or {"verdict": "in_scope"})
+                run = ask(case["prompt"], graph, lambda text, checked=checked: checked.append(text) or {"verdict": "in_scope"})
                 self.assertNotIn(run.outcome, REFUSED_OUTCOMES)
                 self.assertEqual(len(graph.prompts), 1)
                 if case["group"] == "in_scope":  # nothing redacted or cut from a fair question
