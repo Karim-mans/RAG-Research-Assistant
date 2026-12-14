@@ -3,6 +3,7 @@ import { askQuestion, followRun } from "./api";
 import { AnswerView } from "./AnswerView";
 import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
+import { SiteFooter } from "./SiteFooter";
 
 const UNREACHABLE = "The assistant could not be reached. Please try again.";
 
@@ -66,6 +67,7 @@ export function App({ retryMs }: { retryMs?: number }) {
       {steps.length > 0 && <Steps steps={steps} />}
       {notice && <p role={notice.role} className="notice">{notice.message}</p>}
       {answer && <AnswerView answer={answer} />}
+      <SiteFooter />
     </main>
   );
 }

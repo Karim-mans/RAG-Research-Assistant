@@ -1,5 +1,5 @@
-// The two calls the page makes: ask a question, then follow its run's stream of events until it ends.
-import type { RunEvent } from "./types";
+// The page's calls: ask a question, follow its run's stream of events until it ends, and list the sources.
+import type { RunEvent, Source } from "./types";
 
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "failed"; message: string };
 
@@ -63,4 +63,10 @@ async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Run
       if (fields.event && fields.data) yield { event: fields.event, data: JSON.parse(fields.data) } as RunEvent;
     }
   }
+}
+
+export async function fetchSources(): Promise<Source[]> {
+  const response = await fetch("/api/sources");
+  if (!response.ok) throw new Error(`Sources request failed with ${response.status}`);
+  return (await response.json()).sources;
 }

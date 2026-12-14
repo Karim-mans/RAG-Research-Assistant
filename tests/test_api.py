@@ -114,6 +114,18 @@ class ApiTests(ApiCase):
             time.sleep(0.01)
         self.fail("The run never finished.")
 
+    def test_the_sources_list_comes_from_the_registry_and_leaves_out_publishers_the_index_does_not_serve(self):
+        public = self.client(FakeAssistant(), index="public").get("/api/sources").json()["sources"]
+        self.assertIn({"id": "ons", "publisher": "Office for National Statistics",
+                       "licence": "Open Government Licence v3.0",
+                       "credit": "Office for National Statistics. Contains public sector information licensed under "
+                                 "the Open Government Licence v3.0.",
+                       "terms_url": "https://www.ons.gov.uk/help/terms-conditions"}, public)
+        # The Bank of England is marked "public_index": false, so only the full index lists it.
+        full = self.client(FakeAssistant(), index="full").get("/api/sources").json()["sources"]
+        self.assertEqual({entry["id"] for entry in full} - {entry["id"] for entry in public}, {"boe"})
+        self.assertTrue(all(entry["licence"] and entry["credit"] and entry["terms_url"] for entry in full))
+
     def test_asking_returns_an_id_whose_run_reads_back_as_a_cited_answer(self):
         assistant = FakeAssistant(cited_run())
         client = self.client(assistant)
