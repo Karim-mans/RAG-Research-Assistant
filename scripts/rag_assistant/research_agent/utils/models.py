@@ -17,6 +17,15 @@ def escalation_model():
     """
     return os.getenv("RAG_ESCALATION_MODEL") or None
 
+
+def set_escalation_model(name):
+    """Set or clear the escalation model for this process; .env loaded later does not override it.
+
+    Evals call this with None after loading .env: a run that escalated would otherwise still record the default
+    answer_model, and runs would stop being comparable without showing it.
+    """
+    os.environ["RAG_ESCALATION_MODEL"] = name or ""
+
 llm = ChatOpenAI(
     model=ANSWER_MODEL,
     api_key=lambda: os.environ["OPENAI_API_KEY"],

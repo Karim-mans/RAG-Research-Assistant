@@ -57,11 +57,13 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     model = model.bind_tools(available, strict=True, tool_choice=required or "required", parallel_tool_calls=False)
     messages = state["messages"]
     requested = run.model
-    if run.citation_repairs and run.escalation_model and not run.open_search_due:
-        # After a failed citation check the answer is written by the stronger model; the open search a nudge
-        # requests is not an answer, so it stays on the default model.
-        requested = run.escalation_model
-        run.escalated = run.escalated or "citation_repair"
+    if run.repair_due:
+        # Only the repair call after a failed citation check goes to the stronger model; later calls, such as
+        # an open search the repaired answer leads to, return to the run's model.
+        run.repair_due = False
+        if run.escalation_model:
+            requested = run.escalation_model
+            run.escalated = run.escalated or "citation_repair"
     try:
         with run.usage.measure_call(requested):
             response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=requested)
@@ -192,6 +194,7 @@ def finish(state: State, runtime: Runtime[AgentContext]):
     except ValueError as error:
         if not run.citation_repairs:
             run.citation_repairs += 1
+            run.repair_due = True
             reason = "Invalid answer format." if isinstance(error, ValidationError) else str(error)
             repair = {"error": reason, "available_refs": list(state["evidence"]),
                       "instruction": "Correct the citation and keep supported findings. "

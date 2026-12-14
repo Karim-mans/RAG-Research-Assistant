@@ -119,6 +119,8 @@ class AgentRun:
     usage: ModelUsage = field(default_factory=ModelUsage)
     retrievals: int = 0
     citation_repairs: int = 0
+    # The finish step asked for a citation repair; the next answer-model call is that repair.
+    repair_due: bool = False
     # Asked once to search without filters before finishing with no answer or a gap; the next step must search.
     search_nudges: int = 0
     open_search_due: bool = False

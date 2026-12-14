@@ -46,7 +46,8 @@ class SavedRun:
     calls_with_usage: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
-    # Why the run used the escalation model: citation_repair (that call only) or retry (every call); None if not.
+    # Why the run used the escalation model: citation_repair (that call only) or retry (every call); None, and
+    # left out of the row, if not.
     escalated: str | None = None
     # One record per answer-model call, in order: model, seconds, input, output and cached tokens (None if unreported).
     model_call_log: list[dict] | None = None
@@ -78,9 +79,9 @@ class SavedRun:
 
     def to_row(self) -> dict:
         row = asdict(self)
-        # Live runs never had the retry fields unless they were retries, nor an index unless one was named;
-        # keep their rows as they were.
-        for key in ("retry_of", "retry_hint", "index"):
+        # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
+        # `escalated` unless they escalated; keep their rows as they were.
+        for key in ("retry_of", "retry_hint", "index", "escalated"):
             if row[key] is None:
                 del row[key]
         labels = row.pop("labels")

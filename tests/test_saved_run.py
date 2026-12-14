@@ -60,6 +60,12 @@ class SavedRunTests(unittest.TestCase):
         self.assertEqual((loaded.model_call_log, loaded.searches, loaded.escalated, loaded.labels),
                          (run.model_call_log, run.searches, "citation_repair", {}))
 
+    def test_a_run_that_did_not_escalate_saves_no_escalated_key(self):
+        write_rows(self.folder / "answers.jsonl", [research_run().to_row()])
+        [row] = read_rows(self.folder / "answers.jsonl")
+        self.assertNotIn("escalated", row)
+        self.assertIsNone(load_saved_run(self.folder / "answers.jsonl", "run-1").escalated)
+
     def test_a_row_with_only_the_required_fields_loads(self):
         write_rows(self.folder / "answers.jsonl", [{"run_id": "r", "question": "q", "actual_answer": "a"}])
         [saved] = read_saved_runs(self.folder / "answers.jsonl")
