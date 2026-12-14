@@ -35,6 +35,7 @@ from evals.assistant.facts_seen import facts_seen, failure_kind
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
+from scripts.rag_assistant.research_agent.utils.models import set_escalation_model
 from scripts.rag_assistant.research_agent.utils.saved_run import read_saved_runs, write_rows
 from scripts.retrieval.index import INDEXES, named_index
 
@@ -217,10 +218,14 @@ def main():
                              "often each question passed (default: 1)")
     parser.add_argument("--index", choices=sorted(INDEXES),
                         help="Answer, investigate and retry on this named index (default: the full index)")
+    parser.add_argument("--escalation-model",
+                        help="Escalate the citation repair and the retry to this model (default: off, whatever "
+                             ".env says, so runs stay comparable)")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
     load_dotenv(ROOT / ".env")
+    set_escalation_model(args.escalation_model)
     folder = ROOT / "data/assistant-eval" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     # One run keeps the flat layout that existing readers of results.jsonl, summary.json and live/ expect.
     run_folders = [folder] if args.repeats == 1 else [folder / f"run-{n}" for n in range(1, args.repeats + 1)]
@@ -250,6 +255,8 @@ def main():
                 "judge": eval_model, "judge_rubric": CORRECTNESS_RUBRIC}
     if args.index:
         settings["index"] = args.index
+    if args.escalation_model:
+        settings["escalation_model"] = args.escalation_model
     repeats = []
     for n, run_folder in enumerate(run_folders, 1):
         if args.repeats > 1:

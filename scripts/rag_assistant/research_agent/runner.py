@@ -15,7 +15,7 @@ from scripts.security_patterns import has_instruction_override, redact_pii
 
 from .agent import graph as research_graph
 from .utils.citations import INSUFFICIENT
-from .utils.models import ANSWER_MODEL
+from .utils.models import ANSWER_MODEL, escalation_model
 from .utils.saved_run import SavedRun
 from .utils.states import AgentContext
 from .utils.tools import executed_calls
@@ -29,18 +29,23 @@ def local_collection(index=None):
 
 
 def run_question(question, *, index=None, collection=None, client=None, model=None, filters=None,
-                 callbacks=(), graph=None):
+                 callbacks=(), graph=None, escalate=False):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
     if given, is that index's collection already open. The saved run records a named index. The run summary
     covers this call only. If the run raises, the error carries the run's ID as `run_id`, so a caller can
-    still name it.
+    still name it. With an escalation model set, a citation repair uses it, and `escalate` (the retry after an
+    investigation) runs the whole question on it.
     """
-    model = model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
+    escalation = escalation_model()
+    retrying = bool(escalate and escalation)
+    model = escalation if retrying else model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
     seen = RetrievedContext()
     started = perf_counter()
     with agent_run(model) as run:
+        run.escalation_model = escalation
+        run.escalated = "retry" if retrying else None
         try:
             answer = _answer(graph or research_graph, question, index or FULL, collection, run, client, filters,
                              [seen, *callbacks])
@@ -49,7 +54,7 @@ def run_question(question, *, index=None, collection=None, client=None, model=No
             raise
     return SavedRun(
         run_id=run.run_id, question=redact_pii(question), actual_answer=answer["answer"], answer_model=model,
-        outcome=run.outcome, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
+        outcome=run.outcome, escalated=run.escalated, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,

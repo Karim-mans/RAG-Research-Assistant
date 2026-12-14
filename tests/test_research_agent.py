@@ -302,6 +302,62 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(repair["available_refs"], ["P2.1"])
         self.assertIn("Gas stocks increased. [P2.1]", result.actual_answer)
 
+    def repaired_run(self, **env):
+        """A run whose first answer misquotes and whose citation repair succeeds."""
+        self.mock_model()
+        claim = dict(statement="Gas stocks increased.", ref="P2.1", quote="invented quote")
+        self.invoke.side_effect = [
+            first_search(query="gas stocks"),
+            response("finish_answer", claims=[claim], limitation=None),
+            response("finish_answer", claims=[dict(claim, quote="gas stocks increased.")], limitation=None),
+        ]
+        with patch.dict(os.environ, env):
+            result = run_question("How did gas stocks change?", collection=self.collection, index=NO_ARCHIVE,
+                                  model="cheap-model")
+        return result, [call.kwargs["model"] for call in self.invoke.call_args_list]
+
+    def test_the_citation_repair_uses_the_escalation_model(self):
+        result, requested = self.repaired_run(RAG_ESCALATION_MODEL="strong-model")
+        self.assertEqual(requested, ["cheap-model", "cheap-model", "strong-model"])
+        self.assertEqual([call["model"] for call in result.model_call_log], requested)
+        self.assertEqual((result.escalated, result.answer_model), ("citation_repair", "cheap-model"))
+        self.assertEqual(result.outcome, "cited_answer")
+
+    def test_without_an_escalation_model_the_repair_uses_the_default(self):
+        result, requested = self.repaired_run(RAG_ESCALATION_MODEL="")
+        self.assertEqual(requested, ["cheap-model"] * 3)
+        self.assertIsNone(result.escalated)
+
+    def test_only_the_repair_call_escalates_and_later_calls_return_to_the_default_model(self):
+        self.mock_model()
+        bad = dict(statement="Storage rose.", ref="P99.1", quote="stocks increased.")
+        self.invoke.side_effect = [
+            first_search(query="winter outlook", source_id="eia_steo"),
+            response("finish_answer", claims=[bad], limitation=""),
+            response("finish_answer", claims=[], limitation="The editions do not give household costs."),
+            response("search_articles", query="winter household heating costs"),
+            response("finish_answer", claims=[], limitation="Still not found."),
+        ]
+        with patch.dict(os.environ, RAG_ESCALATION_MODEL="strong-model"):
+            result = run_question("What changed in the winter outlook?", collection=self.collection,
+                                  index=NO_ARCHIVE, model="cheap-model")
+        self.assertEqual([call.kwargs["model"] for call in self.invoke.call_args_list],
+                         ["cheap-model", "cheap-model", "strong-model", "cheap-model", "cheap-model"])
+        self.assertEqual(result.escalated, "citation_repair")
+
+    def test_an_escalated_retry_runs_every_call_on_the_escalation_model(self):
+        for setting, expected, marked in (("strong-model", "strong-model", "retry"), ("", "cheap-model", None)):
+            with self.subTest(setting=setting):
+                self.mock_model()
+                claim = dict(statement="Gas stocks increased.", ref="P2.1", quote="gas stocks increased.")
+                self.invoke.side_effect = [first_search(query="gas stocks"),
+                                           response("finish_answer", claims=[claim], limitation=None)]
+                with patch.dict(os.environ, RAG_ESCALATION_MODEL=setting):
+                    result = run_question("How did gas stocks change?", collection=self.collection,
+                                          index=NO_ARCHIVE, model="cheap-model", escalate=True)
+                self.assertEqual([call.kwargs["model"] for call in self.invoke.call_args_list], [expected] * 2)
+                self.assertEqual((result.answer_model, result.escalated), (expected, marked))
+
     def test_agent_can_search_again_and_must_finish_at_the_limit(self):
         self.mock_model()
         self.invoke.side_effect = [
