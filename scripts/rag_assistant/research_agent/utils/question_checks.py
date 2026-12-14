@@ -6,9 +6,10 @@ search. Each refusal is a named outcome on the saved run, so refusals can be cou
 """
 
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as Pending
+from concurrent.futures import Future, TimeoutError as Pending
 from dataclasses import dataclass
 import logging
+from threading import Thread
 from time import perf_counter
 from typing import Literal
 
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 
 from scripts.security_patterns import has_instruction_override, redact_pii
 
+from .models import ANSWER_MODEL
 from .prompts import SCOPE_INSTRUCTIONS
 
 # The longest benchmark question (pilot, development, validation, release and visitor; 110 questions) is 186
@@ -90,17 +92,24 @@ def check_scope(question: str, model) -> dict:
 
 
 def start_scope_check(check: Callable[[str], dict], question: str) -> Future:
-    """Run check(question) on its own thread; the run carries on and reads the verdict later."""
+    """Run check(question) on its own thread; the run carries on and reads the verdict later.
+
+    A daemon thread, so a check still waiting on the provider when the run is over never holds up the process's
+    exit (a ThreadPoolExecutor's worker is joined at exit).
+    """
+    pending = Future()
+
     def timed():
         started = perf_counter()
-        result = check(question)
-        return {**result, "seconds": round(perf_counter() - started, 3)}
+        try:
+            result = check(question)
+        except Exception as error:  # noqa: BLE001 - handed to the run, which records it
+            pending.set_exception(error)
+        else:
+            pending.set_result({**result, "seconds": round(perf_counter() - started, 3)})
 
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scope-check")
-    try:
-        return pool.submit(timed)
-    finally:
-        pool.shutdown(wait=False)  # the thread ends with the check; nothing waits on it but the run
+    Thread(target=timed, name="scope-check", daemon=True).start()
+    return pending
 
 
 def scope_verdict(pending: Future, wait: float) -> dict:
@@ -115,3 +124,11 @@ def scope_verdict(pending: Future, wait: float) -> dict:
     if result.get("verdict") not in ("in_scope", "out_of_scope"):
         return {"verdict": "failed", "error": "unknown verdict"}
     return result
+
+
+def settle_scope_check(run, pending: Future, wait: float) -> dict:
+    """Read the verdict into the run, and count the check's call in the run's model calls and token totals."""
+    run.scope_check = scope_verdict(pending, wait)
+    run.usage.add_call(ANSWER_MODEL, run.scope_check.get("seconds"), run.scope_check.get("input_tokens"),
+                       run.scope_check.get("output_tokens"))
+    return run.scope_check

@@ -16,7 +16,7 @@ from scripts.security_patterns import redact_pii
 from .agent import graph as research_graph
 from .utils.citations import INSUFFICIENT
 from .utils.models import ANSWER_MODEL, escalation_model, llm
-from .utils.question_checks import check_scope, refusal, saved_question, scope_verdict, start_scope_check
+from .utils.question_checks import check_scope, refusal, saved_question, settle_scope_check, start_scope_check
 from .utils.saved_run import SavedRun
 from .utils.states import AgentContext
 from .utils.tools import executed_calls
@@ -59,7 +59,9 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     still name it. A retry's `hint` is added to the prompt; the length cap counts the question alone. With an
     escalation model set, a citation repair uses it, and `escalate` (the retry after an investigation) runs the
     whole question on it. `scope_check(question) -> {"verdict": ...}` replaces the default scope check (tests
-    pass a fake); it reads the screened question without the hint, alongside the first search.
+    pass a fake); it reads the screened question without the hint, alongside the first search. A retry (with a
+    hint) skips the default check: its question already passed one, and an out-of-scope verdict there would replace
+    the first attempt's answer.
     """
     escalation = escalation_model()
     retrying = bool(escalate and escalation)
@@ -71,7 +73,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         run.escalated = "retry" if retrying else None
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
-                             [seen, *callbacks], scope_check or default_scope_check(client))
+                             [seen, *callbacks], scope_check or (None if hint else default_scope_check(client)))
         except Exception as error:
             error.run_id = run.run_id
             raise
@@ -119,7 +121,7 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
                                                           context=context)
     if scope is not None and run.scope_check is None:  # the run ended without a first search
-        run.scope_check = scope_verdict(scope, 0)
+        settle_scope_check(run, scope, 0)
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]
     return {"answer": result["answer"], "trace": result["trace"], "tool_calls": calls, "cited": result.get("cited")}

@@ -50,7 +50,7 @@ class SavedRun:
     # left out of the row, if not.
     escalated: str | None = None
     # The scope check: verdict (in_scope, out_of_scope, failed or timed_out), its own tokens and seconds, and a
-    # failure's error type. Its call is not counted in model_calls or the token totals above. None, and left out
+    # failure's error type. Its call is counted in model_calls, the token totals and model_call_log. None, and left out
     # of the row, when the check did not run (a question refused earlier, or the check turned off).
     scope_check: dict | None = None
     # One record per answer-model call, in order: model, seconds, input, output and cached tokens (None if unreported).

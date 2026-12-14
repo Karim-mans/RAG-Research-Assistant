@@ -2,6 +2,7 @@
 
 import os
 import re
+import threading
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -109,6 +110,55 @@ class ScopeCheckRunTests(unittest.TestCase):
         self.assertEqual(saved.outcome, "security_decline")
         check.assert_not_called()
         self.assertIsNone(saved.scope_check)
+
+
+    def test_the_checks_tokens_count_in_the_runs_totals(self):
+        saved = self.ask(lambda question: {"verdict": "in_scope", "input_tokens": 120, "output_tokens": 30},
+                         "How did gas stocks change?")
+        # Two answer-model calls (the fake llm reports no usage) and the scope check.
+        self.assertEqual((saved.model_calls, saved.calls_with_usage), (3, 1))
+        self.assertEqual((saved.input_tokens, saved.output_tokens), (120, 30))
+        # Logged when read, after the first search: the second of the three calls.
+        self.assertEqual([call["input_tokens"] for call in saved.model_call_log], [None, 120, None])
+
+    def test_an_out_of_scope_run_counts_the_check(self):
+        saved = self.ask(lambda question: {"verdict": "out_of_scope", "input_tokens": 90, "output_tokens": 8})
+        self.assertEqual((saved.model_calls, saved.input_tokens, saved.output_tokens), (2, 90, 8))
+
+    def test_a_retry_skips_the_default_check(self):
+        # A retry follows an answered first attempt; an out-of-scope verdict would replace that answer.
+        with patch.dict(os.environ, RAG_SCOPE_CHECK="on"), \
+                patch("scripts.rag_assistant.research_agent.runner.check_scope") as check:
+            saved = run_question("How did gas stocks change?", hint="Search EIA news.", collection=self.collection,
+                                 index=NO_ARCHIVE)
+        check.assert_not_called()
+        self.assertIsNone(saved.scope_check)
+
+    def test_a_late_check_does_not_hold_up_the_process(self):
+        release = Event()
+        self.addCleanup(release.set)
+        pending = question_checks.start_scope_check(lambda question: release.wait(5) and {"verdict": "in_scope"}, "q")
+        self.assertEqual(question_checks.scope_verdict(pending, 0.01), {"verdict": "timed_out"})
+        thread = next(t for t in threading.enumerate() if t.name == "scope-check")
+        self.assertTrue(thread.daemon)  # not joined at exit, unlike a ThreadPoolExecutor worker
+
+
+class ScopeCheckSettingTests(unittest.TestCase):
+    def test_evals_turn_the_check_off_and_the_gate_keeps_it(self):
+        from scripts.rag_assistant.research_agent.runner import default_scope_check
+        from scripts.rag_assistant.research_agent.utils.models import set_scope_check
+
+        with patch.dict(os.environ):
+            set_scope_check(False)
+            self.assertIsNone(default_scope_check(None))
+            set_scope_check(True)
+            self.assertIsNotNone(default_scope_check(None))
+        root = Path(__file__).resolve().parents[1]
+        for entry in ("evals/assistant/eval_all.py", "evals/agent/research/eval_all.py",
+                      "evals/answer_quality/collect.py", "evals/benchmarks/cpi_coverage.py"):
+            self.assertIn("set_scope_check(", (root / entry).read_text(encoding="utf-8"), entry)
+        self.assertNotIn("set_scope_check", (root / "evals/gate/run.py").read_text(encoding="utf-8"))
+        self.assertIn("args.scope_check", (root / "evals/assistant/eval_all.py").read_text(encoding="utf-8"))
 
 
 class ScopeModelTests(unittest.TestCase):

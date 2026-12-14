@@ -35,7 +35,7 @@ from evals.assistant.facts_seen import facts_seen, failure_kind
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
-from scripts.rag_assistant.research_agent.utils.models import set_escalation_model
+from scripts.rag_assistant.research_agent.utils.models import set_escalation_model, set_scope_check
 from scripts.rag_assistant.research_agent.utils.saved_run import read_saved_runs, write_rows
 from scripts.retrieval.index import INDEXES, named_index
 
@@ -221,11 +221,15 @@ def main():
     parser.add_argument("--escalation-model",
                         help="Escalate the citation repair and the retry to this model (default: off, whatever "
                              ".env says, so runs stay comparable)")
+    parser.add_argument("--scope-check", action="store_true",
+                        help="Run the scope check before each question, as the API does (default: off, whatever "
+                             ".env says, so each question makes no extra paid call)")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
     load_dotenv(ROOT / ".env")
     set_escalation_model(args.escalation_model)
+    set_scope_check(args.scope_check)
     folder = ROOT / "data/assistant-eval" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     # One run keeps the flat layout that existing readers of results.jsonl, summary.json and live/ expect.
     run_folders = [folder] if args.repeats == 1 else [folder / f"run-{n}" for n in range(1, args.repeats + 1)]

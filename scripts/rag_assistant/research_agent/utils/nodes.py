@@ -153,8 +153,8 @@ def search(state: State, runtime: Runtime[AgentContext]):
     ctx.run.open_search_due = False
     if selected is tools.plan_searches and ctx.scope is not None:
         # The scope check ran alongside this first search; an out-of-scope question ends here, before any answer.
-        ctx.run.scope_check = question_checks.scope_verdict(ctx.scope, question_checks.SCOPE_WAIT_SECONDS)
-        if ctx.run.scope_check["verdict"] == "out_of_scope":
+        verdict = question_checks.settle_scope_check(ctx.run, ctx.scope, question_checks.SCOPE_WAIT_SECONDS)
+        if verdict["verdict"] == "out_of_scope":
             ctx.run.outcome = "out_of_scope"
             return {"answer": question_checks.OUT_OF_SCOPE, "cited": None, "trace": ["Question out of scope."]}
     return evidence_update(call, *result)

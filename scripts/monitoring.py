@@ -94,6 +94,14 @@ class ModelUsage:
             self.calls[-1].update(input_tokens=inputs, output_tokens=outputs,
                                   cached_tokens=cached if isinstance(cached, int) else None)
 
+    def add_call(self, model, seconds, inputs, outputs):
+        """Count a call made outside measure_call (the scope check, on its own thread). Its seconds overlap the
+        run's other calls, so they stay out of model_ms."""
+        self.model_calls += 1
+        self.calls.append({"model": model, "seconds": seconds, "input_tokens": None, "output_tokens": None,
+                           "cached_tokens": None})
+        self.record_tokens(inputs, outputs)
+
     def totals(self):
         """The counts without the per-call records, for the content-free run summary."""
         return {key: value for key, value in asdict(self).items() if key != "calls"}
