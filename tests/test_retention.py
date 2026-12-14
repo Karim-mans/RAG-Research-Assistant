@@ -234,6 +234,6 @@ class ServerTests(unittest.TestCase):
             api_main()
         self.assertTrue(thread.call_args.kwargs["daemon"])
         thread.return_value.start.assert_called_once()
-        job, stop = thread.call_args.kwargs["args"]
+        job, _stop = thread.call_args.kwargs["args"]
         self.assertIs(job.func, reduce_old_records)
         self.assertEqual(job.args, (Path("/srv/rag/runs/events.sqlite3"), Path("/srv/rag/runs/runs.sqlite3")))
