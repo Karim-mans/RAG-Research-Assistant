@@ -9,7 +9,9 @@ from tempfile import mkdtemp
 
 from evals.benchmarks.cases import SPLITS
 from evals.pacing import TRIAL_PACE
-from .files import DEFAULT_CONCURRENCY, RUN_DIR, positive_int
+from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR
+
+from .files import DEFAULT_CONCURRENCY, positive_int
 
 
 def main():

@@ -74,15 +74,3 @@ class CitedAnswer:
     def refs(self):
         """Cited refs in order of first mention."""
         return list(dict.fromkeys(c["ref"] for claim in self.claims for c in claim["citations"]))
-
-
-@dataclass
-class ResearchAnswer:
-    model: str
-    answer: str
-    trace: list[str]
-    run_id: str | None = None
-    # Every tool call the graph executed, in order, with its screened arguments.
-    tool_calls: list[dict] = field(default_factory=list)
-    # None for a refusal, a citation failure, a declined question or an empty index.
-    cited: CitedAnswer | None = None

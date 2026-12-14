@@ -16,7 +16,7 @@ def main():
     args = parser.parse_args()
 
     from dotenv import load_dotenv
-    from evals.answer_quality.files import ROOT
+    from scripts.ingestion.storage import ROOT
     from .utils.triggers import feedback
     import json
 

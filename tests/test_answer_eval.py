@@ -6,9 +6,10 @@ import unittest
 from unittest.mock import patch
 
 from evals.answer_quality import __main__ as pipeline, collect, score
-from evals.answer_quality.files import CORRECTNESS_RUBRIC, METRICS, read_rows, write_rows
+from evals.answer_quality.files import CORRECTNESS_RUBRIC, METRICS
 from evals.answer_quality.report import render
-from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer, ResearchAnswer
+from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, read_rows, write_rows
 
 
 class AnswerEvaluationTests(unittest.TestCase):
@@ -27,17 +28,20 @@ class AnswerEvaluationTests(unittest.TestCase):
         cases = [{"id": n, "question": n, "expected_answer": "answer"} for n in ("first", "second")]
         calls = [{"name": "search_articles", "args": {"query": "first"}}]
         cited = CitedAnswer([{"statement": "answer", "citations": [{"ref": "P1.1", "quote": "answer"}]}])
-        result = ResearchAnswer("offline", "answer [P1.1]", [], "local", calls, cited)
-        with TemporaryDirectory() as tmp, patch.dict("os.environ", {"LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false"}):
+        result = SavedRun(run_id="local", question="first", actual_answer="answer [P1.1]", answer_model="offline",
+                          outcome="cited_answer", cited=cited.to_dict(), tool_calls=calls, elapsed_seconds=0.01,
+                          rerank_model=collect.RERANK_MODEL)
+        with TemporaryDirectory() as tmp, patch.dict("os.environ", {"LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false",
+                                                            "RAG_ANSWER_MODEL": "offline"}):
             folder = Path(tmp)
-            with patch.object(collect, "ask_local", side_effect=[result, RuntimeError("interrupted")]):
+            with patch.object(collect, "run_question", side_effect=[result, RuntimeError("interrupted")]):
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
                     collect.collect_cases(cases, folder, checkpoint=True, custom=True)
             self.assertFalse((folder / "answers.jsonl").exists())
-            with patch.object(collect, "ask_local", return_value=result) as resumed:
+            with patch.object(collect, "run_question", return_value=result) as resumed:
                 collect.collect_cases(cases, folder, checkpoint=True, custom=True)
                 self.assertEqual(resumed.call_count, 1)
-                self.assertEqual(resumed.call_args.args[1], "second")
+                self.assertEqual(resumed.call_args.args[0], "second")
             rows = read_rows(folder / "answers.jsonl")
             self.assertEqual([r["id"] for r in rows], ["first", "second"])
             self.assertEqual(rows[0]["tool_calls"], calls)

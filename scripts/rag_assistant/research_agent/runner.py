@@ -1,39 +1,61 @@
-"""Prepare one question, run the graph and collect its answer."""
+"""Run one question through the research graph and return its saved run."""
 
 import os
+from time import perf_counter
 
 import chromadb
 from langchain_core.messages import HumanMessage
 
 from scripts.indexing.embeddings import COLLECTION, article_embedder
 from scripts.ingestion.storage import ROOT
-from scripts.monitoring import agent_run
+from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.keyword import keyword_index_path
-from scripts.retrieval.rerank import rerank_passages
+from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages
 from scripts.security_patterns import has_instruction_override, redact_pii
 
-from .agent import graph
+from .agent import graph as research_graph
 from .utils.citations import INSUFFICIENT
 from .utils.models import ANSWER_MODEL
-from .utils.objects import CitedAnswer, ResearchAnswer
+from .utils.saved_run import SavedRun
 from .utils.states import AgentContext
 from .utils.tools import executed_calls
-
-
-def ask(question, collection, db_path, client=None, model=None, *, filters=None):
-    """Run a bounded research graph and return tool events and retrieval scores."""
-    model = model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
-    with agent_run(model) as run:
-        return _ask(graph, question, collection, db_path, run, client=client, filters=filters)
 
 
 def local_collection(chroma_dir=None):
     chroma = chromadb.PersistentClient(path=str(chroma_dir or ROOT / "data/chroma"))
     return chroma.get_collection(COLLECTION, embedding_function=article_embedder())
 
-def ask_local(graph, question, run, *, collection=None, archive=None):
-    """Use the repository's existing article index for a CLI or Studio question."""
-    if not os.getenv("OPENAI_API_KEY"):
+
+def run_question(question, *, collection=None, archive=None, client=None, model=None, filters=None,
+                 callbacks=(), graph=None):
+    """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
+
+    Without a collection or archive it uses the repository's own index. The run summary covers this call
+    only. If the run raises, the error carries the run's ID as `run_id`, so a caller can still name it.
+    """
+    model = model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
+    seen = RetrievedContext()
+    started = perf_counter()
+    with agent_run(model) as run:
+        try:
+            answer = _answer(graph or research_graph, question, collection, archive, run, client, filters,
+                             [seen, *callbacks])
+        except Exception as error:
+            error.run_id = run.run_id
+            raise
+    return SavedRun(
+        run_id=run.run_id, question=redact_pii(question), actual_answer=answer["answer"], answer_model=model,
+        outcome=run.outcome, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
+        context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
+        retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
+        input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, rerank_model=RERANK_MODEL,
+        rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
+        rerank_ms=round(run.rerank_ms, 2), archive=str(archive.resolve()) if archive else None,
+        elapsed_seconds=round(perf_counter() - started, 3))
+
+
+def _answer(graph, question, collection, archive, run, client, filters, callbacks):
+    if client is None and not os.getenv("OPENAI_API_KEY"):
         run.outcome = "configuration_error"
         raise ValueError("Set OPENAI_API_KEY in the project .env or environment.")
     try:
@@ -42,29 +64,28 @@ def ask_local(graph, question, run, *, collection=None, archive=None):
     except chromadb.errors.NotFoundError:
         run.outcome = "missing_index"
         raise
-    return _ask(graph, question, collection, archive or ROOT / "data/eia.sqlite3", run)
-
-
-def _ask(graph, question, collection, db_path, run, *, client=None, filters=None):
-    model = run.model
     if not question.strip():
         run.outcome = "invalid_input"
         raise ValueError("Enter a research question.")
     if has_instruction_override(question):
         run.outcome = "security_decline"
-        return ResearchAnswer(model, "Please ask a question about the indexed sources.", ["Question declined."], run.run_id)
+        return _ended("Please ask a question about the indexed sources.", "Question declined.")
     question = redact_pii(question)
     if not collection.count():
         run.outcome = "empty_index"
-        return ResearchAnswer(model, INSUFFICIENT, ["The collection is empty."], run.run_id)
+        return _ended(INSUFFICIENT, "The collection is empty.")
+    db_path = archive or ROOT / "data/eia.sqlite3"
     keywords = keyword_index_path(db_path) if db_path.is_file() else None
     if keywords is not None and not keywords.is_file():
         keywords = None
 
     context = AgentContext(collection, db_path, client, run, keywords, filters, rerank_passages)
-    result = graph.invoke({"messages": [HumanMessage(content=question)]}, context=context)
+    result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=question)]},
+                                                          context=context)
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]
-    cited = result.get("cited")
-    return ResearchAnswer(model, result["answer"], result["trace"], run.run_id, calls,
-                          CitedAnswer(**cited) if cited else None)
+    return {"answer": result["answer"], "trace": result["trace"], "tool_calls": calls, "cited": result.get("cited")}
+
+
+def _ended(answer, note):
+    return {"answer": answer, "trace": [note], "tool_calls": [], "cited": None}

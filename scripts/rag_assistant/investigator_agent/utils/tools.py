@@ -9,8 +9,8 @@ import bm25s
 from langchain_core.runnables.config import ensure_config
 from langchain_core.tools import tool
 
-from evals.answer_quality.files import RUN_DIR
 from scripts.indexing.summaries import split_summary
+from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR
 from scripts.retrieval import refs
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.keyword import ARCHIVE, TOKEN_OPTIONS, keyword_hits, keyword_index_path, open_keyword_index

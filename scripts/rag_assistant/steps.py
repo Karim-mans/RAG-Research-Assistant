@@ -4,17 +4,15 @@ and answer once more when the investigator says where to look.
 The rag_assistant graph in graph.py runs these as its research, review and investigate nodes.
 """
 
-from dataclasses import asdict
+from dataclasses import replace
 import logging
 import os
 import re
 
-from evals.answer_quality.files import read_rows, write_rows
-from scripts.monitoring import RetrievedContext
-from scripts.retrieval.rerank import RERANK_MODEL
 from scripts.security_patterns import has_instruction_override, redact_pii
 
-from .research_agent.runner import ask_local
+from .research_agent.runner import run_question
+from .research_agent.utils.saved_run import read_rows, read_saved_runs, write_rows, write_saved_runs
 from .investigator_agent.utils.triggers import (NO_ANSWER_OUTCOMES, automatic, live_folder, metric_findings,
                                                  no_answer, stated_gap)
 
@@ -25,28 +23,22 @@ RETRY_STAGES = ("retrieval", "answer_citation")
 RETRY_NOTE = "A review of an earlier attempt at this question suggests: "
 
 
-def answer(graph, question, run, reference_answer=None, *, hint=None, retry_of=None):
+def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None):
     """Answer with the research graph and save the run for review. A declined question is not saved.
 
     A retry adds the investigator's hint to the agent's prompt. The saved question stays the user's own,
     so the judge grades the retry against the same question.
     """
-    seen = RetrievedContext()
     prompt = f"{question}\n\n{RETRY_NOTE}{hint}" if hint else question
-    response = ask_local(graph.with_config(callbacks=[seen]), prompt, run)
-    if run.outcome == "security_decline":
-        return asdict(response)
-    row = {"id": response.run_id, "run_id": response.run_id, "question": redact_pii(question),
-           "actual_answer": response.answer, "cited": response.cited and response.cited.to_dict(),
-           "expected_answer": redact_pii(reference_answer.strip()) if reference_answer else None,
-           "answer_model": response.model, "outcome": run.outcome, "tool_calls": response.tool_calls,
-           "context": list(seen.passages.values()),
-           "searches": run.searches, "model_contexts": seen.model_contexts, "model_calls": run.usage.model_calls,
-           "rerank_calls": run.rerank_calls, "rerank_model": RERANK_MODEL}
+    saved = run_question(prompt, graph=graph)
+    if saved.outcome == "security_decline":
+        return saved
+    saved = replace(saved, question=redact_pii(question),
+                    expected_answer=redact_pii(reference_answer.strip()) if reference_answer else None)
     if retry_of:
-        row.update(retry_of=retry_of, retry_hint=hint)
-    write_rows(live_folder(response.run_id) / "answers.jsonl", [row])
-    return asdict(response)
+        saved = replace(saved, retry_of=retry_of, retry_hint=hint)
+    write_saved_runs(live_folder(saved.run_id) / "answers.jsonl", [saved])
+    return saved
 
 
 def grade(row, limits):
@@ -80,7 +72,7 @@ def review(run_id, limits):
     """Grade a saved answer against the thresholds. A failure here still leaves the answer usable."""
     folder = live_folder(run_id)
     try:
-        scored = grade(read_rows(folder / "answers.jsonl")[0], limits)
+        scored = grade(live_run(run_id).to_row(), limits)
         write_rows(folder / "scores.jsonl", [scored])
     except Exception as error:
         logger.warning("Post-answer review failed for %s (%s)", run_id, type(error).__name__)
@@ -133,36 +125,37 @@ def retry_request(run_id, investigation):
     """Return a screened hint for one more research attempt, or None when a retry would not help."""
     diagnosis = (investigation or {}).get("diagnosis") or {}
     hint = (diagnosis.get("retry_hint") or "").strip()
-    path = live_folder(run_id) / "answers.jsonl"
-    if diagnosis.get("stage") not in RETRY_STAGES or not hint or not path.is_file():
+    if diagnosis.get("stage") not in RETRY_STAGES or not hint or not (live_folder(run_id) / "answers.jsonl").is_file():
         return None
-    row = read_rows(path)[0]
-    if row.get("retry_of"):
+    saved = live_run(run_id)
+    if saved.retry_of:
         return None  # One retry per question.
     # The hint can echo the user's feedback, so it gets the same screening as a question.
-    if has_instruction_override(hint) or repeats_reference(hint, row):
+    if has_instruction_override(hint) or repeats_reference(hint, saved.to_row()):
         logger.warning("Retry hint withheld for %s", run_id)
         return None
     return {"retry_of": run_id, "stage": diagnosis["stage"], "hint": redact_pii(hint),
-            "first_answer": row["actual_answer"], "first_cited": row.get("cited")}
+            "first_answer": saved.actual_answer, "first_cited": saved.cited}
+
+
+def live_run(run_id):
+    """The saved run of a live question."""
+    return read_saved_runs(live_folder(run_id) / "answers.jsonl")[0]
 
 
 def saved_answer(run_id):
     """A saved run's answer as the graph returns it."""
-    row = read_rows(live_folder(run_id) / "answers.jsonl")[0]
-    return {"answer": row["actual_answer"], "cited": row.get("cited"), "run_id": row["run_id"], "model": row["answer_model"],
-            "tool_calls": row.get("tool_calls") or []}
+    return live_run(run_id).result()
 
 
 def retry_lost_the_answer(outcome, first_attempt):
     """True when the retry returned no answer although the first attempt had cited claims."""
     if outcome not in NO_ANSWER_OUTCOMES or not first_attempt:
         return False
-    return read_rows(live_folder(first_attempt["run_id"]) / "answers.jsonl")[0]["outcome"] == "cited_answer"
+    return live_run(first_attempt["run_id"]).outcome == "cited_answer"
 
 
-def answer_again(graph, retry, run):
+def answer_again(graph, retry):
     """Ask the earlier question once more with the hint. The reference is kept for grading only."""
-    earlier = read_rows(live_folder(retry["retry_of"]) / "answers.jsonl")[0]
-    return answer(graph, earlier["question"], run, earlier.get("expected_answer"),
-                  hint=retry["hint"], retry_of=retry["retry_of"])
+    earlier = live_run(retry["retry_of"])
+    return answer(graph, earlier.question, earlier.expected_answer, hint=retry["hint"], retry_of=retry["retry_of"])

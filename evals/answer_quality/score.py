@@ -9,8 +9,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 from filelock import FileLock
 
-from .files import (CORRECTNESS_RUBRIC, DEFAULT_CONCURRENCY, METRICS, ROOT, RUN_DIR, positive_int, read_rows,
-                    write_rows)
+from scripts.ingestion.storage import ROOT
+from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, read_rows, write_rows
+
+from .files import CORRECTNESS_RUBRIC, DEFAULT_CONCURRENCY, METRICS, positive_int
 
 
 def score_batch(cases, metrics, concurrency=DEFAULT_CONCURRENCY):

@@ -17,11 +17,11 @@ from deepeval.test_case import LLMTestCase, ToolCallParams
 from deepeval.tracing import update_current_trace
 from dotenv import load_dotenv
 
-from evals.answer_quality.files import write_rows
 from evals.answer_quality.metrics import make_metrics
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import local_collection
+from scripts.rag_assistant.research_agent.utils.saved_run import write_rows
 
 from .agent import run, structured
 from .dataset import dataset

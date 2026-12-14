@@ -1,0 +1,117 @@
+"""The saved run: what one research-agent run leaves on disk, and the one place that writes and reads it.
+
+The live assistant and the answer-quality collector save the same record. Keys keep the names earlier runs used
+(`actual_answer`, `context`, `model_contexts`, `model_calls` as a count), so every run already in data/ loads.
+"""
+
+from dataclasses import asdict, dataclass, field, fields
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from scripts.ingestion.storage import ROOT
+
+from .objects import CitedAnswer
+
+# Where the answer evaluation saves its runs, and where the investigator looks for a run that is not live.
+RUN_DIR = ROOT / "data" / "answer-eval"
+
+
+@dataclass
+class SavedRun:
+    # The three fields every saved row has had; the rest are empty in rows saved before they existed.
+    run_id: str
+    question: str
+    actual_answer: str
+    answer_model: str | None = None
+    outcome: str | None = None
+    # The cited answer as a dict, or None for a refusal, a citation failure, a declined question or an empty index.
+    cited: dict | None = None
+    # The case ID in an evaluation; the run ID otherwise.
+    id: str | None = None
+    trace: list[str] = field(default_factory=list)
+    # Every tool call the graph executed, in order, with its screened arguments.
+    tool_calls: list[dict] = field(default_factory=list)
+    # Each shown passage once, as `[REF] {passage JSON}`, in the order the model first saw it.
+    context: list = field(default_factory=list)
+    # The refs sent to each answer-model call, keyed call-1, call-2, ...
+    model_contexts: dict = field(default_factory=dict)
+    searches: dict = field(default_factory=dict)
+    retrievals: int | None = None
+    model_calls: int | None = None
+    calls_with_usage: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    rerank_model: str | None = None
+    rerank_calls: int | None = None
+    rerank_search_units: float | None = None
+    rerank_ms: float | None = None
+    archive: str | None = None
+    elapsed_seconds: float | None = None
+    # Live review only: the reference to grade against, and for a retry the earlier run and the investigator's hint.
+    expected_answer: str | None = None
+    retry_of: str | None = None
+    retry_hint: str | None = None
+    # Keys a caller adds about the question rather than the run, such as a benchmark case's split and kind.
+    labels: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        if self.id is None:
+            self.id = self.run_id
+
+    @classmethod
+    def from_row(cls, row: dict) -> "SavedRun":
+        """Read a saved row. Fields a run saved before they existed stay empty; unknown keys become labels."""
+        names = {f.name for f in fields(cls)} - {"labels"}
+        return cls(**{k: v for k, v in row.items() if k in names},
+                   labels={k: v for k, v in row.items() if k not in names})
+
+    def to_row(self) -> dict:
+        row = asdict(self)
+        # Live runs never had the retry fields unless they were retries; keep their rows as they were.
+        for key in ("retry_of", "retry_hint"):
+            if row[key] is None:
+                del row[key]
+        return {**row, **row.pop("labels")}
+
+    def cited_answer(self) -> CitedAnswer | None:
+        return CitedAnswer(**self.cited) if self.cited else None
+
+    def result(self) -> dict:
+        """The answer as the graphs return it."""
+        return {"model": self.answer_model, "answer": self.actual_answer, "trace": list(self.trace),
+                "run_id": self.run_id, "tool_calls": list(self.tool_calls), "cited": self.cited}
+
+
+def read_rows(path):
+    with path.open(encoding="utf-8") as file:
+        rows = [json.loads(line) for line in file if line.strip()]
+    if not rows:
+        raise ValueError(f"No evaluation cases in {path}.")
+    return rows
+
+
+def write_rows(path, rows):
+    """Replace the file in one step, so a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        with staged.open("w", encoding="utf-8") as file:
+            for row in rows:
+                file.write(json.dumps(row, ensure_ascii=False) + "\n")
+        staged.replace(path)
+
+
+def read_saved_runs(path: Path) -> list[SavedRun]:
+    return [SavedRun.from_row(row) for row in read_rows(path)]
+
+
+def write_saved_runs(path: Path, runs) -> None:
+    write_rows(path, [run.to_row() for run in runs])
+
+
+def load_saved_run(path: Path, run_id: str) -> SavedRun:
+    for run in read_saved_runs(path):
+        if run.run_id == run_id:
+            return run
+    raise KeyError(f"Run {run_id!r} was not found in {path}")

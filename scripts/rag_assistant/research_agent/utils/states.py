@@ -18,7 +18,7 @@ class State(MessagesState, total=False):
     trace: Annotated[list[str], add]
     evidence: Annotated[dict, or_]
     answer: str
-    # The cited answer as a dict, or None (see ResearchAnswer.cited).
+    # The cited answer as a dict, or None (see SavedRun.cited).
     cited: dict | None
 
 
