@@ -49,8 +49,8 @@ def run_question(question, *, collection=None, archive=None, client=None, model=
         outcome=run.outcome, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
-        input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, rerank_model=RERANK_MODEL,
-        rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
+        input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
+        rerank_model=RERANK_MODEL, rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
         rerank_ms=round(run.rerank_ms, 2), archive=str(archive.resolve()) if archive else None,
         elapsed_seconds=round(perf_counter() - started, 3))
 

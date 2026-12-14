@@ -37,7 +37,8 @@ class SavedRun:
     tool_calls: list[dict] | None = None
     # The refs sent to each answer-model call, keyed call-1, call-2, ...
     model_contexts: dict | None = None
-    # Each search's candidates, ranks and cutoffs, keyed by search ID.
+    # Each search's candidates, ranks and cutoffs, keyed by search ID. Searches since 2026-12-14 also record
+    # `seconds`: total, keyword, vector and rerank (keyword None without a keyword index).
     searches: dict | None = None
     retrievals: int | None = None
     # A count of answer-model calls. Some early exports saved detailed call records here instead.
@@ -45,6 +46,8 @@ class SavedRun:
     calls_with_usage: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # One record per answer-model call, in order: model, seconds, input, output and cached tokens (None if unreported).
+    model_call_log: list[dict] | None = None
     rerank_model: str | None = None
     rerank_calls: int | None = None
     rerank_search_units: float | None = None
