@@ -205,6 +205,22 @@ test("a failed run gets no copy-link control", async () => {
   expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
 });
 
+test("a finished answer or refusal can be flagged, a declined or out-of-scope question cannot", async () => {
+  for (const [kind, flaggable] of [["answer", true], ["refusal", true], ["declined", false], ["out_of_scope", false]] as const) {
+    const stream = eventStream();
+    stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+    const { unmount } = render(<App />);
+    await ask("How did US gas stocks change?");
+    stream.send("answer", { ...answer, kind, claims: [], message: kind === "answer" ? null : "No answer." });
+    expect(screen.queryByRole("button", { name: /not right/i })).not.toBeInTheDocument();
+    stream.send("end", { status: "finished", kind });
+    stream.close();
+    await waitFor(() => expect(screen.getByRole("button", { name: /ask/i })).toHaveTextContent("Ask"));
+    expect(!!screen.queryByRole("button", { name: /not right/i })).toBe(flaggable);
+    unmount();
+  }
+});
+
 test("a capped visitor gets the capped message and a link to the shared answers", async () => {
   const message = "You have used today's questions. You can still browse the answers others have shared.";
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(429, { status: "capped", message })));
