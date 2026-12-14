@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.indexing.embeddings import COLLECTION
+from scripts.indexing.public import public_publishers
+from scripts.ingestion.storage import ROOT
 
+from .corpus import corpus_path
 from .keyword import ARCHIVE, keyword_index_path
 
 
@@ -22,6 +25,14 @@ class SearchIndex:
     collection: str
     # The Chroma folder that holds the collection.
     chroma: Path
+    # The publishers whose documents it may show, or None for all. The public index reads the full archive,
+    # so lookups by reference check `serves` before opening a document.
+    publishers: frozenset[str] | None = None
+
+
+def serves(publishers: frozenset[str] | None, publisher: str | None) -> bool:
+    """Whether an index with these publishers may show a document from this publisher."""
+    return publishers is None or publisher in publishers
 
 
 def archive_index(archive: Path, name="full") -> SearchIndex:
@@ -29,8 +40,27 @@ def archive_index(archive: Path, name="full") -> SearchIndex:
     return SearchIndex(name, archive, keyword_index_path(archive), COLLECTION, archive.parent / "chroma")
 
 
+def _public_name(archive: Path) -> Path:
+    # The public corpus and keyword index are named after this path, which holds no archive.
+    return archive.with_name(f"{archive.stem}-public.sqlite3")
+
+
+def public_corpus_path(archive: Path) -> Path:
+    return corpus_path(_public_name(archive))
+
+
+def public_index(archive: Path, registry=ROOT / "sources.json") -> SearchIndex:
+    """An archive's public index: the publishers whose text may go on a public site, built beside the full index by
+    `python -m scripts.indexing --build-public`. Lookups by reference read the full archive but refuse the others.
+    """
+    return SearchIndex("public", archive, keyword_index_path(_public_name(archive)), f"{COLLECTION}-public",
+                       archive.parent / "chroma", frozenset(public_publishers(registry)))
+
+
 FULL = archive_index(ARCHIVE)
-INDEXES = {FULL.name: FULL}
+PUBLIC = public_index(ARCHIVE)
+
+INDEXES = {index.name: index for index in (FULL, PUBLIC)}
 
 
 def named_index(name: str) -> SearchIndex:

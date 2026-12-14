@@ -199,6 +199,28 @@ class RefLookupTest(unittest.TestCase):
                 self.assertIn("No passage", missing["detail"])
                 self.assertNotIn("cited_expansion", missing)
 
+    def test_inspect_chunk_opens_only_the_publishers_its_index_serves(self):
+        # The public index reads the full archive, so it must refuse a document whose publisher it leaves out.
+        from dataclasses import replace
+        from scripts.retrieval.index import archive_index
+
+        runs = self.archive.parent / "runs"
+        runs.mkdir()
+        (runs / "answers.jsonl").write_text(json.dumps({"run_id": "r", "question": "q", "actual_answer": "a"}))
+        self.enterContext(patch.dict(os.environ, {"RAG_EVAL_RUN_DIR": str(runs)}))
+        full = archive_index(self.archive)
+        public = replace(full, publishers=frozenset({"eia_news"}))
+        for index, location, status in ((public, "P2215.page-8-table-2.1-table", "not_served"),
+                                        (public, "P123.4", "archive_lookup"),
+                                        (full, "P2215.page-8-table-2.1-table", "archive_lookup")):
+            with self.subTest(index=index.publishers, location=location):
+                found = tools.inspect_chunk.invoke({"run_id": "r", "source_location": location},
+                                                   config={"configurable": {"investigator_index": index}})
+                self.assertEqual(found["status"], status)
+                if status == "not_served":
+                    self.assertIn("bls", found["detail"])
+                    self.assertNotIn("indexed_chunks", found)
+
     def test_the_tool_description_names_refs_only(self):
         self.assertNotIn("snapshot:section:paragraph", tools.inspect_chunk.description)
 

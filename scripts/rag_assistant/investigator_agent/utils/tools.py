@@ -69,9 +69,10 @@ def inspect_chunk(run_id: str, source_location: str) -> dict:
     if isinstance(run, dict):
         return run
     location = source_location.strip().strip("[]")
+    index = _index()
     # Runs do not record their chunk layout, and the archive may have been rechunked since.
     return {"source_location": location, "run_chunk_layout": "not_recorded",
-            **archive_chunk.lookup(location, _index().archive)}
+            **archive_chunk.lookup(location, index.archive, index.publishers)}
 
 
 def _record(records, field, key):
