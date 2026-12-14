@@ -22,7 +22,7 @@ from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, re
 from scripts.retrieval.index import public_corpus_path, public_index
 from scripts.retrieval.hybrid import CANDIDATES, RESULTS, hybrid_search
 from scripts.retrieval.keyword import TOKEN_OPTIONS, build_keyword_index, keyword_hits, keyword_index_path, open_keyword_index
-from scripts.sources.registry import public_publishers
+from scripts.sources.registry import REGISTRY
 
 from .embeddings import COLLECTION, MODEL, article_embedder, index_passages
 from .export import export_corpus
@@ -61,26 +61,34 @@ def hybrid_preview(collection, keywords, query, filters, limit):
         print("No passages matched this search.")
 
 
-def embed(client, db_path, corpus):
-    """Export the corpus, then embed the passages that are not yet in the collection."""
+def embed_corpus(client, corpus, embedder=None):
+    """Embed the corpus passages that are new or changed in the full collection (paid). Returns (added, skipped)."""
     collection = client.get_or_create_collection(
-        COLLECTION, embedding_function=article_embedder(), configuration={"hnsw": {"space": "cosine"}}
+        COLLECTION, embedding_function=embedder or article_embedder(), configuration={"hnsw": {"space": "cosine"}}
     )
-    export_corpus(db_path, corpus, tiktoken.encoding_for_model(MODEL))
     with closing(open_corpus(corpus)) as db:
         added, skipped = index_passages(collection, read_passages(db))
     print(f"Embedded {added} new or changed passages. Skipped {skipped} already indexed.")
+    return added, skipped
 
 
-def build_public(client, db_path):
+def embed(client, db_path, corpus):
+    """Export the corpus, then embed the passages that are not yet in the collection."""
+    export_corpus(db_path, corpus, tiktoken.encoding_for_model(MODEL))
+    embed_corpus(client, corpus)
+
+
+def build_public(client, db_path, embedder=None, registry=REGISTRY):
     """Build the public index from the full corpus and collection: the publishers sources.json marks public."""
-    index = public_index(db_path)
-    full = client.get_collection(COLLECTION, embedding_function=article_embedder())
-    public = matching_collection(client, full, index.collection, article_embedder())
-    allowed = public_publishers()
-    counts = build_public_index(corpus_path(db_path), full, public_corpus_path(db_path), index.keywords, public, allowed)
+    index = public_index(db_path, registry)
+    embedder = embedder or article_embedder()
+    full = client.get_collection(COLLECTION, embedding_function=embedder)
+    public = matching_collection(client, full, index.collection, embedder)
+    counts = build_public_index(corpus_path(db_path), full, public_corpus_path(db_path), index.keywords, public,
+                                index.publishers)
     print(f"Public index: kept {counts['kept']:,} passages, left out {counts['left_out']:,} "
           f"(publishers not marked public in sources.json). Collection {index.collection}, keywords {index.keywords.parent}.")
+    return counts
 
 
 def main():

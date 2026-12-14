@@ -44,7 +44,7 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
     """Run the source's collector, prepare its files, then extract the tables in that source's PDFs.
 
     Every collector module exposes collect(run); feeds also expose recent(run). On the server a source must first
-    pass the licence gate in the source registry; a local run does not consult it.
+    pass the licence gate in the source registry; a local run does not consult it. Returns the collection's counts.
     """
     if source not in SOURCES:
         raise ValueError(f"Unknown source: {source}")
@@ -68,7 +68,7 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
             report(source, run)
             prepare(db, data_dir)
             extract(db, data_dir, source)
-            return
+            return run
         last = db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
         checkpoint = date.fromisoformat(last[0]) if last else baseline
         start = since or (checkpoint if checkpoint <= until else baseline)
@@ -89,6 +89,7 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
         # Collection is complete and checkpointed. A preparation or extraction failure is retried by the next run.
         prepare(db, data_dir)
         extract(db, data_dir, source)
+        return run
 
 
 def migrate(db_path):
