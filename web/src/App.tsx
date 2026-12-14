@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { askQuestion, followRun } from "./api";
 import { AnswerView } from "./AnswerView";
+import { Feedback } from "./Feedback";
 import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
@@ -18,6 +19,9 @@ export function App({ retryMs }: { retryMs?: number }) {
   const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string; capped?: boolean } | null>(null);
   // The ID of a run whose cited answer has finished arriving, so it can be shared; null until its end event.
   const [shareId, setShareId] = useState<string | null>(null);
+  // The ID of a finished run that can take feedback: an answer, a refusal or a citation failure, not a declined or
+  // out-of-scope question.
+  const [feedbackId, setFeedbackId] = useState<string | null>(null);
   // The worked example makes room for the visitor's own answer once they ask.
   const [asked, setAsked] = useState(false);
 
@@ -34,9 +38,10 @@ export function App({ retryMs }: { retryMs?: number }) {
       setAnswer((shown) => shown && { ...shown, claims: [...shown.claims, claim] });
     } else if (event.data.status === "failed") {
       setNotice({ role: "alert", message: event.data.message });
-    } else if (event.data.kind === "answer") {
+    } else {
       // Only a cited answer is shared; a refusal or a declined question has no link.
-      setShareId(id);
+      if (event.data.kind === "answer") setShareId(id);
+      if (event.data.kind !== "declined" && event.data.kind !== "out_of_scope") setFeedbackId(id);
     }
   }
 
@@ -48,6 +53,7 @@ export function App({ retryMs }: { retryMs?: number }) {
     setAnswer(null);
     setNotice(null);
     setShareId(null);
+    setFeedbackId(null);
     try {
       const asked = await askQuestion(question);
       if (asked.status !== "asked") {
@@ -85,8 +91,15 @@ export function App({ retryMs }: { retryMs?: number }) {
           {notice.capped && <> <a href="/answers">Browse shared answers</a></>}
         </p>
       )}
-      {answer && <AnswerView answer={answer} />}
-      {answer && shareId && <ShareLink id={shareId} />}
+      {answer && (
+        <div className="answers">
+          <div>
+            <AnswerView answer={answer} />
+            {shareId && <ShareLink id={shareId} />}
+          </div>
+          {feedbackId && <Feedback key={feedbackId} askId={feedbackId} retryMs={retryMs} />}
+        </div>
+      )}
       {!asked && <WorkedExample />}
       <HowItWorks />
       <SiteFooter />

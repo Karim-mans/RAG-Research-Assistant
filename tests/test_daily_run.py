@@ -15,12 +15,15 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlparse
 
 from chromadb.api.types import EmbeddingFunction
 
 from scripts.daily import checkout, cli, report, run as daily
 from scripts.deploy import bundle
-from scripts.ingestion.collectors import bls, eia_news, fed, ons
+from scripts.ingestion import cli as ingestion_cli
+from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_news, fed, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path
@@ -70,18 +73,22 @@ def article(day, slug, text):
     return doc
 
 
+MODULES = {"eia_news": eia_news, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
+           "commons_library": commons_library}
+
+
 class Collectors:
-    """Fake collectors for the four daily sources: each records the window it was asked for; EIA news saves the
+    """Fake collectors for the daily sources: each records the window it was asked for; EIA news saves the
     articles queued for it that fall inside the window."""
 
-    def __init__(self):
+    def __init__(self, sources=daily.DAILY_SOURCES):
+        self.sources = sources
         self.windows = {}
         self.articles = []
         self.fail = None
 
     def patches(self):
-        return [patch.object(module, "collect", self.collector(name))
-                for name, module in {"eia_news": eia_news, "ons": ons, "bls": bls, "fed": fed}.items()]
+        return [patch.object(MODULES[name], "collect", self.collector(name)) for name in self.sources]
 
     def collector(self, source):
         def collect(run):
@@ -440,6 +447,85 @@ class DailyRunTest(unittest.TestCase):
         subject, body = report.alert(record)  # the real blocked record alerts, naming the holder
         self.assertIn("blocked", subject)
         self.assertIn("karims-mac", body)
+
+
+SAMPLES = Path(__file__).parent / "fixtures" / "collectors"
+COMMONS_FEED = "https://commonslibrary.parliament.uk/topic/economy-business/economy-economy/economic-policy/feed/"
+
+
+class SavedPages:
+    """The publishers' pages saved on 2026-12-14, by URL; any other URL fails, so nothing reaches the network.
+
+    A Database download is served by series whatever dates it asks for, and the feed ends after its second page."""
+
+    def __init__(self):
+        self.requested = []
+
+    def __call__(self, url):
+        self.requested.append(url)
+        if url.startswith(COMMONS_FEED):
+            pages = {COMMONS_FEED: "economic-policy-feed.xml", f"{COMMONS_FEED}?paged=2": "economic-policy-feed-2.xml"}
+            if url not in pages:
+                raise HTTPError(url, 404, "Not Found", None, None)
+            return (SAMPLES / "commons_library" / pages[url]).read_bytes()
+        code = parse_qs(urlparse(url).query).get("SeriesCodes", [""])[0]
+        if not url.startswith("https://www.bankofengland.co.uk/") or code not in boe_database.SERIES:
+            raise AssertionError(f"No saved sample page for {url}")
+        return (SAMPLES / "boe_database" / f"{code}.csv").read_bytes()
+
+
+class NewDailySourcesTest(unittest.TestCase):
+    """The Bank of England Database and the Commons Library run with their real collectors on saved pages, through
+    the server's licence gate, from no checkpoint and then from the one the first run leaves."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = root / "data" / "eia.sqlite3"
+        archive.parent.mkdir()
+        with closing(sqlite3.connect(archive)) as db:
+            prepare_database(db)
+        self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served")
+        for fake in Collectors(sources=("eia_news", "ons", "bls", "fed")).patches():
+            self.enterContext(fake)
+        self.pages = SavedPages()
+        self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))
+        self.enterContext(patch.object(ingestion_cli, "paced", lambda read, seconds: read))
+
+    def run_daily(self, day):
+        steps = daily.Steps(self.paths, today=day, embedder=FixedVectors(), summary_client=summary_client(SUMMARY_USAGE),
+                            spend_cap=1.0)  # the fixed sanity searches, one of them per new source
+        with redirect_stdout(io.StringIO()):
+            return daily.run(steps)
+
+    def test_the_daily_run_collects_both_new_sources_and_serves_them(self):
+        self.assertIn("boe_database", daily.DAILY_SOURCES)
+        self.assertIn("commons_library", daily.DAILY_SOURCES)
+        first = self.run_daily(TODAY)
+
+        self.assertEqual(first["status"], "succeeded", first["steps"])
+        # No checkpoint: from the registry's coverage start, one download per series and the feed back to it.
+        start = boe_database.series_url("IUDBEDR", date(2025, 1, 1), TODAY)
+        self.assertIn(start, self.pages.requested)
+        self.assertIn(f"{COMMONS_FEED}?paged=3", self.pages.requested)
+        self.assertEqual(first["added"]["boe_database"]["documents"], 14)  # 7 series, 2025 and 2026
+        self.assertGreater(first["added"]["commons_library"]["documents"], 0)
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            checkpoints = dict(db.execute("SELECT source_id, through_date FROM source_refresh_state"))
+        self.assertEqual(checkpoints["boe_database"], TODAY.isoformat())
+        self.assertEqual(checkpoints["commons_library"], TODAY.isoformat())
+        with closing(sqlite3.connect(bundle.served(self.paths.bundle_root).corpus)) as db:
+            served = {row[0] for row in db.execute("SELECT DISTINCT source_id FROM releases")}
+        self.assertLessEqual({"boe_database", "commons_library"}, served)
+        self.assertEqual(first["coverage"]["commons_library"]["latest_release"], "2026-12-10")
+
+        # The next day resumes from the checkpoint: this year's downloads again, one feed page, nothing new.
+        self.pages.requested.clear()
+        second = self.run_daily(date(2026, 12, 15))
+        self.assertEqual(second["status"], "succeeded", second["steps"])
+        self.assertIn(boe_database.series_url("IUDBEDR", date(2026, 1, 1), date(2026, 12, 15)), self.pages.requested)
+        self.assertEqual([url for url in self.pages.requested if url.startswith(COMMONS_FEED)], [COMMONS_FEED])
+        self.assertEqual(second["added"]["boe_database"]["documents"], 0)
+        self.assertEqual(second["added"]["commons_library"]["documents"], 0)
 
 
 class DailyCommandTest(unittest.TestCase):
