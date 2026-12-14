@@ -66,7 +66,12 @@ def feed_articles(read, feed_url, archive_url):
             # The archive is authoritative: feed links can lack an ID or carry the wrong one
             # (on 2026-12-14 the 25 November item linked the 24 November article).
             if published.year not in archives:
-                archives[published.year] = archive_articles(read, archive_url, published.year)
+                try:
+                    archives[published.year] = archive_articles(read, archive_url, published.year)
+                except ValueError:
+                    # A new year's archive can still be empty. The feed link stands, and the article's own
+                    # date is checked against the feed's when it is read.
+                    archives[published.year] = []
             matches = {u for d, t, u in archives[published.year] if (d, t) == (published.date(), title)}
             if len(matches) == 1:
                 url = matches.pop()

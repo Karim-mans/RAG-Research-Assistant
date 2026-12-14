@@ -66,6 +66,13 @@ class EiaTest(unittest.TestCase):
             self.assertEqual(versions, [(ARTICLE,), (changed,), (ARTICLE,)])
             self.assertEqual((run.processed, run.added), (4, 3))
 
+    def test_rss_item_keeps_its_link_while_the_new_year_archive_is_empty(self):
+        feed = f"""<rss><channel><item><title>Storage report</title><link>{URL}</link>
+          <pubDate>Thu, 02 Jan 2025 09:00:00 EST</pubDate></item></channel></rss>""".encode()
+        read = Mock(side_effect=[feed, b"<ul></ul>"])
+        (_, _, url), = eia.feed_articles(read, "https://www.eia.gov/feed", "https://www.eia.gov/todayinenergy/archive.php")
+        self.assertEqual(url, URL)
+
     def test_incomplete_rss_date_uses_linked_article_date(self):
         feed = f"""<rss><channel><item><title>Storage report</title><link>{URL}</link>
           <pubDate>Thu, 02 Jan 09:00:00 EST</pubDate></item></channel></rss>""".encode()

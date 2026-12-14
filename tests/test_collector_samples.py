@@ -87,7 +87,9 @@ class CollectorSampleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
             prepare_database(db)
             saved = saved_pages("bls", pages)
-            read = lambda url: listing if url == "https://www.bls.gov/bls/news-release/cpi.htm" else saved(url)  # noqa: E731
+
+            def read(url):
+                return listing if url == "https://www.bls.gov/bls/news-release/cpi.htm" else saved(url)
             run = Collection(db, Path(tmp), day, day, read)
             bls.collect(run)
             self.assertEqual((run.processed, run.files), (0, 3))
