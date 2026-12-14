@@ -9,7 +9,7 @@ from tests.test_gate import CITED, FakeAnswer, cases, saved
 
 
 def fill(sheet, question_id, mark="", cause="", note=""):
-    """Fill one question's lines the way Karim would in an editor; other questions are left alone."""
+    """Fill one question's lines as a reviewer would in an editor; other questions are left alone."""
     text = sheet.read_text(encoding="utf-8")
     start = text.index(f"<!-- question {question_id} ")
     end = text.find("<!-- question ", start + 1)
@@ -51,6 +51,26 @@ class ReviewSheetTests(unittest.TestCase):
         self.assertEqual(review.read_sheet(self.sheet), {
             "a": {"run_id": "a", "mark": "wrong", "cause": "dropped-fact", "note": "Says 3.1%, not 3.2%."},
             "b": {"run_id": "b2", "mark": None, "cause": None, "note": None}})
+
+    def test_a_citation_failure_shows_the_draft_the_check_refused(self):
+        draft = {"name": "finish_answer", "args": {"claims": [
+            {"statement": "Prices rose 3.2%.", "ref": "P2.1", "quote": "rose 3.2 per cent", "table_value": False,
+             "additional_sources": [{"ref": "P3.4", "quote": "in October", "table_value": False}]}],
+            "limitation": None}}
+        failed = saved("a", outcome="citation_failure")
+        failed.tool_calls = [{"name": "search_articles", "args": {"query": "cpi"}}, draft]
+        run.run_gate(cases("a"), self.folder, FakeAnswer({"question a": failed}))
+        text = self.sheet.read_text(encoding="utf-8")
+        self.assertIn('Refused draft:\n- Prices rose 3.2%. [P2.1] "rose 3.2 per cent" [P3.4] "in October"', text)
+
+    def test_a_rerun_with_a_mark_the_sheet_does_not_know_stops_before_asking_anything(self):
+        run.run_gate(cases("a", "b"), self.folder, FakeAnswer({"question a": saved("a", cited=CITED),
+                                                                "question b": TimeoutError("slow")}))
+        fill(self.sheet, "a", mark="mostly right")
+        again = FakeAnswer({"question b": saved("b2", cited=CITED)})
+        with self.assertRaisesRegex(ValueError, "question a"):
+            run.rerun_errors(self.folder, again)
+        self.assertEqual(again.asked, [])
 
     def test_a_mark_or_cause_the_sheet_does_not_know_is_reported_with_its_question(self):
         run.run_gate(cases("a"), self.folder, FakeAnswer({"question a": saved("a", cited=CITED)}))
@@ -129,6 +149,7 @@ class VerdictTests(unittest.TestCase):
         fill(self.sheet, "q02", mark="incomplete", cause="not-shown")
         fill(self.sheet, "q10", mark="incomplete", cause="wrong-route")
         fill(self.sheet, "q11", mark="refusal")
+        fill(self.sheet, "q12", mark="correct", cause="misquote")  # a cause on a passing answer is not a failure
         result = review.verdict(self.folder)
         self.assertEqual(result["marks"], {"correct": 26, "incomplete": 3, "wrong": 0, "refusal": 1})
         self.assertEqual(result["causes"], {"not-shown": 1, "misquote": 1, "dropped-fact": 0, "wrong-route": 1})
@@ -139,3 +160,9 @@ class VerdictTests(unittest.TestCase):
         self.mark_all(ids, 0)
         result = review.save_verdict(self.folder)
         self.assertEqual(json.loads((self.folder / review.VERDICT).read_text()), result)
+
+    def test_a_run_saved_before_the_sheet_existed_still_reruns_its_errors(self):
+        run.run_gate(cases("a"), self.folder, FakeAnswer({"question a": TimeoutError("slow")}))
+        self.sheet.unlink()
+        run.rerun_errors(self.folder, FakeAnswer({"question a": saved("a2", cited=CITED)}))
+        self.assertEqual(review.read_sheet(self.sheet)["a"]["run_id"], "a2")

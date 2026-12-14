@@ -1,4 +1,4 @@
-"""The review sheet: every gate answer for Karim to mark by hand, and the verdict read back from it.
+"""The review sheet: every gate answer to mark by hand, and the verdict read back from it.
 
 The gate run writes review.md into its run folder. Each question gets a Mark, and each failure a Cause; the filled
 sheet stays in the folder as the human grades of that run. Each question's section starts with a comment naming
@@ -48,7 +48,16 @@ def quotes(cited):
     return list(dict.fromkeys(lines))
 
 
-def section(row, saved, grade):
+def refused_draft(tool_calls):
+    """For a citation failure: the last draft the citation check refused, one claim per line with its quotes."""
+    finishes = [call for call in tool_calls or [] if call.get("name") == "finish_answer"]
+    claims = finishes[-1]["args"].get("claims", []) if finishes else []
+    return [" ".join([claim.get("statement", ""), *(f'[{c.get("ref")}] "{c.get("quote")}"'
+                                                    for c in [claim, *claim.get("additional_sources", [])])])
+            for claim in claims]
+
+
+def _section(row, saved, grade):
     if saved is None:  # an errored question: nothing to mark until it is rerun
         return (f"## {row['id']}\n\nQuestion: {row['question']}\nOutcome: error ({row.get('error')}), "
                 "not marked; rerun it with --rerun-errors\n")
@@ -57,6 +66,8 @@ def section(row, saved, grade):
              f"Question: {row['question']}", f"Outcome: {row['outcome']}", "", answer or "> (no answer)", ""]
     if quoted := quotes(saved.cited):
         lines += ["Quotes:", *(f"- {q}" for q in quoted), ""]
+    if row["outcome"] == "citation_failure" and (draft := refused_draft(saved.tool_calls)):
+        lines += ["Refused draft:", *(f"- {claim}" for claim in draft), ""]
     lines += [f"{name.capitalize()}: {grade.get(name) or ''}".rstrip() for name in FIELDS]
     return "\n".join(lines) + "\n"
 
@@ -70,7 +81,7 @@ def write_sheet(path, rows, runs):
         saved = by_run.get(row.get("run_id")) if row["outcome"] != "error" else None
         old = filled.get(row["id"], {})
         grade = old if saved and old.get("run_id") == saved.run_id else {}
-        parts.append(section(row, saved, grade))
+        parts.append(_section(row, saved, grade))
     path.write_text("\n---\n\n".join(parts), encoding="utf-8")
 
 
@@ -115,27 +126,37 @@ def verdict(folder):
     """
     rows = read_rows(folder / "results.jsonl")
     sheet = read_sheet(folder / SHEET)
-    answered = [r for r in rows if r["outcome"] != "error"]
-    # A mark counts only for the run it was given to.
-    grades = {r["id"]: g for r in answered if (g := sheet.get(r["id"], {})).get("run_id") == r["run_id"]}
-    citation_failures = [r["id"] for r in answered if r["outcome"] == "citation_failure"]
-    wrong = [r["id"] for r in answered if grades.get(r["id"], {}).get("mark") == "wrong"]
-    unmarked = [r["id"] for r in answered if not grades.get(r["id"], {}).get("mark")]
-    no_cause = [r["id"] for r in answered
-                if is_failure(r, grades.get(r["id"], {})) and not grades.get(r["id"], {}).get("cause")]
-    errors = [r["id"] for r in rows if r["outcome"] == "error"]
+    citation_failures, wrong, unmarked, no_cause, errors = [], [], [], [], []
+    marks, causes = dict.fromkeys(MARKS, 0), dict.fromkeys(CAUSES, 0)
+    for row in rows:
+        if row["outcome"] == "error":
+            errors.append(row["id"])
+            continue
+        grade = sheet.get(row["id"], {})
+        if grade.get("run_id") != row["run_id"]:  # a mark counts only for the run it was given to
+            grade = {}
+        if row["outcome"] == "citation_failure":
+            citation_failures.append(row["id"])
+        if grade.get("mark"):
+            marks[grade["mark"]] += 1
+            if grade["mark"] == "wrong":
+                wrong.append(row["id"])
+        else:
+            unmarked.append(row["id"])
+        if is_failure(row, grade):
+            if grade.get("cause"):
+                causes[grade["cause"]] += 1
+            else:
+                no_cause.append(row["id"])
     failed = ([f"{len(citation_failures)} citation failures, more than {MAX_CITATION_FAILURES}"]
               if len(citation_failures) > MAX_CITATION_FAILURES else [])
     failed += [f"{i} marked wrong while looking right" for i in wrong]
     missing = ([f"{i} not marked" for i in unmarked] + [f"{i} is a failure without a cause" for i in no_cause]
                + [f"{i} errored and was not rerun" for i in errors])
-    marks = [g["mark"] for g in grades.values()]
-    causes = [g["cause"] for g in grades.values()]
     return {"verdict": "fail" if failed else "incomplete" if missing else "pass", "reasons": failed or missing,
             "questions": len(rows), "citation_failures": len(citation_failures),
             "max_citation_failures": MAX_CITATION_FAILURES, "wrong_while_looking_right": wrong,
-            "marks": {key: marks.count(key) for key in MARKS}, "causes": {key: causes.count(key) for key in CAUSES},
-            "unmarked": unmarked, "failures_without_cause": no_cause, "errors": errors}
+            "marks": marks, "causes": causes, "errors": errors}
 
 
 def save_verdict(folder):

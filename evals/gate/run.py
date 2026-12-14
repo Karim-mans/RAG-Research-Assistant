@@ -7,7 +7,7 @@ reference; the answers are read by hand. A run is paid (OpenAI and Cohere): ask 
 A run folder, data/gate-runs/<timestamp>/, holds answers.jsonl (every saved run), results.jsonl (one row per
 question: outcome, seconds, each model call and search, tokens, estimated cost) and summary.json. A question that
 raised (a timeout, a provider failure) is an error, listed apart and left out of wait and cost; rerun the errors
-alone with --rerun-errors FOLDER. The run also writes review.md, the sheet Karim marks by hand; --verdict FOLDER
+alone with --rerun-errors FOLDER. The run also writes review.md, the sheet to mark by hand; --verdict FOLDER
 reads the filled sheet and saves verdict.json, pass or fail against the bar (see review.py).
 """
 
@@ -158,6 +158,8 @@ def run_gate(cases, folder, answer, settings=None):
 def rerun_errors(folder, answer):
     """Ask again only the questions that errored, replacing their rows; every other row and saved run is kept."""
     rows = read_rows(folder / "results.jsonl")
+    if (folder / review.SHEET).is_file():  # a mark the sheet does not know stops the rerun before anything is paid
+        review.read_sheet(folder / review.SHEET)
     runs = read_saved_runs(folder / "answers.jsonl") if (folder / "answers.jsonl").is_file() else []
     summary = read_summary(folder)
     settings = {key: summary[key] for key in SETTINGS if key in summary}
@@ -208,12 +210,15 @@ def main():
     if args.verdict:
         try:
             summary = review.save_verdict(args.verdict)
-        except ValueError as error:  # a mark or cause the sheet does not know
+        except (OSError, ValueError) as error:  # no run or sheet there, or a mark or cause the sheet does not know
             parser.error(str(error))
     elif args.rerun_errors:
         # The errors are answered from the index the run used, whatever --index says.
         index = read_summary(args.rerun_errors).get("index", args.index)
-        summary = rerun_errors(args.rerun_errors, answerer(parser, index, args.pace))
+        try:
+            summary = rerun_errors(args.rerun_errors, answerer(parser, index, args.pace))
+        except ValueError as error:  # a mark or cause the sheet does not know: fix it, then rerun
+            parser.error(str(error))
     else:
         cases = json.loads(args.questions.read_text())
         if args.case:
