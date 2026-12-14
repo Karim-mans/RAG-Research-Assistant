@@ -13,3 +13,9 @@ button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor:
 blockquote { margin: 0.25rem 0 0.5rem; padding-left: 0.75rem; border-left: 3px solid #ccc; }
 .gap, .notice, .no-answer { padding: 0.75rem; border-radius: 6px; background: #fff4e0; }
 .gap h3, .no-answer h2 { margin: 0 0 0.25rem; font-size: 1rem; }
+.sources { list-style: none; padding: 0; }
+.sources > li { margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #ddd; }
+.sources h2 { margin: 0 0 0.25rem; font-size: 1.05rem; }
+.sources p { margin: 0.25rem 0; }
+.sources a, .credit { overflow-wrap: anywhere; }
+.site-footer { margin-top: 2rem; font-size: 0.9rem; color: #555; }

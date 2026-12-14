@@ -1,4 +1,4 @@
-"""The public site's API: ask a question, fetch its answer by ID, and a health check.
+"""The public site's API: ask a question, fetch its answer by ID, list the sources, and a health check.
 
 A question runs through `run_question` alone, the answering step: no judge review and no automatic
 investigation or retry (those follow a visitor's feedback). Runs are answered on threads of this one process,
@@ -20,6 +20,7 @@ from scripts.retrieval.index import named_index
 
 from .answer import answer_view
 from .config import Settings, from_environment
+from .sources import source_list
 from .store import RunStore
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         if entry.status == "failed":
             return {"id": ask_id, "status": "failed", "message": FAILED}
         return {"id": ask_id, "status": "finished", "answer": answer_view(entry.run)}
+
+    @app.get("/api/sources")
+    def list_sources():
+        return {"sources": source_list(index)}
 
     @app.get("/api/health")
     def health():
