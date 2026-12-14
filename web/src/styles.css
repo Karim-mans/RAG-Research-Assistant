@@ -1,0 +1,15 @@
+/* One narrow column that reads on a phone first. */
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1d1d1f; background: #fafafa; }
+main { max-width: 44rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.4rem; }
+form { display: flex; flex-direction: column; gap: 0.5rem; }
+textarea { width: 100%; font: inherit; padding: 0.5rem; }
+button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor: pointer; }
+.claims { padding-left: 1.25rem; }
+.claims > li { margin-bottom: 1rem; }
+.citations { list-style: none; padding: 0; font-size: 0.9rem; color: #444; }
+.citations a { overflow-wrap: anywhere; }
+blockquote { margin: 0.25rem 0 0.5rem; padding-left: 0.75rem; border-left: 3px solid #ccc; }
+.gap, .notice, .no-answer { padding: 0.75rem; border-radius: 6px; background: #fff4e0; }
+.gap h3, .no-answer h2 { margin: 0 0 0.25rem; font-size: 1rem; }

@@ -22,10 +22,11 @@ from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, re
 from scripts.retrieval.index import public_corpus_path, public_index
 from scripts.retrieval.hybrid import CANDIDATES, RESULTS, hybrid_search
 from scripts.retrieval.keyword import TOKEN_OPTIONS, build_keyword_index, keyword_hits, keyword_index_path, open_keyword_index
+from scripts.sources.registry import public_publishers
 
 from .embeddings import COLLECTION, MODEL, article_embedder, index_passages
 from .export import export_corpus
-from .public import build_public_index, matching_collection, public_publishers
+from .public import build_public_index, matching_collection
 from .summaries import summarize_source
 
 
@@ -76,7 +77,7 @@ def build_public(client, db_path):
     index = public_index(db_path)
     full = client.get_collection(COLLECTION, embedding_function=article_embedder())
     public = matching_collection(client, full, index.collection, article_embedder())
-    allowed = public_publishers(ROOT / "sources.json")
+    allowed = public_publishers()
     counts = build_public_index(corpus_path(db_path), full, public_corpus_path(db_path), index.keywords, public, allowed)
     print(f"Public index: kept {counts['kept']:,} passages, left out {counts['left_out']:,} "
           f"(publishers not marked public in sources.json). Collection {index.collection}, keywords {index.keywords.parent}.")

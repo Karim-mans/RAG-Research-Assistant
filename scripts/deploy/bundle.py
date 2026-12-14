@@ -223,8 +223,9 @@ def _check_vectors(collection, ids):
 def _check_publishers(publishers, registry):
     excluded = set(publishers) - public_publishers(registry)
     if excluded:
-        raise BundleError(f"The index holds passages of publishers not marked \"public_index\": true in the source registry: "
-                          f"{', '.join(sorted(excluded))}. Build the public index without them.")
+        raise BundleError("The index holds passages of publishers the source registry does not allow publicly "
+                          f"(licence fields and \"public_index\": true): {', '.join(sorted(excluded))}. "
+                          "Build the public index without them.")
 
 
 def stage(index, directory):

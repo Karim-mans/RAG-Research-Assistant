@@ -6,6 +6,8 @@
     {
       "id": "eia_news",
       "public_index": true,
+      "licence": "Public domain (US government work)",
+      "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Today in Energy",
       "source_type": "Official analysis",
       "coverage": "US and global oil, natural gas, electricity and trade.",
@@ -36,6 +38,8 @@
     {
       "id": "clew",
       "public_index": true,
+      "licence": "CC BY 4.0",
+      "credit": "Clean Energy Wire, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
       "publisher": "Clean Energy Wire",
       "source_type": "Independent journalism",
       "coverage": "Germany and European energy policy, industry reaction and cross-border developments.",
@@ -118,6 +122,8 @@
     {
       "id": "eia_steo",
       "public_index": true,
+      "licence": "Public domain (US government work)",
+      "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Short-Term Energy Outlook",
       "source_type": "Forecast releases",
       "coverage": "Brent and Henry Hub price forecasts with historical editions and explanations.",
@@ -140,6 +146,8 @@
     {
       "id": "fed",
       "public_index": true,
+      "licence": "Public domain unless marked otherwise",
+      "credit": "Source: Board of Governors of the Federal Reserve System",
       "publisher": "Federal Reserve Board",
       "source_type": "Monetary policy releases",
       "coverage": "US policy decisions, target range, minutes and projections.",
@@ -170,6 +178,8 @@
     {
       "id": "ons",
       "public_index": true,
+      "licence": "Open Government Licence v3.0",
+      "credit": "Office for National Statistics. Contains public sector information licensed under the Open Government Licence v3.0.",
       "series_ids": ["D7G7", "L55O"],
       "publisher": "Office for National Statistics",
       "source_type": "Statistical bulletins",
@@ -206,6 +216,8 @@
     {
       "id": "boe",
       "public_index": false,
+      "licence": "Bank of England copyright; public reuse of minutes and summaries needs permission (Database series: Open Government Licence v3.0)",
+      "credit": "Source: Bank of England",
       "publisher": "Bank of England",
       "source_type": "Bank Rate and policy releases",
       "coverage": "UK official Bank Rate history, MPC decisions and Monetary Policy Reports.",
@@ -244,6 +256,8 @@
     {
       "id": "bls",
       "public_index": true,
+      "licence": "Public domain",
+      "credit": "Source: U.S. Bureau of Labor Statistics",
       "series_ids": ["CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E"],
       "publisher": "US Bureau of Labor Statistics",
       "source_type": "Statistical releases",
@@ -291,6 +305,8 @@
     {
       "id": "ofgem",
       "public_index": true,
+      "licence": "Open Government Licence v3.0 except where stated",
+      "credit": "Ofgem. Contains public sector information licensed under the Open Government Licence v3.0.",
       "publisher": "Ofgem",
       "source_type": "Regulatory announcements and tariff data",
       "coverage": "Great Britain default tariff cap, electricity and gas unit rates and daily standing charges.",

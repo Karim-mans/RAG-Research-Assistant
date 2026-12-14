@@ -66,6 +66,17 @@ Open the Studio link printed in the terminal, select `rag_assistant`, enter your
 
 When the research agent is about to give up after searches that were all filtered (by reference month or publisher), and has no cited claims, it is sent back once to search without those filters: an outlook question can be answered by a news article rather than by the outlook editions. If a step after that search fails, it returns the earlier draft instead. The run summary counts these as `search_nudges`.
 
+## Run the web page and its API
+
+The `api/` folder is a FastAPI service for the public site and `web/` a React and TypeScript page. A question asked on the page runs the answering step only (`run_question`): no judge review, investigation or retry. The page receives a run ID and fetches the answer by that ID once the run has finished.
+
+```sh
+uv run python -m api            # http://127.0.0.1:8000, health check at /api/health
+cd web && npm install && npm run dev   # the page, with /api proxied to the API
+```
+
+Settings come from the environment: `RAG_API_INDEX` chooses the index (`full` by default, `public` on the server, which leaves out the Bank of England), `RAG_API_RUN_STORE` the SQLite file that keeps visitors' runs (default `api/runs/runs.sqlite3`, ignored by git and apart from the runs under `data/`), and `RAG_API_MAX_RUNS` how many questions are answered at once (default 2). One process holds the index's Chroma collection and answers on threads; beyond the cap a question gets a "busy, try again shortly" reply. Each stored run is the saved-run record (`SavedRun`), so the investigator can read it. Asking a question makes paid model calls. Check the page with `npm run typecheck` and `npm test` in `web/`.
+
 ## Investigate a user's answer
 
 Submit a question to `rag_assistant` in LangGraph Studio or to the CLI. Each completed live answer includes a run ID, the metric scores and judge reasons, and any automatic diagnosis. Set `RAG_INVESTIGATE_THRESHOLDS` in the project `.env` to a JSON object mapping the metrics you care about to their minimum acceptable scores. The default is `{"faithfulness":0.7,"correctness":0.7}`. The other supported keys are `context_relevancy` and `answer_relevancy`. A score strictly below its threshold triggers one investigation covering all failed metrics for that answer. Two signals from the agent itself also trigger an investigation, even when every metric passes: no verified answer ("I couldn't verify an answer", or citations that failed), and a partial answer whose `Evidence gap:` line says what it could not support. Without a reference, faithfulness is the only judged check, and an answer that says nothing, or says only what it found, contradicts nothing. The investigator decides from the saved searches whether the evidence was within reach (retrieval, with a retry hint) or not published, in which case the refusal stands. If the retry returns no answer while the first attempt had cited findings, the user keeps the first answer. An empty object disables automatic triggers. Live grading and triggered investigations use paid model calls.
@@ -99,7 +110,7 @@ Pushing a `vMAJOR.MINOR.PATCH` tag runs CI on the tagged commit. Once the checks
 
 ## Public index bundles
 
-The deployed site answers from the public index, shipped as a versioned bundle: the passage corpus, the current keyword index generation and one Chroma collection, with a manifest of the passage count, digests of the passage IDs and of their text, the publishers and the bundle file's size and digest. Packing checks that the corpus, keyword index and Chroma collection hold the same passages with the same text, refuses any publisher the source registry (`sources.json`) does not mark `"public_index": true`, and it unpacks and checks the bundle before putting it in the store. Where the app runs, a bundle is served only after it matches its manifest, which records the passage IDs and a digest of each passage's text; the previous one is kept for rollback. A switch deletes nothing. The store is a folder for now. No paid API is called, but Chroma reads `OPENAI_API_KEY` to rebuild the collection's embedding function.
+The deployed site answers from the public index, shipped as a versioned bundle: the passage corpus, the current keyword index generation and one Chroma collection, with a manifest of the passage count, digests of the passage IDs and of their text, the publishers and the bundle file's size and digest. Packing checks that the corpus, keyword index and Chroma collection hold the same passages with the same text, refuses any publisher the source registry (`sources.json`) does not allow publicly (a `licence`, a `credit` and `"public_index": true`), and it unpacks and checks the bundle before putting it in the store. Where the app runs, a bundle is served only after it matches its manifest, which records the passage IDs and a digest of each passage's text; the previous one is kept for rollback. A switch deletes nothing. The store is a folder for now. No paid API is called, but Chroma reads `OPENAI_API_KEY` to rebuild the collection's embedding function.
 
 ```sh
 # On the Mac
