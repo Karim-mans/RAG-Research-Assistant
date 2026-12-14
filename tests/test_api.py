@@ -1,5 +1,6 @@
 """The public site's API, offline: run_question is replaced by a fake that returns fixture saved runs."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
@@ -9,9 +10,12 @@ import unittest
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.graph import START, MessagesState, StateGraph
 
 from api.app import create_app
 from api.config import Settings, from_environment
+from api.progress import Channel
 from api.store import RunStore
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import run_question
@@ -84,7 +88,9 @@ class FakeAssistant:
         return self.runs.pop(0)
 
 
-class ApiTests(unittest.TestCase):
+class ApiCase(unittest.TestCase):
+    """An API on a temporary run store, with a fake run_question."""
+
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
@@ -93,14 +99,16 @@ class ApiTests(unittest.TestCase):
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}")
         return self.enterContext(TestClient(app))
 
-    def test_the_health_check_answers_with_the_configured_index(self):
-        response = self.client(FakeAssistant(), index="public").get("/api/health")
-        self.assertEqual((response.status_code, response.json()), (200, {"status": "ok", "index": "public"}))
-
     def ask(self, client, question="How did US gas stocks change?"):
         response = client.post("/api/questions", json={"question": question})
         self.assertEqual(response.status_code, 202, response.text)
         return response.json()["id"]
+
+
+class ApiTests(ApiCase):
+    def test_the_health_check_answers_with_the_configured_index(self):
+        response = self.client(FakeAssistant(), index="public").get("/api/health")
+        self.assertEqual((response.status_code, response.json()), (200, {"status": "ok", "index": "public"}))
 
     def finished(self, client, ask_id):
         for _ in range(200):
@@ -138,7 +146,7 @@ class ApiTests(unittest.TestCase):
         [(question, options)] = assistant.calls
         self.assertEqual((question, options["index"].name, options["collection"]),
                          ("How did US gas stocks change?", "full", "collection of full"))
-        self.assertEqual(set(options), {"index", "collection"})
+        self.assertEqual(set(options), {"index", "collection", "callbacks"})
 
     def test_an_over_long_question_gets_the_length_reply_without_a_search_or_model_call(self):
         collection, model = Mock(), Mock()
@@ -213,6 +221,168 @@ class ApiTests(unittest.TestCase):
         assistant = FakeAssistant()
         self.assertEqual(self.client(assistant).post("/api/questions", json={"question": "  "}).status_code, 422)
         self.assertEqual(assistant.calls, [])
+
+
+PASSAGE = "Working gas in storage rose 5 percent to 2,100 Bcf"
+PROMPT = "You are a research assistant. Cite every claim."
+QUERY = "secret query wording about storage"
+
+
+def with_steps(saved, release=None):
+    """A fake run_question that walks a small graph with the research graph's node names, then returns `saved`.
+
+    Its state holds a prompt, a search query, a passage and a draft, so a stream that leaked any of them would show it.
+    With `release`, it starts only once that event is set, so a test can open the stream first.
+    """
+    def call(name, **args):
+        return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"call-{name}"}])
+
+    def node(message):
+        return lambda state: {"messages": [message]}
+
+    plan = call("search_articles", parts=[
+        {"query": QUERY, "source_id": "eia_news", "reference_months": ["2026-01", "not a month"]},
+        {"query": QUERY, "source_id": "made_up", "reference_months": []}])
+    steps = [("decide", plan), ("search", ToolMessage(content=PASSAGE, tool_call_id="call-search_articles")),
+             ("decide_again", call("read_context", ref="P1.1")),
+             ("read", ToolMessage(content=PASSAGE, tool_call_id="call-read_context")),
+             ("decide_last", call("finish_answer", claims=[{"statement": PASSAGE}])),
+             ("finish", AIMessage(content="draft"))]
+    # A node's input is the state, whose last message is the call that led to it.
+    builder = StateGraph(MessagesState)
+    previous = START
+    for name, message in steps:
+        builder.add_node(name, node(message))
+        builder.add_edge(previous, name)
+        previous = name
+    graph = builder.compile()
+
+    def run(question, *, callbacks=(), **options):
+        if release is not None:
+            release.wait(5)
+        graph.with_config(callbacks=list(callbacks)).invoke(
+            {"messages": [SystemMessage(content=PROMPT), HumanMessage(content=question)]})
+        return saved
+    return run
+
+
+def read_events(text):
+    """The (event, data) pairs of a server-sent event stream, skipping keep-alive comments."""
+    events = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines() if not line.startswith(":"))
+        if lines:
+            events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+class StreamTests(ApiCase):
+    def followed(self, saved):
+        """Ask with a fake that waits until the stream is open, and return that stream's events."""
+        release = threading.Event()
+        client = self.client(with_steps(saved, release))
+        ask_id = self.ask(client)
+        # The stream request blocks until the run ends, so the run is let go from a timer once it has connected.
+        threading.Timer(0.1, release.set).start()
+        return self.stream(client, ask_id)
+
+    def stream(self, client, ask_id):
+        response = client.get(f"/api/runs/{ask_id}/events")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.headers["content-type"].startswith("text/event-stream"))
+        return read_events(response.text)
+
+    def test_a_cited_answer_streams_progress_then_the_answer_claim_by_claim_then_end(self):
+        events = self.followed(cited_run())
+        self.assertEqual([name for name, _ in events], ["progress"] * 4 + ["answer", "claim", "end"])
+        self.assertEqual([data for _, data in events[:4]], [
+            {"step": "start"},
+            {"step": "search", "searches": [
+                {"publisher": "U.S. Energy Information Administration (EIA), Today in Energy", "months": ["2026-01"]},
+                {"publisher": None, "months": []}]},
+            {"step": "read"},
+            {"step": "check"}])
+        answer, claim, end = (data for _, data in events[4:])
+        self.assertEqual((answer["kind"], answer["claims"], answer["gap"]), ("answer", [], "No figure for March."))
+        self.assertEqual(claim["statement"], "Stocks rose 5%.")
+        self.assertEqual(claim["citations"][0]["quote"], "rose 5 percent")
+        self.assertEqual(end, {"status": "finished", "kind": "answer"})
+
+    def test_no_event_before_the_answer_holds_evidence_a_prompt_or_model_text(self):
+        events = self.followed(cited_run())
+        self.assertIn("progress", [name for name, _ in events])
+        before = json.dumps(events[:[name for name, _ in events].index("answer")])
+        for text in (PASSAGE, "5 percent", PROMPT, QUERY, "draft", "P1.1", "How did US gas stocks change"):
+            self.assertNotIn(text, before)
+
+    def test_a_citation_failure_ends_with_its_outcome_and_no_withheld_text(self):
+        events = self.followed(citation_failure_run())
+        self.assertEqual([name for name, _ in events][-2:], ["answer", "end"])
+        answer, end = events[-2][1], events[-1][1]
+        self.assertEqual((answer["kind"], answer["claims"], answer["message"]),
+                         ("citation_failure", [], "The model could not produce verifiable citations for this answer."))
+        self.assertEqual(end, {"status": "finished", "kind": "citation_failure"})
+        self.assertNotIn(PASSAGE, json.dumps(events))
+
+    def test_a_refusal_ends_with_its_outcome_and_gap(self):
+        events = self.followed(refusal_run())
+        self.assertEqual([name for name, _ in events][-2:], ["answer", "end"])
+        answer = events[-2][1]
+        self.assertEqual((answer["kind"], answer["claims"], answer["message"], answer["gap"]),
+                         ("refusal", [], INSUFFICIENT, "The archive holds no outlook for winter 2027."))
+        self.assertEqual(events[-1][1], {"status": "finished", "kind": "refusal"})
+
+    def test_a_run_that_raises_ends_the_stream_as_failed_without_the_error(self):
+        def broken(question, **options):
+            raise RuntimeError("Cohere timed out with key sk-secret")
+
+        client = self.client(broken)
+        with self.assertLogs("api.app", "ERROR"):
+            events = self.stream(client, self.ask(client))
+        self.assertEqual(events[-1][0], "end")
+        self.assertEqual(events[-1][1]["status"], "failed")
+        self.assertNotIn("Cohere", json.dumps(events))
+
+    def test_reconnecting_to_a_finished_run_gets_the_finished_answer(self):
+        client = self.client(with_steps(cited_run()))
+        ask_id = self.ask(client)
+        self.stream(client, ask_id)
+        again = self.stream(client, ask_id)
+        self.assertEqual([name for name, _ in again], ["answer", "claim", "end"])
+        self.assertEqual(again[1][1]["statement"], "Stocks rose 5%.")
+
+    def test_a_stream_joined_after_some_steps_replays_them_and_follows_to_the_end(self):
+        release, halfway = threading.Event(), threading.Event()
+        steps = with_steps(cited_run())
+
+        def slow(question, *, callbacks=(), **options):
+            callbacks[0].channel.add({"step": "read"})
+            halfway.set()
+            release.wait(5)
+            return steps(question, callbacks=callbacks, **options)
+
+        client = self.client(slow)
+        ask_id = self.ask(client)
+        halfway.wait(5)
+        threading.Timer(0.1, release.set).start()
+        events = self.stream(client, ask_id)
+        self.assertEqual([data for _, data in events[:2]], [{"step": "start"}, {"step": "read"}])
+        self.assertEqual([name for name, _ in events], ["progress"] * 5 + ["answer", "claim", "end"])
+
+    def test_streaming_an_unknown_id_is_not_found(self):
+        self.assertEqual(self.client(FakeAssistant()).get("/api/runs/nope/events").status_code, 404)
+
+
+class ChannelTests(unittest.TestCase):
+    def test_a_quiet_channel_yields_a_keep_alive_then_its_events_until_closed(self):
+        channel = Channel()
+        channel.add({"step": "start"})
+        following = channel.follow(timeout=0.01)
+        self.assertEqual(next(following), {"step": "start"})
+        self.assertIsNone(next(following))
+        channel.add({"step": "read"})
+        channel.close()
+        self.assertEqual(list(following), [{"step": "read"}])
 
 
 class SettingsTests(unittest.TestCase):

@@ -1,18 +1,23 @@
-"""The public site's API: ask a question, fetch its answer by ID, list the sources, and a health check.
+"""The public site's API: ask a question, follow its progress and answer as a stream, fetch it by ID, list the
+sources, and a health check.
 
 A question runs through `run_question` alone, the answering step: no judge review and no automatic
 investigation or retry (those follow a visitor's feedback). Runs are answered on threads of this one process,
 which holds the index's Chroma collection; beyond `max_runs` at once, a question gets a "busy" reply.
+
+The stream sends progress steps while the run works (api/progress.py), and the answer only once the run has
+finished and its citation check has passed: an `answer` event, one `claim` event per claim, then `end`.
 """
 
 from functools import cache
 from typing import Annotated
+import json
 import logging
 import threading
 from uuid import uuid4
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, StringConstraints
 
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
@@ -20,6 +25,7 @@ from scripts.retrieval.index import named_index
 
 from .answer import answer_view
 from .config import Settings, from_environment
+from .progress import Channel, Progress
 from .sources import source_list
 from .store import RunStore
 
@@ -42,6 +48,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     store.abandon_running()
     # Each run holds a slot until it ends; a question that finds none free is turned away rather than queued.
     slots = threading.BoundedSemaphore(settings.max_runs)
+    # The progress of runs still working, by ask ID; a run's channel is dropped once it has finished.
+    channels = {}
     app = FastAPI(title="RAG research assistant")
 
     opening = threading.Lock()
@@ -56,15 +64,18 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         with opening:
             return open_once()
 
-    def run(ask_id, question):
+    def run(ask_id, question, channel):
         try:
-            store.finish(ask_id, answer(question, index=index, collection=collection()))
+            store.finish(ask_id, answer(question, index=index, collection=collection(), callbacks=[Progress(channel)]))
         except Exception as error:
             # The visitor gets a plain message; the error, with the run's ID when it has one, goes to the log.
             run_id = getattr(error, "run_id", None)
             logger.exception("Run %s (saved run %s) failed", ask_id, run_id)
             store.fail(ask_id, f"{type(error).__name__}: {error}", run_id)
         finally:
+            # The store holds the outcome before the channel closes, so a stream that sees it closed finds the end.
+            channel.close()
+            channels.pop(ask_id, None)
             slots.release()
 
     @app.post("/api/questions", status_code=202)
@@ -72,10 +83,13 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         if not slots.acquire(blocking=False):
             return JSONResponse({"status": "busy", "message": BUSY}, status_code=503)
         ask_id = str(uuid4())
+        channel = channels[ask_id] = Channel()
+        channel.add({"step": "start"})
         try:
             store.start(ask_id, body.question)
-            threading.Thread(target=run, args=(ask_id, body.question), daemon=True).start()
+            threading.Thread(target=run, args=(ask_id, body.question, channel), daemon=True).start()
         except BaseException:
+            channels.pop(ask_id, None)
             slots.release()
             raise
         return {"id": ask_id}
@@ -91,6 +105,31 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             return {"id": ask_id, "status": "failed", "message": FAILED}
         return {"id": ask_id, "status": "finished", "answer": answer_view(entry.run)}
 
+    @app.get("/api/runs/{ask_id}/events")
+    def follow(ask_id: str):
+        """Server-sent events: progress while the run works, then its verified answer claim by claim, then end.
+
+        A visitor who reconnects to a working run gets its steps so far and follows on; to a finished run, the answer.
+        """
+        channel = channels.get(ask_id)
+        if store.get(ask_id) is None:
+            return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
+        return StreamingResponse(events(ask_id, channel), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    def events(ask_id, channel):
+        for event in channel.follow() if channel else ():
+            yield _sse("progress", event) if event else ": keep-alive\n\n"
+        entry = store.get(ask_id)
+        if entry.status != "finished":
+            yield _sse("end", {"status": "failed", "message": FAILED})
+            return
+        view = answer_view(entry.run)
+        yield _sse("answer", {**view, "claims": []})
+        for claim in view["claims"]:
+            yield _sse("claim", claim)
+        yield _sse("end", {"status": "finished", "kind": view["kind"]})
+
     @app.get("/api/sources")
     def list_sources():
         return {"sources": source_list(index)}
@@ -100,3 +139,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return {"status": "ok", "index": index.name}
 
     return app
+
+
+def _sse(name, data):
+    return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"

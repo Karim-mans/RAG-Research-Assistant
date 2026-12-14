@@ -68,7 +68,7 @@ When the research agent is about to give up after searches that were all filtere
 
 ## Run the web page and its API
 
-The `api/` folder is a FastAPI service for the public site and `web/` a React and TypeScript page. A question asked on the page runs the answering step only (`run_question`): no judge review, investigation or retry. The page receives a run ID and fetches the answer by that ID once the run has finished.
+The `api/` folder is a FastAPI service for the public site and `web/` a React and TypeScript page. A question asked on the page runs the answering step only (`run_question`): no judge review, investigation or retry. The page receives a run ID and follows `/api/runs/{id}/events`, a stream of server-sent events: progress steps while the run works (step names, publishers and months only, never passages, prompts or model text), then, once the run has finished and its citation check has passed, the answer one claim at a time and an end event. Reconnecting replays a working run's steps, or a finished run's answer; `/api/runs/{id}` returns a finished answer as one JSON reply.
 
 ```sh
 uv run python -m api            # http://127.0.0.1:8000, health check at /api/health
@@ -121,6 +121,16 @@ uv run python -m scripts.deploy rollback --root INDEX_ROOT   # or: switch VERSIO
 ```
 
 The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts, so once the app has restarted on the current bundle, `prune --root INDEX_ROOT` deletes every bundle other than the current and previous ones.
+
+## The daily run
+
+On the server, one command updates the public index each day:
+
+```sh
+uv run python -m scripts.daily --bundle-root INDEX_ROOT
+```
+
+In order it backs up the archive to `data/backups/` (the last seven daily copies are kept), collects EIA news, ONS, BLS and the Federal Reserve from each one's resume checkpoint through today (through the licence gate, as `--server` does), summarizes new EIA news documents, exports the corpus, builds a keyword generation, embeds new or changed passages, builds the public index, and stages it as a bundle under `INDEX_ROOT` that is served only once it matches its manifest. It stops at the first failed step, and nothing before the switch changes what is served. Each run is recorded in `data/daily-runs/VERSION.json`: start, end, each step's outcome, what was added and, after a successful run, each publisher's latest release and collection date. The embeddings and summaries are paid calls; run it locally only on a copy of the archive.
 
 ## Security and tracing
 
