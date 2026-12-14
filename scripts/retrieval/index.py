@@ -10,6 +10,7 @@ from pathlib import Path
 
 from scripts.indexing.embeddings import COLLECTION
 
+from .corpus import corpus_path
 from .keyword import ARCHIVE, keyword_index_path
 
 
@@ -29,8 +30,23 @@ def archive_index(archive: Path, name="full") -> SearchIndex:
     return SearchIndex(name, archive, keyword_index_path(archive), COLLECTION, archive.parent / "chroma")
 
 
+def public_corpus_path(archive: Path) -> Path:
+    """Where the public corpus is written. Its keyword index is named after the same path, which holds no archive."""
+    return corpus_path(archive.with_name(f"{archive.stem}-public.sqlite3"))
+
+
+def public_index(archive: Path) -> SearchIndex:
+    """An archive's public index: the publishers whose text may go on a public site, built beside the full index by
+    `python -m scripts.indexing --build-public`. Lookups by reference still read the full archive.
+    """
+    keywords = keyword_index_path(archive.with_name(f"{archive.stem}-public.sqlite3"))
+    return SearchIndex("public", archive, keywords, f"{COLLECTION}-public", archive.parent / "chroma")
+
+
 FULL = archive_index(ARCHIVE)
-INDEXES = {FULL.name: FULL}
+PUBLIC = public_index(ARCHIVE)
+
+INDEXES = {index.name: index for index in (FULL, PUBLIC)}
 
 
 def named_index(name: str) -> SearchIndex:

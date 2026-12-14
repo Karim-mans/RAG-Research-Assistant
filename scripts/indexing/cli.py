@@ -1,7 +1,7 @@
 """Build the search indexes from the archive, or preview a search.
 
 With no action, export the passage corpus and embed new passages into Chroma (uses OpenAI). Then run
---build-keywords for the BM25 index. --summarize SOURCE_ID first writes a model summary of each document into the
+--build-keywords for the BM25 index, and --build-public for the public index (no paid calls). --summarize SOURCE_ID first writes a model summary of each document into the
 archive (uses OpenAI, changes the archive); the next export puts it in every passage heading. --query previews hybrid search; add --keyword-only to search BM25 alone.
 """
 
@@ -19,11 +19,13 @@ import tiktoken
 from scripts.ingestion.sections import source_location
 from scripts.ingestion.storage import ROOT
 from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages
+from scripts.retrieval.index import public_corpus_path, public_index
 from scripts.retrieval.hybrid import CANDIDATES, RESULTS, hybrid_search
 from scripts.retrieval.keyword import TOKEN_OPTIONS, build_keyword_index, keyword_hits, keyword_index_path, open_keyword_index
 
 from .embeddings import COLLECTION, MODEL, article_embedder, index_passages
 from .export import export_corpus
+from .public import build_public_index, matching_collection, public_publishers
 from .summaries import summarize_source
 
 
@@ -69,6 +71,17 @@ def embed(client, db_path, corpus):
     print(f"Embedded {added} new or changed passages. Skipped {skipped} already indexed.")
 
 
+def build_public(client, db_path):
+    """Build the public index from the full corpus and collection: the publishers sources.json marks public."""
+    index = public_index(db_path)
+    full = client.get_collection(COLLECTION, embedding_function=article_embedder())
+    public = matching_collection(client, full, index.collection, article_embedder())
+    allowed = public_publishers(ROOT / "sources.json")
+    counts = build_public_index(corpus_path(db_path), full, public_corpus_path(db_path), index.keywords, public, allowed)
+    print(f"Public index: kept {counts['kept']:,} passages, left out {counts['left_out']:,} "
+          f"(publishers not marked public in sources.json). Collection {index.collection}, keywords {index.keywords.parent}.")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="uv run python -m scripts.indexing", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -77,6 +90,9 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--export-passages", action="store_true", help="Write the passage corpus from the archive. Runs locally.")
     actions.add_argument("--build-keywords", action="store_true", help="Build the BM25 index from the passage corpus. Runs locally.")
+    actions.add_argument("--build-public", action="store_true",
+                         help="Build the public index (no Bank of England text) beside the full one, copying its vectors. "
+                              "Runs locally; build the full keyword index and collection first.")
     actions.add_argument("--summarize", metavar="SOURCE_ID",
                          help="Write a model summary for each document of this publisher that has none, into the archive. "
                               "Paid, and it writes to the archive; run it after migrating and before exporting.")
@@ -105,6 +121,14 @@ def main():
     if args.query is None:
         if any((args.keyword_only, args.source_id, args.published_from, args.published_through)):
             parser.error("Search options apply to --query.")
+        if args.build_public:
+            if not corpus.is_file():
+                parser.error("Export the passage corpus first with --export-passages.")
+            # The collection's embedding function is configured with the key's name; nothing is embedded.
+            load_dotenv(ROOT / ".env")
+            os.environ.setdefault("OPENAI_API_KEY", "unused")
+            build_public(chromadb.PersistentClient(path=str(args.chroma_dir)), args.db)
+            return
         if args.build_keywords:
             if not corpus.is_file():
                 parser.error("Export the passage corpus first with --export-passages.")
