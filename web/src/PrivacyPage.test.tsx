@@ -1,0 +1,21 @@
+import { render, screen } from "@testing-library/react";
+import { PrivacyPage } from "./PrivacyPage";
+
+test("says what is logged, what is not kept, why there is a visitor ID, and for how long", () => {
+  render(<PrivacyPage />);
+  expect(screen.getByRole("heading", { name: "Privacy" })).toBeInTheDocument();
+  const page = screen.getByRole("main");
+  expect(page).toHaveTextContent(/questions, answers, feedback, timings and cost/i);
+  expect(page).toHaveTextContent(/no account and no IP address/i);
+  expect(page).toHaveTextContent(/anonymous visitor ID/i);
+  expect(page).toHaveTextContent(/daily limit/i);
+  expect(page).toHaveTextContent(/90 days/i);
+  expect(page).toHaveTextContent(/counts only/i);
+  expect(page).toHaveTextContent(/shared answers stay up after that/i);
+});
+
+test("links back to the rest of the site through the footer", () => {
+  render(<PrivacyPage />);
+  expect(screen.getByRole("link", { name: "Ask a question" })).toHaveAttribute("href", "/");
+  expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
+});
