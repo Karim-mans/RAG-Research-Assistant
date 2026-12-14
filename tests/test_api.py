@@ -34,7 +34,8 @@ from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
-from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, OUT_OF_SCOPE, OVER_LENGTH
+from scripts.rag_assistant.research_agent.utils.question_checks import (MAX_QUESTION_CHARS, OUT_OF_SCOPE, OVER_LENGTH,
+                                                                           saved_question)
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_saved_run, write_saved_runs
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval.index import SearchIndex
@@ -58,6 +59,11 @@ def refusal_run():
     return SavedRun(run_id="run-refusal", question="What will winter 2027 bring?", outcome="insufficient_evidence",
                     actual_answer=f"{INSUFFICIENT}\nEvidence gap: {gap}",
                     cited={"claims": [], "gap": gap, "sources": {}})
+
+
+def in_scope(run):
+    """The run as the scope check passed it."""
+    return replace(run, scope_check={"verdict": "in_scope"})
 
 
 def citation_failure_run():
@@ -387,15 +393,16 @@ class SharedAnswerTests(ApiCase):
 
 
 class SharedListTests(ApiCase):
-    """The browsable list holds only the answers marked by hand with `python -m api.shared`."""
+    """The browsable list holds every finished answer that passes the shared-list check: nothing redacted, in scope,
+    and a cited answer. `python -m api.shared remove` takes one off by hand; its link keeps working either way."""
 
     def setUp(self):
         super().setUp()
         self.store = RunStore(self.folder / "runs.sqlite3")
         self.env = {"RAG_API_RUN_STORE": str(self.folder / "runs.sqlite3")}
 
-    def finished(self, ask_id, run, question="q"):
-        self.store.start(ask_id, question)
+    def finished(self, ask_id, run, question=None):
+        self.store.start(ask_id, question or run.question)
         self.store.finish(ask_id, run)
 
     def command(self, *args):
@@ -410,50 +417,78 @@ class SharedListTests(ApiCase):
     def listed(self):
         response = self.client(FakeAssistant()).get("/api/answers")
         self.assertEqual(response.status_code, 200, response.text)
-        return response.json()["answers"]
+        return [answer["id"] for answer in response.json()["answers"]]
 
-    def test_the_list_is_empty_until_an_answer_is_marked(self):
-        self.finished("ask-1", cited_run())
+    def test_an_in_scope_cited_answer_with_nothing_redacted_is_listed_without_marking(self):
+        self.finished("ask-1", in_scope(cited_run()))
+        self.assertEqual(self.listed(), ["ask-1"])
+
+    def test_an_answer_whose_scope_check_did_not_pass_is_not_listed_and_its_link_still_works(self):
+        # A failed or late check lets the run answer, but only a check that passed lets the question be published.
+        for verdict in ("failed", "timed_out", "out_of_scope"):
+            self.finished(f"ask-{verdict}", replace(cited_run(), scope_check={"verdict": verdict}))
+        self.finished("ask-unchecked", cited_run())  # the check was off
+        self.assertEqual(self.listed(), [])
+        client = self.client(FakeAssistant())
+        for ask_id in ("ask-failed", "ask-timed_out", "ask-unchecked"):
+            self.assertEqual(client.get(f"/api/answers/{ask_id}").status_code, 200, ask_id)
+
+    def test_an_answer_given_without_the_detail_the_check_asked_for_is_listed(self):
+        # "Answer without it": the check said needs_detail (in scope, place missing) and the run answered anyway.
+        self.finished("ask-1", replace(cited_run(), scope_check={"verdict": "needs_detail", "detail": "place"}))
+        self.assertEqual(self.listed(), ["ask-1"])
+
+    def test_an_answer_whose_question_or_reply_lost_personal_data_is_not_listed_and_its_link_still_works(self):
+        asked = "How did US gas stocks change? Email me at dana@example.com or call 212-555-0187"
+        self.finished("ask-question", in_scope(replace(cited_run(), question=saved_question(asked))), asked)
+        self.finished("ask-reply", in_scope(replace(cited_run(), detail_reply=saved_question("UK, card 4111 1111 1111 1111"))))
+        self.assertEqual(self.listed(), [])
+        client = self.client(FakeAssistant())
+        for ask_id in ("ask-question", "ask-reply"):
+            self.assertEqual(client.get(f"/api/answers/{ask_id}").status_code, 200, ask_id)
+
+    def test_refusals_citation_failures_declined_and_unfinished_runs_are_not_listed(self):
+        self.finished("ask-refusal", in_scope(refusal_run()))
+        self.finished("ask-failure", in_scope(citation_failure_run()))
+        self.finished("ask-declined", SavedRun(run_id="run-declined", question="q", outcome="over_length",
+                                               actual_answer=OVER_LENGTH))
+        self.store.start("ask-running", "q")
         self.assertEqual(self.listed(), [])
 
-    def test_marked_answers_are_listed_newest_first_with_their_question_and_date(self):
-        older = cited_run()
-        newer = replace(cited_run(), run_id="run-newer", question="Did prices fall?")
-        self.finished("ask-old", older, older.question)
+    def test_listed_answers_come_newest_first_with_their_question_and_date(self):
+        self.finished("ask-old", in_scope(cited_run()))
         time.sleep(1.1)  # finished_at is kept to the second
-        self.finished("ask-new", newer, newer.question)
-        # Marked by the share-link ID and by the saved run's own ID; either names the answer.
-        self.assertEqual(self.command("add", "ask-old")[0], 0)
-        self.assertEqual(self.command("add", "run-newer")[0], 0)
-        answers = self.listed()
+        self.finished("ask-new", in_scope(replace(cited_run(), run_id="run-newer", question="Did prices fall?")))
+        answers = self.client(FakeAssistant()).get("/api/answers").json()["answers"]
         self.assertEqual([(a["id"], a["question"]) for a in answers],
                          [("ask-new", "Did prices fall?"), ("ask-old", "How did US gas stocks change?")])
         self.assertTrue(all(a["answered_at"] for a in answers))
 
-    def test_a_removed_answer_leaves_the_list_and_its_link_still_works(self):
-        self.finished("ask-1", cited_run())
-        self.command("add", "ask-1")
-        code, _ = self.command("remove", "ask-1")
-        self.assertEqual((code, self.listed()), (0, []))
-        self.assertEqual(self.client(FakeAssistant()).get("/api/answers/ask-1").status_code, 200)
-
-    def test_unknown_and_unshareable_runs_are_refused(self):
-        self.finished("ask-refusal", refusal_run())
-        self.store.start("ask-running", "q")
-        for run_id in ("nope", "ask-refusal", "run-refusal", "ask-running"):
-            code, output = self.command("add", run_id)
-            self.assertNotEqual(code, 0, run_id)
-            self.assertIn(run_id, output)
-        self.assertNotEqual(self.command("remove", "ask-refusal")[0], 0)
+    def test_removing_by_hand_takes_an_answer_off_the_list_and_adding_puts_it_back(self):
+        self.finished("ask-1", in_scope(cited_run()))
+        # Named by the share-link ID or by the saved run's own ID.
+        self.assertEqual(self.command("remove", "run-cited")[0], 0)
         self.assertEqual(self.listed(), [])
+        self.assertEqual(self.client(FakeAssistant()).get("/api/answers/ask-1").status_code, 200)
+        self.assertEqual(self.command("add", "ask-1")[0], 0)
+        self.assertEqual(self.listed(), ["ask-1"])
 
-    def test_marking_and_removing_leave_the_saved_run_unchanged(self):
-        self.finished("ask-1", cited_run())
+    def test_unknown_runs_are_refused_and_adding_back_an_answer_the_check_keeps_off_explains_why(self):
+        self.finished("ask-refusal", in_scope(refusal_run()))
+        self.finished("ask-unchecked", cited_run())
+        self.finished("ask-1", in_scope(cited_run()))
+        for action, run_id in (("add", "nope"), ("remove", "nope"), ("add", "ask-refusal"), ("add", "ask-unchecked"),
+                               ("add", "ask-1")):  # ask-1 was never removed
+            code, output = self.command(action, run_id)
+            self.assertNotEqual(code, 0, (action, run_id))
+            self.assertIn(run_id, output)
+
+    def test_removing_and_adding_leave_the_saved_run_unchanged(self):
+        self.finished("ask-1", in_scope(cited_run()))
         before = self.saved_row("ask-1")
-        self.command("add", "ask-1")
-        self.command("add", "ask-1")  # marking twice is harmless
-        self.assertEqual(len(self.listed()), 1)
         self.command("remove", "ask-1")
+        self.assertNotEqual(self.command("remove", "ask-1")[0], 0)  # already off the list
+        self.command("add", "ask-1")
         self.assertEqual(self.saved_row("ask-1"), before)
 
     def saved_row(self, ask_id):
@@ -540,10 +575,10 @@ class VisitorLimitTests(ApiCase):
         self.assertEqual(len(assistant.calls), calls + 1)
 
     def test_a_capped_visitor_can_still_open_shared_answers_and_the_shared_list(self):
-        client = self.limited(FakeAssistant(*[cited_run() for _ in range(DAILY_QUESTIONS)]))
+        # Only the first answer passed the scope check, so only it is listed.
+        client = self.limited(FakeAssistant(in_scope(cited_run()), *[cited_run() for _ in range(DAILY_QUESTIONS - 1)]))
         ask_id = self.ask(client)
         self.finished(client, ask_id)
-        RunStore(self.folder / "runs.sqlite3").share(ask_id)
         self.asked(client, DAILY_QUESTIONS - 1)
         self.assertEqual(client.post("/api/questions", json={"question": "q?"}).status_code, 429)
         self.assertEqual(client.get(f"/api/answers/{ask_id}").status_code, 200)
@@ -669,10 +704,9 @@ class SpendCapTests(ApiCase):
 
     def test_shared_answers_stay_open_once_capped(self):
         spend = FakeSpend()
-        client = self.client_on_day(FakeAssistant(cited_run()), spend)
+        client = self.client_on_day(FakeAssistant(in_scope(cited_run())), spend)
         ask_id = self.ask(client)
         self.finished(client, ask_id)
-        RunStore(self.folder / "runs.sqlite3").share(ask_id)
         spend.by_day[date(2026, 12, 14)] = 2.0
         self.assertEqual(client.post("/api/questions", json={"question": "q?"}).status_code, 429)
         self.assertEqual(client.get(f"/api/answers/{ask_id}").status_code, 200)
