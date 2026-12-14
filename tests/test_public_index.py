@@ -122,6 +122,19 @@ class BuildPublicIndexTests(unittest.TestCase):
         self.assertEqual(counts, {"kept": 3, "left_out": 2})
         self.assertEqual(sorted(public.get(include=[])["ids"]), ["eia_news:3:h:1", "ons:1:h:1", "ons:4:h:1"])
 
+    def test_a_failed_rebuild_still_removes_vectors_of_a_publisher_no_longer_public(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, full = tiny_index(root, self.RECORDS)
+            client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
+            public = matching_collection(client, full, "public", WordCounts())
+            public.add(ids=["boe:2:h:1"], documents=["from a build when the Bank was still public"])
+            full.delete(ids=["ons:4:h:1"])  # a kept passage not embedded yet
+            with self.assertRaises(ValueError):
+                build_public_index(corpus_path(root / "archive.sqlite3"), full, corpus_path(root / "public.sqlite3"),
+                                   keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
+            self.assertEqual(public.get(ids=["boe:2:h:1"], include=[])["ids"], [])
+
 
 class MatchingCollectionTests(unittest.TestCase):
     def test_the_public_collection_searches_with_the_full_collections_settings(self):

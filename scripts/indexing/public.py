@@ -58,8 +58,13 @@ def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
 def copy_vectors(full, public, ids: list[str], batch_size=1000):
     """Copy each passage's stored vector, text and metadata from the full collection: nothing is embedded again.
 
-    A passage left over from an earlier build that is no longer allowed is removed.
+    A passage left over from an earlier build that is no longer allowed is removed first, so a publisher just
+    switched off stops being searchable even if the copy then fails.
     """
+    wanted = set(ids)
+    stale = [key for key in public.get(include=[])["ids"] if key not in wanted]
+    for batch in batched(stale, batch_size):
+        public.delete(ids=list(batch))
     for batch in batched(ids, batch_size):
         rows = full.get(ids=list(batch), include=["embeddings", "documents", "metadatas"])
         if len(rows["ids"]) != len(batch):
@@ -67,10 +72,6 @@ def copy_vectors(full, public, ids: list[str], batch_size=1000):
             raise ValueError(f"{len(missing)} passages have no vector in the full collection, such as {missing[0]}.")
         public.upsert(ids=rows["ids"], embeddings=rows["embeddings"], documents=rows["documents"],
                       metadatas=rows["metadatas"])
-    wanted = set(ids)
-    stale = [key for key in public.get(include=[])["ids"] if key not in wanted]
-    for batch in batched(stale, batch_size):
-        public.delete(ids=list(batch))
 
 
 # Fixed when a collection is created; ef_search can be changed later.
