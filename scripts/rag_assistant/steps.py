@@ -1,7 +1,8 @@
 """The steps of a reviewed live query: answer, grade the configured metrics, investigate a failure,
 and answer once more when the investigator says where to look.
 
-The rag_assistant graph in graph.py runs these as its research, review and investigate nodes.
+The rag_assistant graph in graph.py runs these as its research, review and investigate nodes. Where they read
+and save runs is a run location (`LiveRuns` by default); the public site's API passes its own run store.
 """
 
 from dataclasses import replace
@@ -16,7 +17,7 @@ from .research_agent.runner import run_question
 from .research_agent.utils.question_checks import REFUSED_OUTCOMES
 from .research_agent.utils.saved_run import read_rows, read_saved_runs, write_rows, write_saved_runs
 from .investigator_agent.utils.triggers import (NO_ANSWER_OUTCOMES, automatic, live_folder, metric_findings,
-                                                 no_answer, stated_gap)
+                                                 no_answer, resolve_folder, stated_gap)
 
 logger = logging.getLogger(__name__)
 
@@ -24,26 +25,51 @@ logger = logging.getLogger(__name__)
 RETRY_STAGES = ("retrieval", "answer_citation")
 
 
-def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, index=None):
+class LiveRuns:
+    """Where the CLI and Studio keep runs: a folder per run under RAG_LIVE_RUN_DIR (data/answer-eval/live by default).
+
+    A run location answers four things: does it hold a run, load it, save one, and the folder where the investigator
+    reads a run and keeps its scores and diagnoses. The API's run store (api/store.py) is the other location.
+    """
+
+    def has(self, run_id):
+        return (live_folder(run_id) / "answers.jsonl").is_file()
+
+    def load(self, run_id):
+        return read_saved_runs(live_folder(run_id) / "answers.jsonl")[0]
+
+    def save(self, run):
+        write_saved_runs(live_folder(run.run_id) / "answers.jsonl", [run])
+
+    def folder(self, run_id):
+        # A live run's folder; for an evaluation run's ID, the evaluation folder, where feedback has always looked.
+        return resolve_folder(run_id)
+
+
+LIVE = LiveRuns()
+
+
+def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, index=None, runs=LIVE, ask=None):
     """Answer with the research graph on an index (the full one by default) and save the run for review.
     A declined question is not saved.
 
     A retry adds the investigator's hint to the agent's prompt and escalates to the stronger model when one is
     set. The saved question stays the user's own, so the judge grades the retry against the same question.
+    `ask` answers in place of run_question (the API passes its open collection and progress callbacks).
     """
-    saved = run_question(question, hint=hint, graph=graph, index=index, escalate=retry_of is not None)
+    saved = (ask or run_question)(question, hint=hint, graph=graph, index=index, escalate=retry_of is not None)
     if saved.outcome in REFUSED_OUTCOMES:
         return saved
     saved = replace(saved, question=redact_pii(question),
                     expected_answer=redact_pii(reference_answer.strip()) if reference_answer else None)
     if retry_of:
         saved = replace(saved, retry_of=retry_of, retry_hint=hint)
-    write_saved_runs(live_folder(saved.run_id) / "answers.jsonl", [saved])
+    runs.save(saved)
     return saved
 
 
 def grade(row, limits):
-    from evals.answer_quality.metrics import CORRECTNESS_RUBRIC, make_metrics, test_case
+    from evals.answer_quality.files import CORRECTNESS_RUBRIC
 
     judge = os.getenv("RAG_EVAL_MODEL") or "gpt-6-luna"
     scored = {**row, "judge": judge, "judge_rubric": CORRECTNESS_RUBRIC, "reasons": {}}
@@ -53,6 +79,9 @@ def grade(row, limits):
         del applicable["correctness"]
         unavailable["correctness"] = "A reference answer is required."
     if applicable:
+        # DeepEval is imported only to grade: with no thresholds (the public site's retry) nothing loads it.
+        from evals.answer_quality.metrics import make_metrics, test_case
+
         metrics = make_metrics(judge)
         case = test_case(row)
         for name in applicable:
@@ -69,11 +98,11 @@ def grade(row, limits):
     return scored
 
 
-def review(run_id, limits):
+def review(run_id, limits, runs=LIVE):
     """Grade a saved answer against the thresholds. A failure here still leaves the answer usable."""
-    folder = live_folder(run_id)
     try:
-        scored = grade(live_run(run_id).to_row(), limits)
+        folder = runs.folder(run_id)
+        scored = grade(runs.load(run_id).to_row(), limits)
         write_rows(folder / "scores.jsonl", [scored])
     except Exception as error:
         logger.warning("Post-answer review failed for %s (%s)", run_id, type(error).__name__)
@@ -83,10 +112,10 @@ def review(run_id, limits):
             "no_answer": no_answer(scored), "stated_gap": stated_gap(scored)}
 
 
-def investigate_failures(run_id, review, limits, agent=None, index=None):
+def investigate_failures(run_id, review, limits, agent=None, index=None, runs=LIVE):
     """Diagnose the failed metrics once. Scores stay saved if the investigation fails, so it can be retried."""
-    folder = live_folder(run_id)
     try:
+        folder = runs.folder(run_id)
         record = automatic(folder, read_rows(folder / "scores.jsonl")[0], limits, agent=agent, index=index)
     except Exception as error:
         logger.warning("Investigation failed for %s (%s)", run_id, type(error).__name__)
@@ -122,13 +151,13 @@ def repeats_reference(hint, row):
     return bool(figures(hint) & (numbers(reference) - numbers(row["question"])))
 
 
-def retry_request(run_id, investigation):
+def retry_request(run_id, investigation, runs=LIVE):
     """Return a screened hint for one more research attempt, or None when a retry would not help."""
     diagnosis = (investigation or {}).get("diagnosis") or {}
     hint = (diagnosis.get("retry_hint") or "").strip()
-    if diagnosis.get("stage") not in RETRY_STAGES or not hint or not (live_folder(run_id) / "answers.jsonl").is_file():
+    if diagnosis.get("stage") not in RETRY_STAGES or not hint or not runs.has(run_id):
         return None
-    saved = live_run(run_id)
+    saved = runs.load(run_id)
     if saved.retry_of:
         return None  # One retry per question.
     # The hint can echo the user's feedback, so it gets the same screening as a question.
@@ -139,26 +168,21 @@ def retry_request(run_id, investigation):
             "first_answer": saved.actual_answer, "first_cited": saved.cited}
 
 
-def live_run(run_id):
-    """The saved run of a live question."""
-    return read_saved_runs(live_folder(run_id) / "answers.jsonl")[0]
-
-
-def saved_answer(run_id):
+def saved_answer(run_id, runs=LIVE):
     """A saved run's answer as the graph returns it."""
-    return live_run(run_id).graph_result()
+    return runs.load(run_id).graph_result()
 
 
-def retry_lost_the_answer(outcome, first_attempt):
+def retry_lost_the_answer(outcome, first_attempt, runs=LIVE):
     """True when the retry returned no answer although the first attempt had cited claims."""
     if outcome not in NO_ANSWER_OUTCOMES or not first_attempt:
         return False
-    return live_run(first_attempt["run_id"]).outcome == "cited_answer"
+    return runs.load(first_attempt["run_id"]).outcome == "cited_answer"
 
 
-def answer_again(graph, retry, index=None):
+def answer_again(graph, retry, index=None, runs=LIVE, ask=None):
     """Ask the earlier question once more with the hint, on the given index or else the earlier run's own.
     The reference is kept for grading only."""
-    earlier = live_run(retry["retry_of"])
+    earlier = runs.load(retry["retry_of"])
     return answer(graph, earlier.question, earlier.expected_answer, hint=retry["hint"], retry_of=retry["retry_of"],
-                  index=index or saved_index(earlier.to_row()))
+                  index=index or saved_index(earlier.to_row()), runs=runs, ask=ask)
