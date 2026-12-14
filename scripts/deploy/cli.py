@@ -1,0 +1,70 @@
+"""Pack the public index into a versioned bundle, install a bundle where the app runs, switch or roll back.
+
+On the Mac: pack --archive data/public.sqlite3 --collection NAME --store DIR. Where the app runs:
+install VERSION --store DIR --root DIR; rollback --root DIR; switch VERSION --root DIR; status --root DIR.
+The store is a folder for now (ticket 03 points it at the private S3 bucket). Nothing here calls a paid API, but
+Chroma rebuilds the collection's embedding function from its saved settings, which reads OPENAI_API_KEY.
+"""
+
+import argparse
+from datetime import datetime, UTC
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from scripts.ingestion.storage import ROOT
+from scripts.sources.registry import REGISTRY
+
+from . import bundle
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="uv run python -m scripts.deploy", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    actions = parser.add_subparsers(dest="action", required=True)
+    pack = actions.add_parser("pack", help="Pack an index into a bundle and put it in the store (on the Mac)")
+    pack.add_argument("--archive", type=Path, required=True,
+                      help="Archive path the index's corpus and keyword index are named after")
+    pack.add_argument("--chroma-dir", type=Path, default=ROOT / "data/chroma")
+    pack.add_argument("--collection", required=True)
+    pack.add_argument("--version", default=datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"))
+    pack.add_argument("--work-dir", type=Path, help="Where to build the bundle (default: the system temp folder)")
+    install = actions.add_parser("install", help="Fetch, check and serve a bundle")
+    install.add_argument("version")
+    for action in (pack, install):
+        action.add_argument("--store", type=Path, required=True, help="Bundle store folder")
+        action.add_argument("--registry", type=Path, default=REGISTRY,
+                            help="Source registry marking the publishers that may be served (default: sources.json)")
+    switch = actions.add_parser("switch", help="Serve an installed bundle")
+    switch.add_argument("version")
+    rollback = actions.add_parser("rollback", help="Serve the previous bundle again")
+    status = actions.add_parser("status", help="Show the current and previous bundles")
+    for action in (install, switch, rollback, status):
+        action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
+    args = parser.parse_args(argv)
+
+    load_dotenv(ROOT / ".env")
+    if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
+        parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")
+    try:
+        if args.action == "pack":
+            index = bundle.Index(args.archive, args.chroma_dir, args.collection)
+            manifest = bundle.pack(index, bundle.FolderStore(args.store), args.version,
+                                    registry=args.registry, work_dir=args.work_dir)
+            print(f"Packed {manifest.passage_count:,} passages of {', '.join(manifest.publishers)} as "
+                  f"{manifest.version} ({manifest.bundle_bytes / 1e6:,.1f} MB); unpacked and checked.")
+        elif args.action == "install":
+            manifest = bundle.install(bundle.FolderStore(args.store), args.version, args.root,
+                                      registry=args.registry)
+            print(f"Serving {manifest.version}: {manifest.passage_count:,} passages.")
+        elif args.action == "switch":
+            bundle.switch(args.root, args.version)
+            print(f"Serving {args.version}.")
+        elif args.action == "rollback":
+            bundle.rollback(args.root)
+            print(f"Rolled back; serving {bundle.status(args.root)['current']}.")
+        else:
+            print("\n".join(f"{name}: {version or 'none'}" for name, version in bundle.status(args.root).items()))
+    except bundle.BundleError as error:
+        parser.exit(1, f"{error}\n")
