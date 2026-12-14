@@ -1,7 +1,7 @@
 """The checks a question passes before anything is searched or sent to a model, in one fixed order.
 
-Cheapest first: the length cap, then (once they exist) the visitor limit and the global spend cap, then the
-instruction-override screen. Personal data is redacted after these, and the scope check runs alongside the first
+Cheapest first: the length cap, then the visitor limit and (once it exists) the global spend cap, both checked by
+the API before a run starts, then the instruction-override screen. Personal data is redacted after these, and the scope check runs alongside the first
 search. Each refusal is a named outcome on the saved run, so refusals can be counted by kind. A visitor's feedback
 reason passes the same checks before it reaches the investigator (`feedback_refusal`).
 """
@@ -41,11 +41,16 @@ class Check:
     note: str  # the run's trace
 
 
+def over_length(text: str) -> bool:
+    return len(text) > MAX_QUESTION_CHARS
+
+
 CHECKS = (
     # The cap counts the visitor's words only, so a retry's added hint cannot push a question over it.
-    Check("over_length", lambda question, prompt: len(question) > MAX_QUESTION_CHARS, OVER_LENGTH,
+    Check("over_length", lambda question, prompt: over_length(question), OVER_LENGTH,
           "Question over the length cap."),
-    # The visitor limit and the global spend cap go here.
+    # The visitor limit and the global spend cap come here in the order, but they are the API's (`admit` in
+    # api/app.py): only it knows the visitor, and a capped question gets the capped reply, not a run.
     # The screen reads the whole prompt, hint included, as it did before the cap.
     Check("security_decline", lambda question, prompt: has_instruction_override(prompt), DECLINED,
           "Question declined."),
@@ -82,7 +87,7 @@ def feedback_refusal(reason: str) -> dict | None:
 def saved_question(question: str) -> str:
     """The question as a run saves it: redacted, then cut to the cap so a padded question is not stored whole."""
     question = redact_pii(question)
-    return question if len(question) <= MAX_QUESTION_CHARS else question[:MAX_QUESTION_CHARS] + "…"
+    return question[:MAX_QUESTION_CHARS] + "…" if over_length(question) else question
 
 
 # The scope check: one call to the default model, started with the run so it overlaps the first decision and

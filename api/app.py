@@ -35,13 +35,14 @@ from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.agent import agent as investigator
 from scripts.rag_assistant.research_agent.agent import graph as research_graph
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
-from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal
+from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
 from scripts.retrieval.index import named_index
 
 from .answer import answer_view, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
+from .limits import DailyLimit, utc_today
 from .progress import Channel, Progress
 from .sources import source_list
 from .store import RunStore
@@ -91,8 +92,9 @@ def loaded_collection(index):
     return collection
 
 
-def create_app(settings: Settings | None = None, *, answer=None, open_collection=None) -> FastAPI:
-    """Build the API. Tests pass a fake `answer` (in place of run_question) and `open_collection`."""
+def create_app(settings: Settings | None = None, *, answer=None, open_collection=None, today=None) -> FastAPI:
+    """Build the API. Tests pass a fake `answer` (in place of run_question), `open_collection` and a fixed `today`
+    (the UTC date the visitor limit counts on)."""
     settings = settings or from_environment()
     answer = answer or run_question
     # A bundle is resolved once: this process keeps answering from it until it restarts, whatever is switched.
@@ -101,6 +103,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     store = RunStore(settings.run_store)
     store.abandon_running()
     event_store = EventStore(settings.event_store)
+    daily_limit = DailyLimit(settings.event_store, today=today or utc_today)
     if not settings.visitor_key:
         logger.warning("RAG_API_VISITOR_KEY is not set: visitor IDs last only until this process restarts.")
     visitor_key = settings.visitor_key or secrets.token_hex(32)
@@ -138,7 +141,12 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     def run(ask_id, question, channel, visitor):
         try:
-            saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)])
+            try:
+                saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)])
+            finally:
+                # The run's work is done: free its slot before the outcome can show, so a visitor who asks again the
+                # instant the answer appears is not told "busy" while the store and event log are still written.
+                slots.release()
             store.finish(ask_id, saved)
             event_store.record_run(visitor, ask_id, saved)
         except Exception as error:
@@ -151,21 +159,47 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # The store holds the outcome before the channel closes, so a stream that sees it closed finds the end.
             channel.close()
             channels.pop(ask_id, None)
-            slots.release()
+
+    def admit(who, text, question):
+        """The API's share of the checks before a run, in question_checks' order: (the day the question was counted
+        on, or None; the capped reply, or None).
+
+        Over-long text is left to the length check, which refuses it at no cost, so it is not counted. Otherwise the
+        visitor limit counts it, and refuses it once today's are used up, recorded under `question` with its own
+        outcome. The global spend cap (guardrails 06) goes after the limit. The screens and the scope check follow.
+        """
+        if over_length(text):
+            return None, None
+        day = daily_limit.take(who)
+        if day is None:
+            event_store.record_capped(who, question, "visitor_limit")
+            return None, capped_reply()
+        return day, None
+
+    def give_back(who, day):
+        """Return a counted question that never ran."""
+        if day:
+            daily_limit.give_back(who, day)
 
     @app.post("/api/questions", status_code=202)
     def ask(body: Question, request: Request):
+        who = visitor(request)
+        day, refused = admit(who, body.question, body.question)
+        if refused:
+            return refused
         if not slots.acquire(blocking=False):
+            give_back(who, day)
             return JSONResponse({"status": "busy", "message": BUSY}, status_code=503)
         ask_id = str(uuid4())
         channel = channels[ask_id] = Channel()
         channel.add({"step": "start"})
         try:
             store.start(ask_id, body.question)
-            threading.Thread(target=run, args=(ask_id, body.question, channel, visitor(request)), daemon=True).start()
+            threading.Thread(target=run, args=(ask_id, body.question, channel, who), daemon=True).start()
         except BaseException:
             channels.pop(ask_id, None)
             slots.release()
+            give_back(who, day)
             raise
         return {"id": ask_id}
 
@@ -226,7 +260,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return {"id": ask_id, **view}
 
     @app.post("/api/runs/{ask_id}/feedback", status_code=202)
-    def give_feedback(ask_id: str, body: Reason):
+    def give_feedback(ask_id: str, body: Reason, request: Request):
         """A thumbs-down with a reason: investigate the answer, and retry it once if the diagnosis allows."""
         entry = store.get(ask_id)
         if entry is None:
@@ -234,13 +268,20 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         # A declined or out-of-scope question was never answered, so there is nothing to investigate.
         if entry.status != "finished" or answer_view(entry.run)["kind"] in ("declined", "out_of_scope"):
             return JSONResponse({"status": "not_finished", "message": NO_FEEDBACK}, status_code=409)
-        # The same checks as a question; the investigate step screens it again, so a reason it would decline
-        # gets the visitor's message here rather than an empty investigation.
+        # The same checks as a question, in the same order; the investigate step screens it again, so a reason it
+        # would decline gets the visitor's message here rather than an empty investigation.
         declined = feedback_refusal(body.reason)
+        # Feedback runs the investigator and maybe a retry, so every piece counts as a question (decisions, Q12),
+        # in the same order as a question: a reason the screens decline has used one, as a declined question has.
+        # A capped piece is recorded under the question it would have retried, the reason being only about it.
+        who = visitor(request)
+        day, refused = admit(who, body.reason, entry.run.question)
+        if refused:
+            return refused
         if declined:
             return JSONResponse({"status": "declined", "message": declined["answer"]}, status_code=422)
-        # Spec 4: count this feedback against the visitor's daily limit here, before a slot or a model call is spent.
         if not slots.acquire(blocking=False):
+            give_back(who, day)
             return JSONResponse({"status": "busy", "message": BUSY}, status_code=503)
         feedback_id = str(uuid4())
         try:
@@ -248,9 +289,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             store.start_feedback(feedback_id, ask_id, body.reason)
         except sqlite3.IntegrityError:
             slots.release()
+            give_back(who, day)
             return JSONResponse({"status": "given", "message": FEEDBACK_GIVEN}, status_code=409)
         except BaseException:
             slots.release()
+            give_back(who, day)
             raise
         channel = feedback_channels[feedback_id] = Channel()
         channel.add({"step": "start"})
@@ -260,6 +303,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         except BaseException:
             feedback_channels.pop(feedback_id, None)
             slots.release()
+            give_back(who, day)
             raise
         return {"id": feedback_id}
 
@@ -269,12 +313,16 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # retry (empty limits): the page shows the retry's verified answer as it is. One progress handler
             # serves both graphs: the retry's research graph also inherits the outer one, and LangChain only
             # leaves out a handler it already has when it is the same object.
-            progress = Progress(channel)
-            ask = partial(answer, collection=collection(), callbacks=[progress])
-            workflow = pipeline(research_graph, investigator, index, runs=store, limits={}, ask=ask)
-            # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
-            with tracing_context(enabled=False, parent=False):
-                result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": [progress]})
+            try:
+                progress = Progress(channel)
+                ask = partial(answer, collection=collection(), callbacks=[progress])
+                workflow = pipeline(research_graph, investigator, index, runs=store, limits={}, ask=ask)
+                # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
+                with tracing_context(enabled=False, parent=False):
+                    result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": [progress]})
+            finally:
+                # Freed before the outcome is stored, as for a question.
+                slots.release()
             outcome, retry_run_id = feedback_outcome(result)
             retry_id = store.ask_id(retry_run_id) if retry_run_id else None
             if outcome == "retried" and retry_id is None:
@@ -289,7 +337,6 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         finally:
             channel.close()
             feedback_channels.pop(feedback_id, None)
-            slots.release()
 
     @app.get("/api/feedback/{feedback_id}/events")
     def follow_feedback(feedback_id: str):
