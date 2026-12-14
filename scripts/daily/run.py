@@ -52,7 +52,9 @@ from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 from scripts.sources.registry import REGISTRY
 
 # Mostly web text, so they can run unattended; STEO and Ofgem need PDF table extraction and are refreshed from the Mac.
-DAILY_SOURCES = ("eia_news", "ons", "bls", "fed")
+# A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does: for the
+# Bank of England Database that is one download per series, for the Commons Library a few feed pages.
+DAILY_SOURCES = ("eia_news", "ons", "bls", "fed", "boe_database", "commons_library")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "switch")
 KEEP_BACKUPS = 7
