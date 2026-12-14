@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
+from datetime import date
 from operator import add, or_
 from pathlib import Path
 from typing import Annotated
@@ -38,3 +39,5 @@ class AgentContext:
     publishers: frozenset[str] | None = None
     # The scope check running alongside the first search (question_checks.start_scope_check), or None (off).
     scope: Future | None = None
+    # The date the run assumes as today, stated in the system prompt; None means models.as_of_date() (tests).
+    as_of: date | None = None

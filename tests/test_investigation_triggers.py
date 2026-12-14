@@ -97,7 +97,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         """Stand in for the research agent; each question gets a run of its own."""
         runs = []
 
-        def ask(question, hint=None, graph=None, index=None, escalate=False):
+        def ask(question, hint=None, graph=None, index=None, escalate=False, as_of=None):
             runs.append(research_run(text, outcome or "application_error", calls))
             return runs[-1]
 
@@ -116,7 +116,8 @@ class InvestigationTriggersTest(unittest.TestCase):
         judge.assert_not_called()
         self.diagnose.assert_not_called()
         result = workflow.invoke({"question": "How did inflation change?", "reference_answer": "It fell."})
-        ask.assert_called_with("How did inflation change?", hint=None, graph=research, index=None, escalate=False)
+        ask.assert_called_with("How did inflation change?", hint=None, graph=research, index=None, escalate=False,
+                               as_of=None)
         self.assertNotEqual(runs[0].run_id, runs[1].run_id)
         self.assertEqual(metric.measure.call_args.args[0].expected_output, "It fell.")
         self.assertEqual(result["review"]["investigation"]["trigger"]["type"], "metric_failure")
@@ -170,7 +171,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         prompts, answers, self.indexes = [], iter(["It rose.", "It fell."]), []
         self.escalations = []
 
-        def ask(question, hint=None, graph=None, index=None, escalate=False):
+        def ask(question, hint=None, graph=None, index=None, escalate=False, as_of=None):
             prompt = retry_prompt(question, hint)
             prompts.append(prompt)
             self.indexes.append(index)
@@ -303,7 +304,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         prompts = []
         replies = iter([first, ("It fell 0.4 points.", "cited_answer")])
 
-        def ask(question, hint=None, graph=None, index=None, escalate=False):
+        def ask(question, hint=None, graph=None, index=None, escalate=False, as_of=None):
             prompt = retry_prompt(question, hint)
             prompts.append(prompt)
             return research_run(*next(replies))
@@ -369,7 +370,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                         ("I couldn't verify an answer.", "insufficient_evidence")])
         prompts = []
 
-        def ask(question, hint=None, graph=None, index=None, escalate=False):
+        def ask(question, hint=None, graph=None, index=None, escalate=False, as_of=None):
             prompt = retry_prompt(question, hint)
             prompts.append(prompt)
             return research_run(*next(replies))
@@ -396,7 +397,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                             {"P1.1": {"title": "CPI", "date": "2026-01-14", "snapshot_id": 1, "locator": "paragraph 1",
                                       "url": "https://example.com/cpi"}})
 
-        def ask(question, hint=None, graph=None, index=None, escalate=False):
+        def ask(question, hint=None, graph=None, index=None, escalate=False, as_of=None):
             prompt = retry_prompt(question, hint)
             if RETRY_NOTE in prompt:
                 error = RerankError("Cohere reranking failed (ReadTimeout).")
@@ -432,7 +433,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                         ("I couldn't verify an answer.", "insufficient_evidence",
                          [{"name": "search_articles", "args": {"query": "retry"}}])])
 
-        def ask(question, hint=None, graph=None, index=None, escalate=False):
+        def ask(question, hint=None, graph=None, index=None, escalate=False, as_of=None):
             return research_run(*next(replies))
 
         self.enterContext(patch.object(steps, "run_question", side_effect=ask))
@@ -512,6 +513,15 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual(list(seen.passages), ["P2", "P1"])
         self.assertEqual(seen.model_contexts, {"call-1": {"ordered_evidence": []},
                                                "call-2": {"ordered_evidence": ["P2", "P1"]}})
+
+    def test_a_cited_passage_the_model_never_saw_is_recorded_once_and_marked(self):
+        seen = RetrievedContext()
+        reply = ToolMessage(tool_call_id="search", content=json.dumps({"P1": {"text": "one"}}))
+        seen.on_chat_model_start({}, [[HumanMessage(content="question"), reply]])
+        seen.cited_unshown({"P1": {"text": "one"}, "P2": {"text": "two", "title": "Table", "summary": "model-written"}})
+        self.assertEqual(seen.passages, {"P1": '[P1] {"text": "one"}',
+                                         "P2": '[P2] {"title": "Table", "text": "two", "shown_to_model": false}'})
+        self.assertEqual(seen.model_contexts["call-1"]["ordered_evidence"], ["P1"])
 
     def test_recorded_context_keeps_missing_month_notes(self):
         seen = RetrievedContext()
