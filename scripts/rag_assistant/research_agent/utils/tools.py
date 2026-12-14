@@ -10,7 +10,7 @@ from scripts.retrieval import refs
 from scripts.retrieval.search import SearchRequest, shown_passages
 
 from . import evidence
-from .citations import cited_answer
+from .citations import cite
 from .objects import Finish, Plan, Read, Search, WorkbookCells
 
 
@@ -110,7 +110,7 @@ def read_workbook_cells(ref: str, sheet: str, ranges: list[str], config: Runnabl
 
 def render_finish(config, draft):
     sources = config["configurable"]["research_state"]["evidence"]
-    return draft, cited_answer(draft, sources)
+    return draft, cite(draft, sources)
 
 
 @tool(args_schema=Finish)

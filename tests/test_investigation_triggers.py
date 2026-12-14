@@ -12,7 +12,7 @@ from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.investigator_agent.utils.triggers import automatic, feedback, live_folder, thresholds
 from scripts.monitoring import RetrievedContext
 from scripts.rag_assistant.graph import make_feedback_graph, pipeline
-from scripts.rag_assistant.research_agent.utils.objects import ResearchAnswer
+from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer, ResearchAnswer
 
 
 class InvestigationTriggersTest(unittest.TestCase):
@@ -305,13 +305,16 @@ class InvestigationTriggersTest(unittest.TestCase):
 
         self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"correctness":0.7}'}))
         calls = [{"name": "search_articles", "args": {"query": "inflation"}}]
+        cited = CitedAnswer([{"statement": "It rose.", "citations": [{"ref": "P1.1", "quote": "rose"}]}], None,
+                            {"P1.1": {"title": "CPI", "date": "2026-01-14", "snapshot_id": 1, "locator": "paragraph 1",
+                                      "url": "https://example.com/cpi"}})
 
         def ask(graph, prompt, run):
             if steps.RETRY_NOTE in prompt:
                 run.outcome = "rerank_error"
                 raise RerankError("Cohere reranking failed (ReadTimeout).")
             run.outcome = "cited_answer"
-            return ResearchAnswer("test", "It rose. [P1.1]", [], run.run_id, calls)
+            return ResearchAnswer("test", "It rose. [P1.1]", [], run.run_id, calls, cited)
 
         self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
         metric = Mock(score=0.3, reason="Wrong direction.")
@@ -321,6 +324,12 @@ class InvestigationTriggersTest(unittest.TestCase):
         result = pipeline(Mock(), Mock()).invoke({"question": "How did US inflation change?", "reference_answer": "It fell."})
         self.assertEqual((result["answer"], result["run_id"]), ("It rose. [P1.1]", result["first_attempt"]["run_id"]))
         self.assertEqual(result["kept_first"]["retry_error"], "RerankError")
+        # The saved row, the first attempt and the kept answer all carry the cited answer as a dict.
+        saved = {"claims": [{"statement": "It rose.", "citations": [{"ref": "P1.1", "quote": "rose"}]}], "gap": None,
+                 "sources": {"P1.1": {"title": "CPI", "date": "2026-01-14", "snapshot_id": 1, "locator": "paragraph 1",
+                                      "url": "https://example.com/cpi"}}}
+        self.assertEqual(read_rows(live_folder(result["run_id"]) / "answers.jsonl")[0]["cited"], saved)
+        self.assertEqual((result["cited"], result["first_attempt"]["cited"]), (saved, saved))
         self.assertEqual((result["tool_calls"], result["review"]), (calls, result["first_attempt"]["review"]))
         self.assertIn("The retry failed (RerankError)", result["trace"][-1])
         self.assertEqual(metric.measure.call_count, 1)

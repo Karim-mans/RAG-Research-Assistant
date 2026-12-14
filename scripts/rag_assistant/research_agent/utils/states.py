@@ -18,6 +18,8 @@ class State(MessagesState, total=False):
     trace: Annotated[list[str], add]
     evidence: Annotated[dict, or_]
     answer: str
+    # The cited answer as a dict, or None when nothing was verified.
+    cited: dict | None
 
 
 @dataclass(frozen=True)

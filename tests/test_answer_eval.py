@@ -8,6 +8,7 @@ from unittest.mock import patch
 from evals.answer_quality import __main__ as pipeline, collect, score
 from evals.answer_quality.files import CORRECTNESS_RUBRIC, METRICS, read_rows, write_rows
 from evals.answer_quality.report import render
+from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer, ResearchAnswer
 
 
 class AnswerEvaluationTests(unittest.TestCase):
@@ -25,7 +26,8 @@ class AnswerEvaluationTests(unittest.TestCase):
         self.enterContext(patch.object(collect, "local_collection"))
         cases = [{"id": n, "question": n, "expected_answer": "answer"} for n in ("first", "second")]
         calls = [{"name": "search_articles", "args": {"query": "first"}}]
-        result = SimpleNamespace(answer="answer", run_id="local", tool_calls=calls)
+        cited = CitedAnswer([{"statement": "answer", "citations": [{"ref": "P1.1", "quote": "answer"}]}])
+        result = ResearchAnswer("offline", "answer [P1.1]", [], "local", calls, cited)
         with TemporaryDirectory() as tmp, patch.dict("os.environ", {"LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false"}):
             folder = Path(tmp)
             with patch.object(collect, "ask_local", side_effect=[result, RuntimeError("interrupted")]):
@@ -39,6 +41,7 @@ class AnswerEvaluationTests(unittest.TestCase):
             rows = read_rows(folder / "answers.jsonl")
             self.assertEqual([r["id"] for r in rows], ["first", "second"])
             self.assertEqual(rows[0]["tool_calls"], calls)
+            self.assertEqual(rows[0]["cited"], {"claims": cited.claims, "gap": None, "sources": {}})
 
     def test_parallel_collection_resumes_by_id_and_finishes_in_dataset_order(self):
         cases = [{"id": key, "question": key, "expected_answer": key} for key in ("a", "b", "c")]

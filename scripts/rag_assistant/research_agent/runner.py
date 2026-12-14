@@ -15,7 +15,7 @@ from scripts.security_patterns import has_instruction_override, redact_pii
 from .agent import graph
 from .utils.citations import INSUFFICIENT
 from .utils.models import ANSWER_MODEL
-from .utils.objects import ResearchAnswer
+from .utils.objects import CitedAnswer, ResearchAnswer
 from .utils.states import AgentContext
 from .utils.tools import executed_calls
 
@@ -65,4 +65,6 @@ def _ask(graph, question, collection, db_path, run, *, client=None, filters=None
     result = graph.invoke({"messages": [HumanMessage(content=question)]}, context=context)
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]
-    return ResearchAnswer(model, result["answer"], result["trace"], run.run_id, calls)
+    cited = result.get("cited")
+    return ResearchAnswer(model, result["answer"], result["trace"], run.run_id, calls,
+                          CitedAnswer(**cited) if cited else None)

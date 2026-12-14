@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import nullcontext
+from dataclasses import asdict
 from itertools import islice
 import os
 from pathlib import Path
@@ -63,6 +64,7 @@ def collect_answer(case_id, case, model, collection, custom, *, archive=None):
         "question": case["question"],
         "expected_answer": case["expected_answer"],
         "actual_answer": response.answer,
+        "cited": asdict(response.cited) if response.cited else None,
         "context": list(seen.passages.values()),
         "run_id": response.run_id,
         "tool_calls": response.tool_calls,

@@ -1,6 +1,7 @@
 """The four steps in the research graph."""
 
 import json
+from dataclasses import asdict
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
@@ -10,7 +11,8 @@ from pydantic import ValidationError
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii, redact_tool_values
 
 from . import coverage, tools
-from .citations import EVIDENCE_GAP, cited_answer
+from .citations import cite, render, screened
+from .objects import CitedAnswer
 from .models import llm
 from .prompts import INSTRUCTIONS
 from .states import AgentContext, State
@@ -25,6 +27,11 @@ OPEN_SEARCH = ("Every search so far was limited to {scope}. Before finishing, ru
 
 def open_search_done(run):
     return any(not s.get("source_id") and not s.get("requested", {}).get("reference_months") for s in run.searches.values())
+
+
+def as_dict(cited):
+    """Graph state holds the cited answer as a plain dict, as runs save it."""
+    return asdict(cited) if cited else None
 
 
 def needs_open_search(run, draft, ctx):
@@ -85,7 +92,7 @@ def decide(state: State, runtime: Runtime[AgentContext]):
 def fallback_answer(run):
     """The draft saved before the open-search nudge, returned when a later step fails."""
     run.outcome = run.fallback["outcome"]
-    return {"answer": run.fallback["answer"], "trace": ["The step after the open search failed; the earlier draft is returned."]}
+    return {"answer": run.fallback["answer"], "cited": run.fallback["cited"], "trace": ["The step after the open search failed; the earlier draft is returned."]}
 
 
 def checked_tool_message(response, required):
@@ -183,8 +190,9 @@ def finish(state: State, runtime: Runtime[AgentContext]):
         review = run.coverage
         revising = review and review.get("action") in {"search", "revise"}
         selected = coverage.revised_finish if revising else tools.finish_answer
-        draft, answer = invoke_tool(selected, call, state, runtime.context)
-        answer = redact_pii(answer)
+        draft, cited = invoke_tool(selected, call, state, runtime.context)
+        cited = screened(cited)
+        answer = render(cited)
         if has_instruction_override(answer):
             raise ValueError("Return only research findings and supporting references.")
         if revising:
@@ -193,9 +201,11 @@ def finish(state: State, runtime: Runtime[AgentContext]):
                 detail = "Could not verify from the retrieved evidence: " + "; ".join(missing) + "."
                 if draft.claims:
                     draft.limitation = " ".join(filter(None, [draft.limitation, detail]))
-                    answer = redact_pii(cited_answer(draft, state["evidence"]))
+                    cited = screened(cite(draft, state["evidence"]))
                 else:
-                    answer += "\n" + EVIDENCE_GAP + redact_pii(detail)
+                    # A refusal with a coverage gap keeps the gap as data: a cited answer with no claims.
+                    cited = CitedAnswer([], redact_pii(detail))
+                answer = render(cited)
         elif review and review.get("needs"):
             question = next(m.content for m in state["messages"] if isinstance(m, HumanMessage))
             model = llm if runtime.context.client is None else llm.model_copy(update={"root_client": runtime.context.client})
@@ -210,7 +220,8 @@ def finish(state: State, runtime: Runtime[AgentContext]):
             run.search_nudges += 1
             run.open_search_due = True
             # If anything after the nudge fails, the user still gets this draft rather than an error.
-            run.fallback = {"answer": answer, "outcome": "cited_answer" if draft.claims else "insufficient_evidence"}
+            run.fallback = {"answer": answer, "cited": as_dict(cited),
+                            "outcome": "cited_answer" if draft.claims else "insufficient_evidence"}
             scope = ", ".join(sorted({s.get("source_id") or "the requested editions" for s in run.searches.values()}))
             return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
                     "trace": ["Asked for one search without filters before finishing."]}
@@ -224,5 +235,5 @@ def finish(state: State, runtime: Runtime[AgentContext]):
                                      "If only part of the question is supported, report that part and describe the gap."}
             return {"messages": [tool_reply(call, repair)], "trace": ["Requested a citation correction."]}
         run.outcome = "citation_failure"
-        answer = "The model could not produce verifiable citations for this answer."
-    return {"answer": answer, "trace": ["Finish answer."]}
+        answer, cited = "The model could not produce verifiable citations for this answer.", None
+    return {"answer": answer, "cited": as_dict(cited), "trace": ["Finish answer."]}

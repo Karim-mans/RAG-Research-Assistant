@@ -40,6 +40,8 @@ class Request(TypedDict, total=False):
 class AssistantState(Request, total=False):
     model: str
     answer: str
+    # The cited answer as a dict, or None when nothing was verified.
+    cited: dict | None
     trace: list[str]
     tool_calls: list[dict]
     review: dict | None
@@ -120,6 +122,7 @@ def pipeline(research_graph, investigator_agent):
         retry = steps.retry_request(state["run_id"], record)
         if retry:
             update["first_attempt"] = {"run_id": state["run_id"], "answer": retry.pop("first_answer"),
+                                       "cited": retry.pop("first_cited", None),
                                        "review": update.get("review"), "investigation": record, "hint": retry["hint"]}
         return {**update, "retry": retry}
 
