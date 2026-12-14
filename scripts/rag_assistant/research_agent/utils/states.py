@@ -1,6 +1,7 @@
 """Graph data and the resources supplied for a single question."""
 
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass
 from operator import add, or_
 from pathlib import Path
@@ -35,3 +36,5 @@ class AgentContext:
     reranker: Callable
     # SearchIndex.publishers: db_path is the full archive even on the public index.
     publishers: frozenset[str] | None = None
+    # The scope check running alongside the first search (question_checks.start_scope_check), or None (off).
+    scope: Future | None = None

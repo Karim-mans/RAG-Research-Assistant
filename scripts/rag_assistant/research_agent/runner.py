@@ -15,8 +15,8 @@ from scripts.security_patterns import redact_pii
 
 from .agent import graph as research_graph
 from .utils.citations import INSUFFICIENT
-from .utils.models import ANSWER_MODEL, escalation_model
-from .utils.question_checks import refusal, saved_question
+from .utils.models import ANSWER_MODEL, escalation_model, llm
+from .utils.question_checks import check_scope, refusal, saved_question, settle_scope_check, start_scope_check
 from .utils.saved_run import SavedRun
 from .utils.states import AgentContext
 from .utils.tools import executed_calls
@@ -38,8 +38,19 @@ def local_collection(index=None):
     return chroma.get_collection(index.collection, embedding_function=article_embedder())
 
 
+def default_scope_check(client):
+    """The scope check on the default model (through the caller's client, if any), or None when turned off.
+
+    RAG_SCOPE_CHECK=off turns it off; the offline test suite does, so no test reaches a provider by default.
+    """
+    if os.getenv("RAG_SCOPE_CHECK", "").lower() == "off":
+        return None
+    model = llm if client is None else llm.model_copy(update={"root_client": client})
+    return lambda question: check_scope(question, model)
+
+
 def run_question(question, *, hint=None, index=None, collection=None, client=None, model=None, filters=None,
-                 callbacks=(), graph=None, escalate=False):
+                 callbacks=(), graph=None, escalate=False, scope_check=None):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
@@ -47,7 +58,10 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     covers this call only. If the run raises, the error carries the run's ID as `run_id`, so a caller can
     still name it. A retry's `hint` is added to the prompt; the length cap counts the question alone. With an
     escalation model set, a citation repair uses it, and `escalate` (the retry after an investigation) runs the
-    whole question on it.
+    whole question on it. `scope_check(question) -> {"verdict": ...}` replaces the default scope check (tests
+    pass a fake); it reads the screened question without the hint, alongside the first search. A retry (with a
+    hint) skips the default check: its question already passed one, and an out-of-scope verdict there would replace
+    the first attempt's answer.
     """
     escalation = escalation_model()
     retrying = bool(escalate and escalation)
@@ -59,13 +73,13 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         run.escalated = "retry" if retrying else None
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
-                             [seen, *callbacks])
+                             [seen, *callbacks], scope_check or (None if hint else default_scope_check(client)))
         except Exception as error:
             error.run_id = run.run_id
             raise
     return SavedRun(
         run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
-        outcome=run.outcome, escalated=run.escalated, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
+        outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
@@ -75,7 +89,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         elapsed_seconds=round(perf_counter() - started, 3))
 
 
-def _answer(graph, question, hint, index, collection, run, client, filters, callbacks):
+def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check):
     if client is None and not os.getenv("OPENAI_API_KEY"):
         run.outcome = "configuration_error"
         raise ValueError("Set OPENAI_API_KEY in the project .env or environment.")
@@ -100,9 +114,14 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     # Without its keyword index (or its archive) an index is searched by vectors alone.
     keywords = index.keywords if index.archive.is_file() and index.keywords.is_file() else None
 
-    context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers)
+    # Started before the graph, so the check overlaps the first decision and search instead of delaying them.
+    scope = start_scope_check(scope_check, redact_pii(question)) if scope_check else None
+    context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
+                           scope)
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
                                                           context=context)
+    if scope is not None and run.scope_check is None:  # the run ended without a first search
+        settle_scope_check(run, scope, 0)
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]
     return {"answer": result["answer"], "trace": result["trace"], "tool_calls": calls, "cited": result.get("cited")}
