@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { askQuestion, type Outcome } from "./api";
 import { AnswerView } from "./AnswerView";
+import { SiteFooter } from "./SiteFooter";
 
 export function App({ pollMs }: { pollMs?: number }) {
   const [question, setQuestion] = useState("");
@@ -35,6 +36,7 @@ export function App({ pollMs }: { pollMs?: number }) {
       {outcome?.status === "busy" && <p role="status" className="notice">{outcome.message}</p>}
       {outcome?.status === "failed" && <p role="alert" className="notice">{outcome.message}</p>}
       {outcome?.status === "finished" && <AnswerView answer={outcome.answer} />}
+      <SiteFooter />
     </main>
   );
 }
