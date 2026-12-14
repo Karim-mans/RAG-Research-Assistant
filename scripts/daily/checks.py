@@ -11,7 +11,6 @@ collection holds exactly the corpus's passages, so a vector cannot bring back wh
 """
 
 from contextlib import closing
-from dataclasses import dataclass
 import json
 from pathlib import Path
 
@@ -36,20 +35,12 @@ class CheckFailed(Exception):
         self.check = check
 
 
-@dataclass(frozen=True)
-class Built:
-    """The new index as built: its corpus and the pointer to its keyword index generation."""
-
-    corpus: Path
-    keywords: Path
-
-
 def sanity_searches(path=SANITY_SEARCHES):
     return json.loads(Path(path).read_text())
 
 
 def check_index(new, served_corpus, *, registry=REGISTRY, searches=None):
-    """Run the checks in order and return what each found; raise CheckFailed at the first that fails.
+    """Run the checks on new (a `bundle.Index`; only its corpus and keyword index are read) in order and return what each found; raise CheckFailed at the first that fails.
 
     served_corpus is the corpus of the index being served, or None before the first index is served, when there is
     nothing to compare with.

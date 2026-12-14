@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from scripts.daily import checks
+from scripts.deploy import bundle
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 from scripts.sources.registry import public_publishers
@@ -35,7 +36,7 @@ def index(directory, passages):
                for key, (source, text) in passages.items()]
     save_corpus(corpus_path(archive), records)
     build_keyword_index(keyword_index_path(archive), corpus_path(archive))
-    return checks.Built(corpus_path(archive), keyword_index_path(archive))
+    return bundle.Index(archive, directory / "chroma", "unused")  # the checks read no vectors
 
 
 class CheckTests(unittest.TestCase):

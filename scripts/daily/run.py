@@ -8,8 +8,8 @@
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
 4. export, 5. keywords, 6. embed (paid, new or changed passages only), 7. public_index: as `python -m
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public;
-8. check: the new public index holds every passage of the served one with the same text (so its count did not
-   fall), answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`);
+8. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
+   text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`);
 9. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest.
 
@@ -33,7 +33,7 @@ import chromadb
 from filelock import FileLock, Timeout
 import tiktoken
 
-from scripts.daily.checks import Built, CheckFailed, check_index
+from scripts.daily.checks import CheckFailed, check_index
 from scripts.deploy import bundle
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
@@ -41,7 +41,7 @@ from scripts.indexing.export import export_corpus
 from scripts.indexing.summaries import summarize_source
 from scripts.ingestion.cli import refresh
 from scripts.retrieval.corpus import corpus_path
-from scripts.retrieval.index import public_corpus_path, public_index, public_name
+from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 from scripts.sources.registry import REGISTRY
 
@@ -168,17 +168,21 @@ class Steps:
     def public_index(self):
         return build_public(self.chroma(), self.paths.archive, self.embedder, self.registry)
 
+    def built(self):
+        """The public index the public_index step builds."""
+        return bundle.Index(public_name(self.paths.archive), self.paths.chroma,
+                            public_index(self.paths.archive, self.registry).collection)
+
     def check(self):
         """Raise CheckFailed, naming the check, unless the new public index is fit to replace the served one."""
-        served = bundle.served(self.paths.bundle_root).corpus if bundle.status(self.paths.bundle_root)["current"] \
-            else None
-        new = Built(public_corpus_path(self.paths.archive), public_index(self.paths.archive, self.registry).keywords)
-        return check_index(new, served, registry=self.registry, searches=self.sanity_searches)
+        served = None  # nothing to compare with before the first index is served
+        if bundle.status(self.paths.bundle_root)["current"]:
+            served = bundle.served(self.paths.bundle_root).corpus
+        return check_index(self.built(), served, registry=self.registry, searches=self.sanity_searches)
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
-        index = bundle.Index(public_name(self.paths.archive), self.paths.chroma,
-                             public_index(self.paths.archive, self.registry).collection)
+        index = self.built()
         manifest = bundle.describe(index, self.version)
         root = self.paths.bundle_root
         root.mkdir(parents=True, exist_ok=True)
