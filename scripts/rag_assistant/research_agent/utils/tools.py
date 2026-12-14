@@ -7,8 +7,10 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from scripts.retrieval import refs
+from scripts.retrieval.corpus import page_tables
 from scripts.retrieval.index import serves
-from scripts.retrieval.search import SearchRequest, shown_passages
+from scripts.retrieval.keyword import open_catalog
+from scripts.retrieval.search import SearchRequest, evidence_record, shown_passages
 
 from . import evidence
 from .citations import cite
@@ -119,9 +121,29 @@ def read_workbook_cells(ref: str, sheet: str, ranges: list[str], config: Runnabl
     return EvidenceResult(f"read_workbook_cells for {ref}", {refs.expansion_ref(ref, refs.CELLS, ctx.run.retrievals - 1): cells})
 
 
+def page_table_lookup(ctx):
+    """page_tables for the citation check: a cited PDF page's table passages, read from the index's keyword catalog.
+
+    A table value quoted from a page's dotted row then cites the table passage holding that row. Each page is read
+    once per check; the catalog is the index's own, so it never holds a publisher the index leaves out.
+    """
+    found = {}
+
+    def tables(ref, source):
+        if ref not in found:
+            found[ref] = {}
+            if (ctx.keywords and ctx.keywords.is_file() and source.get("section")
+                    and serves(ctx.publishers, source.get("source_id"))):
+                with open_catalog(ctx.keywords) as (_, db):
+                    found[ref] = {refs.passage_ref(passage.id): evidence_record(passage)
+                                  for passage in page_tables(db, source["snapshot_id"], source["section"])}
+        return found[ref]
+    return tables
+
+
 def render_finish(config, draft):
     sources = config["configurable"]["research_state"]["evidence"]
-    return draft, cite(draft, sources)
+    return draft, cite(draft, sources, page_table_lookup(config["configurable"]["research_context"]))
 
 
 @tool(args_schema=Finish)

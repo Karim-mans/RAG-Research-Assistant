@@ -40,10 +40,11 @@ def contains(text, quote):
     """True when a comparable quote appears in comparable text as whole words and numbers.
 
     A bare substring test would verify "5% in March" against "prices rose 0.5% in March", or "rose 2" against
-    "rose 2.5", so a quote that starts or ends with a letter or digit may not continue a word or number.
+    "rose 2.5", so a quote that starts or ends with a letter or digit may not continue a word or number. Nor may it
+    end inside an abbreviation ("the U" in "the U.S.").
     """
     start = r"(?<!\w)(?<!\d[.,])" if quote[:1].isalnum() else ""
-    end = r"(?!\w)(?![.,]\d)" if quote[-1:].isalnum() else ""
+    end = r"(?!\w)(?![.,]\d)(?!\.\w)" if quote[-1:].isalnum() else ""
     return re.search(start + re.escape(quote) + end, text) is not None
 
 
@@ -83,10 +84,74 @@ def quoted_in(quote, source):
     return bool(visible) and quoted(split_summary(visible["text"])[0], quote, table) and quoted(original, quote, table)
 
 
-def verified_source(citation, statement, evidence):
-    """Check the quote and any table value against the cited source."""
+def quote_text(quote):
+    """A quote as it is compared: comparable, without the sentence punctuation a model may add at its end.
+
+    The model ends a quote with a full stop where the passage's sentence goes on. Stripping it cannot change a word
+    or a number: contains() still keeps the shortened quote from ending inside one ("rose 2" is not "rose 2.5").
+    """
+    return comparable(quote).rstrip(".;:! ")
+
+
+# A PDF page prints a table row as its label, a dotted leader, then the figures ("Motor vehicle insurance..... 3.015 11.3").
+_LEADER = re.compile(r" ?\.{3,} ?")
+_FIGURE = re.compile(r"-?\d[\d,]*(?:\.\d+)?%?")
+# A footnote number the page text joins to the label ("Motor vehicle repair4"); the table keeps it apart ("repair 4").
+_FOOTNOTE = re.compile(r"(?<=[^\W\d_])(\d{1,2})$")
+
+
+def page_row(quote):
+    """The label and figures of a dotted row quoted from a PDF page, or None when the quote is not one.
+
+    The label must hold a letter and every piece after the leader must be a figure, so nothing else is read as one.
+    """
+    pieces = _LEADER.split(quote, maxsplit=1)
+    if len(pieces) < 2 or not any(c.isalpha() for c in pieces[0]):
+        return None
+    figures = pieces[1].split()
+    if not figures or not all(_FIGURE.fullmatch(f) for f in figures):
+        return None
+    return pieces[0], figures
+
+
+def row_cells(text, label, figures):
+    """True when one row of a table passage has a cell holding the label, then cells whose values (the text after
+    the last " / ") are the figures, in order. A figure must be a whole value: it cannot match a column heading."""
+    for row in text.splitlines():
+        cells = [comparable(cell) for cell in row.split("|")]
+        at = next((n + 1 for n, cell in enumerate(cells) if contains(cell, label)), None)
+        for figure in figures:
+            at = at and next((n + 1 for n in range(at, len(cells)) if cells[n].rpartition(" / ")[2] == figure), None)
+        if at:
+            return True
+    return False
+
+
+def table_row(quote, page_tables):
+    """The table passage, among a page's ({ref: record}), that holds a dotted row quoted from that page, and the
+    row's cells as a table quote ("label | figure | figure"); None when no table passage holds it."""
+    row = page_row(quote)
+    if row is None:
+        return None
+    label, figures = row
+    for ref, table in page_tables.items():
+        visible = evidence_for_model(table)
+        if table.get("evidence_type") != "pdf_table" or not visible:
+            continue
+        for name in dict.fromkeys((label, _FOOTNOTE.sub(r" \1", label))):
+            if all(row_cells(split_summary(t)[0], name, figures) for t in (visible["text"], table["text"])):
+                return ref, " | ".join([name, *figures])
+    return None
+
+
+def verified_source(citation, statement, evidence, page_tables=None):
+    """Check the quote and any table value against the cited source.
+
+    page_tables(ref, source) returns the table passages of a cited PDF page ({ref: record}); with it, a table value
+    quoted as a dotted row of the page moves to the table passage holding that row, with the row's cells as its quote.
+    """
     source = evidence.get(citation.ref)
-    quote = comparable(citation.quote)
+    quote = quote_text(citation.quote)
     if not source or not evidence_for_model(source):
         raise ValueError("Unknown or unavailable citation ref. Choose a ref from the returned evidence.")
     if not statement.strip():
@@ -102,17 +167,23 @@ def verified_source(citation, statement, evidence):
                          "Copy a short, continuous phrase from that passage, including the reported value when relevant.")
     kind = source.get("evidence_type")
     needs_cells = citation.table_value or (kind == "workbook" and any(c.isdigit() for c in statement))
+    if needs_cells and kind == "pdf_text" and page_tables:
+        tables = page_tables(citation.ref, source)
+        moved = table_row(quote, tables)
+        if moved:
+            citation.ref, citation.quote = moved
+            source, kind = tables[citation.ref], "pdf_table"
     if needs_cells and kind not in {"pdf_table", "workbook_cells", "html_table"}:
         raise ValueError("Cite a verified table row or workbook cells for a table value.")
     return source
 
 
-def cited_answer(draft, evidence):
+def cited_answer(draft, evidence, page_tables=None):
     """The answer text for a finish draft, its citations verified."""
-    return render(cite(draft, evidence))
+    return render(cite(draft, evidence, page_tables))
 
 
-def cite(draft, evidence):
+def cite(draft, evidence, page_tables=None):
     """Verify every citation of a finish draft and return its cited answer, or None when it has no claims."""
     if not draft.claims:
         return None
@@ -120,7 +191,8 @@ def cite(draft, evidence):
     for claim in draft.claims:
         citations = [claim, *claim.additional_sources]
         for citation in citations:
-            source = verified_source(citation, claim.statement, evidence)  # can move the ref to an expanded passage
+            # can move the ref to an expanded passage or a page's table passage
+            source = verified_source(citation, claim.statement, evidence, page_tables)
             sources[citation.ref] = source
         claims.append({"statement": claim.statement.strip(),
                        "citations": [{"ref": c.ref, "quote": c.quote} for c in citations]})
