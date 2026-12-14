@@ -810,6 +810,24 @@ wheels = [
 ]
 
 [[package]]
+name = "fastapi"
+version = "0.168.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "annotated-doc" },
+    { name = "anyio" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "starlette" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/55/bd/f8baf322449c82a5482d7a14255fead0ce1f8466e7c609f905270c8a3f2c/fastapi-0.168.0.tar.gz", hash = "sha256:7f7f382445916c61eea70106ba4929099f661c17caf63f4e1d05e8013ec4e78d", size = 565019, upload-time = "2026-12-11T22:46:17.484Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cb/0a/9fed16b3e438813648fab616ec85298f2b2293c6dc2fd489a3d31c7186b4/fastapi-0.168.0-py3-none-any.whl", hash = "sha256:9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98", size = 162023, upload-time = "2026-12-11T22:46:15.92Z" },
+]
+
+[[package]]
 name = "fastavro"
 version = "1.13.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2893,6 +2911,7 @@ dependencies = [
     { name = "deepeval" },
     { name = "docling" },
     { name = "docling-core" },
+    { name = "fastapi" },
     { name = "filelock" },
     { name = "langchain" },
     { name = "langchain-core" },
@@ -2910,6 +2929,7 @@ dependencies = [
     { name = "tiktoken" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
     { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -2936,6 +2956,7 @@ requires-dist = [
     { name = "deepeval", specifier = "==4.3.4" },
     { name = "docling", specifier = "==2.151.1" },
     { name = "docling-core", specifier = ">=2.106,<3" },
+    { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "filelock", specifier = ">=3,<5" },
     { name = "langchain", specifier = ">=1.5.2,<2" },
     { name = "langchain-core", specifier = ">=1.8.4,<2" },
@@ -2953,6 +2974,7 @@ requires-dist = [
     { name = "tiktoken", specifier = ">=0.9,<1" },
     { name = "torch", marker = "sys_platform == 'linux'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchvision", marker = "sys_platform == 'linux'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "uvicorn", specifier = ">=0.30,<1" },
 ]
 
 [package.metadata.requires-dev]

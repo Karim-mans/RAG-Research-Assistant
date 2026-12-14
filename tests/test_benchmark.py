@@ -1,6 +1,6 @@
 import unittest
 
-from evals.benchmarks.cases import load_cases, retrieval_cases
+from evals.benchmarks.cases import SPLITS, load_cases, retrieval_cases
 from evals.benchmarks.draft import Draft, Evidence, candidate
 
 
@@ -24,6 +24,18 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn(partial["id"], retrieval)
         self.assertNotIn("october-monthly-gap", retrieval)
         self.assertEqual(cases["october-monthly-gap"]["answerability"], "unanswerable")
+
+    def test_visitor_questions_load_without_references_and_outside_the_splits(self):
+        visitors = load_cases("visitor")
+        self.assertEqual({c["kind"] for c in visitors}, {"everyday", "analyst", "unanswerable"})
+        for case in visitors:
+            self.assertEqual((case["facts"], case["anchors"], case["expected_answer"]), ({}, {}, ""))
+        self.assertEqual({c["answerability"] for c in visitors if c["kind"] == "unanswerable"}, {"unanswerable"})
+        self.assertEqual(retrieval_cases("visitor"), [])
+        ids = {c["id"] for c in visitors}
+        self.assertEqual(len(ids), len(visitors))
+        splits = set().union(*({c["id"] for c in load_cases(s)} for s in SPLITS))
+        self.assertFalse(ids & splits)
 
     def test_drafts_require_distinct_document_support_and_verbatim_quotes(self):
         pack = {

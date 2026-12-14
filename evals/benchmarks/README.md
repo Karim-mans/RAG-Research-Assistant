@@ -16,6 +16,8 @@ Development includes the eight [original pilot questions](pilot.json) plus 32 [a
 
 Use development to investigate failures. Choose between candidate configurations on [validation](validation.json). Reserve the [release split](release.json) for the final comparison after freezing prompts, retrieval, and judge settings. Related versions of a question belong in the same split. The offline audit checks for duplicate questions, reused IDs, evidence documents and named question families crossing splits. Different periods or topics can still exercise the same analytical skill. Count a document once even if several chunks support the answer.
 
+The [visitor set](visitor.json) is separate from the three splits: about 30 questions written the way a visitor to the public site would ask them, for the publishing gate. Each is labelled `everyday`, `analyst` or `unanswerable` (outside what the publishers cover). None needs Bank of England documents, which the public site will not carry. The set has no reference answers; the answers are graded by hand. `load_cases("visitor")` loads it with empty facts. The audit and the existing evals take only the pilot and the three splits, so no command runs the set yet.
+
 Run from the repository root. Both commands use the active local index and work offline.
 
 ```sh
