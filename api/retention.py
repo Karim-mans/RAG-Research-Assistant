@@ -1,7 +1,7 @@
 """Keep visitors' text for 90 days, then only the counts: uv run python -m api.retention.
 
 The Privacy page promises it (decisions Q55). Past the cutoff the job removes the question text of question events and
-the question and reason of feedback events. Every other column stays, so the dashboard's figures for an old day (questions,
+the question and reason of feedback events, and deletes old health checks. Every other column stays, so the dashboard's figures for an old day (questions,
 visitors, returning visitors, outcomes, spend) are unchanged. Shared answer links stay up after 90 days (Karim,
 2026-12-14), so a cited answer's saved run is kept; the API serves the job once a day (api/__main__.py).
 
@@ -38,7 +38,7 @@ def reduce_old_records(event_store: Path, run_store: Path, now: datetime | None 
     """Remove text older than KEEP_DAYS from both stores; how many rows lost text, by kind."""
     now = now or datetime.now(timezone.utc)
     before = cutoff(now)
-    removed = {"questions": 0, "feedback": 0}
+    removed = {"questions": 0, "feedback": 0, "health_checks": 0}
     if Path(event_store).is_file():
         with closing(sqlite3.connect(event_store, timeout=10)) as db, db:
             removed["questions"] = db.execute("UPDATE events SET question = NULL WHERE at < ? AND question IS NOT NULL",
@@ -48,6 +48,9 @@ def reduce_old_records(event_store: Path, run_store: Path, now: datetime | None 
                 removed["feedback"] = db.execute(
                     "UPDATE feedback SET question = NULL, reason = NULL WHERE at < ? "
                     "AND (question IS NOT NULL OR reason IS NOT NULL)", (before,)).rowcount
+            # Health checks hold no text, but one every few seconds would grow without end; uptime covers 90 days.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'health_checks'").fetchone():
+                removed["health_checks"] = db.execute("DELETE FROM health_checks WHERE at < ?", (before,)).rowcount
     return {**removed, **reduce_run_store(Path(run_store), before, now)}
 
 
