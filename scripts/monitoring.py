@@ -112,10 +112,15 @@ class ModelUsage:
 class AgentRun:
     model: str
     run_id: str = field(default_factory=lambda: str(uuid4()))
+    # The stronger model a failure escalates to (None: off), and why this run used it: citation_repair or retry.
+    escalation_model: str | None = None
+    escalated: str | None = None
     outcome: str = "application_error"
     usage: ModelUsage = field(default_factory=ModelUsage)
     retrievals: int = 0
     citation_repairs: int = 0
+    # The finish step asked for a citation repair; the next answer-model call is that repair.
+    repair_due: bool = False
     # Asked once to search without filters before finishing with no answer or a gap; the next step must search.
     search_nudges: int = 0
     open_search_due: bool = False
@@ -159,7 +164,7 @@ def agent_run(model):
     finally:
         summary = {
             "event": "research_agent.summary", "timestamp": datetime.now(timezone.utc).isoformat(),
-            "run_id": run.run_id, "model": run.model, "outcome": run.outcome,
+            "run_id": run.run_id, "model": run.model, "escalated": run.escalated, "outcome": run.outcome,
             "elapsed_ms": round((perf_counter() - started) * 1000, 2),
             "retrievals": run.retrievals, "citation_repairs": run.citation_repairs, "search_nudges": run.search_nudges,
             "rerank_calls": run.rerank_calls, "rerank_search_units": run.rerank_search_units,
