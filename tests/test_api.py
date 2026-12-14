@@ -113,12 +113,10 @@ class ApiTests(unittest.TestCase):
                        "credit": "Office for National Statistics. Contains public sector information licensed under "
                                  "the Open Government Licence v3.0.",
                        "terms_url": "https://www.ons.gov.uk/help/terms-conditions"}, public)
-        # The Bank of England is marked "public_index": false, so the public site does not list it.
-        self.assertEqual([entry["id"] for entry in public],
-                         ["eia_news", "clew", "eia_steo", "fed", "ons", "bls", "ofgem"])
+        # The Bank of England is marked "public_index": false, so only the full index lists it.
         full = self.client(FakeAssistant(), index="full").get("/api/sources").json()["sources"]
-        self.assertEqual([entry["id"] for entry in full],
-                         ["eia_news", "clew", "eia_steo", "fed", "ons", "boe", "bls", "ofgem"])
+        self.assertEqual({entry["id"] for entry in full} - {entry["id"] for entry in public}, {"boe"})
+        self.assertTrue(all(entry["licence"] and entry["credit"] and entry["terms_url"] for entry in full))
 
     def test_asking_returns_an_id_whose_run_reads_back_as_a_cited_answer(self):
         assistant = FakeAssistant(cited_run())

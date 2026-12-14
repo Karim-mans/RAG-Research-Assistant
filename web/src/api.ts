@@ -1,4 +1,4 @@
-// The two calls the page makes: ask a question, then fetch its run by ID until it has finished.
+// The page's calls: ask a question, fetch its run by ID until it has finished, and list the sources.
 import type { Answer, Source } from "./types";
 
 export type Outcome =

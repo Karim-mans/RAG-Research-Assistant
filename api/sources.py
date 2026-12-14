@@ -8,8 +8,8 @@ from scripts.sources.registry import REGISTRY, sources
 def source_list(index: SearchIndex, registry=REGISTRY) -> list[dict]:
     """Registry entries for the publishers in the archive (PUBLISHERS) that this index may show, in registry order.
 
-    The registry also records sources that are not collected (such as Reuters), which the site never serves, and the
-    public index leaves out publishers marked "public_index": false (the Bank of England).
+    The registry also records sources that are never collected, which the site cannot serve, and the public index
+    leaves out publishers marked "public_index": false.
     """
     return [{field: entry.get(field) for field in ("id", "publisher", "licence", "credit", "terms_url")}
             for entry in sources(registry)
