@@ -37,7 +37,8 @@ class SavedRun:
     tool_calls: list[dict] | None = None
     # The refs sent to each answer-model call, keyed call-1, call-2, ...
     model_contexts: dict | None = None
-    # Each search's candidates, ranks and cutoffs, keyed by search ID.
+    # Each search's candidates, ranks and cutoffs, keyed by search ID. Searches since 2026-12-14 also record
+    # `seconds`: total, keyword, vector and rerank (keyword None without a keyword index).
     searches: dict | None = None
     retrievals: int | None = None
     # A count of answer-model calls. Some early exports saved detailed call records here instead.
@@ -45,11 +46,18 @@ class SavedRun:
     calls_with_usage: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # Why the run used the escalation model: citation_repair (that call only) or retry (every call); None, and
+    # left out of the row, if not.
+    escalated: str | None = None
+    # One record per answer-model call, in order: model, seconds, input, output and cached tokens (None if unreported).
+    model_call_log: list[dict] | None = None
     rerank_model: str | None = None
     rerank_calls: int | None = None
     rerank_search_units: float | None = None
     rerank_ms: float | None = None
     archive: str | None = None
+    # The named index that answered (see scripts.retrieval.index); absent for a run on the default index.
+    index: str | None = None
     elapsed_seconds: float | None = None
     # Live review only: the reference to grade against, and for a retry the earlier run and the investigator's hint.
     expected_answer: str | None = None
@@ -71,11 +79,13 @@ class SavedRun:
 
     def to_row(self) -> dict:
         row = asdict(self)
-        # Live runs never had the retry fields unless they were retries; keep their rows as they were.
-        for key in ("retry_of", "retry_hint"):
+        # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
+        # `escalated` unless they escalated; keep their rows as they were.
+        for key in ("retry_of", "retry_hint", "index", "escalated"):
             if row[key] is None:
                 del row[key]
-        return {**row, **row.pop("labels")}
+        labels = row.pop("labels")
+        return {**row, **labels}
 
     def passages(self) -> dict:
         """The shown passages by ref."""

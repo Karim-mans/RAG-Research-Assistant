@@ -13,7 +13,8 @@ from scripts.indexing.summaries import split_summary
 from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR
 from scripts.retrieval import refs
 from scripts.retrieval.corpus import SearchFilters
-from scripts.retrieval.keyword import ARCHIVE, TOKEN_OPTIONS, keyword_hits, keyword_index_path, open_keyword_index
+from scripts.retrieval.index import FULL
+from scripts.retrieval.keyword import TOKEN_OPTIONS, keyword_hits, open_keyword_index
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 from . import archive_chunk, data
@@ -68,10 +69,10 @@ def inspect_chunk(run_id: str, source_location: str) -> dict:
     if isinstance(run, dict):
         return run
     location = source_location.strip().strip("[]")
+    index = _index()
     # Runs do not record their chunk layout, and the archive may have been rechunked since.
-    archive = ensure_config()["configurable"].get("investigator_archive")
     return {"source_location": location, "run_chunk_layout": "not_recorded",
-            **archive_chunk.lookup(location, archive)}
+            **archive_chunk.lookup(location, index.archive, index.publishers)}
 
 
 def _record(records, field, key):
@@ -166,8 +167,8 @@ def _unknown_publisher(db, publisher):
 
 
 def _index():
-    archive = ensure_config()["configurable"].get("investigator_archive")
-    return keyword_index_path(Path(archive) if archive else ARCHIVE)
+    """The index the investigated run answered from."""
+    return ensure_config()["configurable"].get("investigator_index") or FULL
 
 
 def _document(passage_id, meta, **extra):
@@ -191,7 +192,7 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
         filters = SearchFilters(source_id=publisher, published_from=published_from, published_through=published_through)
     except ValueError as error:
         return {"error": str(error)}
-    with open_keyword_index(_index()) as (_, db):
+    with open_keyword_index(_index().keywords) as (_, db):
         if (wrong := _unknown_publisher(db, publisher)) or (wrong := _lookup()):
             return wrong
         snapshots = filters.snapshot_ids(db)
@@ -217,7 +218,7 @@ def search_archive(query: str, publisher: str | None = None) -> dict:
     if has_instruction_override(query):
         return {"error": "Search query declined."}
     tokens = bm25s.tokenize([query], return_ids=False, **TOKEN_OPTIONS)[0]
-    with open_keyword_index(_index()) as (model, db):
+    with open_keyword_index(_index().keywords) as (model, db):
         if (wrong := _unknown_publisher(db, publisher)) or (wrong := _lookup()):
             return wrong
         snapshots = SearchFilters(source_id=publisher).snapshot_ids(db) if publisher else None

@@ -56,11 +56,21 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     model = llm if client is None else llm.model_copy(update={"root_client": client})
     model = model.bind_tools(available, strict=True, tool_choice=required or "required", parallel_tool_calls=False)
     messages = state["messages"]
+    requested = run.model
+    if run.repair_due:
+        # Only the repair call after a failed citation check goes to the stronger model; later calls, such as
+        # an open search the repaired answer leads to, return to the run's model.
+        run.repair_due = False
+        if run.escalation_model:
+            requested = run.escalation_model
+            run.escalated = run.escalated or "citation_repair"
     try:
-        with run.usage.measure_call():
-            response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=run.model)
-        if response.usage_metadata:
-            run.usage.record_tokens(response.usage_metadata["input_tokens"], response.usage_metadata["output_tokens"])
+        with run.usage.measure_call(requested):
+            response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=requested)
+        # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
+        if usage := response.usage_metadata:
+            run.usage.record_tokens(usage["input_tokens"], usage["output_tokens"],
+                                    (usage.get("input_token_details") or {}).get("cache_read"))
         return {"messages": [checked_tool_message(response, required)]}
     except (OpenAIError, RuntimeError):
         if run.fallback is None:
@@ -184,6 +194,7 @@ def finish(state: State, runtime: Runtime[AgentContext]):
     except ValueError as error:
         if not run.citation_repairs:
             run.citation_repairs += 1
+            run.repair_due = True
             reason = "Invalid answer format." if isinstance(error, ValidationError) else str(error)
             repair = {"error": reason, "available_refs": list(state["evidence"]),
                       "instruction": "Correct the citation and keep supported findings. "

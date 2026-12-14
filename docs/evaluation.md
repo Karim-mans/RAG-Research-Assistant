@@ -122,6 +122,8 @@ A run calls OpenAI and Cohere for every answer, the faithfulness judge for live 
 
 `--workers N` runs N questions at once as threads that share one copy of the index; use it with a production Cohere key and `--pace 0`.
 
+`--index NAME` runs every step (research, review, investigation, retry) on a named index instead of the full one, and records the name in each saved run and in `summary.json`.
+
 One run is a noisy measure of a single question: in the latest release run, 9 of the 20 questions passed in some repeats and failed in others. Two single runs therefore cannot be compared question by question. `--repeats N` runs the selected questions N times in one command. Each repeat keeps its own `results.jsonl`, `live/` and `summary.json` in `run-1/`, `run-2/` and so on, and the top-level `summary.json` combines them: per question, how many repeats passed on the first and on the final answer; the mean, minimum and maximum final pass count across repeats; and which questions passed every time, failed every time, or flipped. A question that errored in a repeat is counted over the repeats where it was graded. With the default of one repeat the folder keeps the flat layout above.
 
 ```sh
@@ -137,3 +139,18 @@ Each result also says whether the reference facts reached the model, which separ
 | Missing | Neither |
 
 `failure_kind` is empty when the final answer passes. Otherwise it is `retrieval` when some fact is missing, `check` when none is missing but some are only figures, `answer` when every fact was seen, and `no_reference_facts` for unanswerable or personal questions that have no reference facts. The summary counts each kind. The labelling is in [`facts_seen.py`](../evals/assistant/facts_seen.py).
+
+## Run the quality gate
+
+The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.
+
+```sh
+uv run python -m evals.gate
+uv run python -m evals.gate --case uk-inflation-now --pace 0
+uv run python -m evals.gate --rerun-errors data/gate-runs/<timestamp>
+uv run python -m evals.gate --verdict data/gate-runs/<timestamp>
+```
+
+The run folder, `data/gate-runs/<timestamp>/`, holds every saved run (`answers.jsonl`), one row per question (`results.jsonl`: outcome, seconds, each model call and search with its seconds, tokens and estimated cost) and `summary.json`: the question file, index and pace, outcome counts (cited answer, evidence gap, refusal including a declined question, citation failure, error), the median wait against the 30 second target and the questions over it, the median model call and search, total tokens, and the estimated model cost (prices in `PRICES`, unverified; reranks and embeddings are not priced). A question that raised, such as a timeout or a provider failure, or that found no index to answer from, is an error: it is listed apart, left out of wait and cost, and `--rerun-errors` asks only those questions again, on the index the run used. `--index NAME` answers from another named index.
+
+The run also writes `review.md`, a sheet with each question's answer, outcome and quotes (for a citation failure, the draft the check refused), to be marked by hand: every answer gets a Mark (`correct`, `incomplete` for incomplete but honest, `wrong` for wrong while looking right, `refusal` for a reasonable refusal), and every failure (a citation failure, or an answer marked `incomplete` or `wrong`) a Cause (`not-shown` for a needed passage not shown, `misquote`, `dropped-fact` for an answer that dropped a fact, `wrong-route`). A rerun of the errors keeps the marks of answers that did not change, and stops before asking anything if the sheet holds a mark or cause it does not know. `--verdict FOLDER` reads the filled sheet, makes no API calls, and saves `verdict.json` beside it: `fail` when more than 2 questions end in a citation failure or any answer is marked wrong while looking right, otherwise `incomplete` while an answer is unmarked, a failure has no cause or an error was not rerun, otherwise `pass`; with the counts of marks and of failures by cause. The filled sheet stays in the run folder as the run's human grades. The logic is in [`review.py`](../evals/gate/review.py).

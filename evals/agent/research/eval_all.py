@@ -21,6 +21,7 @@ from evals.answer_quality.metrics import make_metrics
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import local_collection
+from scripts.rag_assistant.research_agent.utils.models import set_escalation_model
 from scripts.rag_assistant.research_agent.utils.saved_run import write_rows
 
 from .agent import run, structured
@@ -73,8 +74,9 @@ def reworded_repeats(tool_calls):
     return pairs
 
 
-def score(goldens, names, collection, *, archive=None, print_results=True, pace=0, checkpoint=None):
-    """Run the agent once per golden, score the named metrics, and return one result row per golden.
+def score(goldens, names, collection, *, index=None, print_results=True, pace=0, checkpoint=None):
+    """Run the agent once per golden on an index (the full one by default; collection is its collection, open),
+    score the named metrics, and return one result row per golden.
 
     pace is the minimum number of seconds between the starts of two agent runs. checkpoint, a file path, receives
     each golden's answer and tool calls as soon as they are collected, so a judge failure does not lose the runs.
@@ -91,7 +93,7 @@ def score(goldens, names, collection, *, archive=None, print_results=True, pace=
     pacer = Pacer(pace)
     for golden in iterator:
         pacer.wait()
-        answer, tools_called = run(golden.input, collection, archive)
+        answer, tools_called = run(golden.input, collection, index)
         if trace_metrics:
             # The trace metrics judge this question and the answer the user saw, not only the tool calls.
             update_current_trace(input=golden.input, output=answer)
@@ -134,6 +136,7 @@ def main():
                              "for a trial key; use 0 with a production key)")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
+    set_escalation_model(None)
 
     names = [args.metric] if args.metric else list(METRICS)
     path = results_path(None)

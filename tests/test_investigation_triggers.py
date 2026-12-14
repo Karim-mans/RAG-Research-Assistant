@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from uuid import uuid4
@@ -14,6 +15,7 @@ from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.investigator_agent.utils.triggers import automatic, feedback, live_folder, thresholds
 from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, read_rows, write_rows
+from scripts.retrieval.index import FULL, INDEXES, SearchIndex, archive_index
 
 
 def research_run(text, outcome="application_error", calls=(), cited=None):
@@ -70,7 +72,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         """Stand in for the research agent; each question gets a run of its own."""
         runs = []
 
-        def ask(question, graph=None):
+        def ask(question, graph=None, index=None, escalate=False):
             runs.append(research_run(text, outcome or "application_error", calls))
             return runs[-1]
 
@@ -89,11 +91,12 @@ class InvestigationTriggersTest(unittest.TestCase):
         judge.assert_not_called()
         self.diagnose.assert_not_called()
         result = workflow.invoke({"question": "How did inflation change?", "reference_answer": "It fell."})
-        ask.assert_called_with("How did inflation change?", graph=research)
+        ask.assert_called_with("How did inflation change?", graph=research, index=None, escalate=False)
         self.assertNotEqual(runs[0].run_id, runs[1].run_id)
         self.assertEqual(metric.measure.call_args.args[0].expected_output, "It fell.")
         self.assertEqual(result["review"]["investigation"]["trigger"]["type"], "metric_failure")
         self.assertIs(self.diagnose.call_args.kwargs["graph"], investigator)
+        self.assertIsNone(self.diagnose.call_args.kwargs["index"])
         self.assertEqual(read_rows(live_folder(result["run_id"]) / "scores.jsonl")[0]["correctness"], 0.3)
         self.assertEqual(read_rows(live_folder(result["run_id"]) / "answers.jsonl")[0]["tool_calls"], calls)
 
@@ -137,10 +140,13 @@ class InvestigationTriggersTest(unittest.TestCase):
     def retry_setup(self, scores, diagnosis):
         """Two research answers, judge scores in order, and the investigator's diagnosis."""
         self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"correctness":0.7}'}))
-        prompts, answers = [], iter(["It rose.", "It fell."])
+        prompts, answers, self.indexes = [], iter(["It rose.", "It fell."]), []
+        self.escalations = []
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, index=None, escalate=False):
             prompts.append(prompt)
+            self.indexes.append(index)
+            self.escalations.append(escalate)
             return research_run(next(answers))
 
         self.enterContext(patch.object(steps, "run_question", side_effect=ask))
@@ -170,6 +176,54 @@ class InvestigationTriggersTest(unittest.TestCase):
                          (first["run_id"], hint, "It fell."))
         self.assertIsNone(result["retry"])
         self.diagnose.assert_called_once()
+        # Only the retry may escalate to the stronger model; the runner decides whether one is set.
+        self.assertEqual(self.escalations, [False, True])
+
+    def test_every_step_of_a_run_uses_the_index_the_graph_was_given(self):
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        public = SearchIndex("public", Path("public.sqlite3"), Path("public.bm25s/CURRENT"), "public", Path("chroma"))
+        hint = "Search BLS CPI releases rather than ONS bulletins."
+        self.retry_setup([0.3, 0.9], Diagnosis(stage="retrieval", evidence="Wrong publisher.", retry_hint=hint))
+        workflow = pipeline(Mock(), Mock(), index=public).builder.compile(checkpointer=InMemorySaver())
+        thread = {"configurable": {"thread_id": "public"}}
+        result = workflow.invoke({"question": "How did US inflation change?", "reference_answer": "It fell."}, thread)
+        # Research, the automatic investigation and the retry.
+        self.assertEqual(self.indexes, [public, public])
+        self.assertIs(self.diagnose.call_args.kwargs["index"], public)
+        self.assertIsNotNone(result["first_attempt"])
+        # A visitor's reason about that answer is investigated on the same index.
+        workflow.invoke({"reason": "It missed the core rate."}, thread)
+        self.assertEqual(self.diagnose.call_count, 2)
+        self.assertIs(self.diagnose.call_args.kwargs["index"], public)
+
+    def test_a_retry_after_a_reason_stays_on_the_index_the_run_recorded(self):
+        public = SearchIndex("public", Path("public.sqlite3"), Path("public.bm25s/CURRENT"), "public", Path("chroma"))
+        self.retry_setup([0.9], Diagnosis(stage="retrieval", evidence="STEO only.", retry_hint="Search EIA news."))
+        self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": "{}"}))
+        self.enterContext(patch.dict(INDEXES, public=public))
+        write_rows(self.folder / "answers.jsonl", [{**self.row, "index": "public", "archive": "/x/public.sqlite3"}])
+        # The default graph, as Studio runs it: the run's own index decides.
+        pipeline(Mock(), Mock()).invoke({"run_id": self.run_id, "reason": "It only searched STEO editions."})
+        self.assertIs(self.diagnose.call_args.kwargs["index"], public)
+        self.assertEqual(self.indexes, [public])
+
+    def test_one_run_investigated_on_two_indexes_of_one_archive_keeps_two_diagnoses(self):
+        public = SearchIndex("public", FULL.archive, Path("public.bm25s/CURRENT"), "public", FULL.chroma)
+        feedback(self.run_id, "It missed the core rate.", index=FULL)
+        feedback(self.run_id, "It missed the core rate.", index=public)
+        self.assertEqual(self.diagnose.call_count, 2)
+
+    def test_feedback_on_a_saved_run_uses_the_index_it_recorded(self):
+        public = SearchIndex("public", Path("public.sqlite3"), Path("public.bm25s/CURRENT"), "public", Path("chroma"))
+        write_rows(self.folder / "answers.jsonl", [{**self.row, "index": "public", "archive": "/x/public.sqlite3"}])
+        with patch.dict(INDEXES, public=public):
+            feedback(self.run_id, "It missed the core rate.")
+        self.assertIs(self.diagnose.call_args.kwargs["index"], public)
+        # A run on the full index of another archive is investigated against that archive, as before.
+        write_rows(self.folder / "answers.jsonl", [{**self.row, "archive": "/x/eia.sqlite3"}])
+        feedback(self.run_id, "It missed the energy index.")
+        self.assertEqual(self.diagnose.call_args.kwargs["index"], archive_index(Path("/x/eia.sqlite3")))
 
     def test_retry_that_fails_again_stops(self):
         prompts = self.retry_setup([0.3, 0.2], Diagnosis(stage="answer_citation", evidence="Misread.",
@@ -221,7 +275,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         prompts = []
         replies = iter([first, ("It fell 0.4 points.", "cited_answer")])
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, index=None, escalate=False):
             prompts.append(prompt)
             return research_run(*next(replies))
 
@@ -286,7 +340,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                         ("I couldn't verify an answer.", "insufficient_evidence")])
         prompts = []
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, index=None, escalate=False):
             prompts.append(prompt)
             return research_run(*next(replies))
 
@@ -312,7 +366,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                             {"P1.1": {"title": "CPI", "date": "2026-01-14", "snapshot_id": 1, "locator": "paragraph 1",
                                       "url": "https://example.com/cpi"}})
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, index=None, escalate=False):
             if steps.RETRY_NOTE in prompt:
                 error = RerankError("Cohere reranking failed (ReadTimeout).")
                 error.run_id = "retry-run"
@@ -347,7 +401,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                         ("I couldn't verify an answer.", "insufficient_evidence",
                          [{"name": "search_articles", "args": {"query": "retry"}}])])
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, index=None, escalate=False):
             return research_run(*next(replies))
 
         self.enterContext(patch.object(steps, "run_question", side_effect=ask))

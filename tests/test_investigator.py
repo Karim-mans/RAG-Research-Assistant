@@ -8,6 +8,7 @@ from unittest.mock import patch
 from langsmith import tracing_context
 
 from scripts.rag_assistant.investigator_agent.utils import tools
+from scripts.retrieval.index import SearchIndex
 
 
 class DiagnosticToolsTest(unittest.TestCase):
@@ -198,6 +199,28 @@ class RefLookupTest(unittest.TestCase):
                 self.assertIn("No passage", missing["detail"])
                 self.assertNotIn("cited_expansion", missing)
 
+    def test_inspect_chunk_opens_only_the_publishers_its_index_serves(self):
+        # The public index reads the full archive, so it must refuse a document whose publisher it leaves out.
+        from dataclasses import replace
+        from scripts.retrieval.index import archive_index
+
+        runs = self.archive.parent / "runs"
+        runs.mkdir()
+        (runs / "answers.jsonl").write_text(json.dumps({"run_id": "r", "question": "q", "actual_answer": "a"}))
+        self.enterContext(patch.dict(os.environ, {"RAG_EVAL_RUN_DIR": str(runs)}))
+        full = archive_index(self.archive)
+        public = replace(full, publishers=frozenset({"eia_news"}))
+        for index, location, status in ((public, "P2215.page-8-table-2.1-table", "not_served"),
+                                        (public, "P123.4", "archive_lookup"),
+                                        (full, "P2215.page-8-table-2.1-table", "archive_lookup")):
+            with self.subTest(index=index.publishers, location=location):
+                found = tools.inspect_chunk.invoke({"run_id": "r", "source_location": location},
+                                                   config={"configurable": {"investigator_index": index}})
+                self.assertEqual(found["status"], status)
+                if status == "not_served":
+                    self.assertIn("bls", found["detail"])
+                    self.assertNotIn("indexed_chunks", found)
+
     def test_the_tool_description_names_refs_only(self):
         self.assertNotIn("snapshot:section:paragraph", tools.inspect_chunk.description)
 
@@ -237,7 +260,7 @@ class ArchiveLookupTest(unittest.TestCase):
 
     def setUp(self):
         from scripts.retrieval.corpus import Passage, save_corpus
-        from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+        from scripts.retrieval.keyword import build_keyword_index
 
         root = Path(self.enterContext(TemporaryDirectory()))
         self.archive = root / "eia.sqlite3"
@@ -255,10 +278,12 @@ class ArchiveLookupTest(unittest.TestCase):
                    for sid, source, day, title, period, text in docs]
         corpus = root / "eia.passages.sqlite3"
         save_corpus(corpus, records)
-        build_keyword_index(keyword_index_path(self.archive), corpus)
+        # A named index whose keyword index is not where the archive's full index keeps it.
+        self.index = SearchIndex("public", self.archive, root / "public.bm25s" / "CURRENT", "public", root / "chroma")
+        build_keyword_index(self.index.keywords, corpus)
 
     def config(self, left=3):
-        return {"configurable": {"investigator_archive": self.archive, "investigator_lookups": {"left": left}}}
+        return {"configurable": {"investigator_index": self.index, "investigator_lookups": {"left": left}}}
 
     def test_catalog_lists_editions_so_a_missing_month_is_visible(self):
         found = tools.browse_catalog.invoke({"publisher": "bls", "published_from": "2025-10-01"}, config=self.config())

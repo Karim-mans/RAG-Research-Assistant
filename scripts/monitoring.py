@@ -59,34 +59,52 @@ class RetrievedContext(BaseCallbackHandler):
 
 @dataclass
 class ModelUsage:
-    """Tokens sum only calls with provider-reported usage, including tool calls."""
+    """Tokens sum only calls with provider-reported usage, including tool calls.
+
+    calls keeps one record per call (model, seconds, input, output and cached tokens) for the saved run; a token
+    count the provider did not report stays None.
+    """
 
     model_calls: int = 0
     calls_with_usage: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
     model_ms: float = 0.0
+    calls: list = field(default_factory=list)
 
     @contextmanager
-    def measure_call(self):
+    def measure_call(self, model=None):
         self.model_calls += 1
+        self.calls.append({"model": model, "seconds": None, "input_tokens": None, "output_tokens": None,
+                           "cached_tokens": None})
         started = perf_counter()
         try:
             yield
         finally:
-            self.model_ms += (perf_counter() - started) * 1000
+            elapsed = perf_counter() - started
+            self.model_ms += elapsed * 1000
+            self.calls[-1]["seconds"] = round(elapsed, 3)
 
-    def record_tokens(self, inputs, outputs):
+    def record_tokens(self, inputs, outputs, cached=None):
+        """Add the reported tokens of the call measure_call just timed to the totals and to its record."""
         if isinstance(inputs, int) and isinstance(outputs, int):
             self.input_tokens += inputs
             self.output_tokens += outputs
             self.calls_with_usage += 1
+            self.calls[-1].update(input_tokens=inputs, output_tokens=outputs,
+                                  cached_tokens=cached if isinstance(cached, int) else None)
+
+    def totals(self):
+        """The counts without the per-call records, for the content-free run summary."""
+        return {key: value for key, value in asdict(self).items() if key != "calls"}
 
     def call(self, method, **kwargs):
-        with self.measure_call():
+        with self.measure_call(kwargs.get("model")):
             response = method(**kwargs)
         usage = getattr(response, "usage", None)
-        self.record_tokens(getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None))
+        details = getattr(usage, "input_tokens_details", None)
+        self.record_tokens(getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None),
+                           getattr(details, "cached_tokens", None))
         return response
 
 
@@ -94,10 +112,15 @@ class ModelUsage:
 class AgentRun:
     model: str
     run_id: str = field(default_factory=lambda: str(uuid4()))
+    # The stronger model a failure escalates to (None: off), and why this run used it: citation_repair or retry.
+    escalation_model: str | None = None
+    escalated: str | None = None
     outcome: str = "application_error"
     usage: ModelUsage = field(default_factory=ModelUsage)
     retrievals: int = 0
     citation_repairs: int = 0
+    # The finish step asked for a citation repair; the next answer-model call is that repair.
+    repair_due: bool = False
     # Asked once to search without filters before finishing with no answer or a gap; the next step must search.
     search_nudges: int = 0
     open_search_due: bool = False
@@ -141,11 +164,11 @@ def agent_run(model):
     finally:
         summary = {
             "event": "research_agent.summary", "timestamp": datetime.now(timezone.utc).isoformat(),
-            "run_id": run.run_id, "model": run.model, "outcome": run.outcome,
+            "run_id": run.run_id, "model": run.model, "escalated": run.escalated, "outcome": run.outcome,
             "elapsed_ms": round((perf_counter() - started) * 1000, 2),
             "retrievals": run.retrievals, "citation_repairs": run.citation_repairs, "search_nudges": run.search_nudges,
             "rerank_calls": run.rerank_calls, "rerank_search_units": run.rerank_search_units,
-            "rerank_ms": round(run.rerank_ms, 2), "bm25_ms": run.bm25_ms, "vector_ms": run.vector_ms, **asdict(run.usage),
+            "rerank_ms": round(run.rerank_ms, 2), "bm25_ms": run.bm25_ms, "vector_ms": run.vector_ms, **run.usage.totals(),
         }
         logger.info(json.dumps(summary))
         try:

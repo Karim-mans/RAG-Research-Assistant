@@ -27,7 +27,9 @@ uv run python -m scripts.indexing --build-keywords
 uv run python -m scripts.rag_assistant "How much working natural gas was in storage in the Lower 48 at the end of the 2026 injection season?"
 ```
 
-To see the first-stage hybrid results on their own, use `uv run python -m scripts.indexing --query "natural gas storage"`. Set `RAG_ANSWER_MODEL` to select an OpenAI Responses model with strict function calling. The default answer model is `gpt-6-luna`. The agent can take up to four retrieval steps before it must answer.
+`uv run python -m scripts.indexing --build-public` then builds the public index beside the full one (no paid calls; see [indexing](indexing.md#the-public-index)), which the evals answer from with `--index public`.
+
+To see the first-stage hybrid results on their own, use `uv run python -m scripts.indexing --query "natural gas storage"`. Set `RAG_ANSWER_MODEL` to select an OpenAI Responses model with strict function calling. The default answer model is `gpt-6-luna`. Set `RAG_ESCALATION_MODEL` to escalate to a stronger model after a failure: the citation repair and the retry after an investigation use it, the first attempt never does. It is off by default, and a run that escalated saves `escalated` (`citation_repair` or `retry`); every run saves the model of each call in `model_call_log`. Evaluations ignore the setting so their runs stay comparable; the assistant eval's `--escalation-model MODEL` turns it on and records it in the summary. The agent can take up to four retrieval steps before it must answer.
 
 [agent.py](../scripts/rag_assistant/research_agent/agent.py) wires the four nodes together. In [nodes.py](../scripts/rag_assistant/research_agent/utils/nodes.py), `decide` binds the available tools to the [chat model](../scripts/rag_assistant/research_agent/utils/models.py) and calls it with the conversation in `state["messages"]`. The graph routes each tool call to `search`, `read`, or `finish`. A failed citation check gives the model one chance to correct the answer. The [runner](../scripts/rag_assistant/research_agent/runner.py) screens the question and supplies the index and monitoring context for each run.
 
@@ -78,11 +80,13 @@ Users can flag a passing or ungraded answer. In the `rag_assistant` thread that 
 uv run python -m scripts.rag_assistant.investigator_agent RUN_ID --reason "The answer compares the wrong months."
 ```
 
-Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (override the parent with `RAG_LIVE_RUN_DIR`). It contains the saved answer, scores, and any diagnoses in `investigations/`. The report records the trigger, observed evidence, possible causes and missing evidence. Repeated identical triggers reuse the saved diagnosis. To investigate a benchmark answer manually, add `--run-dir data/answer-eval/runs/EXPERIMENT`. For older exports from a custom archive, add `--archive PATH`. New runs record the agent's tool calls in order, candidate and selected refs, and the evidence refs shown to each model call. Older runs can still be investigated using the evidence they saved.
+Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (override the parent with `RAG_LIVE_RUN_DIR`). It contains the saved answer, scores, and any diagnoses in `investigations/`. The report records the trigger, observed evidence, possible causes and missing evidence. Repeated identical triggers reuse the saved diagnosis. To investigate a benchmark answer manually, add `--run-dir data/answer-eval/runs/EXPERIMENT`. For older exports from a custom archive, add `--archive PATH`. New runs record the agent's tool calls in order, candidate and selected refs, and the evidence refs shown to each model call. They also record each answer-model call's model, seconds and input, output and cached tokens (`model_call_log`), and each search's seconds in all and for its keyword, vector and rerank parts (`seconds` in its search entry). Older runs can still be investigated using the evidence they saved.
 
 ## CI and releases
 
-GitHub Actions runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on branch pushes, pull requests, and version tags. To publish the first release, merge the tested changes into `main`, then tag that commit:
+GitHub Actions lints the code with ruff, runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". Run the same lint check locally with `uv run ruff check .`. The rules are ruff's defaults with the exceptions listed, each with its reason, under `[tool.ruff.lint]` in `pyproject.toml`.
+
+To publish the first release, merge the tested changes into `main`, then tag that commit:
 
 ```sh
 git switch main
@@ -92,6 +96,20 @@ git push origin v0.1.0
 ```
 
 Pushing a `vMAJOR.MINOR.PATCH` tag runs CI on the tagged commit. Once the checks pass, the workflow creates a GitHub Release with generated notes, source archives and the evaluation scorecard from that commit. If uploading the scorecard fails, rerunning the failed job resumes the draft. [Workflow](../.github/workflows/tests.yml)
+
+## Public index bundles
+
+The deployed site answers from the public index, shipped as a versioned bundle: the passage corpus, the current keyword index generation and one Chroma collection, with a manifest of the passage count, digests of the passage IDs and of their text, the publishers and the bundle file's size and digest. Packing checks that the corpus, keyword index and Chroma collection hold the same passages with the same text, refuses any publisher the source registry (`sources.json`) does not mark `"public_index": true`, and it unpacks and checks the bundle before putting it in the store. Where the app runs, a bundle is served only after it matches its manifest, which records the passage IDs and a digest of each passage's text; the previous one is kept for rollback. A switch deletes nothing. The store is a folder for now. No paid API is called, but Chroma reads `OPENAI_API_KEY` to rebuild the collection's embedding function.
+
+```sh
+# On the Mac
+uv run python -m scripts.deploy pack --archive data/public.sqlite3 --collection COLLECTION --store STORE
+# Where the app runs
+uv run python -m scripts.deploy install VERSION --store STORE --root INDEX_ROOT
+uv run python -m scripts.deploy rollback --root INDEX_ROOT   # or: switch VERSION, status
+```
+
+The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts, so once the app has restarted on the current bundle, `prune --root INDEX_ROOT` deletes every bundle other than the current and previous ones.
 
 ## Security and tracing
 

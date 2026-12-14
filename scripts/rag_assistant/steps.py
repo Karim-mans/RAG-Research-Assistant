@@ -9,6 +9,7 @@ import logging
 import os
 import re
 
+from scripts.retrieval.index import saved_index
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 from .research_agent.runner import run_question
@@ -23,14 +24,15 @@ RETRY_STAGES = ("retrieval", "answer_citation")
 RETRY_NOTE = "A review of an earlier attempt at this question suggests: "
 
 
-def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None):
-    """Answer with the research graph and save the run for review. A declined question is not saved.
+def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, index=None):
+    """Answer with the research graph on an index (the full one by default) and save the run for review.
+    A declined question is not saved.
 
-    A retry adds the investigator's hint to the agent's prompt. The saved question stays the user's own,
-    so the judge grades the retry against the same question.
+    A retry adds the investigator's hint to the agent's prompt and escalates to the stronger model when one is
+    set. The saved question stays the user's own, so the judge grades the retry against the same question.
     """
     prompt = f"{question}\n\n{RETRY_NOTE}{hint}" if hint else question
-    saved = run_question(prompt, graph=graph)
+    saved = run_question(prompt, graph=graph, index=index, escalate=retry_of is not None)
     if saved.outcome == "security_decline":
         return saved
     saved = replace(saved, question=redact_pii(question),
@@ -82,11 +84,11 @@ def review(run_id, limits):
             "no_answer": no_answer(scored), "stated_gap": stated_gap(scored)}
 
 
-def investigate_failures(run_id, review, limits, agent=None):
+def investigate_failures(run_id, review, limits, agent=None, index=None):
     """Diagnose the failed metrics once. Scores stay saved if the investigation fails, so it can be retried."""
     folder = live_folder(run_id)
     try:
-        record = automatic(folder, read_rows(folder / "scores.jsonl")[0], limits, agent=agent)
+        record = automatic(folder, read_rows(folder / "scores.jsonl")[0], limits, agent=agent, index=index)
     except Exception as error:
         logger.warning("Investigation failed for %s (%s)", run_id, type(error).__name__)
         return {**review, "investigation_error": type(error).__name__}
@@ -155,7 +157,9 @@ def retry_lost_the_answer(outcome, first_attempt):
     return live_run(first_attempt["run_id"]).outcome == "cited_answer"
 
 
-def answer_again(graph, retry):
-    """Ask the earlier question once more with the hint. The reference is kept for grading only."""
+def answer_again(graph, retry, index=None):
+    """Ask the earlier question once more with the hint, on the given index or else the earlier run's own.
+    The reference is kept for grading only."""
     earlier = live_run(retry["retry_of"])
-    return answer(graph, earlier.question, earlier.expected_answer, hint=retry["hint"], retry_of=retry["retry_of"])
+    return answer(graph, earlier.question, earlier.expected_answer, hint=retry["hint"], retry_of=retry["retry_of"],
+                  index=index or saved_index(earlier.to_row()))

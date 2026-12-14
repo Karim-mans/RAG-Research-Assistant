@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sqlite3
 import time
-from typing import Callable
+from collections.abc import Callable
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
