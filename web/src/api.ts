@@ -1,6 +1,6 @@
 // The page's calls: ask a question, follow its run's stream of events until it ends, give feedback and follow it the same way,
-// read a shared answer or the worked example, list the shared answers, and list the sources.
-import type { FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, Source } from "./types";
+// read a shared answer or the worked example, list the shared answers, list the sources, and read the dashboard.
+import type { Dashboard, FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, Source } from "./types";
 
 // Capped: the visitor has used today's questions (the API's capped reply), but can still browse shared answers.
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "capped" | "failed"; message: string };
@@ -114,4 +114,12 @@ export async function fetchSources(): Promise<Source[]> {
   const response = await fetch("/api/sources");
   if (!response.ok) throw new Error(`Sources request failed with ${response.status}`);
   return (await response.json()).sources;
+}
+
+/** The dashboard's figures, or null if the password is refused. The password goes in a header, never in the URL. */
+export async function fetchDashboard(password: string): Promise<Dashboard | null> {
+  const response = await fetch("/api/dashboard", { headers: { "X-Dashboard-Password": password } });
+  if (response.status === 401) return null;
+  if (!response.ok) throw new Error(`Dashboard request failed with ${response.status}`);
+  return response.json();
 }

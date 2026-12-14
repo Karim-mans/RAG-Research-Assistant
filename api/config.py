@@ -10,6 +10,8 @@ secrets, never in a file in the repo. The public index refuses to start without 
 each process makes its own, so IDs then last only until a restart.
 RAG_API_BUNDLE_ROOT, on the server, serves the public index from the bundle installed there (scripts/deploy) rather
 than from data/; RAG_API_ARCHIVE is then the full archive on the private disk, which lookups by reference read.
+RAG_API_DASHBOARD_PASSWORD is the dashboard's password (api/dashboard.py), held in the server's secrets; unset, the
+dashboard refuses every request.
 RAG_API_EXAMPLE_ANSWER is the share ID of the cited answer the first page shows as its worked example; unset, it shows none.
 """
 
@@ -35,6 +37,7 @@ class Settings:
     bundle_root: Path | None = None
     archive: Path = ARCHIVE
     example_answer: str | None = None
+    dashboard_password: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if self.event_store is None:
@@ -56,7 +59,8 @@ def from_environment(env=os.environ) -> Settings:
     given = {"run_store": env.get("RAG_API_RUN_STORE"), "index": env.get("RAG_API_INDEX"),
              "max_runs": env.get("RAG_API_MAX_RUNS"), "event_store": env.get("RAG_API_EVENT_STORE"),
              "visitor_key": env.get("RAG_API_VISITOR_KEY"), "bundle_root": env.get("RAG_API_BUNDLE_ROOT"),
-             "archive": env.get("RAG_API_ARCHIVE"), "example_answer": env.get("RAG_API_EXAMPLE_ANSWER")}
+             "archive": env.get("RAG_API_ARCHIVE"), "example_answer": env.get("RAG_API_EXAMPLE_ANSWER"),
+             "dashboard_password": env.get("RAG_API_DASHBOARD_PASSWORD")}
     given = {key: value for key, value in given.items() if value}
     for path in ("run_store", "event_store", "bundle_root", "archive"):
         if path in given:
