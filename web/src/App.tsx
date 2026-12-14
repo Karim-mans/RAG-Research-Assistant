@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { askQuestion, followRun } from "./api";
 import { AnswerView } from "./AnswerView";
+import { Feedback } from "./Feedback";
 import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
@@ -17,6 +18,8 @@ export function App({ retryMs }: { retryMs?: number }) {
   const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string } | null>(null);
   // The ID of a run whose cited answer has finished arriving, so it can be shared; null until its end event.
   const [shareId, setShareId] = useState<string | null>(null);
+  // The ID of a finished run that can take feedback: an answer, a refusal or a citation failure, not a declined question.
+  const [feedbackId, setFeedbackId] = useState<string | null>(null);
 
   function show(id: string, event: RunEvent) {
     if (event.event === "progress") {
@@ -31,9 +34,10 @@ export function App({ retryMs }: { retryMs?: number }) {
       setAnswer((shown) => shown && { ...shown, claims: [...shown.claims, claim] });
     } else if (event.data.status === "failed") {
       setNotice({ role: "alert", message: event.data.message });
-    } else if (event.data.kind === "answer") {
+    } else {
       // Only a cited answer is shared; a refusal or a declined question has no link.
-      setShareId(id);
+      if (event.data.kind === "answer") setShareId(id);
+      if (event.data.kind !== "declined") setFeedbackId(id);
     }
   }
 
@@ -44,6 +48,7 @@ export function App({ retryMs }: { retryMs?: number }) {
     setAnswer(null);
     setNotice(null);
     setShareId(null);
+    setFeedbackId(null);
     try {
       const asked = await askQuestion(question);
       if (asked.status !== "asked") {
@@ -73,8 +78,15 @@ export function App({ retryMs }: { retryMs?: number }) {
       {waiting && !answer && <p className="waiting">The answer appears once its quotes have been checked. This takes about a minute.</p>}
       {steps.length > 0 && <Steps steps={steps} />}
       {notice && <p role={notice.role} className="notice">{notice.message}</p>}
-      {answer && <AnswerView answer={answer} />}
-      {answer && shareId && <ShareLink id={shareId} />}
+      {answer && (
+        <div className="answers">
+          <div>
+            <AnswerView answer={answer} />
+            {shareId && <ShareLink id={shareId} />}
+          </div>
+          {feedbackId && <Feedback key={feedbackId} askId={feedbackId} retryMs={retryMs} />}
+        </div>
+      )}
       <SiteFooter />
     </main>
   );

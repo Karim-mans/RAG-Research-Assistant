@@ -1,7 +1,8 @@
 """A run's progress as the page sees it: step names and safe labels, never evidence, prompts or model text.
 
 `Progress` is a callback on the research graph. Each time one of its nodes starts, it adds a step to the run's
-`Channel`: a search with the publisher and months of each part, reading a passage, or checking quotes. Labels
+`Channel`: a search with the publisher and months of each part, reading a passage, or checking quotes. On the
+assistant graph run for feedback, it adds the investigation and the retry. Labels
 are taken only from fixed vocabularies (publisher IDs mapped to their names, months as YYYY-MM); the search
 query, the passages and the draft answer are model or archive text and are left out.
 """
@@ -75,6 +76,11 @@ def step_event(node, state):
         return {"step": "read"}
     if node == "finish":
         return {"step": "check"}
+    # The assistant graph's steps after a visitor's feedback (api/app.py runs it with this callback too).
+    if node == "investigate":
+        return {"step": "investigate"}
+    if node == "research":
+        return {"step": "retry"}
     return None  # the model choosing its next step is not shown
 
 

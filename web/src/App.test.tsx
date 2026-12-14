@@ -144,3 +144,19 @@ test("a failed run gets no copy-link control", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
   expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
 });
+
+test("a finished answer or refusal can be flagged, a declined question cannot", async () => {
+  for (const [kind, flaggable] of [["answer", true], ["refusal", true], ["declined", false]] as const) {
+    const stream = eventStream();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+    const { unmount } = render(<App />);
+    await ask("How did US gas stocks change?");
+    stream.send("answer", { ...answer, kind, claims: [], message: kind === "answer" ? null : "No answer." });
+    expect(screen.queryByRole("button", { name: /not right/i })).not.toBeInTheDocument();
+    stream.send("end", { status: "finished", kind });
+    stream.close();
+    await waitFor(() => expect(screen.getByRole("button", { name: /ask/i })).toHaveTextContent("Ask"));
+    expect(!!screen.queryByRole("button", { name: /not right/i })).toBe(flaggable);
+    unmount();
+  }
+});

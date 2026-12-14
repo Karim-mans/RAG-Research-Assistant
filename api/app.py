@@ -1,5 +1,5 @@
 """The public site's API: ask a question, follow its progress and answer as a stream, fetch it by ID, read a
-shared answer, list the sources, and a health check.
+shared answer, give feedback on an answer and follow the investigation, list the sources, and a health check.
 
 A question runs through `run_question` alone, the answering step: no judge review and no automatic
 investigation or retry (those follow a visitor's feedback). Runs are answered on threads of this one process,
@@ -7,20 +7,31 @@ which holds the index's Chroma collection; beyond `max_runs` at once, a question
 
 The stream sends progress steps while the run works (api/progress.py), and the answer only once the run has
 finished and its citation check has passed: an `answer` event, one `claim` event per claim, then `end`.
+
+Feedback (a reason about a finished answer) runs the assistant graph's own investigate and retry steps
+(scripts/rag_assistant/graph.py) with the run store as their run location: the investigator diagnoses the run, and
+at most one retry answers again with its hint. Its stream sends progress, a `diagnosis` event (the stage and what
+happened), and after a retry that answered, the new answer the same way as a question's.
 """
 
-from functools import cache
+from functools import cache, partial
 from typing import Annotated
 import json
 import logging
+import sqlite3
 import threading
 from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse, StreamingResponse
+from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
+from scripts.rag_assistant.graph import pipeline
+from scripts.rag_assistant.investigator_agent.agent import agent as investigator
+from scripts.rag_assistant.research_agent.agent import graph as research_graph
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
+from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal
 from scripts.retrieval.index import named_index
 
 from .answer import answer_view
@@ -34,10 +45,17 @@ logger = logging.getLogger(__name__)
 BUSY = "The assistant is busy answering other questions. Please try again shortly."
 FAILED = "Something went wrong while answering this question. Please try again later."
 NO_SHARED_ANSWER = "No shared answer has this ID."
+FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
+NO_FEEDBACK = "Feedback can be given on a finished answer."
+FEEDBACK_GIVEN = "Feedback was already given on this answer."
 
 
 class Question(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class Reason(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 def create_app(settings: Settings | None = None, *, answer=None, open_collection=None) -> FastAPI:
@@ -49,8 +67,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     store.abandon_running()
     # Each run holds a slot until it ends; a question that finds none free is turned away rather than queued.
     slots = threading.BoundedSemaphore(settings.max_runs)
-    # The progress of runs still working, by ask ID; a run's channel is dropped once it has finished.
-    channels = {}
+    # The progress of runs and feedback still working, by ID; a channel is dropped once its work has finished.
+    channels, feedback_channels = {}, {}
     app = FastAPI(title="RAG research assistant")
 
     opening = threading.Lock()
@@ -144,6 +162,93 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             return JSONResponse({"status": "not_found", "message": NO_SHARED_ANSWER}, status_code=404)
         return {"id": ask_id, **view}
 
+    @app.post("/api/runs/{ask_id}/feedback", status_code=202)
+    def give_feedback(ask_id: str, body: Reason):
+        """A thumbs-down with a reason: investigate the answer, and retry it once if the diagnosis allows."""
+        entry = store.get(ask_id)
+        if entry is None:
+            return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
+        if entry.status != "finished" or answer_view(entry.run)["kind"] == "declined":
+            return JSONResponse({"status": "not_finished", "message": NO_FEEDBACK}, status_code=409)
+        # The same checks as a question; the investigate step screens it again, so a reason it would decline
+        # gets the visitor's message here rather than an empty investigation.
+        declined = feedback_refusal(body.reason)
+        if declined:
+            return JSONResponse({"status": "declined", "message": declined["answer"]}, status_code=422)
+        # Spec 4: count this feedback against the visitor's daily limit here, before a slot or a model call is spent.
+        if not slots.acquire(blocking=False):
+            return JSONResponse({"status": "busy", "message": BUSY}, status_code=503)
+        feedback_id = str(uuid4())
+        try:
+            # One feedback per answer (the table's ask_id is unique), so a question is retried at most once.
+            store.start_feedback(feedback_id, ask_id, body.reason)
+        except sqlite3.IntegrityError:
+            slots.release()
+            return JSONResponse({"status": "given", "message": FEEDBACK_GIVEN}, status_code=409)
+        except BaseException:
+            slots.release()
+            raise
+        channel = feedback_channels[feedback_id] = Channel()
+        channel.add({"step": "start"})
+        try:
+            threading.Thread(target=look_again, args=(feedback_id, entry.run.run_id, body.reason, channel),
+                             daemon=True).start()
+        except BaseException:
+            feedback_channels.pop(feedback_id, None)
+            slots.release()
+            raise
+        return {"id": feedback_id}
+
+    def look_again(feedback_id, run_id, reason, channel):
+        try:
+            # The graph's investigate and retry steps, reading and saving runs in this store. No judge grades the
+            # retry (empty limits): the page shows the retry's verified answer as it is.
+            ask = partial(answer, collection=collection(), callbacks=[Progress(channel)])
+            workflow = pipeline(research_graph, investigator, index, runs=store, limits={}, ask=ask)
+            # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
+            with tracing_context(enabled=False, parent=False):
+                result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": [Progress(channel)]})
+            outcome, retry_run_id = feedback_outcome(result)
+            retry_id = store.ask_id(retry_run_id) if retry_run_id else None
+            # A retry consumes the investigation; the graph keeps it with the first attempt.
+            investigation = result.get("investigation") or (result.get("first_attempt") or {}).get("investigation")
+            store.finish_feedback(feedback_id, outcome, investigation, retry_id)
+        except Exception as error:
+            logger.exception("Feedback %s on run %s failed", feedback_id, run_id)
+            store.fail_feedback(feedback_id, f"{type(error).__name__}: {error}")
+        finally:
+            channel.close()
+            feedback_channels.pop(feedback_id, None)
+            slots.release()
+
+    @app.get("/api/feedback/{feedback_id}/events")
+    def follow_feedback(feedback_id: str):
+        """Server-sent events: progress while the investigation and any retry work, then the diagnosis, then a
+        retry's answer claim by claim, then end."""
+        channel = feedback_channels.get(feedback_id)
+        if store.feedback(feedback_id) is None:
+            return JSONResponse({"status": "not_found", "message": "No feedback has this ID."}, status_code=404)
+        return StreamingResponse(feedback_events(feedback_id, channel), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    def feedback_events(feedback_id, channel):
+        for event in channel.follow() if channel else ():
+            yield _sse("progress", event) if event else ": keep-alive\n\n"
+        entry = store.feedback(feedback_id)
+        if entry["status"] != "finished":
+            yield _sse("end", {"status": "failed", "message": FEEDBACK_FAILED})
+            return
+        # Only the stage, a fixed vocabulary, leaves the API; the investigator's own text stays in the store.
+        diagnosis = (entry["investigation"] or {}).get("diagnosis") or {}
+        yield _sse("diagnosis", {"stage": diagnosis.get("stage"), "outcome": entry["outcome"]})
+        retry = store.get(entry["retry_id"]) if entry["outcome"] == "retried" else None
+        if retry:
+            view = answer_view(retry.run)
+            yield _sse("answer", {**view, "id": retry.id, "claims": []})
+            for claim in view["claims"]:
+                yield _sse("claim", claim)
+        yield _sse("end", {"status": "finished", "outcome": entry["outcome"]})
+
     @app.get("/api/sources")
     def list_sources():
         return {"sources": source_list(index)}
@@ -153,6 +258,17 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return {"status": "ok", "index": index.name}
 
     return app
+
+
+def feedback_outcome(result):
+    """What the graph did after the diagnosis, and the run ID of a retry that was saved."""
+    kept = result.get("kept_first")
+    if kept:
+        # A retry that raised saved nothing; one that found no answer was saved but is not shown.
+        return ("retry_failed", None) if kept.get("retry_error") else ("kept_first", kept["retry_run_id"])
+    if result.get("first_attempt"):
+        return "retried", result["run_id"]
+    return "no_retry", None
 
 
 def _sse(name, data):

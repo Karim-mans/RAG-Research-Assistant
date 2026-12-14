@@ -27,8 +27,9 @@ export type SharedAnswer = Answer & { id: string };
 // A run's progress: step names and safe labels only (api/progress.py).
 export type Search = { publisher: string | null; months: string[] };
 
+// "investigate" and "retry" are the steps after a visitor's feedback.
 export type Step =
-  | { step: "start" | "read" | "check" }
+  | { step: "start" | "read" | "check" | "investigate" | "retry" }
   | { step: "search"; searches: Search[] };
 
 export type End =
@@ -41,6 +42,19 @@ export type RunEvent =
   | { event: "answer"; data: Answer }
   | { event: "claim"; data: Claim }
   | { event: "end"; data: End };
+
+// After feedback: the investigator's stage (a fixed vocabulary) and what the assistant did next.
+export type Stage = "retrieval" | "reranking" | "answer_citation" | "evaluation" | "healthy" | "insufficient_evidence";
+export type Outcome = "retried" | "no_retry" | "kept_first" | "retry_failed";
+export type Diagnosis = { stage: Stage | null; outcome: Outcome };
+
+// The stream of one piece of feedback: progress, the diagnosis, a retry's answer (with its own ID) claim by claim, then end.
+export type FeedbackEvent =
+  | { event: "progress"; data: Step }
+  | { event: "diagnosis"; data: Diagnosis }
+  | { event: "answer"; data: SharedAnswer }
+  | { event: "claim"; data: Claim }
+  | { event: "end"; data: { status: "finished"; outcome: Outcome } | { status: "failed"; message: string } };
 
 // One entry of the Sources page (api/sources.py); licence and credit are null where the registry records none.
 export type Source = {
