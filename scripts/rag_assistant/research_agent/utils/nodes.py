@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii, redact_tool_values
 
-from . import tools
+from . import question_checks, tools
 from .citations import render, screened
 from .models import llm
 from .prompts import INSTRUCTIONS
@@ -151,6 +151,12 @@ def search(state: State, runtime: Runtime[AgentContext]):
             raise
         return fallback_answer(ctx.run)
     ctx.run.open_search_due = False
+    if selected is tools.plan_searches and ctx.scope is not None:
+        # The scope check ran alongside this first search; an out-of-scope question ends here, before any answer.
+        ctx.run.scope_check = question_checks.scope_verdict(ctx.scope, question_checks.SCOPE_WAIT_SECONDS)
+        if ctx.run.scope_check["verdict"] == "out_of_scope":
+            ctx.run.outcome = "out_of_scope"
+            return {"answer": question_checks.OUT_OF_SCOPE, "cited": None, "trace": ["Question out of scope."]}
     return evidence_update(call, *result)
 
 
