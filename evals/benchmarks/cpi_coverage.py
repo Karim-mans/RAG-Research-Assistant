@@ -4,7 +4,6 @@ import argparse
 from dataclasses import dataclass
 from datetime import date
 import json
-import os
 import re
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -82,7 +81,7 @@ def edition_openings(db, publisher, months):
     return found, ", ".join(gaps)
 
 
-def check(case, db, seen, *, outcome=None, answer=""):
+def check(case, db, seen, *, outcome=None, cited=None):
     wanted = {(s, m) for s in case.publishers for m in case.months}
     available = wanted & TRUTH.keys()
     missing = wanted - available
@@ -97,13 +96,12 @@ def check(case, db, seen, *, outcome=None, answer=""):
     passed = covered == available and gaps
     if outcome is not None:
         report[0] = f"{len(covered)}/{len(available)} available editions reached the model"
-        # The renderer puts each verified source URL on its own line.
-        cited_urls = {line.split("#", 1)[0] for line in answer.splitlines() if line.startswith("https://")}
-        cited = {pair for pair in available if TRUTH[pair] in cited_urls}
-        report.extend([outcome, f"{len(cited)}/{len(available)} available editions cited"])
-        passed = passed and outcome == "cited_answer" and cited == available
+        cited_urls = {source["url"].split("#", 1)[0] for source in cited.sources.values()} if cited else set()
+        cited_editions = {pair for pair in available if TRUTH[pair] in cited_urls}
+        report.extend([outcome, f"{len(cited_editions)}/{len(available)} available editions cited"])
+        passed = passed and outcome == "cited_answer" and cited_editions == available
         if missing:
-            limitation = next((line.lower() for line in answer.splitlines() if line.startswith("Evidence gap:")), "")
+            limitation = (cited.gap or "").lower() if cited else ""
             named_gap = all(month in limitation or date.fromisoformat(month + "-01").strftime("%B").lower() in limitation
                             for _, month in missing)
             report.append(f"missing month named in answer limitation: {named_gap}")
@@ -120,22 +118,18 @@ def main():
     passed = True
     for case in CASES:
         seen = EvidenceSeen()
-        outcome, answer = None, ""
+        outcome, cited = None, None
         if args.live:
-            from scripts.monitoring import agent_run
-            from scripts.rag_assistant.research_agent.agent import graph
-            from scripts.rag_assistant.research_agent.runner import ask_local
-            from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+            from scripts.rag_assistant.research_agent.runner import run_question
 
-            with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
-                answer = ask_local(graph.with_config(callbacks=[seen]), case.question, run).answer
-                outcome = run.outcome
+            saved = run_question(case.question, callbacks=[seen])
+            cited, outcome = saved.cited_answer(), saved.outcome
         with open_keyword_index(keywords) as (_, db):
             if not args.live:
                 for publisher in case.publishers:
                     found, gaps = edition_openings(db, publisher, case.months)
                     seen.observe({ref: evidence_for_model(item) for ref, item in found.items()} | {"message": gaps})
-            passed = check(case, db, seen, outcome=outcome, answer=answer) and passed
+            passed = check(case, db, seen, outcome=outcome, cited=cited) and passed
     if not passed:
         raise SystemExit(1)
 

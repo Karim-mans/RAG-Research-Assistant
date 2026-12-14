@@ -4,8 +4,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from scripts.retrieval.refs import REF_IN_TEXT
-
 
 class Diagnosis(BaseModel):
     stage: Literal["retrieval", "reranking", "answer_citation", "evaluation",
@@ -43,6 +41,7 @@ class RunTrace(BaseModel):
     run_id: str = Field(description="The ID used to look up this run in the saved traces.")
     question: str = Field(description="The question the research agent received.")
     actual_answer: str = Field(description="The answer the agent returned, including its citations.")
+    cited: dict | None = Field(default=None, description="The answer's claims, refs, quotes, evidence gap and sources.")
     passages_by_ref: dict[str, Passage] = Field(
         description="Model-visible passages keyed by citation reference, such as P325.1. "
         "Use an empty dictionary when the run recorded no citable passages."
@@ -54,7 +53,6 @@ class RunTrace(BaseModel):
         default=None, ge=0, description="Total number of model calls reported by the collector, if recorded."
     )
     rerank_model: str | None = Field(default=None, description="Reranker configured for the run.")
-    coverage: dict | None = Field(default=None, description="Pre-answer requirements, findings, action and outstanding evidence.")
     rerank_calls: int | None = Field(default=None, ge=0, description="Recorded number of reranker calls.")
 
     tool_calls: list[dict] | None = Field(
@@ -69,7 +67,34 @@ class RunTrace(BaseModel):
         default=None, description="Model calls keyed by call ID, with the ordered evidence sent to each call."
     )
 
+    @classmethod
+    def from_saved_run(cls, saved) -> "RunTrace":
+        """The investigator's view of a saved run, under the names its tools have always returned."""
+        if not isinstance(saved.context, list):
+            raise ValueError("The saved context must be a list.")
+        if saved.tool_calls is not None and not isinstance(saved.tool_calls, list):
+            raise ValueError("The saved tool_calls must be a list.")
+        if saved.searches is not None and not isinstance(saved.searches, dict):
+            raise ValueError("The saved searches must be a JSON object.")
+        count, calls = None, None
+        if isinstance(saved.model_calls, dict):
+            calls = saved.model_calls
+        elif saved.model_calls is not None:
+            if type(saved.model_calls) is not int or saved.model_calls < 0:
+                raise ValueError("The saved model_calls must be a nonnegative integer or a JSON object.")
+            count = saved.model_calls
+        if isinstance(saved.model_contexts, dict):
+            calls = saved.model_contexts
+        return cls(run_id=saved.run_id, question=saved.question, actual_answer=saved.actual_answer, cited=saved.cited,
+                   passages_by_ref=saved.passages(), model_visible_context=saved.context, model_call_count=count,
+                   rerank_model=saved.rerank_model, rerank_calls=saved.rerank_calls, tool_calls=saved.tool_calls,
+                   searches=saved.searches, model_calls=calls)
+
     @property
     def citations(self) -> list[str]:
-        """References in the answer, in order of first mention."""
-        return list(dict.fromkeys(REF_IN_TEXT.findall(self.actual_answer)))
+        """References the answer's claims cite, in order of first mention."""
+        # Imported here: the research agent's citations module is heavy, and only this property needs it.
+        from scripts.rag_assistant.research_agent.utils.citations import cited_parts
+
+        cited = cited_parts({"cited": self.cited, "actual_answer": self.actual_answer})
+        return cited.refs if cited else []

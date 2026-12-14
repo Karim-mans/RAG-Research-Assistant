@@ -9,8 +9,8 @@ import bm25s
 from langchain_core.runnables.config import ensure_config
 from langchain_core.tools import tool
 
-from evals.answer_quality.files import RUN_DIR
 from scripts.indexing.summaries import split_summary
+from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR
 from scripts.retrieval import refs
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.keyword import ARCHIVE, TOKEN_OPTIONS, keyword_hits, keyword_index_path, open_keyword_index
@@ -49,8 +49,8 @@ def get_run_trace(run_id: str) -> dict:
     run = _run(run_id, "get_run_trace")
     if isinstance(run, dict):
         return run
-    fields = {"run_id", "question", "actual_answer", "tool_calls",
-              "model_call_count", "rerank_model", "rerank_calls", "coverage"}
+    fields = {"run_id", "question", "actual_answer", "cited", "tool_calls",
+              "model_call_count", "rerank_model", "rerank_calls"}
     summary = run.model_dump(include=fields, exclude_none=True)
     # The agent can follow these IDs when it needs the evidence behind the answer.
     summary["evidence_refs"] = list(run.passages_by_ref)

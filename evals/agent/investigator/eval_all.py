@@ -21,9 +21,9 @@ from deepeval.metrics import AgentLoopDetectionMetric, GEval, StepEfficiencyMetr
 from deepeval.test_case import LLMTestCase, SingleTurnParams
 from dotenv import load_dotenv
 
-from evals.answer_quality.files import write_rows
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.investigator_agent.agent import agent, run_investigation
+from scripts.rag_assistant.research_agent.utils.saved_run import write_rows
 
 from ..common import deepeval_configs, eval_model, keep_result, results_path
 from .cases import CASES

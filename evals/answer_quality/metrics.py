@@ -3,6 +3,7 @@
 from deepeval.metrics import AnswerRelevancyMetric, ContextualRelevancyMetric, FaithfulnessMetric, GEval
 from deepeval.test_case import LLMTestCase, SingleTurnParams
 
+from scripts.rag_assistant.research_agent.utils.citations import cited_parts, render_body
 from scripts.security_patterns import redact_pii
 
 from .files import CORRECTNESS_RUBRIC, THRESHOLD  # noqa: F401 - re-exported for callers
@@ -50,8 +51,9 @@ def make_metrics(model):
 
 def test_case(row):
     context = row["context"]
-    # Source URLs and snapshot labels are rendered below the answer by the application.
-    body = row["actual_answer"].partition("\n\n[P")[0]
+    # The judge grades the claims and the evidence gap; the source list below them is the application's.
+    cited = cited_parts(row)
+    body = render_body(cited) if cited else row["actual_answer"]
     return LLMTestCase(name=str(row["id"]), input=redact_pii(row["question"]), actual_output=body,
                        expected_output=redact_pii(row["expected_answer"]) if row.get("expected_answer") else None,
                        retrieval_context=[context] if isinstance(context, str) else context)

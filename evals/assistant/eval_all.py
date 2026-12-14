@@ -30,10 +30,12 @@ import traceback
 from dotenv import load_dotenv
 from langsmith import tracing_context
 
-from evals.answer_quality.files import CORRECTNESS_RUBRIC, ROOT, THRESHOLD, read_rows, write_rows
+from evals.answer_quality.files import CORRECTNESS_RUBRIC, THRESHOLD
 from evals.assistant.facts_seen import facts_seen, failure_kind
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
+from scripts.ingestion.storage import ROOT
+from scripts.rag_assistant.research_agent.utils.saved_run import read_saved_runs, write_rows
 
 # A score this close to the pass mark flips between runs, so it is scored three times and the median kept.
 BORDERLINE = (0.6, 0.8)
@@ -64,14 +66,14 @@ def evaluate(case, workflow, pacer, live_dir, make_metric):
 
 
 def saved_answer(live_dir, run_id):
-    return read_rows(Path(live_dir) / run_id / "answers.jsonl")[0]
+    return read_saved_runs(Path(live_dir) / run_id / "answers.jsonl")[0]
 
 
-def grade(row, reference, make_metric):
+def grade(saved, reference, make_metric):
     """Correctness against the benchmark reference: the median of three scores when the first is borderline."""
     from evals.answer_quality.metrics import test_case
 
-    case = test_case({**row, "expected_answer": reference})
+    case = test_case({**saved.to_row(), "expected_answer": reference})
     scores, reasons = [], []
     for _ in range(3):
         metric = make_metric()
@@ -106,7 +108,7 @@ def paired_row(case, result, seconds, live_dir, make_metric):
     investigated = bool(first or review.get("investigation"))
     first_row = saved_answer(live_dir, first["run_id"] if first else result["run_id"])
     first_score, first_reason, first_scores = grade(first_row, case["expected_answer"], make_metric)
-    if result["run_id"] != first_row["run_id"]:
+    if result["run_id"] != first_row.run_id:
         final_row = saved_answer(live_dir, result["run_id"])
         final_score, final_reason, final_scores = grade(final_row, case["expected_answer"], make_metric)
     else:
@@ -114,12 +116,12 @@ def paired_row(case, result, seconds, live_dir, make_metric):
         final_score, final_reason, final_scores = first_score, first_reason, first_scores
     first_pass, final_pass = first_score >= THRESHOLD, final_score >= THRESHOLD
     # A fact reached the model if either attempt saw it, so a retry that lost it still counts as an answer problem.
-    seen = facts_seen(case, first_row["context"] + (final_row["context"] if final_row is not first_row else []))
+    seen = facts_seen(case, first_row.context + (final_row.context if final_row is not first_row else []))
     diagnosis = ((first or {}).get("investigation") or review.get("investigation") or {}).get("diagnosis") or {}
     return {
         "id": case["id"], "question": case["question"], "answerability": case["answerability"],
-        "first_run_id": first_row["run_id"], "final_run_id": result["run_id"],
-        "first_outcome": first_row["outcome"], "investigated": investigated, "retried": bool(first),
+        "first_run_id": first_row.run_id, "final_run_id": result["run_id"],
+        "first_outcome": first_row.outcome, "investigated": investigated, "retried": bool(first),
         "trigger": ("no_answer" if review.get("no_answer") else "stated_gap" if review.get("stated_gap")
                     else "metric" if investigated else None),
         "diagnosis_stage": diagnosis.get("stage"), "retry_hint": (first or {}).get("hint"),
@@ -209,8 +211,6 @@ def main():
     parser.add_argument("--workers", type=int, default=1,
                         help="Questions run at once, as threads sharing one index (default: 1; use more with a "
                              "production Cohere key and --pace 0)")
-    parser.add_argument("--coverage-check", action="store_true",
-                        help="Turn on the experimental coverage check (off by default, so the default agent is scored)")
     parser.add_argument("--repeats", type=int, default=1,
                         help="Run the questions this many times, each run in its own run-N folder, and summarize how "
                              "often each question passed (default: 1)")
@@ -221,9 +221,8 @@ def main():
     folder = ROOT / "data/assistant-eval" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     # One run keeps the flat layout that existing readers of results.jsonl, summary.json and live/ expect.
     run_folders = [folder] if args.repeats == 1 else [folder / f"run-{n}" for n in range(1, args.repeats + 1)]
-    # Keep this experiment's live runs out of the real live folder, and score the default agent unless asked.
-    os.environ.update(RAG_LIVE_RUN_DIR=str(run_folders[0] / "live"),
-                      RAG_COVERAGE_CHECK="on" if args.coverage_check else "off")
+    # Keep this experiment's live runs out of the real live folder.
+    os.environ["RAG_LIVE_RUN_DIR"] = str(run_folders[0] / "live")
 
     from evals.answer_quality.metrics import make_metrics
     from evals.agent.common import eval_model
@@ -243,7 +242,7 @@ def main():
     # first connection to a folder is not thread-safe, so open it here; later opens reuse this connection.
     from scripts.rag_assistant.research_agent.runner import local_collection
     index = local_collection()  # noqa: F841 (kept open for the threads)
-    settings = {"split": args.split, "coverage_check": args.coverage_check, "thresholds": thresholds(),
+    settings = {"split": args.split, "thresholds": thresholds(),
                 "judge": eval_model, "judge_rubric": CORRECTNESS_RUBRIC}
     repeats = []
     for n, run_folder in enumerate(run_folders, 1):

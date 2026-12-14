@@ -1,6 +1,6 @@
 """Tool input schemas and the result returned by the research agent."""
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from typing import Literal
 
@@ -56,10 +56,21 @@ class Finish(BaseModel):
 
 
 @dataclass
-class ResearchAnswer:
-    model: str
-    answer: str
-    trace: list[str]
-    run_id: str | None = None
-    # Every tool call the graph executed, in order, with its screened arguments.
-    tool_calls: list[dict] = field(default_factory=list)
+class CitedAnswer:
+    """Verified claims with their evidence gap and sources: the data the answer text is rendered from.
+
+    Kept as plain lists and dicts so a run saves it as JSON and reads it back unchanged.
+    """
+    # Each {"statement": str, "citations": [{"ref": str, "quote": str}, ...]}, in the order the model gave them.
+    claims: list[dict]
+    gap: str | None = None
+    # ref -> {"title", "date", "snapshot_id", "locator", "url"}, in order of first citation.
+    sources: dict[str, dict] = field(default_factory=dict)
+
+    def to_dict(self):
+        return asdict(self)
+
+    @property
+    def refs(self):
+        """Cited refs in order of first mention."""
+        return list(dict.fromkeys(c["ref"] for claim in self.claims for c in claim["citations"]))

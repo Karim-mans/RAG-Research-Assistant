@@ -7,7 +7,9 @@ from pathlib import Path
 from statistics import mean
 from string import Template
 
-from .files import METRICS, RUN_DIR, THRESHOLD, read_rows
+from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, read_rows
+
+from .files import METRICS, THRESHOLD
 
 LABELS = {"answer_relevancy": "Answer relevance", "faithfulness": "Faithfulness",
           "context_relevancy": "Context relevance", "correctness": "Correctness"}

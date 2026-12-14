@@ -6,7 +6,9 @@ import unicodedata
 from scripts.indexing.summaries import split_summary
 from scripts.ingestion.sections import source_location
 from scripts.retrieval import refs
-from scripts.security_patterns import evidence_for_model
+from scripts.security_patterns import evidence_for_model, redact_pii
+
+from .objects import CitedAnswer
 
 # The line that states what the answer could not support. Review reads it to decide whether to investigate.
 EVIDENCE_GAP = "Evidence gap: "
@@ -106,23 +108,103 @@ def verified_source(citation, statement, evidence):
 
 
 def cited_answer(draft, evidence):
+    """The answer text for a finish draft, its citations verified."""
+    return render(cite(draft, evidence))
+
+
+def cite(draft, evidence):
+    """Verify every citation of a finish draft and return its cited answer, or None when it has no claims."""
     if not draft.claims:
-        return INSUFFICIENT
-    lines = []
-    sources = {}
+        return None
+    claims, sources = [], {}
     for claim in draft.claims:
         citations = [claim, *claim.additional_sources]
         for citation in citations:
             source = verified_source(citation, claim.statement, evidence)  # can move the ref to an expanded passage
             sources[citation.ref] = source
-        refs = dict.fromkeys(citation.ref for citation in citations)
-        lines.append(claim.statement.strip() + " " + " ".join(f"[{ref}]" for ref in refs))
-    if draft.limitation and draft.limitation.strip():
-        lines.append(EVIDENCE_GAP + draft.limitation.strip())
-    lines.append("")
-    for ref, source in sources.items():
-        locator = source.get("locator") or source_location([], source["paragraph_start"], source["paragraph_end"])
-        date_label = source.get("published_on") or f"retrieved {source['retrieved_at'][:10]}"
-        lines.append(f"[{ref}] {source['title']} · {date_label} · snapshot {source['snapshot_id']} · "
-                     f"{locator}\n{source.get('source_link') or source['canonical_url']}")
+        claims.append({"statement": claim.statement.strip(),
+                       "citations": [{"ref": c.ref, "quote": c.quote} for c in citations]})
+    gap = draft.limitation.strip() if draft.limitation and draft.limitation.strip() else None
+    return CitedAnswer(claims, gap, {ref: source_entry(source) for ref, source in sources.items()})
+
+
+def source_entry(source):
+    """What the answer's source list shows for one cited passage."""
+    return {"title": source["title"],
+            "date": source.get("published_on") or f"retrieved {source['retrieved_at'][:10]}",
+            "snapshot_id": source["snapshot_id"],
+            "locator": source.get("locator") or source_location([], source["paragraph_start"], source["paragraph_end"]),
+            "url": source.get("source_link") or source["canonical_url"]}
+
+
+def screened(cited):
+    """The cited answer with PII redacted from every text field, so the fields and the rendered text agree."""
+    if cited is None:
+        return None
+    claims = [{"statement": redact_pii(claim["statement"]),
+               "citations": [{"ref": c["ref"], "quote": redact_pii(c["quote"])} for c in claim["citations"]]}
+              for claim in cited.claims]
+    sources = {ref: {key: redact_pii(value) if isinstance(value, str) else value for key, value in source.items()}
+               for ref, source in cited.sources.items()}
+    return CitedAnswer(claims, redact_pii(cited.gap) if cited.gap else None, sources)
+
+
+def render_body(cited):
+    """The claims, each followed by its refs, and the evidence gap line; no source list."""
+    lines = [claim["statement"] + " " + " ".join(f"[{ref}]" for ref in dict.fromkeys(c["ref"] for c in claim["citations"]))
+             for claim in cited.claims] or [INSUFFICIENT]
+    if cited.gap:
+        lines.append(EVIDENCE_GAP + cited.gap)
     return "\n".join(lines)
+
+
+def render(cited):
+    """The answer text: the body, a blank line, then each source with its location and link."""
+    if cited is None:
+        return INSUFFICIENT
+    lines = [render_body(cited)]
+    if cited.sources:
+        lines.append("")
+    for ref, source in cited.sources.items():
+        lines.append(f"[{ref}] {source['title']} · {source['date']} · snapshot {source['snapshot_id']} · "
+                     f"{source['locator']}\n{source['url']}")
+    return "\n".join(lines)
+
+
+def cited_parts(row):
+    """A saved run's cited answer: its `cited` field, or for a row saved before runs kept one, parsed from its text.
+
+    The text parsing below is the only place an answer's text is read back. Remove it with the text-only rows,
+    once runs are read through one run record.
+    """
+    if row.get("cited") is not None:
+        return CitedAnswer(**row["cited"])
+    return _parsed(row.get("actual_answer") or "")
+
+
+_CLAIM_REFS = re.compile(r"((?: \[[^\]\s]+\])+)$")
+
+
+def _parsed(text):
+    """Read the claims, evidence gap and sources back from text that render() wrote."""
+    body, _, listing = text.partition("\n\n[")
+    claims, gap = [], None
+    for line in body.splitlines():
+        refs_at = _CLAIM_REFS.search(line)
+        if line.startswith(EVIDENCE_GAP):
+            gap = line[len(EVIDENCE_GAP):]
+        elif refs_at:
+            cited = re.findall(r"\[([^\]]+)\]", refs_at.group(1))
+            claims.append({"statement": line[:refs_at.start()], "citations": [{"ref": ref, "quote": ""} for ref in cited]})
+    if not claims and not gap:
+        return None
+    sources = {}
+    for entry in filter(None, ("[" + listing).split("\n[")) if listing else ():
+        heading, _, url = entry.partition("\n")
+        ref, _, rest = heading.lstrip("[").partition("] ")
+        parts = rest.rsplit(" · ", 3)
+        if len(parts) == 4 and parts[2].startswith("snapshot "):  # a hand-written listing may leave fields out
+            title, date, snapshot, locator = parts
+            sources[ref] = {"title": title, "date": date, "snapshot_id": int(snapshot.removeprefix("snapshot ")),
+                            "locator": locator, "url": url}
+    return CitedAnswer(claims, gap, sources)

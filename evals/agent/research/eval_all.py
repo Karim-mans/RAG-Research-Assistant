@@ -8,7 +8,6 @@ Results are saved under data/agent-eval/.
 
 import argparse
 import json
-import os
 import re
 
 from deepeval import evaluate
@@ -18,11 +17,11 @@ from deepeval.test_case import LLMTestCase, ToolCallParams
 from deepeval.tracing import update_current_trace
 from dotenv import load_dotenv
 
-from evals.answer_quality.files import write_rows
 from evals.answer_quality.metrics import make_metrics
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import local_collection
+from scripts.rag_assistant.research_agent.utils.saved_run import write_rows
 
 from .agent import run, structured
 from .dataset import dataset
@@ -135,8 +134,6 @@ def main():
                              "for a trial key; use 0 with a production key)")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
-    # Score the default agent. The optional pre-answer coverage check changes which tools it calls.
-    os.environ["RAG_COVERAGE_CHECK"] = "off"
 
     names = [args.metric] if args.metric else list(METRICS)
     path = results_path(None)

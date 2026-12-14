@@ -10,7 +10,7 @@ from scripts.retrieval import refs
 from scripts.retrieval.search import SearchRequest, shown_passages
 
 from . import evidence
-from .citations import cited_answer
+from .citations import cite
 from .objects import Finish, Plan, Read, Search, WorkbookCells
 
 
@@ -76,9 +76,6 @@ def search_archive(config, request):
     if shown.declined:
         return EvidenceResult(shown.declined, message=message)
     ctx.run.searches[key] = shown.log
-    if shown.missing_months and ctx.run.coverage is not None:
-        ctx.run.coverage.setdefault("unavailable_editions", []).extend(
-            [shown.log["source_id"], month] for month in shown.missing_months)
     scores = ", ".join(shown.scores.values())
     return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", shown.passages, message=message)
 
@@ -110,7 +107,7 @@ def read_workbook_cells(ref: str, sheet: str, ranges: list[str], config: Runnabl
 
 def render_finish(config, draft):
     sources = config["configurable"]["research_state"]["evidence"]
-    return draft, cited_answer(draft, sources)
+    return draft, cite(draft, sources)
 
 
 @tool(args_schema=Finish)

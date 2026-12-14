@@ -14,13 +14,13 @@ import httpx
 from openai import OpenAI
 
 from evals import pacing
-from evals.answer_quality.files import read_rows
 from evals.agent.research import eval_all
 from evals.agent.research.agent import structured
 from evals.agent.research.dataset import CASES, dataset, search
 from evals.benchmarks.searches import SEARCHES
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils import nodes
+from scripts.rag_assistant.research_agent.utils.saved_run import read_rows
 
 ARCHIVE = ROOT / "data/eia.sqlite3"
 CATALOG_POINTER = ROOT / "data/eia.bm25s/CURRENT"

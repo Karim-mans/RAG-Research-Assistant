@@ -10,8 +10,8 @@ from unittest.mock import Mock
 from evals.benchmarks.cpi_coverage import CASES, TRUTH, EvidenceSeen, check, edition_openings
 from scripts.indexing.export import asset_editions
 from scripts.ingestion.storage import SOURCE_ASSETS_SQL
-from scripts.rag_assistant.research_agent.utils.citations import cited_answer, verified_source
-from scripts.rag_assistant.research_agent.utils.objects import Citation, Claim, Finish
+from scripts.rag_assistant.research_agent.utils.citations import cited_answer, cited_parts, render, verified_source
+from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer, Citation, Claim, Finish
 from scripts.retrieval.corpus import Passage, SearchFilters, open_corpus, save_corpus
 from scripts.retrieval.hybrid import hybrid_search
 from scripts.sources.cpi import monthly_metadata
@@ -120,10 +120,16 @@ class ReferenceMonthTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             self.assertTrue(check(case, db, seen))
             self.assertFalse(check(case, db, seen, outcome="insufficient_evidence"))
-            gap = "Evidence gap: No October 2025 edition in the archive."
-            self.assertFalse(check(case, db, seen, outcome="cited_answer", answer=gap))
-            self.assertFalse(check(case, db, seen, outcome="cited_answer", answer=url))
-            self.assertTrue(check(case, db, seen, outcome="cited_answer", answer=gap + "\n" + url))
+            claims = [{"statement": "September was 3.0%.", "citations": [{"ref": "P1.1", "quote": "3.0"}]}]
+            source = {"title": "September edition", "date": "2025-10-24", "snapshot_id": 1, "locator": "p. 1",
+                      "url": url + "#section"}
+            gap = "No October 2025 edition in the archive."
+            for cited, passed in ((CitedAnswer(claims, gap), False), (CitedAnswer(claims, None, {"P1.1": source}), False),
+                                  (CitedAnswer(claims, gap, {"P1.1": source}), True)):
+                self.assertEqual(check(case, db, seen, outcome="cited_answer", cited=cited), passed)
+                # The same answer saved as text only, before the cited answer, reads the same way.
+                old_row = {"outcome": "cited_answer", "actual_answer": render(cited)}
+                self.assertEqual(check(case, db, seen, outcome="cited_answer", cited=cited_parts(old_row)), passed)
 
     def test_an_expansion_ref_counts_as_its_passage_and_a_key_that_is_not_a_ref_is_ignored(self):
         case = CASES[-1]

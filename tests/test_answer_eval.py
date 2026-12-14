@@ -6,8 +6,10 @@ import unittest
 from unittest.mock import patch
 
 from evals.answer_quality import __main__ as pipeline, collect, score
-from evals.answer_quality.files import CORRECTNESS_RUBRIC, METRICS, read_rows, write_rows
+from evals.answer_quality.files import CORRECTNESS_RUBRIC, METRICS
 from evals.answer_quality.report import render
+from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, read_rows, write_rows
 
 
 class AnswerEvaluationTests(unittest.TestCase):
@@ -25,20 +27,25 @@ class AnswerEvaluationTests(unittest.TestCase):
         self.enterContext(patch.object(collect, "local_collection"))
         cases = [{"id": n, "question": n, "expected_answer": "answer"} for n in ("first", "second")]
         calls = [{"name": "search_articles", "args": {"query": "first"}}]
-        result = SimpleNamespace(answer="answer", run_id="local", tool_calls=calls)
-        with TemporaryDirectory() as tmp, patch.dict("os.environ", {"LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false"}):
+        cited = CitedAnswer([{"statement": "answer", "citations": [{"ref": "P1.1", "quote": "answer"}]}])
+        result = SavedRun(run_id="local", question="first", actual_answer="answer [P1.1]", answer_model="offline",
+                          outcome="cited_answer", cited=cited.to_dict(), tool_calls=calls, elapsed_seconds=0.01,
+                          rerank_model=collect.RERANK_MODEL)
+        with TemporaryDirectory() as tmp, patch.dict("os.environ", {"LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false",
+                                                            "RAG_ANSWER_MODEL": "offline"}):
             folder = Path(tmp)
-            with patch.object(collect, "ask_local", side_effect=[result, RuntimeError("interrupted")]):
+            with patch.object(collect, "run_question", side_effect=[result, RuntimeError("interrupted")]):
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
                     collect.collect_cases(cases, folder, checkpoint=True, custom=True)
             self.assertFalse((folder / "answers.jsonl").exists())
-            with patch.object(collect, "ask_local", return_value=result) as resumed:
+            with patch.object(collect, "run_question", return_value=result) as resumed:
                 collect.collect_cases(cases, folder, checkpoint=True, custom=True)
                 self.assertEqual(resumed.call_count, 1)
-                self.assertEqual(resumed.call_args.args[1], "second")
+                self.assertEqual(resumed.call_args.args[0], "second")
             rows = read_rows(folder / "answers.jsonl")
             self.assertEqual([r["id"] for r in rows], ["first", "second"])
             self.assertEqual(rows[0]["tool_calls"], calls)
+            self.assertEqual(rows[0]["cited"], {"claims": cited.claims, "gap": None, "sources": {}})
 
     def test_parallel_collection_resumes_by_id_and_finishes_in_dataset_order(self):
         cases = [{"id": key, "question": key, "expected_answer": key} for key in ("a", "b", "c")]
@@ -80,6 +87,19 @@ class AnswerEvaluationTests(unittest.TestCase):
             metric = make_metrics("gpt-6-luna")["correctness"]
         self.assertEqual(metric.evaluation_params[0], SingleTurnParams.INPUT)
         self.assertIn("optional", " ".join(metric.evaluation_steps))
+
+    def test_the_judge_sees_the_claims_and_gap_without_the_source_list(self):
+        from evals.answer_quality.metrics import test_case
+
+        body = "Stocks rose. [P2.1-context]\nEvidence gap: March is missing."
+        text = body + "\n\n[P2.1-context] Gas storage · 2026-11-18 · snapshot 2 · paragraphs 1–3\nhttps://example.com/gas"
+        cited = {"claims": [{"statement": "Stocks rose.", "citations": [{"ref": "P2.1-context", "quote": "rose"}]}],
+                 "gap": "March is missing.", "sources": {}}
+        row = {"id": 1, "question": "Gas?", "context": [], "actual_answer": text}
+        self.assertEqual(test_case({**row, "cited": cited}).actual_output, body)
+        self.assertEqual(test_case(row).actual_output, body)  # a row saved before the cited answer
+        refusal = "I couldn’t verify an answer from the passages retrieved for this question."
+        self.assertEqual(test_case({**row, "actual_answer": refusal, "cited": None}).actual_output, refusal)
 
     def test_scoring_reuses_batches_only_for_matching_answers_and_judge(self):
         folder = Path(self.enterContext(TemporaryDirectory()))

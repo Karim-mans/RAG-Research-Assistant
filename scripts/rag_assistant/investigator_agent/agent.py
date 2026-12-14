@@ -10,7 +10,7 @@ from scripts.rag_assistant.research_agent.utils.models import llm
 
 from scripts.security_patterns import redact_pii
 
-from .utils.data import load_run
+from .utils.data import load_trace
 from .utils.objects import Diagnosis
 from .utils.prompts import agent_system_prompt
 from .utils.tools import LOOKUPS, TOOLS, answers_file
@@ -50,7 +50,7 @@ def run_investigation(run_id: str, reason: str, *, run_dir: Path | None = None,
 
     # Resolve the selected runs locally before making a model call.
     for selected_id, path in exports.items():
-        load_run(path, selected_id)
+        load_trace(path, selected_id)
     config = {"recursion_limit": 24, "configurable": {"investigator_exports": exports, "investigator_archive": archive,
                                                       "investigator_lookups": {"left": LOOKUPS}}}
     with tracing_context(enabled=False, parent=False):

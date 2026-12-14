@@ -1,14 +1,10 @@
 """Run the research agent for one golden while DeepEval records its trace."""
 
-import os
-
 from deepeval.integrations.langchain import CallbackHandler
 from deepeval.test_case import ToolCall
 
-from scripts.monitoring import agent_run
-from scripts.rag_assistant.research_agent.agent import graph
-from scripts.rag_assistant.research_agent.runner import ask_local
-from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.runner import run_question
+from scripts.rag_assistant.research_agent.utils.citations import render_body
 
 # The argument judge sees only the call. Without the meaning of each parameter it read a query that names one
 # month as a search for that month alone, although the months parameter searched both requested editions.
@@ -25,12 +21,11 @@ DESCRIPTIONS = {
 
 def run(question, collection, archive=None):
     """Return the answer without its source list, and every tool call the agent made before answering."""
-    with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as monitored:
-        response = ask_local(graph.with_config(callbacks=[CallbackHandler()]), question, monitored,
-                             collection=collection, archive=archive)
+    saved = run_question(question, collection=collection, archive=archive, callbacks=[CallbackHandler()])
     calls = [ToolCall(name=c["name"], input_parameters=c["args"], description=DESCRIPTIONS.get(c["name"]))
-             for c in response.tool_calls if c["name"] != "finish_answer"]
-    return response.answer.partition("\n\n[P")[0], calls
+             for c in saved.tool_calls if c["name"] != "finish_answer"]
+    cited = saved.cited_answer()
+    return render_body(cited) if cited else saved.actual_answer, calls
 
 
 def structured(call):

@@ -4,7 +4,9 @@ import argparse
 from pathlib import Path
 from statistics import mean
 
-from .files import METRICS, RUN_DIR, THRESHOLD, read_rows, write_rows
+from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, read_rows, write_rows
+
+from .files import METRICS, THRESHOLD
 
 
 def main():
