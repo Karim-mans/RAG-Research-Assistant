@@ -18,7 +18,8 @@ from fastapi.responses import JSONResponse, Response
 
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
-from .events import OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback, read_only_health
+from .events import (OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback, read_only_health,
+                     read_only_ingestion)
 
 PASSWORD_HEADER = "X-Dashboard-Password"
 REFUSED = "The dashboard needs its password."
@@ -107,14 +108,14 @@ def throughput(events: list[dict]) -> dict:
             "busiest_hour": {"hour": busiest, "questions": hours[busiest]} if busiest else None}
 
 
-def runs(events: list[dict]) -> list[dict]:
+def that_ran(events: list[dict]) -> list[dict]:
     """The questions that reached a run: a capped one was turned away before it ran."""
     return [event for event in events if event["outcome"] != "capped"]
 
 
 def error_rate(events: list[dict]) -> dict:
     """The share of runs that failed. A capped question never ran, so it is neither a run nor an error."""
-    ran = runs(events)
+    ran = that_ran(events)
     errors = sum(event["outcome"] == "error" for event in ran)
     return {"ran": len(ran), "errors": errors, "error_rate": round(errors / len(ran), 3) if ran else None}
 
@@ -133,7 +134,7 @@ CITED = ("cited_answer", "evidence_gap")  # an evidence gap is a cited answer wi
 def routing(events: list[dict]) -> dict:
     """How often a run escalated to the stronger model, by why (citation_repair or retry), and how many of those runs
     ended in a cited answer."""
-    ran = runs(events)
+    ran = that_ran(events)
     escalated = [event for event in ran if event["escalated"]]
     by_reason = defaultdict(lambda: {"escalated": 0, "cited": 0})
     for event in escalated:
@@ -142,6 +143,19 @@ def routing(events: list[dict]) -> dict:
     return {"ran": len(ran), "escalated": len(escalated),
             "cited": sum(event["outcome"] in CITED for event in escalated),
             "by_reason": dict(sorted(by_reason.items()))}
+
+
+RECENT_FAILURES = 10
+
+
+def ingestion(runs: list[dict]) -> dict:
+    """The last daily ingestion run that started, with what it added per source, and the latest runs that did not
+    succeed (failed, capped, busy, interrupted, blocked...), newest first. A busy run never started (another held the
+    archive), so it is listed as a failure but does not hide the last run that did; the last run, if it failed, is
+    also the first failure."""
+    started = [run for run in runs if run["started_at"]]
+    failures = [run for run in reversed(runs) if run["status"] != "succeeded"]
+    return {"last": started[-1] if started else None, "failures": failures[:RECENT_FAILURES]}
 
 
 def utc_today() -> str:
@@ -187,7 +201,8 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs) -
                 "speed": speed(events),
                 "service": {"throughput": throughput(events), "errors": error_rate(events),
                             "uptime": uptime(read_only_health(event_store))},
-                "routing": routing(events), "feedback": feedback}
+                "routing": routing(events), "ingestion": ingestion(read_only_ingestion(event_store)),
+                "feedback": feedback}
 
     @app.get("/api/dashboard/feedback/export")
     def export_feedback(request: Request):

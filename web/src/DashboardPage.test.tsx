@@ -32,6 +32,16 @@ const figures = {
              uptime: { checks: 4, passed: 3, uptime: 0.75, last_check: "2026-12-11T12:00:00+00:00", last_ok: true } },
   routing: { ran: 6, escalated: 4, cited: 2,
              by_reason: { citation_repair: { escalated: 2, cited: 1 }, retry: { escalated: 2, cited: 1 } } },
+  ingestion: {
+    last: { version: "daily-20261214T030000Z", day: "2026-12-14", started_at: "2026-12-14T03:00:00+00:00",
+            ended_at: "2026-12-14T03:04:10+00:00", status: "succeeded", step: null, reason: null, documents_added: 2,
+            passages_embedded: 14, spend_usd: 0.0031,
+            added: { eia_news: { documents: 2, checked: 5, files: 0 }, bls: { documents: 0, checked: 1, files: 0 } } },
+    failures: [{ version: "daily-20261212T030000Z", day: "2026-12-12", started_at: "2026-12-12T03:00:00+00:00",
+                 ended_at: "2026-12-12T03:01:00+00:00", status: "failed", step: "collect",
+                 reason: "RuntimeError: Collecting bls failed: HTTPError: 503", documents_added: 0,
+                 passages_embedded: null, spend_usd: null, added: {} }],
+  },
   feedback: [],
 };
 
@@ -182,4 +192,29 @@ test("shows escalations to the stronger model and how many ended in a cited answ
   const routing = await screen.findByRole("table", { name: "Escalations" });
   expect(within(routing).getAllByRole("row").map((row) => row.textContent)).toEqual([
     "ReasonEscalatedEnded cited", "All (of 6 runs)42", "Citation repair21", "Retry21"]);
+});
+
+test("shows the last ingestion run, what it added per source, and recent failures", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const last = await screen.findByRole("table", { name: "Last ingestion run" });
+  expect(within(last).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "Started (UTC)2026-12-14 03:00", "Ended (UTC)2026-12-14 03:04", "StatusSucceeded", "Documents added2",
+    "Passages embedded14", "Spend$0.0031"]);
+  const added = screen.getByRole("table", { name: "Added per source" });
+  expect(within(added).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "SourceDocuments addedDocuments checkedFiles", "eia_news250", "bls010"]);
+  const failures = screen.getByRole("table", { name: "Recent ingestion failures" });
+  expect(within(failures).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "Started (UTC)StatusStepReason",
+    "2026-12-12 03:00FailedcollectRuntimeError: Collecting bls failed: HTTPError: 503"]);
+});
+
+test("says when no ingestion run has been recorded", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, ingestion: { last: null, failures: [] } })));
+  render(<DashboardPage />);
+  await signIn();
+  expect(await screen.findByText("No ingestion run recorded yet.")).toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Recent ingestion failures" })).not.toBeInTheDocument();
 });

@@ -304,6 +304,28 @@ def read_only_health(path: Path) -> list[dict]:
         db.close()
 
 
+def read_only_ingestion(path: Path) -> list[dict]:
+    """Every daily ingestion run, oldest first, as the daily run's report step wrote it (scripts/daily/report.py) into
+    its own table of this file; the store is opened read-only. Coverage is left out: the sources page shows it. The
+    columns are report.py's SCHEMA, and `added` is one of its JSON_COLUMNS."""
+    if not Path(path).is_file():
+        return []
+    db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        # No table until the first daily run has been recorded.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingestion_runs'").fetchone():
+            return []
+        rows = [dict(row) for row in db.execute(
+            "SELECT version, day, started_at, ended_at, status, step, reason, documents_added, passages_embedded, "
+            "spend_usd, added FROM ingestion_runs ORDER BY id")]
+    finally:
+        db.close()
+    for row in rows:
+        row["added"] = json.loads(row["added"]) if row["added"] else {}
+    return rows
+
+
 def read_only_day_totals(path: Path) -> dict[str, dict]:
     """The figures of each day already reduced to counts, by day; the store is opened read-only."""
     if not Path(path).is_file():
