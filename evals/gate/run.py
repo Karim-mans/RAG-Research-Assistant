@@ -25,11 +25,13 @@ from scripts.rag_assistant.research_agent.utils.question_checks import REFUSED_O
 from scripts.rag_assistant.research_agent.utils.run_figures import cost, steps, tokens
 from scripts.rag_assistant.research_agent.utils.saved_run import read_rows, read_saved_runs, write_rows, write_saved_runs
 
-# The visitor question set: a JSON list of questions, each with an id and a question.
+# The visitor question set: a JSON list of questions, each with an id and a question, and optionally a `reply`:
+# what the visitor answers if the assistant asks a clarifying question (needs_detail), sent once to continue.
 QUESTIONS = ROOT / "evals/benchmarks/visitor.json"
 RUNS = ROOT / "data/gate-runs"
 # What a visitor sees, by the saved run's outcome; an evidence gap is a cited answer with a gap line.
-OUTCOMES = ("cited_answer", "evidence_gap", "refusal", "citation_failure", "error")
+# A clarifying question (needs_detail) is its own outcome: not a refusal, and not an answer.
+OUTCOMES = ("cited_answer", "evidence_gap", "refusal", "citation_failure", "needs_detail", "error")
 # A question declined before any model call (too long, or an override) reads as a refusal to the visitor. Any other
 # outcome without an answer (an empty or missing index) is a setup failure, so it counts as an error and is rerun.
 REFUSALS = {"insufficient_evidence", *REFUSED_OUTCOMES}
@@ -47,10 +49,17 @@ def outcome_of(saved):
     return saved.outcome if saved.outcome in OUTCOMES else "error"
 
 
-def question_row(case, saved):
-    calls, outcome = saved.model_call_log or [], outcome_of(saved)
+def question_row(case, saved, asking=None):
+    """One question's row; `asking` is the run that asked a clarifying question before `saved` answered the reply,
+    whose wait, steps and model calls count toward the question's."""
+    runs = [asking, saved] if asking else [saved]
+    calls, outcome = [c for run in runs for c in run.model_call_log or []], outcome_of(saved)
+    seconds = [run.elapsed_seconds for run in runs]
     row = {"id": case["id"], "question": case["question"], "run_id": saved.run_id, "outcome": outcome,
-           "seconds": saved.elapsed_seconds, "steps": steps(saved), "tokens": tokens(calls), "cost_usd": cost(calls)}
+           "seconds": None if None in seconds else round(sum(seconds), 3),
+           "steps": [step for run in runs for step in steps(run)], "tokens": tokens(calls), "cost_usd": cost(calls)}
+    if asking:
+        row.update(asked_for=asking.detail_kind, reply=case["reply"], clarifying_run_id=asking.run_id)
     return {**row, "error": saved.outcome} if outcome == "error" else row
 
 
@@ -90,13 +99,20 @@ def summarize(rows):
 
 
 def ask(case, answer):
-    """One question: its row, and its saved run unless it raised."""
+    """One question: its row, and its saved runs (none if it raised).
+
+    A question that gets a clarifying question is continued once with the case's `reply`, when it has one.
+    """
+    runs = []
     try:
-        saved = answer(case["question"])
+        runs.append(answer(case["question"]))
+        if runs[0].outcome == "needs_detail" and case.get("reply"):
+            runs.append(answer(case["question"], detail=case["reply"]))
     except Exception as error:
-        return error_row(case, error), None
-    saved.id = case["id"]  # the question's ID, as in every evaluation's saved runs
-    return question_row(case, saved), saved
+        return error_row(case, error), runs
+    for saved in runs:
+        saved.id = case["id"]  # the question's ID, as in every evaluation's saved runs
+    return question_row(case, runs[-1], *runs[:-1]), runs
 
 
 def save(folder, runs, rows, settings):
@@ -123,9 +139,9 @@ def run_gate(cases, folder, answer, settings=None):
     for n, case in enumerate(cases, 1):
         row, saved = ask(case, answer)
         rows.append(row)
-        runs += [saved] if saved else []
+        runs += saved
         summary = save(folder, runs, rows, settings or {})
-        print(f"{n}/{len(cases)} {row['id']}: {row['outcome']}" + (f" ({row['seconds']}s)" if saved else ""), flush=True)
+        print(f"{n}/{len(cases)} {row['id']}: {row['outcome']}" + (f" ({row['seconds']}s)" if "seconds" in row else ""), flush=True)
     return summary
 
 
@@ -140,7 +156,7 @@ def rerun_errors(folder, answer):
     for n, old in enumerate(rows):
         if old["outcome"] == "error":
             rows[n], saved = ask(old, answer)
-            runs += [saved] if saved else []
+            runs += saved
             summary = save(folder, runs, rows, settings)
             print(f"{old['id']}: {rows[n]['outcome']}", flush=True)  # noqa: PLR1736 - rows[n] is the new row
     return summary
@@ -162,10 +178,10 @@ def answerer(parser, index_name, pace, as_of):
         parser.error(error.args[0])
     collection, pacer = local_collection(index), Pacer(pace)
 
-    def answer(question):
+    def answer(question, detail=None):
         pacer.wait()
         with tracing_context(enabled=False, parent=False):
-            return run_question(question, index=index, collection=collection, as_of=as_of)
+            return run_question(question, index=index, collection=collection, as_of=as_of, detail=detail)
     return answer
 
 

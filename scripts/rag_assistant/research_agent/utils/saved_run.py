@@ -53,6 +53,10 @@ class SavedRun:
     # failure's error type. Its call is counted in model_calls, the token totals and model_call_log. None, and left out
     # of the row, when the check did not run (a question refused earlier, or the check turned off).
     scope_check: dict | None = None
+    # A run that asked the visitor for a missing detail (outcome needs_detail): the kind of detail, such as place.
+    detail_kind: str | None = None
+    # A run that continued after a clarifying question: the visitor's reply, screened and redacted like a question.
+    detail_reply: str | None = None
     # One record per answer-model call, in order: model, seconds, input, output and cached tokens, and since
     # 2026-12-14 the dollars the gateway reported (each None if unreported).
     model_call_log: list[dict] | None = None
@@ -92,7 +96,8 @@ class SavedRun:
         row = asdict(self)
         # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
         # `escalated` unless they escalated, nor a scope check or a date before they existed; keep their rows as they were.
-        for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check", "as_of", "service_call_log"):
+        for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check", "as_of", "service_call_log",
+                    "detail_kind", "detail_reply"):
             if row[key] is None:
                 del row[key]
         labels = row.pop("labels")

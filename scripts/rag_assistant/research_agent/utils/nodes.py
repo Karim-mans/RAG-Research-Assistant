@@ -160,6 +160,11 @@ def search(state: State, runtime: Runtime[AgentContext]):
         if verdict["verdict"] == "out_of_scope":
             ctx.run.outcome = "out_of_scope"
             return {"answer": question_checks.OUT_OF_SCOPE, "cited": None, "trace": ["Question out of scope."]}
+        if verdict["verdict"] == "needs_detail" and ctx.clarify:
+            # The question cannot be answered well without a detail the visitor did not give: ask for it instead.
+            ctx.run.outcome = "needs_detail"
+            return {"answer": question_checks.CLARIFYING_QUESTIONS[verdict["detail"]], "cited": None,
+                    "trace": [f"Asked the visitor for the missing {verdict['detail']}."]}
     return evidence_update(call, *result)
 
 

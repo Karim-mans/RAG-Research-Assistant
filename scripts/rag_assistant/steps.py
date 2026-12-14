@@ -52,7 +52,7 @@ LIVE = LiveRuns()
 def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, index=None, runs=LIVE, ask=None,
            as_of=None):
     """Answer with the research graph on an index (the full one by default) and save the run for review.
-    A declined question is not saved.
+    A declined question is not saved; one answered with a clarifying question is.
 
     A retry adds the investigator's hint to the agent's prompt and escalates to the stronger model when one is
     set. The saved question stays the user's own, so the judge grades the retry against the same question.

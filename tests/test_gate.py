@@ -34,9 +34,9 @@ class FakeAnswer:
         self.scripted = scripted
         self.asked = []
 
-    def __call__(self, question):
-        self.asked.append(question)
-        result = self.scripted[question]
+    def __call__(self, question, detail=None):
+        self.asked.append(question if detail is None else (question, detail))
+        result = self.scripted[question if detail is None else (question, detail)]
         if isinstance(result, Exception):
             raise result
         return result
@@ -67,10 +67,29 @@ class GateRunTests(unittest.TestCase):
                           ("e", "refusal"), ("f", "error")])
         self.assertEqual(rows[5]["error"], "empty_index")
         self.assertEqual(summary["outcomes"], {"cited_answer": 1, "evidence_gap": 1, "refusal": 2,
-                                               "citation_failure": 1, "error": 1})
+                                               "citation_failure": 1, "needs_detail": 0, "error": 1})
         self.assertEqual([(r.id, r.run_id) for r in read_saved_runs(self.folder / "answers.jsonl")],
                          [("a", "a"), ("b", "b"), ("c", "c"), ("d", "d"), ("e", "e"), ("f", "f")])
         self.assertTrue((self.folder / "summary.json").is_file())
+
+    def test_a_clarifying_question_is_its_own_outcome_and_a_scripted_reply_continues_it_once(self):
+        asked = saved("a1", outcome="needs_detail", calls=[call(1.0)], elapsed=2.0)
+        asked.detail_kind = "place"
+        answer = FakeAnswer({
+            "question a": asked,
+            ("question a", "UK"): saved("a2", cited=CITED, calls=[call(3.0)], elapsed=8.0),
+            "question b": saved("b", outcome="needs_detail"),
+        })
+        summary = run.run_gate([{"id": "a", "question": "question a", "reply": "UK"}, *cases("b")], self.folder, answer)
+        self.assertEqual(answer.asked, ["question a", ("question a", "UK"), "question b"])
+        rows = read_rows(self.folder / "results.jsonl")
+        self.assertEqual([(r["id"], r["outcome"]) for r in rows], [("a", "cited_answer"), ("b", "needs_detail")])
+        # The continued question's wait and model calls include the clarifying run's.
+        self.assertEqual((rows[0]["asked_for"], rows[0]["reply"], rows[0]["seconds"]), ("place", "UK", 10.0))
+        self.assertEqual(rows[0]["tokens"]["input"], 2000)
+        self.assertEqual(summary["outcomes"]["needs_detail"], 1)
+        self.assertEqual([r.run_id for r in read_saved_runs(self.folder / "answers.jsonl")], ["a1", "a2", "b"])
+        self.assertIn("Reply: UK", (self.folder / "review.md").read_text())
 
     def test_waits_are_reported_per_step_and_in_total_with_the_median_against_the_target(self):
         answer = FakeAnswer({
