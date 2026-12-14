@@ -1,14 +1,13 @@
 """Build the public index: the full index without the publishers whose text may not go on a public site.
 
-Which publishers are allowed is read from the `public_index` field of each entry in `sources.json`; a publisher
-without `"public_index": true` is left out, as the AWS index bundle also reads it. Nothing is re-exported or re-embedded:
-the public corpus is the full corpus minus those passages (same IDs, same bytes), and the public collection's
+Which publishers are allowed is read from the source registry (`scripts.sources.registry.public_publishers`), as
+the AWS index bundle also reads it: a publisher without a licence, a credit line and `"public_index": true` is left
+out. Nothing is re-exported or re-embedded: the public corpus is the full corpus minus those passages (same IDs, same bytes), and the public collection's
 vectors are copied from the full collection by passage ID.
 """
 
 from contextlib import closing
 from itertools import batched
-import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -17,11 +16,6 @@ from filelock import FileLock
 
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import build_keyword_index
-
-
-def public_publishers(registry: Path) -> set[str]:
-    """The source IDs marked `"public_index": true` in the source registry."""
-    return {source["id"] for source in json.loads(registry.read_text())["sources"] if source.get("public_index") is True}
 
 
 def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:

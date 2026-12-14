@@ -11,10 +11,11 @@ import chromadb
 import numpy as np
 from chromadb.config import Settings
 
-from scripts.indexing.public import build_public_index, matching_collection, public_publishers
+from scripts.indexing.public import build_public_index, matching_collection
 from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages
 from scripts.retrieval.index import INDEXES, serves
 from scripts.retrieval.keyword import keyword_index_path, search_bm25
+from scripts.sources.registry import public_publishers
 from tests.offline_search import WordCounts, passage, tiny_index
 
 
@@ -36,7 +37,9 @@ class PublicPublisherTests(unittest.TestCase):
         self.assertTrue(serves(full.publishers, "boe"))
 
     def test_an_unmarked_publisher_is_left_out(self):
-        registry = {"sources": [{"id": "a", "public_index": True}, {"id": "b", "public_index": False}, {"id": "c"}]}
+        licence = {"licence": "Public domain", "credit": "Source"}
+        registry = {"sources": [{"id": "a", "public_index": True, **licence}, {"id": "b", "public_index": False, **licence},
+                                {"id": "c", **licence}]}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sources.json"
             path.write_text(json.dumps(registry))

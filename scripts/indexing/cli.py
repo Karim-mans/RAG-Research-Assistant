@@ -20,12 +20,13 @@ from scripts.ingestion.sections import source_location
 from scripts.ingestion.storage import ROOT
 from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages
 from scripts.retrieval.index import public_corpus_path, public_index
+from scripts.sources.registry import public_publishers
 from scripts.retrieval.hybrid import CANDIDATES, RESULTS, hybrid_search
 from scripts.retrieval.keyword import TOKEN_OPTIONS, build_keyword_index, keyword_hits, keyword_index_path, open_keyword_index
 
 from .embeddings import COLLECTION, MODEL, article_embedder, index_passages
 from .export import export_corpus
-from .public import build_public_index, matching_collection, public_publishers
+from .public import build_public_index, matching_collection
 from .summaries import summarize_source
 
 

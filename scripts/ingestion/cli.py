@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 import sqlite3
 
+from scripts.sources.registry import REGISTRY, LicenceError, check_server_source
+
 from .common import Collection, fetch, paced
 from .evidence import prepare_files
 from .pdf_tables import prepare_tables
@@ -38,13 +40,16 @@ def extract(db, data_dir, source=None):
         f" {failed} pages failed; run --extract-tables again to retry them." if failed else ""), flush=True)
 
 
-def refresh(source, since, until, db_path, *, recent=False):
+def refresh(source, since, until, db_path, *, recent=False, server=False, registry=REGISTRY):
     """Run the source's collector, prepare its files, then extract the tables in that source's PDFs.
 
-    Every collector module exposes collect(run); feeds also expose recent(run).
+    Every collector module exposes collect(run); feeds also expose recent(run). On the server a source must first
+    pass the licence gate in the source registry; a local run does not consult it.
     """
     if source not in SOURCES:
         raise ValueError(f"Unknown source: {source}")
+    if server:
+        check_server_source(source, registry)
     collector = import_module(f"scripts.ingestion.collectors.{source}")
     if recent and not hasattr(collector, "recent"):
         raise ValueError(f"{source} has no current feed to collect.")
@@ -112,6 +117,9 @@ def main():
                        help="Prepare downloaded files that lack a snapshot, without collecting. Runs locally.")
     modes.add_argument("--extract-tables", action="store_true",
                        help="Extract table rows on every PDF page without saved rows. Runs locally and can take hours.")
+    parser.add_argument("--server", action="store_true",
+                        help="Run as the server's unattended job: refuse a source whose licence, credit line or "
+                             "public display flag is missing in sources.json, or whose public display is not allowed")
     parser.add_argument("--db", type=Path, default=ROOT / "data/eia.sqlite3",
                         help="SQLite database. Supplementary files are saved alongside it.")
     args = parser.parse_args()
@@ -140,5 +148,8 @@ def main():
     until = args.until or date.today()
     if args.since and args.since > until:
         parser.error("--since must be on or before --until")
-    refresh(args.source, args.since, until, args.db, recent=args.recent)
+    try:
+        refresh(args.source, args.since, until, args.db, recent=args.recent, server=args.server)
+    except LicenceError as error:
+        parser.exit(2, f"{error}\n")
 

@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.indexing.embeddings import COLLECTION
-from scripts.indexing.public import public_publishers
 from scripts.ingestion.storage import ROOT
+from scripts.sources.registry import public_publishers
 
 from .corpus import corpus_path
 from .keyword import ARCHIVE, keyword_index_path
@@ -54,7 +54,7 @@ def public_index(archive: Path, registry=ROOT / "sources.json") -> SearchIndex:
     `python -m scripts.indexing --build-public`. Lookups by reference read the full archive but refuse the others.
     """
     return SearchIndex("public", archive, keyword_index_path(_public_name(archive)), f"{COLLECTION}-public",
-                       archive.parent / "chroma", frozenset(public_publishers(registry)))
+                       archive.parent / "chroma", public_publishers(registry))
 
 
 FULL = archive_index(ARCHIVE)

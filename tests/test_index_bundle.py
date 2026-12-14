@@ -46,7 +46,8 @@ def fixture_index(root, publishers=PASSAGES):
 
 def registry(root, public=("eia_news", "ons")):
     path = root / "sources.json"
-    sources = [{"id": s, "public_index": s in public} for s in ("eia_news", "ons", "boe")]
+    sources = [{"id": s, "licence": "Public domain", "credit": s, "public_index": s in public}
+               for s in ("eia_news", "ons", "boe")]
     path.write_text(json.dumps({"sources": sources}))
     return path
 

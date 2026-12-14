@@ -2,6 +2,10 @@
 
 Run collector commands from the repository root. The [source inventory](../sources.json) lists publisher URLs, coverage, and publication history. Use `uv run python -m scripts.ingestion --help` for the available source IDs.
 
+## Licence gate
+
+Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index and its bundle read the same fields, as will the site's Sources page.
+
 ## Find a collector
 
 Each [collector module](../scripts/ingestion/collectors/) has the same name as its source ID. `eia_news.py` handles Today in Energy articles, `eia_steo.py` handles Short-Term Energy Outlook editions, and `ons.py` handles ONS inflation releases. The same command accepts all eight sources. This example collects Federal Reserve releases for January 2025.
