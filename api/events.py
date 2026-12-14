@@ -269,7 +269,8 @@ def read_only_health(path: Path) -> list[dict]:
 
 def read_only_ingestion(path: Path) -> list[dict]:
     """Every daily ingestion run, oldest first, as the daily run's report step wrote it (scripts/daily/report.py) into
-    its own table of this file; the store is opened read-only. Coverage is left out: the sources page shows it."""
+    its own table of this file; the store is opened read-only. Coverage is left out: the sources page shows it. The
+    columns are report.py's SCHEMA, and `added` is one of its JSON_COLUMNS."""
     if not Path(path).is_file():
         return []
     db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)

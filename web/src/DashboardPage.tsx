@@ -53,6 +53,8 @@ export function DashboardPage() {
     }
   }
 
+  const last = figures?.ingestion.last ?? null;
+
   return (
     <main className="dashboard">
       <h1>Dashboard</h1>
@@ -183,20 +185,19 @@ export function DashboardPage() {
             </tbody>
           </table>
           <h2>Ingestion</h2>
-          {figures.ingestion.last === null ? <p>No ingestion run recorded yet.</p> : (
+          {last === null ? <p>No ingestion run recorded yet.</p> : (
             <>
               <table aria-label="Last ingestion run">
                 <tbody>
-                  <tr><th scope="row">Started (UTC)</th><td>{orDash(figures.ingestion.last.started_at, minute)}</td></tr>
-                  <tr><th scope="row">Ended (UTC)</th><td>{orDash(figures.ingestion.last.ended_at, minute)}</td></tr>
+                  <tr><th scope="row">Started (UTC)</th><td>{orDash(last.started_at, minute)}</td></tr>
+                  <tr><th scope="row">Ended (UTC)</th><td>{orDash(last.ended_at, minute)}</td></tr>
                   <tr>
                     <th scope="row">Status</th>
-                    <td>{label(figures.ingestion.last.status)}
-                      {figures.ingestion.last.step && ` at ${figures.ingestion.last.step}: ${figures.ingestion.last.reason}`}</td>
+                    <td>{label(last.status)}{last.step && ` at ${last.step}`}{last.reason && `: ${last.reason}`}</td>
                   </tr>
-                  <tr><th scope="row">Documents added</th><td>{figures.ingestion.last.documents_added ?? "–"}</td></tr>
-                  <tr><th scope="row">Passages embedded</th><td>{figures.ingestion.last.passages_embedded ?? "–"}</td></tr>
-                  <tr><th scope="row">Spend</th><td>{orDash(figures.ingestion.last.spend_usd, dollars)}</td></tr>
+                  <tr><th scope="row">Documents added</th><td>{last.documents_added ?? "–"}</td></tr>
+                  <tr><th scope="row">Passages embedded</th><td>{last.passages_embedded ?? "–"}</td></tr>
+                  <tr><th scope="row">Spend</th><td>{orDash(last.spend_usd, dollars)}</td></tr>
                 </tbody>
               </table>
               <table aria-label="Added per source">
@@ -204,7 +205,7 @@ export function DashboardPage() {
                   <tr><th>Source</th><th>Documents added</th><th>Documents checked</th><th>Files</th></tr>
                 </thead>
                 <tbody>
-                  {Object.entries(figures.ingestion.last.added).map(([source, counts]) => (
+                  {Object.entries(last.added).map(([source, counts]) => (
                     <tr key={source}>
                       <th scope="row">{source}</th><td>{counts.documents ?? 0}</td><td>{counts.checked ?? 0}</td>
                       <td>{counts.files ?? 0}</td>

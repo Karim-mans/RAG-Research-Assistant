@@ -34,5 +34,13 @@ class IngestionTests(DashboardCase):
                          [("daily-20261215T030000Z", "capped", "embed"),
                           ("daily-20261212T030000Z", "failed", "collect")])
 
+    def test_a_busy_run_that_never_started_is_a_failure_but_does_not_hide_the_last_run(self):
+        IngestionRuns(self.store).add(SUCCEEDED)
+        IngestionRuns(self.store).add({"status": "busy", "error": "Another run holds the archive."})
+        ingestion = self.ingestion()
+        self.assertEqual(ingestion["last"]["version"], "daily-20261214T030000Z")
+        self.assertEqual([(run["status"], run["reason"]) for run in ingestion["failures"]],
+                         [("busy", "Another run holds the archive.")])
+
     def test_with_no_runs_recorded_there_is_no_last_run(self):
         self.assertEqual(self.ingestion(), {"last": None, "failures": []})

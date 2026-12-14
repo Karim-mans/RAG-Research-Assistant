@@ -142,10 +142,13 @@ RECENT_FAILURES = 10
 
 
 def ingestion(runs: list[dict]) -> dict:
-    """The last daily ingestion run, with what it added per source, and the latest runs that did not succeed
-    (failed, capped, busy, interrupted, blocked...), newest first."""
+    """The last daily ingestion run that started, with what it added per source, and the latest runs that did not
+    succeed (failed, capped, busy, interrupted, blocked...), newest first. A busy run never started (another held the
+    archive), so it is listed as a failure but does not hide the last run that did; the last run, if it failed, is
+    also the first failure."""
+    started = [run for run in runs if run["started_at"]]
     failures = [run for run in reversed(runs) if run["status"] != "succeeded"]
-    return {"last": runs[-1] if runs else None, "failures": failures[:RECENT_FAILURES]}
+    return {"last": started[-1] if started else None, "failures": failures[:RECENT_FAILURES]}
 
 
 def utc_today() -> str:
