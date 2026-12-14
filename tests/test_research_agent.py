@@ -601,7 +601,8 @@ class SearchToolTests(unittest.TestCase):
     def setUp(self):
         self.run, self.calls = monitoring.AgentRun("test"), []
         self.run.retrievals = 1  # the search node counts the first search before the tool runs
-        ctx = SimpleNamespace(collection="collection", keywords="keywords", filters=None, reranker="reranker", run=self.run)
+        ctx = SimpleNamespace(collection="collection", keywords="keywords", filters=None, reranker="reranker", run=self.run,
+                              publishers=None)
         state = {"messages": [HumanMessage("Compare A with B?"), AIMessage("Searching.")]}
         self.config = {"configurable": {"research_context": ctx, "research_state": state}}
         self.enterContext(patch.object(tools, "shown_passages", side_effect=self.search_module))
