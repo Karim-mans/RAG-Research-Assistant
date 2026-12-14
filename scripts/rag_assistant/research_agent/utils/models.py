@@ -26,6 +26,13 @@ def set_escalation_model(name):
     """
     os.environ["RAG_ESCALATION_MODEL"] = name or ""
 
+
+def set_scope_check(on):
+    """Turn the scope check on or off for this process. Evals other than the quality gate turn it off, so they
+    make no extra paid call per question; the API and the gate keep it, as they measure what a visitor gets."""
+    os.environ["RAG_SCOPE_CHECK"] = "on" if on else "off"
+
+
 llm = ChatOpenAI(
     model=ANSWER_MODEL,
     api_key=lambda: os.environ["OPENAI_API_KEY"],

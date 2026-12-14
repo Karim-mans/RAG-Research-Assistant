@@ -100,7 +100,7 @@ class SecurityPatternTests(unittest.TestCase):
         hosted.assert_called_once_with("research_agent.summary", inputs={}, run_id=result.run_id)
         counters = hosted.return_value.__enter__.return_value.end.call_args.kwargs["outputs"]
         self.assertEqual(set(counters), {
-            "event", "timestamp", "run_id", "model", "escalated", "outcome", "elapsed_ms", "retrievals",
+            "event", "timestamp", "run_id", "model", "escalated", "outcome", "scope_check", "elapsed_ms", "retrievals",
             "citation_repairs", "search_nudges", "bm25_ms", "vector_ms", "rerank_calls", "rerank_ms", "rerank_search_units", "model_calls", "calls_with_usage",
             "input_tokens", "output_tokens", "model_ms",
         })

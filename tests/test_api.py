@@ -223,6 +223,51 @@ class ApiTests(ApiCase):
         self.assertEqual(assistant.calls, [])
 
 
+class SharedAnswerTests(ApiCase):
+    """A shared answer is read from the run store by its ID: no run, no model call."""
+
+    def test_a_shared_answer_is_read_from_the_run_store_without_a_model_call(self):
+        # A run saved by an earlier process: the fake assistant has no runs, so any call to it would fail.
+        store = RunStore(self.folder / "runs.sqlite3")
+        store.start("ask-1", "How did US gas stocks change?")
+        store.finish("ask-1", cited_run())
+        assistant = FakeAssistant()
+        response = self.client(assistant).get("/api/answers/ask-1")
+        self.assertEqual(response.status_code, 200, response.text)
+        shared = response.json()
+        self.assertEqual((shared["id"], shared["question"], shared["kind"], shared["gap"]),
+                         ("ask-1", "How did US gas stocks change?", "answer", "No figure for March."))
+        self.assertEqual(shared["claims"][0]["citations"][0]["publisher"],
+                         "U.S. Energy Information Administration (EIA), Today in Energy")
+        self.assertEqual(assistant.calls, [])
+
+    def test_only_a_cited_answer_is_shared_and_refusals_declines_and_citation_failures_are_not_found(self):
+        store = RunStore(self.folder / "runs.sqlite3")
+        declined = SavedRun(run_id="run-declined", question="q", outcome="over_length", actual_answer=OVER_LENGTH)
+        for ask_id, run in (("ask-refusal", refusal_run()), ("ask-failure", citation_failure_run()),
+                            ("ask-declined", declined)):
+            store.start(ask_id, "q")
+            store.finish(ask_id, run)
+        client = self.client(FakeAssistant())
+        for ask_id in ("ask-refusal", "ask-failure", "ask-declined"):
+            response = client.get(f"/api/answers/{ask_id}")
+            self.assertEqual(response.status_code, 404, ask_id)
+            self.assertEqual(response.json()["status"], "not_found")
+            self.assertNotIn(INSUFFICIENT, response.text)
+
+    def test_an_unknown_running_or_failed_id_is_not_found(self):
+        store = RunStore(self.folder / "runs.sqlite3")
+        client = self.client(FakeAssistant())
+        store.start("ask-running", "q")
+        store.start("ask-failed", "q")
+        store.fail("ask-failed", "boom")
+        for ask_id in ("nope", "ask-running", "ask-failed"):
+            response = client.get(f"/api/answers/{ask_id}")
+            self.assertEqual(response.status_code, 404, ask_id)
+            self.assertEqual(response.json()["status"], "not_found")
+            self.assertNotIn("boom", response.text)
+
+
 PASSAGE = "Working gas in storage rose 5 percent to 2,100 Bcf"
 PROMPT = "You are a research assistant. Cite every claim."
 QUERY = "secret query wording about storage"

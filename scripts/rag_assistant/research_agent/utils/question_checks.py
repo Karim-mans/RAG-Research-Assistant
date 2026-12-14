@@ -6,9 +6,20 @@ search. Each refusal is a named outcome on the saved run, so refusals can be cou
 """
 
 from collections.abc import Callable
+from concurrent.futures import Future, TimeoutError as Pending
 from dataclasses import dataclass
+import logging
+from threading import Thread
+from time import perf_counter
+from typing import Literal
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel
 
 from scripts.security_patterns import has_instruction_override, redact_pii
+
+from .models import ANSWER_MODEL
+from .prompts import SCOPE_INSTRUCTIONS
 
 # The longest benchmark question (pilot, development, validation, release and visitor; 110 questions) is 186
 # characters (california-batteries) and the median 120. 1,000 characters is over five times the longest, room for
@@ -38,8 +49,9 @@ CHECKS = (
           "Question declined."),
 )
 
-# Outcomes of a question refused before any model call: such a run has nothing to review or investigate.
-REFUSED_OUTCOMES = frozenset(check.outcome for check in CHECKS)
+# Outcomes of a refused question: such a run has nothing to review or investigate. All but out_of_scope are
+# refused before any model call.
+REFUSED_OUTCOMES = frozenset({*(check.outcome for check in CHECKS), "out_of_scope"})
 
 
 def refusal(question: str, prompt: str) -> Check | None:
@@ -51,3 +63,72 @@ def saved_question(question: str) -> str:
     """The question as a run saves it: redacted, then cut to the cap so a padded question is not stored whole."""
     question = redact_pii(question)
     return question if len(question) <= MAX_QUESTION_CHARS else question[:MAX_QUESTION_CHARS] + "…"
+
+
+# The scope check: one call to the default model, started with the run so it overlaps the first decision and
+# search, and read once the first search is done. Out of scope ends the run there. A check that fails or is not
+# back in time lets the run go on: the answer is still only claims with verified quotes from the archive.
+OUT_OF_SCOPE = ("Sorry, that request is outside what this assistant does: it answers questions from published "
+                "energy and economic sources.")
+# How long the run waits for the verdict once its first search is done (by then the check has usually answered).
+SCOPE_WAIT_SECONDS = 10
+
+logger = logging.getLogger(__name__)
+
+
+class ScopeVerdict(BaseModel):
+    verdict: Literal["in_scope", "out_of_scope"]
+
+
+def check_scope(question: str, model) -> dict:
+    """Ask the model whether the (screened) question is in scope: the verdict and the call's reported tokens."""
+    structured = model.with_structured_output(ScopeVerdict, method="json_schema", strict=True, include_raw=True)
+    reply = structured.invoke([SystemMessage(content=SCOPE_INSTRUCTIONS), HumanMessage(content=question)])
+    if reply["parsed"] is None:
+        raise ValueError("The scope check returned no verdict.")
+    usage = reply["raw"].usage_metadata or {}
+    return {"verdict": reply["parsed"].verdict, "input_tokens": usage.get("input_tokens"),
+            "output_tokens": usage.get("output_tokens")}
+
+
+def start_scope_check(check: Callable[[str], dict], question: str) -> Future:
+    """Run check(question) on its own thread; the run carries on and reads the verdict later.
+
+    A daemon thread, so a check still waiting on the provider when the run is over never holds up the process's
+    exit (a ThreadPoolExecutor's worker is joined at exit).
+    """
+    pending = Future()
+
+    def timed():
+        started = perf_counter()
+        try:
+            result = check(question)
+        except Exception as error:  # noqa: BLE001 - handed to the run, which records it
+            pending.set_exception(error)
+        else:
+            pending.set_result({**result, "seconds": round(perf_counter() - started, 3)})
+
+    Thread(target=timed, name="scope-check", daemon=True).start()
+    return pending
+
+
+def scope_verdict(pending: Future, wait: float) -> dict:
+    """The check's result for the saved run; a failure or a late answer is recorded and counts as in scope."""
+    try:
+        result = pending.result(timeout=wait)
+    except Pending:
+        return {"verdict": "timed_out"}
+    except Exception as error:  # noqa: BLE001 - any failure of the check lets the run go on
+        logger.warning("Scope check failed (%s); the run goes on", type(error).__name__)
+        return {"verdict": "failed", "error": type(error).__name__}
+    if result.get("verdict") not in ("in_scope", "out_of_scope"):
+        return {"verdict": "failed", "error": "unknown verdict"}
+    return result
+
+
+def settle_scope_check(run, pending: Future, wait: float) -> dict:
+    """Read the verdict into the run, and count the check's call in the run's model calls and token totals."""
+    run.scope_check = scope_verdict(pending, wait)
+    run.usage.add_call(ANSWER_MODEL, run.scope_check.get("seconds"), run.scope_check.get("input_tokens"),
+                       run.scope_check.get("output_tokens"))
+    return run.scope_check

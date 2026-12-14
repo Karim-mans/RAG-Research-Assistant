@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { askQuestion, followRun } from "./api";
 import { AnswerView } from "./AnswerView";
+import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
 import { SiteFooter } from "./SiteFooter";
@@ -14,8 +15,10 @@ export function App({ retryMs }: { retryMs?: number }) {
   // The verified answer, which grows a claim at a time as the stream delivers it.
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string } | null>(null);
+  // The ID of a run whose cited answer has finished arriving, so it can be shared; null until its end event.
+  const [shareId, setShareId] = useState<string | null>(null);
 
-  function show(event: RunEvent) {
+  function show(id: string, event: RunEvent) {
     if (event.event === "progress") {
       // A reconnected stream replays the run from its start step.
       if (event.data.step === "start") setAnswer(null);
@@ -28,6 +31,9 @@ export function App({ retryMs }: { retryMs?: number }) {
       setAnswer((shown) => shown && { ...shown, claims: [...shown.claims, claim] });
     } else if (event.data.status === "failed") {
       setNotice({ role: "alert", message: event.data.message });
+    } else if (event.data.kind === "answer") {
+      // Only a cited answer is shared; a refusal or a declined question has no link.
+      setShareId(id);
     }
   }
 
@@ -37,11 +43,12 @@ export function App({ retryMs }: { retryMs?: number }) {
     setSteps([]);
     setAnswer(null);
     setNotice(null);
+    setShareId(null);
     try {
       const asked = await askQuestion(question);
       if (asked.status !== "asked") {
         setNotice({ role: asked.status === "busy" ? "status" : "alert", message: asked.message });
-      } else if (!(await followRun(asked.id, show, retryMs))) {
+      } else if (!(await followRun(asked.id, (event) => show(asked.id, event), retryMs))) {
         setNotice({ role: "alert", message: UNREACHABLE });
       }
     } catch {
@@ -67,6 +74,7 @@ export function App({ retryMs }: { retryMs?: number }) {
       {steps.length > 0 && <Steps steps={steps} />}
       {notice && <p role={notice.role} className="notice">{notice.message}</p>}
       {answer && <AnswerView answer={answer} />}
+      {answer && shareId && <ShareLink id={shareId} />}
       <SiteFooter />
     </main>
   );
