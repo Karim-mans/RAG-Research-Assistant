@@ -58,6 +58,16 @@ def _mask_ip(match):
     return "[IP]"
 
 
+# What redact_pii puts in place of each kind of identifier.
+REDACTION_MARKS = ("[EMAIL]", "[SSN]", "[PHONE]", "[CARD]", "[IP]")
+
+
+def was_redacted(text: str) -> bool:
+    """Whether redacted text lost anything to redact_pii. Read from its marks, since the original is not kept; a
+    visitor who types a mark themselves reads as redacted, which only keeps their question off public lists."""
+    return any(mark in text for mark in REDACTION_MARKS)
+
+
 def redact_pii(text: str) -> str:
     """Mask common structured identifiers. Names and free-form addresses need separate review."""
     text = _EMAIL.sub("[EMAIL]", text)

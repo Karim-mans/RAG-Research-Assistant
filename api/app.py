@@ -17,6 +17,7 @@ happened), and after a retry that answered, the new answer the same way as a que
 
 from datetime import date
 from functools import cache, partial
+from itertools import islice
 from typing import Annotated
 import json
 import logging
@@ -39,7 +40,7 @@ from scripts.rag_assistant.research_agent.runner import local_collection, run_qu
 from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
 from scripts.retrieval.index import named_index
 
-from .answer import answer_view, shared_view
+from .answer import answer_view, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
@@ -56,6 +57,8 @@ logger = logging.getLogger(__name__)
 BUSY = "The assistant is busy answering other questions. Please try again shortly."
 FAILED = "Something went wrong while answering this question. Please try again later."
 NO_SHARED_ANSWER = "No shared answer has this ID."
+# The list of shared answers shows the newest this many; older ones stay open by their links.
+SHARED_LIST_LENGTH = 100
 NO_EXAMPLE = "No example answer is set."
 FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
 NO_FEEDBACK = "Feedback can be given on a finished answer."
@@ -446,9 +449,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @app.get("/api/answers")
     def shared_list():
-        """The answers marked for browsing (python -m api.shared), newest first: open to every visitor, capped or not."""
+        """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
+        (python -m api.shared remove): open to every visitor, capped or not."""
+        answers = islice((entry for entry in store.finished_answers() if listable(entry)), SHARED_LIST_LENGTH)
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
-                            for entry in store.shared() if shared_view(entry)]}
+                            for entry in answers]}
 
     @app.get("/api/sources")
     def list_sources():

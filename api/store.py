@@ -51,10 +51,11 @@ SCHEMA += FEEDBACK_TABLE + """;
 -- One feedback per answer that is running or has finished, so a question is retried at most once; a failed
 -- investigation leaves the answer open to a new one.
 CREATE UNIQUE INDEX IF NOT EXISTS one_feedback_per_answer ON feedback (ask_id) WHERE status != 'failed';
--- The answers listed for browsing, marked by hand (python -m api.shared). Kept apart so marking never edits a run.
-CREATE TABLE IF NOT EXISTS shared (
+-- Answers taken off the list of shared answers by hand (python -m api.shared remove). Kept apart so hiding never
+-- edits a run. (Stores made before the shared-list check also hold an unused `shared` table of hand-marked answers.)
+CREATE TABLE IF NOT EXISTS hidden (
     id TEXT PRIMARY KEY REFERENCES runs (id),
-    shared_at TEXT NOT NULL
+    hidden_at TEXT NOT NULL
 );
 """
 # Columns added after the runs table was first created; a store made earlier gains them on opening, its rows reading
@@ -174,21 +175,24 @@ class RunStore:
                              (run_id, run_id, run_id)).fetchone()
         return _entry(row) if row else None
 
-    def share(self, ask_id: str) -> None:
+    def hide(self, ask_id: str) -> bool:
+        """Keep an answer off the shared list; False if it was already hidden."""
         with self._connect() as db:
-            db.execute("INSERT OR IGNORE INTO shared (id, shared_at) VALUES (?, ?)", (ask_id, _now()))
+            return db.execute("INSERT OR IGNORE INTO hidden (id, hidden_at) VALUES (?, ?)",
+                              (ask_id, _now())).rowcount > 0
 
-    def unshare(self, ask_id: str) -> bool:
-        """Take an answer off the shared list; False if it was not on it."""
+    def unhide(self, ask_id: str) -> bool:
+        """Let a hidden answer back on the shared list; False if it was not hidden."""
         with self._connect() as db:
-            return db.execute("DELETE FROM shared WHERE id = ?", (ask_id,)).rowcount > 0
+            return db.execute("DELETE FROM hidden WHERE id = ?", (ask_id,)).rowcount > 0
 
-    def shared(self) -> list[Entry]:
-        """The entries on the shared list, most recently answered first."""
+    def finished_answers(self):
+        """The finished entries not hidden by hand, most recently answered first, read one at a time so a caller
+        that stops early does not decode every saved run."""
         with self._connect() as db:
-            rows = db.execute(f"SELECT {COLUMNS} FROM shared JOIN runs USING (id) "
-                              "ORDER BY finished_at DESC, shared_at DESC").fetchall()
-        return [_entry(row) for row in rows]
+            for row in db.execute(f"SELECT {COLUMNS} FROM runs WHERE status = 'finished' "
+                                  "AND id NOT IN (SELECT id FROM hidden) ORDER BY finished_at DESC, rowid DESC"):
+                yield _entry(row)
 
 
     # The run location the graph's steps are given: has, load, save and folder, by the saved run's own run_id.
