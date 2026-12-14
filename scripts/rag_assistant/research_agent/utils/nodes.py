@@ -182,7 +182,8 @@ def finish(state: State, runtime: Runtime[AgentContext]):
     run = runtime.context.run
     call = state["messages"][-1].tool_calls[0]
     try:
-        draft, cited = invoke_tool(tools.finish_answer, call, state, runtime.context)
+        # A citation may move to a table passage no search returned; it joins the evidence, so the run saves it.
+        draft, cited, moved = invoke_tool(tools.finish_answer, call, state, runtime.context)
         cited = screened(cited)
         answer = render(cited)
         if has_instruction_override(answer):
@@ -195,7 +196,7 @@ def finish(state: State, runtime: Runtime[AgentContext]):
                             "outcome": "cited_answer" if draft.claims else "insufficient_evidence"}
             scope = ", ".join(sorted({s.get("source_id") or "the requested editions" for s in run.searches.values()}))
             return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
-                    "trace": ["Asked for one search without filters before finishing."]}
+                    "trace": ["Asked for one search without filters before finishing."], "evidence": moved}
         run.outcome = "cited_answer" if draft.claims else "insufficient_evidence"
     except ValueError as error:
         if not run.citation_repairs:
@@ -209,4 +210,5 @@ def finish(state: State, runtime: Runtime[AgentContext]):
         run.outcome = "citation_failure"
         answer, cited = "The model could not produce verifiable citations for this answer.", None
     # Graph state holds the cited answer as a plain dict, as runs save it.
-    return {"answer": answer, "cited": cited and cited.to_dict(), "trace": ["Finish answer."]}
+    return {"answer": answer, "cited": cited and cited.to_dict(), "trace": ["Finish answer."],
+            "evidence": moved if cited else {}}

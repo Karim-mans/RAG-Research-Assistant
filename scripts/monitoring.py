@@ -19,6 +19,7 @@ from langsmith.utils import tracing_is_enabled
 from openai import APIError
 
 from scripts.retrieval.search import NO_EDITION
+from scripts.security_patterns import evidence_for_model
 
 
 logger = logging.getLogger("rag.monitoring")
@@ -55,6 +56,17 @@ class RetrievedContext(BaseCallbackHandler):
             elif ref == "message" and isinstance(entry, str) and NO_EDITION in entry:
                 self.passages[entry] = entry
         return refs
+
+    def cited_unshown(self, found):
+        """Record cited passages ({ref: source}) that no model call saw, screened like the rest and marked.
+
+        The citation check can cite a passage the model never read: a table value quoted from a PDF page's row
+        cites the table passage holding that row. Saving it lets the investigator and readers of the run open it.
+        """
+        for ref, source in found.items():
+            view = None if ref in self.passages else evidence_for_model(source)
+            if view:
+                self.passages[ref] = f"[{ref}] {json.dumps({**view, 'shown_to_model': False}, ensure_ascii=False)}"
 
 
 @dataclass

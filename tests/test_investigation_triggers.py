@@ -513,6 +513,15 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertEqual(seen.model_contexts, {"call-1": {"ordered_evidence": []},
                                                "call-2": {"ordered_evidence": ["P2", "P1"]}})
 
+    def test_a_cited_passage_the_model_never_saw_is_recorded_once_and_marked(self):
+        seen = RetrievedContext()
+        reply = ToolMessage(tool_call_id="search", content=json.dumps({"P1": {"text": "one"}}))
+        seen.on_chat_model_start({}, [[HumanMessage(content="question"), reply]])
+        seen.cited_unshown({"P1": {"text": "one"}, "P2": {"text": "two", "title": "Table", "summary": "model-written"}})
+        self.assertEqual(seen.passages, {"P1": '[P1] {"text": "one"}',
+                                         "P2": '[P2] {"title": "Table", "text": "two", "shown_to_model": false}'})
+        self.assertEqual(seen.model_contexts["call-1"]["ordered_evidence"], ["P1"])
+
     def test_recorded_context_keeps_missing_month_notes(self):
         seen = RetrievedContext()
         note = "2025-03: no indexed edition from bls reports on this month"

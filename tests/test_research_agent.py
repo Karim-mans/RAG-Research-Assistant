@@ -174,6 +174,46 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("index", row)
         self.assertIsNone(row["archive"])
 
+    def test_a_citation_moved_to_a_table_row_is_saved_in_the_context(self):
+        from scripts.rag_assistant.investigator_agent.utils import tools as investigator
+        from scripts.retrieval.corpus import Passage, save_corpus
+        from scripts.retrieval.keyword import build_keyword_index
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        index = SearchIndex("full", root / "a.sqlite3", root / "a.bm25s" / "CURRENT", "passages", root / "chroma")
+        sqlite3.connect(index.archive).close()
+        meta = {**self.meta, "source_id": "bls", "pdf_page": 36}
+        page = {**meta, "section": "page-36", "evidence_type": "pdf_text", "locator": "PDF p. 36"}
+        table = {**meta, "section": "page-36-table-1", "table": 1, "evidence_type": "pdf_table",
+                 "locator": "PDF p. 36, detected table 1, row 26"}
+        page_text = "CPI · PDF p. 36\n\nPremiums: Motor vehicle insurance.......... 3.015 11.3"
+        save_corpus(root / "a.passages.sqlite3", [
+            Passage("bls:cpi:2:abc:page-36.5", page_text, page),
+            Passage("bls:cpi:2:abc:page-36-table-1.26", "CPI · PDF p. 36, table 1\n\nCategory / Motor vehicle insurance "
+                    "| Weight / 3.015 | Change / 11.3", table)])
+        build_keyword_index(index.keywords, root / "a.passages.sqlite3")
+        self.collection.query.return_value = {"ids": [["bls:cpi:2:abc:page-36.5"]], "documents": [[page_text]],
+                                              "metadatas": [[page]], "distances": [[0.25]]}
+        self.mock_model()
+        claim = dict(statement="Insurance rose 11.3%.", ref="P2.page-36.5", table_value=True,
+                     quote="Motor vehicle insurance.......... 3.015 11.3")
+        self.invoke.side_effect = [first_search(query="premiums"),
+                                   response("finish_answer", claims=[claim], limitation=None)]
+        saved = run_question("How fast did car insurance rise?", collection=self.collection, index=index)
+        self.assertEqual(saved.outcome, "cited_answer")
+        self.assertIn("[P2.page-36-table-1.26]", saved.actual_answer)
+        # The model saw only the page (the patched model reports no context); the table passage it was cited on is
+        # saved too, once, marked as never shown.
+        self.assertEqual([entry.partition("]")[0] for entry in saved.context], ["[P2.page-36-table-1.26"])
+        self.assertIs(saved.passages()["P2.page-36-table-1.26"]["shown_to_model"], False)
+        runs = root / "runs"
+        runs.mkdir()
+        (runs / "answers.jsonl").write_text(json.dumps(saved.to_row()), encoding="utf-8")
+        with patch.dict(os.environ, RAG_EVAL_RUN_DIR=str(runs)):
+            found = investigator.get_model_context.invoke({"run_id": saved.run_id, "ref": "P2.page-36-table-1.26"})
+        self.assertEqual((found["status"], found["passage"]["shown_to_model"]), ("found", False))
+        self.assertIn("11.3", found["passage"]["text"])
+
     def test_model_can_expand_evidence_and_cite_the_exact_snapshot(self):
         self.mock_model()
         with tempfile.TemporaryDirectory() as tmp:

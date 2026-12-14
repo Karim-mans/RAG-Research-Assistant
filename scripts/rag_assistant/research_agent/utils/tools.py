@@ -121,14 +121,13 @@ def read_workbook_cells(ref: str, sheet: str, ranges: list[str], config: Runnabl
     return EvidenceResult(f"read_workbook_cells for {ref}", {refs.expansion_ref(ref, refs.CELLS, ctx.run.retrievals - 1): cells})
 
 
-def page_table_lookup(ctx):
+def page_table_lookup(ctx, found):
     """page_tables for the citation check: a cited PDF page's table passages, read from the index's keyword catalog.
 
     A table value quoted from a page's dotted row then cites the table passage holding that row. Each page is read
-    once per check; the catalog is the index's own, so it never holds a publisher the index leaves out.
+    once per check and kept in found ({page ref: {ref: record}}); the catalog is the index's own, so it never holds a
+    publisher the index leaves out.
     """
-    found = {}
-
     def tables(ref, source):
         if ref not in found:
             found[ref] = {}
@@ -142,8 +141,13 @@ def page_table_lookup(ctx):
 
 
 def render_finish(config, draft):
+    """The draft, its cited answer, and the table passages a citation moved to that no search or read returned."""
     sources = config["configurable"]["research_state"]["evidence"]
-    return draft, cite(draft, sources, page_table_lookup(config["configurable"]["research_context"]))
+    found = {}
+    cited = cite(draft, sources, page_table_lookup(config["configurable"]["research_context"], found))
+    moved = {ref: table for tables in found.values() for ref, table in tables.items()
+             if cited and ref in cited.sources and ref not in sources}
+    return draft, cited, moved
 
 
 @tool(args_schema=Finish)
