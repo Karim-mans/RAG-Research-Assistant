@@ -63,6 +63,7 @@ def collect_answer(case_id, case, model, collection, custom, *, archive=None):
         "question": case["question"],
         "expected_answer": case["expected_answer"],
         "actual_answer": response.answer,
+        "cited": response.cited and response.cited.to_dict(),
         "context": list(seen.passages.values()),
         "run_id": response.run_id,
         "tool_calls": response.tool_calls,

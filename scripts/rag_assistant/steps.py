@@ -37,7 +37,8 @@ def answer(graph, question, run, reference_answer=None, *, hint=None, retry_of=N
     if run.outcome == "security_decline":
         return asdict(response)
     row = {"id": response.run_id, "run_id": response.run_id, "question": redact_pii(question),
-           "actual_answer": response.answer, "expected_answer": redact_pii(reference_answer.strip()) if reference_answer else None,
+           "actual_answer": response.answer, "cited": response.cited and response.cited.to_dict(),
+           "expected_answer": redact_pii(reference_answer.strip()) if reference_answer else None,
            "answer_model": response.model, "outcome": run.outcome, "tool_calls": response.tool_calls,
            "context": list(seen.passages.values()),
            "coverage": run.coverage, "searches": run.searches, "model_contexts": seen.model_contexts, "model_calls": run.usage.model_calls,
@@ -143,13 +144,13 @@ def retry_request(run_id, investigation):
         logger.warning("Retry hint withheld for %s", run_id)
         return None
     return {"retry_of": run_id, "stage": diagnosis["stage"], "hint": redact_pii(hint),
-            "first_answer": row["actual_answer"]}
+            "first_answer": row["actual_answer"], "first_cited": row.get("cited")}
 
 
 def saved_answer(run_id):
     """A saved run's answer as the graph returns it."""
     row = read_rows(live_folder(run_id) / "answers.jsonl")[0]
-    return {"answer": row["actual_answer"], "run_id": row["run_id"], "model": row["answer_model"],
+    return {"answer": row["actual_answer"], "cited": row.get("cited"), "run_id": row["run_id"], "model": row["answer_model"],
             "tool_calls": row.get("tool_calls") or []}
 
 

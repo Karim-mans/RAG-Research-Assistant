@@ -16,7 +16,7 @@ from openai import OpenAI
 
 from scripts import monitoring
 from scripts.rag_assistant.research_agent.runner import ask
-from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
+from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT, render
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 from scripts.rag_assistant.research_agent.utils.objects import Finish, Search
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
@@ -190,6 +190,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual((summary["outcome"], summary["citation_repairs"]), ("citation_failure", 1))
         self.assertIn("could not produce verifiable citations", result.answer)
         self.assertNotIn("Storage rose", result.answer)
+        self.assertIsNone(result.cited)
         self.assertIn("citation correction", result.trace[-2])
 
     def test_citation_repair_identifies_the_source_and_accepts_a_corrected_quote(self):
@@ -219,6 +220,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.collection.query.call_count, MAX_RETRIEVALS)
         self.assertEqual(self.llm.bind_tools.call_args.kwargs["tool_choice"], "finish_answer")
         self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertIsNone(result.cited)
 
     def test_filtered_searches_get_one_open_search_before_giving_up(self):
         from scripts.rag_assistant.research_agent.utils.nodes import OPEN_SEARCH
@@ -261,6 +263,13 @@ class AgentTests(unittest.TestCase):
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (0, "cited_answer"))
         self.assertIn("Evidence gap: The regional split was not found.", result.answer)
+        cited = result.cited
+        self.assertEqual(cited.claims, [{"statement": "Working gas stocks increased.",
+                                         "citations": [{"ref": "P2.1", "quote": "Working gas stocks increased."}]}])
+        self.assertEqual(cited.gap, "The regional split was not found.")
+        self.assertEqual(cited.sources["P2.1"], {"title": "Gas storage", "date": "2026-11-18", "snapshot_id": 2,
+                                                 "locator": "paragraphs 2–2", "url": "https://example.com/gas"})
+        self.assertEqual(result.answer, render(cited))
 
     def test_a_failed_reply_after_the_open_search_returns_the_earlier_draft(self):
         self.mock_model()
@@ -292,6 +301,7 @@ class AgentTests(unittest.TestCase):
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
         self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertIsNone(result.cited)
         self.assertIn("the earlier draft is returned", result.trace[-1])
 
     def test_the_schema_offers_only_real_publishers(self):
@@ -458,6 +468,22 @@ class AgentTests(unittest.TestCase):
         self.assertIn("Coverage check → revise.", result.trace)
         self.assertNotIn("Evidence gap:", result.answer)
 
+    def test_a_coverage_gap_on_a_refusal_is_a_cited_answer_without_claims(self):
+        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="on"))
+        self.mock_model()
+        needs = [{"detail": "Level of gas stocks", "cpi_publisher": None, "month": None}]
+        self.invoke.side_effect = [
+            first_search(query="gas stocks", needs=needs),
+            response("finish_answer", claims=[], limitation=None),
+            response("assess_coverage", findings=[{"part": 0, "status": "missing", "support": []}], followup=None),
+            response("finish_answer", claims=[], limitation=None,
+                     resolutions=[{"part": 0, "status": "unresolved", "support": []}]),
+        ]
+        result = ask("How high are gas stocks?", self.collection, Path("."))
+        gap = "Could not verify from the retrieved evidence: Level of gas stocks."
+        self.assertEqual(result.answer, INSUFFICIENT + "\nEvidence gap: " + gap)
+        self.assertEqual((result.cited.claims, result.cited.gap, result.cited.sources), ([], gap, {}))
+
     def test_coverage_uses_metadata_for_a_reported_missing_edition(self):
         from scripts.rag_assistant.research_agent.utils.coverage import check
 
@@ -533,6 +559,7 @@ class AgentTests(unittest.TestCase):
         result = ask("Gas storage?", self.collection, Path("."))
         self.invoke.assert_not_called()
         self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertIsNone(result.cited)
 
 
 class SearchToolTests(unittest.TestCase):

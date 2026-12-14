@@ -4,8 +4,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from scripts.retrieval.refs import REF_IN_TEXT
-
 
 class Diagnosis(BaseModel):
     stage: Literal["retrieval", "reranking", "answer_citation", "evaluation",
@@ -43,6 +41,7 @@ class RunTrace(BaseModel):
     run_id: str = Field(description="The ID used to look up this run in the saved traces.")
     question: str = Field(description="The question the research agent received.")
     actual_answer: str = Field(description="The answer the agent returned, including its citations.")
+    cited: dict | None = Field(default=None, description="The answer's claims, refs, quotes, evidence gap and sources.")
     passages_by_ref: dict[str, Passage] = Field(
         description="Model-visible passages keyed by citation reference, such as P325.1. "
         "Use an empty dictionary when the run recorded no citable passages."
@@ -71,5 +70,9 @@ class RunTrace(BaseModel):
 
     @property
     def citations(self) -> list[str]:
-        """References in the answer, in order of first mention."""
-        return list(dict.fromkeys(REF_IN_TEXT.findall(self.actual_answer)))
+        """References the answer's claims cite, in order of first mention."""
+        # Imported here: the research agent's citations module is heavy, and only this property needs it.
+        from scripts.rag_assistant.research_agent.utils.citations import cited_parts
+
+        cited = cited_parts({"cited": self.cited, "actual_answer": self.actual_answer})
+        return cited.refs if cited else []

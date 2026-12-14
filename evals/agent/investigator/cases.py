@@ -62,6 +62,11 @@ def finish(ref, quote, statement, limitation=None):
     return {"name": "finish_answer", "args": {"claims": [claim], "limitation": limitation}}
 
 
+def cited(statement, ref, quote, gap=None):
+    """The cited answer a hand-written run saves beside its text. Sources are left out: its listing has no link."""
+    return {"claims": [{"statement": statement, "citations": [{"ref": ref, "quote": quote}]}], "gap": gap, "sources": {}}
+
+
 def misstated():
     """The answer reports the core rate (2.8%) as headline inflation; its quote still says 2.3 percent."""
     run = seeded("seed-misstated")
@@ -80,6 +85,7 @@ def wrong_publisher():
     return seeded(
         "seed-wrong-publisher",
         actual_answer=f"{statement} [P317.1]\n\n[P317.1] Consumer price inflation, UK: April 2025 · 2025-05-21 · snapshot 317",
+        cited=cited(statement, "P317.1", quote),
         tool_calls=[{"name": "search_articles", "args": {"query": query, "source_id": "ons",
                                                           "monthly_releases": {**requested["monthly_releases"],
                                                                                "title_contains": None, "steo_section": None}}},
@@ -108,6 +114,8 @@ def reranked_out():
         actual_answer=f"{statement} [P2182.page-1.1]\n\nLimitation: {limitation}\n\n"
                       "[P2182.page-1.1] Consumer Price Index — March 2025 · 2025-04-10 · snapshot 2182 · PDF p. 1",
         outcome="cited_answer",
+        cited=cited(statement, "P2182.page-1.1", "Over the last 12 months, the all items index increased 2.4 percent",
+                    limitation),
         tool_calls=[{"name": "search_articles", "args": {"query": query, "source_id": "bls", "monthly_releases": None}},
                     finish("P2182.page-1.1", "Over the last 12 months, the all items index increased 2.4 percent",
                            statement, limitation)],
@@ -129,7 +137,7 @@ def october_not_published():
     requested = {"monthly_releases": {"release_family": "consumer_price_index", "months": ["2025-10"]}}
     return seeded(
         "seed-october-not-published", question=question, expected_answer=None, outcome="insufficient_evidence",
-        actual_answer="I couldn’t verify an answer from the passages retrieved for this question.",
+        actual_answer="I couldn’t verify an answer from the passages retrieved for this question.", cited=None,
         tool_calls=[{"name": "search_articles", "args": {"query": query, "source_id": "bls",
                                                           "monthly_releases": {**requested["monthly_releases"],
                                                                                "title_contains": None, "steo_section": None}}},
