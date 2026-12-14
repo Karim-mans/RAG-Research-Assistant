@@ -91,6 +91,7 @@ export type DashboardDay = Money & {
   visitors: number;
   returning_visitors: number;
   outcomes: Record<string, number>;
+  feedback: number;
 };
 
 // A visitor's feedback as the weekly review reads it: retry is no_retry, retried, kept_first, retry_failed or failed.

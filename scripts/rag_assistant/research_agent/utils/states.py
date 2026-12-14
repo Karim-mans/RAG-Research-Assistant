@@ -41,8 +41,8 @@ class AgentContext:
     scope: Future | None = None
     # The date the run assumes as today, stated in the system prompt; None means models.as_of_date() (tests).
     as_of: date | None = None
-    # Each month-tagged publisher's latest edition month on that date, stated in the system prompt.
-    latest_editions: dict | None = None
     # Whether a needs_detail verdict ends the run with a clarifying question: False once the visitor has replied to
     # one or chosen to skip it, so a run asks at most once.
     clarify: bool = True
+    # Each month-tagged publisher's latest edition month on that date, stated in the system prompt.
+    latest_editions: dict | None = None

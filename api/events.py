@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS feedback (
     retry_run_id TEXT             -- the retry's saved run, when one was saved
 )
 """
+# A day's dashboard figures, kept once its rows are older than 90 days and deleted (api/retention.py).
+DAY_TOTALS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS day_totals (
+    day TEXT PRIMARY KEY,         -- UTC
+    figures TEXT NOT NULL         -- JSON: the day as the dashboard showed it (api/dashboard.py by_day)
+)
+"""
 # Columns added after the table was first created, with their types; a store made earlier gains them on opening.
 ADDED_COLUMNS = {"cost_by_model": "TEXT", "unpriced_calls": "INTEGER", "clarified": "INTEGER"}
 
@@ -152,6 +159,7 @@ class EventStore:
         with self._connect() as db:
             db.execute(SCHEMA)
             db.execute(FEEDBACK_SCHEMA)
+            db.execute(DAY_TOTALS_SCHEMA)
             present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
             for column, kind in ADDED_COLUMNS.items():
                 if column not in present:
@@ -256,5 +264,18 @@ def read_only_feedback(path: Path) -> list[dict]:
             return []
         return [dict(row) for row in db.execute("SELECT at, ask_id, run_id, question, reason, stage, retry, "
                                                 "retry_run_id FROM feedback ORDER BY at DESC, id DESC")]
+    finally:
+        db.close()
+
+
+def read_only_day_totals(path: Path) -> dict[str, dict]:
+    """The figures of each day already reduced to counts, by day; the store is opened read-only."""
+    if not Path(path).is_file():
+        return {}
+    db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'day_totals'").fetchone():
+            return {}
+        return {day: json.loads(figures) for day, figures in db.execute("SELECT day, figures FROM day_totals")}
     finally:
         db.close()
