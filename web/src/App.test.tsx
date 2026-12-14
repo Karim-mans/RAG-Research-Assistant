@@ -42,16 +42,13 @@ const example = {
   message: null,
 };
 
-const NOTICE =
-  "Questions and feedback are stored for 90 days to improve the service, with no account and no IP address kept.";
-
-test("the first page shows the question box, a worked example, how it works and what is stored", async () => {
+test("the first page shows the question box, a worked example and how it works, with privacy in the footer", async () => {
   stubApi(vi.fn(), example);
   render(<App />);
   expect(screen.getByLabelText(/your question/i)).toBeInTheDocument();
-  // The one-line notice sits right under the question box.
-  const notice = screen.getByText(NOTICE);
-  expect(screen.getByLabelText(/your question/i).closest("form")?.nextElementSibling).toBe(notice);
+  // What is stored lives on the Privacy page, not under the question box.
+  expect(screen.queryByText(/stored for 90 days/i)).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
   expect(screen.getByRole("heading", { name: /how it works/i })).toBeInTheDocument();
   expect(await screen.findByText(example.question)).toBeInTheDocument();
   expect(screen.getByText("Working gas in storage fell by 300 Bcf.")).toBeInTheDocument();

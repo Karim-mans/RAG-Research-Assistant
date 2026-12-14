@@ -1,8 +1,8 @@
-// Shown on every page, so the shared answers, the Sources page and the "not financial advice" line are always one click away.
+// Shown on every page, so the shared answers, the Sources and Privacy pages and the "not financial advice" line are always one click away.
 export function SiteFooter() {
   return (
     <footer className="site-footer">
-      <a href="/">Ask a question</a> · <a href="/answers">Shared answers</a> · <a href="/sources">Sources</a> · Not financial advice.
+      <a href="/">Ask a question</a> · <a href="/answers">Shared answers</a> · <a href="/sources">Sources</a> · <a href="/privacy">Privacy</a> · Not financial advice.
     </footer>
   );
 }

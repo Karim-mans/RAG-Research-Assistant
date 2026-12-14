@@ -81,7 +81,6 @@ export function App({ retryMs }: { retryMs?: number }) {
           {waiting ? "Answering…" : "Ask"}
         </button>
       </form>
-      <p className="stored">Questions and feedback are stored for 90 days to improve the service, with no account and no IP address kept.</p>
       {waiting && !answer && <p className="waiting">The answer appears once its quotes have been checked. This takes about a minute.</p>}
       {steps.length > 0 && <Steps steps={steps} />}
       {notice && (
