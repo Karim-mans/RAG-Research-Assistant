@@ -122,6 +122,16 @@ uv run python -m scripts.deploy rollback --root INDEX_ROOT   # or: switch VERSIO
 
 The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts, so once the app has restarted on the current bundle, `prune --root INDEX_ROOT` deletes every bundle other than the current and previous ones.
 
+## The daily run
+
+On the server, one command updates the public index each day:
+
+```sh
+uv run python -m scripts.daily --bundle-root INDEX_ROOT
+```
+
+In order it backs up the archive to `data/backups/` (the last seven daily copies are kept), collects EIA news, ONS, BLS and the Federal Reserve from each one's resume checkpoint through today (through the licence gate, as `--server` does), summarizes new EIA news documents, exports the corpus, builds a keyword generation, embeds new or changed passages, builds the public index, and stages it as a bundle under `INDEX_ROOT` that is served only once it matches its manifest. It stops at the first failed step, and nothing before the switch changes what is served. Each run is recorded in `data/daily-runs/VERSION.json`: start, end, each step's outcome, what was added and, after a successful run, each publisher's latest release and collection date. The embeddings and summaries are paid calls; run it locally only on a copy of the archive.
+
 ## Security and tracing
 
 The agent screens questions and retrieved text for common instruction overrides and masks common email, formatted phone, SSN, payment-card, and IPv4 patterns. It checks quotes against both the evidence shown to the model and the original source. These rules are heuristic. Names, free-form addresses, and unfamiliar formats may remain. The evaluation judge routes flagged question–passage pairs to local human review. The agent sends screened question and passage text to Cohere and retains original references for citation checks.
