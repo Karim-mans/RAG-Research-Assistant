@@ -9,6 +9,7 @@ PUBLISHERS = {
     "boe": "Bank of England, Monetary Policy Committee",
     "ofgem": "Ofgem, Great Britain energy regulator",
     "clew": "Clean Energy Wire",
+    "commons_library": "House of Commons Library, UK Parliament",
 }
 
 # What each publisher's documents are, shown to the research agent in the search tool's schema. Kept apart from the
@@ -22,6 +23,7 @@ DESCRIPTIONS = {
     "boe": "Monetary Policy Committee summaries and minutes with the Bank Rate decision",
     "ofgem": "GB energy price cap announcements, summaries of changes, cap levels and rate models",
     "clew": "Clean Energy Wire news and in-brief digests on Germany and Europe",
+    "commons_library": "House of Commons Library briefings on UK Bank Rate, interest rates, inflation and monetary policy",
 }
 SOURCE_IDS = tuple(PUBLISHERS)
 

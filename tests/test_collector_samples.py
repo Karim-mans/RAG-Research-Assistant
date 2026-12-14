@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from scripts.ingestion.collectors import bls, eia_news, fed, ons
+from scripts.ingestion.collectors import bls, commons_library, eia_news, fed, ons
 from scripts.ingestion.common import Collection
 from scripts.ingestion.storage import asset_path, prepare_database
 
@@ -118,6 +118,36 @@ class CollectorSampleTest(unittest.TestCase):
             self.assertEqual((doc_id, published), ("ons:october2026", "2026-11-18"))
             self.assertIn("October 2026", title)
             self.assertGreater(tables, 0)
+
+    def test_commons_library_saves_the_rate_and_inflation_briefings_from_the_topic_feed(self):
+        feed = "https://commonslibrary.parliament.uk/topic/economy-business/economy-economy/economic-policy/feed/"
+        pages = {feed: "economic-policy-feed.xml", f"{feed}?paged=2": "economic-policy-feed-2.xml"}
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            run = Collection(db, Path(tmp), date(2026, 11, 1), date(2026, 12, 14),
+                             saved_pages("commons_library", pages))
+            commons_library.collect(run)
+            # Page 1 reaches 20 November, so page 2 is read; it ends in July, so page 3 is not. Budget, debt and
+            # sanctions briefings in the same topic are out of scope.
+            self.assertEqual((run.processed, run.added), (3, 3))
+            saved = {row[0]: row[1:] for row in db.execute(
+                """SELECT document_json->>'$.metadata.document_id', document_json->>'$.published_on',
+                          document_json->>'$.title' FROM snapshots""")}
+            self.assertEqual(saved, {
+                "commons_library:sn02802": ("2026-12-10", "Interest rates and monetary policy: Economic indicators"),
+                "commons_library:sn02794": ("2026-12-03", "Inflation international comparisons: Economic indicators"),
+                "commons_library:sn02792": ("2026-11-20", "Inflation in the UK: Economic indicators"),
+            })
+            text = " ".join(db.execute("SELECT document_json->>'$.paragraphs' FROM snapshots "
+                                       "WHERE document_json->>'$.metadata.document_id'='commons_library:sn02802'")
+                            .fetchone())
+            self.assertIn("raised interest rates by 0.25 of a percentage point", text)
+            licence = db.execute("SELECT DISTINCT document_json->>'$.metadata.license_url' FROM snapshots").fetchall()
+            self.assertEqual(licence, [("https://www.parliament.uk/site-information/copyright-parliament/"
+                                        "open-parliament-licence/",)])
+            # Collecting the same feed again saves nothing new.
+            commons_library.collect(run)
+            self.assertEqual(run.added, 3)
 
 
 if __name__ == "__main__":
