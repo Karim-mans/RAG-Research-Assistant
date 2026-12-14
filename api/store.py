@@ -1,8 +1,10 @@
 """The API's run store: one SQLite file, apart from the runs under data/, holding each visitor's question and run,
-and the list of answers shared for browsing.
+and each piece of feedback with its outcome, and the list of answers shared for browsing.
 
 A finished run is kept as the saved-run row (`SavedRun.to_row`), the same JSON the live and eval folders write,
-so `SavedRun.from_row` reads it back unchanged and the investigator can work from it.
+so `SavedRun.from_row` reads it back unchanged. The store is also the run location the graph's investigate and
+retry steps are given (see `LiveRuns` in scripts/rag_assistant/steps.py): they load the first run from it and save
+the retry to it. The investigator reads a run from a folder, so `folder` gives it one beside the SQLite file.
 """
 
 from contextlib import contextmanager
@@ -11,8 +13,10 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
+from uuid import uuid4
 
-from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+from scripts.rag_assistant.investigator_agent.utils.triggers import live_folder
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, write_saved_runs
 from scripts.security_patterns import redact_pii
 
 SCHEMA = """
@@ -26,6 +30,26 @@ CREATE TABLE IF NOT EXISTS runs (
     saved_run TEXT,               -- the saved-run row as JSON
     error TEXT                    -- why a run failed, screened; for the log reader, never sent to the page
 );
+"""
+
+FEEDBACK_TABLE = """
+CREATE TABLE IF NOT EXISTS feedback (
+    id TEXT PRIMARY KEY,          -- the ID the page follows the investigation with
+    ask_id TEXT NOT NULL,         -- the answer the feedback is about
+    reason TEXT NOT NULL,         -- screened and redacted
+    status TEXT NOT NULL,         -- running, finished or failed
+    given_at TEXT NOT NULL,
+    finished_at TEXT,
+    outcome TEXT,                 -- no_retry, retried, kept_first (the retry found no answer) or retry_failed
+    investigation TEXT,           -- the investigator's record as JSON
+    retry_id TEXT,                -- the runs row of the retry's answer, when one was saved
+    error TEXT
+)"""
+
+SCHEMA += FEEDBACK_TABLE + """;
+-- One feedback per answer that is running or has finished, so a question is retried at most once; a failed
+-- investigation leaves the answer open to a new one.
+CREATE UNIQUE INDEX IF NOT EXISTS one_feedback_per_answer ON feedback (ask_id) WHERE status != 'failed';
 -- The answers listed for browsing, marked by hand (python -m api.shared). Kept apart so marking never edits a run.
 CREATE TABLE IF NOT EXISTS shared (
     id TEXT PRIMARY KEY REFERENCES runs (id),
@@ -45,6 +69,20 @@ class Entry:
     finished_at: str | None = None
 
 
+def _drop_once_per_answer(db):
+    """Rebuild a feedback table made when ask_id was UNIQUE (one feedback per answer, even after a failure)."""
+    unique = [row for row in db.execute("PRAGMA index_list(feedback)") if row[3] == "u"]
+    if not unique:
+        return
+    # One transaction, so a stop halfway leaves the old table as it was.
+    db.execute("BEGIN")
+    db.execute("ALTER TABLE feedback RENAME TO feedback_once_per_answer")
+    db.execute(FEEDBACK_TABLE)
+    db.execute("INSERT INTO feedback SELECT * FROM feedback_once_per_answer")
+    db.execute("DROP TABLE feedback_once_per_answer")
+    db.commit()
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -54,6 +92,7 @@ class RunStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
+            _drop_once_per_answer(db)
             db.executescript(SCHEMA)
 
     @contextmanager
@@ -84,10 +123,11 @@ class RunStore:
                        (_now(), run_id, redact_pii(error), ask_id))
 
     def abandon_running(self) -> None:
-        """Mark runs left running by an earlier process as failed: no thread of this one will finish them."""
+        """Mark runs and feedback left running by an earlier process as failed: no thread of this one will finish them."""
         with self._connect() as db:
-            db.execute("UPDATE runs SET status = 'failed', finished_at = ?, error = 'The API restarted mid-run.' "
-                       "WHERE status = 'running'", (_now(),))
+            for table in ("runs", "feedback"):
+                db.execute(f"UPDATE {table} SET status = 'failed', finished_at = ?, "
+                           "error = 'The API restarted mid-run.' WHERE status = 'running'", (_now(),))
 
     def get(self, ask_id: str) -> Entry | None:
         with self._connect() as db:
@@ -117,6 +157,69 @@ class RunStore:
             rows = db.execute(f"SELECT {COLUMNS} FROM shared JOIN runs USING (id) "
                               "ORDER BY finished_at DESC, shared_at DESC").fetchall()
         return [_entry(row) for row in rows]
+
+
+    # The run location the graph's steps are given: has, load, save and folder, by the saved run's own run_id.
+
+    def has(self, run_id: str) -> bool:
+        with self._connect() as db:
+            return db.execute("SELECT 1 FROM runs WHERE run_id = ? AND saved_run IS NOT NULL",
+                              (run_id,)).fetchone() is not None
+
+    def load(self, run_id: str) -> SavedRun | None:
+        with self._connect() as db:
+            row = db.execute("SELECT saved_run FROM runs WHERE run_id = ? AND saved_run IS NOT NULL",
+                             (run_id,)).fetchone()
+        return SavedRun.from_row(json.loads(row[0])) if row else None
+
+    def save(self, run: SavedRun) -> None:
+        """Keep a run the graph answered (a retry) as a finished entry with its own ID, so it has its own link."""
+        ask_id = str(uuid4())
+        self.start(ask_id, run.question)
+        self.finish(ask_id, run)
+
+    def ask_id(self, run_id: str) -> str | None:
+        """The entry ID (the one in links) of a saved run."""
+        with self._connect() as db:
+            row = db.execute("SELECT id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        return row[0] if row else None
+
+    def folder(self, run_id: str) -> Path:
+        """The folder the investigator reads a run from and keeps its diagnoses in, written from the store."""
+        # live_folder checks the ID is a safe folder name; only its last part is used here.
+        folder = self.path.parent / "investigations" / live_folder(run_id).name
+        if not (folder / "answers.jsonl").is_file():
+            run = self.load(run_id)
+            if run is None:
+                raise KeyError(f"Run {run_id!r} is not in the run store.")
+            write_saved_runs(folder / "answers.jsonl", [run])
+        return folder
+
+    def start_feedback(self, feedback_id: str, ask_id: str, reason: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT INTO feedback (id, ask_id, reason, status, given_at) VALUES (?, ?, ?, 'running', ?)",
+                       (feedback_id, ask_id, redact_pii(reason), _now()))
+
+    def finish_feedback(self, feedback_id: str, outcome: str, investigation: dict | None, retry_id: str | None):
+        with self._connect() as db:
+            db.execute("UPDATE feedback SET status = 'finished', finished_at = ?, outcome = ?, investigation = ?, "
+                       "retry_id = ? WHERE id = ?", (_now(), outcome, json.dumps(investigation, ensure_ascii=False),
+                                                     retry_id, feedback_id))
+
+    def fail_feedback(self, feedback_id: str, error: str) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE feedback SET status = 'failed', finished_at = ?, error = ? WHERE id = ?",
+                       (_now(), redact_pii(error), feedback_id))
+
+    def feedback(self, feedback_id: str) -> dict | None:
+        """A piece of feedback as saved, with its investigation decoded; None for an unknown ID."""
+
+        with self._connect() as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("SELECT * FROM feedback WHERE id = ?", (feedback_id,)).fetchone()
+        if row is None:
+            return None
+        return {**dict(row), "investigation": json.loads(row["investigation"]) if row["investigation"] else None}
 
 
 def _entry(row):

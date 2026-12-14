@@ -22,6 +22,10 @@ function describe(step: Step): string[] {
       return ["Reading a passage in context"];
     case "check":
       return ["Checking the quotes against the sources"];
+    case "investigate":
+      return ["Investigating the answer against your reason"];
+    case "retry":
+      return ["Looking again with the investigator's hint"];
   }
 }
 
