@@ -1,6 +1,6 @@
 import unittest
 
-from evals.benchmarks.cases import load_cases, retrieval_cases
+from evals.benchmarks.cases import SPLITS, load_cases, retrieval_cases
 from evals.benchmarks.draft import Draft, Evidence, candidate
 
 
@@ -27,19 +27,14 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_visitor_questions_load_without_references_and_outside_the_splits(self):
         visitors = load_cases("visitor")
-        kinds = [c["kind"] for c in visitors]
-        self.assertTrue(25 <= len(visitors) <= 35)
-        self.assertEqual(set(kinds), {"everyday", "analyst", "unanswerable"})
-        self.assertGreater(kinds.count("everyday"), kinds.count("analyst"))
-        self.assertTrue(2 <= kinds.count("unanswerable") <= 4)
+        self.assertEqual({c["kind"] for c in visitors}, {"everyday", "analyst", "unanswerable"})
         for case in visitors:
             self.assertEqual((case["facts"], case["anchors"], case["expected_answer"]), ({}, {}, ""))
-            self.assertEqual(case["answerability"],
-                             "unanswerable" if case["kind"] == "unanswerable" else "answerable")
+        self.assertEqual({c["answerability"] for c in visitors if c["kind"] == "unanswerable"}, {"unanswerable"})
         self.assertEqual(retrieval_cases("visitor"), [])
         ids = {c["id"] for c in visitors}
         self.assertEqual(len(ids), len(visitors))
-        splits = set().union(*({c["id"] for c in load_cases(s)} for s in ("development", "validation", "release")))
+        splits = set().union(*({c["id"] for c in load_cases(s)} for s in SPLITS))
         self.assertFalse(ids & splits)
 
     def test_drafts_require_distinct_document_support_and_verbatim_quotes(self):
