@@ -21,7 +21,9 @@ from tests.test_api import ApiCase, FakeAssistant, cited_run, refusal_run
 
 PASSWORD = "test-dashboard-password"
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
-OLD, RECENT = "2026-09-01T09:00:00+00:00", "2026-11-30T09:00:00+00:00"  # 104 and 14 days before NOW
+# Older than 90 days but on the cutoff day itself, so the row stays without its text; a day before it is rolled up.
+OLD, RECENT = "2026-09-15T09:00:00+00:00", "2026-11-30T09:00:00+00:00"
+ROLLED = "2026-09-01T09:00:00+00:00"
 
 
 class RetentionCase(ApiCase):
@@ -60,13 +62,53 @@ class EventTextTests(RetentionCase):
         self.assertEqual(self.questions(), [(OLD, None), (RECENT, "Why did diesel rise?")])
 
     def test_the_dashboards_figures_for_old_days_are_unchanged(self):
-        self.add_question(OLD, "A", "How did US gas stocks change?")
-        self.add_question(OLD, "B", "Why?", outcome="refusal")
+        self.add_question(ROLLED, "A", "How did US gas stocks change?")
+        self.add_question(ROLLED, "B", "Why?", outcome="refusal")
         self.add_question("2026-09-02T09:00:00+00:00", "A", "And in March?", outcome="evidence_gap")
+        self.add_question(OLD, "B", "And gas?")
         self.add_question(RECENT, "A", "Why did diesel rise?")
-        before = self.dashboard()["days"]
+        old = lambda: [day for day in self.dashboard()["days"] if day["day"] < OLD[:10]]  # the days rolled up
+        before = old()
         self.reduce()
+        self.assertEqual(old(), before)
+
+    def test_days_before_the_cutoff_keep_their_figures_but_lose_their_rows_and_visitor_ids(self):
+        self.add_question(ROLLED, "A", "How did US gas stocks change?")
+        self.add_question(ROLLED, "B", "Why?", outcome="refusal")
+        self.add_question("2026-09-02T09:00:00+00:00", "A", "And in March?", outcome="evidence_gap")
+        self.add_question(RECENT, "C", "Why did diesel rise?")
+        before = self.dashboard()["days"]
+        self.assertEqual(self.reduce()["days_rolled_up"], 2)
+        with sqlite3.connect(self.events) as db:
+            self.assertEqual(db.execute("SELECT at, visitor FROM events").fetchall(), [(RECENT, "C")])
         self.assertEqual(self.dashboard()["days"], before)
+        self.assertEqual(self.reduce()["days_rolled_up"], 0)
+        self.assertEqual(self.dashboard()["days"], before)
+
+    def test_a_visitor_back_after_their_old_days_are_rolled_up_is_counted_as_new(self):
+        self.add_question(ROLLED, "A", "How did US gas stocks change?")
+        self.reduce()
+        self.add_question(RECENT, "A", "Why did diesel rise?")
+        recent = [day for day in self.dashboard()["days"] if day["day"] == RECENT[:10]]
+        self.assertEqual(recent[0]["returning_visitors"], 0)
+
+    def test_old_feedback_rows_are_counted_per_day_then_deleted(self):
+        with sqlite3.connect(self.events) as db:
+            db.execute("INSERT INTO feedback (at, visitor, ask_id, reason, stage, retry) "
+                       "VALUES (?, 'A', 'ask-1', 'Wrong.', 'retrieval', 'retried')", (ROLLED,))
+        self.add_question(ROLLED, "A", "How did US gas stocks change?")
+        self.reduce()
+        with sqlite3.connect(self.events) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM feedback").fetchone(), (0,))
+        self.assertEqual(self.dashboard()["days"][0]["feedback"], 1)
+
+    def test_old_daily_limit_counts_are_deleted_even_when_nobody_has_asked_since(self):
+        with sqlite3.connect(self.events) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS visitor_days (visitor TEXT, day TEXT, questions INTEGER)")
+            db.executemany("INSERT INTO visitor_days VALUES (?, ?, 1)", [("A", ROLLED[:10]), ("B", RECENT[:10])])
+        self.reduce()
+        with sqlite3.connect(self.events) as db:
+            self.assertEqual(db.execute("SELECT visitor FROM visitor_days").fetchall(), [("B",)])
 
     def test_running_the_job_twice_changes_nothing_the_second_time(self):
         self.add_question(OLD, "A", "How did US gas stocks change?")
