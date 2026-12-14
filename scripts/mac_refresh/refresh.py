@@ -12,6 +12,8 @@ import socket
 from scripts.ingestion.cli import refresh as collect
 
 MAC_SOURCES = ("eia_steo", "ofgem")
+KEEP_CHECKOUT_BACKUPS = 2
+CHECKOUT_SUFFIX = "-before-checkout.sqlite3"
 
 
 def refresh(server, archive, *, holder=None, today=None):
@@ -22,7 +24,10 @@ def refresh(server, archive, *, holder=None, today=None):
             # A local run, as before the server: the licence gate applies to what the server collects itself.
             collect(source, None, today or date.today(), archive)
         backup = server.check_in(archive, held)
-    except BaseException:
+    except BaseException as error:
         server.release(held)  # only if this check-out still holds it, so the original error is the one raised
+        error.add_note(f"Nothing was uploaded and the archive was released. What was collected stays only on the "
+                       f"Mac, in {archive}, and the next check-out overwrites it (the Mac keeps only its last "
+                       f"{KEEP_CHECKOUT_BACKUPS} backups, in backups/ beside it).")
         raise
     return {"checkout": held, "backup": backup}

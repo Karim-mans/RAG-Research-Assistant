@@ -114,6 +114,31 @@ class MacRefreshTest(unittest.TestCase):
         self.assertEqual(documents(self.mac_archive), ["https://example.org/eia_steo/december"])
         self.assertIsNone(checkout.current_checkout(self.server_archive))
 
+    def test_a_failed_collection_says_its_work_stays_on_the_mac_and_the_next_check_out_overwrites_it(self):
+        self.fail = "ofgem"
+        with self.assertRaises(OSError) as raised:
+            self.refresh()
+        note = "\n".join(raised.exception.__notes__)
+        self.assertIn("Nothing was uploaded", note)
+        self.assertIn(f"stays only on the Mac, in {self.mac_archive}", note)
+        self.assertIn("the next check-out overwrites it", note)
+
+    def test_a_check_out_cut_off_while_writing_its_file_leaves_no_unreadable_check_out(self):
+        def cut_off(held, file, **kwargs):
+            file.write("{")
+            raise OSError("disk full")
+        with patch.object(checkout.json, "dump", cut_off), self.assertRaises(OSError):
+            self.server.check_out("karims-mac", self.mac_archive)
+        self.assertIsNone(checkout.current_checkout(self.server_archive))
+        self.assertEqual([path.name for path in self.server_archive.parent.iterdir() if "checkout" in path.name], [])
+
+    def test_a_copy_cut_off_halfway_does_not_block_the_next_copy(self):
+        self.server.check_out("karims-mac", self.mac_archive)
+        data = self.mac_archive.read_bytes()
+        self.mac_archive.with_name(f".{self.mac_archive.name}.partial").write_bytes(data[:len(data) // 2])
+        checkout.copy_archive(self.server_archive, self.mac_archive)
+        self.assertEqual(documents(self.mac_archive), [])
+
     def test_a_check_in_needs_the_check_out_that_holds_the_archive(self):
         stale = self.server.check_out("karims-mac", self.mac_archive)
         self.server.release()

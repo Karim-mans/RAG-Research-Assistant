@@ -18,10 +18,7 @@ from pathlib import Path
 from scripts.daily.checkout import Busy, CheckedOut, Damaged, Diverged, LocalServer, back_up, current_checkout, describe, stamp
 from scripts.ingestion.storage import ROOT
 
-from .refresh import refresh
-
-KEEP_CHECKOUT_BACKUPS = 2
-CHECKOUT_SUFFIX = "-before-checkout.sqlite3"
+from .refresh import CHECKOUT_SUFFIX, KEEP_CHECKOUT_BACKUPS, refresh
 
 
 def main(argv=None):
@@ -48,5 +45,5 @@ def main(argv=None):
     try:
         result = refresh(server, args.db)
     except (Busy, CheckedOut, Damaged, Diverged) as error:
-        parser.exit(2, f"{error}\n")
+        parser.exit(2, "\n".join([str(error), *getattr(error, "__notes__", [])]) + "\n")
     print(f"Checked the archive in; the server's previous archive is backed up at {result['backup']}.")

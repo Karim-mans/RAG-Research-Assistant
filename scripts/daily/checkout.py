@@ -86,6 +86,20 @@ def current_checkout(archive):
     return json.loads(path.read_text()) if path.is_file() else None
 
 
+def write_checkout(archive, held):
+    """Write the check-out file whole or not at all (written beside it, then renamed into place), so the daily run
+    and --release never read half of one. A new check-out is written only under the writer lock, after checking
+    that none exists."""
+    path = lock_path(archive)
+    partial = path.with_name(f".{path.name}.{held['token']}.partial")
+    try:
+        with open(partial, "w") as file:
+            json.dump(held, file, indent=2)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def describe(held):
     return f"checked out by {held['holder']} since {held['checked_out_at']}"
 
@@ -116,6 +130,9 @@ def copy_archive(source, target):
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f".{target.name}.partial")
+    # A copy cut off halfway leaves a malformed partial that SQLite refuses to back up onto, so start afresh.
+    for leftover in (partial, partial.with_name(f"{partial.name}-journal")):
+        leftover.unlink(missing_ok=True)
     with closing(sqlite3.connect(source)) as db, closing(sqlite3.connect(partial)) as copy:
         db.backup(copy)
     os.replace(partial, target)
@@ -169,11 +186,10 @@ class LocalServer:
             current = current_checkout(self.archive)
             if current:
                 raise CheckedOut(f"{self.archive} is {describe(current)}.")
-            with open(lock_path(self.archive), "x") as file:  # "x": never overwrite another check-out
-                json.dump(held, file, indent=2)
+            write_checkout(self.archive, held)
         try:
             held["archive_sha256"] = digest(self.archive)
-            lock_path(self.archive).write_text(json.dumps(held, indent=2))
+            write_checkout(self.archive, held)
             copy_archive(self.archive, destination)
         except BaseException:
             self.release(held)
