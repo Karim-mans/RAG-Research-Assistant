@@ -309,7 +309,15 @@ class ApiTests(ApiCase):
         self.assertIn("try again shortly", busy.json()["message"])
         release.set()
         self.finished(client, first)
-        self.finished(client, self.ask(client))
+        # The slot frees just after the run's outcome is stored (its event is recorded in between), so look again
+        # briefly rather than asking the instant the first run reads as finished.
+        for _ in range(200):
+            again = client.post("/api/questions", json={"question": "How did US gas stocks change?"})
+            if again.status_code == 202:
+                break
+            time.sleep(0.01)
+        self.assertEqual(again.status_code, 202, again.text)
+        self.finished(client, again.json()["id"])
 
     def test_an_empty_question_is_rejected_before_any_run(self):
         assistant = FakeAssistant()
