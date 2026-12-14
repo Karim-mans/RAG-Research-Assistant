@@ -401,12 +401,14 @@ class DailyCommandTest(unittest.TestCase):
                   "steps": [{"step": "embed", "outcome": "capped", "error": "Ingestion's daily spend cap ..."}]}
         archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "eia.sqlite3"
         archive.write_bytes(b"")
-        self.enterContext(patch.dict("os.environ", {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20"}))
+        self.enterContext(patch.dict("os.environ", {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20",
+                                                    cli.EVENT_STORE_SETTING: str(archive.parent / "events.sqlite3")}))
         self.enterContext(patch.object(cli, "load_dotenv"))
         self.enterContext(patch.object(cli, "Steps"))
         started = self.enterContext(patch.object(cli, "run", return_value=record))
         with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as exit:
-            cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)])
+            cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)],
+                     sender=SimpleNamespace(send=lambda subject, body: None))
         self.assertEqual(exit.exception.code, 3)
         self.assertIn("stopped at embed", errors.getvalue())
         self.assertEqual(cli.Steps.call_args.kwargs["spend_cap"], 0.20)

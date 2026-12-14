@@ -1,0 +1,166 @@
+"""After each daily run: an alert email for a run that did not succeed, and a row for the dashboard for every run.
+
+The sender is a fake that keeps what it was given, and the event store is a temporary file, so nothing is sent.
+"""
+
+from contextlib import redirect_stderr, redirect_stdout
+import io
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts.daily import cli, report
+
+STARTED = "2026-12-14T03:00:00+00:00"
+ENDED = "2026-12-14T03:04:10+00:00"
+ADDED = {"eia_news": {"documents": 2, "checked": 5, "files": 0}, "bls": {"documents": 0, "checked": 1, "files": 0}}
+
+
+def record(status, steps, **extra):
+    return {"version": "daily-20261214T030000Z", "day": "2026-12-14", "started_at": STARTED, "ended_at": ENDED,
+            "status": status, "steps": steps, "added": ADDED,
+            "spend": {"cap": 0.2, "spent_earlier_today": 0.0, "dollars": 0.0031, "by_model": {}}, **extra}
+
+
+SUCCEEDED = record("succeeded", [{"step": "collect", "outcome": "ok", "detail": ADDED},
+                                 {"step": "embed", "outcome": "ok", "detail": {"embedded": 14, "already_embedded": 9}},
+                                 {"step": "switch", "outcome": "ok", "detail": {}}],
+                   coverage={"eia_news": {"latest_release": "2026-12-13", "collected_through": "2026-12-14"}})
+FAILED = record("failed", [{"step": "collect", "outcome": "failed",
+                            "error": "RuntimeError: Collecting bls failed: HTTPError: 503"},
+                           {"step": "embed", "outcome": "not run"}])
+CAPPED = record("capped", [{"step": "collect", "outcome": "ok", "detail": ADDED},
+                           {"step": "embed", "outcome": "capped", "error": "Ingestion's daily spend cap is reached."}])
+# A status this module does not know (a later ticket's) still alerts, from the step that did not end ok.
+BLOCKED = record("blocked", [{"step": "check", "outcome": "blocked", "error": "CheckFailed: passage_count fell"}])
+
+
+class FakeSender:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, subject, body):
+        self.sent.append((subject, body))
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        self.store = Path(self.enterContext(tempfile.TemporaryDirectory())) / "events.sqlite3"
+        self.sender = FakeSender()
+
+    def test_a_successful_run_sends_nothing(self):
+        report.report(SUCCEEDED, self.sender, self.store)
+        self.assertEqual(self.sender.sent, [])
+
+    def test_a_failed_run_sends_one_email_with_the_step_the_reason_and_the_run_time(self):
+        report.report(FAILED, self.sender, self.store)
+        self.assertEqual(len(self.sender.sent), 1)
+        subject, body = self.sender.sent[0]
+        self.assertIn("failed", subject)
+        self.assertIn("collect", subject)
+        self.assertIn("Collecting bls failed: HTTPError: 503", body)
+        self.assertIn(STARTED, body)
+        self.assertIn("daily-20261214T030000Z", body)
+
+    def test_a_capped_run_sends_one_email_naming_the_cap(self):
+        report.report(CAPPED, self.sender, self.store)
+        [(subject, body)] = self.sender.sent
+        self.assertIn("capped", subject)
+        self.assertIn("embed", subject)
+        self.assertIn("spend cap is reached", body)
+        self.assertIn("$0.0031", body)
+
+    def test_any_status_other_than_succeeded_sends_one_email(self):
+        report.report(BLOCKED, self.sender, self.store)
+        [(subject, body)] = self.sender.sent
+        self.assertIn("blocked", subject)
+        self.assertIn("check", subject)
+        self.assertIn("passage_count fell", body)
+
+    def test_every_run_is_recorded_for_the_dashboard_with_what_it_added(self):
+        for run in (SUCCEEDED, FAILED, CAPPED):
+            report.report(run, self.sender, self.store)
+        runs = report.IngestionRuns(self.store).runs()
+        self.assertEqual([r["status"] for r in runs], ["succeeded", "failed", "capped"])
+        ok, failed, capped = runs
+        self.assertEqual(ok["added"], ADDED)
+        self.assertEqual(ok["documents_added"], 2)
+        self.assertEqual(ok["passages_embedded"], 14)
+        self.assertEqual(ok["coverage"]["eia_news"]["latest_release"], "2026-12-13")
+        self.assertIsNone(ok["step"])
+        self.assertEqual((failed["step"], failed["reason"]), ("collect", "RuntimeError: Collecting bls failed: HTTPError: 503"))
+        self.assertIsNone(failed["passages_embedded"])
+        self.assertEqual(capped["step"], "embed")
+        self.assertEqual(capped["spend_usd"], 0.0031)
+        self.assertEqual((ok["started_at"], ok["ended_at"]), (STARTED, ENDED))
+
+    def test_the_rows_sit_beside_the_question_events_without_touching_them(self):
+        with sqlite3.connect(self.store) as db:
+            db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, event TEXT NOT NULL)")
+            db.execute("INSERT INTO events (event) VALUES ('question')")
+        report.report(SUCCEEDED, self.sender, self.store)
+        with sqlite3.connect(self.store) as db:
+            self.assertEqual(db.execute("SELECT event FROM events").fetchall(), [("question",)])
+        self.assertEqual(len(report.IngestionRuns(self.store).runs()), 1)
+
+    def test_a_failed_alert_still_records_the_run_and_does_not_raise(self):
+        class Broken:
+            def send(self, subject, body):
+                raise OSError("no route")
+        with redirect_stderr(io.StringIO()) as errors:
+            report.report(FAILED, Broken(), self.store)
+        self.assertIn("Could not send", errors.getvalue())
+        self.assertEqual(len(report.IngestionRuns(self.store).runs()), 1)
+
+    def test_a_failed_dashboard_write_still_sends_the_alert(self):
+        unwritable = Path(self.enterContext(tempfile.TemporaryDirectory()))  # a folder, not a file
+        with redirect_stderr(io.StringIO()) as errors:
+            report.report(FAILED, self.sender, unwritable)
+        self.assertIn("Could not record", errors.getvalue())
+        self.assertEqual(len(self.sender.sent), 1)
+
+    def test_until_the_email_channel_exists_the_alert_is_written_to_standard_error(self):
+        with redirect_stderr(io.StringIO()) as errors:
+            report.AlertChannelNotSetUp().send("Daily ingestion failed at collect", "body text")
+        self.assertIn("Daily ingestion failed at collect", errors.getvalue())
+        self.assertIn("body text", errors.getvalue())
+
+
+class DailyCommandReportTest(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive = folder / "eia.sqlite3"
+        self.archive.write_bytes(b"")
+        self.store = folder / "events.sqlite3"
+        self.sender = FakeSender()
+        self.enterContext(patch.dict("os.environ", {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20",
+                                                    cli.EVENT_STORE_SETTING: str(self.store)}))
+        self.enterContext(patch.object(cli, "load_dotenv"))
+        self.enterContext(patch.object(cli, "Steps"))
+
+    def main(self):
+        cli.main(["--bundle-root", str(self.archive.parent / "served"), "--db", str(self.archive)], sender=self.sender)
+
+    def test_the_command_reports_each_run(self):
+        self.enterContext(patch.object(cli, "run", return_value=SUCCEEDED))
+        with redirect_stdout(io.StringIO()):
+            self.main()
+        self.assertEqual(self.sender.sent, [])
+        self.assertEqual([r["status"] for r in report.IngestionRuns(self.store).runs()], ["succeeded"])
+
+    def test_a_run_that_finds_the_archive_busy_did_not_happen_so_it_alerts(self):
+        self.enterContext(patch.object(cli, "run", side_effect=cli.Busy("Another run is writing eia.sqlite3.")))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit:
+            self.main()
+        self.assertEqual(exit.exception.code, 2)
+        [(subject, body)] = self.sender.sent
+        self.assertIn("busy", subject)
+        self.assertIn("Another run is writing", body)
+        [row] = report.IngestionRuns(self.store).runs()
+        self.assertEqual((row["status"], row["reason"]), ("busy", "Another run is writing eia.sqlite3."))
+
+
+if __name__ == "__main__":
+    unittest.main()

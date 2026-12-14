@@ -8,23 +8,37 @@ serving).
 
 Set INGESTION_DAILY_CAP_USD to ingestion's daily spend cap in dollars (Karim set $0.20 on 2026-12-14). It has no
 default, so the run cannot spend without a limit; earlier runs the same day count against it.
+
+Every run, a busy one included, is recorded for the dashboard in the event store (RAG_API_EVENT_STORE, by default
+beside the API's run store, as the API places it), and a run that did not succeed sends an alert (`report.py`).
 """
 
 import argparse
+from datetime import date, datetime, UTC
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+from api.config import DEFAULT_RUN_STORE
 from scripts.ingestion.storage import ROOT
 
+from .report import AlertChannelNotSetUp, report
 from .run import DAILY_SOURCES, Busy, Paths, Steps, run
 from .spend import parse_cap
 
 CAP_SETTING = "INGESTION_DAILY_CAP_USD"
+EVENT_STORE_SETTING = "RAG_API_EVENT_STORE"
 
 
-def main(argv=None):
+def event_store():
+    """The dashboard's event store, where the API writes it."""
+    return Path(os.getenv(EVENT_STORE_SETTING) or DEFAULT_RUN_STORE.parent / "events.sqlite3").expanduser()
+
+
+def main(argv=None, sender=None):
+    """sender: what sends the alert; the stand-in until spec 3's email channel exists (wire the real one here)."""
+    sender = sender or AlertChannelNotSetUp()
     parser = argparse.ArgumentParser(prog="uv run python -m scripts.daily", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bundle-root", type=Path, required=True,
@@ -47,7 +61,11 @@ def main(argv=None):
         record = run(Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources),
                            spend_cap=cap))
     except Busy as error:
+        now = datetime.now(UTC).isoformat()
+        report({"version": None, "day": date.today().isoformat(), "started_at": now, "ended_at": now,
+                "status": "busy", "steps": [], "error": str(error)}, sender, event_store())
         parser.exit(2, f"{error}\n")
+    report(record, sender, event_store())
     stopped = next((step for step in record["steps"] if step["outcome"] in ("failed", "capped")), None)
     if record["status"] == "capped":
         parser.exit(3, f"Daily run {record['version']} stopped at {stopped['step']}: {stopped['error']} "
