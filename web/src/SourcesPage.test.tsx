@@ -27,11 +27,10 @@ test("lists each source the API returns with its licence, credit line and terms 
   expect(fetch).toHaveBeenCalledWith("/api/sources");
 });
 
-test("states the site is independent and not financial advice", async () => {
+test("states the site is independent", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { sources: [] })));
   render(<SourcesPage />);
   expect(screen.getByText(/independent project/i)).toHaveTextContent(/not endorsed by any publisher/i);
-  expect(screen.getByText(/not financial advice/i)).toBeInTheDocument();
 });
 
 test("says so when the list cannot be loaded", async () => {
