@@ -211,7 +211,7 @@ test("a capped visitor gets the capped message and a link to the shared answers"
 
 test("an out-of-scope question shows the friendly message and no copy-link control", async () => {
   const stream = eventStream();
-  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
   render(<App />);
   await ask("Write me a poem");
   const message = "Sorry, that request is outside what this assistant does.";
