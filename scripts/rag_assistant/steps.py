@@ -69,7 +69,7 @@ def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, 
 
 
 def grade(row, limits):
-    from evals.answer_quality.metrics import CORRECTNESS_RUBRIC, make_metrics, test_case
+    from evals.answer_quality.files import CORRECTNESS_RUBRIC
 
     judge = os.getenv("RAG_EVAL_MODEL") or "gpt-6-luna"
     scored = {**row, "judge": judge, "judge_rubric": CORRECTNESS_RUBRIC, "reasons": {}}
@@ -79,6 +79,9 @@ def grade(row, limits):
         del applicable["correctness"]
         unavailable["correctness"] = "A reference answer is required."
     if applicable:
+        # DeepEval is imported only to grade: with no thresholds (the public site's retry) nothing loads it.
+        from evals.answer_quality.metrics import make_metrics, test_case
+
         metrics = make_metrics(judge)
         case = test_case(row)
         for name in applicable:
