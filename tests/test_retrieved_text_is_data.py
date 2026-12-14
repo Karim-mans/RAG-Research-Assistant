@@ -25,7 +25,8 @@ from scripts.ingestion.pdf_tables import EXTRACTOR
 from scripts.ingestion.storage import PDF_TABLE_PAGES_SQL
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils import tools
-from scripts.rag_assistant.research_agent.utils.prompts import INSTRUCTIONS
+from scripts.rag_assistant.research_agent.utils.models import as_of_date
+from scripts.rag_assistant.research_agent.utils.prompts import instructions
 from scripts.retrieval.index import archive_index
 from tests.offline_search import passage, tiny_index
 
@@ -152,7 +153,7 @@ class RetrievedTextTests(unittest.TestCase):
         # The planted text reached the model only inside tool results, as a passage's text; the instructions and the
         # question are the same as without it.
         final = messages[-1]
-        self.assertEqual([m.content for m in final if isinstance(m, SystemMessage)], [INSTRUCTIONS])
+        self.assertEqual([m.content for m in final if isinstance(m, SystemMessage)], [instructions(as_of_date())])
         self.assertEqual([m.content for m in final if isinstance(m, HumanMessage)], ["How much working gas was in storage?"])
         carriers = [m for m in final if PLANTED in str(m.content)]
         self.assertTrue(carriers)

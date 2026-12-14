@@ -12,7 +12,7 @@ reads the filled sheet and saves verdict.json, pass or fail against the bar (see
 """
 
 import argparse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 from statistics import median
@@ -35,8 +35,8 @@ OUTCOMES = ("cited_answer", "evidence_gap", "refusal", "citation_failure", "erro
 REFUSALS = {"insufficient_evidence", *REFUSED_OUTCOMES}
 # The target for a plain answer: a median wait under 30 seconds.
 TARGET_SECONDS = 30
-# What a run was asked to do, kept in its summary.
-SETTINGS = ("questions", "index", "pace")
+# What a run was asked to do, kept in its summary. as_of is the date the agent was told was today.
+SETTINGS = ("questions", "index", "pace", "as_of")
 
 
 def outcome_of(saved):
@@ -117,7 +117,7 @@ def read_summary(folder):
 def run_gate(cases, folder, answer, settings=None):
     """Ask each question in turn, keeping every saved run, a row per question and the summary in folder.
 
-    settings (the question file, index and pace) are saved in the summary, where a rerun of the errors reads them.
+    settings (the question file, index, pace and date) are saved in the summary, where a rerun of the errors reads them.
     """
     runs, rows = [], []
     for n, case in enumerate(cases, 1):
@@ -146,8 +146,9 @@ def rerun_errors(folder, answer):
     return summary
 
 
-def answerer(parser, index_name, pace):
-    """run_question on the named index, the way the public site will call it, with its collection opened once."""
+def answerer(parser, index_name, pace, as_of):
+    """run_question on the named index, the way the public site will call it, with its collection opened once, on
+    the given date (YYYY-MM-DD) as today."""
     from dotenv import load_dotenv
     from langsmith import tracing_context
 
@@ -164,7 +165,7 @@ def answerer(parser, index_name, pace):
     def answer(question):
         pacer.wait()
         with tracing_context(enabled=False, parent=False):
-            return run_question(question, index=index, collection=collection)
+            return run_question(question, index=index, collection=collection, as_of=as_of)
     return answer
 
 
@@ -176,6 +177,8 @@ def main():
     parser.add_argument("--index", default="public", help="The named index to answer from (default: public)")
     parser.add_argument("--pace", type=float, default=TRIAL_PACE,
                         help=f"Minimum seconds between questions (default: {TRIAL_PACE:g}, for a Cohere trial key)")
+    parser.add_argument("--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="The date the agent is told is today (default: today)")
     parser.add_argument("--rerun-errors", type=Path, metavar="FOLDER",
                         help="Ask again only the questions that errored in this run folder")
     parser.add_argument("--verdict", type=Path, metavar="FOLDER",
@@ -187,10 +190,12 @@ def main():
         except (OSError, ValueError) as error:  # no run or sheet there, or a mark or cause the sheet does not know
             parser.error(str(error))
     elif args.rerun_errors:
-        # The errors are answered from the index the run used, whatever --index says.
-        index = read_summary(args.rerun_errors).get("index", args.index)
+        # The errors are answered from the index the run used and on its date, whatever --index and --as-of say. A
+        # run saved before the date was kept is rerun on today's.
+        earlier = read_summary(args.rerun_errors)
+        index, as_of = earlier.get("index", args.index), earlier.get("as_of", date.today().isoformat())
         try:
-            summary = rerun_errors(args.rerun_errors, answerer(parser, index, args.pace))
+            summary = rerun_errors(args.rerun_errors, answerer(parser, index, args.pace, as_of))
         except ValueError as error:  # a mark or cause the sheet does not know: fix it, then rerun
             parser.error(str(error))
     else:
@@ -200,10 +205,11 @@ def main():
             cases = [c for c in cases if c["id"] in wanted]
             if len(cases) != len(wanted):
                 parser.error(f"Unknown question IDs: {sorted(wanted - {c['id'] for c in cases})}")
-        answer = answerer(parser, args.index, args.pace)
+        as_of = (args.as_of or date.today()).isoformat()
+        answer = answerer(parser, args.index, args.pace, as_of)
         folder = RUNS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         print(f"Saving this gate run in {folder}", flush=True)
         folder.mkdir(parents=True)
-        settings = {"questions": str(args.questions), "index": args.index, "pace": args.pace}
+        settings = {"questions": str(args.questions), "index": args.index, "pace": args.pace, "as_of": as_of}
         summary = run_gate(cases, folder, answer, settings)
     print(json.dumps(summary, indent=2))

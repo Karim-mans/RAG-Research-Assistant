@@ -131,7 +131,8 @@ class GateRunTests(unittest.TestCase):
     def test_rerunning_errors_asks_only_the_errored_questions_and_updates_the_folder(self):
         run.run_gate(cases("a", "b", "c"), self.folder,
                      FakeAnswer({"question a": saved("a", cited=CITED), "question b": ConnectionError("provider down"),
-                                 "question c": saved("c", outcome="citation_failure")}), settings={"index": "full"})
+                                 "question c": saved("c", outcome="citation_failure")}),
+                     settings={"index": "full", "as_of": "2026-03-09"})
         again = FakeAnswer({"question b": saved("b2", cited=GAP)})
         summary = run.rerun_errors(self.folder, again)
         self.assertEqual(again.asked, ["question b"])
@@ -139,8 +140,8 @@ class GateRunTests(unittest.TestCase):
         self.assertEqual([(r["id"], r["outcome"], r["run_id"]) for r in rows],
                          [("a", "cited_answer", "a"), ("b", "evidence_gap", "b2"), ("c", "citation_failure", "c")])
         self.assertEqual((summary["errors"], summary["answered"]), ([], 3))
-        # The rerun keeps the run's settings, so its errors are answered from the same index.
-        self.assertEqual(summary["index"], "full")
+        # The rerun keeps the run's settings, so its errors are answered from the same index and on the same date.
+        self.assertEqual((summary["index"], summary["as_of"]), ("full", "2026-03-09"))
         self.assertEqual(run.read_summary(self.folder), summary)
         self.assertEqual([(r.id, r.run_id) for r in read_saved_runs(self.folder / "answers.jsonl")],
                          [("a", "a"), ("c", "c"), ("b", "b2")])

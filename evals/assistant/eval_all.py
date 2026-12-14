@@ -19,7 +19,7 @@ Live runs and results are saved under data/assistant-eval/<timestamp>/, in one r
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -35,7 +35,7 @@ from evals.assistant.facts_seen import facts_seen, failure_kind
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
-from scripts.rag_assistant.research_agent.utils.models import set_escalation_model, set_scope_check
+from scripts.rag_assistant.research_agent.utils.models import set_as_of, set_escalation_model, set_scope_check
 from scripts.rag_assistant.research_agent.utils.saved_run import read_saved_runs, write_rows
 from scripts.retrieval.index import INDEXES, named_index
 
@@ -224,12 +224,16 @@ def main():
     parser.add_argument("--scope-check", action="store_true",
                         help="Run the scope check before each question, as the API does (default: off, whatever "
                              ".env says, so each question makes no extra paid call)")
+    parser.add_argument("--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="The date the agent is told is today, such as the one the references assume "
+                             "(default: today)")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
     load_dotenv(ROOT / ".env")
     set_escalation_model(args.escalation_model)
     set_scope_check(args.scope_check)
+    set_as_of(args.as_of)  # one date for every research run, retries included
     folder = ROOT / "data/assistant-eval" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     # One run keeps the flat layout that existing readers of results.jsonl, summary.json and live/ expect.
     run_folders = [folder] if args.repeats == 1 else [folder / f"run-{n}" for n in range(1, args.repeats + 1)]
@@ -256,7 +260,7 @@ def main():
     from scripts.rag_assistant.research_agent.runner import local_collection
     collection = local_collection(index)  # noqa: F841 (kept open for the threads)
     settings = {"split": args.split, "thresholds": thresholds(),
-                "judge": eval_model, "judge_rubric": CORRECTNESS_RUBRIC}
+                "judge": eval_model, "judge_rubric": CORRECTNESS_RUBRIC, "as_of": os.environ["RAG_AS_OF"]}
     if args.index:
         settings["index"] = args.index
     if args.escalation_model:

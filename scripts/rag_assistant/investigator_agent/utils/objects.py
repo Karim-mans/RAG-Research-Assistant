@@ -41,6 +41,8 @@ class RunTrace(BaseModel):
     run_id: str = Field(description="The ID used to look up this run in the saved traces.")
     question: str = Field(description="The question the research agent received.")
     actual_answer: str = Field(description="The answer the agent returned, including its citations.")
+    as_of: str | None = Field(default=None, description="The date the agent was told was today (YYYY-MM-DD), which "
+                              "sets what 'latest' or 'this winter' meant. None for runs saved before it was recorded.")
     cited: dict | None = Field(default=None, description="The answer's claims, refs, quotes, evidence gap and sources.")
     passages_by_ref: dict[str, Passage] = Field(
         description="Model-visible passages keyed by citation reference, such as P325.1. "
@@ -85,8 +87,8 @@ class RunTrace(BaseModel):
             count = saved.model_calls
         if isinstance(saved.model_contexts, dict):
             calls = saved.model_contexts
-        return cls(run_id=saved.run_id, question=saved.question, actual_answer=saved.actual_answer, cited=saved.cited,
-                   passages_by_ref=saved.passages(), model_visible_context=saved.context, model_call_count=count,
+        return cls(run_id=saved.run_id, question=saved.question, actual_answer=saved.actual_answer, as_of=saved.as_of,
+                   cited=saved.cited, passages_by_ref=saved.passages(), model_visible_context=saved.context, model_call_count=count,
                    rerank_model=saved.rerank_model, rerank_calls=saved.rerank_calls, tool_calls=saved.tool_calls,
                    searches=saved.searches, model_calls=calls)
 

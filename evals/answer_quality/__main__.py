@@ -1,6 +1,7 @@
 """Collect answers, run all four DeepEval metrics, and build a local report."""
 
 import argparse
+from datetime import date
 from pathlib import Path
 import shlex
 import subprocess
@@ -24,6 +25,9 @@ def main():
     parser.add_argument("--pace", type=float, default=TRIAL_PACE,
                         help=f"Minimum seconds between question starts during collection (default: {TRIAL_PACE:g}, "
                              "for a Cohere trial key; use 0 with a production key)")
+    parser.add_argument("--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="The date the agent is told is today during collection, such as the one the references "
+                             "assume (default: the day collection starts)")
     parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Continue a saved experiment")
     args = parser.parse_args()
     if args.resume:
@@ -45,8 +49,9 @@ def main():
     print(f"Saving this experiment in {folder}", flush=True)
     common = ["--checkpoint", "--concurrency", str(args.concurrency)]
     judge_override = ["--model", args.model] if args.model else []
+    as_of = ["--as-of", args.as_of.isoformat()] if args.as_of else []
     for step, flags in [
-        ("collect", ["--split", split, "--pace", str(args.pace), *common]),
+        ("collect", ["--split", split, "--pace", str(args.pace), *as_of, *common]),
         ("score", [*common, *judge_override]),
         ("summary", []),
         ("report", []),
@@ -58,7 +63,7 @@ def main():
             if (folder / "answers.partial.jsonl").exists() or (folder / "answers.jsonl").exists():
                 resume = ["uv", "run", "--group", "eval", "python", "-m", "evals.answer_quality",
                           "--resume", str(folder), "--split", split, "--concurrency", str(args.concurrency),
-                          "--pace", str(args.pace), *judge_override]
+                          "--pace", str(args.pace), *as_of, *judge_override]
                 print("\nResume with", shlex.join(resume), file=sys.stderr)
             raise SystemExit(130) from None
         if result.returncode:

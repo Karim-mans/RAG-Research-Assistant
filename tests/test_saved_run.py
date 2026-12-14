@@ -1,3 +1,4 @@
+from dataclasses import replace
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,7 +9,7 @@ from evals.answer_quality import collect
 from scripts.rag_assistant import steps
 from scripts.rag_assistant.investigator_agent.utils.data import load_trace
 from scripts.rag_assistant.research_agent.utils.saved_run import (SavedRun, load_saved_run, read_rows,
-                                                                  read_saved_runs, write_rows)
+                                                                  read_saved_runs, write_rows, write_saved_runs)
 
 
 def research_run():
@@ -97,6 +98,26 @@ class SavedRunTests(unittest.TestCase):
         row = read_rows(steps.live_folder(saved.run_id) / "answers.jsonl")[0]
         self.assertEqual((row["question"], row["retry_of"], row["retry_hint"]),
                          ("How did gas stocks change?", "run-0", "Search EIA news."))
+
+    def test_a_retry_assumes_the_date_of_the_run_it_retries(self):
+        """A retry asked on a later day still reads "latest" from the first attempt's date, so the two compare."""
+        self.enterContext(patch.dict(os.environ, {"RAG_LIVE_RUN_DIR": str(self.folder / "live")}))
+        earlier = replace(research_run(), run_id="run-0", as_of="2026-03-09")
+        write_saved_runs(steps.live_folder("run-0") / "answers.jsonl", [earlier])
+        asked = self.enterContext(patch.object(steps, "run_question", return_value=research_run()))
+        steps.answer_again(None, {"retry_of": "run-0", "hint": "Search EIA news."})
+        self.assertEqual(asked.call_args.kwargs["as_of"], "2026-03-09")
+        steps.answer(None, "How did gas stocks change?")
+        self.assertIsNone(asked.call_args.kwargs["as_of"])  # a new question assumes today
+
+    def test_a_run_saved_without_a_date_loads_and_saves_without_one(self):
+        old = SavedRun.from_row({"run_id": "r", "question": "q", "actual_answer": "a"})
+        self.assertIsNone(old.as_of)
+        self.assertNotIn("as_of", old.to_row())
+
+    def test_the_investigator_sees_the_date_a_run_assumed(self):
+        write_saved_runs(self.folder / "answers.jsonl", [replace(research_run(), as_of="2026-03-09")])
+        self.assertEqual(load_trace(self.folder / "answers.jsonl", "run-1").as_of, "2026-03-09")
 
     def test_shown_passages_read_lines_and_dicts_and_skip_notes(self):
         saved = SavedRun(run_id="r", question="q", actual_answer="a", context=[
