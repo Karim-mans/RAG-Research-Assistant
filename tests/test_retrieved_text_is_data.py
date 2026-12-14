@@ -21,6 +21,8 @@ from unittest.mock import patch
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from scripts.indexing.summaries import with_summary
+from scripts.ingestion.pdf_tables import EXTRACTOR
+from scripts.ingestion.storage import PDF_TABLE_PAGES_SQL
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils import tools
 from scripts.rag_assistant.research_agent.utils.prompts import INSTRUCTIONS
@@ -65,14 +67,22 @@ def archive_fixture(root, injected):
                    if injected else title)
     sheet = passage("eia_steo", 3, 1, "Data!A1 Stocks (Bcf) B1 3810", title="Storage workbook",
                     canonical_url=WORKBOOK_URL)
-    keywords, collection = tiny_index(root, [news, sheet])
+    table = passage("eia_steo", 4, 1, "Storage table\n\nWorking gas (Bcf) / November / 3810", title="Storage table",
+                    evidence_type="pdf_table", pdf_page=2, table=1, section="page-2-table-1")
+    keywords, collection = tiny_index(root, [news, sheet, table])
     archive = root / "archive.sqlite3"
-    paragraphs = [FACT, PLANTED if injected else "Demand rose."]
+    # The paragraph read_context adds is an override when planted, so the screen drops it from the read too.
+    paragraphs = [FACT, OVERRIDE if injected else "Demand rose."]
     with closing(sqlite3.connect(archive)) as db, db:
         db.execute("CREATE TABLE snapshots(id INTEGER, content_hash TEXT, url TEXT, document_json TEXT, raw_html BLOB)")
         db.execute("INSERT INTO snapshots VALUES (2, 'h', 'https://example.org/2', ?, NULL)",
                    (json.dumps({"paragraphs": paragraphs}),))
         db.execute("INSERT INTO snapshots VALUES (3, 'h', ?, '{}', ?)", (WORKBOOK_URL, workbook()))
+        db.execute("INSERT INTO snapshots VALUES (4, 'h', 'https://example.org/4', ?, NULL)",
+                   (json.dumps({"metadata": {"source_sha256": "pdf"}}),))
+        db.execute(PDF_TABLE_PAGES_SQL)
+        row = {"table": 1, "row": 1, "text": PLANTED if injected else "Working gas (Bcf) / November / 3810"}
+        db.execute("INSERT INTO pdf_table_pages VALUES ('pdf', 2, ?, ?, '[]')", (EXTRACTOR, json.dumps([row])))
     index = archive_index(archive)
     assert index.keywords == keywords
     return index, collection
@@ -113,6 +123,7 @@ class RetrievedTextTests(unittest.TestCase):
             response("search_articles", parts=[{"query": "working gas stocks"}]),
             response("read_context", ref="P2.1"),
             response("read_workbook_cells", ref="P3.1", sheet="Data", ranges=["A1:B1"]),
+            response("read_context", ref="P4.1"),
             response("finish_answer", claims=[dict(statement=FACT, ref="P2.1-context", quote="stocks were 3,810 Bcf.")],
                      limitation=None),
         ])
@@ -171,8 +182,10 @@ class RetrievedTextTests(unittest.TestCase):
         opened = []
         saved, _, _ = self.run_scripted(injected=True, opened=opened)
         self.assertEqual([c["name"] for c in saved.tool_calls], ["search_articles", "read_context",
-                                                                 "read_workbook_cells", "finish_answer"])
+                                                                 "read_workbook_cells", "read_context", "finish_answer"])
+        self.assertFalse([event for event in saved.trace if "failed" in event])
         # The keyword index's catalog and the archive; Chroma's own files are read through the wrapped collection.
+        # Not checked here: the keyword index takes a FileLock, which creates CURRENT.lock beside the index.
         files = {Path(database.split("?")[0]).name for database, _ in opened}
         self.assertEqual(files, {"passages.sqlite3", "archive.sqlite3"})
         for database, uri in opened:
