@@ -172,8 +172,7 @@ def _contents(rows):
     return _Contents(texts)
 
 
-def corpus_contents(db):
-    """The passages of an open corpus (or keyword catalog): their IDs and a digest of each one's text."""
+def _corpus_contents(db):
     return _contents(db.execute("SELECT id, text FROM passages"))
 
 
@@ -192,9 +191,9 @@ def _collection_contents(collection):
 def describe(index, version):
     """The manifest of an index, after checking that its corpus, keyword index and collection hold the same passages."""
     with closing(open_corpus(index.corpus)) as db:
-        corpus, publishers = corpus_contents(db), _corpus_publishers(db)
+        corpus, publishers = _corpus_contents(db), _corpus_publishers(db)
     with open_keyword_index(index.keywords) as (model, catalog):
-        keywords = corpus_contents(catalog)
+        keywords = _corpus_contents(catalog)
         model_count = model.scores["num_docs"] if model is not None else 0
     collection = index.open_collection()
     vectors = _collection_contents(collection)

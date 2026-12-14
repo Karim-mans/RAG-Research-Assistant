@@ -2,7 +2,9 @@
 
 1. passage_count: it holds at least as many passages as the index being served;
 2. existing_passages: every passage of the served index is still there, under the same ID, with the same text
-   (passage IDs are citations, so one that vanishes or changes breaks saved answers and the benchmark);
+   (passage IDs are citations, so one that vanishes or changes breaks saved answers and the benchmark). The text
+   compared is what an answer can quote: a document summary added to the heading later, as when a summary skipped
+   one day is written the next, changes no citation, and blocking it would block every run after;
 3. sanity_searches: each search in sanity_searches.json finds a passage of its publisher;
 4. excluded_publishers: no passage belongs to a publisher the source registry keeps out of the public index.
 
@@ -11,13 +13,14 @@ collection holds exactly the corpus's passages, so a vector cannot bring back wh
 """
 
 from contextlib import closing
+import hashlib
 import json
 from pathlib import Path
 
 import bm25s
 
-from scripts.deploy.bundle import corpus_contents
 from scripts.retrieval.corpus import open_corpus
+from scripts.indexing.summaries import split_summary
 from scripts.retrieval.keyword import TOKEN_OPTIONS, keyword_hits, open_keyword_index
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -47,16 +50,22 @@ def check_index(new, served_corpus, *, registry=REGISTRY, searches=None):
     """
     searches = sanity_searches() if searches is None else searches
     with closing(open_corpus(new.corpus)) as db:
-        texts = corpus_contents(db).texts
+        texts = _citable_texts(db)
         publishers = _publishers(db)
     served = None
     if served_corpus is not None:
         with closing(open_corpus(served_corpus)) as db:
-            served = corpus_contents(db).texts
+            served = _citable_texts(db)
     return {"passage_count": _passage_count(texts, served),
             "existing_passages": _existing_passages(texts, served),
             "sanity_searches": _sanity_searches(new.keywords, searches, public_publishers(registry)),
             "excluded_publishers": _excluded_publishers(publishers, registry)}
+
+
+def _citable_texts(db):
+    """A digest of each passage's text without its summary line, by passage ID."""
+    return {key: hashlib.sha256(split_summary(text)[0].encode()).hexdigest()
+            for key, text in db.execute("SELECT id, text FROM passages")}
 
 
 def _publishers(db):

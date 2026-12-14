@@ -202,6 +202,23 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(check["failed_check"], "existing_passages")
         self.assertEqual(record["steps"][-1], {"step": "switch", "outcome": "not run"})
 
+    def test_a_summary_written_a_day_late_does_not_block_the_next_switch(self):
+        # A summary the model gets wrong is skipped and retried the next day, which adds a heading line to passages
+        # already served; their citable text is unchanged, so serving them must go on.
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        steps = self.steps()
+        steps.summary_client = SimpleNamespace(responses=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(output_text="")))
+        with redirect_stdout(io.StringIO()):
+            first = daily.run(steps)
+        second = self.run_daily(date(2026, 12, 15))
+
+        self.assertEqual(first["status"], "succeeded")
+        self.assertEqual(second["status"], "succeeded", second["steps"])
+        with closing(sqlite3.connect(bundle.served(self.paths.bundle_root).corpus)) as db:
+            texts = [row[0] for row in db.execute("SELECT text FROM passages")]
+        self.assertTrue(any("Summary: EIA expects Henry Hub prices" in text for text in texts))
+
     def test_a_collector_failure_stops_the_run_before_the_index_is_rebuilt(self):
         self.collectors.fail = "ons"
         record = self.run_daily()
