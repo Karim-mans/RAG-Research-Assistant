@@ -24,11 +24,18 @@ litellm_settings:
   # that would undo this is honoured only for keys whose metadata allows it, and no key here does.
   turn_off_message_logging: true
   json_logs: true
-  # Dashboard 07 adds the daily budget here (max_budget and budget_duration: "1d"), equal to the visitors' spend cap.
+  # The daily budget: the backstop for the API's own spend cap (api/spend.py), so model calls stop at the cap even if
+  # the app has a bug. Keep it equal to RAG_API_SPEND_CAP_USD (deploy/compose.yaml, $2 by default): change both.
+  # Past it the gateway refuses every call, which the API turns into the capped message (api/provider.py). It needs
+  # the database (without one the proxy serves past the budget). LiteLLM aligns a "1d" budget to midnight UTC by
+  # default, like the API's cap; to confirm on the server (docs/gateway.md).
+  max_budget: 2.0
+  budget_duration: 1d
 
 router_settings:
-  # Dashboard 07: a fallback route would go here (fallbacks: [{"gpt-6-luna": ["<second model>"]}]). None is
-  # configured: there is one provider, and an OpenAI outage gives visitors a "try again later" message instead.
+  # A fallback route would go here, with the second model listed under model_list above. None is configured: there
+  # is one provider (Karim, 2026-12-14), and an OpenAI outage gives visitors a "try again later" message instead.
+  # fallbacks: [{"gpt-6-luna": ["<second model>"]}]
   num_retries: 0  # the app's clients already retry; a gateway retry would be billed again without the app knowing
 
 general_settings:

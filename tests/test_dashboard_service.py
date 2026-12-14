@@ -1,6 +1,7 @@
 """The dashboard's speed, service and routing sections, offline: figures from a fixture event store, checked against
 values worked out by hand, and health checks recorded for uptime."""
 
+from datetime import date
 import json
 import sqlite3
 from unittest.mock import patch
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from api.app import create_app
 from api.config import Settings
 from api.events import EventStore
-from tests.test_api import FakeAssistant
+from tests.test_api import FakeAssistant, FakeSpend
 from tests.test_dashboard import PASSWORD, DashboardCase
 
 
@@ -122,3 +123,21 @@ class RoutingTests(ServiceCase):
     def test_no_escalations(self):
         self.assertEqual(self.dashboard(self.client())["routing"],
                          {"ran": 0, "escalated": 0, "cited": 0, "by_reason": {}})
+
+
+class SpendCapTests(ServiceCase):
+    def client_spending(self, spend):
+        return super(DashboardCase, self).client(FakeAssistant(), today=lambda: date(2026, 12, 14), spend=spend,
+                                                 event_store=self.store, dashboard_password=PASSWORD,
+                                                 spend_cap_usd=2.0)
+
+    def test_todays_spend_is_shown_against_the_cap_from_the_caps_own_measure(self):
+        spend = FakeSpend({date(2026, 12, 14): 1.5})
+        self.assertEqual(self.dashboard(self.client_spending(spend))["spend_cap"],
+                         {"day": "2026-12-14", "cap_usd": 2.0, "spent_usd": 1.5, "reached": False})
+
+    def test_an_unreadable_spend_shows_no_figure_and_the_cap_as_reached(self):
+        spend = FakeSpend(error=RuntimeError("The gateway is down."))
+        with self.assertLogs("api.spend", "ERROR"):
+            figures = self.dashboard(self.client_spending(spend))["spend_cap"]
+        self.assertEqual(figures, {"day": "2026-12-14", "cap_usd": 2.0, "spent_usd": None, "reached": True})

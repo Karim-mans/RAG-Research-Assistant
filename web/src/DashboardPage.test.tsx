@@ -42,6 +42,7 @@ const figures = {
                  reason: "RuntimeError: Collecting bls failed: HTTPError: 503", documents_added: 0,
                  passages_embedded: null, spend_usd: null, added: {} }],
   },
+  spend_cap: { day: "2026-12-11", cap_usd: 2, spent_usd: 0.5, reached: false },
   feedback: [],
 };
 
@@ -217,4 +218,23 @@ test("says when no ingestion run has been recorded", async () => {
   await signIn();
   expect(await screen.findByText("No ingestion run recorded yet.")).toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "Recent ingestion failures" })).not.toBeInTheDocument();
+});
+
+test("shows today's spend against the daily cap", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const cap = await screen.findByRole("table", { name: "Spend against the cap" });
+  expect(within(cap).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "Spent today against the cap (2026-12-11, UTC)$0.5000 of $2.00 (25%)"]);
+});
+
+test("says when today's spend cannot be read, so questions are capped", async () => {
+  const unreadable = { day: "2026-12-11", cap_usd: 2, spent_usd: null, reached: true };
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, spend_cap: unreadable })));
+  render(<DashboardPage />);
+  await signIn();
+  const cap = await screen.findByRole("table", { name: "Spend against the cap" });
+  expect(within(cap).getByRole("row").textContent).toBe(
+    "Spent today against the cap (2026-12-11, UTC)Could not be read, so new questions are capped (cap $2.00)");
 });

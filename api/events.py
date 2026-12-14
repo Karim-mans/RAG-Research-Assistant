@@ -111,10 +111,11 @@ def run_event(visitor: str, ask_id: str, run: SavedRun) -> dict:
             "models": list(dict.fromkeys(c["model"] for c in calls if c["model"])), "escalated": run.escalated}
 
 
-def error_event(visitor: str, ask_id: str, question: str, error: BaseException) -> dict:
-    """The event of a run that raised: only the exception's type, since its message may quote the question."""
+def error_event(visitor: str, ask_id: str, question: str, error: BaseException, kind: str | None = None) -> dict:
+    """The event of a run that raised: its kind (provider_unavailable, api/provider.py) or only the exception's type,
+    since its message may quote the question."""
     return {"event": "error", "visitor": visitor, "ask_id": ask_id, "run_id": getattr(error, "run_id", None),
-            "question": saved_question(question), "outcome": "error", "error": type(error).__name__}
+            "question": saved_question(question), "outcome": "error", "error": kind or type(error).__name__}
 
 
 def capped_event(visitor: str, question: str, cap: str) -> dict:
@@ -163,8 +164,9 @@ class EventStore:
     def record_run(self, visitor: str, ask_id: str, run: SavedRun) -> None:
         self._record(run_event, visitor, ask_id, run)
 
-    def record_error(self, visitor: str, ask_id: str, question: str, error: BaseException) -> None:
-        self._record(error_event, visitor, ask_id, question, error)
+    def record_error(self, visitor: str, ask_id: str, question: str, error: BaseException,
+                     kind: str | None = None) -> None:
+        self._record(error_event, visitor, ask_id, question, error, kind)
 
     def record_capped(self, visitor: str, question: str, cap: str) -> None:
         self._record(capped_event, visitor, question, cap)

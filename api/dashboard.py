@@ -181,7 +181,7 @@ def load_feedback_export(text: str) -> list[dict]:
             for item in json.loads(text)["feedback"]]
 
 
-def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs) -> None:
+def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, spend_against_cap) -> None:
     """Add the dashboard's routes to the API. Kept here rather than in create_app, so later sections land in this file."""
     @app.get("/api/dashboard")
     def dashboard(request: Request):
@@ -190,6 +190,8 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs) -
         events, today = read_only_events(event_store), utc_today()
         return {"outcome_kinds": list(OUTCOMES), "days": by_day(events),
                 "today": {"day": today, **money([event for event in events if event["day"] == today])},
+                # Today's spend as the cap counts it: the gateway's, which includes feedback's runs, when it is on.
+                "spend_cap": spend_against_cap(),
                 "speed": speed(events),
                 "service": {"throughput": throughput(events), "errors": error_rate(events),
                             "uptime": uptime(read_only_health(event_store))},

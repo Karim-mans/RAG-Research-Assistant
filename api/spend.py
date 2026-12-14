@@ -10,7 +10,7 @@ A spend that cannot be read caps the question (fails closed) and logs the error'
 because this cap bounds the day; if this failed open too, an unreadable gateway would leave nothing bounding it. A
 gateway whose spend cannot be read is most likely down, so its runs would fail anyway.
 
-The gateway's own budget (dashboard 07) is the backstop for a bug here: it refuses calls past the cap whatever the
+The gateway's own budget (deploy/gateway/config.yaml) is the backstop for a bug here: it refuses calls past the cap whatever the
 app does.
 """
 
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 DAILY_SPEND_CAP_USD = 2.0  # agreed for the public site on 2026-12-14; RAG_API_SPEND_CAP_USD changes it
 # Reading the gateway's spend needs an admin key. The API's own calls use RAG_GATEWAY_KEY, which is the master key
-# for now; if it becomes a virtual key with its own budget (dashboard 07), set this to an admin key.
+# for now; if it becomes a virtual key with its own budget, set this to an admin key.
 SPEND_KEY_SETTING = "RAG_API_SPEND_KEY"
 
 
@@ -72,9 +72,16 @@ class SpendCap:
 
     def reached(self, day: date) -> bool:
         """Whether `day`'s spend has reached the cap; True when it cannot be read (see the module's notes)."""
+        return self.against_cap(day)["reached"]
+
+    def against_cap(self, day: date) -> dict:
+        """`day`'s spend by the cap's own measure, against the cap, for the check and the dashboard. An unreadable
+        spend is None and counts as reached."""
         try:
-            return self.meter.spent(day) >= self.cap_usd
+            spent = self.meter.spent(day)
         except Exception as error:
             # Only the type: an HTTP error's message names the gateway's address.
             logger.error("Could not read today's spend, so new questions are capped: %s", type(error).__name__)
-            return True
+            spent = None
+        return {"day": day.isoformat(), "cap_usd": self.cap_usd, "spent_usd": spent,
+                "reached": spent is None or spent >= self.cap_usd}
