@@ -97,6 +97,24 @@ class PackTests(BundleTest):
         with self.assertRaisesRegex(bundle.BundleError, "different text"):
             bundle.pack(index, self.store, "v1", registry=self.registry)
 
+    def test_a_bundle_from_a_store_shared_with_the_full_index_holds_no_excluded_text(self):
+        index = fixture_index(self.root / "mac", {k: v for k, v in PASSAGES.items() if k != "boe"})
+        # The full index's collection lives in the same Chroma store, Bank of England passages included.
+        full = chromadb.PersistentClient(path=str(index.chroma_dir)).create_collection("full-passages")
+        full.add(ids=["boe:9:0"], documents=[PASSAGES["boe"][0]], metadatas=[{"source_id": "boe"}],
+                 embeddings=[[0.2, 0.4, 0.9]])
+        bundle.pack(index, self.store, "v1", registry=self.registry)
+
+        # The text is findable as raw bytes in a store that holds it, so its absence from the bundle means something.
+        source = b"".join(p.read_bytes() for p in index.chroma_dir.rglob("*") if p.is_file())
+        self.assertIn(PASSAGES["boe"][0].encode(), source)
+        packed = (self.store.path / "v1" / bundle.BUNDLE).read_bytes()
+        self.assertNotIn(PASSAGES["boe"][0].encode(), packed)
+        self.assertNotIn(b"full-passages", packed)
+        bundle.install(self.store, "v1", self.server, registry=self.registry)
+        collections = chromadb.PersistentClient(path=str(bundle.served(self.server).chroma_dir)).list_collections()
+        self.assertEqual([c.name for c in collections], ["public-passages"])
+
 
 class InstallTests(BundleTest):
     def setUp(self):
