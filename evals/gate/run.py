@@ -21,6 +21,7 @@ import traceback
 from evals.gate import review
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
+from scripts.rag_assistant.research_agent.utils.question_checks import REFUSED_OUTCOMES
 from scripts.rag_assistant.research_agent.utils.saved_run import read_rows, read_saved_runs, write_rows, write_saved_runs
 
 # The visitor question set: a JSON list of questions, each with an id and a question.
@@ -28,9 +29,9 @@ QUESTIONS = ROOT / "evals/benchmarks/visitor.json"
 RUNS = ROOT / "data/gate-runs"
 # What a visitor sees, by the saved run's outcome; an evidence gap is a cited answer with a gap line.
 OUTCOMES = ("cited_answer", "evidence_gap", "refusal", "citation_failure", "error")
-# A declined question reads as a refusal to the visitor. Any other outcome without an answer (an empty or missing
-# index) is a setup failure, so it counts as an error and is rerun.
-REFUSALS = {"insufficient_evidence", "security_decline"}
+# A question declined before any model call (too long, or an override) reads as a refusal to the visitor. Any other
+# outcome without an answer (an empty or missing index) is a setup failure, so it counts as an error and is rerun.
+REFUSALS = {"insufficient_evidence", *REFUSED_OUTCOMES}
 # The target for a plain answer: a median wait under 30 seconds.
 TARGET_SECONDS = 30
 # Dollars per million tokens (input, cached input, output), from third-party trackers on 2026-12-14; check them
