@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
-from .events import OUTCOMES, read_only_events, read_only_feedback
+from .events import OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback
 
 PASSWORD_HEADER = "X-Dashboard-Password"
 REFUSED = "The dashboard needs its password."
@@ -28,22 +28,28 @@ def allowed(request: Request, password: str | None) -> bool:
     return bool(password) and hmac.compare_digest(given.encode(), password.encode())
 
 
-def by_day(events: list[dict]) -> list[dict]:
+def by_day(events: list[dict], feedback=(), totals=None) -> list[dict]:
     """Use and quality for each day from the first event to the last, days without events included: questions,
-    visitors, returning visitors (seen on an earlier day) and the count of each outcome. Every event is a question
-    asked, capped and failed ones included."""
-    grouped = defaultdict(list)
+    visitors, returning visitors (seen on an earlier day), the count of each outcome and of feedback given. Every
+    event is a question asked, capped and failed ones included. A day in totals was reduced to counts after 90 days
+    and is shown as it was kept; its visitor IDs are gone, so a visitor back later counts as new."""
+    grouped, given, totals = defaultdict(list), defaultdict(int), totals or {}
     for event in events:
         grouped[event["day"]].append(event)
+    for item in feedback:
+        given[item["at"][:10]] += 1
     seen, days = set(), []
-    for day in _every_day(grouped):
-        day_events = grouped.get(day, [])
+    for day in _every_day({**grouped, **given, **totals}):
+        day_events = [] if day in totals else grouped.get(day, [])
         visitors = {event["visitor"] for event in day_events}
         outcomes = dict.fromkeys(OUTCOMES, 0)
         for event in day_events:
             outcomes[event["outcome"]] = outcomes.get(event["outcome"], 0) + 1
-        days.append({"day": day, "questions": len(day_events), "visitors": len(visitors),
-                     "returning_visitors": len(visitors & seen), "outcomes": outcomes, **money(day_events)})
+        figures = {"day": day, "questions": len(day_events), "visitors": len(visitors),
+                   "returning_visitors": len(visitors & seen), "outcomes": outcomes, **money(day_events),
+                   "feedback": given.get(day, 0)}
+        # A kept day is shown as kept; a figure added to the dashboard since reads as zero for it.
+        days.append({**figures, **totals[day]} if day in totals else figures)
         seen |= visitors
     return days
 
@@ -100,10 +106,11 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs) -
     def dashboard(request: Request):
         if not allowed(request, password):
             return JSONResponse({"status": "refused", "message": REFUSED}, status_code=401)
-        events, today = read_only_events(event_store), utc_today()
-        return {"outcome_kinds": list(OUTCOMES), "days": by_day(events),
+        events, feedback, today = read_only_events(event_store), read_only_feedback(event_store), utc_today()
+        return {"outcome_kinds": list(OUTCOMES),
+                "days": by_day(events, feedback, read_only_day_totals(event_store)),
                 "today": {"day": today, **money([event for event in events if event["day"] == today])},
-                "feedback": read_only_feedback(event_store)}
+                "feedback": feedback}
 
     @app.get("/api/dashboard/feedback/export")
     def export_feedback(request: Request):

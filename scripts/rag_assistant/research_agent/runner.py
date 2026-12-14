@@ -148,7 +148,7 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     # The check reads the visitor's words (the question and any reply), without a retry's hint.
     scope = start_scope_check(scope_check, redact_pii(retry_prompt(question, detail=detail))) if scope_check else None
     context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
-                           scope, as_of, latest_editions(keywords, as_of, index.publishers), clarify)
+                           scope, as_of, clarify, latest_editions(keywords, as_of, index.publishers))
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
                                                           context=context)
     if scope is not None and run.scope_check is None:  # the run ended without a first search
