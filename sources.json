@@ -60,6 +60,30 @@
       ]
     },
     {
+      "id": "commons_library",
+      "public_index": true,
+      "licence": "Open Parliament Licence v3.0",
+      "credit": "Contains Parliamentary information licensed under the Open Parliament Licence v3.0 (https://www.parliament.uk/site-information/copyright-parliament/open-parliament-licence/)",
+      "publisher": "House of Commons Library",
+      "source_type": "Parliamentary research briefings",
+      "coverage": "UK Bank Rate, interest rates, inflation and monetary policy briefings, with US and euro area comparisons.",
+      "pilot_use": "Replaces Bank of England minutes on the public site",
+      "archive_coverage": "Briefings are updated in place, so the feed holds only each briefing's latest version. Earlier versions are not recoverable from it.",
+      "publication_and_updates": "The feed's pubDate is the briefing's latest publication date, as shown on its page. An updated briefing keeps its URL and becomes a new snapshot.",
+      "public_use": "Open Parliament Licence v3.0, read on 2026-12-14: copy, publish, adapt and exploit commercially or not, on condition of the attribution statement 'Contains Parliamentary information licensed under the Open Parliament Licence v3.0' and, where possible, a link to the licence. Not covered: personal data, the Royal Arms and Crowned Portcullis, third-party rights and other intellectual property; no use suggesting official status or endorsement. Briefings quote other publishers (such as the Bank of England), whose words keep their own rights. The Library's footer states its content is reusable under this licence.",
+      "terms_url": "https://www.parliament.uk/site-information/copyright-parliament/open-parliament-licence/",
+      "access": [
+        {
+          "role": "Discover and backfill",
+          "format": "RSS",
+          "url": "https://commonslibrary.parliament.uk/topic/economy-business/economy-economy/economic-policy/feed/",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed (2026-12-14); briefing pages and PDFs return a bot check to this client",
+          "usage": "Page with ?paged=N, newest first, until a page reaches before the window. Keep research briefings whose title names interest rates, Bank Rate, monetary policy or inflation; content:encoded holds the summary page."
+        }
+      ]
+    },
+    {
       "id": "desnz",
       "public_index": true,
       "publisher": "UK Department for Energy Security and Net Zero",
@@ -250,6 +274,30 @@
           "authentication": "No key",
           "verification": "Direct GET 200, parsed",
           "usage": "Use the dated Monetary Policy Report pages as source links."
+        }
+      ]
+    },
+    {
+      "id": "boe_database",
+      "public_index": true,
+      "licence": "Open Government Licence v3.0",
+      "credit": "Source: Bank of England Database, licensed under the Open Government Licence v3.0 (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). SONIA and/or SONIA Compounded Index data licensed under the Open Government Licence v3.0 and copyright the Governor and Company of the Bank of England.",
+      "publisher": "Bank of England Database",
+      "source_type": "Statistical series",
+      "coverage": "Official Bank Rate, SONIA, the 10-year gilt yield and quoted and effective UK mortgage rates.",
+      "pilot_use": "Replaces the Bank's minutes on the public site for UK interest rate questions",
+      "archive_coverage": "Series run from January 2025. One document per series and calendar year.",
+      "publication_and_updates": "The Database gives no revision dates. A changed series year is saved as a new snapshot dated the day it was found. Bank Rate is kept as its change dates.",
+      "public_use": "Database data is reproducible under OGL v3.0 per the Bank's legal page. Selected exchange rate series (third-party licensed) and Isle of Man, Guernsey and Jersey MFI data are excluded and refused by the collector. SONIA data needs the Bank's own attribution statement, included in the credit line.",
+      "terms_url": "https://www.bankofengland.co.uk/legal",
+      "access": [
+        {
+          "role": "Series URL template",
+          "format": "CSV",
+          "url": "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom={since}&Dateto={until}&SeriesCodes={series_id}&CSVF=TT&UsingCodes=Y&VPD=Y&VFD=N",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed (2026-12-14)",
+          "usage": "One series per request with its description (CSVF=TT). An unknown code returns an HTML error page with status 500."
         }
       ]
     },
