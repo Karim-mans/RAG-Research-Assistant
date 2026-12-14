@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from scripts.rag_assistant.investigator_agent.utils.triggers import live_folder
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, write_saved_runs
+from scripts.rag_assistant.research_agent.utils.question_checks import saved_question
 from scripts.security_patterns import redact_pii
 
 SCHEMA = """
@@ -56,8 +57,14 @@ CREATE TABLE IF NOT EXISTS shared (
     shared_at TEXT NOT NULL
 );
 """
+# Columns added after the runs table was first created; a store made earlier gains them on opening, its rows reading
+# as asks with no clarifying question.
+ADDED_COLUMNS = {
+    "clarify_run": "TEXT",        # an ask continued after a clarifying question: the run that asked it, as JSON
+    "reply": "TEXT",              # the visitor's reply to it, screened like the question; NULL if they skipped it
+}
 # An entry's columns, in the order _entry reads them.
-COLUMNS = "id, status, saved_run, error, finished_at"
+COLUMNS = "id, status, saved_run, error, finished_at, clarify_run, reply"
 
 
 @dataclass
@@ -67,6 +74,9 @@ class Entry:
     run: SavedRun | None = None
     error: str | None = None
     finished_at: str | None = None
+    # An ask continued after a clarifying question: the run that asked it, and the visitor's reply (None if skipped).
+    clarifying: SavedRun | None = None
+    reply: str | None = None
 
 
 def _drop_once_per_answer(db):
@@ -94,6 +104,10 @@ class RunStore:
         with self._connect() as db:
             _drop_once_per_answer(db)
             db.executescript(SCHEMA)
+            present = {row[1] for row in db.execute("PRAGMA table_info(runs)")}
+            for column, kind in ADDED_COLUMNS.items():
+                if column not in present:
+                    db.execute(f"ALTER TABLE runs ADD COLUMN {column} {kind}")
 
     @contextmanager
     def _connect(self):
@@ -112,10 +126,22 @@ class RunStore:
 
     def finish(self, ask_id: str, run: SavedRun) -> None:
         with self._connect() as db:
-            # The run's own screened copy of the question replaces the one saved on asking.
-            db.execute("UPDATE runs SET status = 'finished', finished_at = ?, run_id = ?, question = ?, saved_run = ? "
-                       "WHERE id = ?", (_now(), run.run_id, run.question,
-                                        json.dumps(run.to_row(), ensure_ascii=False), ask_id))
+            # The run's own screened copy of the question (and of a reply) replaces the one saved on asking.
+            db.execute("UPDATE runs SET status = 'finished', finished_at = ?, run_id = ?, question = ?, saved_run = ?, "
+                       "reply = COALESCE(?, reply) WHERE id = ?",
+                       (_now(), run.run_id, run.question, json.dumps(run.to_row(), ensure_ascii=False),
+                        run.detail_reply, ask_id))
+
+    def continue_ask(self, ask_id: str, reply: str | None) -> bool:
+        """Set an ask that ended with a clarifying question running again, to answer with the visitor's reply (None:
+        they skipped it). The clarifying run is kept beside the answer to come. False, and nothing changes, unless the
+        ask ended with a clarifying question and has not been continued: one reply per ask, even sent twice at once."""
+        with self._connect() as db:
+            return db.execute(
+                "UPDATE runs SET status = 'running', clarify_run = saved_run, saved_run = NULL, run_id = NULL, "
+                "finished_at = NULL, reply = ? WHERE id = ? AND status = 'finished' AND clarify_run IS NULL "
+                "AND json_extract(saved_run, '$.outcome') = 'needs_detail'",
+                (saved_question(reply) if reply is not None else None, ask_id)).rowcount == 1
 
     def fail(self, ask_id: str, error: str, run_id: str | None = None) -> None:
         with self._connect() as db:
@@ -223,5 +249,9 @@ class RunStore:
 
 
 def _entry(row):
-    ask_id, status, saved, error, finished_at = row
-    return Entry(ask_id, status, SavedRun.from_row(json.loads(saved)) if saved else None, error, finished_at)
+    ask_id, status, saved, error, finished_at, clarifying, reply = row
+    return Entry(ask_id, status, _run(saved), error, finished_at, _run(clarifying), reply)
+
+
+def _run(saved):
+    return SavedRun.from_row(json.loads(saved)) if saved else None

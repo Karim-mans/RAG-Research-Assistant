@@ -84,7 +84,7 @@ class FigureTests(DashboardCase):
         self.add_fixture_week()
         dashboard = self.dashboard(self.client())
         self.assertEqual(dashboard["outcome_kinds"], ["cited_answer", "evidence_gap", "refusal", "citation_failure",
-                                                      "out_of_scope", "capped", "error"])
+                                                      "out_of_scope", "clarify", "capped", "error"])
         zero = dict.fromkeys(dashboard["outcome_kinds"], 0)
         self.assertEqual([d["outcomes"] for d in dashboard["days"]],
                          [{**zero, "cited_answer": 2, "refusal": 1}, {**zero, "evidence_gap": 1, "error": 1},
