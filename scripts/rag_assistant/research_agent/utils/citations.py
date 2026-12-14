@@ -84,7 +84,7 @@ def quoted_in(quote, source):
     return bool(visible) and quoted(split_summary(visible["text"])[0], quote, table) and quoted(original, quote, table)
 
 
-def quote_text(quote):
+def compared_quote(quote):
     """A quote as it is compared: comparable, without the sentence punctuation a model may add at its end.
 
     The model ends a quote with a full stop where the passage's sentence goes on. Stripping it cannot change a word
@@ -114,16 +114,16 @@ def page_row(quote):
     return pieces[0], figures
 
 
-def row_cells(text, label, figures):
-    """True when one row of a table passage has a cell holding the label, then cells whose values (the text after
-    the last " / ") are the figures, in order. A figure must be a whole value: it cannot match a column heading."""
+def holds_row(text, label, figures):
+    """True when a row of a table passage has a cell holding the label and, in the cells right after it, the figures
+    as whole values (the text after a cell's last " / "). The page prints a row's figures column by column, so a
+    figure can neither skip a column nor match a column heading."""
     for row in text.splitlines():
         cells = [comparable(cell) for cell in row.split("|")]
-        at = next((n + 1 for n, cell in enumerate(cells) if contains(cell, label)), None)
-        for figure in figures:
-            at = at and next((n + 1 for n in range(at, len(cells)) if cells[n].rpartition(" / ")[2] == figure), None)
-        if at:
-            return True
+        for n, cell in enumerate(cells):
+            values = [value.rpartition(" / ")[2] for value in cells[n + 1:n + 1 + len(figures)]]
+            if contains(cell, label) and values == figures:
+                return True
     return False
 
 
@@ -139,7 +139,7 @@ def table_row(quote, page_tables):
         if table.get("evidence_type") != "pdf_table" or not visible:
             continue
         for name in dict.fromkeys((label, _FOOTNOTE.sub(r" \1", label))):
-            if all(row_cells(split_summary(t)[0], name, figures) for t in (visible["text"], table["text"])):
+            if all(holds_row(split_summary(t)[0], name, figures) for t in (visible["text"], table["text"])):
                 return ref, " | ".join([name, *figures])
     return None
 
@@ -151,7 +151,7 @@ def verified_source(citation, statement, evidence, page_tables=None):
     quoted as a dotted row of the page moves to the table passage holding that row, with the row's cells as its quote.
     """
     source = evidence.get(citation.ref)
-    quote = quote_text(citation.quote)
+    quote = compared_quote(citation.quote)
     if not source or not evidence_for_model(source):
         raise ValueError("Unknown or unavailable citation ref. Choose a ref from the returned evidence.")
     if not statement.strip():

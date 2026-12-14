@@ -143,6 +143,11 @@ class PageRowTests(unittest.TestCase):
                                    ("3.015 11.3", None)):
             with self.subTest(quote), self.assertRaisesRegex(ValueError, "verified table row"):
                 self.verify(quote, page_tables=page_tables)
+        # The figures must fill the columns right after the label, as the page prints them.
+        skipped = {"P9.page-36-table-1.26": source("Motor vehicle insurance | Weight / 3.015 | Monthly / 9.9 | "
+                                                   "Annual / 11.3", evidence_type="pdf_table")}
+        with self.assertRaisesRegex(ValueError, "verified table row"):
+            self.verify("Motor vehicle insurance.............. 3.015 11.3", page_tables=lambda ref, page: skipped)
         self.evidence["P9.page-36.5"]["text"] = PAGE.replace("11.3 0.316", "11.4 0.316")
         with self.assertRaisesRegex(ValueError, "verified table row"):
             self.verify("Motor vehicle insurance.............. 3.015 11.4")

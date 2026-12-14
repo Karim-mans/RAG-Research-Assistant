@@ -7,7 +7,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from scripts.retrieval import refs
-from scripts.retrieval.corpus import page_tables
+from scripts.retrieval.corpus import page_table_passages
 from scripts.retrieval.index import serves
 from scripts.retrieval.keyword import open_catalog
 from scripts.retrieval.search import SearchRequest, evidence_record, shown_passages
@@ -136,7 +136,7 @@ def page_table_lookup(ctx):
                     and serves(ctx.publishers, source.get("source_id"))):
                 with open_catalog(ctx.keywords) as (_, db):
                     found[ref] = {refs.passage_ref(passage.id): evidence_record(passage)
-                                  for passage in page_tables(db, source["snapshot_id"], source["section"])}
+                                  for passage in page_table_passages(db, source["snapshot_id"], source["section"])}
         return found[ref]
     return tables
 

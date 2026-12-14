@@ -92,7 +92,7 @@ def opening_passage(db, snapshot_id):
     return Passage(key, text, {**meta, "reference_period": period[0]} if period and period[0] else meta)
 
 
-def page_tables(db, snapshot_id, section):
+def page_table_passages(db, snapshot_id, section):
     """The table passages extracted from one PDF page of a snapshot, in order: page-36 has page-36-table-1.1, ..."""
     rows = db.execute("SELECT id, text, metadata FROM passages WHERE snapshot_id=? AND id GLOB ? ORDER BY position",
                       (snapshot_id, f"*:{section}-table-*"))
