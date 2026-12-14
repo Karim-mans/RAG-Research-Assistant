@@ -14,7 +14,7 @@ export function App({ retryMs }: { retryMs?: number }) {
   const [steps, setSteps] = useState<Step[]>([]);
   // The verified answer, which grows a claim at a time as the stream delivers it.
   const [answer, setAnswer] = useState<Answer | null>(null);
-  const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string } | null>(null);
+  const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string; capped?: boolean } | null>(null);
   // The ID of a run whose cited answer has finished arriving, so it can be shared; null until its end event.
   const [shareId, setShareId] = useState<string | null>(null);
 
@@ -47,7 +47,7 @@ export function App({ retryMs }: { retryMs?: number }) {
     try {
       const asked = await askQuestion(question);
       if (asked.status !== "asked") {
-        setNotice({ role: asked.status === "busy" ? "status" : "alert", message: asked.message });
+        setNotice({ role: asked.status === "failed" ? "alert" : "status", message: asked.message, capped: asked.status === "capped" });
       } else if (!(await followRun(asked.id, (event) => show(asked.id, event), retryMs))) {
         setNotice({ role: "alert", message: UNREACHABLE });
       }
@@ -72,7 +72,13 @@ export function App({ retryMs }: { retryMs?: number }) {
       </form>
       {waiting && !answer && <p className="waiting">The answer appears once its quotes have been checked. This takes about a minute.</p>}
       {steps.length > 0 && <Steps steps={steps} />}
-      {notice && <p role={notice.role} className="notice">{notice.message}</p>}
+      {notice && (
+        <p role={notice.role} className="notice">
+          {notice.message}
+          {/* Shared answers stay open to a capped visitor. */}
+          {notice.capped && <> <a href="/answers">Browse shared answers</a></>}
+        </p>
+      )}
       {answer && <AnswerView answer={answer} />}
       {answer && shareId && <ShareLink id={shareId} />}
       <SiteFooter />

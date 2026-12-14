@@ -1,4 +1,5 @@
-"""The API's run store: one SQLite file, apart from the runs under data/, holding each visitor's question and run.
+"""The API's run store: one SQLite file, apart from the runs under data/, holding each visitor's question and run,
+and the list of answers shared for browsing.
 
 A finished run is kept as the saved-run row (`SavedRun.to_row`), the same JSON the live and eval folders write,
 so `SavedRun.from_row` reads it back unchanged and the investigator can work from it.
@@ -24,8 +25,15 @@ CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT,
     saved_run TEXT,               -- the saved-run row as JSON
     error TEXT                    -- why a run failed, screened; for the log reader, never sent to the page
-)
+);
+-- The answers listed for browsing, marked by Karim (python -m api.shared). Kept apart so marking never edits a run.
+CREATE TABLE IF NOT EXISTS shared (
+    id TEXT PRIMARY KEY REFERENCES runs (id),
+    shared_at TEXT NOT NULL
+);
 """
+# An entry's columns, in the order _entry reads them.
+COLUMNS = "id, status, saved_run, error, finished_at"
 
 
 @dataclass
@@ -34,6 +42,7 @@ class Entry:
     status: str
     run: SavedRun | None = None
     error: str | None = None
+    finished_at: str | None = None
 
 
 def _now():
@@ -45,7 +54,7 @@ class RunStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
-            db.execute(SCHEMA)
+            db.executescript(SCHEMA)
 
     @contextmanager
     def _connect(self):
@@ -82,8 +91,31 @@ class RunStore:
 
     def get(self, ask_id: str) -> Entry | None:
         with self._connect() as db:
-            row = db.execute("SELECT status, saved_run, error FROM runs WHERE id = ?", (ask_id,)).fetchone()
-        if row is None:
-            return None
-        status, saved, error = row
-        return Entry(ask_id, status, SavedRun.from_row(json.loads(saved)) if saved else None, error)
+            row = db.execute(f"SELECT {COLUMNS} FROM runs WHERE id = ?", (ask_id,)).fetchone()
+        return _entry(row) if row else None
+
+    def find(self, run_id: str) -> Entry | None:
+        """An entry by its ask ID (the one in its share link) or by the saved run's own run ID."""
+        with self._connect() as db:
+            row = db.execute(f"SELECT {COLUMNS} FROM runs WHERE id = ? OR run_id = ?", (run_id, run_id)).fetchone()
+        return _entry(row) if row else None
+
+    def share(self, ask_id: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT OR IGNORE INTO shared (id, shared_at) VALUES (?, ?)", (ask_id, _now()))
+
+    def unshare(self, ask_id: str) -> bool:
+        """Take an answer off the shared list; False if it was not on it."""
+        with self._connect() as db:
+            return db.execute("DELETE FROM shared WHERE id = ?", (ask_id,)).rowcount > 0
+
+    def shared(self) -> list[Entry]:
+        """The entries on the shared list, most recently answered first."""
+        with self._connect() as db:
+            rows = db.execute(f"SELECT {COLUMNS} FROM shared JOIN runs USING (id) ORDER BY finished_at DESC").fetchall()
+        return [_entry(row) for row in rows]
+
+
+def _entry(row):
+    ask_id, status, saved, error, finished_at = row
+    return Entry(ask_id, status, SavedRun.from_row(json.loads(saved)) if saved else None, error, finished_at)

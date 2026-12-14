@@ -1,7 +1,9 @@
-// The page's calls: ask a question, follow its run's stream of events until it ends, read a shared answer, and list the sources.
-import type { RunEvent, SharedAnswer, Source } from "./types";
+// The page's calls: ask a question, follow its run's stream of events until it ends, read a shared answer, list the shared answers,
+// and list the sources.
+import type { RunEvent, SharedAnswer, SharedListEntry, Source } from "./types";
 
-export type Asked = { status: "asked"; id: string } | { status: "busy" | "failed"; message: string };
+// Capped: the visitor has used today's questions (the API's capped reply), but can still browse shared answers.
+export type Asked = { status: "asked"; id: string } | { status: "busy" | "capped" | "failed"; message: string };
 
 // A run takes about a minute and rarely three; past ten, stop waiting rather than follow it forever.
 const GIVE_UP_MS = 10 * 60 * 1000;
@@ -16,6 +18,7 @@ export async function askQuestion(question: string): Promise<Asked> {
     body: JSON.stringify({ question }),
   });
   if (asked.status === 503) return { status: "busy", message: (await asked.json()).message };
+  if (asked.status === 429) return { status: "capped", message: (await asked.json()).message };
   if (!asked.ok) return { status: "failed", message: "The question could not be sent. Please try again." };
   return { status: "asked", id: (await asked.json()).id };
 }
@@ -71,6 +74,12 @@ export async function fetchSharedAnswer(id: string): Promise<SharedAnswer | null
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Shared answer request failed with ${response.status}`);
   return response.json();
+}
+
+export async function fetchSharedAnswers(): Promise<SharedListEntry[]> {
+  const response = await fetch("/api/answers");
+  if (!response.ok) throw new Error(`Shared answers request failed with ${response.status}`);
+  return (await response.json()).answers;
 }
 
 export async function fetchSources(): Promise<Source[]> {

@@ -1,26 +1,31 @@
 """The public site's API, offline: run_question is replaced by a fake that returns fixture saved runs."""
 
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import sqlite3
 import threading
 import time
 import unittest
 
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import START, MessagesState, StateGraph
 
-from api.app import create_app
+from api.app import CAPPED, capped_reply, create_app
 from api.config import Settings, from_environment
 from api.progress import Channel
+from api.shared import main as shared_command
 from api.store import RunStore
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
-from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, OVER_LENGTH
+from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, OUT_OF_SCOPE, OVER_LENGTH
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_saved_run, write_saved_runs
 
 
@@ -266,6 +271,104 @@ class SharedAnswerTests(ApiCase):
             self.assertEqual(response.status_code, 404, ask_id)
             self.assertEqual(response.json()["status"], "not_found")
             self.assertNotIn("boom", response.text)
+
+
+class SharedListTests(ApiCase):
+    """The browsable list holds only the answers Karim marks with `python -m api.shared`."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = RunStore(self.folder / "runs.sqlite3")
+        self.env = {"RAG_API_RUN_STORE": str(self.folder / "runs.sqlite3")}
+
+    def finished(self, ask_id, run, question="q"):
+        self.store.start(ask_id, question)
+        self.store.finish(ask_id, run)
+
+    def command(self, *args):
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            try:
+                code = shared_command(list(args), env=self.env)
+            except SystemExit as exit_:
+                code = exit_.code
+        return code or 0, output.getvalue()
+
+    def listed(self):
+        response = self.client(FakeAssistant()).get("/api/answers")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["answers"]
+
+    def test_the_list_is_empty_until_an_answer_is_marked(self):
+        self.finished("ask-1", cited_run())
+        self.assertEqual(self.listed(), [])
+
+    def test_marked_answers_are_listed_newest_first_with_their_question_and_date(self):
+        older = cited_run()
+        newer = replace(cited_run(), run_id="run-newer", question="Did prices fall?")
+        self.finished("ask-old", older, older.question)
+        time.sleep(1.1)  # finished_at is kept to the second
+        self.finished("ask-new", newer, newer.question)
+        # Marked by the share-link ID and by the saved run's own ID; either names the answer.
+        self.assertEqual(self.command("add", "ask-old")[0], 0)
+        self.assertEqual(self.command("add", "run-newer")[0], 0)
+        answers = self.listed()
+        self.assertEqual([(a["id"], a["question"]) for a in answers],
+                         [("ask-new", "Did prices fall?"), ("ask-old", "How did US gas stocks change?")])
+        self.assertTrue(all(a["answered_at"] for a in answers))
+
+    def test_a_removed_answer_leaves_the_list_and_its_link_still_works(self):
+        self.finished("ask-1", cited_run())
+        self.command("add", "ask-1")
+        code, _ = self.command("remove", "ask-1")
+        self.assertEqual((code, self.listed()), (0, []))
+        self.assertEqual(self.client(FakeAssistant()).get("/api/answers/ask-1").status_code, 200)
+
+    def test_unknown_and_unshareable_runs_are_refused(self):
+        self.finished("ask-refusal", refusal_run())
+        self.store.start("ask-running", "q")
+        for run_id in ("nope", "ask-refusal", "run-refusal", "ask-running"):
+            code, output = self.command("add", run_id)
+            self.assertNotEqual(code, 0, run_id)
+            self.assertIn(run_id, output)
+        self.assertNotEqual(self.command("remove", "ask-refusal")[0], 0)
+        self.assertEqual(self.listed(), [])
+
+    def test_marking_and_removing_leave_the_saved_run_unchanged(self):
+        self.finished("ask-1", cited_run())
+        before = self.saved_row("ask-1")
+        self.command("add", "ask-1")
+        self.command("add", "ask-1")  # marking twice is harmless
+        self.assertEqual(len(self.listed()), 1)
+        self.command("remove", "ask-1")
+        self.assertEqual(self.saved_row("ask-1"), before)
+
+    def saved_row(self, ask_id):
+        with sqlite3.connect(self.folder / "runs.sqlite3") as db:
+            return db.execute("SELECT * FROM runs WHERE id = ?", (ask_id,)).fetchone()
+
+
+class FixedReplyTests(ApiCase):
+    """The two replies spec 4's checks produce: out of scope (a run's outcome) and capped (instead of a run)."""
+
+    def test_an_out_of_scope_run_reads_as_out_of_scope_with_the_fixed_message(self):
+        run = SavedRun(run_id="run-scope", question="Write me a poem", outcome="out_of_scope",
+                       actual_answer=OUT_OF_SCOPE, scope_check={"verdict": "out_of_scope"})
+        client = self.client(FakeAssistant(run))
+        ask_id = self.ask(client, "Write me a poem")
+        for _ in range(200):
+            reply = client.get(f"/api/runs/{ask_id}").json()
+            if reply["status"] != "running":
+                break
+            time.sleep(0.01)
+        self.assertEqual((reply["answer"]["kind"], reply["answer"]["message"], reply["answer"]["claims"]),
+                         ("out_of_scope", OUT_OF_SCOPE, []))
+        self.assertEqual(client.get(f"/api/answers/{ask_id}").status_code, 404)
+
+    def test_the_capped_reply_has_one_fixed_shape(self):
+        response = capped_reply()
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(json.loads(response.body), {"status": "capped", "message": CAPPED})
 
 
 PASSAGE = "Working gas in storage rose 5 percent to 2,100 Bcf"
