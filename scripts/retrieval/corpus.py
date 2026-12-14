@@ -64,6 +64,16 @@ def has_reference_months(db, source_id=None):
                            "LIMIT 1", (source_id, source_id)).fetchone())
 
 
+def latest_reference_months(db, as_of, publishers=None):
+    """Each month-tagged publisher's latest edition month published on or before `as_of`, by source ID.
+
+    `publishers` limits it to the publishers an index serves (None for all).
+    """
+    rows = db.execute("SELECT source_id, MAX(reference_period) FROM releases WHERE reference_period IS NOT NULL "
+                      "AND published_on <= ? GROUP BY source_id ORDER BY source_id", (as_of.isoformat(),))
+    return {source: month for source, month in rows if publishers is None or source in publishers}
+
+
 def reference_periods(db):
     """The reference month of every tagged edition, by snapshot."""
     return dict(db.execute("SELECT snapshot_id, reference_period FROM releases WHERE reference_period IS NOT NULL"))

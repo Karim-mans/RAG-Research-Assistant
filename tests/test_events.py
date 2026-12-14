@@ -9,7 +9,7 @@ from api.events import EventStore
 from api.visitors import visitor_id
 from scripts.rag_assistant.research_agent.utils.question_checks import OVER_LENGTH
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
-from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, refusal_run
+from tests.test_api import ApiCase, FakeAssistant, FakeSpend, cited_run, citation_failure_run, refusal_run
 
 KEY = "test-visitor-key"
 # The events table as dashboard 01 created it, before costs by model (2026-12-14).
@@ -179,7 +179,8 @@ class QuestionEventTests(EventCase):
                          ("question", "capped", "visitor_limit", None))
 
     def test_a_failure_to_write_the_event_does_not_fail_the_question(self):
-        client = self.client(FakeAssistant(timed_run()))
+        # The spend comes from elsewhere (the gateway): without one, an unreadable store caps questions (api/spend.py).
+        client = self.client(FakeAssistant(timed_run()), spend=FakeSpend())
         (self.folder / "events.sqlite3").unlink()
         (self.folder / "events.sqlite3").mkdir()  # the store's file can no longer be opened
         with self.assertLogs("api.events", "ERROR") as logged:
