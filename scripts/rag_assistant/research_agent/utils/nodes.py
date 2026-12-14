@@ -11,8 +11,8 @@ from scripts.security_patterns import evidence_for_model, has_instruction_overri
 
 from . import question_checks, tools
 from .citations import render, screened
-from .models import llm
-from .prompts import INSTRUCTIONS
+from .models import as_of_date, llm
+from .prompts import instructions
 from .states import AgentContext, State
 
 
@@ -66,7 +66,8 @@ def decide(state: State, runtime: Runtime[AgentContext]):
             run.escalated = run.escalated or "citation_repair"
     try:
         with run.usage.measure_call(requested):
-            response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=requested)
+            system = SystemMessage(content=instructions(as_of_date(runtime.context.as_of)))
+            response = model.invoke([system, *messages], model=requested)
         # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
         if usage := response.usage_metadata:
             run.usage.record_tokens(usage["input_tokens"], usage["output_tokens"],

@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import nullcontext
+from datetime import date
 from dataclasses import replace
 from itertools import islice
 import os
@@ -14,7 +15,8 @@ from filelock import FileLock
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
-from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL, set_escalation_model, set_scope_check
+from scripts.rag_assistant.research_agent.utils.models import (ANSWER_MODEL, set_as_of, set_escalation_model,
+                                                               set_scope_check)
 from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, read_rows, write_rows
 from scripts.retrieval.rerank import RERANK_MODEL
 
@@ -34,9 +36,13 @@ def main():
     parser.add_argument("--pace", type=float, default=TRIAL_PACE,
                         help=f"Minimum seconds between question starts, for Cohere rate limits (default: {TRIAL_PACE:g}, "
                              "for a trial key; use 0 with a production key)")
+    parser.add_argument("--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="The date the agent is told is today, such as the one the references assume "
+                             "(default: today)")
     args = parser.parse_args()
     set_escalation_model(None)
     set_scope_check(False)  # no extra paid call per question
+    set_as_of(args.as_of)
     split = args.split or "pilot"
     run_dir = args.run_dir or (RUN_DIR if split == "pilot" else RUN_DIR / split)
     if args.dataset:

@@ -47,6 +47,19 @@ as forecasts. Check publication dates on time-sensitive questions. Use null for 
 the answer is complete. Otherwise describe the unanswered part. If the evidence does not answer
 the question, return an empty claims list."""
 
+# Added after INSTRUCTIONS, so the long part before it stays the same from day to day (and cached). Without it the
+# model takes "now" from its training data and answers about the present from editions a year or more old.
+AS_OF_NOTE = """Today's date is {day} ({iso}). Read "now", "current", "latest", "recent", "this winter", "this year"
+and "the last few months" from this date, not from your training data. For a question about the present, answer
+from the latest edition the archive holds that was published on or before this date, and name the period it covers.
+If the months just before this date have no edition yet, use the most recent one that exists."""
+
+
+def instructions(as_of):
+    """The research agent's system prompt for a run that assumes `as_of` (a date) is today."""
+    return INSTRUCTIONS + "\n" + AS_OF_NOTE.format(day=f"{as_of.day} {as_of:%B %Y}", iso=as_of.isoformat())
+
+
 # The scope check's instruction. Like INSTRUCTIONS it describes the product in general terms and names no
 # publisher or release, so it does not change as sources are added.
 SCOPE_INSTRUCTIONS = """You decide whether a visitor's message is a request this research assistant is for.

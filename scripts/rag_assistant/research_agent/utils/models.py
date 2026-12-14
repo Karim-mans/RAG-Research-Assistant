@@ -1,5 +1,6 @@
 """The chat model that answers research questions."""
 
+from datetime import date
 import os
 
 from dotenv import load_dotenv
@@ -31,6 +32,23 @@ def set_scope_check(on):
     """Turn the scope check on or off for this process. Evals other than the quality gate turn it off, so they
     make no extra paid call per question; the API and the gate keep it, as they measure what a visitor gets."""
     os.environ["RAG_SCOPE_CHECK"] = "on" if on else "off"
+
+
+def set_as_of(day=None):
+    """Pin the date every run in this process assumes as today: the given one, else today's.
+
+    An evaluation pins the date its references assume, so a question about "now" means the same edition in every
+    run, and pins today's otherwise, so a run that crosses midnight keeps one date.
+    """
+    os.environ["RAG_AS_OF"] = (day or date.today()).isoformat()
+
+
+def as_of_date(day=None):
+    """The date a run assumes as today: the one given (a date or YYYY-MM-DD), else the pinned one, else today."""
+    day = day or os.getenv("RAG_AS_OF")
+    if not day:
+        return date.today()
+    return day if isinstance(day, date) else date.fromisoformat(day)
 
 
 llm = ChatOpenAI(

@@ -63,6 +63,9 @@ class SavedRun:
     # The named index that answered (see scripts.retrieval.index); absent for a run on the default index.
     index: str | None = None
     elapsed_seconds: float | None = None
+    # The date the run assumed as today (YYYY-MM-DD), stated in the agent's prompt; None in runs saved before
+    # 2026-12-14, which assumed nothing and are left without the key.
+    as_of: str | None = None
     # Live review only: the reference to grade against, and for a retry the earlier run and the investigator's hint.
     expected_answer: str | None = None
     retry_of: str | None = None
@@ -84,8 +87,8 @@ class SavedRun:
     def to_row(self) -> dict:
         row = asdict(self)
         # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
-        # `escalated` unless they escalated, nor a scope check before it existed; keep their rows as they were.
-        for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check"):
+        # `escalated` unless they escalated, nor a scope check or a date before they existed; keep their rows as they were.
+        for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check", "as_of"):
             if row[key] is None:
                 del row[key]
         labels = row.pop("labels")
