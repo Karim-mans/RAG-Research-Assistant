@@ -9,24 +9,50 @@ check-out is stale (older than a day; reported, never broken).
 
 Set INGESTION_DAILY_CAP_USD to ingestion's daily spend cap in dollars (Karim set $0.20 on 2026-12-14). It has no
 default, so the run cannot spend without a limit; earlier runs the same day count against it.
+
+Every run, busy and blocked ones included, is recorded for the dashboard in the event store (RAG_API_EVENT_STORE, by
+default beside the API's run store, as `api/config.py` places it), and a run that did not succeed sends an alert
+(`report.py`).
 """
 
 import argparse
+from datetime import date, datetime, UTC
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+from api.config import DEFAULT_RUN_STORE
 from scripts.ingestion.storage import ROOT
 
-from .checkout import Busy
+from .checkout import Busy, StaleCheckout
+from .report import AlertChannelNotSetUp, report, stopped
 from .run import DAILY_SOURCES, Paths, Steps, run
 from .spend import parse_cap
 
 CAP_SETTING = "INGESTION_DAILY_CAP_USD"
+EVENT_STORE_SETTING = "RAG_API_EVENT_STORE"
 
 
-def main(argv=None):
+def event_store():
+    """The dashboard's event store, where dashboard 01's API (`api/config.py` on its branch) places it: its own
+    setting, else events.sqlite3 beside the API's run store."""
+    given = os.getenv(EVENT_STORE_SETTING)
+    if given:
+        return Path(given).expanduser()
+    return Path(os.getenv("RAG_API_RUN_STORE") or DEFAULT_RUN_STORE).expanduser().parent / "events.sqlite3"
+
+
+def report_unrecorded(status, error, sender, version=None):
+    """Report a run that left no record of its own: one that never started, or one that crashed outside its steps."""
+    now = datetime.now(UTC).isoformat()
+    report({"version": version, "day": date.today().isoformat(), "started_at": now, "ended_at": now,
+            "status": status, "steps": [], "error": error}, sender, event_store())
+
+
+def main(argv=None, sender=None):
+    """sender: what sends the alert; the stand-in until spec 3's email channel exists (wire the real one here)."""
+    sender = sender or AlertChannelNotSetUp()
     parser = argparse.ArgumentParser(prog="uv run python -m scripts.daily", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bundle-root", type=Path, required=True,
@@ -45,18 +71,26 @@ def main(argv=None):
         parser.error(f"Set {CAP_SETTING} to ingestion's daily spend cap in dollars, above zero; it is {error}.")
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("Set OPENAI_API_KEY: the run embeds new passages and summarizes new EIA news documents.")
+    steps = Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources), spend_cap=cap)
     try:
-        record = run(Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources),
-                           spend_cap=cap))
+        record = run(steps)
     except Busy as error:
+        report_unrecorded("busy", str(error), sender, version=steps.version)  # the run did not happen, so it alerts
         parser.exit(2, f"{error}\n")
+    except StaleCheckout as error:  # run() records this as blocked; reported here too should it ever escape
+        report_unrecorded("blocked", str(error), sender, version=steps.version)
+        parser.exit(4, f"Daily run {steps.version} did not start: {error}\n")
+    except BaseException as error:  # killed or crashed outside a step: its record, if saved, says interrupted
+        report_unrecorded("interrupted", f"{type(error).__name__}: {error}", sender, version=steps.version)
+        raise
+    # Alerts and the dashboard go by the recorded status; the exit status is for the scheduler.
+    report(record, sender, event_store())
+    if record["status"] == "succeeded":
+        print(f"Daily run {record['version']} succeeded; serving it.")
+        return
+    step, reason = stopped(record)
     if record["status"] == "blocked":
-        parser.exit(4, f"Daily run {record['version']} did not start: {record['error']}\n")
-    stopped = next((step for step in record["steps"] if step["outcome"] in ("failed", "capped")), None)
-    if record["status"] == "capped":
-        parser.exit(3, f"Daily run {record['version']} stopped at {stopped['step']}: {stopped['error']} "
-                       "The previous index is still served.\n")
-    if record["status"] == "failed":
-        parser.exit(1, f"Daily run {record['version']} failed at {stopped['step']}: {stopped['error']}. "
-                       "The previous index is still served.\n")
-    print(f"Daily run {record['version']} succeeded; serving it.")
+        parser.exit(4, f"Daily run {record['version']} did not start: {reason}\n")
+    parser.exit(3 if record["status"] == "capped" else 1,
+                f"Daily run {record['version']} {record['status']} at {step}: {reason.rstrip('.')}. "
+                "The previous index is still served.\n")

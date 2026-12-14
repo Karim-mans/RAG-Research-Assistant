@@ -1,6 +1,6 @@
-// The page's calls: ask a question, follow its run's stream of events until it ends, read a shared answer or the worked
-// example, list the shared answers, list the sources, and read the dashboard.
-import type { Dashboard, RunEvent, SharedAnswer, SharedListEntry, Source } from "./types";
+// The page's calls: ask a question, follow its run's stream of events until it ends, give feedback and follow it the same way,
+// read a shared answer or the worked example, list the shared answers, list the sources, and read the dashboard.
+import type { Dashboard, FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, Source } from "./types";
 
 // Capped: the visitor has used today's questions (the API's capped reply), but can still browse shared answers.
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "capped" | "failed"; message: string };
@@ -23,15 +23,38 @@ export async function askQuestion(question: string): Promise<Asked> {
   return { status: "asked", id: (await asked.json()).id };
 }
 
+export type Sent = { status: "sent"; id: string } | { status: "refused"; message: string };
+
+/** Send a thumbs-down with its reason; the API answers with an ID to follow, or why it was not taken. */
+export async function sendFeedback(askId: string, reason: string): Promise<Sent> {
+  const sent = await fetch(`/api/runs/${encodeURIComponent(askId)}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+  const body = await sent.json().catch(() => ({}));
+  if (sent.status !== 202) return { status: "refused", message: body.message ?? "The feedback could not be sent. Please try again." };
+  return { status: "sent", id: body.id };
+}
+
 /** Call `onEvent` for each event of the run until its end event; false if the stream never reached it. */
-export async function followRun(id: string, onEvent: (event: RunEvent) => void, retryMs = 2000): Promise<boolean> {
+export function followRun(id: string, onEvent: (event: RunEvent) => void, retryMs = 2000): Promise<boolean> {
+  return follow<RunEvent>(`/api/runs/${id}/events`, onEvent, retryMs);
+}
+
+/** The same for a piece of feedback: the investigation, any retry, then its end event. */
+export function followFeedback(id: string, onEvent: (event: FeedbackEvent) => void, retryMs = 2000): Promise<boolean> {
+  return follow<FeedbackEvent>(`/api/feedback/${id}/events`, onEvent, retryMs);
+}
+
+async function follow<E extends { event: string }>(path: string, onEvent: (event: E) => void, retryMs: number): Promise<boolean> {
   const signal = AbortSignal.timeout(GIVE_UP_MS);
   for (let attempt = 0; attempt <= RECONNECTS && !signal.aborted; attempt++) {
     if (attempt > 0) await wait(retryMs * attempt);
     try {
-      const response = await fetch(`/api/runs/${id}/events`, { signal });
+      const response = await fetch(path, { signal });
       if (!response.ok || !response.body) return false;
-      for await (const event of readEvents(response.body)) {
+      for await (const event of readEvents<E>(response.body)) {
         onEvent(event);
         if (event.event === "end") return true;
       }
@@ -45,7 +68,7 @@ export async function followRun(id: string, onEvent: (event: RunEvent) => void, 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Server-sent events, parsed by hand: EventSource reconnects on its own and cannot be told the stream has ended.
-async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<RunEvent> {
+async function* readEvents<E>(body: ReadableStream<Uint8Array>): AsyncGenerator<E> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -63,7 +86,7 @@ async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Run
           return [line.slice(0, colon), line.slice(colon + 1).replace(/^ /, "")];
         }),
       );
-      if (fields.event && fields.data) yield { event: fields.event, data: JSON.parse(fields.data) } as RunEvent;
+      if (fields.event && fields.data) yield { event: fields.event, data: JSON.parse(fields.data) } as E;
     }
   }
 }
