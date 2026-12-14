@@ -1,5 +1,5 @@
 // The two calls the page makes: ask a question, then fetch its run by ID until it has finished.
-import type { Answer } from "./types";
+import type { Answer, Source } from "./types";
 
 export type Outcome =
   | { status: "finished"; answer: Answer }
@@ -29,4 +29,10 @@ export async function askQuestion(question: string, pollMs = 1500): Promise<Outc
     await wait(pollMs);
   }
   return { status: "failed", message: "The answer is taking too long. Please try again later." };
+}
+
+export async function fetchSources(): Promise<Source[]> {
+  const response = await fetch("/api/sources");
+  if (!response.ok) throw new Error(`Sources request failed with ${response.status}`);
+  return (await response.json()).sources;
 }
