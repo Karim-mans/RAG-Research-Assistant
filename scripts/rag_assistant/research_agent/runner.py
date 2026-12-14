@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage
 from scripts.indexing.embeddings import COLLECTION, article_embedder
 from scripts.ingestion.storage import ROOT
 from scripts.monitoring import agent_run
+from scripts.retrieval.dense import passage_count
 from scripts.retrieval.keyword import keyword_index_path
 from scripts.retrieval.rerank import rerank_passages
 from scripts.security_patterns import has_instruction_override, redact_pii
@@ -54,7 +55,7 @@ def _ask(graph, question, collection, db_path, run, *, client=None, filters=None
         run.outcome = "security_decline"
         return ResearchAnswer(model, "Please ask a question about the indexed sources.", ["Question declined."], run.run_id)
     question = redact_pii(question)
-    if not collection.count():
+    if not passage_count(collection):
         run.outcome = "empty_index"
         return ResearchAnswer(model, INSUFFICIENT, ["The collection is empty."], run.run_id)
     keywords = keyword_index_path(db_path) if db_path.is_file() else None
