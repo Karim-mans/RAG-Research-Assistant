@@ -377,6 +377,12 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.assertFalse(stated_gap(answered))  # the phrase in a source listing is not the agent's gap line
         self.assertTrue(stated_gap({**answered, "actual_answer": "It rose. [P1.1]\nEvidence gap: March is missing."}))
         self.assertFalse(stated_gap({"outcome": "insufficient_evidence", "actual_answer": "Evidence gap: none."}))
+        # A saved cited answer decides: its gap field, not a statement that happens to start with the phrase.
+        claim = {"statement": "Evidence gap: was the report's headline.", "citations": [{"ref": "P1.1", "quote": "gap"}]}
+        quoted = {"outcome": "cited_answer", "actual_answer": "Evidence gap: was the report's headline. [P1.1]",
+                  "cited": {"claims": [claim], "gap": None, "sources": {}}}
+        self.assertFalse(stated_gap(quoted))
+        self.assertTrue(stated_gap({**quoted, "cited": {**quoted["cited"], "gap": "March is missing."}}))
 
     def test_a_refusal_that_also_fails_a_metric_says_both(self):
         from scripts.rag_assistant.investigator_agent.utils.triggers import metric_trigger

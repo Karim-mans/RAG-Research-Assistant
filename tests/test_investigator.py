@@ -68,6 +68,22 @@ class DiagnosticToolsTest(unittest.TestCase):
         self.assertIn("error", tools.get_model_context.invoke({**inputs, "model_call_id": "answer", "ref": "P325.1"}))
         self.assertEqual(tools.get_search_trace.invoke({**inputs, "search_id": "unknown"})["status"], "not_found")
 
+    def test_run_trace_citations_are_the_claims_refs(self):
+        from scripts.rag_assistant.investigator_agent.utils.objects import RunTrace
+
+        cited = {"claims": [{"statement": "3.4%", "citations": [{"ref": "P325.2", "quote": "3.4%"},
+                                                                  {"ref": "P325.1", "quote": "3.4%"}]},
+                            {"statement": "Up", "citations": [{"ref": "P325.2", "quote": "rose"}]}],
+                 "gap": None, "sources": {}}
+        run = {"run_id": "r", "question": "q", "actual_answer": "3.4% [P325.2] [P325.1]\nUp [P325.2]", "passages_by_ref": {}}
+        self.assertEqual(RunTrace(**run, cited=cited).citations, ["P325.2", "P325.1"])
+        self.assertEqual(RunTrace(**run).citations, ["P325.2", "P325.1"])  # a row saved before the cited answer
+        # The fields decide, not the text: a saved cited answer whose second claim alone remains cites P325.2 only.
+        self.assertEqual(RunTrace(**run, cited={**cited, "claims": cited["claims"][1:]}).citations, ["P325.2"])
+        self.save(self.row, {**self.row, "run_id": "new", "cited": {**cited, "claims": cited["claims"][1:]}})
+        diff = tools.compare_runs.invoke({"run_id": "new", "working_run_id": "working"})
+        self.assertEqual(diff["changes"]["citations"], {"working": ["P325.1"], "suspect": ["P325.2"]})
+
     def test_comparison_matches_a_split_by_source_span(self):
         context = []
         for ref, start, end in [("P325.2", 2, 3), ("P325.3", 4, 4)]:

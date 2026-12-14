@@ -169,3 +169,42 @@ def render(cited):
         lines.append(f"[{ref}] {source['title']} · {source['date']} · snapshot {source['snapshot_id']} · "
                      f"{source['locator']}\n{source['url']}")
     return "\n".join(lines)
+
+
+def cited_parts(row):
+    """A saved run's cited answer: its `cited` field, or for a row saved before runs kept one, parsed from its text.
+
+    The text parsing below is the only place an answer's text is read back. Remove it with the text-only rows,
+    once runs are read through one run record.
+    """
+    if row.get("cited") is not None:
+        return CitedAnswer(**row["cited"])
+    return _parsed(row.get("actual_answer") or "")
+
+
+_CLAIM_REFS = re.compile(r"((?: \[[^\]\s]+\])+)$")
+
+
+def _parsed(text):
+    """Read the claims, evidence gap and sources back from text that render() wrote."""
+    body, _, listing = text.partition("\n\n[")
+    claims, gap = [], None
+    for line in body.splitlines():
+        refs_at = _CLAIM_REFS.search(line)
+        if line.startswith(EVIDENCE_GAP):
+            gap = line[len(EVIDENCE_GAP):]
+        elif refs_at:
+            cited = re.findall(r"\[([^\]]+)\]", refs_at.group(1))
+            claims.append({"statement": line[:refs_at.start()], "citations": [{"ref": ref, "quote": ""} for ref in cited]})
+    if not claims and not gap:
+        return None
+    sources = {}
+    for entry in filter(None, ("[" + listing).split("\n[")) if listing else ():
+        heading, _, url = entry.partition("\n")
+        ref, _, rest = heading.lstrip("[").partition("] ")
+        parts = rest.rsplit(" · ", 3)
+        if len(parts) == 4 and parts[2].startswith("snapshot "):  # a hand-written listing may leave fields out
+            title, date, snapshot, locator = parts
+            sources[ref] = {"title": title, "date": date, "snapshot_id": int(snapshot.removeprefix("snapshot ")),
+                            "locator": locator, "url": url}
+    return CitedAnswer(claims, gap, sources)

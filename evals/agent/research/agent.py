@@ -8,6 +8,7 @@ from deepeval.test_case import ToolCall
 from scripts.monitoring import agent_run
 from scripts.rag_assistant.research_agent.agent import graph
 from scripts.rag_assistant.research_agent.runner import ask_local
+from scripts.rag_assistant.research_agent.utils.citations import render_body
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
 # The argument judge sees only the call. Without the meaning of each parameter it read a query that names one
@@ -30,7 +31,7 @@ def run(question, collection, archive=None):
                              collection=collection, archive=archive)
     calls = [ToolCall(name=c["name"], input_parameters=c["args"], description=DESCRIPTIONS.get(c["name"]))
              for c in response.tool_calls if c["name"] != "finish_answer"]
-    return response.answer.partition("\n\n[P")[0], calls
+    return render_body(response.cited) if response.cited else response.answer, calls
 
 
 def structured(call):

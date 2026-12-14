@@ -84,6 +84,19 @@ class AnswerEvaluationTests(unittest.TestCase):
         self.assertEqual(metric.evaluation_params[0], SingleTurnParams.INPUT)
         self.assertIn("optional", " ".join(metric.evaluation_steps))
 
+    def test_the_judge_sees_the_claims_and_gap_without_the_source_list(self):
+        from evals.answer_quality.metrics import test_case
+
+        body = "Stocks rose. [P2.1-context]\nEvidence gap: March is missing."
+        text = body + "\n\n[P2.1-context] Gas storage · 2026-11-18 · snapshot 2 · paragraphs 1–3\nhttps://example.com/gas"
+        cited = {"claims": [{"statement": "Stocks rose.", "citations": [{"ref": "P2.1-context", "quote": "rose"}]}],
+                 "gap": "March is missing.", "sources": {}}
+        row = {"id": 1, "question": "Gas?", "context": [], "actual_answer": text}
+        self.assertEqual(test_case({**row, "cited": cited}).actual_output, body)
+        self.assertEqual(test_case(row).actual_output, body)  # a row saved before the cited answer
+        refusal = "I couldn’t verify an answer from the passages retrieved for this question."
+        self.assertEqual(test_case({**row, "actual_answer": refusal, "cited": None}).actual_output, refusal)
+
     def test_scoring_reuses_batches_only_for_matching_answers_and_judge(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         args = SimpleNamespace(run_dir=folder, checkpoint=True, concurrency=1, metric=None, case=None)

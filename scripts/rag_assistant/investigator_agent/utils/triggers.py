@@ -77,10 +77,10 @@ def no_answer(row):
 
 def stated_gap(row):
     """The agent answered part of the question and said what it could not support, in its own gap line."""
-    from scripts.rag_assistant.research_agent.utils.citations import EVIDENCE_GAP
+    from scripts.rag_assistant.research_agent.utils.citations import cited_parts
 
-    body = row.get("actual_answer", "").partition("\n\n[P")[0]
-    return row.get("outcome") == "cited_answer" and any(line.startswith(EVIDENCE_GAP) for line in body.splitlines())
+    cited = cited_parts(row)
+    return row.get("outcome") == "cited_answer" and bool(cited and cited.gap)
 
 
 def metric_trigger(row, limits):
