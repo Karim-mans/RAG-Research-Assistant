@@ -1,16 +1,15 @@
 """The public site's API, offline: run_question is replaced by a fake that returns fixture saved runs."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import sqlite3
+from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
-
-from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import replace
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
@@ -274,7 +273,7 @@ class SharedAnswerTests(ApiCase):
 
 
 class SharedListTests(ApiCase):
-    """The browsable list holds only the answers Karim marks with `python -m api.shared`."""
+    """The browsable list holds only the answers marked by hand with `python -m api.shared`."""
 
     def setUp(self):
         super().setUp()

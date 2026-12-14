@@ -47,7 +47,8 @@ export function App({ retryMs }: { retryMs?: number }) {
     try {
       const asked = await askQuestion(question);
       if (asked.status !== "asked") {
-        setNotice({ role: asked.status === "failed" ? "alert" : "status", message: asked.message, capped: asked.status === "capped" });
+        const capped = asked.status === "capped";
+        setNotice({ role: asked.status === "failed" ? "alert" : "status", message: asked.message, capped });
       } else if (!(await followRun(asked.id, (event) => show(asked.id, event), retryMs))) {
         setNotice({ role: "alert", message: UNREACHABLE });
       }

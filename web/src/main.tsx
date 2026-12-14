@@ -10,7 +10,7 @@ import "./styles.css";
 function Page() {
   const path = window.location.pathname;
   if (path === "/sources") return <SourcesPage />;
-  if (path === "/answers" || path === "/answers/") return <SharedAnswersPage />;
+  if (path === "/answers") return <SharedAnswersPage />;
   const shared = sharedAnswerId(path);
   if (shared) return <SharedAnswerPage id={shared} />;
   return <App />;

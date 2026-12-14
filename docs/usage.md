@@ -70,6 +70,13 @@ When the research agent is about to give up after searches that were all filtere
 
 The `api/` folder is a FastAPI service for the public site and `web/` a React and TypeScript page. A question asked on the page runs the answering step only (`run_question`): no judge review, investigation or retry. The page receives a run ID and follows `/api/runs/{id}/events`, a stream of server-sent events: progress steps while the run works (step names, publishers and months only, never passages, prompts or model text), then, once the run has finished and its citation check has passed, the answer one claim at a time and an end event. Reconnecting replays a working run's steps, or a finished run's answer; `/api/runs/{id}` returns a finished answer as one JSON reply. Once a cited answer has finished, the page offers a copy-link control for `/answers/{id}`, a page anyone can open: it reads the question and answer from the run store through `/api/answers/{id}`, so nothing is run or paid for. Only cited answers are shared: a refusal, a declined question, a citation failure, or an unknown, running or failed ID reads as not found.
 
+```sh
+uv run python -m api            # http://127.0.0.1:8000, health check at /api/health
+cd web && npm install && npm run dev   # the page, with /api proxied to the API
+```
+
+Settings come from the environment: `RAG_API_INDEX` chooses the index (`full` by default, `public` on the server, which leaves out the Bank of England), `RAG_API_RUN_STORE` the SQLite file that keeps visitors' runs (default `api/runs/runs.sqlite3`, ignored by git and apart from the runs under `data/`), and `RAG_API_MAX_RUNS` how many questions are answered at once (default 2). One process holds the index's Chroma collection and answers on threads; beyond the cap a question gets a "busy, try again shortly" reply. Each stored run is the saved-run record (`SavedRun`), so the investigator can read it. Asking a question makes paid model calls. Check the page with `npm run typecheck` and `npm test` in `web/`.
+
 The page `/answers` lists shared answers for browsing, newest first, from `/api/answers`. For now an answer is listed only when you mark it; marking keeps the list in the run store beside the runs and never edits a saved run. The command takes the ID in the share link or the saved run's own run ID, and refuses an unknown ID or a run that is not a cited answer:
 
 ```sh
@@ -78,13 +85,6 @@ uv run python -m api.shared remove RUN_ID   # take it off the list
 ```
 
 Two replies have a fixed shape for the checks that will produce them: a question the scope check finds out of scope ends as a finished run of kind `out_of_scope` with a fixed friendly message, and a visitor over a daily limit gets a 429 reply `{"status": "capped", "message": ...}` (`capped_reply` in `api/app.py`), which the page shows with a link to the shared answers, still open to them.
-
-```sh
-uv run python -m api            # http://127.0.0.1:8000, health check at /api/health
-cd web && npm install && npm run dev   # the page, with /api proxied to the API
-```
-
-Settings come from the environment: `RAG_API_INDEX` chooses the index (`full` by default, `public` on the server, which leaves out the Bank of England), `RAG_API_RUN_STORE` the SQLite file that keeps visitors' runs (default `api/runs/runs.sqlite3`, ignored by git and apart from the runs under `data/`), and `RAG_API_MAX_RUNS` how many questions are answered at once (default 2). One process holds the index's Chroma collection and answers on threads; beyond the cap a question gets a "busy, try again shortly" reply. Each stored run is the saved-run record (`SavedRun`), so the investigator can read it. Asking a question makes paid model calls. Check the page with `npm run typecheck` and `npm test` in `web/`.
 
 ## Investigate a user's answer
 

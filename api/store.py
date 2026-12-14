@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS runs (
     saved_run TEXT,               -- the saved-run row as JSON
     error TEXT                    -- why a run failed, screened; for the log reader, never sent to the page
 );
--- The answers listed for browsing, marked by Karim (python -m api.shared). Kept apart so marking never edits a run.
+-- The answers listed for browsing, marked by hand (python -m api.shared). Kept apart so marking never edits a run.
 CREATE TABLE IF NOT EXISTS shared (
     id TEXT PRIMARY KEY REFERENCES runs (id),
     shared_at TEXT NOT NULL
@@ -97,7 +97,9 @@ class RunStore:
     def find(self, run_id: str) -> Entry | None:
         """An entry by its ask ID (the one in its share link) or by the saved run's own run ID."""
         with self._connect() as db:
-            row = db.execute(f"SELECT {COLUMNS} FROM runs WHERE id = ? OR run_id = ?", (run_id, run_id)).fetchone()
+            # An ask ID that matches wins over a run whose saved run_id happens to be the same text.
+            row = db.execute(f"SELECT {COLUMNS} FROM runs WHERE id = ? OR run_id = ? ORDER BY id = ? DESC",
+                             (run_id, run_id, run_id)).fetchone()
         return _entry(row) if row else None
 
     def share(self, ask_id: str) -> None:
@@ -112,7 +114,8 @@ class RunStore:
     def shared(self) -> list[Entry]:
         """The entries on the shared list, most recently answered first."""
         with self._connect() as db:
-            rows = db.execute(f"SELECT {COLUMNS} FROM shared JOIN runs USING (id) ORDER BY finished_at DESC").fetchall()
+            rows = db.execute(f"SELECT {COLUMNS} FROM shared JOIN runs USING (id) "
+                              "ORDER BY finished_at DESC, shared_at DESC").fetchall()
         return [_entry(row) for row in rows]
 
 
