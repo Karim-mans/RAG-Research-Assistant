@@ -6,6 +6,7 @@ import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
 import { SiteFooter } from "./SiteFooter";
+import { HowItWorks, WorkedExample } from "./Explainer";
 
 const UNREACHABLE = "The assistant could not be reached. Please try again.";
 
@@ -20,6 +21,8 @@ export function App({ retryMs }: { retryMs?: number }) {
   const [shareId, setShareId] = useState<string | null>(null);
   // The ID of a finished run that can take feedback: an answer, a refusal or a citation failure, not a declined question.
   const [feedbackId, setFeedbackId] = useState<string | null>(null);
+  // The worked example makes room for the visitor's own answer once they ask.
+  const [asked, setAsked] = useState(false);
 
   function show(id: string, event: RunEvent) {
     if (event.event === "progress") {
@@ -44,6 +47,7 @@ export function App({ retryMs }: { retryMs?: number }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setWaiting(true);
+    setAsked(true);
     setSteps([]);
     setAnswer(null);
     setNotice(null);
@@ -75,6 +79,7 @@ export function App({ retryMs }: { retryMs?: number }) {
           {waiting ? "Answering…" : "Ask"}
         </button>
       </form>
+      <p className="stored">Your question, its answer and any feedback are kept for 90 days with an anonymised visitor ID, then only as counts.</p>
       {waiting && !answer && <p className="waiting">The answer appears once its quotes have been checked. This takes about a minute.</p>}
       {steps.length > 0 && <Steps steps={steps} />}
       {notice && <p role={notice.role} className="notice">{notice.message}</p>}
@@ -87,6 +92,8 @@ export function App({ retryMs }: { retryMs?: number }) {
           {feedbackId && <Feedback key={feedbackId} askId={feedbackId} retryMs={retryMs} />}
         </div>
       )}
+      {!asked && <WorkedExample />}
+      <HowItWorks />
       <SiteFooter />
     </main>
   );

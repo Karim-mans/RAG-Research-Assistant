@@ -1,5 +1,5 @@
 // The page's calls: ask a question, follow its run's stream of events until it ends, give feedback and follow it the same way,
-// read a shared answer, and list the sources.
+// read a shared answer or the worked example, and list the sources.
 import type { FeedbackEvent, RunEvent, SharedAnswer, Source } from "./types";
 
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "failed"; message: string };
@@ -90,8 +90,13 @@ async function* readEvents<E>(body: ReadableStream<Uint8Array>): AsyncGenerator<
 }
 
 /** A finished answer by its ID, or null if none has it (unknown, still running or failed). */
-export async function fetchSharedAnswer(id: string): Promise<SharedAnswer | null> {
-  const response = await fetch(`/api/answers/${encodeURIComponent(id)}`);
+export const fetchSharedAnswer = (id: string) => readShared(`/api/answers/${encodeURIComponent(id)}`);
+
+/** The first page's worked example, a shared answer chosen on the server; null if none is set. */
+export const fetchExample = () => readShared("/api/example");
+
+async function readShared(path: string): Promise<SharedAnswer | null> {
+  const response = await fetch(path);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Shared answer request failed with ${response.status}`);
   return response.json();

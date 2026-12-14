@@ -27,9 +27,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("a fresh answer carries the not-financial-advice line", async () => {
   const events = `event: answer\ndata: ${JSON.stringify(answer)}\n\nevent: end\ndata: {"status":"finished","kind":"answer"}\n\n`;
-  vi.stubGlobal("fetch", vi.fn()
+  const ask = vi.fn()
     .mockReturnValueOnce(reply(202, { id: "ask-1" }))
-    .mockReturnValueOnce(Promise.resolve(new Response(events, { status: 200 }))));
+    .mockReturnValueOnce(Promise.resolve(new Response(events, { status: 200 })));
+  // The first page also asks for its worked example; this test has none.
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/example" ? reply(404, { status: "not_found" }) : ask(url, init));
   render(<App />);
   await userEvent.type(screen.getByLabelText(/your question/i), answer.question);
   await userEvent.click(screen.getByRole("button", { name: /ask/i }));

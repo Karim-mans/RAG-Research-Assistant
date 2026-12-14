@@ -34,14 +34,21 @@ def _load_model(directory):
 
 
 @contextmanager
-def open_keyword_index(path):
-    """Open one matching generation of sparse scores and passage metadata."""
+def open_catalog(path):
+    """Open the current generation's passage catalog (a copy of the corpus it was built from) and its folder."""
     with FileLock(str(path) + ".lock"):
         directory = path.parent / path.read_text().strip()
         uri = (directory / "passages.sqlite3").resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
-            model = _load_model(directory) if (directory / "params.index.json").is_file() else None
-            yield model, db
+            yield directory, db
+
+
+@contextmanager
+def open_keyword_index(path):
+    """Open one matching generation of sparse scores and passage metadata."""
+    with open_catalog(path) as (directory, db):
+        model = _load_model(directory) if (directory / "params.index.json").is_file() else None
+        yield model, db
 
 
 @contextmanager
