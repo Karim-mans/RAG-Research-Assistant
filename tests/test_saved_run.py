@@ -36,6 +36,14 @@ class SavedRunTests(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "run-2"):
             load_saved_run(self.folder / "answers.jsonl", "run-2")
 
+    def test_labels_are_saved_as_top_level_keys_only(self):
+        run = research_run()
+        run.labels = {"split": "development"}
+        write_rows(self.folder / "answers.jsonl", [run.to_row()])
+        [row] = read_rows(self.folder / "answers.jsonl")
+        self.assertNotIn("labels", row)
+        self.assertEqual(load_saved_run(self.folder / "answers.jsonl", "run-1").labels, {"split": "development"})
+
     def test_a_row_with_only_the_required_fields_loads(self):
         write_rows(self.folder / "answers.jsonl", [{"run_id": "r", "question": "q", "actual_answer": "a"}])
         [saved] = read_saved_runs(self.folder / "answers.jsonl")

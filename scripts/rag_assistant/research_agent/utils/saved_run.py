@@ -75,7 +75,8 @@ class SavedRun:
         for key in ("retry_of", "retry_hint"):
             if row[key] is None:
                 del row[key]
-        return {**row, **row.pop("labels")}
+        labels = row.pop("labels")
+        return {**row, **labels}
 
     def passages(self) -> dict:
         """The shown passages by ref."""
