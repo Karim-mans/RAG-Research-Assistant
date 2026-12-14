@@ -9,10 +9,10 @@ Each fact of a benchmark case is anchored to the passage that states it. A fact 
 - missing: neither
 """
 
-import json
 import re
 
 from scripts.rag_assistant.research_agent.utils.citations import comparable, contains
+from scripts.rag_assistant.research_agent.utils.saved_run import saved_passages
 from scripts.retrieval.refs import parse, passage_ref
 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
@@ -25,16 +25,8 @@ def base_ref(ref):
 
 
 def context_passages(context):
-    """{ref: comparable text} from a saved answer's context, whose entries read `[REF] {passage JSON}`."""
-    passages = {}
-    for entry in context:
-        ref, _, payload = entry.partition("] ")
-        try:
-            text = json.loads(payload).get("text") or ""
-        except ValueError:
-            text = payload  # a passage that is not JSON is still searchable as text
-        passages[ref.lstrip("[")] = comparable(text)
-    return passages
+    """{ref: comparable text} for the passages of a saved run's context."""
+    return {ref: comparable(passage["text"]) for ref, passage in saved_passages(context).items()}
 
 
 def snapshot(ref):

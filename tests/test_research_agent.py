@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from openai import OpenAI
 
 from scripts import monitoring
-from scripts.rag_assistant.research_agent.runner import ask
+from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT, render
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 from scripts.rag_assistant.research_agent.utils.objects import Search
@@ -37,6 +37,8 @@ def first_search(**search):
 
 class AgentTests(unittest.TestCase):
     def setUp(self):
+        # The runner asks for a key before any model call; the model itself is patched.
+        self.enterContext(patch.dict(os.environ, OPENAI_API_KEY="offline"))
         self.reranker = self.enterContext(patch("scripts.retrieval.rerank.cohere_client")).return_value
         self.reranker.rerank.side_effect = lambda **kw: SimpleNamespace(
             results=[SimpleNamespace(index=i, relevance_score=1.0) for i in range(kw["top_n"])])
@@ -138,13 +140,13 @@ class AgentTests(unittest.TestCase):
                 response("finish_answer", claims=[dict(statement=paragraphs[0], ref="P2.1-context",
                                                        quote="stocks were 3,810 Bcf.")], limitation=""),
             ]
-            result = ask("How much gas?", self.collection, path)
+            result = run_question("How much gas?", collection=self.collection, archive=path)
         self.reranker.rerank.assert_called_once()
         self.assertIn("Cohere", result.trace[0])
-        self.assertIn("3,810 Bcf.", result.answer)
-        self.assertIn("paragraphs 1–3", result.answer)
+        self.assertIn("3,810 Bcf.", result.actual_answer)
+        self.assertIn("paragraphs 1–3", result.actual_answer)
         self.assertIn("P2.1 0.7500", result.trace[0])
-        self.assertIn(self.meta["canonical_url"], result.answer)
+        self.assertIn(self.meta["canonical_url"], result.actual_answer)
         # The executed tool calls come back in order, for the agent evals.
         self.assertEqual([c["name"] for c in result.tool_calls], ["search_articles", "read_context", "finish_answer"])
         self.assertEqual(result.tool_calls[0]["args"]["query"], "working gas stocks")
@@ -165,7 +167,7 @@ class AgentTests(unittest.TestCase):
         self.invoke.side_effect = decide
         with patch.object(tools, "shown_passages", wraps=tools.shown_passages) as searched, \
                 self.assertLogs(monitoring.logger) as log:
-            result = ask("Compare three things.", self.collection, Path("."))
+            result = run_question("Compare three things.", collection=self.collection, archive=Path("."))
         # Each part is its own search with its own query, and counts toward the search budget.
         self.assertEqual([call.args[1].query for call in searched.call_args_list], ["part 0", "part 1", "part 2"])
         self.assertEqual(json.loads(log.records[0].getMessage())["retrievals"], MAX_PARTS)
@@ -183,11 +185,11 @@ class AgentTests(unittest.TestCase):
             response("finish_answer", claims=[bad_quote], limitation=""),
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = ask("What happened?", self.collection, Path("."))
+            result = run_question("What happened?", collection=self.collection, archive=Path("."))
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["outcome"], summary["citation_repairs"]), ("citation_failure", 1))
-        self.assertIn("could not produce verifiable citations", result.answer)
-        self.assertNotIn("Storage rose", result.answer)
+        self.assertIn("could not produce verifiable citations", result.actual_answer)
+        self.assertNotIn("Storage rose", result.actual_answer)
         self.assertIsNone(result.cited)
         self.assertIn("citation correction", result.trace[-2])
 
@@ -199,11 +201,11 @@ class AgentTests(unittest.TestCase):
             response("finish_answer", claims=[claim], limitation=None),
             response("finish_answer", claims=[dict(claim, quote="gas stocks increased.")], limitation=None),
         ]
-        result = ask("How did gas stocks change?", self.collection, Path("."))
+        result = run_question("How did gas stocks change?", collection=self.collection, archive=Path("."))
         repair = json.loads(self.invoke.call_args.args[0][-1].content)
         self.assertIn("P2.1 needs an exact supporting quote", repair["error"])
         self.assertEqual(repair["available_refs"], ["P2.1"])
-        self.assertIn("Gas stocks increased. [P2.1]", result.answer)
+        self.assertIn("Gas stocks increased. [P2.1]", result.actual_answer)
 
     def test_agent_can_search_again_and_must_finish_at_the_limit(self):
         self.mock_model()
@@ -213,11 +215,11 @@ class AgentTests(unittest.TestCase):
             response("finish_answer", claims=[], limitation=""),
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = ask("An uncovered question", self.collection, Path("."))
+            result = run_question("An uncovered question", collection=self.collection, archive=Path("."))
         self.assertEqual(json.loads(log.records[0].getMessage())["outcome"], "insufficient_evidence")
         self.assertEqual(self.collection.query.call_count, MAX_RETRIEVALS)
         self.assertEqual(self.llm.bind_tools.call_args.kwargs["tool_choice"], "finish_answer")
-        self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertEqual(result.actual_answer, INSUFFICIENT)
         self.assertIsNone(result.cited)
 
     def test_filtered_searches_get_one_open_search_before_giving_up(self):
@@ -239,14 +241,14 @@ class AgentTests(unittest.TestCase):
         self.invoke.side_effect = decide
         with patch.object(tools, "shown_passages", wraps=tools.shown_passages) as searched, \
                 self.assertLogs(monitoring.logger) as log:
-            result = ask("What changed in the winter outlook?", self.collection, Path("."))
+            result = run_question("What changed in the winter outlook?", collection=self.collection, archive=Path("."))
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
         self.assertEqual(searched.call_count, 2)
         # The nudge names the filter that was used, and the next step had to be a search.
         self.assertIn(OPEN_SEARCH.format(scope="eia_steo"), str(seen[2][-1].content))
         self.assertEqual(self.llm.bind_tools.call_args_list[2].kwargs["tool_choice"], "search_articles")
-        self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertEqual(result.actual_answer, INSUFFICIENT)
 
     def test_a_cited_answer_with_a_gap_is_left_to_review(self):
         self.mock_model()
@@ -257,17 +259,17 @@ class AgentTests(unittest.TestCase):
                      limitation="The regional split was not found."),
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = ask("How did storage change?", self.collection, Path("."))
+            result = run_question("How did storage change?", collection=self.collection, archive=Path("."))
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (0, "cited_answer"))
-        self.assertIn("Evidence gap: The regional split was not found.", result.answer)
-        cited = result.cited
+        self.assertIn("Evidence gap: The regional split was not found.", result.actual_answer)
+        cited = result.cited_answer()
         self.assertEqual(cited.claims, [{"statement": "Working gas stocks increased.",
                                          "citations": [{"ref": "P2.1", "quote": "Working gas stocks increased."}]}])
         self.assertEqual(cited.gap, "The regional split was not found.")
         self.assertEqual(cited.sources["P2.1"], {"title": "Gas storage", "date": "2026-11-18", "snapshot_id": 2,
                                                  "locator": "paragraphs 2–2", "url": "https://example.com/gas"})
-        self.assertEqual(result.answer, render(cited))
+        self.assertEqual(result.actual_answer, render(cited))
 
     def test_a_failed_reply_after_the_open_search_returns_the_earlier_draft(self):
         self.mock_model()
@@ -280,10 +282,10 @@ class AgentTests(unittest.TestCase):
             cut_off,
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = ask("What changed in the winter outlook?", self.collection, Path("."))
+            result = run_question("What changed in the winter outlook?", collection=self.collection, archive=Path("."))
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
-        self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertEqual(result.actual_answer, INSUFFICIENT)
 
     def test_a_failed_open_search_returns_the_earlier_draft(self):
         self.mock_model()
@@ -295,10 +297,10 @@ class AgentTests(unittest.TestCase):
             response("search_articles", query="winter household heating costs"),
         ]
         with self.assertLogs(monitoring.logger) as log:
-            result = ask("What changed in the winter outlook?", self.collection, Path("."))
+            result = run_question("What changed in the winter outlook?", collection=self.collection, archive=Path("."))
         summary = json.loads(log.records[0].getMessage())
         self.assertEqual((summary["search_nudges"], summary["outcome"]), (1, "insufficient_evidence"))
-        self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertEqual(result.actual_answer, INSUFFICIENT)
         self.assertIsNone(result.cited)
         self.assertIn("the earlier draft is returned", result.trace[-1])
 
@@ -332,7 +334,7 @@ class AgentTests(unittest.TestCase):
         self.invoke.side_effect = [first_search(query="gas storage"),
                                    response("finish_answer", claims=[], limitation="Not found.")]
         with self.assertLogs(monitoring.logger) as log:
-            ask("An uncovered question", self.collection, Path("."))
+            run_question("An uncovered question", collection=self.collection, archive=Path("."))
         self.assertEqual(json.loads(log.records[0].getMessage())["search_nudges"], 0)
 
     def test_agent_cites_a_row_from_the_whole_table_of_a_table_passage(self):
@@ -350,7 +352,7 @@ class AgentTests(unittest.TestCase):
                                    response("read_context", ref=ref),
                                    response("finish_answer", claims=claims, limitation=None)]
         with patch.object(evidence, "load_whole_table", return_value=whole) as table:
-            answer = ask("What was March rainfall?", self.collection, Path(".")).answer
+            answer = run_question("What was March rainfall?", collection=self.collection, archive=Path(".")).actual_answer
         table.assert_called_once()
         self.assertIn("March rainfall was 17.25 mm. [P2.page-8-table-2.1-table]", answer)
         self.assertIn("#page=8", answer)
@@ -399,13 +401,13 @@ class AgentTests(unittest.TestCase):
 
             with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
                 with OpenAI(api_key="offline", http_client=transport, max_retries=0) as client:
-                    return ask(question, collection, Path("."), client, model="offline-model")
+                    return run_question(question, collection=collection, archive=Path("."), client=client, model="offline-model")
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             gas, oil = pool.map(ask_one, ("Gas rose.", "Oil fell."))
         self.assertNotEqual(gas.run_id, oil.run_id)
-        self.assertIn("Gas rose. [P2.1]", gas.answer)
-        self.assertIn("Oil fell. [P2.1]", oil.answer)
+        self.assertIn("Gas rose. [P2.1]", gas.actual_answer)
+        self.assertIn("Oil fell. [P2.1]", oil.actual_answer)
 
     def test_invalid_model_decisions_stop_before_retrieval(self):
         self.mock_model()
@@ -416,15 +418,15 @@ class AgentTests(unittest.TestCase):
         for reply in (incomplete, multiple, wrong_first_tool, response("unavailable")):
             with self.subTest(reply=reply), self.assertRaises(RuntimeError):
                 self.invoke.return_value = reply
-                ask("Gas storage?", self.collection, Path("."))
+                run_question("Gas storage?", collection=self.collection, archive=Path("."))
         self.collection.query.assert_not_called()
 
     def test_empty_collection_skips_paid_calls(self):
         self.mock_model()
         self.collection.count.return_value = 0
-        result = ask("Gas storage?", self.collection, Path("."))
+        result = run_question("Gas storage?", collection=self.collection, archive=Path("."))
         self.invoke.assert_not_called()
-        self.assertEqual(result.answer, INSUFFICIENT)
+        self.assertEqual(result.actual_answer, INSUFFICIENT)
         self.assertIsNone(result.cited)
 
 

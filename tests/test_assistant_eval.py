@@ -6,9 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from evals.answer_quality.files import read_rows, write_rows
 from evals.assistant import eval_all
 from evals.assistant.facts_seen import facts_seen, failure_kind
+from scripts.rag_assistant.research_agent.utils.saved_run import read_rows, write_rows
 
 
 class FakeMetric:

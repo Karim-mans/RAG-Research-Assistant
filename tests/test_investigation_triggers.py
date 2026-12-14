@@ -2,17 +2,24 @@ import json
 import os
 from tempfile import TemporaryDirectory
 import unittest
+from uuid import uuid4
 from unittest.mock import Mock, patch
 
 from langchain_core.messages import HumanMessage, ToolMessage
 
-from evals.answer_quality.files import read_rows, write_rows
+from scripts.monitoring import RetrievedContext
 from scripts.rag_assistant import steps
+from scripts.rag_assistant.graph import make_feedback_graph, pipeline
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.investigator_agent.utils.triggers import automatic, feedback, live_folder, thresholds
-from scripts.monitoring import RetrievedContext
-from scripts.rag_assistant.graph import make_feedback_graph, pipeline
-from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer, ResearchAnswer
+from scripts.rag_assistant.research_agent.utils.objects import CitedAnswer
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, read_rows, write_rows
+
+
+def research_run(text, outcome="application_error", calls=(), cited=None):
+    """A research run as the runner returns it, with a new run ID."""
+    return SavedRun(run_id=str(uuid4()), question="", actual_answer=text, answer_model="test", outcome=outcome,
+                    tool_calls=list(calls), cited=cited and cited.to_dict())
 
 
 class InvestigationTriggersTest(unittest.TestCase):
@@ -60,16 +67,14 @@ class InvestigationTriggersTest(unittest.TestCase):
             feedback(self.run_id, "  ")
 
     def answer_with(self, text, calls=(), outcome=None):
-        """Stand in for the research agent; each question gets the run its node opened."""
+        """Stand in for the research agent; each question gets a run of its own."""
         runs = []
 
-        def ask(graph, question, run):
-            runs.append(run)
-            if outcome:
-                run.outcome = outcome
-            return ResearchAnswer("test", text, [], run.run_id, list(calls))
+        def ask(question, graph=None):
+            runs.append(research_run(text, outcome or "application_error", calls))
+            return runs[-1]
 
-        return self.enterContext(patch.object(steps, "ask_local", side_effect=ask)), runs
+        return self.enterContext(patch.object(steps, "run_question", side_effect=ask)), runs
 
     def test_pipeline_reviews_with_reference_only_after_generation(self):
         self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"correctness":0.7}'}))
@@ -84,7 +89,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         judge.assert_not_called()
         self.diagnose.assert_not_called()
         result = workflow.invoke({"question": "How did inflation change?", "reference_answer": "It fell."})
-        ask.assert_called_with(research.with_config.return_value, "How did inflation change?", runs[-1])
+        ask.assert_called_with("How did inflation change?", graph=research)
         self.assertNotEqual(runs[0].run_id, runs[1].run_id)
         self.assertEqual(metric.measure.call_args.args[0].expected_output, "It fell.")
         self.assertEqual(result["review"]["investigation"]["trigger"]["type"], "metric_failure")
@@ -134,11 +139,11 @@ class InvestigationTriggersTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"correctness":0.7}'}))
         prompts, answers = [], iter(["It rose.", "It fell."])
 
-        def ask(graph, prompt, run):
+        def ask(prompt, graph=None):
             prompts.append(prompt)
-            return ResearchAnswer("test", next(answers), [], run.run_id)
+            return research_run(next(answers))
 
-        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        self.enterContext(patch.object(steps, "run_question", side_effect=ask))
         metric = Mock(reason="Judged.")
         grades = iter(scores)
         metric.measure.side_effect = lambda case: setattr(metric, "score", next(grades))
@@ -216,12 +221,11 @@ class InvestigationTriggersTest(unittest.TestCase):
         prompts = []
         replies = iter([first, ("It fell 0.4 points.", "cited_answer")])
 
-        def ask(graph, prompt, run):
+        def ask(prompt, graph=None):
             prompts.append(prompt)
-            text, run.outcome = next(replies)
-            return ResearchAnswer("test", text, [], run.run_id)
+            return research_run(*next(replies))
 
-        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        self.enterContext(patch.object(steps, "run_question", side_effect=ask))
         # Saying nothing contradicts nothing, so faithfulness passes a refusal.
         metric = Mock(score=1.0, reason="No claims to contradict.")
         self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}))
@@ -282,12 +286,11 @@ class InvestigationTriggersTest(unittest.TestCase):
                         ("I couldn't verify an answer.", "insufficient_evidence")])
         prompts = []
 
-        def ask(graph, prompt, run):
+        def ask(prompt, graph=None):
             prompts.append(prompt)
-            text, run.outcome = next(replies)
-            return ResearchAnswer("test", text, [], run.run_id)
+            return research_run(*next(replies))
 
-        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        self.enterContext(patch.object(steps, "run_question", side_effect=ask))
         metric = Mock(score=1.0, reason="Consistent.")
         self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}))
         self.diagnose.return_value = Diagnosis(stage="retrieval", evidence="The article exists.",
@@ -309,14 +312,14 @@ class InvestigationTriggersTest(unittest.TestCase):
                             {"P1.1": {"title": "CPI", "date": "2026-01-14", "snapshot_id": 1, "locator": "paragraph 1",
                                       "url": "https://example.com/cpi"}})
 
-        def ask(graph, prompt, run):
+        def ask(prompt, graph=None):
             if steps.RETRY_NOTE in prompt:
-                run.outcome = "rerank_error"
-                raise RerankError("Cohere reranking failed (ReadTimeout).")
-            run.outcome = "cited_answer"
-            return ResearchAnswer("test", "It rose. [P1.1]", [], run.run_id, calls, cited)
+                error = RerankError("Cohere reranking failed (ReadTimeout).")
+                error.run_id = "retry-run"
+                raise error
+            return research_run("It rose. [P1.1]", "cited_answer", calls, cited)
 
-        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        self.enterContext(patch.object(steps, "run_question", side_effect=ask))
         metric = Mock(score=0.3, reason="Wrong direction.")
         self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"correctness": metric}))
         self.diagnose.return_value = Diagnosis(stage="retrieval", evidence="Wrong publisher.",
@@ -324,6 +327,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         result = pipeline(Mock(), Mock()).invoke({"question": "How did US inflation change?", "reference_answer": "It fell."})
         self.assertEqual((result["answer"], result["run_id"]), ("It rose. [P1.1]", result["first_attempt"]["run_id"]))
         self.assertEqual(result["kept_first"]["retry_error"], "RerankError")
+        self.assertEqual(result["kept_first"]["retry_run_id"], "retry-run")
         # The saved row, the first attempt and the kept answer all carry the cited answer as a dict.
         saved = {"claims": [{"statement": "It rose.", "citations": [{"ref": "P1.1", "quote": "rose"}]}], "gap": None,
                  "sources": {"P1.1": {"title": "CPI", "date": "2026-01-14", "snapshot_id": 1, "locator": "paragraph 1",
@@ -343,11 +347,10 @@ class InvestigationTriggersTest(unittest.TestCase):
                         ("I couldn't verify an answer.", "insufficient_evidence",
                          [{"name": "search_articles", "args": {"query": "retry"}}])])
 
-        def ask(graph, prompt, run):
-            text, run.outcome, calls = next(replies)
-            return ResearchAnswer("test", text, [], run.run_id, calls)
+        def ask(prompt, graph=None):
+            return research_run(*next(replies))
 
-        self.enterContext(patch.object(steps, "ask_local", side_effect=ask))
+        self.enterContext(patch.object(steps, "run_question", side_effect=ask))
         metric = Mock(score=0.9, reason="Consistent.")
         self.enterContext(patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}))
         self.diagnose.return_value = Diagnosis(stage="retrieval", evidence="STEO only.", retry_hint="Search EIA news.")

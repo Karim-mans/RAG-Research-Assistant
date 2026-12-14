@@ -4,7 +4,6 @@ import argparse
 from dataclasses import dataclass
 from datetime import date
 import json
-import os
 import re
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -121,14 +120,10 @@ def main():
         seen = EvidenceSeen()
         outcome, cited = None, None
         if args.live:
-            from scripts.monitoring import agent_run
-            from scripts.rag_assistant.research_agent.agent import graph
-            from scripts.rag_assistant.research_agent.runner import ask_local
-            from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+            from scripts.rag_assistant.research_agent.runner import run_question
 
-            with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
-                cited = ask_local(graph.with_config(callbacks=[seen]), case.question, run).cited
-                outcome = run.outcome
+            saved = run_question(case.question, callbacks=[seen])
+            cited, outcome = saved.cited_answer(), saved.outcome
         with open_keyword_index(keywords) as (_, db):
             if not args.live:
                 for publisher in case.publishers:

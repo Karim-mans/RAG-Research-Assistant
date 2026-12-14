@@ -9,8 +9,9 @@ import re
 
 from filelock import FileLock
 
-from evals.answer_quality.files import METRICS, RUN_DIR, THRESHOLD, read_rows
+from evals.answer_quality.files import METRICS, THRESHOLD
 from scripts.ingestion.pdf import write_json
+from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, load_saved_run, read_rows
 from scripts.security_patterns import redact_pii
 
 
@@ -107,13 +108,11 @@ def automatic(folder, row, limits, *, agent=None):
 
 
 def feedback(run_id, reason, *, run_dir=None, archive=None, agent=None, **comparison):
-    from .data import load_run
-
     reason = redact_pii(reason.strip())
     if not reason:
         raise ValueError("Describe what was unsatisfactory about this answer.")
     folder = resolve_folder(run_id, run_dir)
-    run = load_run(folder / "answers.jsonl", run_id)
+    saved = load_saved_run(folder / "answers.jsonl", run_id)
     trigger = {"type": "user_feedback", "reason": reason}
     for name in ("scores.jsonl", "scores.partial.jsonl"):
         if (folder / name).is_file():
@@ -125,4 +124,4 @@ def feedback(run_id, reason, *, run_dir=None, archive=None, agent=None, **compar
                 if "correctness" in trigger["scores"] and row.get("expected_answer"):
                     trigger["grading_reference"] = redact_pii(row["expected_answer"])
                 break
-    return dispatch(folder, run_id, trigger, archive=archive or run.get("archive"), agent=agent, **comparison)
+    return dispatch(folder, run_id, trigger, archive=archive or saved.archive, agent=agent, **comparison)

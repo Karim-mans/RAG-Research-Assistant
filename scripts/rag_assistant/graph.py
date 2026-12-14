@@ -11,20 +11,16 @@ runs, so Studio draws it as an expandable subgraph and streams its steps.
 
 from contextlib import contextmanager
 import logging
-import os
 
 from langgraph.graph import END, START, StateGraph
 from langgraph_sdk.runtime import ServerRuntime
 from langsmith import tracing_context
 from typing_extensions import TypedDict
 
-from scripts.monitoring import agent_run
-
 from . import steps
 from .investigator_agent.agent import agent as investigator
 from .investigator_agent.utils.triggers import failed, feedback, thresholds
 from .research_agent.agent import graph
-from .research_agent.utils.models import ANSWER_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +36,7 @@ class Request(TypedDict, total=False):
 class AssistantState(Request, total=False):
     model: str
     answer: str
-    # The cited answer as a dict, or None (see ResearchAnswer.cited).
+    # The cited answer as a dict, or None (see SavedRun.cited).
     cited: dict | None
     trace: list[str]
     tool_calls: list[dict]
@@ -84,25 +80,25 @@ def pipeline(research_graph, investigator_agent):
         # Inputs are consumed, so the next message in a Studio thread can be a question or a reason.
         consumed = {"question": None, "reference_answer": None, "investigation": None, "retry": None}
         try:
-            # The run summary covers the research agent only, not grading or investigation.
-            with agent_run(os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL) as run:
-                if retry:
-                    result = steps.answer_again(research_graph, retry, run)
-                else:
-                    result = steps.answer(research_graph, state["question"], run, state.get("reference_answer"))
+            if retry:
+                saved = steps.answer_again(research_graph, retry)
+            else:
+                saved = steps.answer(research_graph, state["question"], state.get("reference_answer"))
         except Exception as error:
             if not retry:
                 raise
             # The first answer is saved, so a failed retry (a provider timeout, say) must not turn it into an error.
-            logger.warning("Retry %s failed (%s); keeping the first answer", run.run_id, type(error).__name__)
+            run_id = getattr(error, "run_id", None)
+            logger.warning("Retry %s failed (%s); keeping the first answer", run_id, type(error).__name__)
             note = f"The retry failed ({type(error).__name__}), so the first answer is kept."
-            return {**consumed, **keep_first(state["first_attempt"], run.run_id, [note], type(error).__name__)}
-        declined = run.outcome == "security_decline"
+            return {**consumed, **keep_first(state["first_attempt"], run_id, [note], type(error).__name__)}
+        result = saved.graph_result()
+        declined = saved.outcome == "security_decline"
         update = {**result, **consumed, "review": {"status": "declined"} if declined else None}
         if not retry:
             update["first_attempt"] = None
             update["kept_first"] = None
-        elif steps.retry_lost_the_answer(run.outcome, state["first_attempt"]):
+        elif steps.retry_lost_the_answer(saved.outcome, state["first_attempt"]):
             # A retry must not replace cited findings with nothing.
             note = "The retry found no answer, so the first answer is kept."
             update.update(keep_first(state["first_attempt"], result["run_id"], [*result["trace"], note]))

@@ -3,23 +3,22 @@
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import nullcontext
+from dataclasses import replace
 from itertools import islice
 import os
 from pathlib import Path
 from threading import Lock
-from time import perf_counter
 
 from filelock import FileLock
 
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
-from scripts.monitoring import RetrievedContext, agent_run
-from scripts.retrieval.rerank import RERANK_MODEL
-from scripts.rag_assistant.research_agent.agent import graph
-from scripts.rag_assistant.research_agent.runner import ask_local, local_collection
+from scripts.rag_assistant.research_agent.runner import local_collection, run_question
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, read_rows, write_rows
+from scripts.retrieval.rerank import RERANK_MODEL
 
-from .files import DEFAULT_CONCURRENCY, RUN_DIR, positive_int, read_rows, write_rows
+from .files import DEFAULT_CONCURRENCY, positive_int
 
 
 def main():
@@ -52,40 +51,13 @@ def main():
 
 
 def collect_answer(case_id, case, model, collection, custom, *, archive=None):
-    seen = RetrievedContext()
-    started = perf_counter()
-    with agent_run(model) as run:
-        response = ask_local(graph.with_config(callbacks=[seen]), case["question"], run, collection=collection,
-                             archive=archive)
-    row = {
-        "id": case_id,
-        "question": case["question"],
-        "expected_answer": case["expected_answer"],
-        "actual_answer": response.answer,
-        "cited": response.cited and response.cited.to_dict(),
-        "context": list(seen.passages.values()),
-        "run_id": response.run_id,
-        "tool_calls": response.tool_calls,
-        "searches": run.searches,
-        "retrievals": run.retrievals,
-        "model_contexts": seen.model_contexts,
-        "archive": str(archive.resolve()) if archive else None,
-        "answer_model": model,
-        "elapsed_seconds": round(perf_counter() - started, 3),
-        "rerank_model": RERANK_MODEL,
-        "rerank_calls": run.rerank_calls,
-        "rerank_search_units": run.rerank_search_units,
-        "rerank_ms": round(run.rerank_ms, 2),
-        "model_calls": run.usage.model_calls,
-        "calls_with_usage": run.usage.calls_with_usage,
-        "input_tokens": run.usage.input_tokens,
-        "output_tokens": run.usage.output_tokens,
-        "outcome": run.outcome,
-    }
+    saved = run_question(case["question"], collection=collection, archive=archive, model=model)
+    # A benchmark question's labels describe the question, not the run.
+    labels = {}
     if "split" in case and not custom:
-        row["split"] = case["split"]
-        row.update({k: case[k] for k in ("kind", "origin", "family", "answerability")})
-    return row
+        labels = {k: case[k] for k in ("split", "kind", "origin", "family", "answerability")}
+    return replace(saved, id=case_id, question=case["question"], expected_answer=case["expected_answer"],
+                   labels=labels).to_row()
 
 
 def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, archive=None, model=None, pace=0):
