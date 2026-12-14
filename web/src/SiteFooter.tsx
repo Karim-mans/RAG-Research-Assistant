@@ -1,0 +1,8 @@
+// Shown on every page, so the Sources page and the "not financial advice" line are always one click away.
+export function SiteFooter() {
+  return (
+    <footer className="site-footer">
+      <a href="/">Ask a question</a> · <a href="/sources">Sources</a> · Not financial advice.
+    </footer>
+  );
+}
