@@ -2,7 +2,9 @@ from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
+from typing import ClassVar
 import unittest
 
 import chromadb
@@ -59,7 +61,7 @@ def digest(path):
 
 
 class BuildPublicIndexTests(unittest.TestCase):
-    RECORDS = [
+    RECORDS: ClassVar[list] = [
         passage("ons", 1, 1, "UK consumer prices rose 3.0 percent.", month="2025-04"),
         passage("boe", 2, 1, "The Monetary Policy Committee voted seven to two to hold Bank Rate."),
         passage("boe", 2, 2, "Members noted that Bank Rate restriction was easing."),
@@ -151,7 +153,7 @@ class BuildPublicIndexTests(unittest.TestCase):
             public = matching_collection(client, full, "public", WordCounts())
             boe = full.get(ids=["boe:2:h:1"], include=["embeddings", "documents", "metadatas"])
             public.add(ids=boe["ids"], embeddings=boe["embeddings"], documents=boe["documents"], metadatas=boe["metadatas"])
-            with self.assertRaises(Exception):
+            with self.assertRaises(sqlite3.OperationalError):
                 build_public_index(root / "missing.passages.sqlite3", full, corpus_path(root / "public.sqlite3"),
                                    keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
             self.assertEqual(public.get(ids=["boe:2:h:1"], include=[])["ids"], [])

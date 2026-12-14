@@ -163,7 +163,7 @@ def rerun_errors(folder, answer):
             rows[n], saved = ask(old, answer)
             runs += [saved] if saved else []
             summary = save(folder, runs, rows, settings)
-            print(f"{old['id']}: {rows[n]['outcome']}", flush=True)
+            print(f"{old['id']}: {rows[n]['outcome']}", flush=True)  # noqa: PLR1736 - rows[n] is the new row
     return summary
 
 
