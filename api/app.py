@@ -15,6 +15,7 @@ at most one retry answers again with its hint. Its stream sends progress, a `dia
 happened), and after a retry that answered, the new answer the same way as a question's.
 """
 
+from datetime import date
 from functools import cache, partial
 from typing import Annotated
 import json
@@ -45,6 +46,7 @@ from .events import EventStore
 from .limits import DailyLimit, utc_today
 from .progress import Channel, Progress
 from .sources import source_list
+from .spend import SpendCap, spend_meter
 from .store import RunStore
 from .visitors import visitor_id
 
@@ -59,12 +61,14 @@ NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
 CAPPED = ("You have used today's questions. You can still browse the answers others have shared, "
           "and ask again tomorrow.")
+SPEND_CAPPED = ("The assistant has reached today's spending limit. You can still browse the answers others have "
+                "shared, and ask again tomorrow.")
 
 
-def capped_reply() -> JSONResponse:
+def capped_reply(message: str = CAPPED) -> JSONResponse:
     """The reply to a question (or feedback) refused by a daily limit; the page shows it with a link to the shared
-    answers. The limits that send it are spec 4's."""
-    return JSONResponse({"status": "capped", "message": CAPPED}, status_code=429)
+    answers. The limits that send it are spec 4's: the visitor's (CAPPED) and the global spend cap's (SPEND_CAPPED)."""
+    return JSONResponse({"status": "capped", "message": message}, status_code=429)
 
 
 class Question(BaseModel):
@@ -92,9 +96,10 @@ def loaded_collection(index):
     return collection
 
 
-def create_app(settings: Settings | None = None, *, answer=None, open_collection=None, today=None) -> FastAPI:
-    """Build the API. Tests pass a fake `answer` (in place of run_question), `open_collection` and a fixed `today`
-    (the UTC date the visitor limit counts on)."""
+def create_app(settings: Settings | None = None, *, answer=None, open_collection=None, today=None,
+               spend=None) -> FastAPI:
+    """Build the API. Tests pass a fake `answer` (in place of run_question), `open_collection`, a fixed `today`
+    (the UTC date the visitor limit and the spend cap count on) and a fake `spend` meter (api/spend.py)."""
     settings = settings or from_environment()
     answer = answer or run_question
     # A bundle is resolved once: this process keeps answering from it until it restarts, whatever is switched.
@@ -103,7 +108,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     store = RunStore(settings.run_store)
     store.abandon_running()
     event_store = EventStore(settings.event_store)
-    daily_limit = DailyLimit(settings.event_store, today=today or utc_today)
+    today = today or utc_today
+    daily_limit = DailyLimit(settings.event_store, today=today)
+    spend_cap = SpendCap(spend or spend_meter(event_store), settings.spend_cap_usd)
     if not settings.visitor_key:
         logger.warning("RAG_API_VISITOR_KEY is not set: visitor IDs last only until this process restarts.")
     visitor_key = settings.visitor_key or secrets.token_hex(32)
@@ -166,7 +173,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
         Over-long text is left to the length check, which refuses it at no cost, so it is not counted. Otherwise the
         visitor limit counts it, and refuses it once today's are used up, recorded under `question` with its own
-        outcome. The global spend cap (guardrails 06) goes after the limit. The screens and the scope check follow.
+        outcome. Then the global spend cap refuses it once today's spend has reached the cap, giving the visitor's
+        question back. The screens and the scope check follow.
         """
         if over_length(text):
             return None, None
@@ -174,6 +182,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         if day is None:
             event_store.record_capped(who, question, "visitor_limit")
             return None, capped_reply()
+        if spend_cap.reached(date.fromisoformat(day)):
+            give_back(who, day)
+            event_store.record_capped(who, question, "spend_cap")
+            return None, capped_reply(SPEND_CAPPED)
         return day, None
 
     def give_back(who, day):

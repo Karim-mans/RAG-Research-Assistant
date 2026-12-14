@@ -20,7 +20,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langgraph.graph import START, MessagesState, StateGraph
 
 from api.__main__ import main as api_main
-from api.app import CAPPED, FEEDBACK_FAILED, capped_reply, create_app
+from api.app import CAPPED, FEEDBACK_FAILED, SPEND_CAPPED, capped_reply, create_app
 from api.config import Settings, from_environment
 from api.events import EventStore
 from api.limits import DAILY_QUESTIONS
@@ -111,11 +111,11 @@ class ApiCase(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
-    def client(self, answer, today=None, **settings):
+    def client(self, answer, today=None, spend=None, **settings):
         settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2,
                                "visitor_key": "test-visitor-key", **settings})
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}",
-                         today=today)
+                         today=today, spend=spend)
         return self.enterContext(TestClient(app))
 
     def ask(self, client, question="How did US gas stocks change?"):
@@ -579,6 +579,106 @@ class VisitorLimitTests(ApiCase):
         self.assertEqual(rows, [(visitor_id("203.0.113.8", "test-visitor-key"), "2026-12-14", 1),
                                 (visitor_id("203.0.113.7", "test-visitor-key"), "2026-12-14", DAILY_QUESTIONS)])
 
+class FakeSpend:
+    """Stands in for the gateway's spend measurement: dollars spent on each UTC day, or an error when unreadable."""
+
+    def __init__(self, by_day=None, error=None):
+        self.by_day, self.error, self.asked = dict(by_day or {}), error, []
+
+    def spent(self, day):
+        self.asked.append(day)
+        if self.error:
+            raise self.error
+        return self.by_day.get(day, 0.0)
+
+
+class SpendCapTests(ApiCase):
+    """Guardrails 06: once the day's spend reaches the global cap, new questions and feedback are capped until the
+    next UTC day; shared answers stay open and a run already going finishes."""
+
+    def setUp(self):
+        super().setUp()
+        self.day = date(2026, 12, 14)
+
+    def client_on_day(self, assistant, spend, **settings):
+        return self.client(assistant, today=lambda: self.day, spend=spend, **settings)
+
+    def test_a_question_after_the_cap_is_reached_gets_the_capped_reply_with_no_run(self):
+        assistant = FakeAssistant(cited_run())
+        client = self.client_on_day(assistant, FakeSpend({date(2026, 12, 14): 2.0}))
+        response = client.post("/api/questions", json={"question": "How did US gas stocks change?"})
+        self.assertEqual((response.status_code, response.json()),
+                         (429, {"status": "capped", "message": SPEND_CAPPED}))
+        self.assertEqual(assistant.calls, [])
+        # Recorded apart from the visitor's own limit.
+        last = EventStore(self.folder / "events.sqlite3").events()[-1]
+        self.assertEqual((last["outcome"], last["refusal_kind"]), ("capped", "spend_cap"))
+
+    def test_below_the_cap_a_question_runs(self):
+        assistant = FakeAssistant(cited_run())
+        client = self.client_on_day(assistant, FakeSpend({date(2026, 12, 14): 1.99}))
+        self.finished(client, self.ask(client))
+        self.assertEqual(len(assistant.calls), 1)
+
+    def test_the_cap_lifts_at_the_next_utc_day(self):
+        spend = FakeSpend({date(2026, 12, 14): 2.5})
+        assistant = FakeAssistant(cited_run())
+        client = self.client_on_day(assistant, spend)
+        self.assertEqual(client.post("/api/questions", json={"question": "q?"}).status_code, 429)
+        self.day = date(2026, 12, 15)
+        self.finished(client, self.ask(client))
+        self.assertEqual(spend.asked, [date(2026, 12, 14), date(2026, 12, 15)])
+
+    def test_the_cap_is_a_setting(self):
+        assistant = FakeAssistant(cited_run())
+        client = self.client_on_day(assistant, FakeSpend({date(2026, 12, 14): 3.0}), spend_cap_usd=5.0)
+        self.finished(client, self.ask(client))
+        self.assertEqual(len(assistant.calls), 1)
+
+    def test_a_question_turned_away_by_the_spend_cap_does_not_use_up_the_visitors_questions(self):
+        spend = FakeSpend({date(2026, 12, 14): 2.0})
+        assistant = FakeAssistant(*[cited_run() for _ in range(DAILY_QUESTIONS)])
+        client = self.client_on_day(assistant, spend)
+        for _ in range(DAILY_QUESTIONS + 1):
+            self.assertEqual(client.post("/api/questions", json={"question": "q?"}).status_code, 429)
+        spend.by_day.clear()
+        for _ in range(DAILY_QUESTIONS):
+            self.finished(client, self.ask(client))
+
+    def test_unreadable_spend_caps_new_questions_and_is_logged(self):
+        assistant = FakeAssistant(cited_run())
+        client = self.client_on_day(assistant, FakeSpend(error=OSError("gateway unreachable")))
+        with self.assertLogs("api.spend", "ERROR"):
+            response = client.post("/api/questions", json={"question": "q?"})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(assistant.calls, [])
+
+    def test_a_run_already_going_when_the_cap_is_reached_finishes(self):
+        release, spend = threading.Event(), FakeSpend()
+
+        def slow(question, **options):
+            release.wait(5)
+            return cited_run()
+
+        client = self.client_on_day(slow, spend)
+        ask_id = self.ask(client)
+        spend.by_day[date(2026, 12, 14)] = 2.0
+        self.assertEqual(client.post("/api/questions", json={"question": "q?"}).status_code, 429)
+        release.set()
+        self.assertEqual(self.finished(client, ask_id).json()["status"], "finished")
+
+    def test_shared_answers_stay_open_once_capped(self):
+        spend = FakeSpend()
+        client = self.client_on_day(FakeAssistant(cited_run()), spend)
+        ask_id = self.ask(client)
+        self.finished(client, ask_id)
+        RunStore(self.folder / "runs.sqlite3").share(ask_id)
+        spend.by_day[date(2026, 12, 14)] = 2.0
+        self.assertEqual(client.post("/api/questions", json={"question": "q?"}).status_code, 429)
+        self.assertEqual(client.get(f"/api/answers/{ask_id}").status_code, 200)
+        self.assertEqual([entry["id"] for entry in client.get("/api/answers").json()["answers"]], [ask_id])
+
+
 PASSAGE = "Working gas in storage rose 5 percent to 2,100 Bcf"
 PROMPT = "You are a research assistant. Cite every claim."
 QUERY = "secret query wording about storage"
@@ -999,6 +1099,21 @@ class FeedbackTests(ApiCase):
         self.diagnose.assert_not_called()
         last = EventStore(self.folder / "events.sqlite3").events()[-1]
         self.assertEqual((last["outcome"], last["refusal_kind"]), ("capped", "visitor_limit"))
+
+    def test_feedback_once_the_spend_cap_is_reached_gets_the_spend_capped_reply_without_an_investigation(self):
+        spend = FakeSpend()
+        self.assistant = FakeAssistant(cited_run())
+        client = self.client(self.assistant, today=lambda: date(2026, 12, 14), spend=spend)
+        ask_id = self.ask(client)
+        self.stream(client, ask_id)
+        spend.by_day[date(2026, 12, 14)] = 2.0
+        response = self.give(client, ask_id)
+        self.assertEqual((response.status_code, response.json()),
+                         (429, {"status": "capped", "message": SPEND_CAPPED}))
+        self.diagnose.assert_not_called()
+        last = EventStore(self.folder / "events.sqlite3").events()[-1]
+        self.assertEqual((last["outcome"], last["refusal_kind"], last["question"]),
+                         ("capped", "spend_cap", "How did US gas stocks change?"))
 
     def test_after_a_failed_investigation_the_answer_takes_feedback_again(self):
         self.diagnose.side_effect = [RuntimeError("timeout"), Diagnosis(stage="evaluation", evidence="Fine.")]
