@@ -130,7 +130,7 @@ class AgentTests(unittest.TestCase):
 
             def respond(messages, **kwargs):
                 self.assertFalse(tracing_is_enabled())
-                return next(replies)
+                return next(replies)  # noqa: B023 - called only within this iteration
 
             self.invoke.side_effect = respond
             with self.assertLogs(monitoring.logger) as logs, studio.make_graph(runtime) as workflow:

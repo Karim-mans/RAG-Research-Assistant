@@ -9,7 +9,7 @@ document where these disagree is left untagged.
 import re
 from urllib.parse import urlsplit
 
-from .cpi import MONTH_PATTERN, MONTHS, month_key
+from .cpi import MONTH_PATTERN, month_key
 
 MEETING_FAMILY = "monetary_policy_meeting"
 

@@ -84,7 +84,9 @@ Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (ove
 
 ## CI and releases
 
-GitHub Actions runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". To publish the first release, merge the tested changes into `main`, then tag that commit:
+GitHub Actions lints the code with ruff, runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". Run the same lint check locally with `uv run ruff check .`. The rules are ruff's defaults with the exceptions listed, each with its reason, under `[tool.ruff.lint]` in `pyproject.toml`.
+
+To publish the first release, merge the tested changes into `main`, then tag that commit:
 
 ```sh
 git switch main

@@ -107,7 +107,7 @@ def page_timestamp(doc, article, og_property, itemprop):
     values += article.xpath('.//time[@itemprop=$prop]/@datetime', prop=itemprop)
     for value in values:
         try:
-            stamp = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            stamp = datetime.fromisoformat(value.strip())
         except ValueError:
             continue
         if stamp.tzinfo is not None:
