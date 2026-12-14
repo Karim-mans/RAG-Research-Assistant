@@ -23,6 +23,7 @@ const figures = {
   ],
   today: { day: "2026-12-11", spend_usd: 0.0062, questions_costed: 2, cost_per_question_usd: 0.0031,
            spend_by_model: { "gpt-6-luna": 0.0062 }, unpriced_calls: 1 },
+  feedback: [],
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -99,4 +100,49 @@ test("shows today's spend, the cost per question and the spend by model", async 
     "Day (UTC)SpendCost per questionBy model", "2026-12-10$0.0123$0.0041gpt-6-luna $0.0103, rerank-v5.0-pro $0.0020",
     "2026-12-11$0.0000–",
   ]);
+});
+
+const feedback = [
+  { at: "2026-12-11T10:00:00+00:00", ask_id: "ask-2", run_id: "run-2", question: "Why did diesel rise?",
+    reason: "Wrong month.", stage: "evaluation", retry: "no_retry", retry_run_id: null },
+  { at: "2026-12-10T09:00:00+00:00", ask_id: "ask-1", run_id: "run-1", question: "How did US gas stocks change?",
+    reason: "It ignored the March figure.", stage: "retrieval", retry: "retried", retry_run_id: "run-retry" },
+];
+
+test("lists feedback newest first with its question, reason, diagnosis and retry result", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, feedback })));
+  render(<DashboardPage />);
+  await signIn();
+  const list = await screen.findByRole("table", { name: "Feedback" });
+  const rows = within(list).getAllByRole("row").map((row) => row.textContent);
+  expect(rows).toEqual([
+    "Finished (UTC)QuestionReasonDiagnosisRetry",
+    "2026-12-11 10:00Why did diesel rise?Wrong month.EvaluationNo retry",
+    "2026-12-10 09:00How did US gas stocks change?It ignored the March figure.RetrievalRetried",
+  ]);
+});
+
+test("says when no feedback has been given", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, feedback: [] })));
+  render(<DashboardPage />);
+  await signIn();
+  expect(await screen.findByText("No feedback yet.")).toBeInTheDocument();
+});
+
+test("exports the feedback with the password in a header and saves it as a file", async () => {
+  const fetch = vi.fn().mockReturnValueOnce(reply(200, { ...figures, feedback }))
+    .mockReturnValueOnce(Promise.resolve(new Response('{"feedback": []}', { status: 200 })));
+  vi.stubGlobal("fetch", fetch);
+  const createObjectURL = vi.fn().mockReturnValue("blob:feedback");
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  render(<DashboardPage />);
+  await signIn();
+  await userEvent.click(await screen.findByRole("button", { name: "Export feedback" }));
+  const [url, options] = fetch.mock.calls[1];
+  expect(url).toBe("/api/dashboard/feedback/export");
+  expect(options.headers).toEqual({ "X-Dashboard-Password": "secret" });
+  expect(createObjectURL).toHaveBeenCalled();
+  expect(click).toHaveBeenCalled();
+  click.mockRestore();
 });

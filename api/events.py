@@ -6,6 +6,8 @@ A row holds the anonymised visitor ID (api/visitors.py), never an address, and t
 redacted. Timings, tokens, models and costs are read from the saved run: each call's cost is the one the model
 gateway reported (scripts/gateway.py), else an estimate from its tokens (run_figures.run_cost).
 
+Each piece of feedback leaves one row in its own table, feedback, once its investigation (and any retry) has ended.
+
 Writing an event never fails the visitor's question: an error is logged, without the question, and dropped.
 """
 
@@ -44,6 +46,21 @@ CREATE TABLE IF NOT EXISTS events (
     escalated TEXT,               -- why the run used the stronger model (citation_repair or retry), or None
     cost_by_model TEXT,           -- JSON: dollars per model, reranker and embedder included
     unpriced_calls INTEGER        -- calls with no cost from the gateway and no price, left out of cost_usd
+)
+"""
+# One row per piece of feedback once its investigation (and any retry) has ended, for the weekly review.
+FEEDBACK_SCHEMA = """
+CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,             -- when the investigation ended, UTC
+    visitor TEXT NOT NULL,        -- the anonymised visitor ID
+    ask_id TEXT NOT NULL,         -- the answer the feedback is about
+    run_id TEXT,                  -- that answer's saved run
+    question TEXT,                -- the question as its run saved it, redacted
+    reason TEXT,                  -- redacted
+    stage TEXT,                   -- the investigator's diagnosis stage, or None when it failed
+    retry TEXT NOT NULL,          -- no_retry, retried, kept_first, retry_failed, or failed (the investigation raised)
+    retry_run_id TEXT             -- the retry's saved run, when one was saved
 )
 """
 # Columns added after the table was first created, with their types; a store made earlier gains them on opening.
@@ -97,12 +114,21 @@ def capped_event(visitor: str, question: str, cap: str) -> dict:
             "refusal_kind": cap}
 
 
+def feedback_event(visitor: str, ask_id: str, run: SavedRun, reason: str, investigation: dict | None, retry: str,
+                   retry_run_id: str | None = None) -> dict:
+    """The event of feedback whose investigation ended: only the diagnosis stage is kept, a fixed vocabulary."""
+    stage = ((investigation or {}).get("diagnosis") or {}).get("stage")
+    return {"visitor": visitor, "ask_id": ask_id, "run_id": run.run_id, "question": run.question,
+            "reason": saved_question(reason), "stage": stage, "retry": retry, "retry_run_id": retry_run_id}
+
+
 class EventStore:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute(SCHEMA)
+            db.execute(FEEDBACK_SCHEMA)
             present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
             for column, kind in ADDED_COLUMNS.items():
                 if column not in present:
@@ -128,7 +154,12 @@ class EventStore:
     def record_capped(self, visitor: str, question: str, cap: str) -> None:
         self._record(capped_event, visitor, question, cap)
 
-    def _record(self, build, *args) -> None:
+    def record_feedback(self, visitor: str, ask_id: str, run: SavedRun, reason: str, investigation: dict | None,
+                        retry: str, retry_run_id: str | None = None) -> None:
+        self._record(feedback_event, visitor, ask_id, run, reason, investigation, retry, retry_run_id,
+                     table="feedback")
+
+    def _record(self, build, *args, table="events") -> None:
         """Build one event and write it. Any failure is logged and dropped, so the visitor's question never fails on it."""
         event = {}
         try:
@@ -138,11 +169,11 @@ class EventStore:
                 if column in row:
                     row[column] = json.dumps(row[column], ensure_ascii=False)
             with self._connect() as db:
-                db.execute(f"INSERT INTO events ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                            tuple(row.values()))
         except Exception as error:
             # The type only: the message of a failed insert can quote the row, question included.
-            logger.error("Could not record a %s event: %s", event.get("outcome"), type(error).__name__)
+            logger.error("Could not record a %s event: %s", event.get("outcome") or table, type(error).__name__)
 
     def spent(self, day: date) -> float:
         """The dollars the questions ended on a UTC day cost: the spend cap's measure when there is no gateway
@@ -182,3 +213,19 @@ def read_only_events(path: Path) -> list[dict]:
     for row in rows:
         row["cost_by_model"] = json.loads(row["cost_by_model"]) if row["cost_by_model"] else {}
     return rows
+
+
+def read_only_feedback(path: Path) -> list[dict]:
+    """Every piece of feedback, newest first, for the dashboard's review list; the store is opened read-only."""
+    if not Path(path).is_file():
+        return []
+    db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        # A store the API has not opened since feedback was recorded has no feedback table yet.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'feedback'").fetchone():
+            return []
+        return [dict(row) for row in db.execute("SELECT at, ask_id, run_id, question, reason, stage, retry, "
+                                                "retry_run_id FROM feedback ORDER BY at DESC, id DESC")]
+    finally:
+        db.close()
