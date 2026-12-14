@@ -1,0 +1,80 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "./App";
+import { DashboardPage } from "./DashboardPage";
+import { SharedAnswersPage } from "./SharedAnswersPage";
+import { SourcesPage } from "./SourcesPage";
+
+function reply(status: number, body: unknown) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+}
+
+const kinds = ["cited_answer", "evidence_gap", "refusal", "citation_failure", "out_of_scope", "capped", "error"];
+const zero = Object.fromEntries(kinds.map((kind) => [kind, 0]));
+const figures = {
+  outcome_kinds: kinds,
+  days: [
+    { day: "2026-12-10", questions: 3, visitors: 2, returning_visitors: 0, outcomes: { ...zero, cited_answer: 2, refusal: 1 } },
+    { day: "2026-12-11", questions: 2, visitors: 2, returning_visitors: 1, outcomes: { ...zero, evidence_gap: 1, error: 1 } },
+  ],
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+async function signIn(password = "secret") {
+  await userEvent.type(screen.getByLabelText("Password"), password);
+  await userEvent.click(screen.getByRole("button", { name: "Open" }));
+}
+
+test("shows no figures and asks nothing of the API until the password is given", () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  render(<DashboardPage />);
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("sends the password in a header, never in the URL, and shows use per day", async () => {
+  const fetch = vi.fn().mockReturnValue(reply(200, figures));
+  vi.stubGlobal("fetch", fetch);
+  render(<DashboardPage />);
+  await signIn();
+  const use = await screen.findByRole("table", { name: "Use per day" });
+  const rows = within(use).getAllByRole("row").map((row) => row.textContent);
+  expect(rows).toEqual(["DayQuestionsVisitorsReturning", "2026-12-10320", "2026-12-11221"]);
+  const [url, options] = fetch.mock.calls[0];
+  expect(url).toBe("/api/dashboard");
+  expect(options.headers).toEqual({ "X-Dashboard-Password": "secret" });
+});
+
+test("shows the outcomes of each day per outcome kind", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const outcomes = await screen.findByRole("table", { name: "Outcomes per day" });
+  const [header, first] = within(outcomes).getAllByRole("row");
+  expect(within(header).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+    "Day", "Cited answer", "Evidence gap", "Refusal", "Citation failure", "Out of scope", "Capped", "Error",
+  ]);
+  expect(within(first).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "2026-12-10", "2", "0", "1", "0", "0", "0", "0",
+  ]);
+});
+
+test("a refused password shows no figures and says so", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(401, { status: "refused" })));
+  render(<DashboardPage />);
+  await signIn("guess");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/password was not accepted/i);
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+test("no page of the public site links to the dashboard", () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { sources: [], answers: [] })));
+  for (const page of [<App />, <SourcesPage />, <SharedAnswersPage />]) {
+    const { unmount } = render(page);
+    const links = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
+    expect(links.some((href) => href?.includes("dashboard"))).toBe(false);
+    unmount();
+  }
+});

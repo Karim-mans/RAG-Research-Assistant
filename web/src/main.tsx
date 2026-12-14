@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { DashboardPage } from "./DashboardPage";
 import { sharedAnswerId } from "./ShareLink";
 import { SharedAnswerPage } from "./SharedAnswerPage";
 import { SharedAnswersPage } from "./SharedAnswersPage";
@@ -11,6 +12,8 @@ function Page() {
   const path = window.location.pathname;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;
+  // Karim's own page: linked from nowhere, and its figures need the password.
+  if (path === "/dashboard") return <DashboardPage />;
   const shared = sharedAnswerId(path);
   if (shared) return <SharedAnswerPage id={shared} />;
   return <App />;

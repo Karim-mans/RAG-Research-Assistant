@@ -27,6 +27,7 @@ from scripts.retrieval.index import named_index
 
 from .answer import answer_view, shared_view
 from .config import Settings, from_environment
+from .dashboard import add_dashboard
 from .events import EventStore
 from .progress import Channel, Progress
 from .sources import source_list
@@ -222,6 +223,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             opening.release()
         return {"status": "ok", "index": index.name}
 
+    add_dashboard(app, settings.event_store, settings.dashboard_password)
     return app
 
 

@@ -55,3 +55,14 @@ export type Source = {
   terms_url: string | null;
   latest_release: string | null;
 };
+
+// One day of the dashboard (api/dashboard.py): use, and the count of each outcome kind.
+export type DashboardDay = {
+  day: string;
+  questions: number;
+  visitors: number;
+  returning_visitors: number;
+  outcomes: Record<string, number>;
+};
+
+export type Dashboard = { outcome_kinds: string[]; days: DashboardDay[] };

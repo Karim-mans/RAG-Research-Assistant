@@ -142,3 +142,18 @@ class EventStore:
             for column in JSON_COLUMNS:
                 row[column] = json.loads(row[column]) if row[column] is not None else None
         return rows
+
+
+def read_only_events(path: Path) -> list[dict]:
+    """The UTC day, visitor and outcome of every event, for the dashboard: the store is opened read-only, so a
+    reader can never change it. A store not yet created has no events."""
+    if not Path(path).is_file():
+        return []
+    db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        # `at` is written in UTC (_now), so its first ten characters are the UTC day.
+        return [dict(row) for row in db.execute("SELECT substr(at, 1, 10) AS day, visitor, outcome FROM events "
+                                                "ORDER BY id")]
+    finally:
+        db.close()
