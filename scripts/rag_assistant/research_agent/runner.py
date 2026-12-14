@@ -6,6 +6,7 @@ from time import perf_counter
 import chromadb
 from langchain_core.messages import HumanMessage
 
+from scripts.gateway import openai_endpoint
 from scripts.indexing.embeddings import article_embedder
 from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.dense import passage_count
@@ -88,6 +89,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
+        service_call_log=run.usage.service_calls,
         rerank_model=RERANK_MODEL, rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
         rerank_ms=round(run.rerank_ms, 2), archive=str(index.archive.resolve()) if index else None,
         index=index.name if index else None, as_of=as_of.isoformat(),
@@ -95,9 +97,10 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
 
 
 def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of):
-    if client is None and not os.getenv("OPENAI_API_KEY"):
+    key_setting = openai_endpoint()[1]
+    if client is None and not os.getenv(key_setting):
         run.outcome = "configuration_error"
-        raise ValueError("Set OPENAI_API_KEY in the project .env or environment.")
+        raise ValueError(f"Set {key_setting} in the project .env or environment.")
     try:
         if collection is None:
             collection = local_collection(index)

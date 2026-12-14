@@ -11,12 +11,18 @@ function reply(status: number, body: unknown) {
 
 const kinds = ["cited_answer", "evidence_gap", "refusal", "citation_failure", "out_of_scope", "capped", "error"];
 const zero = Object.fromEntries(kinds.map((kind) => [kind, 0]));
+const noSpend = { spend_usd: 0, questions_costed: 0, cost_per_question_usd: null, spend_by_model: {}, unpriced_calls: 0 };
 const figures = {
   outcome_kinds: kinds,
   days: [
-    { day: "2026-12-10", questions: 3, visitors: 2, returning_visitors: 0, outcomes: { ...zero, cited_answer: 2, refusal: 1 } },
-    { day: "2026-12-11", questions: 2, visitors: 2, returning_visitors: 1, outcomes: { ...zero, evidence_gap: 1, error: 1 } },
+    { day: "2026-12-10", questions: 3, visitors: 2, returning_visitors: 0, outcomes: { ...zero, cited_answer: 2, refusal: 1 },
+      spend_usd: 0.0123, questions_costed: 3, cost_per_question_usd: 0.0041,
+      spend_by_model: { "gpt-6-luna": 0.0103, "rerank-v5.0-pro": 0.002 }, unpriced_calls: 0 },
+    { day: "2026-12-11", questions: 2, visitors: 2, returning_visitors: 1, outcomes: { ...zero, evidence_gap: 1, error: 1 },
+      ...noSpend },
   ],
+  today: { day: "2026-12-11", spend_usd: 0.0062, questions_costed: 2, cost_per_question_usd: 0.0031,
+           spend_by_model: { "gpt-6-luna": 0.0062 }, unpriced_calls: 1 },
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -77,4 +83,20 @@ test("no page of the public site links to the dashboard", () => {
     expect(links.some((href) => href?.includes("dashboard"))).toBe(false);
     unmount();
   }
+});
+
+test("shows today's spend, the cost per question and the spend by model", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const today = await screen.findByRole("table", { name: "Spend today" });
+  expect(within(today).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "Spent today (2026-12-11, UTC)$0.0062", "Cost per question$0.0031", "gpt-6-luna$0.0062",
+    "Calls without a cost1",
+  ]);
+  const days = screen.getByRole("table", { name: "Spend per day" });
+  expect(within(days).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "Day (UTC)SpendCost per questionBy model", "2026-12-10$0.0123$0.0041gpt-6-luna $0.0103, rerank-v5.0-pro $0.0020",
+    "2026-12-11$0.0000–",
+  ]);
 });

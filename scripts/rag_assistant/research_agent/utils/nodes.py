@@ -7,6 +7,7 @@ from langgraph.runtime import Runtime
 from openai import OpenAIError
 from pydantic import ValidationError
 
+from scripts.gateway import reported_cost
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii, redact_tool_values
 
 from . import question_checks, tools
@@ -72,6 +73,7 @@ def decide(state: State, runtime: Runtime[AgentContext]):
         if usage := response.usage_metadata:
             run.usage.record_tokens(usage["input_tokens"], usage["output_tokens"],
                                     (usage.get("input_token_details") or {}).get("cache_read"))
+        run.usage.record_cost(reported_cost(response.response_metadata.get("headers")))
         return {"messages": [checked_tool_message(response, required)]}
     except (OpenAIError, RuntimeError):
         if run.fallback is None:

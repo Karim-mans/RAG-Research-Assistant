@@ -178,12 +178,17 @@ class ScopeModelTests(unittest.TestCase):
             fake, structured = self.model(verdict=verdict)
             with self.subTest(verdict=verdict):
                 self.assertEqual(question_checks.check_scope("A question?", fake),
-                                 {"verdict": verdict, "input_tokens": 120, "output_tokens": 30})
+                                 {"verdict": verdict, "input_tokens": 120, "output_tokens": 30, "cost_usd": None})
                 messages = structured.invoke.call_args.args[0]
                 self.assertEqual(messages[0].content, SCOPE_INSTRUCTIONS)
                 self.assertEqual(messages[1].content, "A question?")
         with self.assertRaises(ValueError):
             question_checks.ScopeVerdict(verdict="maybe")
+
+    def test_the_gateways_cost_of_the_check_is_kept(self):
+        fake, structured = self.model(verdict="in_scope")
+        structured.invoke.return_value["raw"].response_metadata = {"headers": {"x-litellm-response-cost": "0.00002"}}
+        self.assertEqual(question_checks.check_scope("A question?", fake)["cost_usd"], 0.00002)
 
     def test_the_instruction_names_no_publishers_or_releases(self):
         names = {*PUBLISHERS, "EIA", "BLS", "ONS", "FOMC", "Federal Reserve", "Bank of England", "Ofgem",

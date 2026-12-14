@@ -17,6 +17,7 @@ from typing import Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from scripts.gateway import reported_cost
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 from .models import ANSWER_MODEL
@@ -107,7 +108,8 @@ def check_scope(question: str, model) -> dict:
         raise ValueError("The scope check returned no verdict.")
     usage = reply["raw"].usage_metadata or {}
     return {"verdict": reply["parsed"].verdict, "input_tokens": usage.get("input_tokens"),
-            "output_tokens": usage.get("output_tokens")}
+            "output_tokens": usage.get("output_tokens"),
+            "cost_usd": reported_cost(reply["raw"].response_metadata.get("headers"))}
 
 
 def start_scope_check(check: Callable[[str], dict], question: str) -> Future:
@@ -149,5 +151,5 @@ def settle_scope_check(run, pending: Future, wait: float) -> dict:
     """Read the verdict into the run, and count the check's call in the run's model calls and token totals."""
     run.scope_check = scope_verdict(pending, wait)
     run.usage.add_call(ANSWER_MODEL, run.scope_check.get("seconds"), run.scope_check.get("input_tokens"),
-                       run.scope_check.get("output_tokens"))
+                       run.scope_check.get("output_tokens"), run.scope_check.get("cost_usd"))
     return run.scope_check
