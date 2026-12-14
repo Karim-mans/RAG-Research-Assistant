@@ -1,9 +1,10 @@
 """Build and search a local BM25S index over the project's passage corpus."""
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -35,8 +36,12 @@ def _load_model(directory):
 
 @contextmanager
 def open_catalog(path):
-    """Open the current generation's passage catalog (a copy of the corpus it was built from) and its folder."""
-    with FileLock(str(path) + ".lock"):
+    """Open the current generation's passage catalog (a copy of the corpus it was built from) and its folder.
+
+    The lock keeps a rebuild from deleting the generation being read. An index whose folder is not writable (the
+    server mounts the served index read-only) has no rebuild to wait for, and the lock file could not be created.
+    """
+    with FileLock(str(path) + ".lock") if os.access(path.parent, os.W_OK) else nullcontext():
         directory = path.parent / path.read_text().strip()
         uri = (directory / "passages.sqlite3").resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
