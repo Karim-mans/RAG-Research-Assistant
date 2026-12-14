@@ -227,6 +227,20 @@ class AgentTests(unittest.TestCase):
                     self.assertEqual("source read failed" not in read, served)
                     self.assertIn("Stocks increased. [P2.1]", result.actual_answer)
 
+    def test_a_search_for_a_publisher_the_index_leaves_out_names_the_served_ones(self):
+        # The public index serves boe_database but not boe; a boe search must say so instead of finding nothing.
+        from dataclasses import replace
+
+        self.mock_model()
+        self.invoke.side_effect = [first_search(query="Bank Rate", source_id="boe"),
+                                   response("finish_answer", claims=[], limitation="No evidence.")]
+        index = replace(NO_ARCHIVE, publishers=frozenset({"boe_database", "fed"}))
+        result = run_question("What is Bank Rate?", collection=self.collection, index=index)
+        search = result.trace[0]
+        self.assertIn("Search needs a different publisher.", search)
+        self.collection.query.assert_not_called()
+        self.assertEqual(result.searches, {})
+
     def test_the_saved_run_times_each_model_call_and_search(self):
         self.mock_model()
         search = first_search(query="gas stocks").model_copy(update={"usage_metadata": {

@@ -63,6 +63,11 @@ def search_archive(config, request):
     question = next((m.content for m in reversed(state["messages"])
                      if isinstance(m, HumanMessage) and isinstance(m.content, str)), "")
     key = f"search-{ctx.run.retrievals}"
+    if request.source_id and not serves(ctx.publishers, request.source_id):
+        # The publisher enum lists every archive publisher; the public index leaves some out (boe, but not
+        # boe_database), and a search there would otherwise come back empty without saying why.
+        return EvidenceResult("Search needs a different publisher.", message=(
+            f"This index does not serve {request.source_id}. Valid source_id values: {', '.join(sorted(ctx.publishers))}."))
     try:
         shown = shown_passages(ctx.collection, SearchRequest(request.query, request.source_id,
                                                              tuple(request.reference_months)),
