@@ -268,7 +268,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                 return JSONResponse({"status": "refused", "message": NO_CLARIFYING_QUESTION}, status_code=409)
             channel = channels[ask_id] = Channel()
             channel.add({"step": "start"})
-            threading.Thread(target=run, args=(ask_id, entry.run.question, channel, who),
+            # The question was counted when first asked: a provider failure now hands it back to that day.
+            threading.Thread(target=run, args=(ask_id, entry.run.question, channel, who, store.asked_on(ask_id)),
                              kwargs={"clarifying": entry.run, **options}, daemon=True).start()
         except BaseException:
             channels.pop(ask_id, None)
