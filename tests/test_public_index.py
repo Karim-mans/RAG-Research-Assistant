@@ -78,8 +78,13 @@ class BuildPublicIndexTests(unittest.TestCase):
         public = matching_collection(client, full, "public", WordCounts())  # cosine, as the full collection
         public_corpus = corpus_path(root / "public.sqlite3")
         public_keywords = keyword_index_path(root / "public.sqlite3")
+        licence = {"licence": "Public domain", "credit": "Source"}
+        registry = root / "sources.json"
+        registry.write_text(json.dumps({"sources": [{"id": "ons", "public_index": True, **licence},
+                                                    {"id": "eia_news", "public_index": True, **licence},
+                                                    {"id": "boe", "public_index": False, **licence}]}))
         counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
-                                    public, {"ons", "eia_news"})
+                                    public, public_publishers(registry))
         return keywords, full, public, public_corpus, public_keywords, counts
 
     def test_the_public_index_holds_every_allowed_passage_unchanged_and_no_excluded_one(self):

@@ -62,8 +62,6 @@
     {
       "id": "desnz",
       "public_index": true,
-      "licence": "Open Government Licence v3.0",
-      "credit": "Department for Energy Security and Net Zero. Contains public sector information licensed under the Open Government Licence v3.0.",
       "publisher": "UK Department for Energy Security and Net Zero",
       "source_type": "Official announcements",
       "coverage": "UK energy policy, renewables auctions, security and industry announcements.",
@@ -94,8 +92,6 @@
     {
       "id": "eco",
       "public_index": true,
-      "licence": "CC BY-SA 4.0",
-      "credit": "Economics Observatory, licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)",
       "publisher": "Economics Observatory",
       "source_type": "Independent academic analysis",
       "coverage": "UK and international macroeconomics. Especially useful for explanations of inflation, rates and policy.",
@@ -341,8 +337,6 @@
     {
       "id": "carbon",
       "public_index": false,
-      "licence": "Publisher copyright; public reuse not verified",
-      "credit": "Carbon Brief",
       "publisher": "Carbon Brief",
       "source_type": "Independent journalism and analysis",
       "coverage": "UK climate and energy policy, electricity, fossil fuels and international climate policy.",
@@ -373,8 +367,6 @@
     {
       "id": "guardian",
       "public_index": false,
-      "licence": "Publisher copyright; needs a licence agreement",
-      "credit": "The Guardian",
       "publisher": "The Guardian",
       "source_type": "General news publisher",
       "coverage": "Independent UK and US macro and energy coverage, including reaction to rate and inflation releases.",
@@ -405,8 +397,6 @@
     {
       "id": "reuters",
       "public_index": false,
-      "licence": "Publisher copyright; needs a commercial agreement",
-      "credit": "Reuters",
       "publisher": "Reuters Connect",
       "source_type": "Licensed newswire",
       "coverage": "International breaking news, macroeconomic releases, commodities and market reaction.",

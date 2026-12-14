@@ -2,8 +2,8 @@
 
 Which publishers are allowed is read from the source registry (`scripts.sources.registry.public_publishers`), as
 the AWS index bundle also reads it: a publisher without a licence, a credit line and `"public_index": true` is left
-out. Nothing is re-exported or re-embedded: the public corpus is the full corpus minus those passages (same IDs, same bytes), and the public collection's
-vectors are copied from the full collection by passage ID.
+out. Nothing is re-exported or re-embedded: the public corpus is the full corpus minus those passages (same IDs,
+same bytes), and the public collection's vectors are copied from the full collection by passage ID.
 """
 
 from contextlib import closing

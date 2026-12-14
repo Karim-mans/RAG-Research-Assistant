@@ -7,12 +7,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-from scripts.ingestion.cli import refresh
+from scripts.ingestion.cli import SOURCES, refresh
 from scripts.sources.registry import LicenceError, public_publishers
 
 
 ROOT = Path(__file__).resolve().parents[1]
-COLLECTED = ("eia_news", "eia_steo", "bls", "fed", "ons", "ofgem", "clew", "boe")
 
 
 def write_registry(root, *sources):
@@ -28,7 +27,7 @@ def licensed(source_id, public=True):
 class RegistryTests(unittest.TestCase):
     def test_every_collected_source_records_its_licence_credit_and_public_display(self):
         sources = {source["id"]: source for source in json.loads((ROOT / "sources.json").read_text())["sources"]}
-        for source_id in COLLECTED:
+        for source_id in SOURCES:
             entry = sources[source_id]
             self.assertTrue(entry.get("licence", "").strip(), source_id)
             self.assertTrue(entry.get("credit", "").strip(), source_id)
