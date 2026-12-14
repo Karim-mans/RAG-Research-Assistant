@@ -32,12 +32,14 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    { include-group = "lint" },
     { include-group = "studio" },
     "httpx>=0.28,<1",
     "ipykernel>=7,<8",
     "ipython>=9,<10",
     "pandas>=2.1.4,<4",
 ]
+lint = ["ruff>=0.17.7,<0.18"]
 studio = ["langgraph-cli[inmem]>=0.4.43,<0.5"]
 eval = []
 
@@ -50,3 +52,24 @@ torchvision = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+[tool.ruff.lint]
+# Ruff's default rules, minus the ones below.
+extend-ignore = [
+    # Deliberate choices in this codebase.
+    "BLE001",  # catch-alls at run and ingestion boundaries record the error and carry on
+    "C408",    # dict(key=value) calls are the house style
+    "DTZ007",  # publication dates are calendar dates; a timezone would change stored values
+    "DTZ011",
+    "FURB167", # re.I is used throughout
+    "ISC004",  # long prompt and note strings are split across lines on purpose
+    "RUF100",  # existing noqa comments carry explanations
+    "SIM115",  # temp files are closed before an atomic rename, outside a with block
+    "SIM905",  # word lists written as "a b c".split()
+    "TRY004",  # callers catch ValueError; changing the type would change behaviour
+    "UP017",   # timezone.utc is used throughout
+    # Revisit with `ruff format` once the open feature branches merge, to avoid conflicts.
+    "I001",
+    "SIM102",
+    "SIM117",
+]

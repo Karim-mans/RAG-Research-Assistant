@@ -53,7 +53,7 @@ def main():
     ]:
         command = [sys.executable, "-m", "evals.answer_quality." + step, "--run-dir", str(folder), *flags]
         try:
-            result = subprocess.run(command)
+            result = subprocess.run(command, check=False)
         except KeyboardInterrupt:
             if (folder / "answers.partial.jsonl").exists() or (folder / "answers.jsonl").exists():
                 resume = ["uv", "run", "--group", "eval", "python", "-m", "evals.answer_quality",
