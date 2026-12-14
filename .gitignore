@@ -237,3 +237,5 @@ __marimo__/
 # The web page's packages and build
 /web/node_modules/
 /web/dist/
+/web/test-results/
+/web/playwright-report/

@@ -1,0 +1,78 @@
+"""The API with a fake run_question, for the page's end-to-end smoke test (web/e2e/smoke.spec.ts):
+uv run python -m tests.fake_site [--port 8000].
+
+Importing `tests` first turns tracing off and clears every API key, so nothing here can reach a model. The fake
+answers by the question's wording: a question about weather is out of scope, one about food prices asks which
+country or region and is answered with the visitor's reply, and anything else gets a cited answer after a moment, so
+the page has progress to show. Feedback is investigated by a fake investigator whose hint leads to a second answer.
+One cited answer is on the shared list from the start. Runs and events go to a temporary folder, removed on exit.
+"""
+
+import argparse
+from dataclasses import replace
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+from unittest.mock import patch
+
+import uvicorn
+
+from api.app import create_app
+from api.config import Settings
+from api.store import RunStore
+from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
+from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+from tests.test_api import cited_run, retry_run, with_steps
+
+# Long enough for the page to show its progress steps before the answer replaces them.
+THINKING_SECONDS = 1.5
+SHARED_QUESTION = "How much gas was in US storage in February?"
+
+
+def answer(question, *, detail=None, hint=None, **options):
+    """Stands in for run_question, choosing a fixture run by the question's wording."""
+    if "weather" in question.lower():
+        return SavedRun(run_id=f"run-scope-{time.time_ns()}", question=question, outcome="out_of_scope",
+                        actual_answer=OUT_OF_SCOPE, scope_check={"verdict": "out_of_scope"})
+    if "food prices" in question.lower() and detail is None:
+        return SavedRun(run_id=f"run-clarify-{time.time_ns()}", question=question, outcome="needs_detail",
+                        actual_answer=CLARIFYING_QUESTIONS["place"], detail_kind="place", cited=None)
+    time.sleep(THINKING_SECONDS)
+    # Each run gets its own ID: the run store keeps every answer under its run's ID.
+    saved = replace(retry_run() if hint else cited_run(), run_id=f"run-{time.time_ns()}", question=question,
+                    detail_reply=detail)
+    return with_steps(saved)(question, **options)
+
+
+def investigate(run_id, reason, *args, **kwargs):
+    return Diagnosis(evidence="The March report was never searched.", stage="retrieval",
+                     retry_hint="Search EIA news for the March storage report.")
+
+
+def create_fake_app(folder: Path):
+    store = RunStore(folder / "runs.sqlite3")
+    store.start("shared-example", SHARED_QUESTION)
+    store.finish("shared-example", replace(cited_run(), run_id="run-shared", question=SHARED_QUESTION))
+    store.share("shared-example")
+    # Room for a visitor to use up today's questions at once without being told the site is busy.
+    settings = Settings(run_store=folder / "runs.sqlite3", index="full", max_runs=40, visitor_key="smoke-test-key")
+    return create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+    with TemporaryDirectory() as folder, \
+            patch.dict(os.environ, {"RAG_LIVE_RUN_DIR": folder}), \
+            patch("scripts.rag_assistant.investigator_agent.agent.investigate", investigate):
+        # Trusts X-Forwarded-For from the page's local proxy, as the API does behind Caddy, so each check in the
+        # smoke test can be its own visitor.
+        uvicorn.run(create_fake_app(Path(folder)), host="127.0.0.1", port=args.port, access_log=False,
+                    proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+
+
+if __name__ == "__main__":
+    main()

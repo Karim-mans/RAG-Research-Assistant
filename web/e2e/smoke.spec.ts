@@ -1,0 +1,113 @@
+// The whole visitor path on the built page, against the API with a fake run_question (tests/fake_site.py): ask, watch
+// progress, read the cited answer, open a citation, copy the link and open it, give feedback, answer a clarifying
+// question, and the out-of-scope and capped states. Runs at desktop and phone widths (playwright.config.ts).
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+
+const SOURCE = "https://www.eia.gov/todayinenergy/detail.php?id=1";
+const DAILY_QUESTIONS = 20;
+
+// Each test is its own visitor, so the daily limit one test uses up never reaches another. The local proxy forwards
+// this header and the fake API trusts it from there, as the real one does behind Caddy.
+function visitorAddress(info: TestInfo) {
+  const test = [...info.title].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 250, 0);
+  return `10.0.${info.project.name === "phone" ? 2 : 1}.${test + 1}`;
+}
+
+async function asVisitor(page: Page, info: TestInfo) {
+  await page.setExtraHTTPHeaders({ "X-Forwarded-For": visitorAddress(info) });
+  // Offline: the citation's source answers with a stand-in page, and anything else off this machine is refused.
+  await page.context().route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) =>
+    route.request().url() === SOURCE
+      ? route.fulfill({ contentType: "text/html", body: "<h1>Storage report</h1>" })
+      : route.abort(),
+  );
+}
+
+async function ask(page: Page, question: string) {
+  await page.getByLabel("Your question").fill(question);
+  await page.getByRole("button", { name: "Ask" }).click();
+}
+
+test("a visitor asks, follows the answer's sources, shares it and gives feedback", async ({ page, context }, info) => {
+  await asVisitor(page, info);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+
+  await ask(page, "How did US gas stocks change?");
+  await expect(page.getByRole("list", { name: "Progress" })).toContainText("Reading the question");
+  const answer = page.getByRole("article", { name: "Answer" });
+  await expect(answer).toContainText("Stocks rose 5%.");
+  await expect(answer).toContainText("“rose 5 percent”");
+  await expect(answer.getByText("No figure for March.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Progress" })).toHaveCount(0);
+
+  // The citation opens its source in a new tab.
+  const [source] = await Promise.all([context.waitForEvent("page"), answer.getByRole("link", { name: "Storage report" }).click()]);
+  await expect(source).toHaveURL(SOURCE);
+  await source.close();
+
+  // The copied link opens the same answer on its own page.
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link copied.")).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(link).toMatch(/\/answers\/[^/]+$/);
+  const shared = await context.newPage();
+  await shared.goto(link);
+  await expect(shared.getByRole("heading", { level: 1 })).toHaveText("How did US gas stocks change?");
+  await expect(shared.getByRole("article", { name: "Answer" })).toContainText("Stocks rose 5%.");
+  await shared.close();
+
+  // Feedback is investigated, and the second attempt is shown beside the first.
+  const feedback = page.getByRole("region", { name: "Feedback" });
+  await feedback.getByRole("button", { name: "Not right?" }).click();
+  await feedback.getByLabel("What was wrong with this answer?").fill("It ignored the March figure.");
+  await feedback.getByRole("button", { name: "Send feedback" }).click();
+  await expect(feedback.getByText("Diagnosis: the search missed the evidence.")).toBeVisible();
+  await expect(feedback.getByRole("heading", { name: "Second attempt" })).toBeVisible();
+  await expect(feedback.getByRole("article", { name: "Answer" })).toContainText("Stocks rose 6%.");
+});
+
+test("a question missing its place is asked about once, then answered with the reply", async ({ page }, info) => {
+  await asVisitor(page, info);
+  await page.goto("/");
+  await ask(page, "Why are food prices still going up?");
+  const reply = page.getByLabel(/Which country or region/);
+  await expect(reply).toBeVisible();
+  await reply.fill("UK");
+  await page.getByRole("button", { name: "Send" }).click();
+  const answer = page.getByRole("article", { name: "Answer" });
+  await expect(answer).toContainText("Asked about: UK");
+  await expect(answer).toContainText("Stocks rose 5%.");
+  await expect(page.getByLabel(/Which country or region/)).toHaveCount(0);
+});
+
+test("a question outside the archive gets the out-of-scope message, with no link or feedback", async ({ page }, info) => {
+  await asVisitor(page, info);
+  await page.goto("/");
+  await ask(page, "What will the weather be tomorrow?");
+  const answer = page.getByRole("article", { name: "Answer" });
+  await expect(answer.getByRole("heading", { name: "Outside what this assistant does" })).toBeVisible();
+  await expect(answer).toContainText("outside what this assistant does");
+  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Not right?" })).toHaveCount(0);
+});
+
+test("a visitor who has used today's questions is capped and can still browse shared answers", async ({ page, playwright }, info) => {
+  await asVisitor(page, info);
+  const api = await playwright.request.newContext({
+    baseURL: "http://127.0.0.1:4173",
+    extraHTTPHeaders: { "X-Forwarded-For": visitorAddress(info) },
+  });
+  for (let i = 0; i < DAILY_QUESTIONS; i++) {
+    expect((await api.post("/api/questions", { data: { question: `Gas storage, question ${i}?` } })).status()).toBe(202);
+  }
+  await api.dispose();
+
+  await page.goto("/");
+  await ask(page, "How did US gas stocks change?");
+  await expect(page.getByRole("status")).toContainText("You have used today's questions.");
+  await page.getByRole("link", { name: "Browse shared answers" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Shared answers");
+  await page.getByRole("link", { name: "How much gas was in US storage in February?" }).click();
+  await expect(page.getByRole("article", { name: "Answer" })).toContainText("Stocks rose 5%.");
+});
