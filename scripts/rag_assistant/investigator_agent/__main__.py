@@ -31,6 +31,8 @@ def main():
         record = feedback(**options, index=archive_index(archive) if archive else None)
     except (OSError, KeyError, ValueError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
+    if declined := record.get("declined"):
+        parser.exit(1, f"{parser.prog}: {declined['outcome']}: {declined['answer']}\n")
     print(json.dumps(record, ensure_ascii=False, indent=2))
 
 
