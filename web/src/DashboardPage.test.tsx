@@ -88,6 +88,15 @@ test("shows the outcomes of each day per outcome kind", async () => {
   ]);
 });
 
+test("a locked dashboard shows the API's lockout message", async () => {
+  const message = "Too many wrong passwords. The dashboard is locked for ten minutes.";
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(429, { status: "locked", message })));
+  render(<DashboardPage />);
+  await signIn("right-password");
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
 test("a refused password shows no figures and says so", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(401, { status: "refused" })));
   render(<DashboardPage />);
