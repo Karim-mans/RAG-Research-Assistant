@@ -68,7 +68,7 @@ When the research agent is about to give up after searches that were all filtere
 
 ## Run the web page and its API
 
-The `api/` folder is a FastAPI service for the public site and `web/` a React and TypeScript page. A question asked on the page runs the answering step only (`run_question`): no judge review, investigation or retry. The page receives a run ID and fetches the answer by that ID once the run has finished.
+The `api/` folder is a FastAPI service for the public site and `web/` a React and TypeScript page. A question asked on the page runs the answering step only (`run_question`): no judge review, investigation or retry. The page receives a run ID and follows `/api/runs/{id}/events`, a stream of server-sent events: progress steps while the run works (step names, publishers and months only, never passages, prompts or model text), then, once the run has finished and its citation check has passed, the answer one claim at a time and an end event. Reconnecting replays a working run's steps, or a finished run's answer; `/api/runs/{id}` returns a finished answer as one JSON reply.
 
 ```sh
 uv run python -m api            # http://127.0.0.1:8000, health check at /api/health
