@@ -21,7 +21,8 @@ def main():
     args = parser.parse_args()
     load_dotenv()
     # One process only: it holds the Chroma index, and runs share it on threads (separate workers ran out of memory).
-    uvicorn.run(create_app(), host=args.host, port=args.port, workers=1,
+    # No access log: it would write each visitor's IP address, which the site never keeps (api/visitors.py).
+    uvicorn.run(create_app(), host=args.host, port=args.port, workers=1, access_log=False,
                 proxy_headers=True, forwarded_allow_ips=args.forwarded_allow_ips)
 
 

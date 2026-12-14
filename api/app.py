@@ -13,10 +13,11 @@ from functools import cache
 from typing import Annotated
 import json
 import logging
+import secrets
 import threading
 from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, StringConstraints
 
@@ -26,9 +27,11 @@ from scripts.retrieval.index import named_index
 
 from .answer import answer_view
 from .config import Settings, from_environment
+from .events import EventStore
 from .progress import Channel, Progress
 from .sources import source_list
 from .store import RunStore
+from .visitors import visitor_id
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +71,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
              else named_index(settings.index))
     store = RunStore(settings.run_store)
     store.abandon_running()
+    event_store = EventStore(settings.event_store)
+    if not settings.visitor_key:
+        logger.warning("RAG_API_VISITOR_KEY is not set: visitor IDs last only until this process restarts.")
+    visitor_key = settings.visitor_key or secrets.token_hex(32)
     # Each run holds a slot until it ends; a question that finds none free is turned away rather than queued.
     slots = threading.BoundedSemaphore(settings.max_runs)
     # The progress of runs still working, by ask ID; a run's channel is dropped once it has finished.
@@ -86,14 +93,21 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         with opening:
             return open_once()
 
-    def run(ask_id, question, channel):
+    def visitor(request: Request) -> str:
+        """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
+        return visitor_id(request.client.host if request.client else "unknown", visitor_key)
+
+    def run(ask_id, question, channel, visitor):
         try:
-            store.finish(ask_id, answer(question, index=index, collection=collection(), callbacks=[Progress(channel)]))
+            saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)])
+            store.finish(ask_id, saved)
+            event_store.record_run(visitor, ask_id, saved)
         except Exception as error:
             # The visitor gets a plain message; the error, with the run's ID when it has one, goes to the log.
             run_id = getattr(error, "run_id", None)
             logger.exception("Run %s (saved run %s) failed", ask_id, run_id)
             store.fail(ask_id, f"{type(error).__name__}: {error}", run_id)
+            event_store.record_error(visitor, ask_id, question, error)
         finally:
             # The store holds the outcome before the channel closes, so a stream that sees it closed finds the end.
             channel.close()
@@ -101,7 +115,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             slots.release()
 
     @app.post("/api/questions", status_code=202)
-    def ask(body: Question):
+    def ask(body: Question, request: Request):
         if not slots.acquire(blocking=False):
             return JSONResponse({"status": "busy", "message": BUSY}, status_code=503)
         ask_id = str(uuid4())
@@ -109,7 +123,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         channel.add({"step": "start"})
         try:
             store.start(ask_id, body.question)
-            threading.Thread(target=run, args=(ask_id, body.question, channel), daemon=True).start()
+            threading.Thread(target=run, args=(ask_id, body.question, channel, visitor(request)), daemon=True).start()
         except BaseException:
             channels.pop(ask_id, None)
             slots.release()

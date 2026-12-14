@@ -102,7 +102,8 @@ class ApiCase(unittest.TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
     def client(self, answer, **settings):
-        settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2, **settings})
+        settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2,
+                               "visitor_key": "test-visitor-key", **settings})
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}")
         return self.enterContext(TestClient(app))
 
@@ -539,7 +540,8 @@ class ExampleAnswerTests(ApiCase):
 class SettingsTests(unittest.TestCase):
     def test_the_index_store_and_cap_come_from_the_environment(self):
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_RUN_STORE": "/tmp/x/runs.sqlite3",
-                                     "RAG_API_MAX_RUNS": "3", "RAG_API_EXAMPLE_ANSWER": "ask-1"})
+                                     "RAG_API_MAX_RUNS": "3", "RAG_API_VISITOR_KEY": "k",
+                                     "RAG_API_EXAMPLE_ANSWER": "ask-1"})
         self.assertEqual((settings.index, settings.run_store, settings.max_runs),
                          ("public", Path("/tmp/x/runs.sqlite3"), 3))
         self.assertEqual(settings.example_answer, "ask-1")
@@ -549,9 +551,14 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "RAG_API_INDEX"):
             from_environment({"RAG_API_INDEX": "everything"})
 
+    def test_the_public_index_refuses_to_start_without_a_visitor_key_and_the_full_index_does_not(self):
+        with self.assertRaisesRegex(ValueError, "RAG_API_VISITOR_KEY"):
+            from_environment({"RAG_API_INDEX": "public"})
+        self.assertIsNone(from_environment({"RAG_API_INDEX": "full"}).visitor_key)
+
     def test_on_the_server_the_index_is_the_active_bundle_and_lookups_read_the_private_archive(self):
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": "/srv/rag/index",
-                                     "RAG_API_ARCHIVE": "/srv/rag/archive/eia.sqlite3"})
+                                     "RAG_API_ARCHIVE": "/srv/rag/archive/eia.sqlite3", "RAG_API_VISITOR_KEY": "k"})
         self.assertEqual((settings.bundle_root, settings.archive),
                          (Path("/srv/rag/index"), Path("/srv/rag/archive/eia.sqlite3")))
         self.assertIsNone(from_environment({}).bundle_root)
@@ -567,7 +574,7 @@ class BundleServingTests(unittest.TestCase):
             fixture.main([str(folder)])
         opened = []
         settings = Settings(run_store=folder / "runs.sqlite3", index="public", bundle_root=folder / "index",
-                            archive=folder / "archive" / "eia.sqlite3")
+                            archive=folder / "archive" / "eia.sqlite3", visitor_key="k")
         app = create_app(settings, answer=FakeAssistant(), open_collection=lambda index: opened.append(index))
         response = self.enterContext(TestClient(app)).get("/api/health")
         self.assertEqual(response.json(), {"status": "ok", "index": "public"})
