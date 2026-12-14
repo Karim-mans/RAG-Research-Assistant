@@ -59,6 +59,9 @@ CHECKS = (
 # Outcomes of a refused question: such a run has nothing to review or investigate. All but out_of_scope are
 # refused before any model call.
 REFUSED_OUTCOMES = frozenset({*(check.outcome for check in CHECKS), "out_of_scope"})
+# Outcomes with no answer to review, save or investigate: the refusals, and a clarifying question (needs_detail),
+# which is not a refusal and is counted apart from them.
+UNANSWERED_OUTCOMES = REFUSED_OUTCOMES | {"needs_detail"}
 
 
 def refusal(question: str, prompt: str) -> Check | None:
@@ -101,8 +104,19 @@ SCOPE_WAIT_SECONDS = 10
 logger = logging.getLogger(__name__)
 
 
+# A question whose answer depends on a detail the visitor did not give ends with one fixed clarifying question per
+# kind of detail, never model text, so nothing unverified reaches the page. Place only for now: the agent is told
+# today's date, which fixes the period ("this winter"). A run is asked at most once (see run_question's `detail`).
+CLARIFYING_QUESTIONS = {
+    "place": "Which country or region do you mean? The archive covers mainly the US, the UK and Germany.",
+}
+VERDICTS = ("in_scope", "out_of_scope", "needs_detail")
+
+
 class ScopeVerdict(BaseModel):
-    verdict: Literal["in_scope", "out_of_scope"]
+    verdict: Literal["in_scope", "out_of_scope", "needs_detail"]
+    # The missing detail of a needs_detail verdict; None otherwise.
+    detail: Literal["place"] | None
 
 
 def check_scope(question: str, model) -> dict:
@@ -112,7 +126,9 @@ def check_scope(question: str, model) -> dict:
     if reply["parsed"] is None:
         raise ValueError("The scope check returned no verdict.")
     usage = reply["raw"].usage_metadata or {}
-    return {"verdict": reply["parsed"].verdict, "input_tokens": usage.get("input_tokens"),
+    verdict = reply["parsed"]
+    detail = {"detail": verdict.detail} if verdict.verdict == "needs_detail" else {}
+    return {"verdict": verdict.verdict, **detail, "input_tokens": usage.get("input_tokens"),
             "output_tokens": usage.get("output_tokens"),
             "cost_usd": reported_cost(reply["raw"].response_metadata.get("headers"))}
 
@@ -147,8 +163,11 @@ def scope_verdict(pending: Future, wait: float) -> dict:
     except Exception as error:  # noqa: BLE001 - any failure of the check lets the run go on
         logger.warning("Scope check failed (%s); the run goes on", type(error).__name__)
         return {"verdict": "failed", "error": type(error).__name__}
-    if result.get("verdict") not in ("in_scope", "out_of_scope"):
+    if result.get("verdict") not in VERDICTS:
         return {"verdict": "failed", "error": "unknown verdict"}
+    if result["verdict"] == "needs_detail" and result.get("detail") not in CLARIFYING_QUESTIONS:
+        # A missing detail with no fixed question cannot be asked; the run answers the question as it is.
+        return {**result, "verdict": "in_scope", "unknown_detail": result.get("detail")}
     return result
 
 

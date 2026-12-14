@@ -136,6 +136,16 @@ class InvestigationTriggersTest(unittest.TestCase):
                 grade.assert_not_called()
                 self.assertFalse(live_folder(result["run_id"]).exists())
 
+    def test_a_clarifying_question_is_saved_and_not_reviewed(self):
+        # It has no answer to grade or investigate, but the run is kept, so an evaluation can read what was asked.
+        grade = self.enterContext(patch.object(steps, "grade"))
+        ask = Mock(side_effect=lambda *args, **options: research_run("Which country?", "needs_detail"))
+        with patch.object(steps, "run_question", ask):
+            result = pipeline(Mock(), Mock()).invoke({"question": "Why are food prices rising?"})
+        self.assertEqual(result["review"], {"status": "declined"})
+        grade.assert_not_called()
+        self.assertTrue(live_folder(result["run_id"]).exists())
+
     def test_reason_in_the_same_thread_investigates_its_last_answer(self):
         from langgraph.checkpoint.memory import InMemorySaver
         from scripts import monitoring

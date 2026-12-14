@@ -14,11 +14,15 @@ export type Claim = { statement: string; citations: Citation[] };
 export type Answer = {
   run_id: string;
   question: string;
-  // Only an answer has claims; the others carry a message saying why there is none.
-  kind: "answer" | "refusal" | "citation_failure" | "out_of_scope" | "declined";
+  // Only an answer has claims; the others carry a message saying why there is none. A clarify run's message is the
+  // clarifying question the visitor is asked before the question is answered.
+  kind: "answer" | "refusal" | "citation_failure" | "out_of_scope" | "declined" | "clarify";
   claims: Claim[];
   gap: string | null;
   message: string | null;
+  // The detail a clarify run asks for (place), and the visitor's reply an answer was given with.
+  detail_kind?: string | null;
+  detail_reply?: string | null;
 };
 
 // A finished answer read by its share link (/api/answers/{id}).
@@ -87,6 +91,7 @@ export type DashboardDay = Money & {
   visitors: number;
   returning_visitors: number;
   outcomes: Record<string, number>;
+  feedback: number;
 };
 
 // A visitor's feedback as the weekly review reads it: retry is no_retry, retried, kept_first, retry_failed or failed.

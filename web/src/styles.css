@@ -39,6 +39,13 @@ blockquote { margin: 0.25rem 0 0.5rem; padding-left: 0.75rem; border-left: 3px s
 .feedback h2 { font-size: 1.1rem; margin: 1rem 0 0.25rem; }
 .diagnosis { padding: 0.75rem; border-radius: 6px; background: #eef4ff; }
 /* A second attempt sits beside the first on a wide screen, below it on a phone. */
+/* The clarifying question: the box takes the full width, so it stays usable on a phone. */
+.clarify { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 1rem 0; }
+.clarify label { flex-basis: 100%; font-weight: 600; }
+.clarify input { flex: 1 1 12rem; min-width: 0; font: inherit; padding: 0.5rem; }
+button.link { background: none; border: none; padding: 0; color: #0b5cad; text-decoration: underline; cursor: pointer; font: inherit; }
+.asked-about { color: #555; font-style: italic; }
+
 @media (min-width: 60rem) {
   main:has(.feedback.retry) { max-width: 80rem; }
   .answers:has(.feedback.retry) { grid-template-columns: 1fr 1fr; }

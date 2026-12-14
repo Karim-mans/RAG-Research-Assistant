@@ -60,6 +60,7 @@ NO_EXAMPLE = "No example answer is set."
 FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
+NO_CLARIFYING_QUESTION = "This question is not waiting for a reply."
 CAPPED = ("You have used today's questions. You can still browse the answers others have shared, "
           "and ask again tomorrow.")
 SPEND_CAPPED = ("The assistant has reached today's spending limit. You can still browse the answers others have "
@@ -78,6 +79,10 @@ def capped_reply(message: str = CAPPED) -> JSONResponse:
 
 class Question(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class Reply(BaseModel):
+    reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class Reason(BaseModel):
@@ -151,16 +156,20 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
         return visitor_id(request.client.host if request.client else "unknown", visitor_key)
 
-    def run(ask_id, question, channel, visitor, day):
+    def run(ask_id, question, channel, visitor, day=None, clarifying=None, **options):
+        """Answer on this thread. `day` is the day the question was counted on, handed back when the provider fails.
+        `options` continue an ask after a clarifying question (`clarifying`, its run): the visitor's reply as
+        `detail`, or `clarify=False` when they skipped it."""
         try:
             try:
-                saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)])
+                saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)],
+                               **options)
             finally:
                 # The run's work is done: free its slot before the outcome can show, so a visitor who asks again the
                 # instant the answer appears is not told "busy" while the store and event log are still written.
                 slots.release()
             store.finish(ask_id, saved)
-            event_store.record_run(visitor, ask_id, saved)
+            event_store.record_run(visitor, ask_id, saved, clarifying)
         except Exception as error:
             # The visitor gets a plain message; the error, with the run's ID when it has one, goes to the log.
             run_id = getattr(error, "run_id", None)
@@ -172,7 +181,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                 # The gateway's budget is the spend cap's backstop: the visitor reads the capped message.
                 event_store.record_capped(visitor, question, kind)
             else:
-                event_store.record_error(visitor, ask_id, question, error, kind)
+                event_store.record_error(visitor, ask_id, question, error, kind, clarifying)
             if kind:
                 # The provider, not the question, failed: the visitor did not get an answer, so it is handed back.
                 give_back(visitor, day)
@@ -226,6 +235,44 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             channels.pop(ask_id, None)
             slots.release()
             give_back(who, day)
+            raise
+        return {"id": ask_id}
+
+    @app.post("/api/runs/{ask_id}/reply", status_code=202)
+    def reply(ask_id: str, body: Reply, request: Request):
+        """The visitor's reply to the ask's clarifying question: the question is answered again with it, on the same
+        ID, so the page follows /api/runs/{ask_id}/events as for a question. The reply is checked like a question by
+        the run; it does not use one of the visitor's questions (the question was counted), but is turned away once
+        the day's spend has reached the cap."""
+        return continue_ask(ask_id, visitor(request), {"detail": body.reply}, body.reply)
+
+    @app.post("/api/runs/{ask_id}/skip", status_code=202)
+    def skip(ask_id: str, request: Request):
+        """"Answer without it": the question is answered as asked, never asked about again."""
+        return continue_ask(ask_id, visitor(request), {"clarify": False}, None)
+
+    def continue_ask(ask_id, who, options, reply):
+        entry = store.get(ask_id)
+        if entry is None:
+            return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
+        if entry.status != "finished" or entry.run.outcome != "needs_detail":
+            return JSONResponse({"status": "refused", "message": NO_CLARIFYING_QUESTION}, status_code=409)
+        if spend_cap.reached(today()):
+            return capped_reply(SPEND_CAPPED)
+        if not slots.acquire(blocking=False):
+            return JSONResponse({"status": "busy", "message": BUSY}, status_code=503)
+        try:
+            # Checked again in the same statement that takes it, so of two replies sent at once only one runs.
+            if not store.continue_ask(ask_id, reply):
+                slots.release()
+                return JSONResponse({"status": "refused", "message": NO_CLARIFYING_QUESTION}, status_code=409)
+            channel = channels[ask_id] = Channel()
+            channel.add({"step": "start"})
+            threading.Thread(target=run, args=(ask_id, entry.run.question, channel, who),
+                             kwargs={"clarifying": entry.run, **options}, daemon=True).start()
+        except BaseException:
+            channels.pop(ask_id, None)
+            slots.release()
             raise
         return {"id": ask_id}
 
@@ -291,8 +338,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         entry = store.get(ask_id)
         if entry is None:
             return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
-        # A declined or out-of-scope question was never answered, so there is nothing to investigate.
-        if entry.status != "finished" or answer_view(entry.run)["kind"] in ("declined", "out_of_scope"):
+        # A declined or out-of-scope question was never answered, so there is nothing to investigate; one waiting for
+        # its clarifying question's reply has not been answered yet.
+        if entry.status != "finished" or answer_view(entry.run)["kind"] in ("declined", "out_of_scope", "clarify"):
             return JSONResponse({"status": "not_finished", "message": NO_FEEDBACK}, status_code=409)
         # The same checks as a question, in the same order; the investigate step screens it again, so a reason it
         # would decline gets the visitor's message here rather than an empty investigation.
@@ -342,7 +390,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # leaves out a handler it already has when it is the same object.
             try:
                 progress = Progress(channel)
-                ask = partial(answer, collection=collection(), callbacks=[progress])
+                # A retry of a clarified question answers with the visitor's reply too.
+                # (A skipped one needs nothing: a retry, having a hint, never asks a clarifying question.)
+                with_reply = {"detail": run.detail_reply} if run.detail_reply else {}
+                ask = partial(answer, collection=collection(), callbacks=[progress], **with_reply)
                 workflow = pipeline(research_graph, investigator, index, runs=store, limits={}, ask=ask)
                 # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
                 with tracing_context(enabled=False, parent=False):

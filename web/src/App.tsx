@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { askQuestion, followRun } from "./api";
+import { askQuestion, continueAsk, followRun, type Asked } from "./api";
 import { AnswerView } from "./AnswerView";
+import { Clarify } from "./Clarify";
 import { Feedback } from "./Feedback";
 import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
@@ -24,6 +25,8 @@ export function App({ retryMs }: { retryMs?: number }) {
   const [feedbackId, setFeedbackId] = useState<string | null>(null);
   // The worked example makes room for the visitor's own answer once they ask.
   const [asked, setAsked] = useState(false);
+  // The ID of the run whose answer (or clarifying question) is shown.
+  const [currentId, setCurrentId] = useState<string | null>(null);
 
   function show(id: string, event: RunEvent) {
     if (event.event === "progress") {
@@ -32,6 +35,7 @@ export function App({ retryMs }: { retryMs?: number }) {
       setSteps((shown) => (event.data.step === "start" ? [event.data] : [...shown, event.data]));
     } else if (event.event === "answer") {
       setSteps([]);
+      setCurrentId(id);
       setAnswer(event.data);
     } else if (event.event === "claim") {
       const claim = event.data;
@@ -39,27 +43,42 @@ export function App({ retryMs }: { retryMs?: number }) {
     } else if (event.data.status === "failed") {
       setNotice({ role: "alert", message: event.data.message });
     } else {
-      // Only a cited answer is shared; a refusal or a declined question has no link.
+      // Only a cited answer is shared; a refusal or a declined question has no link, and a clarifying question
+      // waits for the visitor's reply.
       if (event.data.kind === "answer") setShareId(id);
-      if (event.data.kind !== "declined" && event.data.kind !== "out_of_scope") setFeedbackId(id);
+      if (!["declined", "out_of_scope", "clarify"].includes(event.data.kind)) setFeedbackId(id);
     }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setWaiting(true);
     setAsked(true);
-    setSteps([]);
     setAnswer(null);
-    setNotice(null);
     setShareId(null);
     setFeedbackId(null);
+    await askAndFollow(() => askQuestion(question));
+  }
+
+  // A reply to the clarifying question (or none: answer without it) runs the same question again under its ID. A
+  // refused reply leaves the clarifying question in place, with the reason below it.
+  async function continueWith(id: string, reply: string | null) {
+    await askAndFollow(() => continueAsk(id, reply), true);
+  }
+
+  // `continuing`: the clarifying question stays shown until its reply is accepted, so a refused reply can be sent again.
+  async function askAndFollow(start: () => Promise<Asked>, continuing = false) {
+    setWaiting(true);
+    setSteps([]);
+    setNotice(null);
     try {
-      const asked = await askQuestion(question);
+      const asked = await start();
       if (asked.status !== "asked") {
         const capped = asked.status === "capped";
         setNotice({ role: asked.status === "failed" ? "alert" : "status", message: asked.message, capped });
-      } else if (!(await followRun(asked.id, (event) => show(asked.id, event), retryMs))) {
+        return;
+      }
+      if (continuing) setAnswer(null);
+      if (!(await followRun(asked.id, (event) => show(asked.id, event), retryMs))) {
         setNotice({ role: "alert", message: UNREACHABLE });
       }
     } catch {
@@ -90,7 +109,10 @@ export function App({ retryMs }: { retryMs?: number }) {
           {notice.capped && <> <a href="/answers">Browse shared answers</a></>}
         </p>
       )}
-      {answer && (
+      {answer?.kind === "clarify" && !waiting && (
+        <Clarify question={answer.message ?? ""} onContinue={(reply) => continueWith(currentId!, reply)} />
+      )}
+      {answer && answer.kind !== "clarify" && (
         <div className="answers">
           <div>
             <AnswerView answer={answer} />

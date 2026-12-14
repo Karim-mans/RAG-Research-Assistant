@@ -23,6 +23,22 @@ export async function askQuestion(question: string): Promise<Asked> {
   return { status: "asked", id: (await asked.json()).id };
 }
 
+/** Continue a question that ended with a clarifying question: with the visitor's reply, or without it (null). The
+ * same question then runs again under the same ID, followed like a new one. */
+export async function continueAsk(askId: string, reply: string | null): Promise<Asked> {
+  const path = `/api/runs/${encodeURIComponent(askId)}/${reply === null ? "skip" : "reply"}`;
+  const sent = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    ...(reply === null ? {} : { body: JSON.stringify({ reply }) }),
+  });
+  const body = await sent.json().catch(() => ({}));
+  if (sent.status === 503) return { status: "busy", message: body.message };
+  if (sent.status === 429) return { status: "capped", message: body.message };
+  if (sent.status !== 202) return { status: "failed", message: body.message ?? "The reply could not be sent. Please try again." };
+  return { status: "asked", id: body.id };
+}
+
 export type Sent = { status: "sent"; id: string } | { status: "refused"; message: string };
 
 /** Send a thumbs-down with its reason; the API answers with an ID to follow, or why it was not taken. */

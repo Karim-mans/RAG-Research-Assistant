@@ -11,15 +11,18 @@ from scripts.sources.publishers import PUBLISHERS
 
 
 def answer_view(run: SavedRun) -> dict:
-    """The page's answer. `kind` is answer, refusal, citation_failure, out_of_scope or declined; only an answer
-    has claims."""
+    """The page's answer. `kind` is answer, refusal, citation_failure, out_of_scope, declined or clarify; only an
+    answer has claims. A clarify run carries the fixed clarifying question as its message and the kind of detail it
+    asks for; a run that answered with the visitor's reply carries it as detail_reply."""
     cited = run.cited_answer()
     claims = cited.claims if cited else []
     view = {"run_id": run.run_id, "question": run.question, "kind": _kind(run, claims),
-            "claims": [], "gap": cited.gap if cited else None, "message": None}
+            "claims": [], "gap": cited.gap if cited else None, "message": None,
+            "detail_kind": run.detail_kind, "detail_reply": run.detail_reply}
     if view["kind"] != "answer":
         # A refusal's text may end with its gap line, which the page shows on its own.
-        # Refusals and out-of-scope replies have one fixed message; a declined run's own text says why.
+        # Refusals and out-of-scope replies have one fixed message; a declined run's own text says why, and a
+        # clarify run's text is its fixed clarifying question.
         view["message"] = {"refusal": INSUFFICIENT, "out_of_scope": OUT_OF_SCOPE}.get(view["kind"], run.actual_answer)
         return view
     publishers = _publishers(run)
@@ -39,6 +42,8 @@ def _kind(run, claims):
         return "refusal"
     if run.outcome == "out_of_scope":
         return "out_of_scope"
+    if run.outcome == "needs_detail":
+        return "clarify"
     # A declined question, an empty index and the like: the run's own text says why.
     return "declined"
 
