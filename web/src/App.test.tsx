@@ -200,8 +200,8 @@ test("a failed run gets no copy-link control", async () => {
   expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
 });
 
-test("a finished answer or refusal can be flagged, a declined question cannot", async () => {
-  for (const [kind, flaggable] of [["answer", true], ["refusal", true], ["declined", false]] as const) {
+test("a finished answer or refusal can be flagged, a declined or out-of-scope question cannot", async () => {
+  for (const [kind, flaggable] of [["answer", true], ["refusal", true], ["declined", false], ["out_of_scope", false]] as const) {
     const stream = eventStream();
     stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
     const { unmount } = render(<App />);
@@ -214,4 +214,28 @@ test("a finished answer or refusal can be flagged, a declined question cannot", 
     expect(!!screen.queryByRole("button", { name: /not right/i })).toBe(flaggable);
     unmount();
   }
+});
+
+test("a capped visitor gets the capped message and a link to the shared answers", async () => {
+  const message = "You have used today's questions. You can still browse the answers others have shared.";
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(429, { status: "capped", message })));
+  render(<App />);
+  await ask("Anything?");
+  expect(await screen.findByRole("status")).toHaveTextContent(message);
+  expect(screen.getByRole("link", { name: /browse shared answers/i })).toHaveAttribute("href", "/answers");
+});
+
+test("an out-of-scope question shows the friendly message and no copy-link control", async () => {
+  const stream = eventStream();
+  stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  render(<App />);
+  await ask("Write me a poem");
+  const message = "Sorry, that request is outside what this assistant does.";
+  stream.send("answer", { ...answer, kind: "out_of_scope", claims: [], message });
+  stream.send("end", { status: "finished", kind: "out_of_scope" });
+  stream.close();
+  expect(await screen.findByRole("heading", { name: /outside what this assistant does/i })).toBeInTheDocument();
+  expect(screen.getByText(message)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: /ask/i })).toHaveTextContent("Ask"));
+  expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
 });

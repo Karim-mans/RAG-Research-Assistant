@@ -16,10 +16,11 @@ export function App({ retryMs }: { retryMs?: number }) {
   const [steps, setSteps] = useState<Step[]>([]);
   // The verified answer, which grows a claim at a time as the stream delivers it.
   const [answer, setAnswer] = useState<Answer | null>(null);
-  const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string } | null>(null);
+  const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string; capped?: boolean } | null>(null);
   // The ID of a run whose cited answer has finished arriving, so it can be shared; null until its end event.
   const [shareId, setShareId] = useState<string | null>(null);
-  // The ID of a finished run that can take feedback: an answer, a refusal or a citation failure, not a declined question.
+  // The ID of a finished run that can take feedback: an answer, a refusal or a citation failure, not a declined or
+  // out-of-scope question.
   const [feedbackId, setFeedbackId] = useState<string | null>(null);
   // The worked example makes room for the visitor's own answer once they ask.
   const [asked, setAsked] = useState(false);
@@ -40,7 +41,7 @@ export function App({ retryMs }: { retryMs?: number }) {
     } else {
       // Only a cited answer is shared; a refusal or a declined question has no link.
       if (event.data.kind === "answer") setShareId(id);
-      if (event.data.kind !== "declined") setFeedbackId(id);
+      if (event.data.kind !== "declined" && event.data.kind !== "out_of_scope") setFeedbackId(id);
     }
   }
 
@@ -56,7 +57,8 @@ export function App({ retryMs }: { retryMs?: number }) {
     try {
       const asked = await askQuestion(question);
       if (asked.status !== "asked") {
-        setNotice({ role: asked.status === "busy" ? "status" : "alert", message: asked.message });
+        const capped = asked.status === "capped";
+        setNotice({ role: asked.status === "failed" ? "alert" : "status", message: asked.message, capped });
       } else if (!(await followRun(asked.id, (event) => show(asked.id, event), retryMs))) {
         setNotice({ role: "alert", message: UNREACHABLE });
       }
@@ -82,7 +84,13 @@ export function App({ retryMs }: { retryMs?: number }) {
       <p className="stored">Your question, its answer and any feedback are kept for 90 days with an anonymised visitor ID, then only as counts.</p>
       {waiting && !answer && <p className="waiting">The answer appears once its quotes have been checked. This takes about a minute.</p>}
       {steps.length > 0 && <Steps steps={steps} />}
-      {notice && <p role={notice.role} className="notice">{notice.message}</p>}
+      {notice && (
+        <p role={notice.role} className="notice">
+          {notice.message}
+          {/* Shared answers stay open to a capped visitor. */}
+          {notice.capped && <> <a href="/answers">Browse shared answers</a></>}
+        </p>
+      )}
       {answer && (
         <div className="answers">
           <div>

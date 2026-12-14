@@ -1,31 +1,34 @@
 """The public site's API, offline: run_question is replaced by a fake that returns fixture saved runs."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+import io
 import json
 import os
-import sqlite3
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
-
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import START, MessagesState, StateGraph
 
-from api.app import FEEDBACK_FAILED, create_app
+from api.app import CAPPED, FEEDBACK_FAILED, capped_reply, create_app
 from api.config import Settings, from_environment
 from api.progress import Channel
+from api.shared import main as shared_command
 from api.sources import source_list
 from api.store import RunStore
+from scripts.deploy import fixture
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
-from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, OVER_LENGTH
+from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, OUT_OF_SCOPE, OVER_LENGTH
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_saved_run, write_saved_runs
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval.index import SearchIndex
@@ -103,7 +106,8 @@ class ApiCase(unittest.TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
     def client(self, answer, **settings):
-        settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2, **settings})
+        settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2,
+                               "visitor_key": "test-visitor-key", **settings})
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}")
         return self.enterContext(TestClient(app))
 
@@ -123,6 +127,44 @@ class ApiTests(ApiCase):
     def test_the_health_check_answers_with_the_configured_index(self):
         response = self.client(FakeAssistant(), index="public").get("/api/health")
         self.assertEqual((response.status_code, response.json()), (200, {"status": "ok", "index": "public"}))
+
+    def test_the_health_check_fails_until_the_index_loads_and_the_first_question_reuses_it(self):
+        assistant, opened = FakeAssistant(cited_run()), []
+
+        def open_collection(index):
+            opened.append(index.name)
+            if len(opened) == 1:
+                raise FileNotFoundError("No bundle is installed.")
+            return "collection"
+
+        settings = Settings(run_store=self.folder / "runs.sqlite3")
+        client = self.enterContext(TestClient(create_app(settings, answer=assistant, open_collection=open_collection)))
+        self.assertEqual(client.get("/api/health").status_code, 503)
+        self.assertEqual(client.get("/api/health").json(), {"status": "ok", "index": "full"})
+        self.finished(client, self.ask(client))
+        self.assertEqual(opened, ["full", "full"])
+        self.assertEqual(assistant.calls[0][1]["collection"], "collection")
+
+    def test_while_the_index_loads_the_health_check_answers_at_once_that_it_is_unavailable(self):
+        loading, release = threading.Event(), threading.Event()
+
+        def open_collection(index):
+            loading.set()
+            release.wait(5)
+            return "collection"
+
+        settings = Settings(run_store=self.folder / "runs.sqlite3")
+        client = self.enterContext(TestClient(create_app(settings, answer=FakeAssistant(),
+                                                         open_collection=open_collection)))
+        first = threading.Thread(target=client.get, args=("/api/health",))
+        first.start()
+        loading.wait(5)
+        started = time.monotonic()
+        self.assertEqual(client.get("/api/health").status_code, 503)
+        self.assertLess(time.monotonic() - started, 1)
+        release.set()
+        first.join(5)
+        self.assertEqual(client.get("/api/health").status_code, 200)
 
     def finished(self, client, ask_id):
         for _ in range(200):
@@ -318,6 +360,104 @@ class SharedAnswerTests(ApiCase):
             self.assertEqual(response.status_code, 404, ask_id)
             self.assertEqual(response.json()["status"], "not_found")
             self.assertNotIn("boom", response.text)
+
+
+class SharedListTests(ApiCase):
+    """The browsable list holds only the answers marked by hand with `python -m api.shared`."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = RunStore(self.folder / "runs.sqlite3")
+        self.env = {"RAG_API_RUN_STORE": str(self.folder / "runs.sqlite3")}
+
+    def finished(self, ask_id, run, question="q"):
+        self.store.start(ask_id, question)
+        self.store.finish(ask_id, run)
+
+    def command(self, *args):
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            try:
+                code = shared_command(list(args), env=self.env)
+            except SystemExit as exit_:
+                code = exit_.code
+        return code or 0, output.getvalue()
+
+    def listed(self):
+        response = self.client(FakeAssistant()).get("/api/answers")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["answers"]
+
+    def test_the_list_is_empty_until_an_answer_is_marked(self):
+        self.finished("ask-1", cited_run())
+        self.assertEqual(self.listed(), [])
+
+    def test_marked_answers_are_listed_newest_first_with_their_question_and_date(self):
+        older = cited_run()
+        newer = replace(cited_run(), run_id="run-newer", question="Did prices fall?")
+        self.finished("ask-old", older, older.question)
+        time.sleep(1.1)  # finished_at is kept to the second
+        self.finished("ask-new", newer, newer.question)
+        # Marked by the share-link ID and by the saved run's own ID; either names the answer.
+        self.assertEqual(self.command("add", "ask-old")[0], 0)
+        self.assertEqual(self.command("add", "run-newer")[0], 0)
+        answers = self.listed()
+        self.assertEqual([(a["id"], a["question"]) for a in answers],
+                         [("ask-new", "Did prices fall?"), ("ask-old", "How did US gas stocks change?")])
+        self.assertTrue(all(a["answered_at"] for a in answers))
+
+    def test_a_removed_answer_leaves_the_list_and_its_link_still_works(self):
+        self.finished("ask-1", cited_run())
+        self.command("add", "ask-1")
+        code, _ = self.command("remove", "ask-1")
+        self.assertEqual((code, self.listed()), (0, []))
+        self.assertEqual(self.client(FakeAssistant()).get("/api/answers/ask-1").status_code, 200)
+
+    def test_unknown_and_unshareable_runs_are_refused(self):
+        self.finished("ask-refusal", refusal_run())
+        self.store.start("ask-running", "q")
+        for run_id in ("nope", "ask-refusal", "run-refusal", "ask-running"):
+            code, output = self.command("add", run_id)
+            self.assertNotEqual(code, 0, run_id)
+            self.assertIn(run_id, output)
+        self.assertNotEqual(self.command("remove", "ask-refusal")[0], 0)
+        self.assertEqual(self.listed(), [])
+
+    def test_marking_and_removing_leave_the_saved_run_unchanged(self):
+        self.finished("ask-1", cited_run())
+        before = self.saved_row("ask-1")
+        self.command("add", "ask-1")
+        self.command("add", "ask-1")  # marking twice is harmless
+        self.assertEqual(len(self.listed()), 1)
+        self.command("remove", "ask-1")
+        self.assertEqual(self.saved_row("ask-1"), before)
+
+    def saved_row(self, ask_id):
+        with sqlite3.connect(self.folder / "runs.sqlite3") as db:
+            return db.execute("SELECT * FROM runs WHERE id = ?", (ask_id,)).fetchone()
+
+
+class FixedReplyTests(ApiCase):
+    """The two replies spec 4's checks produce: out of scope (a run's outcome) and capped (instead of a run)."""
+
+    def test_an_out_of_scope_run_reads_as_out_of_scope_with_the_fixed_message(self):
+        run = SavedRun(run_id="run-scope", question="Write me a poem", outcome="out_of_scope",
+                       actual_answer=OUT_OF_SCOPE, scope_check={"verdict": "out_of_scope"})
+        client = self.client(FakeAssistant(run))
+        ask_id = self.ask(client, "Write me a poem")
+        for _ in range(200):
+            reply = client.get(f"/api/runs/{ask_id}").json()
+            if reply["status"] != "running":
+                break
+            time.sleep(0.01)
+        self.assertEqual((reply["answer"]["kind"], reply["answer"]["message"], reply["answer"]["claims"]),
+                         ("out_of_scope", OUT_OF_SCOPE, []))
+        self.assertEqual(client.get(f"/api/answers/{ask_id}").status_code, 404)
+
+    def test_the_capped_reply_has_one_fixed_shape(self):
+        response = capped_reply()
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(json.loads(response.body), {"status": "capped", "message": CAPPED})
 
 
 PASSAGE = "Working gas in storage rose 5 percent to 2,100 Bcf"
@@ -662,7 +802,11 @@ class FeedbackTests(ApiCase):
         declined = SavedRun(run_id="run-declined", question="q", outcome="over_length", actual_answer=OVER_LENGTH)
         store.start("ask-declined", "q")
         store.finish("ask-declined", declined)
-        for ask_id in ("ask-running", "ask-declined"):
+        out_of_scope = SavedRun(run_id="run-scope", question="Write me a poem", outcome="out_of_scope",
+                                actual_answer=OUT_OF_SCOPE)
+        store.start("ask-out-of-scope", "Write me a poem")
+        store.finish("ask-out-of-scope", out_of_scope)
+        for ask_id in ("ask-running", "ask-declined", "ask-out-of-scope"):
             self.assertEqual(self.give(client, ask_id).status_code, 409, ask_id)
         self.assertEqual(client.get("/api/feedback/nope/events").status_code, 404)
 
@@ -714,7 +858,8 @@ class ExampleAnswerTests(ApiCase):
 class SettingsTests(unittest.TestCase):
     def test_the_index_store_and_cap_come_from_the_environment(self):
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_RUN_STORE": "/tmp/x/runs.sqlite3",
-                                     "RAG_API_MAX_RUNS": "3", "RAG_API_EXAMPLE_ANSWER": "ask-1"})
+                                     "RAG_API_MAX_RUNS": "3", "RAG_API_VISITOR_KEY": "k",
+                                     "RAG_API_EXAMPLE_ANSWER": "ask-1"})
         self.assertEqual((settings.index, settings.run_store, settings.max_runs),
                          ("public", Path("/tmp/x/runs.sqlite3"), 3))
         self.assertEqual(settings.example_answer, "ask-1")
@@ -723,6 +868,37 @@ class SettingsTests(unittest.TestCase):
         self.assertNotIn("data", from_environment({}).run_store.relative_to(ROOT).parts)
         with self.assertRaisesRegex(ValueError, "RAG_API_INDEX"):
             from_environment({"RAG_API_INDEX": "everything"})
+
+    def test_the_public_index_refuses_to_start_without_a_visitor_key_and_the_full_index_does_not(self):
+        with self.assertRaisesRegex(ValueError, "RAG_API_VISITOR_KEY"):
+            from_environment({"RAG_API_INDEX": "public"})
+        self.assertIsNone(from_environment({"RAG_API_INDEX": "full"}).visitor_key)
+
+    def test_on_the_server_the_index_is_the_active_bundle_and_lookups_read_the_private_archive(self):
+        settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": "/srv/rag/index",
+                                     "RAG_API_ARCHIVE": "/srv/rag/archive/eia.sqlite3", "RAG_API_VISITOR_KEY": "k"})
+        self.assertEqual((settings.bundle_root, settings.archive),
+                         (Path("/srv/rag/index"), Path("/srv/rag/archive/eia.sqlite3")))
+        self.assertIsNone(from_environment({}).bundle_root)
+        with self.assertRaisesRegex(ValueError, "public"):
+            from_environment({"RAG_API_BUNDLE_ROOT": "/srv/rag/index"})
+
+
+class BundleServingTests(unittest.TestCase):
+    def test_the_api_answers_from_the_bundle_installed_under_its_bundle_root(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        # Chroma needs a key to record the OpenAI embedding function; nothing is embedded.
+        with redirect_stdout(io.StringIO()), patch.dict(os.environ, {"OPENAI_API_KEY": "not-a-key"}):
+            fixture.main([str(folder)])
+        opened = []
+        settings = Settings(run_store=folder / "runs.sqlite3", index="public", bundle_root=folder / "index",
+                            archive=folder / "archive" / "eia.sqlite3", visitor_key="k")
+        app = create_app(settings, answer=FakeAssistant(), open_collection=lambda index: opened.append(index))
+        response = self.enterContext(TestClient(app)).get("/api/health")
+        self.assertEqual(response.json(), {"status": "ok", "index": "public"})
+        self.assertEqual(opened[0].collection, "public-passages")
+        self.assertEqual(opened[0].chroma, (folder / "index" / "bundles" / "fixture" / "chroma").resolve())
+        self.assertEqual(opened[0].archive, folder / "archive" / "eia.sqlite3")
 
 
 if __name__ == "__main__":

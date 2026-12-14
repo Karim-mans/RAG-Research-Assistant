@@ -4,6 +4,7 @@ import type { Answer, Citation } from "./types";
 const NO_ANSWER: Record<Exclude<Answer["kind"], "answer">, string> = {
   refusal: "No verified answer in the archive",
   citation_failure: "The answer's quotes could not be checked, so it is not shown",
+  out_of_scope: "Outside what this assistant does",
   declined: "This question was not answered",
 };
 

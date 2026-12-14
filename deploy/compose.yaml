@@ -1,0 +1,78 @@
+# The public site as it runs on the server: docker compose -f deploy/compose.yaml up -d
+# Only the proxy publishes ports. Keys come from the environment of whoever starts it (on the server, read from the
+# parameter store at start); nothing secret is written here or in the images.
+#
+# RAG_DATA is the data volume: a named volume by default, the attached data disk's mount point on the server. It
+# holds index/ (bundles installed by `python -m scripts.deploy install`), archive/eia.sqlite3 (the full archive,
+# never served) and runs/ (visitors' saved runs and feedback). A bind-mounted folder must be owned by uid 1000.
+name: rag-assistant
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    image: ${RAG_API_IMAGE:-rag-assistant-api}
+    # X-Forwarded-For is trusted only from the proxy's fixed address, so a visitor cannot set their own.
+    command: ["python", "-m", "api", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "172.30.115.10"]
+    environment:
+      RAG_API_INDEX: public
+      RAG_API_BUNDLE_ROOT: /srv/rag/index
+      RAG_API_ARCHIVE: /srv/rag/archive/eia.sqlite3
+      RAG_API_RUN_STORE: /srv/rag/runs/runs.sqlite3
+      RAG_API_MAX_RUNS: ${RAG_API_MAX_RUNS:-2}
+      # The key that anonymises visitors' addresses: required, passed through, never given a value in a file.
+      RAG_API_VISITOR_KEY: ${RAG_API_VISITOR_KEY:?Set RAG_API_VISITOR_KEY (a long random secret) before starting.}
+      LANGSMITH_TRACING: "false"
+      # Passed through from the environment, never given a value here.
+      OPENAI_API_KEY:
+      COHERE_API_KEY:
+    volumes:
+      - ${RAG_DATA:-rag-data}:/srv/rag
+    expose:
+      - "8000"
+    healthcheck:
+      # Healthy only once the index is loaded (api/app.py). Loading the public index took about 6 minutes from a
+      # bind mount on the Mac (2026-12-14); the start period allows for that.
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=5).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 600s
+    restart: unless-stopped
+
+  proxy:
+    build:
+      context: ..
+      dockerfile: deploy/proxy.Dockerfile
+    image: ${RAG_PROXY_IMAGE:-rag-assistant-proxy}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${RAG_HTTP_PORT:-80}:80"
+      - "${RAG_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: 172.30.115.10
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Room for spec 5: a `gateway` service (self-hosted LiteLLM) on this network with no published ports, and the
+  # dashboard behind the proxy (see the Caddyfile).
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed so the API can trust forwarded addresses from the proxy alone (its command names 172.30.115.10).
+        - subnet: 172.30.115.0/24
+
+volumes:
+  rag-data:
+  caddy-data:
+  caddy-config:

@@ -30,13 +30,15 @@ from pathlib import Path
 import shutil
 import sqlite3
 from time import perf_counter
+import time
 import traceback
 
 import chromadb
-from filelock import FileLock, Timeout
 import tiktoken
 
 from scripts.daily.checks import CheckFailed, check_index
+from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
+                                   is_stale, take_writer_lock, writer_lock)
 from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.deploy import bundle
 from scripts.indexing.cli import build_public, embed_corpus
@@ -55,24 +57,7 @@ SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "switch")
 KEEP_BACKUPS = 7
 BACKUP_SUFFIX = "-before-daily.sqlite3"
-
-
-class Busy(Exception):
-    """Another run holds the archive."""
-
-
-@contextmanager
-def archive_lock(archive):
-    """One writer of the archive at a time; a run that finds it taken stops rather than waits."""
-    lock = FileLock(f"{archive}.writer.lock")
-    try:
-        lock.acquire(timeout=0)
-    except Timeout as error:
-        raise Busy(f"Another run is writing {archive}; try again once it ends.") from error
-    try:
-        yield
-    finally:
-        lock.release()
+WAIT_POLL_SECONDS = 600  # how often a run waiting for the Mac's check-in looks again
 
 
 @dataclass(frozen=True)
@@ -135,16 +120,7 @@ class Steps:
         return self._chroma
 
     def backup(self):
-        backups = self.paths.backups
-        backups.mkdir(parents=True, exist_ok=True)
-        target = backups / f"{self.paths.archive.stem}-{self.version}{BACKUP_SUFFIX}"
-        with closing(sqlite3.connect(self.paths.archive)) as source, closing(sqlite3.connect(target)) as copy:
-            source.backup(copy)
-        # Names start with the archive and a sortable time, so the oldest come first. Other backups are left alone.
-        daily = sorted(backups.glob(f"{self.paths.archive.stem}-daily-*{BACKUP_SUFFIX}"))
-        for old in daily[:-KEEP_BACKUPS]:
-            old.unlink()
-        return {"file": target.name}
+        return {"file": back_up(self.paths.archive, self.version, BACKUP_SUFFIX, KEEP_BACKUPS).name}
 
     def collect(self):
         for source in self.sources:
@@ -220,18 +196,55 @@ def coverage(paths):
             for source in sorted(latest)}
 
 
-def run(steps):
+@contextmanager
+def take_archive(archive, record, sleep):
+    """Hold the writer lock with the archive not checked out, waiting while the Mac has it checked out.
+
+    The wait is recorded. A check-out older than checkout.STALE_AFTER raises StaleCheckout and is left in place:
+    only Karim knows whether that refresh is still running. The writer lock taken while a check-out file exists
+    means the Mac is writing that file or checking in, so the run waits then too; with no check-out it means
+    another daily run, and this one stops (Busy).
+    """
+    lock = writer_lock(archive)
+    while True:
+        try:
+            take_writer_lock(lock, archive)
+        except Busy:
+            held = current_checkout(archive)
+            if held is None:
+                raise
+        else:
+            held = current_checkout(archive)
+            if held is None:
+                break
+            lock.release()
+        if is_stale(held):
+            raise StaleCheckout(held)
+        print(f"The archive is {describe(held)}; waiting.", flush=True)
+        sleep(WAIT_POLL_SECONDS)
+        waited = record.get("waited_for_checkout", {}).get("seconds", 0) + WAIT_POLL_SECONDS
+        record["waited_for_checkout"] = {"holder": held["holder"], "checked_out_at": held["checked_out_at"],
+                                         "seconds": waited}
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def run(steps, *, sleep=time.sleep):
     """Run every step in order, stopping at the first failure or at the spend cap, and save the record.
 
-    Returns the record, whose status is succeeded, failed or capped. It is saved even if the run is interrupted,
-    which it then reports as such.
+    Returns the record, whose status is succeeded, failed, capped or blocked. The run first waits while the archive
+    is checked out (`take_archive`). The record is saved even if the run is interrupted, which it then reports as
+    such, or blocked by a stale check-out.
     """
     record = {"version": steps.version, "day": steps.today.isoformat(), "started_at": datetime.now(UTC).isoformat(),
               "status": "interrupted", "steps": []}
-    with archive_lock(steps.paths.archive):
-        # Read once the archive is held, so a run that ended just before this one is counted.
-        steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today))
-        try:
+    busy = False
+    try:
+        with take_archive(steps.paths.archive, record, sleep):
+            # Read once the archive is held, so a run that ended just before this one is counted.
+            steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today))
             failed = capped = False
             for name in STEPS:
                 if failed:
@@ -256,10 +269,24 @@ def run(steps):
             record["status"] = "capped" if capped else "failed" if failed else "succeeded"
             if not failed:
                 record["coverage"] = steps.coverage
-        finally:
-            record["added"] = steps.added
-            record["spend"] = steps.budget.record()
-            record["ended_at"] = datetime.now(UTC).isoformat()
-            steps.paths.records.mkdir(parents=True, exist_ok=True)
-            (steps.paths.records / f"{steps.version}.json").write_text(json.dumps(record, indent=2, default=str))
+    except StaleCheckout as error:
+        record.update(status="blocked", error=str(error),
+                      blocked_by={**error.held, "stale": True, "hours": round(age(error.held).total_seconds() / 3600, 1)})
+    except Busy:
+        # Another daily run is writing and keeps its own record; one that waited first records that it gave up.
+        busy = "waited_for_checkout" not in record
+        record.update(status="busy", error="Another daily run took the archive after the check-in.")
+        raise
+    finally:
+        if not busy:
+            save(steps, record)
     return record
+
+
+def save(steps, record):
+    record["added"] = steps.added
+    if steps.budget is not None:
+        record["spend"] = steps.budget.record()
+    record["ended_at"] = datetime.now(UTC).isoformat()
+    steps.paths.records.mkdir(parents=True, exist_ok=True)
+    (steps.paths.records / f"{steps.version}.json").write_text(json.dumps(record, indent=2, default=str))
