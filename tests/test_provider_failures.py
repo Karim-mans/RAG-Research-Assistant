@@ -100,6 +100,18 @@ class FailureKindTests(unittest.TestCase):
     def test_other_errors_are_neither(self):
         self.assertIsNone(failure_kind(chat_error(self.gateway(BAD_REQUEST))))
         self.assertIsNone(failure_kind(ValueError("A bug.")))
+        # Text alone is not the gateway's reply: an error may quote the visitor's question.
+        self.assertIsNone(failure_kind(ValueError("Why has the Budget has been exceeded line moved?")))
+
+    def test_a_bug_raised_while_handling_an_outage_stays_a_bug(self):
+        outage = chat_error(self.gateway(DOWN))
+        try:
+            try:
+                raise outage
+            except Exception:
+                raise KeyError("a bug in the handler")
+        except KeyError as error:
+            self.assertIsNone(failure_kind(error))
 
 
 class VisitorTests(ApiCase):

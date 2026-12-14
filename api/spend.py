@@ -10,8 +10,8 @@ A spend that cannot be read caps the question (fails closed) and logs the error'
 because this cap bounds the day; if this failed open too, an unreadable gateway would leave nothing bounding it. A
 gateway whose spend cannot be read is most likely down, so its runs would fail anyway.
 
-The gateway's own budget (deploy/gateway/config.yaml) is the backstop for a bug here: it refuses calls past the cap whatever the
-app does.
+The gateway's own budget (deploy/gateway/config.yaml) is the backstop for a bug here: it refuses calls past the
+cap whatever the app does.
 """
 
 from datetime import date, timedelta

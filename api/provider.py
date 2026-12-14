@@ -16,7 +16,7 @@ import httpx
 from openai import APIConnectionError
 
 BUDGET_TYPE = "budget_exceeded"
-BUDGET_MESSAGE = "Budget has been exceeded"
+BUDGET_MESSAGE = "Budget has been exceeded"  # BudgetExceededError's message, in case the type is missing
 
 
 def failure_kind(error: BaseException) -> str | None:
@@ -30,21 +30,22 @@ def failure_kind(error: BaseException) -> str | None:
 
 
 def _causes(error):
-    """The error and what caused it, in order: a failed rerank is raised as a RerankError from the client's error."""
+    """The error and what it was raised from, in order: a failed rerank is a RerankError from the client's error. An
+    error merely raised while handling another (__context__) is not followed: that is a bug, not the provider."""
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
         yield error
-        error = error.__cause__ or error.__context__
+        error = error.__cause__
 
 
 def _over_budget(error) -> bool:
     body = getattr(error, "body", None)
     if isinstance(body, dict):
         details = body.get("error") if isinstance(body.get("error"), dict) else body
-        if BUDGET_TYPE in (details.get("type"), details.get("code")) or BUDGET_MESSAGE in str(details.get("message")):
-            return True
-    return BUDGET_MESSAGE in str(error)
+        # Only the reply's body is read, never the error's text, which could quote the visitor's question.
+        return BUDGET_TYPE in (details.get("type"), details.get("code")) or BUDGET_MESSAGE in str(details.get("message"))
+    return False
 
 
 def _unavailable(error) -> bool:

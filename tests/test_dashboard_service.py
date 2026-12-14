@@ -127,9 +127,7 @@ class RoutingTests(ServiceCase):
 
 class SpendCapTests(ServiceCase):
     def client_spending(self, spend):
-        return super(DashboardCase, self).client(FakeAssistant(), today=lambda: date(2026, 12, 14), spend=spend,
-                                                 event_store=self.store, dashboard_password=PASSWORD,
-                                                 spend_cap_usd=2.0)
+        return self.client(today=lambda: date(2026, 12, 14), spend=spend, spend_cap_usd=2.0)
 
     def test_todays_spend_is_shown_against_the_cap_from_the_caps_own_measure(self):
         spend = FakeSpend({date(2026, 12, 14): 1.5})
