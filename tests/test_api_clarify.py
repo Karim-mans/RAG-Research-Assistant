@@ -10,12 +10,15 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import httpx
+from openai import APIConnectionError
+
 from api.events import EventStore
 from api.store import RunStore
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
-from api.app import SPEND_CAPPED
+from api.app import PROVIDER_DOWN, SPEND_CAPPED
 from api.limits import DAILY_QUESTIONS
 from tests.test_api import ApiCase, FakeAssistant, FakeSpend, cited_run, read_events, retry_run
 
@@ -156,6 +159,26 @@ class ClarifyTests(Clarifying):
         self.assertEqual(self.reply(client, asks[0]).status_code, 202)
         self.assertEqual(self.finished(client, asks[0]).json()["answer"]["kind"], "answer")
         self.assertEqual(client.post("/api/questions", json={"question": QUESTION}).status_code, 429)
+
+    def test_an_outage_while_answering_a_reply_or_a_skip_hands_the_question_back(self):
+        def outage():
+            raise APIConnectionError(request=httpx.Request("POST", "http://gateway:4000/v1/responses"))
+
+        for continued in ("reply", "skip"):
+            with self.subTest(continued):
+                client, ask_id, _ = self.asked(clarifying_run(), outage)
+                counted = self.questions_counted()
+                path = f"/api/runs/{ask_id}/{continued}"
+                with self.assertLogs("api.app", "ERROR"):
+                    sent = client.post(path, json={"reply": "UK"}) if continued == "reply" else client.post(path)
+                    self.assertEqual(sent.status_code, 202)
+                    self.assertEqual(self.finished(client, ask_id).json()["message"], PROVIDER_DOWN)
+                # The question was counted when first asked and never got an answer.
+                self.assertEqual(self.questions_counted(), counted - 1)
+
+    def questions_counted(self):
+        with sqlite3.connect(self.folder / "events.sqlite3") as db:
+            return db.execute("SELECT COALESCE(SUM(questions), 0) FROM visitor_days").fetchone()[0]
 
     def test_the_store_keeps_both_runs_and_the_screened_reply_and_a_store_from_before_still_reads(self):
         path = self.folder / "runs.sqlite3"

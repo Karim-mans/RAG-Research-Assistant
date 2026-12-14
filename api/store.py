@@ -143,6 +143,12 @@ class RunStore:
                 "AND json_extract(saved_run, '$.outcome') = 'needs_detail'",
                 (saved_question(reply) if reply is not None else None, ask_id)).rowcount == 1
 
+    def asked_on(self, ask_id: str) -> str | None:
+        """The UTC day the ask was first asked: the day its question was counted against the visitor's limit."""
+        with self._connect() as db:
+            row = db.execute("SELECT substr(asked_at, 1, 10) FROM runs WHERE id = ?", (ask_id,)).fetchone()
+        return row[0] if row else None
+
     def fail(self, ask_id: str, error: str, run_id: str | None = None) -> None:
         with self._connect() as db:
             db.execute("UPDATE runs SET status = 'failed', finished_at = ?, run_id = ?, error = ? WHERE id = ?",
