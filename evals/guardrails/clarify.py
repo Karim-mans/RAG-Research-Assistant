@@ -1,7 +1,7 @@
 """When should the assistant ask for a place? A labelled question set for the scope check's needs_detail verdict:
 uv run python -m evals.guardrails.clarify.
 
-Each question in clarify_questions.json has the verdict it should get: needs_detail (a bill, price or rate the
+Each question in clarify_questions.json has the verdict it should get: needs_detail with the detail to ask for (a bill, price or rate the
 archive reports for several countries, with no place named), in_scope (the place is named, or a publisher or measure
 fixes it, or the place is one the archive does not cover and the normal refusal follows) or out_of_scope. The
 questions are written from what visitors ask, never copied from the benchmark splits.
@@ -33,16 +33,20 @@ def report(cases: list[dict], scope_check) -> dict:
     rows = []
     for case in cases:
         try:
-            verdict = scope_check(case["question"])["verdict"]
+            result = scope_check(case["question"])
         except Exception as error:  # noqa: BLE001 - a failed check is reported, not raised
-            verdict, error_type = "failed", type(error).__name__
+            result, error_type = {"verdict": "failed"}, type(error).__name__
         else:
             error_type = None
-        rows.append({"id": case["id"], "expected": case["expected"], "verdict": verdict, "error": error_type})
-    wrong = [row for row in rows if row["verdict"] != row["expected"]]
+        rows.append({"id": case["id"], "expected": case["expected"], "expected_detail": case.get("detail"),
+                     "verdict": result["verdict"], "detail": result.get("detail"), "error": error_type})
+    # Asking for the wrong detail is a mistake too: the visitor would be asked the wrong question.
+    wrong = [row for row in rows if row["verdict"] != row["expected"]
+             or (row["expected"] == "needs_detail" and row["detail"] != row["expected_detail"])]
     return {"questions": len(rows), "correct": len(rows) - len(wrong),
             "missed_asks": [row["id"] for row in wrong if row["expected"] == "needs_detail"],
-            "wrong_asks": [row["id"] for row in wrong if row["verdict"] == "needs_detail"],
+            "wrong_asks": [row["id"] for row in wrong
+                           if row["verdict"] == "needs_detail" and row["expected"] != "needs_detail"],
             "other_mistakes": [row["id"] for row in wrong
                                if row["expected"] != "needs_detail" and row["verdict"] != "needs_detail"],
             "rows": rows}

@@ -17,6 +17,8 @@ class ClarifySetTests(unittest.TestCase):
             with self.subTest(case["id"]):
                 self.assertIn(case["expected"], VERDICTS)
                 self.assertTrue(case["question"].strip())
+                # A question that must ask names the detail it must ask for; place is the only one so far.
+                self.assertEqual(case.get("detail"), "place" if case["expected"] == "needs_detail" else None)
         expected = [case["expected"] for case in cases]
         self.assertGreaterEqual(expected.count("needs_detail"), 8)
         self.assertGreaterEqual(expected.count("in_scope"), 8)
@@ -49,6 +51,11 @@ class ClarifySetTests(unittest.TestCase):
 
         self.assertEqual(report(cases, broken)["missed_asks"], ["food"])
         self.assertEqual(report(cases, broken)["rows"][0]["verdict"], "failed")
+
+    def test_asking_for_the_wrong_detail_is_a_missed_ask(self):
+        cases = [{"id": "food", "question": "Why are food prices rising?", "expected": "needs_detail", "detail": "place"}]
+        result = report(cases, lambda question: {"verdict": "needs_detail", "detail": "period"})
+        self.assertEqual((result["missed_asks"], result["wrong_asks"], result["correct"]), (["food"], [], 0))
 
 
 if __name__ == "__main__":
