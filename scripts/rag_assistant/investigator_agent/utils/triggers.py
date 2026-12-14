@@ -11,6 +11,7 @@ from filelock import FileLock
 
 from evals.answer_quality.files import METRICS, THRESHOLD
 from scripts.ingestion.pdf import write_json
+from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal
 from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, load_saved_run, read_rows
 from scripts.retrieval.index import FULL, saved_index
 from scripts.security_patterns import redact_pii
@@ -115,9 +116,14 @@ def automatic(folder, row, limits, *, agent=None, index=None):
 
 
 def feedback(run_id, reason, *, run_dir=None, index=None, agent=None, **comparison):
-    reason = redact_pii(reason.strip())
+    """Investigate a saved run for a user's reason. A reason that fails the question checks (length, then the
+    instruction-override screen) is declined before any model call: no investigation, so no retry either."""
+    reason = reason.strip()
     if not reason:
         raise ValueError("Describe what was unsatisfactory about this answer.")
+    if declined := feedback_refusal(reason):
+        return {"run_id": run_id, "trigger": {"type": "user_feedback"}, "declined": declined}
+    reason = redact_pii(reason)
     folder = resolve_folder(run_id, run_dir)
     saved = load_saved_run(folder / "answers.jsonl", run_id)
     trigger = {"type": "user_feedback", "reason": reason}
