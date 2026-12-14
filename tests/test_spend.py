@@ -14,7 +14,7 @@ from api.spend import GatewaySpend, SpendCap, spend_meter
 
 
 def fake_gateway(rows, status=200, seen=None):
-    """A LiteLLM gateway that answers /global/spend/provider with `rows`, recording each request in `seen`."""
+    """A LiteLLM gateway that answers /spend/logs with `rows`, recording each request in `seen`."""
     def handle(request):
         if seen is not None:
             seen.append(request)
@@ -23,15 +23,16 @@ def fake_gateway(rows, status=200, seen=None):
 
 
 class GatewaySpendTests(unittest.TestCase):
-    def test_a_days_spend_is_the_sum_over_providers_for_that_utc_day(self):
+    def test_a_days_spend_is_its_item_in_the_gateways_daily_summary(self):
         seen = []
-        meter = GatewaySpend("http://gateway:4000/", "sk-test",
-                             client=fake_gateway([{"provider": "openai", "spend": 1.25},
-                                                  {"provider": "cohere", "spend": 0.5}], seen=seen))
+        # LiteLLM's summary from the day to the next: one item per UTC day with spend, the next day's included.
+        meter = GatewaySpend("http://gateway:4000/", "sk-test", client=fake_gateway(
+            [{"startTime": "2026-12-14", "spend": 1.75, "models": {"gpt-6-luna": 1.25, "rerank-v5.0-pro": 0.5}},
+             {"startTime": "2026-12-15", "spend": 0.02, "models": {"gpt-6-luna": 0.02}}], seen=seen))
         self.assertAlmostEqual(meter.spent(date(2026, 12, 14)), 1.75)
         request = seen[0]
-        self.assertEqual(str(request.url),
-                         "http://gateway:4000/global/spend/provider?start_date=2026-12-14&end_date=2026-12-14")
+        self.assertEqual(str(request.url), "http://gateway:4000/spend/logs?start_date=2026-12-14"
+                                           "&end_date=2026-12-15&summarize=true")
         self.assertEqual(request.headers["authorization"], "Bearer sk-test")
 
     def test_a_day_with_no_calls_has_spent_nothing(self):
@@ -40,7 +41,7 @@ class GatewaySpendTests(unittest.TestCase):
     def test_an_error_reply_or_a_reply_that_is_not_spend_raises(self):
         for client, error in ((fake_gateway({"error": "unauthorised"}, status=401), httpx.HTTPStatusError),
                               (fake_gateway({"detail": "x"}), TypeError),
-                              (fake_gateway([{"provider": "openai", "spend": -1}]), ValueError)):
+                              (fake_gateway([{"startTime": "2026-12-14", "spend": -1}]), ValueError)):
             with self.assertRaises(error):
                 GatewaySpend("http://gateway:4000", "k", client=client).spent(date(2026, 12, 14))
 
@@ -67,6 +68,11 @@ class SpendMeterTests(unittest.TestCase):
         self.assertIsInstance(meter, GatewaySpend)
         self.assertEqual((meter.url, meter.key), ("http://gateway:4000", "sk-test"))
         self.assertIs(spend_meter(store, {"RAG_GATEWAY_URL": ""}), store)
+
+    def test_a_separate_admin_key_reads_the_spend_when_set(self):
+        meter = spend_meter(object(), {"RAG_GATEWAY_URL": "http://gateway:4000", "RAG_GATEWAY_KEY": "sk-virtual",
+                                       "RAG_API_SPEND_KEY": "sk-admin"})
+        self.assertEqual(meter.key, "sk-admin")
 
 
 class SpendCapTests(unittest.TestCase):

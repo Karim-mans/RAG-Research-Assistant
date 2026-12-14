@@ -36,6 +36,8 @@ services:
       # then authenticates with RAG_GATEWAY_KEY and needs no provider key (docs/gateway.md).
       RAG_GATEWAY_URL:
       RAG_GATEWAY_KEY:
+      # An admin key for reading the gateway's spend (api/spend.py), if RAG_GATEWAY_KEY is not one; passed through.
+      RAG_API_SPEND_KEY:
     volumes:
       - ${RAG_DATA:-rag-data}:/srv/rag
     expose:

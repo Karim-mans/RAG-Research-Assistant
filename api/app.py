@@ -15,6 +15,7 @@ at most one retry answers again with its hint. Its stream sends progress, a `dia
 happened), and after a retry that answered, the new answer the same way as a question's.
 """
 
+from datetime import date
 from functools import cache, partial
 from typing import Annotated
 import json
@@ -181,7 +182,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         if day is None:
             event_store.record_capped(who, question, "visitor_limit")
             return None, capped_reply()
-        if spend_cap.reached(today()):
+        if spend_cap.reached(date.fromisoformat(day)):
             give_back(who, day)
             event_store.record_capped(who, question, "spend_cap")
             return None, capped_reply(SPEND_CAPPED)

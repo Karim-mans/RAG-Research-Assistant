@@ -21,10 +21,10 @@ import os
 from pathlib import Path
 
 from scripts.ingestion.storage import ROOT
-
-from .spend import DAILY_SPEND_CAP_USD
 from scripts.retrieval.index import INDEXES
 from scripts.retrieval.keyword import ARCHIVE
+
+from .spend import DAILY_SPEND_CAP_USD
 
 # Beside the API's code and ignored by git, so a local run never writes into data/.
 DEFAULT_RUN_STORE = ROOT / "api" / "runs" / "runs.sqlite3"
