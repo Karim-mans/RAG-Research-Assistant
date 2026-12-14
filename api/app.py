@@ -298,7 +298,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         channel = feedback_channels[feedback_id] = Channel()
         channel.add({"step": "start"})
         try:
-            threading.Thread(target=run_feedback, args=(feedback_id, entry.run.run_id, body.reason, channel),
+            threading.Thread(target=run_feedback, args=(feedback_id, who, ask_id, entry.run, body.reason, channel),
                              daemon=True).start()
         except BaseException:
             feedback_channels.pop(feedback_id, None)
@@ -307,7 +307,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             raise
         return {"id": feedback_id}
 
-    def run_feedback(feedback_id, run_id, reason, channel):
+    def run_feedback(feedback_id, who, ask_id, run, reason, channel):
+        run_id = run.run_id
         try:
             # The graph's investigate and retry steps, reading and saving runs in this store. No judge grades the
             # retry (empty limits): the page shows the retry's verified answer as it is. One progress handler
@@ -331,9 +332,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # A retry consumes the investigation; the graph keeps it with the first attempt.
             investigation = result.get("investigation") or (result.get("first_attempt") or {}).get("investigation")
             store.finish_feedback(feedback_id, outcome, investigation, retry_id)
+            event_store.record_feedback(who, ask_id, run, reason, investigation, outcome, retry_run_id)
         except Exception as error:
             logger.error("Feedback %s on run %s failed: %s", feedback_id, run_id, traceback_without_message(error))
             store.fail_feedback(feedback_id, f"{type(error).__name__}: {error}")
+            event_store.record_feedback(who, ask_id, run, reason, None, "failed")
         finally:
             channel.close()
             feedback_channels.pop(feedback_id, None)
@@ -389,7 +392,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             opening.release()
         return {"status": "ok", "index": index.name}
 
-    add_dashboard(app, settings.event_store, settings.dashboard_password)
+    add_dashboard(app, settings.event_store, settings.dashboard_password, store)
     return app
 
 
