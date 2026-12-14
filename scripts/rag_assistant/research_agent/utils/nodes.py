@@ -2,16 +2,15 @@
 
 import json
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
 from openai import OpenAIError
 from pydantic import ValidationError
 
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii, redact_tool_values
 
-from . import coverage, tools
-from .citations import cite, render, screened
-from .objects import CitedAnswer
+from . import tools
+from .citations import render, screened
 from .models import llm
 from .prompts import INSTRUCTIONS
 from .states import AgentContext, State
@@ -44,22 +43,10 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     run = runtime.context.run
     required = None
     available = tools.TOOLS
-    review = run.coverage
     if run.retrievals == 0:
-        # The first search lists the question's parts; with the coverage check it also lists what each must answer.
+        # The first search lists the question's parts.
         required = "search_articles"
         available = tools.FIRST_TOOLS
-        if coverage.enabled():
-            run.coverage = {}
-            available = coverage.FIRST_TOOLS
-    elif review and review.get("action") in {"search", "revise"}:
-        if review["action"] == "search" and run.retrievals == review["at_retrieval"]:
-            return {"messages": [coverage.followup_call(review)]}
-        available = coverage.FINAL_TOOLS
-        required = "finish_answer"
-    elif review and review.get("needs") and run.retrievals == MAX_RETRIEVALS - 1:
-        # Review a provisional answer while one targeted search is still possible.
-        required = "finish_answer"
     elif run.open_search_due:
         # The finish step asked for one search without filters; it may exceed the usual search limit by one.
         required = "search_articles"
@@ -69,8 +56,6 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     model = llm if client is None else llm.model_copy(update={"root_client": client})
     model = model.bind_tools(available, strict=True, tool_choice=required or "required", parallel_tool_calls=False)
     messages = state["messages"]
-    if available is coverage.FINAL_TOOLS:
-        messages = coverage.revision_messages(messages, review)
     try:
         with run.usage.measure_call():
             response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=run.model)
@@ -147,7 +132,7 @@ def search(state: State, runtime: Runtime[AgentContext]):
     call = state["messages"][-1].tool_calls[0]
     selected = tools.search_articles
     if ctx.run.retrievals == 1:  # the first search runs each part of the question separately
-        selected = coverage.planned_search if ctx.run.coverage is not None else tools.plan_searches
+        selected = tools.plan_searches
     try:
         result = invoke_tool(selected, call, state, ctx)
     except (OpenAIError, RuntimeError, ValueError):
@@ -181,36 +166,12 @@ def finish(state: State, runtime: Runtime[AgentContext]):
     run = runtime.context.run
     call = state["messages"][-1].tool_calls[0]
     try:
-        review = run.coverage
-        revising = review and review.get("action") in {"search", "revise"}
-        selected = coverage.revised_finish if revising else tools.finish_answer
-        draft, cited = invoke_tool(selected, call, state, runtime.context)
+        draft, cited = invoke_tool(tools.finish_answer, call, state, runtime.context)
         cited = screened(cited)
         answer = render(cited)
         if has_instruction_override(answer):
             raise ValueError("Return only research findings and supporting references.")
-        if revising:
-            missing = coverage.unresolved_parts(review, draft, state["evidence"], draft.resolutions)
-            if missing:
-                detail = "Could not verify from the retrieved evidence: " + "; ".join(missing) + "."
-                if draft.claims:
-                    draft.limitation = " ".join(filter(None, [draft.limitation, detail]))
-                    cited = screened(cite(draft, state["evidence"]))
-                else:
-                    # A refusal with a coverage gap keeps the gap as data: a cited answer with no claims.
-                    cited = CitedAnswer([], redact_pii(detail))
-                answer = render(cited)
-        elif review and review.get("needs"):
-            question = next(m.content for m in state["messages"] if isinstance(m, HumanMessage))
-            model = llm if runtime.context.client is None else llm.model_copy(update={"root_client": runtime.context.client})
-            try:
-                feedback = coverage.check(model, run, question, draft, state["evidence"], MAX_RETRIEVALS)
-            except (OpenAIError, ValueError, RuntimeError, KeyError) as error:
-                review.update(action="review_error", error=type(error).__name__)
-                feedback = None
-            if feedback:
-                return {"messages": [tool_reply(call, feedback)], "trace": [f"Coverage check → {review['action']}."]}
-        if not revising and needs_open_search(run, draft, runtime.context):
+        if needs_open_search(run, draft, runtime.context):
             run.search_nudges += 1
             run.open_search_due = True
             # If anything after the nudge fails, the user still gets this draft rather than an error.

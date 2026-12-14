@@ -18,7 +18,7 @@ from scripts import monitoring
 from scripts.rag_assistant.research_agent.runner import ask
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT, render
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
-from scripts.rag_assistant.research_agent.utils.objects import Finish, Search
+from scripts.rag_assistant.research_agent.utils.objects import Search
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
 from scripts.rag_assistant.research_agent.utils import evidence, tools
 from scripts.retrieval.rerank import RerankError, rerank_passages
@@ -30,9 +30,9 @@ def response(name, **args):
                      response_metadata={"status": "completed"})
 
 
-def first_search(needs=None, **search):
-    """The first step's search: a list of parts, with the coverage check's needs when it is on."""
-    return response("search_articles", parts=[search], **({} if needs is None else {"needs": needs}))
+def first_search(**search):
+    """The first step's search: a list of parts."""
+    return response("search_articles", parts=[search])
 
 
 class AgentTests(unittest.TestCase):
@@ -59,10 +59,9 @@ class AgentTests(unittest.TestCase):
         from langchain_core.messages import HumanMessage
         from langchain_core.tools import BaseTool
         from scripts.rag_assistant.research_agent.agent import graph
-        from scripts.rag_assistant.research_agent.utils import coverage
         from scripts.rag_assistant.research_agent.utils.states import AgentContext
 
-        for selected in [*TOOLS, coverage.planned_search, coverage.revised_finish, coverage.assess_coverage]:
+        for selected in TOOLS:
             self.assertIsInstance(selected, BaseTool)
             self.assertNotIn("config", selected.tool_call_schema.model_fields)
 
@@ -72,7 +71,6 @@ class AgentTests(unittest.TestCase):
             def on_tool_start(self, serialized, input_str, *, inputs, **kwargs):
                 calls.append((serialized["name"], inputs))
 
-        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="off"))
         self.mock_model()
         claim = {"ref": "P2.1", "quote": "stocks increased", "statement": "Stocks increased."}
         self.invoke.side_effect = [first_search(query="stocks"),
@@ -307,14 +305,14 @@ class AgentTests(unittest.TestCase):
     def test_the_schema_offers_only_real_publishers(self):
         from langchain_core.utils.function_calling import convert_to_openai_tool
         from pydantic import ValidationError
-        from scripts.rag_assistant.research_agent.utils import coverage, tools
+        from scripts.rag_assistant.research_agent.utils import tools
         from scripts.rag_assistant.research_agent.utils.objects import Search
         from scripts.sources.publishers import PUBLISHERS
 
         with self.assertRaises(ValidationError):
             Search(query="gas", source_id="eia")
         self.assertIsNone(Search(query="gas").source_id)
-        for tool in (tools.search_articles, tools.plan_searches, coverage.planned_search):
+        for tool in (tools.search_articles, tools.plan_searches):
             schema = json.dumps(convert_to_openai_tool(tool, strict=True))
             self.assertIn(json.dumps({"enum": list(PUBLISHERS), "type": "string"}), schema)
         description = Search.model_fields["source_id"].description
@@ -421,138 +419,6 @@ class AgentTests(unittest.TestCase):
                 ask("Gas storage?", self.collection, Path("."))
         self.collection.query.assert_not_called()
 
-    def test_coverage_retries_once_and_requires_explicit_unresolved_parts(self):
-        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="on"))
-        self.mock_model()
-        needs = [{"detail": month + " stocks", "cpi_publisher": None, "month": None}
-                 for month in ("October", "December")]
-        claim = {"ref": "P2.1", "quote": "Working gas stocks increased.", "statement": "October stocks increased."}
-        draft = {"claims": [claim], "limitation": None}
-        self.invoke.side_effect = [
-            first_search(query="winter stocks", needs=needs),
-            response("finish_answer", **draft),
-            response("assess_coverage", findings=[
-                {"part": 0, "status": "answered", "support": [{"ref": "P2.1", "quote": claim["quote"]}]},
-                {"part": 1, "status": "answered", "support": [{"ref": "P2.1", "quote": "fabricated"}]},
-            ], followup={"query": "December stocks"}),
-            response("finish_answer", **draft, resolutions=[{"part": 1, "status": "unresolved", "support": []}]),
-        ]
-        result = ask("Compare October and December stocks.", self.collection, Path("."))
-        choices = [call.kwargs["tool_choice"] for call in self.llm.bind_tools.call_args_list]
-        self.assertEqual(choices, ["search_articles", "required", "assess_coverage", "finish_answer"])
-        self.assertEqual(self.reranker.rerank.call_count, 2)
-        revision = self.invoke.call_args.args[0]
-        searched = [m.tool_calls[0]["args"] for m in revision if isinstance(m, AIMessage)]
-        self.assertEqual([args.get("query") or args["parts"][0]["query"] for args in searched],
-                         ["December stocks", "winter stocks"])
-        self.assertNotIn("fabricated", str(revision))
-        self.assertIn("Coverage check → search.", result.trace)
-        self.assertIn("Evidence gap:", result.answer)
-        self.assertIn("December stocks", result.answer)
-
-    def test_coverage_revises_from_existing_sources_without_search(self):
-        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="on"))
-        self.mock_model()
-        needs = [{"detail": "Level and trend in gas stocks", "cpi_publisher": None, "month": None}]
-        quote = "Working gas stocks increased."
-        support = {"ref": "P2.1", "quote": quote}
-        self.invoke.side_effect = [
-            first_search(query="gas stocks", needs=needs),
-            response("finish_answer", claims=[], limitation=None),
-            response("assess_coverage", findings=[{"part": 0, "status": "omitted", "support": [support]}], followup=None),
-            response("finish_answer", claims=[{**support, "statement": quote}], limitation=None,
-                     resolutions=[{"part": 0, "status": "answered", "support": [support]}]),
-        ]
-        result = ask("Compare stocks.", self.collection, Path("."))
-        self.assertEqual(self.reranker.rerank.call_count, 1)
-        self.assertIn("Coverage check → revise.", result.trace)
-        self.assertNotIn("Evidence gap:", result.answer)
-
-    def test_a_coverage_gap_on_a_refusal_is_a_cited_answer_without_claims(self):
-        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="on"))
-        self.mock_model()
-        needs = [{"detail": "Level of gas stocks", "cpi_publisher": None, "month": None}]
-        self.invoke.side_effect = [
-            first_search(query="gas stocks", needs=needs),
-            response("finish_answer", claims=[], limitation=None),
-            response("assess_coverage", findings=[{"part": 0, "status": "missing", "support": []}], followup=None),
-            response("finish_answer", claims=[], limitation=None,
-                     resolutions=[{"part": 0, "status": "unresolved", "support": []}]),
-        ]
-        result = ask("How high are gas stocks?", self.collection, Path("."))
-        gap = "Could not verify from the retrieved evidence: Level of gas stocks."
-        self.assertEqual(result.answer, INSUFFICIENT + "\nEvidence gap: " + gap)
-        self.assertEqual((result.cited.claims, result.cited.gap, result.cited.sources), ([], gap, {}))
-
-    def test_coverage_uses_metadata_for_a_reported_missing_edition(self):
-        from scripts.rag_assistant.research_agent.utils.coverage import check
-
-        needs = [{"detail": f"US annual CPI in {m}", "cpi_publisher": "bls", "month": m}
-                 for m in ("2025-09", "2025-10")]
-        run = monitoring.AgentRun("offline", coverage={"needs": needs, "unavailable_editions": [["bls", "2025-10"]]})
-        evidence = {"P1": {"source_id": "bls", "reference_period": "2025-09", "release_family": "consumer_price_index",
-                           "text": "The CPI rose 3 percent."}}
-        draft = Finish.model_validate({"claims": [{"ref": "P1", "quote": "3 percent", "statement": "September was 3%."}],
-                                       "limitation": "The October rate was unavailable."})
-        self.assertIsNone(check(Mock(), run, "Compare the two months.", draft, evidence, 4))
-        self.assertEqual(run.coverage["method"], "edition_metadata")
-        self.assertEqual([f["status"] for f in run.coverage["findings"]], ["answered", "reported_gap"])
-        self.assertEqual(run.usage.model_calls, 0)
-
-    def test_coverage_skips_single_lookup_and_keeps_valid_draft_on_review_outage(self):
-        self.enterContext(patch.dict(os.environ, RAG_COVERAGE_CHECK="on"))
-        self.mock_model()
-        draft = response("finish_answer", claims=[{"ref": "P2.1", "quote": "increased", "statement": "Gas increased."}],
-                         limitation=None)
-        for needs in ([], [{"detail": "A comparison", "cpi_publisher": None, "month": None}]):
-            self.invoke.side_effect = [first_search(query="stocks", needs=needs), draft, RuntimeError()]
-            result = ask("Gas stocks?", self.collection, Path("."))
-            self.assertIn("Gas increased. [P2.1]", result.answer)
-            self.assertEqual(self.invoke.call_count, 3 if needs else 2)
-            self.invoke.reset_mock()
-
-    def test_coverage_requires_fresh_evidence_for_a_previous_miss(self):
-        from scripts.rag_assistant.research_agent.utils.coverage import Resolution, unresolved_parts
-
-        run_review = {"needs": [{"detail": "October household bills"}], "outstanding": [0],
-                      "prior_refs": ["P1"], "findings": [{"part": 0, "status": "missing"}]}
-        for ref, expected in (("P1", ["October household bills"]), ("P2", [])):
-            with self.subTest(ref=ref):
-                evidence = {ref: {"text": "Household bills rose."}}
-                proof = {"ref": ref, "quote": "bills rose"}
-                draft = Finish.model_validate({"claims": [{"statement": "Bills rose.", **proof}], "limitation": None})
-                resolution = Resolution(part=0, status="answered", support=[proof])
-                self.assertEqual(unresolved_parts(run_review, draft, evidence, [resolution]), expected)
-
-    def test_coverage_budget_exhausted_permits_only_revision(self):
-        from scripts.rag_assistant.research_agent.utils.coverage import check
-
-        run = monitoring.AgentRun("offline", retrievals=4, coverage={"needs": [
-            {"detail": "household costs", "cpi_publisher": None, "month": None}]})
-        review = Mock()
-        review.bind_tools.return_value.invoke.return_value = response("assess_coverage",
-            findings=[{"part": 0, "status": "missing", "support": []}], followup={"query": "costs"})
-        result = check(review, run, "How did costs change?", Finish(claims=[], limitation=None), {}, 4)
-        self.assertEqual(run.coverage["action"], "revise")
-        self.assertNotIn("followup", run.coverage)
-        self.assertEqual(result["parts"], {0: "household costs"})
-
-    def test_coverage_changes_repeated_monthly_scope_but_keeps_new_months(self):
-        from scripts.rag_assistant.research_agent.utils.coverage import recovery_search
-        from scripts.rag_assistant.research_agent.utils.objects import Search
-
-        prior = {"s1": {"route": "hybrid", "source_id": "bls",
-                        "requested": {"reference_months": ["2025-10", "2025-12"]}}}
-        retry = Search(query="household bills", source_id="bls", reference_months=["2025-10", "2025-12"])
-        broader = recovery_search(retry, prior)
-        self.assertEqual(broader.reference_months, [])
-        self.assertIsNone(broader.source_id)
-        self.assertEqual(broader.query, "2025-10 2025-12 household bills")
-        unscoped = retry.model_copy(update={"source_id": None})
-        self.assertEqual(recovery_search(unscoped, {}).reference_months, [])
-        retry.reference_months = ["2026-01"]
-        self.assertEqual(recovery_search(retry, prior), retry)
-
     def test_empty_collection_skips_paid_calls(self):
         self.mock_model()
         self.collection.count.return_value = 0
@@ -603,11 +469,9 @@ class SearchToolTests(unittest.TestCase):
         self.assertEqual(self.calls[-1][1:], ("Compare A with B?", True))
 
     def test_a_single_search_passes_the_request_and_the_runs_flag(self):
-        self.run.coverage = {}
         result = tools.search_archive(self.config, Search(query="prices", source_id="bls", reference_months=["2025-03"]))
         self.assertEqual(self.calls, [(SearchRequest("prices", "bls", ("2025-03",)), "Compare A with B?", False)])
         self.assertEqual(result.message, "2025-03: no indexed edition from bls reports on this month")
-        self.assertEqual(self.run.coverage, {"unavailable_editions": [["bls", "2025-03"]]})
 
     def test_a_declined_request_returns_its_reason_and_files_nothing(self):
         result = tools.search_archive(self.config, Search(query="bad months"))

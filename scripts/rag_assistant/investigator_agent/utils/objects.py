@@ -53,7 +53,6 @@ class RunTrace(BaseModel):
         default=None, ge=0, description="Total number of model calls reported by the collector, if recorded."
     )
     rerank_model: str | None = Field(default=None, description="Reranker configured for the run.")
-    coverage: dict | None = Field(default=None, description="Pre-answer requirements, findings, action and outstanding evidence.")
     rerank_calls: int | None = Field(default=None, ge=0, description="Recorded number of reranker calls.")
 
     tool_calls: list[dict] | None = Field(

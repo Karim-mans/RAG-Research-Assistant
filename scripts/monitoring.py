@@ -38,8 +38,6 @@ class RetrievedContext(BaseCallbackHandler):
         self.model_contexts = {}
 
     def on_chat_model_start(self, serialized, messages, **kwargs):
-        if "coverage_review" in (kwargs.get("tags") or []):
-            return
         for conversation in messages:
             refs = []
             for message in conversation:
@@ -107,7 +105,6 @@ class AgentRun:
     # The first search listed several parts, so every search of the run is reranked against its own query alone.
     multi_part: bool = False
     searches: dict = field(default_factory=dict)
-    coverage: dict | None = None
     bm25_ms: float | None = None
     vector_ms: float | None = None
     rerank_calls: int = 0

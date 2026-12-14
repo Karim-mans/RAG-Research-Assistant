@@ -8,7 +8,6 @@ Results are saved under data/agent-eval/.
 
 import argparse
 import json
-import os
 import re
 
 from deepeval import evaluate
@@ -135,8 +134,6 @@ def main():
                              "for a trial key; use 0 with a production key)")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
-    # Score the default agent. The optional pre-answer coverage check changes which tools it calls.
-    os.environ["RAG_COVERAGE_CHECK"] = "off"
 
     names = [args.metric] if args.metric else list(METRICS)
     path = results_path(None)

@@ -51,26 +51,3 @@ uv run --group eval python -m evals.answer_quality.summary --run-dir data/answer
 
 3. Read the full sources before accepting a draft. Check geography, dates, units, direction, and whether a figure was forecast or observed. For a comparison, try answering from just one release. If that covers the entire question, revise the question or classify it as a single-document case. Accept equivalent wording or evidence in the agent’s answer.
 4. Verify a proposed gap against the named release, time cutoff, or archive inventory. A failed search alone cannot establish absence. Add the accepted case to the appropriate split file, keeping its family together. Record human sign-off in the case as `reviewed_by` and `reviewed_on`, then rerun the offline audit. Review all release cases before reporting a held-out score.
-
-## Pre-answer coverage pilot
-
-Run the two modes in the same parent directory to collect the same three development questions and grade both correctness and faithfulness with Luna. Each mode has its own answer and score files. Repeating a command resumes its checkpoints. Use a fresh parent directory for a new comparison.
-
-```sh
-uv run python -m evals.benchmarks.coverage_pilot --mode off --run-dir data/answer-eval/runs/my-coverage-pilot
-uv run python -m evals.benchmarks.coverage_pilot --mode on --run-dir data/answer-eval/runs/my-coverage-pilot
-```
-
-The table compares the baseline and the final implementation on the local November 2026 archive. Times measure answer generation including retrieval and any pre-answer check. DeepEval grading time is excluded. Each cell shows off → on.
-
-| Development question | Correctness | Faithfulness | Seconds |
-| --- | ---: | ---: | ---: |
-| Winter heating outlook | 0.40 → 0.90 | 1.00 → 1.00 | 22.6 → 29.7 |
-| Six-month US CPI | 0.80 → 1.00 | 1.00 → 1.00 | 8.0 → 9.7 |
-| Missing October CPI | 0.60 → 1.00 | 1.00 → 1.00 | 7.7 → 31.4 |
-
-The winter-heating baseline retrieved neither annotated EIA passage. With coverage enabled, the follow-up reached both, and the final answer cited both the October fuel-by-fuel forecast and the December revision. It explained the colder weather and higher retail price forecasts. In an earlier iteration, both passages reached the model but it still abstained. Replaying those same passages with the revised synthesis step yielded a supported comparison before the end-to-end check.
-
-Both six-month CPI answers reported all six rates and compared like months. The enabled run accepted the first answer using edition metadata and did not add a search. Both missing-month answers flagged the unavailable October rate. The enabled run also cited the BLS explanation for the missing survey data and avoided inventing a figure. That additional evidence came at the largest latency cost in this sample.
-
-These three questions were also used to diagnose and refine the implementation. The six-month CPI answer went through the metadata-only acceptance path and was reused across the later enabled iterations. All three answers in the final comparison were graded together. Model decisions, judge scores and latency can vary on repeat runs. The feature defaults to off pending a broader held-out comparison.

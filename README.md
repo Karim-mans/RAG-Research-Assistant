@@ -143,7 +143,7 @@ The correctness rubric separates what the question asks for from optional detail
 - The judge and the answer model are the same model, and no answer has a human grade. A judge from a different model family, or human grades on a sample, would show whether the judge is too kind.
 - Results are small samples. The release result is 20 questions repeated three times, and its interval comes from resampling those 20 questions. Nine of them failed at least once, so a single run says little about any one question.
 - The retrieval figures are on development questions, which the retrieval changes were tuned on, and every grade there is from the LLM judge. Even the planned searches missed 8 of the 72 required facts.
-- Failures of the release runs are split evenly between retrieval, a fact present only as figures in the context, and answers that had every fact. The experimental pre-answer coverage check is off by default; a development test did not show a net gain.
+- Failures of the release runs are split evenly between retrieval, a fact present only as figures in the context, and answers that had every fact. A pre-answer coverage check, which reviewed each draft against the question's parts, was tried and removed because a development comparison showed no gain.
 - The research agent, the investigator and every judge use the same OpenAI model, gpt-6-luna. A stronger reasoning model has not been tried.
 - The research-agent and investigator evaluations need calibrating before they are run on this version: their judged metrics have not been checked against human grades.
 - Eighty self-written questions and an AI judge are enough to catch regressions, but not to make fine-grained claims.
