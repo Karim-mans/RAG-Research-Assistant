@@ -190,6 +190,13 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(record["steps"][2]["outcome"], "failed")
         self.assertIn("document_summaries", record["steps"][2]["error"])
 
+    def test_a_coverage_failure_after_the_switch_does_not_mark_the_served_run_failed(self):
+        with patch.object(daily, "coverage", side_effect=sqlite3.OperationalError("database is locked")):
+            record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], record["version"])
+        self.assertIn("database is locked", record["coverage"]["error"])
+
     def test_an_interrupted_run_is_still_recorded(self):
         def collect():
             raise KeyboardInterrupt

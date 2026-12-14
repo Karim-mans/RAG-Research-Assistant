@@ -177,7 +177,10 @@ class Steps:
             bundle.activate(root, staging, manifest, registry=self.registry)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-        self.coverage = coverage(self.paths)
+        try:  # the new index is served now, so a failure here must not mark the run failed
+            self.coverage = coverage(self.paths)
+        except Exception as error:
+            self.coverage = {"error": f"{type(error).__name__}: {error}"}
         return {"bundle": manifest.version, "passages": manifest.passage_count, "publishers": list(manifest.publishers)}
 
 
