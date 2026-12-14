@@ -1,7 +1,6 @@
 """Collection, relevance judgments and metrics for the retrieval evaluation notebook."""
 
 from contextlib import closing
-from dataclasses import asdict
 from hashlib import sha256
 import json
 from math import log2
@@ -242,7 +241,7 @@ def judge_passage(client, model, case, hit):
     else:
         raise ValueError("The judge's supporting quote was missing from the passage. Review it manually.")
     return {**label.model_dump(), "quote": redact_pii(label.quote), "reason": redact_pii(label.reason),
-            "model": response.model, "usage": asdict(usage), "attempts": attempt + 1}
+            "model": response.model, "usage": usage.totals(), "attempts": attempt + 1}
 
 
 def resolved_labels(case, human, machine):

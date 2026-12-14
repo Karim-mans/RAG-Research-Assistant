@@ -202,6 +202,26 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result.tool_calls[0]["args"]["query"], "working gas stocks")
         self.assertEqual(result.tool_calls[1]["args"], {"ref": "P2.1"})
 
+    def test_the_saved_run_times_each_model_call_and_search(self):
+        self.mock_model()
+        search = first_search(query="gas stocks").model_copy(update={"usage_metadata": {
+            "input_tokens": 1200, "output_tokens": 40, "total_tokens": 1240, "input_token_details": {"cache_read": 1024}}})
+        claim = dict(statement="Gas stocks increased.", ref="P2.1", quote="stocks increased.")
+        finish = response("finish_answer", claims=[claim], limitation=None)  # no usage reported
+        self.invoke.side_effect = [search, finish]
+        result = run_question("How did gas stocks change?", collection=self.collection, index=NO_ARCHIVE,
+                              model="offline-model")
+        first, second = result.model_call_log
+        self.assertEqual({k: first[k] for k in ("model", "input_tokens", "output_tokens", "cached_tokens")},
+                         {"model": "offline-model", "input_tokens": 1200, "output_tokens": 40, "cached_tokens": 1024})
+        self.assertEqual((second["model"], second["input_tokens"], second["cached_tokens"]), ("offline-model", None, None))
+        self.assertTrue(all(isinstance(call["seconds"], float) and call["seconds"] >= 0 for call in (first, second)))
+        # Without a keyword index the search has no keyword part; the vector and rerank parts are measured.
+        seconds = result.searches["search-1"]["seconds"]
+        self.assertIsNone(seconds["keyword"])
+        self.assertTrue(all(seconds[part] >= 0 for part in ("total", "vector", "rerank")))
+        self.assertGreaterEqual(seconds["total"], seconds["vector"])
+
     def test_the_first_search_runs_each_part_separately(self):
         from scripts.rag_assistant.research_agent.utils.tools import MAX_PARTS
 

@@ -26,6 +26,9 @@ from .rerank import RERANK_CANDIDATES
 MAX_PER_DOCUMENT = 2
 # How a search's note says a requested month has no edition. Run records find missing months by this phrase.
 NO_EDITION = "no indexed edition"
+# A search's timed parts and the run totals (milliseconds) they are read from; bm25_ms stays None without a
+# keyword index.
+TIMED_PARTS = {"keyword": "bm25_ms", "vector": "vector_ms", "rerank": "rerank_ms"}
 
 
 @dataclass(frozen=True)
@@ -91,13 +94,24 @@ def shown_passages(collection, request, keywords, filters=None, *, question, mul
     # In a multi-part question the whole question would favour one article for every part, so each part is judged alone.
     with_question = question and question != query and not multi_part
     rank_query = f"{question}\nSearch focus: {query}" if with_question else query
+    started, before = perf_counter(), {name: getattr(run, name) for name in TIMED_PARTS.values()}
     try:
         shown = _search(collection, query, rank_query, keywords, filters, reranker, run, log)
     except Exception as error:
         error.search_log = log
         raise
+    finally:
+        log["seconds"] = _seconds(run, started, before)
     shown.notes = shown.notes or notes
     return shown
+
+
+def _seconds(run, started, before):
+    """The search's seconds in all and per part, read as the growth of the run's totals during the search."""
+    def part(name):
+        now = getattr(run, name)
+        return None if now is None else round((now - (before[name] or 0.0)) / 1000, 3)
+    return {"total": round(perf_counter() - started, 3), **{key: part(name) for key, name in TIMED_PARTS.items()}}
 
 
 def _applicable_months(filters, keywords):
