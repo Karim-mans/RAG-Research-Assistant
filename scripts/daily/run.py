@@ -110,6 +110,7 @@ class Steps:
         self.summary_client = summary_client
         self.version = new_version(paths, datetime.now(UTC))
         self.added = {}
+        self.coverage = None  # set once the new index is served
         self._chroma = None
 
     @property
@@ -176,6 +177,7 @@ class Steps:
             bundle.activate(root, staging, manifest, registry=self.registry)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+        self.coverage = coverage(self.paths)
         return {"bundle": manifest.version, "passages": manifest.passage_count, "publishers": list(manifest.publishers)}
 
 
@@ -191,30 +193,36 @@ def coverage(paths):
 
 
 def run(steps):
-    """Run every step in order, stopping at the first failure, and save the record. Returns the record."""
-    record = {"version": steps.version, "started_at": datetime.now(UTC).isoformat(), "steps": []}
+    """Run every step in order, stopping at the first failure, and save the record. Returns the record.
+
+    The record is saved even if the run is interrupted, which it then reports as such.
+    """
+    record = {"version": steps.version, "started_at": datetime.now(UTC).isoformat(), "status": "interrupted",
+              "steps": []}
     with archive_lock(steps.paths.archive):
-        failed = False
-        for name in STEPS:
-            if failed:
-                record["steps"].append({"step": name, "outcome": "not run"})
-                continue
-            print(f"Daily run {steps.version}: {name}.", flush=True)
-            started = perf_counter()
-            entry = {"step": name}
-            try:
-                entry.update(outcome="ok", detail=getattr(steps, name)())
-            except Exception as error:
-                failed = True
-                entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
-                             where=traceback.format_exc(limit=-3).splitlines()[-8:])
-            entry["seconds"] = round(perf_counter() - started, 2)
-            record["steps"].append(entry)
-        record["added"] = steps.added
-        record["status"] = "failed" if failed else "succeeded"
-        if not failed:
-            record["coverage"] = coverage(steps.paths)
-        record["ended_at"] = datetime.now(UTC).isoformat()
-        steps.paths.records.mkdir(parents=True, exist_ok=True)
-        (steps.paths.records / f"{steps.version}.json").write_text(json.dumps(record, indent=2, default=str))
+        try:
+            failed = False
+            for name in STEPS:
+                if failed:
+                    record["steps"].append({"step": name, "outcome": "not run"})
+                    continue
+                print(f"Daily run {steps.version}: {name}.", flush=True)
+                started = perf_counter()
+                entry = {"step": name}
+                try:
+                    entry.update(outcome="ok", detail=getattr(steps, name)())
+                except (Exception, SystemExit) as error:  # summarizing exits when the archive lacks its table
+                    failed = True
+                    entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
+                                 where=traceback.format_exc(limit=-3).splitlines()[-8:])
+                entry["seconds"] = round(perf_counter() - started, 2)
+                record["steps"].append(entry)
+            record["status"] = "failed" if failed else "succeeded"
+            if not failed:
+                record["coverage"] = steps.coverage
+        finally:
+            record["added"] = steps.added
+            record["ended_at"] = datetime.now(UTC).isoformat()
+            steps.paths.records.mkdir(parents=True, exist_ok=True)
+            (steps.paths.records / f"{steps.version}.json").write_text(json.dumps(record, indent=2, default=str))
     return record

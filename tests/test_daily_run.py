@@ -181,6 +181,25 @@ class DailyRunTest(unittest.TestCase):
         self.assertNotIn("current", {k for k, v in bundle.status(self.paths.bundle_root).items() if v})
         self.assertIsNone(self.checkpoint("ons"))
 
+    def test_a_step_that_exits_is_recorded_as_failed(self):
+        def summarize():
+            raise SystemExit("The archive has no document_summaries table.")
+
+        record = self.run_daily(summarize=summarize)
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(record["steps"][2]["outcome"], "failed")
+        self.assertIn("document_summaries", record["steps"][2]["error"])
+
+    def test_an_interrupted_run_is_still_recorded(self):
+        def collect():
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_daily(collect=collect)
+        (saved,) = self.paths.records.glob("*.json")
+        self.assertEqual(json.loads(saved.read_text())["status"], "interrupted")
+        self.assertIsNone(bundle.status(self.paths.bundle_root)["current"])
+
     def test_the_archive_is_backed_up_before_collection_changes_it(self):
         backups_seen = []
 
