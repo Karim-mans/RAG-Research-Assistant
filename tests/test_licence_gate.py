@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from scripts.ingestion.cli import SOURCES, refresh
+from scripts.ingestion.cli import SOURCES, main, refresh
 from scripts.sources.registry import LicenceError, public_publishers
 
 
@@ -82,6 +82,17 @@ class ServerRefreshTests(unittest.TestCase):
             with mock.patch("scripts.ingestion.collectors.fed.collect") as collect:
                 refresh("fed", date(2025, 1, 1), date(2025, 1, 2), db, registry=registry)
             collect.assert_called_once()
+
+    def test_server_is_refused_for_modes_that_cover_every_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "archive.sqlite3"
+            db.touch()
+            for mode in ("--prepare-only", "--extract-tables", "--migrate-metadata"):
+                argv = ["scripts.ingestion", mode, "--server", "--db", str(db)]
+                with self.subTest(mode=mode), mock.patch("sys.argv", argv), \
+                        mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exit:
+                    main()
+                self.assertEqual(exit.exception.code, 2)
 
 
 if __name__ == "__main__":

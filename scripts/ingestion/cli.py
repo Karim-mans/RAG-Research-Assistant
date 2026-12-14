@@ -126,6 +126,10 @@ def main():
     if args.migrate_metadata or args.prepare_only or args.extract_tables:
         if args.source or args.since or args.until:
             parser.error("--migrate-metadata, --prepare-only and --extract-tables take no source or dates")
+        if args.server:
+            # These modes work on every source's files at once, so the per-source licence gate cannot apply.
+            parser.error("--server applies to collecting one source; it does not gate "
+                         "--migrate-metadata, --prepare-only or --extract-tables")
         if not args.db.is_file():
             parser.error(f"Database does not exist: {args.db}")
     if args.prepare_only or args.extract_tables:
