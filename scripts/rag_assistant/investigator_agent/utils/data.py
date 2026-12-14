@@ -23,7 +23,7 @@ def load_run(path: Path, run_id: str) -> dict:
             run["model_visible_context"] = row["context"]
             if not isinstance(row["context"], list):
                 raise ValueError("The saved context must be a list.")
-            for key in ("cited", "tool_calls", "rerank_model", "rerank_calls", "archive", "coverage", *STAGES):
+            for key in ("cited", "tool_calls", "rerank_model", "rerank_calls", "archive", *STAGES):
                 value = row.get(key)
                 if value is None:
                     continue

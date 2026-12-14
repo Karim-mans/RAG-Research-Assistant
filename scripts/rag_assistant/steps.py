@@ -41,7 +41,7 @@ def answer(graph, question, run, reference_answer=None, *, hint=None, retry_of=N
            "expected_answer": redact_pii(reference_answer.strip()) if reference_answer else None,
            "answer_model": response.model, "outcome": run.outcome, "tool_calls": response.tool_calls,
            "context": list(seen.passages.values()),
-           "coverage": run.coverage, "searches": run.searches, "model_contexts": seen.model_contexts, "model_calls": run.usage.model_calls,
+           "searches": run.searches, "model_contexts": seen.model_contexts, "model_calls": run.usage.model_calls,
            "rerank_calls": run.rerank_calls, "rerank_model": RERANK_MODEL}
     if retry_of:
         row.update(retry_of=retry_of, retry_hint=hint)

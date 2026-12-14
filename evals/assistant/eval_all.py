@@ -209,8 +209,6 @@ def main():
     parser.add_argument("--workers", type=int, default=1,
                         help="Questions run at once, as threads sharing one index (default: 1; use more with a "
                              "production Cohere key and --pace 0)")
-    parser.add_argument("--coverage-check", action="store_true",
-                        help="Turn on the experimental coverage check (off by default, so the default agent is scored)")
     parser.add_argument("--repeats", type=int, default=1,
                         help="Run the questions this many times, each run in its own run-N folder, and summarize how "
                              "often each question passed (default: 1)")
@@ -221,9 +219,8 @@ def main():
     folder = ROOT / "data/assistant-eval" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     # One run keeps the flat layout that existing readers of results.jsonl, summary.json and live/ expect.
     run_folders = [folder] if args.repeats == 1 else [folder / f"run-{n}" for n in range(1, args.repeats + 1)]
-    # Keep this experiment's live runs out of the real live folder, and score the default agent unless asked.
-    os.environ.update(RAG_LIVE_RUN_DIR=str(run_folders[0] / "live"),
-                      RAG_COVERAGE_CHECK="on" if args.coverage_check else "off")
+    # Keep this experiment's live runs out of the real live folder.
+    os.environ["RAG_LIVE_RUN_DIR"] = str(run_folders[0] / "live")
 
     from evals.answer_quality.metrics import make_metrics
     from evals.agent.common import eval_model
@@ -243,7 +240,7 @@ def main():
     # first connection to a folder is not thread-safe, so open it here; later opens reuse this connection.
     from scripts.rag_assistant.research_agent.runner import local_collection
     index = local_collection()  # noqa: F841 (kept open for the threads)
-    settings = {"split": args.split, "coverage_check": args.coverage_check, "thresholds": thresholds(),
+    settings = {"split": args.split, "thresholds": thresholds(),
                 "judge": eval_model, "judge_rubric": CORRECTNESS_RUBRIC}
     repeats = []
     for n, run_folder in enumerate(run_folders, 1):

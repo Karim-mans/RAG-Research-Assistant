@@ -84,6 +84,5 @@ class ResearchAnswer:
     run_id: str | None = None
     # Every tool call the graph executed, in order, with its screened arguments.
     tool_calls: list[dict] = field(default_factory=list)
-    # None for a refusal, a citation failure, a declined question or an empty index. A refusal the coverage
-    # check gave an evidence gap is a cited answer with no claims.
+    # None for a refusal, a citation failure, a declined question or an empty index.
     cited: CitedAnswer | None = None

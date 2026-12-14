@@ -76,9 +76,6 @@ def search_archive(config, request):
     if shown.declined:
         return EvidenceResult(shown.declined, message=message)
     ctx.run.searches[key] = shown.log
-    if shown.missing_months and ctx.run.coverage is not None:
-        ctx.run.coverage.setdefault("unavailable_editions", []).extend(
-            [shown.log["source_id"], month] for month in shown.missing_months)
     scores = ", ".join(shown.scores.values())
     return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", shown.passages, message=message)
 

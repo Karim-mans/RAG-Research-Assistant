@@ -13,7 +13,6 @@ from filelock import FileLock
 
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
-from scripts.rag_assistant.research_agent.utils.coverage import enabled as coverage_enabled
 from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.rerank import RERANK_MODEL
 from scripts.rag_assistant.research_agent.agent import graph
@@ -69,8 +68,6 @@ def collect_answer(case_id, case, model, collection, custom, *, archive=None):
         "tool_calls": response.tool_calls,
         "searches": run.searches,
         "retrievals": run.retrievals,
-        "coverage": run.coverage,
-        "coverage_enabled": coverage_enabled(),
         "model_contexts": seen.model_contexts,
         "archive": str(archive.resolve()) if archive else None,
         "answer_model": model,
@@ -116,8 +113,6 @@ def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, archive=
         print(f"Reusing {len(saved)}/{len(cases)} saved answers.", flush=True)
 
     remaining = [key for key in by_id if key not in saved]
-    if any(row.get("coverage_enabled", row.get("coverage") is not None) != coverage_enabled() for row in saved.values()):
-        raise ValueError("Coverage mode differs from the checkpoint. Start a fresh evaluation directory.")
     if remaining and any(row.get("rerank_model") != RERANK_MODEL for row in saved.values()):
         raise ValueError("This checkpoint uses a different retrieval pipeline. Start a fresh evaluation directory.")
     if remaining:
