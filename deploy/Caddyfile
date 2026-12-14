@@ -1,0 +1,18 @@
+# SITE_ADDRESS is :80 (plain HTTP) while the site is reached only through Karim's session manager tunnel. Set it to
+# the domain and Caddy gets and renews a certificate and redirects HTTP to HTTPS; "localhost" uses a local one.
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	# Room for spec 5: the dashboard gets its own handle here, behind its password. The model gateway is never
+	# routed from outside; the API reaches it on the compose network.
+
+	handle {
+		root * /srv/site
+		try_files {path} /index.html
+		file_server
+	}
+}

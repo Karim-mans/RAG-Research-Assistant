@@ -1,16 +1,21 @@
 """The public site's API, offline: run_question is replaced by a fake that returns fixture saved runs."""
 
+from contextlib import redirect_stdout
+import io
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from api.app import create_app
 from api.config import Settings, from_environment
 from api.store import RunStore
+from scripts.deploy import fixture
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_saved_run, write_saved_runs
@@ -92,6 +97,23 @@ class ApiTests(unittest.TestCase):
     def test_the_health_check_answers_with_the_configured_index(self):
         response = self.client(FakeAssistant(), index="public").get("/api/health")
         self.assertEqual((response.status_code, response.json()), (200, {"status": "ok", "index": "public"}))
+
+    def test_the_health_check_fails_until_the_index_loads_and_the_first_question_reuses_it(self):
+        assistant, opened = FakeAssistant(cited_run()), []
+
+        def open_collection(index):
+            opened.append(index.name)
+            if len(opened) == 1:
+                raise FileNotFoundError("No bundle is installed.")
+            return "collection"
+
+        settings = Settings(run_store=self.folder / "runs.sqlite3")
+        client = self.enterContext(TestClient(create_app(settings, answer=assistant, open_collection=open_collection)))
+        self.assertEqual(client.get("/api/health").status_code, 503)
+        self.assertEqual(client.get("/api/health").json(), {"status": "ok", "index": "full"})
+        self.finished(client, self.ask(client))
+        self.assertEqual(opened, ["full", "full"])
+        self.assertEqual(assistant.calls[0][1]["collection"], "collection")
 
     def ask(self, client, question="How did US gas stocks change?"):
         response = client.post("/api/questions", json={"question": question})
@@ -196,6 +218,32 @@ class SettingsTests(unittest.TestCase):
         self.assertNotIn("data", from_environment({}).run_store.relative_to(ROOT).parts)
         with self.assertRaisesRegex(ValueError, "RAG_API_INDEX"):
             from_environment({"RAG_API_INDEX": "everything"})
+
+    def test_on_the_server_the_index_is_the_active_bundle_and_lookups_read_the_private_archive(self):
+        settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": "/srv/rag/index",
+                                     "RAG_API_ARCHIVE": "/srv/rag/archive/eia.sqlite3"})
+        self.assertEqual((settings.bundle_root, settings.archive),
+                         (Path("/srv/rag/index"), Path("/srv/rag/archive/eia.sqlite3")))
+        self.assertIsNone(from_environment({}).bundle_root)
+        with self.assertRaisesRegex(ValueError, "public"):
+            from_environment({"RAG_API_BUNDLE_ROOT": "/srv/rag/index"})
+
+
+class BundleServingTests(unittest.TestCase):
+    def test_the_api_answers_from_the_bundle_installed_under_its_bundle_root(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        # Chroma needs a key to record the OpenAI embedding function; nothing is embedded.
+        with redirect_stdout(io.StringIO()), patch.dict(os.environ, {"OPENAI_API_KEY": "not-a-key"}):
+            fixture.main([str(folder)])
+        opened = []
+        settings = Settings(run_store=folder / "runs.sqlite3", index="public", bundle_root=folder / "index",
+                            archive=folder / "archive" / "eia.sqlite3")
+        app = create_app(settings, answer=FakeAssistant(), open_collection=lambda index: opened.append(index))
+        response = self.enterContext(TestClient(app)).get("/api/health")
+        self.assertEqual(response.json(), {"status": "ok", "index": "public"})
+        self.assertEqual(opened[0].collection, "public-passages")
+        self.assertEqual(opened[0].chroma, (folder / "index" / "bundles" / "fixture" / "chroma").resolve())
+        self.assertEqual(opened[0].archive, folder / "archive" / "eia.sqlite3")
 
 
 if __name__ == "__main__":

@@ -53,6 +53,34 @@ jobs:
         if: failure()
         run: docker compose logs
 
+  production-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_FILE: deploy/compose.yaml
+      # Chroma's embedding function needs a value to open the collection; the check makes no API call.
+      OPENAI_API_KEY: not-a-key
+      RAG_HTTP_PORT: "8080"
+      RAG_HTTPS_PORT: "8443"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build the API and proxy images
+        run: docker compose build
+      - name: Install the fixture index on the data volume
+        run: docker compose run --rm --no-deps api python -m scripts.deploy.fixture /srv/rag
+      - name: Start and wait for the index to load
+        run: docker compose up --wait --wait-timeout 240
+      - name: Check the page and health check through the proxy, and that only the proxy publishes ports
+        run: |
+          curl -fsS http://127.0.0.1:8080/api/health | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          test -z "$(docker compose ps --format '{{.Publishers}}' api | grep -o '[0-9]*->')"
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -87,7 +115,7 @@ jobs:
         run: npm run typecheck && npm test
 
   release:
-    needs: [test, docker, lint, web]
+    needs: [test, docker, production-image, lint, web]
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 10

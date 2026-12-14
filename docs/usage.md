@@ -95,7 +95,7 @@ Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (ove
 
 ## CI and releases
 
-GitHub Actions lints the code with ruff, runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". Run the same lint check locally with `uv run ruff check .`. The rules are ruff's defaults with the exceptions listed, each with its reason, under `[tool.ruff.lint]` in `pyproject.toml`.
+GitHub Actions lints the code with ruff, runs the offline test suite, validates the evaluation scorecard, builds and smoke-tests the Linux container and the production image on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". Run the same lint check locally with `uv run ruff check .`. The rules are ruff's defaults with the exceptions listed, each with its reason, under `[tool.ruff.lint]` in `pyproject.toml`.
 
 To publish the first release, merge the tested changes into `main`, then tag that commit:
 
@@ -121,6 +121,24 @@ uv run python -m scripts.deploy rollback --root INDEX_ROOT   # or: switch VERSIO
 ```
 
 The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts, so once the app has restarted on the current bundle, `prune --root INDEX_ROOT` deletes every bundle other than the current and previous ones.
+
+## Production image
+
+`deploy/compose.yaml` runs the public site as it runs on the server: the API (`deploy/api.Dockerfile`, without Torch, which only PDF table extraction needs) and a Caddy proxy (`deploy/proxy.Dockerfile`) that serves the built page and passes `/api/` to the API. Only the proxy publishes ports (80 and 443, or `RAG_HTTP_PORT` and `RAG_HTTPS_PORT`). `SITE_ADDRESS` is `:80` (plain HTTP, for the private tunnel) until there is a domain; set it to the domain and Caddy gets a certificate and redirects HTTP to HTTPS, or to `localhost` for a local certificate.
+
+The data volume (`RAG_DATA`: a named volume by default, the data disk's mount point on the server, owned by UID 1000) holds `index/` (bundles, installed with `python -m scripts.deploy install ... --root /srv/rag/index`), `archive/eia.sqlite3` (the full archive, which lookups by reference read and which is never served whole) and `runs/` (visitors' runs). The API serves the bundle that was current when it started (`RAG_API_BUNDLE_ROOT`), so restart it after a switch. Its health check, `/api/health`, answers 200 only once the index's collection has opened and its vectors are loaded, with the archive and keyword index in place; until then it answers 503. Keys are passed through from the environment of whoever starts Compose; nothing secret is in the images or the compose file. The volume is mounted writable: a search takes a lock file beside the keyword index.
+
+```sh
+export COMPOSE_FILE=deploy/compose.yaml OPENAI_API_KEY=not-a-key   # a real key to answer questions
+docker compose build
+docker compose run --rm --no-deps api python -m scripts.deploy.fixture /srv/rag   # a tiny index, for a check
+docker compose up --wait
+curl http://127.0.0.1/api/health
+```
+
+**Memory and machine size** (measured 2026-12-14 with the API image and the real public index, 217,504 passages, no paid calls): the API process holds 1.65 GiB once its collection is loaded (peak 1.74 GB while loading, about 6 minutes from a bind mount on the Mac), and its first keyword searches add about 0.1 GiB. Runs in flight were not measured, as they make paid calls. With the proxy, Docker and the operating system that leaves too little headroom on 2 GiB, so the recommended size is the cheapest 4 GiB machine (2 vCPUs, for example t4g.medium if the image is built for ARM, otherwise t3.medium); confirm with a few runs in flight before choosing.
+
+CI runs these steps on every push (the `production-image` job), and a tagged release waits for them.
 
 ## Security and tracing
 

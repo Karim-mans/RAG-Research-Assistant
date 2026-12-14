@@ -18,30 +18,9 @@ import chromadb
 
 from scripts.deploy import bundle
 from scripts.deploy.cli import main
-from scripts.retrieval.corpus import Passage, corpus_path, open_corpus, save_corpus
-from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
-
-PASSAGES = {
-    "eia_news": ["Henry Hub averaged $3.52 in January.", "Storage ended winter above average."],
-    "ons": ["UK CPI rose 3.0% in the 12 months to April."],
-    "boe": ["The Monetary Policy Committee voted 5-4 to cut Bank Rate."],
-}
-
-
-def fixture_index(root, publishers=PASSAGES):
-    """Corpus, keyword generation and Chroma collection over the given publishers' passages, like a real index."""
-    archive = root / "public.sqlite3"
-    records = [Passage(f"{source}:{snapshot}:{i}", f"Heading\n\n{text}",
-                       {"snapshot_id": snapshot, "source_id": source, "published_on": "2026-05-01"})
-               for snapshot, (source, texts) in enumerate(publishers.items(), 1) for i, text in enumerate(texts)]
-    save_corpus(corpus_path(archive), records)
-    build_keyword_index(keyword_index_path(archive), corpus_path(archive))
-    client = chromadb.PersistentClient(path=str(root / "chroma"))
-    collection = client.create_collection("public-passages", configuration={"hnsw": {"space": "cosine"}})
-    collection.add(ids=[r.id for r in records], documents=[r.text for r in records],
-                   metadatas=[r.metadata for r in records],
-                   embeddings=[[float(i + 1), 1.0, 0.5] for i in range(len(records))])
-    return bundle.Index(archive, root / "chroma", "public-passages")
+from scripts.deploy.fixture import PASSAGES, fixture_index
+from scripts.retrieval.corpus import open_corpus
+from scripts.retrieval.index import serves
 
 
 def registry(root, public=("eia_news", "ons")):
@@ -170,6 +149,15 @@ class InstallTests(BundleTest):
         self.assertEqual(sorted(p.name for p in (self.server / "bundles").iterdir()), ["v2", "v3"])
         bundle.rollback(self.server)
         self.assert_serving(self.v2)
+
+    def test_the_app_answers_from_the_current_bundle_and_reads_lookups_from_the_full_archive(self):
+        index = bundle.served_index(self.server, self.root / "private" / "eia.sqlite3", registry=self.registry)
+        current = bundle.served(self.server)
+        self.assertEqual((index.name, index.keywords, index.chroma, index.collection),
+                         ("public", current.keywords, current.chroma_dir, current.collection))
+        self.assertEqual(index.archive, self.root / "private" / "eia.sqlite3")
+        self.assertTrue(serves(index.publishers, "ons"))
+        self.assertFalse(serves(index.publishers, "boe"))
 
     def test_there_is_nothing_to_roll_back_to_after_the_first_install(self):
         with self.assertRaisesRegex(bundle.BundleError, "no previous"):
