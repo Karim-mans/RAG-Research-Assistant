@@ -33,3 +33,5 @@ class AgentContext:
     # reranker(query, {ref: text}, *, top_n) -> (refs best first, billed search units or None):
     # rerank.rerank_passages (Cohere) in production, a pretend one in tests.
     reranker: Callable
+    # SearchIndex.publishers: db_path is the full archive even on the public index.
+    publishers: frozenset[str] | None = None

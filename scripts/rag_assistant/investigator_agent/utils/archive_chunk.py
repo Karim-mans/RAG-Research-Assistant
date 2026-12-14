@@ -23,13 +23,16 @@ EXPANSION_NOTES = {
 }
 
 
-def lookup(location: str, archive=None) -> dict:
-    """Open a cited ref's passage in the local archive. The saved run has no chunk layout."""
+def lookup(location: str, archive=None, publishers=None) -> dict:
+    """Open a cited ref's passage in the local archive. The saved run has no chunk layout.
+
+    publishers: the index's publishers (SearchIndex.publishers); a document from any other is refused.
+    """
     ref = refs.parse(location)
     if ref is None:
         return {"status": "unknown", "detail": REF_HELP}
     try:
-        result = inspect(Path(archive).expanduser() if archive else ROOT / "data/eia.sqlite3", ref)
+        result = inspect(Path(archive).expanduser() if archive else ROOT / "data/eia.sqlite3", ref, publishers)
     except Exception:
         # A missing or unreadable archive is optional evidence for the investigation.
         logging.getLogger(__name__).debug("Archive lookup failed for %r", location, exc_info=True)
@@ -105,10 +108,11 @@ def original_excerpt(raw, document, section, paragraphs, locations, start, end):
     return None
 
 
-def inspect(archive: Path, ref: refs.Ref) -> dict:
+def inspect(archive: Path, ref: refs.Ref, publishers=None) -> dict:
     from scripts.ingestion.sections import evidence_sections
     from scripts.indexing.summaries import split_summary
     from scripts.retrieval.corpus import corpus_path, open_corpus
+    from scripts.retrieval.index import serves
     from scripts.security_patterns import evidence_for_model
 
     def excerpt(text):
@@ -126,6 +130,9 @@ def inspect(archive: Path, ref: refs.Ref) -> dict:
     matches = [i for i, (key, _, _) in enumerate(chunks) if refs.passage_ref(key) == ref.passage_ref]
     if not matches:
         return {"status": "unknown", "detail": "No passage at that location in the local passage export."}
+    publisher = chunks[matches[0]][2].get("source_id")
+    if not serves(publishers, publisher):
+        return {"status": "not_served", "detail": f"This run's index does not serve {publisher} documents."}
 
     def chunk_view(i):
         key, text, meta = chunks[i]

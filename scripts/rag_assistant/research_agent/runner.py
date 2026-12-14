@@ -82,7 +82,7 @@ def _answer(graph, question, index, collection, run, client, filters, callbacks)
     # Without its keyword index (or its archive) an index is searched by vectors alone.
     keywords = index.keywords if index.archive.is_file() and index.keywords.is_file() else None
 
-    context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages)
+    context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers)
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=question)]},
                                                           context=context)
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []

@@ -11,7 +11,7 @@ from chromadb.config import Settings
 
 from scripts.indexing.public import build_public_index, matching_collection, public_publishers
 from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages
-from scripts.retrieval.index import INDEXES
+from scripts.retrieval.index import INDEXES, serves
 from scripts.retrieval.keyword import keyword_index_path, search_bm25
 from tests.offline_search import WordCounts, passage, tiny_index
 
@@ -25,6 +25,13 @@ class PublicPublisherTests(unittest.TestCase):
         self.assertNotIn("boe", allowed)
         for source in ("eia_news", "eia_steo", "bls", "ons", "fed", "ofgem", "clew"):
             self.assertIn(source, allowed)
+
+    def test_the_public_index_serves_the_publishers_marked_public_and_the_full_index_all(self):
+        public, full = INDEXES["public"], INDEXES["full"]
+        self.assertEqual(public.publishers, public_publishers(ROOT / "sources.json"))
+        self.assertFalse(serves(public.publishers, "boe"))
+        self.assertTrue(serves(public.publishers, "eia_news"))
+        self.assertTrue(serves(full.publishers, "boe"))
 
     def test_an_unmarked_publisher_is_left_out(self):
         registry = {"sources": [{"id": "a", "public_index": True}, {"id": "b", "public_index": False}, {"id": "c"}]}
