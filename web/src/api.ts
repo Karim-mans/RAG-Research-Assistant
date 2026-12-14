@@ -3,7 +3,9 @@ import type { RunEvent } from "./types";
 
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "failed"; message: string };
 
-// A dropped stream is reopened this many times. The API replays a working run's steps from its "start" step,
+// A run takes about a minute and rarely three; past ten, stop waiting rather than follow it forever.
+const GIVE_UP_MS = 10 * 60 * 1000;
+// A dropped stream is reopened this many times, waiting a little longer each time. The API replays a working run's steps from its "start" step,
 // or a finished run's answer, so the page starts again from either.
 const RECONNECTS = 3;
 
@@ -19,10 +21,12 @@ export async function askQuestion(question: string): Promise<Asked> {
 }
 
 /** Call `onEvent` for each event of the run until its end event; false if the stream never reached it. */
-export async function followRun(id: string, onEvent: (event: RunEvent) => void): Promise<boolean> {
-  for (let attempt = 0; attempt <= RECONNECTS; attempt++) {
+export async function followRun(id: string, onEvent: (event: RunEvent) => void, retryMs = 2000): Promise<boolean> {
+  const signal = AbortSignal.timeout(GIVE_UP_MS);
+  for (let attempt = 0; attempt <= RECONNECTS && !signal.aborted; attempt++) {
+    if (attempt > 0) await wait(retryMs * attempt);
     try {
-      const response = await fetch(`/api/runs/${id}/events`);
+      const response = await fetch(`/api/runs/${id}/events`, { signal });
       if (!response.ok || !response.body) return false;
       for await (const event of readEvents(response.body)) {
         onEvent(event);
@@ -35,6 +39,8 @@ export async function followRun(id: string, onEvent: (event: RunEvent) => void):
   return false;
 }
 
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Server-sent events, parsed by hand: EventSource reconnects on its own and cannot be told the stream has ended.
 async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<RunEvent> {
   const reader = body.getReader();
@@ -43,15 +49,15 @@ async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Run
   while (true) {
     const { value, done } = await reader.read();
     if (done) return;
-    buffer += decoder.decode(value, { stream: true });
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, "\n");
     let end;
     while ((end = buffer.indexOf("\n\n")) >= 0) {
       const block = buffer.slice(0, end);
       buffer = buffer.slice(end + 2);
       const fields = Object.fromEntries(
-        block.split("\n").filter((line) => !line.startsWith(":")).map((line) => {
-          const colon = line.indexOf(": ");
-          return [line.slice(0, colon), line.slice(colon + 2)];
+        block.split("\n").filter((line) => line.includes(":") && !line.startsWith(":")).map((line) => {
+          const colon = line.indexOf(":");
+          return [line.slice(0, colon), line.slice(colon + 1).replace(/^ /, "")];
         }),
       );
       if (fields.event && fields.data) yield { event: fields.event, data: JSON.parse(fields.data) } as RunEvent;

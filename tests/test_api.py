@@ -84,7 +84,9 @@ class FakeAssistant:
         return self.runs.pop(0)
 
 
-class ApiTests(unittest.TestCase):
+class ApiCase(unittest.TestCase):
+    """An API on a temporary run store, with a fake run_question."""
+
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
@@ -93,14 +95,16 @@ class ApiTests(unittest.TestCase):
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}")
         return self.enterContext(TestClient(app))
 
-    def test_the_health_check_answers_with_the_configured_index(self):
-        response = self.client(FakeAssistant(), index="public").get("/api/health")
-        self.assertEqual((response.status_code, response.json()), (200, {"status": "ok", "index": "public"}))
-
     def ask(self, client, question="How did US gas stocks change?"):
         response = client.post("/api/questions", json={"question": question})
         self.assertEqual(response.status_code, 202, response.text)
         return response.json()["id"]
+
+
+class ApiTests(ApiCase):
+    def test_the_health_check_answers_with_the_configured_index(self):
+        response = self.client(FakeAssistant(), index="public").get("/api/health")
+        self.assertEqual((response.status_code, response.json()), (200, {"status": "ok", "index": "public"}))
 
     def finished(self, client, ask_id):
         for _ in range(200):
@@ -243,9 +247,7 @@ def read_events(text):
     return events
 
 
-class StreamTests(unittest.TestCase):
-    setUp, client, ask = ApiTests.setUp, ApiTests.client, ApiTests.ask
-
+class StreamTests(ApiCase):
     def followed(self, saved):
         """Ask with a fake that waits until the stream is open, and return that stream's events."""
         release = threading.Event()

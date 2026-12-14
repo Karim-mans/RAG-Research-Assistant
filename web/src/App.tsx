@@ -6,7 +6,7 @@ import type { Answer, RunEvent, Step } from "./types";
 
 const UNREACHABLE = "The assistant could not be reached. Please try again.";
 
-export function App() {
+export function App({ retryMs }: { retryMs?: number }) {
   const [question, setQuestion] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -40,7 +40,7 @@ export function App() {
       const asked = await askQuestion(question);
       if (asked.status !== "asked") {
         setNotice({ role: asked.status === "busy" ? "status" : "alert", message: asked.message });
-      } else if (!(await followRun(asked.id, show))) {
+      } else if (!(await followRun(asked.id, show, retryMs))) {
         setNotice({ role: "alert", message: UNREACHABLE });
       }
     } catch {

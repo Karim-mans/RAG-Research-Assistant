@@ -63,7 +63,7 @@ test("asks, shows each step while the run works, then the answer claim by claim"
   await waitFor(() => expect(screen.getByRole("button", { name: /ask/i })).toHaveTextContent("Ask"));
   expect(screen.queryByText(/Checking the quotes/)).not.toBeInTheDocument();
   expect(fetch).toHaveBeenNthCalledWith(1, "/api/questions", expect.objectContaining({ method: "POST" }));
-  expect(fetch).toHaveBeenLastCalledWith("/api/runs/ask-1/events");
+  expect(fetch).toHaveBeenLastCalledWith("/api/runs/ask-1/events", expect.anything());
 });
 
 test("a refusal shows its outcome and no steps once the stream ends", async () => {
@@ -85,7 +85,7 @@ test("a dropped stream is reopened and the finished answer read from it", async 
     .mockReturnValueOnce(reply(202, { id: "ask-1" }))
     .mockReturnValueOnce(first.response)
     .mockReturnValueOnce(second.response));
-  render(<App />);
+  render(<App retryMs={1} />);
   await ask("How did US gas stocks change?");
   first.send("progress", { step: "start" });
   first.close();
