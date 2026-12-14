@@ -4,6 +4,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import START, MessagesState, StateGraph
 
+from api.__main__ import main as api_main
 from api.app import CAPPED, capped_reply, create_app
 from api.config import Settings, from_environment
 from api.progress import Channel
@@ -115,6 +117,14 @@ class ApiCase(unittest.TestCase):
         self.assertEqual(response.status_code, 202, response.text)
         return response.json()["id"]
 
+    def finished(self, client, ask_id):
+        for _ in range(200):
+            response = client.get(f"/api/runs/{ask_id}")
+            if response.json()["status"] != "running":
+                return response
+            time.sleep(0.01)
+        self.fail("The run never finished.")
+
 
 class ApiTests(ApiCase):
     def test_the_health_check_answers_with_the_configured_index(self):
@@ -158,14 +168,6 @@ class ApiTests(ApiCase):
         release.set()
         first.join(5)
         self.assertEqual(client.get("/api/health").status_code, 200)
-
-    def finished(self, client, ask_id):
-        for _ in range(200):
-            response = client.get(f"/api/runs/{ask_id}")
-            if response.json()["status"] != "running":
-                return response
-            time.sleep(0.01)
-        self.fail("The run never finished.")
 
     def test_the_sources_list_comes_from_the_registry_and_leaves_out_publishers_the_index_does_not_serve(self):
         public = self.client(FakeAssistant(), index="public").get("/api/sources").json()["sources"]
@@ -601,6 +603,98 @@ class StreamTests(ApiCase):
 
     def test_streaming_an_unknown_id_is_not_found(self):
         self.assertEqual(self.client(FakeAssistant()).get("/api/runs/nope/events").status_code, 404)
+
+
+class LogPrivacyTests(ApiCase):
+    """The page tells visitors no IP address is kept: no log line may hold their address or their question."""
+
+    ADDRESS = "203.0.113.7"
+    QUESTION = "How did Henry Hub prices move in spring 2026?"
+
+    def logged(self, answer, ask=True):
+        """Everything every logger writes while a visitor asks one question, tracebacks included."""
+        output = io.StringIO()
+        handler = logging.StreamHandler(output)
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+        root = logging.getLogger()
+        level = root.level
+        root.addHandler(handler)
+        root.setLevel(logging.DEBUG)
+        try:
+            app = create_app(Settings(run_store=self.folder / "runs.sqlite3", visitor_key="test-visitor-key"),
+                             answer=answer, open_collection=lambda index: "collection")
+            client = self.enterContext(TestClient(app, client=(self.ADDRESS, 50000), raise_server_exceptions=False))
+            if ask:
+                response = self.finished(client, self.ask(client, self.QUESTION))
+            else:
+                response = client.post("/api/questions", json={"question": self.QUESTION})
+        finally:
+            root.removeHandler(handler)
+            root.setLevel(level)
+        return response, output.getvalue()
+
+    def assertPrivate(self, logged):
+        self.assertNotIn(self.ADDRESS, logged)
+        self.assertNotIn(self.QUESTION, logged)
+
+    def test_an_answered_question_logs_neither_the_address_nor_the_question(self):
+        response, logged = self.logged(FakeAssistant(replace(cited_run(), question=self.QUESTION)))
+        self.assertEqual(response.json()["status"], "finished")
+        self.assertPrivate(logged)
+
+    def test_a_failed_run_logs_where_it_failed_but_not_an_error_message_that_quotes_the_question(self):
+        def broken(question, **options):
+            raise ValueError(f"The model rejected the input {question!r} from {self.ADDRESS}")
+
+        response, logged = self.logged(broken)
+        self.assertEqual(response.json()["status"], "failed")
+        # The type and the frames stay, so the failure can still be traced.
+        self.assertIn("ValueError", logged)
+        self.assertIn("in broken", logged)
+        self.assertPrivate(logged)
+
+    def test_a_wrapped_error_logs_the_frames_of_its_cause_without_either_message(self):
+        def provider(question):
+            raise ConnectionError(f"Upstream refused {question!r}")
+
+        def broken(question, **options):
+            try:
+                provider(question)
+            except ConnectionError as error:
+                raise RuntimeError(f"Run failed on {question!r}") from error
+
+        _, logged = self.logged(broken)
+        self.assertIn("ConnectionError", logged)
+        self.assertIn("in provider", logged)
+        self.assertPrivate(logged)
+
+    def test_a_request_that_fails_before_its_run_starts_logs_neither_the_address_nor_the_question(self):
+        def failing_start(store, ask_id, question):
+            raise ValueError(f"Could not store {question!r}")
+
+        with patch.object(RunStore, "start", failing_start):
+            response, logged = self.logged(FakeAssistant(), ask=False)
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn(self.QUESTION, response.text)
+        self.assertIn("in failing_start", logged)
+        self.assertPrivate(logged)
+
+
+class ServerLoggingTests(unittest.TestCase):
+    def test_the_server_runs_without_an_access_log(self):
+        with patch("api.__main__.uvicorn.run") as run, patch("api.__main__.create_app"), \
+                patch("sys.argv", ["api"]), patch("api.__main__.load_dotenv"):
+            api_main()
+        self.assertIs(run.call_args.kwargs["access_log"], False)
+
+    def test_the_proxy_keeps_no_access_log_and_drops_the_address_from_its_error_lines(self):
+        caddyfile = (ROOT / "deploy" / "Caddyfile").read_text()
+        directives = [line.split()[0] for line in caddyfile.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        # `log` appears once, naming the default logger in the global options; in a site block it would log requests.
+        self.assertEqual(directives.count("log"), 1)
+        self.assertIn("log default {", caddyfile)
+        for field in ("request>remote_ip", "request>client_ip", "request>headers"):
+            self.assertIn(f"{field} delete", caddyfile)
 
 
 class ChannelTests(unittest.TestCase):

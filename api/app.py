@@ -15,6 +15,7 @@ import json
 import logging
 import secrets
 import threading
+import traceback
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -89,6 +90,16 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     channels = {}
     app = FastAPI(title="RAG research assistant")
 
+    @app.middleware("http")
+    async def log_failures_privately(request: Request, call_next):
+        # A request that raises would otherwise reach the server, which logs the error's message: it is logged here
+        # without one, and the visitor gets a plain failure.
+        try:
+            return await call_next(request)
+        except Exception as error:
+            logger.error("%s %s failed: %s", request.method, request.url.path, traceback_without_message(error))
+            return JSONResponse({"status": "failed", "message": FAILED}, status_code=500)
+
     opening = threading.Lock()
 
     @cache
@@ -113,7 +124,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         except Exception as error:
             # The visitor gets a plain message; the error, with the run's ID when it has one, goes to the log.
             run_id = getattr(error, "run_id", None)
-            logger.exception("Run %s (saved run %s) failed", ask_id, run_id)
+            logger.error("Run %s (saved run %s) failed: %s", ask_id, run_id, traceback_without_message(error))
             store.fail(ask_id, f"{type(error).__name__}: {error}", run_id)
             event_store.record_error(visitor, ask_id, question, error)
         finally:
@@ -223,6 +234,18 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return {"status": "ok", "index": index.name}
 
     return app
+
+
+def traceback_without_message(error: BaseException) -> str:
+    """The error's type and where it was raised, and the same for each error it was raised from, without any message:
+    a message can quote the visitor's question (a provider's rejection, a validation error), which the page promises
+    is kept only in the stores. The frames hold file names and source lines, never the values passed."""
+    parts = []
+    while error is not None:
+        frames = "".join(traceback.format_tb(error.__traceback__))
+        parts.append(f"{type(error).__name__}\nTraceback (most recent call last):\n{frames}".rstrip())
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    return "\n... which came from ".join(parts)
 
 
 def _sse(name, data):
