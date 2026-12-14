@@ -63,6 +63,15 @@ CREATE TABLE IF NOT EXISTS feedback (
     retry_run_id TEXT             -- the retry's saved run, when one was saved
 )
 """
+# One row per health check (GET /api/health), so the dashboard can show uptime as the share of checks that passed.
+# A check that never reached the API (the server down) leaves no row; the AWS alarm covers that case.
+HEALTH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS health_checks (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,             -- UTC
+    ok INTEGER NOT NULL           -- 1 when the index was loaded and the API could answer
+)
+"""
 # Columns added after the table was first created, with their types; a store made earlier gains them on opening.
 ADDED_COLUMNS = {"cost_by_model": "TEXT", "unpriced_calls": "INTEGER"}
 
@@ -129,6 +138,7 @@ class EventStore:
         with self._connect() as db:
             db.execute(SCHEMA)
             db.execute(FEEDBACK_SCHEMA)
+            db.execute(HEALTH_SCHEMA)
             present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
             for column, kind in ADDED_COLUMNS.items():
                 if column not in present:
@@ -158,6 +168,9 @@ class EventStore:
                         retry: str, retry_run_id: str | None = None) -> None:
         self._record(feedback_event, visitor, ask_id, run, reason, investigation, retry, retry_run_id,
                      table="feedback")
+
+    def record_health(self, ok: bool) -> None:
+        self._record(lambda: {"ok": int(ok)}, table="health_checks")
 
     def _record(self, build, *args, table="events") -> None:
         """Build one event and write it. Any failure is logged and dropped, so the visitor's question never fails on it."""
@@ -195,7 +208,7 @@ class EventStore:
 
 
 def read_only_events(path: Path) -> list[dict]:
-    """The UTC day, visitor, outcome and costs of every event, for the dashboard: the store is opened read-only, so
+    """The time, UTC day, visitor, outcome, timings, escalation and costs of every event, for the dashboard: the store is opened read-only, so
     a reader can never change it. A store not yet created has no events."""
     if not Path(path).is_file():
         return []
@@ -206,12 +219,13 @@ def read_only_events(path: Path) -> list[dict]:
         present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
         added = ", ".join(column if column in present else f"NULL AS {column}" for column in ADDED_COLUMNS)
         # `at` is written in UTC (_now), so its first ten characters are the UTC day.
-        rows = [dict(row) for row in db.execute(f"SELECT substr(at, 1, 10) AS day, visitor, outcome, cost_usd, {added} "
-                                                "FROM events ORDER BY id")]
+        rows = [dict(row) for row in db.execute(f"SELECT at, substr(at, 1, 10) AS day, visitor, outcome, seconds, steps, "
+                                                f"escalated, cost_usd, {added} FROM events ORDER BY id")]
     finally:
         db.close()
     for row in rows:
         row["cost_by_model"] = json.loads(row["cost_by_model"]) if row["cost_by_model"] else {}
+        row["steps"] = json.loads(row["steps"]) if row["steps"] else []
     return rows
 
 
@@ -227,5 +241,20 @@ def read_only_feedback(path: Path) -> list[dict]:
             return []
         return [dict(row) for row in db.execute("SELECT at, ask_id, run_id, question, reason, stage, retry, "
                                                 "retry_run_id FROM feedback ORDER BY at DESC, id DESC")]
+    finally:
+        db.close()
+
+
+def read_only_health(path: Path) -> list[dict]:
+    """Every health check, oldest first, for the dashboard's uptime; the store is opened read-only."""
+    if not Path(path).is_file():
+        return []
+    db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        # A store the API has not opened since health checks were recorded has no table for them yet.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'health_checks'").fetchone():
+            return []
+        return [{"at": row["at"], "ok": bool(row["ok"])} for row in db.execute("SELECT at, ok FROM health_checks ORDER BY id")]
     finally:
         db.close()

@@ -23,6 +23,15 @@ const figures = {
   ],
   today: { day: "2026-12-11", spend_usd: 0.0062, questions_costed: 2, cost_per_question_usd: 0.0031,
            spend_by_model: { "gpt-6-luna": 0.0062 }, unpriced_calls: 1 },
+  speed: { overall: { runs: 5, median_seconds: 30, p95_seconds: 100 },
+           steps: { model: { runs: 5, median_seconds: 6, p95_seconds: 50 },
+                    search: { runs: 4, median_seconds: 6.5, p95_seconds: 9 } } },
+  service: { throughput: { questions: 5, days: 2, per_day: 2.5, per_hour: 0.104,
+                           busiest_hour: { hour: "2026-12-10T09", questions: 2 } },
+             errors: { ran: 4, errors: 1, error_rate: 0.25 },
+             uptime: { checks: 4, passed: 3, uptime: 0.75, last_check: "2026-12-11T12:00:00+00:00", last_ok: true } },
+  routing: { ran: 6, escalated: 4, cited: 2,
+             by_reason: { citation_repair: { escalated: 2, cited: 1 }, retry: { escalated: 2, cited: 1 } } },
   feedback: [],
 };
 
@@ -145,4 +154,32 @@ test("exports the feedback with the password in a header and saves it as a file"
   expect(createObjectURL).toHaveBeenCalled();
   expect(click).toHaveBeenCalled();
   click.mockRestore();
+});
+
+test("shows the median and slow-case wait, overall and per step", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const speed = await screen.findByRole("table", { name: "Wait" });
+  expect(within(speed).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "StepRunsMedianSlow case (95th percentile)", "Whole question530 s100 s", "Model call56 s50 s", "Search46.5 s9 s"]);
+});
+
+test("shows throughput, error rate and uptime", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const service = await screen.findByRole("table", { name: "Service" });
+  expect(within(service).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "Questions a day2.5", "Questions an hour0.104", "Busiest hour (UTC)2026-12-10 09:00, 2 questions",
+    "Error rate25% (1 of 4 runs)", "Uptime75% (3 of 4 health checks)", "Last health check (UTC)2026-12-11 12:00, passed"]);
+});
+
+test("shows escalations to the stronger model and how many ended in a cited answer", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const routing = await screen.findByRole("table", { name: "Escalations" });
+  expect(within(routing).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "ReasonEscalatedEnded cited", "All (of 6 runs)42", "Citation repair21", "Retry21"]);
 });

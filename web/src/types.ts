@@ -101,9 +101,30 @@ export type FeedbackReview = {
   retry_run_id: string | null;
 };
 
+// A wait's median and slow case (95th percentile, nearest rank); null when nothing ran.
+export type Waits = { runs: number; median_seconds: number | null; p95_seconds: number | null };
+
+export type Service = {
+  throughput: { questions: number; days: number; per_day: number | null; per_hour: number | null;
+                busiest_hour: { hour: string; questions: number } | null };
+  errors: { ran: number; errors: number; error_rate: number | null };
+  uptime: { checks: number; passed: number; uptime: number | null; last_check: string | null; last_ok: boolean | null };
+};
+
+// Escalations to the stronger model, by reason (citation_repair or retry), and how many ended in a cited answer.
+export type Routing = {
+  ran: number;
+  escalated: number;
+  cited: number;
+  by_reason: Record<string, { escalated: number; cited: number }>;
+};
+
 export type Dashboard = {
   outcome_kinds: string[];
   days: DashboardDay[];
   today: Money & { day: string };
+  speed: { overall: Waits; steps: Record<string, Waits> };
+  service: Service;
+  routing: Routing;
   feedback: FeedbackReview[];
 };
