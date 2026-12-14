@@ -49,6 +49,10 @@ class SavedRun:
     # Why the run used the escalation model: citation_repair (that call only) or retry (every call); None, and
     # left out of the row, if not.
     escalated: str | None = None
+    # The scope check: verdict (in_scope, out_of_scope, failed or timed_out), its own tokens and seconds, and a
+    # failure's error type. Its call is counted in model_calls, the token totals and model_call_log. None, and left out
+    # of the row, when the check did not run (a question refused earlier, or the check turned off).
+    scope_check: dict | None = None
     # One record per answer-model call, in order: model, seconds, input, output and cached tokens (None if unreported).
     model_call_log: list[dict] | None = None
     rerank_model: str | None = None
@@ -80,8 +84,8 @@ class SavedRun:
     def to_row(self) -> dict:
         row = asdict(self)
         # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
-        # `escalated` unless they escalated; keep their rows as they were.
-        for key in ("retry_of", "retry_hint", "index", "escalated"):
+        # `escalated` unless they escalated, nor a scope check before it existed; keep their rows as they were.
+        for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check"):
             if row[key] is None:
                 del row[key]
         labels = row.pop("labels")
