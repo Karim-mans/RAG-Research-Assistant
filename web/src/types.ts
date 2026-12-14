@@ -102,7 +102,7 @@ export type FeedbackReview = {
 };
 
 // A wait's median and slow case (95th percentile, nearest rank); null when nothing ran.
-export type Waits = { runs: number; median_seconds: number | null; p95_seconds: number | null };
+export type Waits = { count: number; median_seconds: number | null; p95_seconds: number | null };
 
 export type Service = {
   throughput: { questions: number; days: number; per_day: number | null; per_hour: number | null;

@@ -1,9 +1,11 @@
 """Keep visitors' text for 90 days, then only the counts: uv run python -m api.retention.
 
 The Privacy page promises it (decisions Q55). Past the cutoff the job removes the question text of question events and
-the question and reason of feedback events, and deletes old health checks. Every other column stays, so the dashboard's figures for an old day (questions,
+the question and reason of feedback events. Every other column stays, so the dashboard's figures for an old day (questions,
 visitors, returning visitors, outcomes, spend) are unchanged. Shared answer links stay up after 90 days (Karim,
 2026-12-14), so a cited answer's saved run is kept; the API serves the job once a day (api/__main__.py).
+
+Old health checks are deleted too: they hold no text, but a row per probe would grow without end.
 
 Running it again changes nothing: it only touches text that is still there.
 """

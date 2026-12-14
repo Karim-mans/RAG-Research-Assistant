@@ -131,6 +131,11 @@ def feedback_event(visitor: str, ask_id: str, run: SavedRun, reason: str, invest
             "reason": saved_question(reason), "stage": stage, "retry": retry, "retry_run_id": retry_run_id}
 
 
+def health_event(ok: bool) -> dict:
+    """A health check's result: only whether it passed."""
+    return {"ok": int(ok)}
+
+
 class EventStore:
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -145,9 +150,9 @@ class EventStore:
                     db.execute(f"ALTER TABLE events ADD COLUMN {column} {kind}")
 
     @contextmanager
-    def _connect(self):
+    def _connect(self, timeout=10):
         # A connection per call: events are written on the runs' worker threads.
-        db = sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=timeout)
         db.row_factory = sqlite3.Row
         try:
             with db:
@@ -170,9 +175,10 @@ class EventStore:
                      table="feedback")
 
     def record_health(self, ok: bool) -> None:
-        self._record(lambda: {"ok": int(ok)}, table="health_checks")
+        # A probe waits at most a second for a busy store: a slow health check would read as an outage.
+        self._record(health_event, ok, table="health_checks", timeout=1)
 
-    def _record(self, build, *args, table="events") -> None:
+    def _record(self, build, *args, table="events", timeout=10) -> None:
         """Build one event and write it. Any failure is logged and dropped, so the visitor's question never fails on it."""
         event = {}
         try:
@@ -181,7 +187,7 @@ class EventStore:
             for column in JSON_COLUMNS:
                 if column in row:
                     row[column] = json.dumps(row[column], ensure_ascii=False)
-            with self._connect() as db:
+            with self._connect(timeout) as db:
                 db.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                            tuple(row.values()))
         except Exception as error:
@@ -208,8 +214,8 @@ class EventStore:
 
 
 def read_only_events(path: Path) -> list[dict]:
-    """The time, UTC day, visitor, outcome, timings, escalation and costs of every event, for the dashboard: the store is opened read-only, so
-    a reader can never change it. A store not yet created has no events."""
+    """The time, UTC day, visitor, outcome, timings, escalation and costs of every event, for the dashboard: the
+    store is opened read-only, so a reader can never change it. A store not yet created has no events."""
     if not Path(path).is_file():
         return []
     db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
@@ -219,8 +225,8 @@ def read_only_events(path: Path) -> list[dict]:
         present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
         added = ", ".join(column if column in present else f"NULL AS {column}" for column in ADDED_COLUMNS)
         # `at` is written in UTC (_now), so its first ten characters are the UTC day.
-        rows = [dict(row) for row in db.execute(f"SELECT at, substr(at, 1, 10) AS day, visitor, outcome, seconds, steps, "
-                                                f"escalated, cost_usd, {added} FROM events ORDER BY id")]
+        rows = [dict(row) for row in db.execute(f"SELECT at, substr(at, 1, 10) AS day, visitor, outcome, seconds, "
+                                                f"steps, escalated, cost_usd, {added} FROM events ORDER BY id")]
     finally:
         db.close()
     for row in rows:
@@ -255,6 +261,7 @@ def read_only_health(path: Path) -> list[dict]:
         # A store the API has not opened since health checks were recorded has no table for them yet.
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'health_checks'").fetchone():
             return []
-        return [{"at": row["at"], "ok": bool(row["ok"])} for row in db.execute("SELECT at, ok FROM health_checks ORDER BY id")]
+        return [{"at": row["at"], "ok": bool(row["ok"])}
+                for row in db.execute("SELECT at, ok FROM health_checks ORDER BY id")]
     finally:
         db.close()

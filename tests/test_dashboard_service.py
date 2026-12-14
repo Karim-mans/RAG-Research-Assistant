@@ -44,14 +44,14 @@ class SpeedTests(ServiceCase):
             self.add_run(at, seconds, steps)
         self.add_run("2026-12-11T12:00:00+00:00", outcome="capped")  # never ran: no wait
         speed = self.dashboard(self.client())["speed"]
-        self.assertEqual(speed["overall"], {"runs": 5, "median_seconds": 30, "p95_seconds": 100})
+        self.assertEqual(speed["overall"], {"count": 5, "median_seconds": 30, "p95_seconds": 100})
         # Model calls 2, 4, 6, 8, 50: median 6, 95th 50. Searches 3, 5, 7, 9: median 6, 95th 9.
-        self.assertEqual(speed["steps"], {"model": {"runs": 5, "median_seconds": 6, "p95_seconds": 50},
-                                          "search": {"runs": 4, "median_seconds": 6, "p95_seconds": 9}})
+        self.assertEqual(speed["steps"], {"model": {"count": 5, "median_seconds": 6, "p95_seconds": 50},
+                                          "search": {"count": 4, "median_seconds": 6, "p95_seconds": 9}})
 
     def test_no_runs_give_no_figures(self):
         self.assertEqual(self.dashboard(self.client())["speed"],
-                         {"overall": {"runs": 0, "median_seconds": None, "p95_seconds": None}, "steps": {}})
+                         {"overall": {"count": 0, "median_seconds": None, "p95_seconds": None}, "steps": {}})
 
 
 class ServiceTests(ServiceCase):
@@ -94,6 +94,12 @@ class UptimeTests(ServiceCase):
         self.assertEqual({key: uptime[key] for key in ("checks", "passed", "uptime", "last_ok")},
                          {"checks": 4, "passed": 3, "uptime": 0.75, "last_ok": True})
         self.assertRegex(uptime["last_check"], r"^\d{4}-\d\d-\d\dT")
+
+    def test_a_failed_write_leaves_the_health_check_unchanged(self):
+        client = self.client()
+        with patch.object(EventStore, "_connect", side_effect=sqlite3.OperationalError("database is locked")):
+            response = client.get("/api/health")
+        self.assertEqual((response.status_code, response.json()["status"]), (200, "ok"))
 
     def test_with_no_checks_there_is_no_uptime(self):
         self.assertEqual(self.dashboard(self.client())["service"]["uptime"],

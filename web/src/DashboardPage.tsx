@@ -91,14 +91,14 @@ export function DashboardPage() {
           <h2>Speed</h2>
           <table aria-label="Wait">
             <thead>
-              <tr><th>Step</th><th>Runs</th><th>Median</th><th>Slow case (95th percentile)</th></tr>
+              <tr><th>Step</th><th>How many</th><th>Median</th><th>Slow case (95th percentile)</th></tr>
             </thead>
             <tbody>
               {[["Whole question", figures.speed.overall] as const,
                 ...Object.entries(figures.speed.steps).map(([step, waits]) => [STEP_NAMES[step] ?? label(step), waits] as const)]
                 .map(([name, waits]) => (
                   <tr key={name}>
-                    <th scope="row">{name}</th><td>{waits.runs}</td>
+                    <th scope="row">{name}</th><td>{waits.count}</td>
                     <td>{seconds(waits.median_seconds)}</td><td>{seconds(waits.p95_seconds)}</td>
                   </tr>
                 ))}

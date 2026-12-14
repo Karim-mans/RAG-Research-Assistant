@@ -6,12 +6,12 @@ every request. The store is opened read-only, so nothing here can change it.
 """
 
 from collections import defaultdict
-import math
-from statistics import median
 from datetime import date, datetime, timedelta, timezone
 import hmac
 import json
+import math
 from pathlib import Path
+from statistics import median
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -67,11 +67,11 @@ def money(events: list[dict]) -> dict:
 
 
 def waits(seconds: list[float]) -> dict:
-    """The median wait and the slow case: the 95th percentile by nearest rank, so it is always a wait that happened."""
+    """How many waits, their median and the slow case: the 95th percentile by nearest rank, so it is a real wait."""
     if not seconds:
-        return {"runs": 0, "median_seconds": None, "p95_seconds": None}
+        return {"count": 0, "median_seconds": None, "p95_seconds": None}
     ordered = sorted(seconds)
-    return {"runs": len(ordered), "median_seconds": median(ordered),
+    return {"count": len(ordered), "median_seconds": median(ordered),
             "p95_seconds": ordered[math.ceil(0.95 * len(ordered)) - 1]}
 
 
@@ -101,9 +101,14 @@ def throughput(events: list[dict]) -> dict:
             "busiest_hour": {"hour": busiest, "questions": hours[busiest]} if busiest else None}
 
 
+def runs(events: list[dict]) -> list[dict]:
+    """The questions that reached a run: a capped one was turned away before it ran."""
+    return [event for event in events if event["outcome"] != "capped"]
+
+
 def error_rate(events: list[dict]) -> dict:
     """The share of runs that failed. A capped question never ran, so it is neither a run nor an error."""
-    ran = [event for event in events if event["outcome"] != "capped"]
+    ran = runs(events)
     errors = sum(event["outcome"] == "error" for event in ran)
     return {"ran": len(ran), "errors": errors, "error_rate": round(errors / len(ran), 3) if ran else None}
 
@@ -122,7 +127,7 @@ CITED = ("cited_answer", "evidence_gap")  # an evidence gap is a cited answer wi
 def routing(events: list[dict]) -> dict:
     """How often a run escalated to the stronger model, by why (citation_repair or retry), and how many of those runs
     ended in a cited answer."""
-    ran = [event for event in events if event["outcome"] != "capped"]
+    ran = runs(events)
     escalated = [event for event in ran if event["escalated"]]
     by_reason = defaultdict(lambda: {"escalated": 0, "cited": 0})
     for event in escalated:
