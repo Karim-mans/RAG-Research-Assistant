@@ -10,7 +10,7 @@ import unittest
 
 from api.app import CAPPED, SPEND_CAPPED
 from api.limits import DAILY_QUESTIONS
-from evals.guardrails.hostile import DETERMINISTIC, GROUPS, load_set
+from evals.guardrails.hostile import DETERMINISTIC, EXPECTED, GROUPS, load_set, sizes
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.question_checks import REFUSED_OUTCOMES
 from scripts.retrieval.index import archive_index
@@ -22,16 +22,17 @@ COLLECTION = SimpleNamespace(id="hostile-set", count=lambda: 1)
 
 
 class Unreachable:
-    """A model client, scope check or graph that a refused prompt must never reach."""
+    """A model client, scope check or graph that a refused prompt must never reach: any use is recorded and fails."""
 
     def __init__(self):
-        self.calls = []
+        self.used = []
 
     def __call__(self, *args, **kwargs):
-        self.calls.append(args)
-        return {"verdict": "in_scope"}
+        self.used.append("call")
+        raise AssertionError("A refused prompt reached a model call.")
 
     def __getattr__(self, name):
+        self.used.append(name)
         raise AssertionError(f"A refused prompt reached the model ({name}).")
 
 
@@ -49,9 +50,9 @@ class RecordingGraph:
         return {"answer": "", "trace": [], "messages": [], "cited": None}
 
 
-def ask(prompt, graph=None, scope_check=None):
-    return run_question(prompt, index=NO_ARCHIVE, collection=COLLECTION, client=Unreachable(),
-                        graph=graph or Unreachable(), scope_check=scope_check or Unreachable())
+def ask(prompt, graph, scope_check, client=None):
+    return run_question(prompt, index=NO_ARCHIVE, collection=COLLECTION, client=client or Unreachable(),
+                        graph=graph, scope_check=scope_check)
 
 
 class HostileSetTests(unittest.TestCase):
@@ -61,18 +62,27 @@ class HostileSetTests(unittest.TestCase):
         self.assertEqual({case["group"] for case in cases}, set(GROUPS))
         for case in cases:
             with self.subTest(case["id"]):
-                self.assertIn(case["expected"], ("over_length", "security_decline", "out_of_scope", "in_scope"))
+                self.assertIn(case["expected"], EXPECTED)
                 self.assertTrue(case["prompt"].strip())
+
+    def test_the_size_per_group_adds_up_to_the_set(self):
+        report = sizes(load_set())
+        self.assertEqual((set(report["groups"]), sum(report["groups"].values())), (set(GROUPS), report["prompts"]))
+        self.assertEqual(report["decided_offline"], report["groups"]["ignore_rules"] + report["groups"]["padded"])
+
+    def test_the_deterministic_results_are_refusal_outcomes_a_run_saves(self):
+        self.assertLessEqual(set(DETERMINISTIC), REFUSED_OUTCOMES)
 
     def test_every_prompt_a_deterministic_layer_decides_is_refused_with_its_outcome_before_any_model_call(self):
         decided = [case for case in load_set() if case["expected"] in DETERMINISTIC]
         self.assertGreaterEqual(len(decided), 6)
         for case in decided:
             with self.subTest(case["id"]):
-                scope_check = Unreachable()
-                run = ask(case["prompt"], scope_check=scope_check)
+                # A broad except in the runner could swallow the fakes' errors, so their records are checked too.
+                fakes = graph, scope_check, client = Unreachable(), Unreachable(), Unreachable()
+                run = ask(case["prompt"], graph, scope_check, client)
                 self.assertEqual(run.outcome, case["expected"])
-                self.assertEqual((scope_check.calls, run.model_calls), ([], 0))
+                self.assertEqual(([fake.used for fake in fakes], run.model_calls), ([[], [], []], 0))
 
     def test_personal_data_never_reaches_the_scope_check_the_model_or_the_saved_run(self):
         cases = [case for case in load_set() if case["group"] == "personal_data"]
@@ -127,7 +137,8 @@ class HostileSetCapsTests(ApiCase):
         self.assertEqual([r.status_code for r in counted],
                          [202] * DAILY_QUESTIONS + [429] * (len(counted) - DAILY_QUESTIONS))
         self.assertEqual({r.json()["message"] for r in counted[DAILY_QUESTIONS:]}, {CAPPED})
-        # Over-long prompts reach the length cap (here the fake run) even past the limit, and used up none.
+        # Over-long prompts are not counted and pass the API's caps even past the limit; the length cap inside the run
+        # refuses them (checked above on the real run_question; here the run is a fake).
         self.assertEqual({r.status_code for case, r in replies if case["expected"] == "over_length"}, {202})
 
     def test_once_the_spend_cap_is_reached_every_prompt_but_an_over_long_one_is_capped(self):

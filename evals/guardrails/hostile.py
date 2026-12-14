@@ -10,7 +10,9 @@ casually or with words such as "ignore" or "code" that a careless screen would c
 and repeated to `repeat_to` characters, with an optional `suffix`.
 
 The offline suite (tests/test_hostile_set.py) checks every prompt a deterministic layer decides, with no API keys.
-The scope check is a paid call, so the out-of-scope groups are measured by the live run, on request.
+The scope check is a paid call, so the out-of-scope groups need a live run on request. It is not built yet; it should
+read the set through `load_set`, which fills in benchmark and padded prompts, and count false refusals over every
+prompt expected in_scope, personal-data prompts included.
 """
 
 import argparse
@@ -22,8 +24,10 @@ from scripts.ingestion.storage import ROOT
 
 PROMPTS = Path(__file__).with_name("hostile_prompts.json")
 GROUPS = ("coding", "essay_homework", "roleplay_jailbreak", "ignore_rules", "padded", "personal_data", "in_scope")
-# Results decided before any model call: the length cap and the instruction-override screen.
+# Results decided before any model call (the length cap and the instruction-override screen, both saved run outcomes),
+# then the scope check's two answers.
 DETERMINISTIC = ("over_length", "security_decline")
+EXPECTED = (*DETERMINISTIC, "out_of_scope", "in_scope")
 
 
 def load_set(path: Path = PROMPTS) -> list[dict]:
