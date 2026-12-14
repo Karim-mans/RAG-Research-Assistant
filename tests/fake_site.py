@@ -54,8 +54,9 @@ def investigate(run_id, reason, *args, **kwargs):
 def create_fake_app(folder: Path):
     store = RunStore(folder / "runs.sqlite3")
     store.start("shared-example", SHARED_QUESTION)
-    store.finish("shared-example", replace(cited_run(), run_id="run-shared", question=SHARED_QUESTION))
-    store.share("shared-example")
+    # Listed because the scope check passed it (api/answer.py listable); the visitors' fake runs carry no check.
+    store.finish("shared-example", replace(cited_run(), run_id="run-shared", question=SHARED_QUESTION,
+                                           scope_check={"verdict": "in_scope"}))
     # Room for a visitor to use up today's questions at once without being told the site is busy.
     settings = Settings(run_store=folder / "runs.sqlite3", index="full", max_runs=40, visitor_key="smoke-test-key")
     return create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
