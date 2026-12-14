@@ -29,9 +29,14 @@ from .utils.tools import executed_calls
 RETRY_NOTE = "A review of an earlier attempt at this question suggests: "
 
 
-def retry_prompt(question, hint=None):
-    """The prompt the agent reads: the question, then a retry's hint when there is one."""
-    return f"{question}\n\n{RETRY_NOTE}{hint}" if hint else question
+# The visitor's reply to a clarifying question follows the question, after this note, as the visitor's own words.
+REPLY_NOTE = "Asked a clarifying question about this, the visitor replied: "
+
+
+def retry_prompt(question, hint=None, detail=None):
+    """The prompt the agent reads: the question, the visitor's reply to a clarifying question, then a retry's hint."""
+    prompt = f"{question}\n\n{REPLY_NOTE}{detail}" if detail else question
+    return f"{prompt}\n\n{RETRY_NOTE}{hint}" if hint else prompt
 
 
 def local_collection(index=None):
@@ -53,7 +58,7 @@ def default_scope_check(client):
 
 
 def run_question(question, *, hint=None, index=None, collection=None, client=None, model=None, filters=None,
-                 callbacks=(), graph=None, escalate=False, scope_check=None, as_of=None):
+                 callbacks=(), graph=None, escalate=False, scope_check=None, as_of=None, detail=None, clarify=True):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
@@ -67,7 +72,16 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     the first attempt's answer. `as_of` (a date or YYYY-MM-DD) is the date the agent is told is today, so "latest"
     and "this winter" are read from it; without one it is the date an evaluation pinned (models.set_as_of), else
     today. The saved run records it.
+
+    A question that needs a detail the visitor did not give (the scope check's needs_detail verdict) ends with a
+    fixed clarifying question, outcome needs_detail. `detail` is the visitor's reply to it: the original question
+    is answered with the reply in the prompt and is never asked about again. The reply passes the same checks as a
+    question and is redacted the same way. `clarify=False` answers the question as asked (the visitor skipped the
+    question): it already passed the scope check, so the default check is skipped, as on a retry. A reply is checked
+    again, with the question, since it adds words of the visitor's to the prompt.
     """
+    check_scope_by_default = not hint and (clarify or detail is not None)
+    clarify = clarify and detail is None and not hint
     as_of = as_of_date(as_of)
     escalation = escalation_model()
     retrying = bool(escalate and escalation)
@@ -79,15 +93,19 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         run.escalated = "retry" if retrying else None
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
-                             [seen, *callbacks], scope_check or (None if hint else default_scope_check(client)), as_of)
+                             [seen, *callbacks], scope_check or (default_scope_check(client) if check_scope_by_default else None), as_of, detail,
+                             clarify)
         except Exception as error:
             error.run_id = run.run_id
             raise
+    asked_for = run.scope_check["detail"] if run.outcome == "needs_detail" else None
     # A cited passage no model call saw (a citation moved to a table row) is saved too, marked as not shown.
     seen.cited_unshown(answer.get("cited_evidence", {}))
     return SavedRun(
         run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
-        outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
+        outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check,
+        detail_kind=asked_for, detail_reply=saved_question(detail) if detail else None, cited=answer["cited"],
+        trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
@@ -98,7 +116,8 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         elapsed_seconds=round(perf_counter() - started, 3))
 
 
-def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of):
+def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of, detail,
+            clarify):
     key_setting = openai_endpoint()[1]
     if client is None and not os.getenv(key_setting):
         run.outcome = "configuration_error"
@@ -112,8 +131,9 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     if not question.strip():
         run.outcome = "invalid_input"
         raise ValueError("Enter a research question.")
-    prompt = retry_prompt(question, hint)
-    refused = refusal(question, prompt)
+    prompt = retry_prompt(question, hint, detail)
+    # A reply to a clarifying question is screened as a question of its own, with the same refusals.
+    refused = refusal(question, prompt) or (refusal(detail, detail) if detail else None)
     if refused:
         run.outcome = refused.outcome
         return _ended(refused.answer, refused.note)
@@ -125,9 +145,10 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     keywords = index.keywords if index.archive.is_file() and index.keywords.is_file() else None
 
     # Started before the graph, so the check overlaps the first decision and search instead of delaying them.
-    scope = start_scope_check(scope_check, redact_pii(question)) if scope_check else None
+    # The check reads the visitor's words (the question and any reply), without a retry's hint.
+    scope = start_scope_check(scope_check, redact_pii(retry_prompt(question, detail=detail))) if scope_check else None
     context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
-                           scope, as_of, latest_editions(keywords, as_of, index.publishers))
+                           scope, as_of, clarify, latest_editions(keywords, as_of, index.publishers))
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
                                                           context=context)
     if scope is not None and run.scope_check is None:  # the run ended without a first search
