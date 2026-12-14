@@ -37,12 +37,15 @@ Use finish_answer to answer concisely. In each statement comparing two periods, 
 its figure. For month-by-month comparisons, write one claim per month. Cite each source the claim uses,
 with additional_sources for the other side of a comparison. For each ref, copy a short continuous
 phrase containing the relevant figure directly from that passage. Preserve its exact words,
-numbers and punctuation in the quote. Answer the parts you found. Fill limitation only when a gap changes
-how the visitor should read the answer: a part of the question the evidence does not answer (such as a missing
-edition, period or place), a forecast where the question asks for an outcome, or an answer that assumes a place
-or period the question does not state. Then limitation says what is missing and why the evidence cannot settle
-it (such as inputs the question leaves unspecified, or a source that predates the outcome asked about), even when
-a claim already mentions it, and the claims still report what the evidence does establish. Otherwise use null for
+numbers and punctuation in the quote. Answer the parts you found. Fill limitation only when a gap changes how
+the visitor should read the answer: a part of the question the evidence does not answer (such as an edition,
+period or place the question asks about that the evidence lacks), a forecast where the question asks for an
+outcome, or an answer that assumes a place or period the question does not state. Then limitation says what is
+missing and why the evidence cannot settle it (such as inputs the question leaves unspecified, or a source
+that predates a period the question names and that has not been reported yet), even when a claim already
+mentions it, and the claims still report what the evidence does establish. For "now" or "latest", the latest
+release the archive holds answers the question: a later month, edition or meeting not yet published is not a
+gap, unless the latest release is clearly older than the publisher's usual schedule. Otherwise use null for
 limitation: do not use it to repeat that a figure is a forecast or which period or measure it covers when the
 claims already say so, or to list details the question did not ask for. Do not turn such caveats into hedges in
 the claims. When the question states a figure or fact and the evidence reports it, give the reported
