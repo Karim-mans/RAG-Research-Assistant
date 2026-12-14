@@ -3,7 +3,11 @@
 Paid: embeds new or changed passages and summarizes new EIA news documents (OpenAI). Karim's standing OK for unattended
 paid calls covers this run on the server only; run it locally only on a copy, with his OK. The result is saved in
 data/daily-runs/<version>.json. Exits with status 1 if a step failed (the previous index keeps serving), 2 if
-another run holds the archive.
+another run holds the archive or a setting is missing, 3 if the run stopped at its spend cap (the previous index keeps
+serving).
+
+Set INGESTION_DAILY_CAP_USD to ingestion's daily spend cap in dollars (Karim set $0.20 on 2026-12-14). It has no
+default, so the run cannot spend without a limit; earlier runs the same day count against it.
 """
 
 import argparse
@@ -15,6 +19,9 @@ from dotenv import load_dotenv
 from scripts.ingestion.storage import ROOT
 
 from .run import DAILY_SOURCES, Busy, Paths, Steps, run
+from .spend import parse_cap
+
+CAP_SETTING = "INGESTION_DAILY_CAP_USD"
 
 
 def main(argv=None):
@@ -30,13 +37,21 @@ def main(argv=None):
     if not args.db.is_file():
         parser.error(f"Archive does not exist: {args.db}")
     load_dotenv(ROOT / ".env")
+    try:
+        cap = parse_cap(os.getenv(CAP_SETTING, "not set"))
+    except ValueError as error:
+        parser.error(f"Set {CAP_SETTING} to ingestion's daily spend cap in dollars, above zero; it is {error}.")
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("Set OPENAI_API_KEY: the run embeds new passages and summarizes new EIA news documents.")
     try:
-        record = run(Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources)))
+        record = run(Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources),
+                           spend_cap=cap))
     except Busy as error:
         parser.exit(2, f"{error}\n")
-    failed = next((step for step in record["steps"] if step["outcome"] == "failed"), None)
+    failed = next((step for step in record["steps"] if step["outcome"] in ("failed", "capped")), None)
+    if failed and failed["outcome"] == "capped":
+        parser.exit(3, f"Daily run {record['version']} stopped at {failed['step']}: {failed['error']} "
+                       "The previous index is still served.\n")
     if failed:
         parser.exit(1, f"Daily run {record['version']} failed at {failed['step']}: {failed['error']}. "
                        "The previous index is still served.\n")

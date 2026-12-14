@@ -5,7 +5,7 @@ Collectors are fakes that save hand-written documents, the embedder returns fixe
 stub, so nothing leaves the machine. Everything else (export, keyword index, public index, bundle) is the real code.
 """
 
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import date
 import io
 import json
@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from chromadb.api.types import EmbeddingFunction
 
-from scripts.daily import run as daily
+from scripts.daily import cli, run as daily
 from scripts.deploy import bundle
 from scripts.ingestion.collectors import bls, eia_news, fed, ons
 from scripts.ingestion.common import document
@@ -51,9 +51,16 @@ class FixedVectors(EmbeddingFunction):
         return FixedVectors()
 
 
-def summary_client():
-    reply = SimpleNamespace(output_text="EIA expects Henry Hub prices to rise this winter as storage falls.")
+def summary_client(usage=None):
+    """A stub summary model; with usage, it reports token counts as OpenAI does, so the run can price the call."""
+    reply = SimpleNamespace(output_text="EIA expects Henry Hub prices to rise this winter as storage falls.",
+                            usage=usage)
     return SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: reply))
+
+
+# The fake model's reported usage, priced by hand from PRICES (gpt-6-luna: $0.10 in, $0.50 out per 1M tokens).
+SUMMARY_USAGE = SimpleNamespace(input_tokens=1000, output_tokens=100)
+SUMMARY_DOLLARS = 0.00015
 
 
 def article(day, slug, text):
@@ -102,12 +109,12 @@ class DailyRunTest(unittest.TestCase):
         for fake in self.collectors.patches():
             self.enterContext(fake)
 
-    def steps(self, day=TODAY):
-        return daily.Steps(self.paths, today=day, embedder=FixedVectors(), summary_client=summary_client(),
-                           sanity_searches=SANITY_SEARCHES)
+    def steps(self, day=TODAY, spend_cap=1.0):
+        return daily.Steps(self.paths, today=day, embedder=FixedVectors(), summary_client=summary_client(SUMMARY_USAGE),
+                           sanity_searches=SANITY_SEARCHES, spend_cap=spend_cap)
 
-    def run_daily(self, day=TODAY, **overrides):
-        steps = self.steps(day)
+    def run_daily(self, day=TODAY, spend_cap=1.0, **overrides):
+        steps = self.steps(day, spend_cap)
         for name, replacement in overrides.items():
             setattr(steps, name, replacement)
         with redirect_stdout(io.StringIO()):
@@ -282,10 +289,105 @@ class DailyRunTest(unittest.TestCase):
     def stop(self):
         raise OSError("stop after the backup")
 
+    def summaries(self):
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            return db.execute("SELECT count(*) FROM document_summaries").fetchone()[0]
+
+    def test_a_run_records_what_its_paid_calls_cost(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        record = self.run_daily()
+
+        spend = record["spend"]
+        self.assertEqual(spend["cap"], 1.0)
+        self.assertEqual(spend["by_model"]["gpt-6-luna"],
+                         {"calls": 1, "input_tokens": 1000, "output_tokens": 100, "dollars": SUMMARY_DOLLARS})
+        embedding = spend["by_model"]["text-embedding-3-small"]
+        self.assertGreater(embedding["input_tokens"], 0)
+        self.assertAlmostEqual(embedding["dollars"], embedding["input_tokens"] * 0.02 / 1e6)
+        self.assertAlmostEqual(spend["dollars"], SUMMARY_DOLLARS + embedding["dollars"])
+
+    def test_a_run_that_would_pass_the_spend_cap_stops_paid_work_and_keeps_the_served_index(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        first = self.run_daily()
+        self.collectors.articles.append(article(date(2026, 12, 15), "2", "Storage fell for a third week."))
+        # Too little for one summary: its input plus the most it may write would pass the cap, so it is not sent.
+        record = self.run_daily(date(2026, 12, 15), spend_cap=0.0001)
+
+        self.assertEqual(record["status"], "capped")
+        outcomes = {step["step"]: step["outcome"] for step in record["steps"]}
+        self.assertEqual(outcomes["summarize"], "capped")
+        self.assertTrue(all(outcomes[step] == "not run" for step in daily.STEPS[3:]))
+        self.assertIn("cap", next(s["error"] for s in record["steps"] if s["step"] == "summarize"))
+        self.assertEqual(record["spend"]["dollars"], 0)
+        self.assertEqual(self.summaries(), 1)  # the first day's only
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], first["version"])
+        saved = json.loads((self.paths.records / f"{record["version"]}.json").read_text())
+        self.assertEqual(saved["status"], "capped")
+
+    def test_embedding_past_the_cap_is_not_sent(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        record = self.run_daily(spend_cap=1e-9, summarize=dict)
+
+        self.assertEqual(record["status"], "capped")
+        self.assertEqual(next(s["outcome"] for s in record["steps"] if s["step"] == "embed"), "capped")
+        self.assertNotIn("text-embedding-3-small", record["spend"]["by_model"])
+        self.assertIsNone(bundle.status(self.paths.bundle_root)["current"])
+
+    def test_earlier_runs_the_same_day_count_against_the_cap(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        first = self.run_daily()
+        self.collectors.articles.append(article(TODAY, "2", "Storage fell for a third week."))
+        # A summary may cost up to about $0.00077 (its input plus 1,500 output tokens), so $0.0009 has room for one
+        # on its own but not on top of what the first run spent today (about $0.00015).
+        second = self.run_daily(spend_cap=0.0009)
+        next_day = self.run_daily(date(2026, 12, 15), spend_cap=0.0009)
+
+        self.assertEqual(second["status"], "capped")
+        self.assertEqual(second["spend"]["spent_earlier_today"], first["spend"]["dollars"])
+        self.assertEqual(next_day["status"], "succeeded", next_day["steps"])
+        self.assertEqual(next_day["spend"]["spent_earlier_today"], 0)
+
+    def test_a_summary_model_with_no_price_is_refused_rather_than_counted_as_free(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        with patch.dict("os.environ", {"SUMMARY_MODEL": "unpriced-model"}):
+            record = self.run_daily()
+
+        self.assertEqual(record["status"], "failed")
+        self.assertIn("unpriced-model", next(s["error"] for s in record["steps"] if s["step"] == "summarize"))
+        self.assertEqual(self.summaries(), 0)
+
     def test_a_second_run_cannot_start_while_one_holds_the_archive(self):
         with daily.archive_lock(self.paths.archive):
             with self.assertRaises(daily.Busy):
                 self.run_daily()
+
+
+class DailyCommandTest(unittest.TestCase):
+    """The cap is a setting with no default: the command will not start a run without it."""
+
+    def run_command(self, environment):
+        archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "eia.sqlite3"
+        archive.write_bytes(b"")
+        self.enterContext(patch.dict("os.environ", environment))
+        self.enterContext(patch.object(cli, "load_dotenv"))
+        started = self.enterContext(patch.object(cli, "run"))
+        with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as exit:
+            cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)])
+        return exit.exception.code, errors.getvalue(), started
+
+    def test_no_cap_set_refuses_to_run(self):
+        code, errors, started = self.run_command({"OPENAI_API_KEY": "test"})
+        self.assertEqual(code, 2)
+        self.assertIn(cli.CAP_SETTING, errors)
+        started.assert_not_called()
+
+    def test_a_cap_that_is_not_a_positive_amount_refuses_to_run(self):
+        for value in ("", "unlimited", "-1", "0", "nan", "inf"):
+            with self.subTest(value=value):
+                code, errors, started = self.run_command({"OPENAI_API_KEY": "test", cli.CAP_SETTING: value})
+                self.assertIn(cli.CAP_SETTING, errors)
+                self.assertEqual(code, 2)
+                started.assert_not_called()
 
 
 if __name__ == "__main__":
