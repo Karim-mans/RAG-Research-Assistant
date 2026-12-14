@@ -36,16 +36,14 @@ def run_question(question, *, collection=None, archive=None, client=None, model=
     With an escalation model set, a citation repair uses it, and `escalate` (the retry after an investigation)
     runs the whole question on it.
     """
-    stronger = escalation_model()
-    model = model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
-    if escalate and stronger:
-        model = stronger
+    escalation = escalation_model()
+    retrying = bool(escalate and escalation)
+    model = escalation if retrying else model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
     seen = RetrievedContext()
     started = perf_counter()
     with agent_run(model) as run:
-        run.escalation_model = stronger
-        if escalate and stronger:
-            run.escalated = "retry"
+        run.escalation_model = escalation
+        run.escalated = "retry" if retrying else None
         try:
             answer = _answer(graph or research_graph, question, collection, archive, run, client, filters,
                              [seen, *callbacks])

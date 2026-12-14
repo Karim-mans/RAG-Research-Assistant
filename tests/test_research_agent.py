@@ -253,6 +253,23 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(requested, ["cheap-model"] * 3)
         self.assertIsNone(result.escalated)
 
+    def test_the_open_search_after_a_repaired_answer_stays_on_the_default_model(self):
+        self.mock_model()
+        bad = dict(statement="Storage rose.", ref="P99.1", quote="stocks increased.")
+        self.invoke.side_effect = [
+            first_search(query="winter outlook", source_id="eia_steo"),
+            response("finish_answer", claims=[bad], limitation=""),
+            response("finish_answer", claims=[], limitation="The editions do not give household costs."),
+            response("search_articles", query="winter household heating costs"),
+            response("finish_answer", claims=[], limitation="Still not found."),
+        ]
+        with patch.dict(os.environ, RAG_ESCALATION_MODEL="strong-model"):
+            result = run_question("What changed in the winter outlook?", collection=self.collection,
+                                  archive=Path("."), model="cheap-model")
+        self.assertEqual([call.kwargs["model"] for call in self.invoke.call_args_list],
+                         ["cheap-model", "cheap-model", "strong-model", "cheap-model", "strong-model"])
+        self.assertEqual(result.escalated, "citation_repair")
+
     def test_an_escalated_retry_runs_every_call_on_the_escalation_model(self):
         for setting, expected, marked in (("strong-model", "strong-model", "retry"), ("", "cheap-model", None)):
             with self.subTest(setting=setting):

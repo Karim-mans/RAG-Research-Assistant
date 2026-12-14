@@ -57,8 +57,9 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     model = model.bind_tools(available, strict=True, tool_choice=required or "required", parallel_tool_calls=False)
     messages = state["messages"]
     requested = run.model
-    if run.citation_repairs and run.escalation_model:
-        # A failed citation check is repaired by the stronger model; nothing else escalates within a run.
+    if run.citation_repairs and run.escalation_model and not run.open_search_due:
+        # After a failed citation check the answer is written by the stronger model; the open search a nudge
+        # requests is not an answer, so it stays on the default model.
         requested = run.escalation_model
         run.escalated = run.escalated or "citation_repair"
     try:
