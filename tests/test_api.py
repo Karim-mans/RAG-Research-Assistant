@@ -20,12 +20,16 @@ from api.app import CAPPED, capped_reply, create_app
 from api.config import Settings, from_environment
 from api.progress import Channel
 from api.shared import main as shared_command
+from api.sources import source_list
 from api.store import RunStore
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, OUT_OF_SCOPE, OVER_LENGTH
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_saved_run, write_saved_runs
+from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
+from scripts.retrieval.index import SearchIndex
+from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 
 
 def cited_run():
@@ -124,6 +128,8 @@ class ApiTests(ApiCase):
 
     def test_the_sources_list_comes_from_the_registry_and_leaves_out_publishers_the_index_does_not_serve(self):
         public = self.client(FakeAssistant(), index="public").get("/api/sources").json()["sources"]
+        # The coverage date depends on the index on this machine; its own test below uses a temporary index.
+        public = [{key: value for key, value in entry.items() if key != "latest_release"} for entry in public]
         self.assertIn({"id": "ons", "publisher": "Office for National Statistics",
                        "licence": "Open Government Licence v3.0",
                        "credit": "Office for National Statistics. Contains public sector information licensed under "
@@ -133,6 +139,42 @@ class ApiTests(ApiCase):
         full = self.client(FakeAssistant(), index="full").get("/api/sources").json()["sources"]
         self.assertEqual({entry["id"] for entry in full} - {entry["id"] for entry in public}, {"boe"})
         self.assertTrue(all(entry["licence"] and entry["credit"] and entry["terms_url"] for entry in full))
+
+    def test_each_source_carries_the_latest_release_date_of_the_index_being_served(self):
+        archive = self.folder / "index.sqlite3"
+        index = SearchIndex("public", archive, keyword_index_path(archive), "unused", self.folder / "chroma",
+                            frozenset({"eia_news", "ons", "bls"}))
+
+        def dates():
+            return {entry["id"]: entry["latest_release"] for entry in source_list(index)}
+
+        def serve(releases):
+            # A new keyword generation replaces the served one only once it is complete, as the daily run's is.
+            records = [Passage(f"{source}:{n}:0", "Heading\n\nText.",
+                               {"snapshot_id": n, "source_id": source, "published_on": published})
+                       for n, (source, published) in enumerate(releases, 1)]
+            save_corpus(corpus_path(archive), records)
+            build_keyword_index(keyword_index_path(archive), corpus_path(archive))
+
+        serve([("eia_news", "2026-12-01"), ("eia_news", "2026-12-11"), ("ons", "2026-11-19")])
+        served = {"eia_news": "2026-12-11", "ons": "2026-11-19", "bls": None}
+        # BLS is served but holds nothing yet, so it has no date rather than a wrong one.
+        self.assertEqual(dates(), served)
+
+        # A run that fails after collecting leaves the served index, and so the dates, as they were.
+        save_corpus(corpus_path(archive), [Passage("ons:9:0", "Heading\n\nText.",
+                                                   {"snapshot_id": 9, "source_id": "ons",
+                                                    "published_on": "2026-12-12"})])
+        self.assertEqual(dates(), served)
+
+        serve([("eia_news", "2026-12-13"), ("ons", "2026-12-12")])
+        self.assertEqual(dates()["ons"], "2026-12-12")
+
+    def test_sources_have_no_dates_when_the_index_has_not_been_built(self):
+        archive = self.folder / "missing.sqlite3"
+        index = SearchIndex("public", archive, keyword_index_path(archive), "unused", self.folder / "chroma",
+                            frozenset({"ons"}))
+        self.assertEqual([entry["latest_release"] for entry in source_list(index)], [None])
 
     def test_asking_returns_an_id_whose_run_reads_back_as_a_cited_answer(self):
         assistant = FakeAssistant(cited_run())
@@ -532,12 +574,37 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual(list(following), [{"step": "read"}])
 
 
+class ExampleAnswerTests(ApiCase):
+    """The first page's worked example: the shared answer whose ID the settings name."""
+
+    def test_the_example_is_the_configured_shared_answer(self):
+        store = RunStore(self.folder / "runs.sqlite3")
+        store.start("ask-1", "How did US gas stocks change?")
+        store.finish("ask-1", cited_run())
+        assistant = FakeAssistant()
+        response = self.client(assistant, example_answer="ask-1").get("/api/example")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((response.json()["id"], response.json()["question"]), ("ask-1", "How did US gas stocks change?"))
+        self.assertEqual(assistant.calls, [])
+
+    def test_no_example_is_set_or_it_is_not_a_shared_answer(self):
+        store = RunStore(self.folder / "runs.sqlite3")
+        store.start("ask-refusal", "q")
+        store.finish("ask-refusal", refusal_run())
+        for setting in ({}, {"example_answer": "nope"}, {"example_answer": "ask-refusal"}):
+            response = self.client(FakeAssistant(), **setting).get("/api/example")
+            self.assertEqual(response.status_code, 404, setting)
+            self.assertEqual(response.json()["status"], "not_found")
+
+
 class SettingsTests(unittest.TestCase):
     def test_the_index_store_and_cap_come_from_the_environment(self):
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_RUN_STORE": "/tmp/x/runs.sqlite3",
-                                     "RAG_API_MAX_RUNS": "3"})
+                                     "RAG_API_MAX_RUNS": "3", "RAG_API_EXAMPLE_ANSWER": "ask-1"})
         self.assertEqual((settings.index, settings.run_store, settings.max_runs),
                          ("public", Path("/tmp/x/runs.sqlite3"), 3))
+        self.assertEqual(settings.example_answer, "ask-1")
+        self.assertIsNone(from_environment({}).example_answer)
         self.assertEqual(from_environment({}).index, "full")
         self.assertNotIn("data", from_environment({}).run_store.relative_to(ROOT).parts)
         with self.assertRaisesRegex(ValueError, "RAG_API_INDEX"):

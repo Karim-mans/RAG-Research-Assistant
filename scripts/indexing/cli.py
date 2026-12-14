@@ -61,13 +61,16 @@ def hybrid_preview(collection, keywords, query, filters, limit):
         print("No passages matched this search.")
 
 
-def embed_corpus(client, corpus, embedder=None):
-    """Embed the corpus passages that are new or changed in the full collection (paid). Returns (added, skipped)."""
+def embed_corpus(client, corpus, embedder=None, before_embedding=None):
+    """Embed the corpus passages that are new or changed in the full collection (paid). Returns (added, skipped).
+
+    before_embedding: see index_passages.
+    """
     collection = client.get_or_create_collection(
         COLLECTION, embedding_function=embedder or article_embedder(), configuration={"hnsw": {"space": "cosine"}}
     )
     with closing(open_corpus(corpus)) as db:
-        added, skipped = index_passages(collection, read_passages(db))
+        added, skipped = index_passages(collection, read_passages(db), before_embedding)
     print(f"Embedded {added} new or changed passages. Skipped {skipped} already indexed.")
     return added, skipped
 
