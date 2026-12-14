@@ -58,7 +58,7 @@ def chat_model(env=os.environ):
     base_url, key_setting = openai_endpoint(env)
     return ChatOpenAI(
         model=ANSWER_MODEL,
-        api_key=lambda: os.environ[key_setting],
+        api_key=lambda: env[key_setting],
         base_url=base_url,
         output_version="responses/v1",
         store=False,

@@ -46,7 +46,7 @@ class ClientTests(unittest.TestCase):
 
     def test_without_a_gateway_the_embedder_keeps_the_settings_the_index_was_built_with(self):
         with patch.dict(os.environ, OPENAI_API_KEY="offline"):
-            embedder = embeddings.article_embedder({})
+            embedder = embeddings.article_embedder({"OPENAI_API_KEY": "offline"})
             # What article_embedder returned before the gateway, and what the live collection records.
             before = embeddings.OpenAIEmbeddingFunction(model_name=embeddings.MODEL, api_key_env_var="OPENAI_API_KEY",
                                                         api_base="https://api.openai.com/v1")

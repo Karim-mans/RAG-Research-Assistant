@@ -54,7 +54,8 @@ def rerank_passages(query, passages, client=None, *, top_n):
     request = {"model": RERANK_MODEL, "query": query, "documents": list(passages.values()), "top_n": limit}
     client = client or cohere_client()
     if gateway.gateway_url():
-        # The raw response carries the gateway's cost header.
+        # The raw response carries the gateway's cost header. Without a gateway there is none to read, so the plain
+        # call is kept (and the fake clients of the offline tests need only .rerank).
         raw = client.with_raw_response.rerank(**request)
         response, cost = raw.data, gateway.reported_cost(raw.headers)
     else:

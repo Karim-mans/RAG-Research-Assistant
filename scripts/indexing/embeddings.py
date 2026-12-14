@@ -8,14 +8,12 @@ from chromadb.utils.embedding_functions import OpenAIEmbeddingFunction
 import openai
 
 from scripts import gateway
+from scripts.daily.spend import price
 
 
 MODEL = "text-embedding-3-small"
 # Change the collection version when changing the model or chunk boundaries.
 COLLECTION = "article-passages-openai-3-small-v2"
-# Dollars per million tokens, from OpenAI's price list (as in scripts/daily/spend.py); prices an embedding the
-# gateway did not cost.
-PRICE = 0.02
 
 
 class CostedEmbedder(OpenAIEmbeddingFunction):
@@ -25,10 +23,9 @@ class CostedEmbedder(OpenAIEmbeddingFunction):
     each embedding call's cost. Chroma keeps the settings the collection was created with; this one only queries.
     """
 
-    def __init__(self, *, api_key_env_var, **settings):
+    def __init__(self, *, key, api_key_env_var, **settings):
         # Chroma reads OPENAI_API_KEY whenever it is set, whatever api_key_env_var says; through the gateway the key
-        # must be the gateway's, so it is read here and passed in.
-        key = os.getenv(api_key_env_var)
+        # must be the gateway's, so the caller reads it and passes it in.
         if not key:
             raise ValueError(f"The {api_key_env_var} environment variable is not set.")
         with warnings.catch_warnings():
@@ -52,13 +49,13 @@ def charge_embedding(response):
         tokens = response.json()["usage"]["prompt_tokens"]
     except (ValueError, KeyError, TypeError):
         tokens = None
-    gateway.charge("embedding", MODEL, tokens * PRICE / 1e6 if isinstance(tokens, int) else None,
-                   "estimate" if isinstance(tokens, int) else None)
+    priced = isinstance(tokens, int)
+    gateway.charge("embedding", MODEL, price(MODEL, tokens) if priced else None, "estimate" if priced else None)
 
 
 def article_embedder(env=os.environ):
     base_url, key_setting = gateway.openai_endpoint(env)
-    return CostedEmbedder(model_name=MODEL, api_key_env_var=key_setting, api_base=base_url)
+    return CostedEmbedder(key=env.get(key_setting), model_name=MODEL, api_key_env_var=key_setting, api_base=base_url)
 
 
 def index_passages(collection, records, before_embedding=None):
