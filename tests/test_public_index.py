@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 import chromadb
+import numpy as np
 from chromadb.config import Settings
 
 from scripts.indexing.public import build_public_index, matching_collection, public_publishers
@@ -62,7 +63,7 @@ class BuildPublicIndexTests(unittest.TestCase):
     def build(self, root):
         keywords, full = tiny_index(root, self.RECORDS)
         client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
-        public = client.get_or_create_collection("public", embedding_function=WordCounts())
+        public = matching_collection(client, full, "public", WordCounts())  # cosine, as the full collection
         public_corpus = corpus_path(root / "public.sqlite3")
         public_keywords = keyword_index_path(root / "public.sqlite3")
         counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
@@ -92,7 +93,8 @@ class BuildPublicIndexTests(unittest.TestCase):
             order = {key: i for i, key in enumerate(original["ids"])}
             for i, key in enumerate(copied["ids"]):
                 j = order[key]
-                self.assertEqual(list(copied["embeddings"][i]), list(original["embeddings"][j]))
+                # Chroma's cosine store rescales a vector on insert, so the last float32 bit may change.
+                self.assertTrue(np.allclose(copied["embeddings"][i], original["embeddings"][j], rtol=0, atol=1e-6))
                 self.assertEqual(copied["documents"][i], original["documents"][j])
                 self.assertEqual(copied["metadatas"][i], original["metadatas"][j])
 
@@ -112,7 +114,7 @@ class BuildPublicIndexTests(unittest.TestCase):
 
     def build_again(self, root, full):
         client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
-        public = client.get_or_create_collection("public", embedding_function=WordCounts())
+        public = matching_collection(client, full, "public", WordCounts())
         public.add(ids=["boe:2:h:1"], documents=["left over from an older build"])
         for _ in range(2):
             counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, corpus_path(root / "public.sqlite3"),

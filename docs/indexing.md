@@ -35,13 +35,13 @@ For keyword search alone, run `uv run python -m scripts.indexing --export-passag
 
 ## The public index
 
-The public site answers from a second index that leaves out publishers whose text may not be republished (the Bank of England). Build it after the two commands above:
+The public site answers from a second index that leaves out publishers whose text may not be republished (today the Bank of England). Build it after the two commands above:
 
 ```sh
 uv run python -m scripts.indexing --build-public
 ```
 
-It reads which publishers are allowed from the `public_index` field of each entry in `sources.json` (an entry without `"public_index": true` is left out) and writes, beside the full index: `data/eia-public.passages.sqlite3` (the full corpus minus those passages, every kept row byte-identical), its own keyword index in `data/eia-public.bm25s/`, and the `article-passages-openai-3-small-v2-public` collection in `data/chroma/`, whose vectors are copied by passage ID from the full collection (no embedding calls; Chroma's cosine store can change the last float32 bit of a copied vector). It takes about ten minutes and is safe to run again. Pass `--index public` to the assistant or the evals to answer from it. Lookups by passage reference still read the full archive.
+It reads which publishers are allowed from the `public_index` field of each entry in `sources.json` (an entry without `"public_index": true` is left out) and writes, beside the full index: `data/eia-public.passages.sqlite3` (the full corpus minus those passages; every kept passage has the same ID, text and metadata, renumbered positions only), its own keyword index in `data/eia-public.bm25s/`, and the `article-passages-openai-3-small-v2-public` collection in `data/chroma/`, whose vectors are copied by passage ID from the full collection (no embedding calls; Chroma's cosine store can change the last float32 bit of a copied vector). It takes about ten minutes and is safe to run again. Pass `--index public` to the evals to answer from it. Lookups by passage reference still read the full archive.
 
 ## Inspect a result
 

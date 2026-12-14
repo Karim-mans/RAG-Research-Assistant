@@ -1,7 +1,7 @@
 """Build the public index: the full index without the publishers whose text may not go on a public site.
 
 Which publishers are allowed is read from the `public_index` field of each entry in `sources.json`; a publisher
-without `"public_index": true` is left out, as the deploy bundle does. Nothing is re-exported or re-embedded:
+without `"public_index": true` is left out, as the AWS index bundle also reads it. Nothing is re-exported or re-embedded:
 the public corpus is the full corpus minus those passages (same IDs, same bytes), and the public collection's
 vectors are copied from the full collection by passage ID.
 """
@@ -38,9 +38,11 @@ def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
             with db:
                 db.execute("CREATE TEMP TABLE allowed(source_id TEXT PRIMARY KEY)")
                 db.executemany("INSERT INTO allowed VALUES(?)", ((source,) for source in allowed))
-                left_out = db.execute("""DELETE FROM passages WHERE snapshot_id IN (SELECT snapshot_id FROM releases
-                                         WHERE source_id NOT IN (SELECT source_id FROM allowed))""").rowcount
-                db.execute("DELETE FROM releases WHERE source_id NOT IN (SELECT source_id FROM allowed)")
+                # Each passage's own publisher decides, so a passage cannot slip through a missing release row.
+                left_out = db.execute("""DELETE FROM passages WHERE coalesce(json_extract(metadata, '$.source_id'), '')
+                                         NOT IN (SELECT source_id FROM allowed)""").rowcount
+                db.execute("""DELETE FROM releases WHERE coalesce(source_id, '') NOT IN (SELECT source_id FROM allowed)
+                              OR snapshot_id NOT IN (SELECT snapshot_id FROM passages)""")
                 db.execute("CREATE TEMP TABLE renumbered(old INTEGER PRIMARY KEY, new INTEGER NOT NULL)")
                 db.execute("""INSERT INTO renumbered
                               SELECT position, ROW_NUMBER() OVER (ORDER BY position) - 1 FROM passages""")

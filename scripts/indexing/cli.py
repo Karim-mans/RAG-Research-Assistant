@@ -91,7 +91,7 @@ def main():
     actions.add_argument("--export-passages", action="store_true", help="Write the passage corpus from the archive. Runs locally.")
     actions.add_argument("--build-keywords", action="store_true", help="Build the BM25 index from the passage corpus. Runs locally.")
     actions.add_argument("--build-public", action="store_true",
-                         help="Build the public index (no Bank of England text) beside the full one, copying its vectors. "
+                         help="Build the public index (publishers marked public in sources.json) beside the full one, copying its vectors. "
                               "Runs locally; build the full keyword index and collection first.")
     actions.add_argument("--summarize", metavar="SOURCE_ID",
                          help="Write a model summary for each document of this publisher that has none, into the archive. "
@@ -124,8 +124,7 @@ def main():
         if args.build_public:
             if not corpus.is_file():
                 parser.error("Export the passage corpus first with --export-passages.")
-            # The collection's embedding function is configured with the key's name; nothing is embedded.
-            load_dotenv(ROOT / ".env")
+            # Chroma rebuilds the collections' embedding function, which wants a key; nothing is embedded.
             os.environ.setdefault("OPENAI_API_KEY", "unused")
             build_public(chromadb.PersistentClient(path=str(args.chroma_dir)), args.db)
             return
