@@ -54,7 +54,7 @@ test("shows the outcomes of each day per outcome kind", async () => {
   const outcomes = await screen.findByRole("table", { name: "Outcomes per day" });
   const [header, first] = within(outcomes).getAllByRole("row");
   expect(within(header).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
-    "Day", "Cited answer", "Evidence gap", "Refusal", "Citation failure", "Out of scope", "Capped", "Error",
+    "Day (UTC)", "Cited answer", "Evidence gap", "Refusal", "Citation failure", "Out of scope", "Capped", "Error",
   ]);
   expect(within(first).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
     "2026-12-10", "2", "0", "1", "0", "0", "0", "0",

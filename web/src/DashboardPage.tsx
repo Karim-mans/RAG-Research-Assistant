@@ -39,7 +39,7 @@ export function DashboardPage() {
           <h2>Use</h2>
           <table aria-label="Use per day">
             <thead>
-              <tr><th>Day</th><th>Questions</th><th>Visitors</th><th>Returning</th></tr>
+              <tr><th>Day (UTC)</th><th>Questions</th><th>Visitors</th><th>Returning</th></tr>
             </thead>
             <tbody>
               {figures.days.map((day) => (
@@ -52,7 +52,7 @@ export function DashboardPage() {
           <h2>Quality</h2>
           <table aria-label="Outcomes per day">
             <thead>
-              <tr><th>Day</th>{figures.outcome_kinds.map((kind) => <th key={kind}>{label(kind)}</th>)}</tr>
+              <tr><th>Day (UTC)</th>{figures.outcome_kinds.map((kind) => <th key={kind}>{label(kind)}</th>)}</tr>
             </thead>
             <tbody>
               {figures.days.map((day) => (
