@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App";
 
@@ -22,6 +22,61 @@ async function ask(question: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+// The first page asks for its worked example when it opens; these tests have none, and `fetch` sees only the question's calls.
+function stubApi(fetch: (url: string, init?: RequestInit) => Promise<Response>, example?: unknown) {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/example" ? reply(example ? 200 : 404, example ?? { status: "not_found" }) : fetch(url, init));
+}
+
+const example = {
+  id: "ask-example",
+  run_id: "run-example",
+  question: "How did US natural gas storage change in January 2026?",
+  kind: "answer",
+  claims: [{
+    statement: "Working gas in storage fell by 300 Bcf.",
+    citations: [{ ref: "P1.1", quote: "fell by 300 Bcf", title: "Storage report", date: "2026-02-01",
+                  url: "https://www.eia.gov/todayinenergy/detail.php?id=1", publisher: "EIA, Today in Energy" }],
+  }],
+  gap: null,
+  message: null,
+};
+
+test("the first page shows the question box, a worked example, how it works and what is stored", async () => {
+  stubApi(vi.fn(), example);
+  render(<App />);
+  expect(screen.getByLabelText(/your question/i)).toBeInTheDocument();
+  expect(screen.getByText(/kept for 90 days/i)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /how it works/i })).toBeInTheDocument();
+  expect(await screen.findByText(example.question)).toBeInTheDocument();
+  expect(screen.getByText("Working gas in storage fell by 300 Bcf.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Storage report" })).toHaveAttribute("href", example.claims[0].citations[0].url);
+  expect(screen.getByRole("link", { name: /open this example/i })).toHaveAttribute("href", "/answers/ask-example");
+});
+
+test("with no example set, the first page still explains itself", async () => {
+  const fetch = vi.fn();
+  stubApi(fetch);
+  render(<App />);
+  expect(screen.getByRole("heading", { name: /how it works/i })).toBeInTheDocument();
+  // Let the example's 404 arrive before checking that nothing was shown for it.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.queryByText(/example/i)).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("the example gives way to the visitor's own question", async () => {
+  const stream = eventStream();
+  stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response), example);
+  render(<App />);
+  expect(await screen.findByText(example.question)).toBeInTheDocument();
+  await ask("How did US gas stocks change?");
+  expect(screen.queryByText(example.question)).not.toBeInTheDocument();
+  stream.send("end", { status: "failed", message: "Something went wrong." });
+  stream.close();
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+});
+
 // A stream the test feeds one server-sent event at a time, as the API sends them.
 function eventStream() {
   let push!: (chunk: string) => void;
@@ -39,7 +94,7 @@ function eventStream() {
 test("asks, shows each step while the run works, then the answer claim by claim", async () => {
   const stream = eventStream();
   const fetch = vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response);
-  vi.stubGlobal("fetch", fetch);
+  stubApi(fetch);
   render(<App />);
   await ask("How did US gas stocks change?");
   stream.send("progress", { step: "start" });
@@ -68,7 +123,7 @@ test("asks, shows each step while the run works, then the answer claim by claim"
 
 test("a refusal shows its outcome and no steps once the stream ends", async () => {
   const stream = eventStream();
-  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
   render(<App />);
   await ask("Winter 2027?");
   stream.send("answer", { ...answer, kind: "refusal", claims: [], message: "No answer.", gap: "No outlook." });
@@ -84,7 +139,7 @@ test("a refusal shows its outcome and no steps once the stream ends", async () =
 test("a dropped stream is reopened and the finished answer read from it", async () => {
   const first = eventStream();
   const second = eventStream();
-  vi.stubGlobal("fetch", vi.fn()
+  stubApi(vi.fn()
     .mockReturnValueOnce(reply(202, { id: "ask-1" }))
     .mockReturnValueOnce(first.response)
     .mockReturnValueOnce(second.response));
@@ -100,7 +155,7 @@ test("a dropped stream is reopened and the finished answer read from it", async 
 });
 
 test("shows the busy reply when too many questions are running", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(503, { status: "busy", message: "Busy. Please try again shortly." })));
+  stubApi(vi.fn().mockReturnValue(reply(503, { status: "busy", message: "Busy. Please try again shortly." })));
   render(<App />);
   await ask("Anything?");
   expect(await screen.findByRole("status")).toHaveTextContent("Busy. Please try again shortly.");
@@ -108,7 +163,7 @@ test("shows the busy reply when too many questions are running", async () => {
 
 test("shows a plain message when the run failed", async () => {
   const stream = eventStream();
-  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
   render(<App />);
   stream.send("progress", { step: "start" });
   stream.send("end", { status: "failed", message: "Something went wrong." });
@@ -119,7 +174,7 @@ test("shows a plain message when the run failed", async () => {
 
 test("a finished answer gets a copy-link control with its share link, not while it is still arriving", async () => {
   const stream = eventStream();
-  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
   const user = userEvent.setup();
   render(<App />);
   await user.type(screen.getByLabelText(/your question/i), "How did US gas stocks change?");
@@ -136,7 +191,7 @@ test("a finished answer gets a copy-link control with its share link, not while 
 
 test("a failed run gets no copy-link control", async () => {
   const stream = eventStream();
-  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
   render(<App />);
   await ask("Anything?");
   stream.send("end", { status: "failed", message: "Something went wrong." });

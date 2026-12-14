@@ -5,7 +5,10 @@
    (passage IDs are citations, so one that vanishes or changes breaks saved answers and the benchmark). The text
    compared is what an answer can quote: a document summary added to the heading later, as when a summary skipped
    one day is written the next, changes no citation, and blocking it would block every run after;
-3. sanity_searches: each search in sanity_searches.json finds a passage of its publisher;
+3. sanity_searches: each search in sanity_searches.json finds a passage of its publisher. A public publisher with
+   no passages in either index yet (a source added to the registry but not collected, such as boe_database before
+   its first collection) is listed as not collected instead of blocking every run; once it is served, its search
+   must find something;
 4. excluded_publishers: no passage belongs to a publisher the source registry keeps out of the public index.
 
 They read the corpus and the keyword index only, so they cost nothing. The bundle step then checks that the Chroma
@@ -52,13 +55,15 @@ def check_index(new, served_corpus, *, registry=REGISTRY, searches=None):
     with closing(open_corpus(new.corpus)) as db:
         texts = _citable_texts(db)
         publishers = _publishers(db)
-    served = None
+    served, served_publishers = None, set()
     if served_corpus is not None:
         with closing(open_corpus(served_corpus)) as db:
             served = _citable_texts(db)
+            served_publishers = _publishers(db)
     return {"passage_count": _passage_count(texts, served),
             "existing_passages": _existing_passages(texts, served),
-            "sanity_searches": _sanity_searches(new.keywords, searches, public_publishers(registry)),
+            "sanity_searches": _sanity_searches(new.keywords, searches, public_publishers(registry),
+                                                publishers | served_publishers),
             "excluded_publishers": _excluded_publishers(publishers, registry)}
 
 
@@ -98,15 +103,19 @@ def _existing_passages(texts, served):
     return {"compared": len(served)}
 
 
-def _sanity_searches(keywords, searches, public):
+def _sanity_searches(keywords, searches, public, present):
     """Each search, keyword-only, among its publisher's passages. A publisher not public is skipped: whether it is
-    absent is the excluded-publisher check's business."""
-    found, skipped = {}, []
+    absent is the excluded-publisher check's business. A public publisher in neither index (present) is not
+    collected yet and is listed instead of searched."""
+    found, skipped, not_collected = {}, [], []
     with open_keyword_index(keywords) as (model, db):
         for search in searches:
             publisher, query = search["publisher"], search["query"]
             if publisher not in public:
                 skipped.append(publisher)
+                continue
+            if publisher not in present:
+                not_collected.append(publisher)
                 continue
             snapshots = [row[0] for row in db.execute("SELECT snapshot_id FROM releases WHERE source_id=?",
                                                       (publisher,))]
@@ -115,7 +124,7 @@ def _sanity_searches(keywords, searches, public):
             if not hits:
                 raise CheckFailed("sanity_searches", f"the search {query!r} finds no passage of {publisher}.")
             found[publisher] = hits[0].id
-    return {"top_passage": found, "skipped": skipped}
+    return {"top_passage": found, "skipped": skipped, "not_collected": not_collected}
 
 
 def _excluded_publishers(publishers, registry):

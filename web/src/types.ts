@@ -43,10 +43,12 @@ export type RunEvent =
   | { event: "end"; data: End };
 
 // One entry of the Sources page (api/sources.py); licence and credit are null where the registry records none.
+// latest_release is the date of the publisher's latest release in the served index, null before it holds any.
 export type Source = {
   id: string;
   publisher: string;
   licence: string | null;
   credit: string | null;
   terms_url: string | null;
+  latest_release: string | null;
 };

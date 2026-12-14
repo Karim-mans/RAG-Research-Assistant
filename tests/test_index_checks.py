@@ -92,6 +92,24 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(caught.exception.check, "sanity_searches")
         self.assertIn("ons", str(caught.exception))
 
+    def test_a_public_publisher_in_neither_index_is_listed_as_not_collected(self):
+        # boe_database is public before its first collection; its search must not block every run until then.
+        searches = [*SEARCHES, {"publisher": "boe_database", "query": "Official Bank Rate"}]
+        registry = json.loads(self.registry.read_text())
+        registry["sources"].append({"id": "boe_database", "licence": "OGL", "credit": "BoE", "public_index": True})
+        self.registry.write_text(json.dumps(registry))
+        for served in (self.served, None):
+            with self.subTest(served=served):
+                result = checks.check_index(index(self.root / f"new-{served is None}", SERVED), served,
+                                            registry=self.registry, searches=searches)
+                self.assertEqual(result["sanity_searches"]["not_collected"], ["boe_database"])
+        # Once collected, its search runs and must find a passage.
+        passages = {**SERVED, "boe_database:9:0": ("boe_database", "Interest rates rose.")}
+        with self.assertRaises(checks.CheckFailed) as caught:
+            checks.check_index(index(self.root / "collected", passages), self.served, registry=self.registry,
+                               searches=searches)
+        self.assertIn("boe_database", str(caught.exception))
+
     def test_before_any_index_is_served_only_the_searches_and_publishers_are_checked(self):
         result = self.check(SERVED, served=None)
         self.assertEqual(result["existing_passages"], {"compared": 0})
