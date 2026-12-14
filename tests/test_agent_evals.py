@@ -21,6 +21,7 @@ from evals.benchmarks.searches import SEARCHES
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils import nodes
 from scripts.rag_assistant.research_agent.utils.saved_run import read_rows
+from scripts.retrieval.index import archive_index
 
 ARCHIVE = ROOT / "data/eia.sqlite3"
 CATALOG_POINTER = ROOT / "data/eia.bm25s/CURRENT"
@@ -138,7 +139,8 @@ class EvalLoopTests(unittest.TestCase):
             cohere.return_value.rerank.side_effect = lambda **kw: SimpleNamespace(
                 results=[SimpleNamespace(index=0, relevance_score=1.0)])
             rows = eval_all.score(goldens, ["agent_loop_detection", "tool_correctness"], collection,
-                                  archive=Path("/nonexistent/archive.sqlite3"), print_results=False)
+                                  index=archive_index(Path("/nonexistent/archive.sqlite3")),
+                                  print_results=False)
 
         right, wrong = rows
         self.assertEqual([c["name"] for c in right["tool_calls"]], ["search_articles", "search_articles"])

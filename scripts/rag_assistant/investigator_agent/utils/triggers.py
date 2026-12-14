@@ -12,6 +12,7 @@ from filelock import FileLock
 from evals.answer_quality.files import METRICS, THRESHOLD
 from scripts.ingestion.pdf import write_json
 from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, load_saved_run, read_rows
+from scripts.retrieval.index import FULL, saved_index
 from scripts.security_patterns import redact_pii
 
 
@@ -48,19 +49,24 @@ def failed(findings):
     return {key: value for key, value in findings.items() if value["score"] < value["threshold"]}
 
 
-def dispatch(folder, run_id, trigger, *, archive=None, agent=None, **comparison):
+def dispatch(folder, run_id, trigger, *, index=None, agent=None, **comparison):
     """Investigate once per distinct trigger. Studio passes the investigator agent so it can draw it."""
     from ..agent import investigate
 
     comparison = {k: v for k, v in comparison.items() if v is not None}
-    encoded = json.dumps([run_id, trigger, str(archive or ""), comparison], sort_keys=True, default=str)
+    # Keyed by archive as before, so diagnoses saved on the full index are still found; another index
+    # (which may share the archive) adds its name.
+    key = [run_id, trigger, str(index.archive) if index else "", comparison]
+    if index and index.name != FULL.name:
+        key.append(index.name)
+    encoded = json.dumps(key, sort_keys=True, default=str)
     target = folder / "investigations" / (sha256(encoded.encode()).hexdigest() + ".json")
     target.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(target) + ".lock"):
         if target.is_file():
             return json.loads(target.read_text(encoding="utf-8"))
         result = investigate(run_id, json.dumps(trigger, ensure_ascii=False), run_dir=folder,
-                             archive=archive, graph=agent, **comparison)
+                             index=index, graph=agent, **comparison)
         record = {"run_id": run_id, "trigger": trigger, "diagnosis": result.model_dump()}
         write_json(target, record)
         return record
@@ -100,14 +106,15 @@ def metric_trigger(row, limits):
     return trigger
 
 
-def automatic(folder, row, limits, *, agent=None):
+def automatic(folder, row, limits, *, agent=None, index=None):
+    """Investigate a scored row on the given index, or else the one its run answered from."""
     trigger = metric_trigger(row, limits)
     if trigger is None:
         return None
-    return dispatch(folder, row["run_id"], trigger, archive=row.get("archive"), agent=agent)
+    return dispatch(folder, row["run_id"], trigger, index=index or saved_index(row), agent=agent)
 
 
-def feedback(run_id, reason, *, run_dir=None, archive=None, agent=None, **comparison):
+def feedback(run_id, reason, *, run_dir=None, index=None, agent=None, **comparison):
     reason = redact_pii(reason.strip())
     if not reason:
         raise ValueError("Describe what was unsatisfactory about this answer.")
@@ -124,4 +131,4 @@ def feedback(run_id, reason, *, run_dir=None, archive=None, agent=None, **compar
                 if "correctness" in trigger["scores"] and row.get("expected_answer"):
                     trigger["grading_reference"] = redact_pii(row["expected_answer"])
                 break
-    return dispatch(folder, run_id, trigger, archive=archive or saved.archive, agent=agent, **comparison)
+    return dispatch(folder, run_id, trigger, index=index or saved_index(saved.to_row()), agent=agent, **comparison)

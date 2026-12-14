@@ -82,7 +82,7 @@ Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (ove
 
 ## CI and releases
 
-GitHub Actions runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on branch pushes, pull requests, and version tags. To publish the first release, merge the tested changes into `main`, then tag that commit:
+GitHub Actions runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". To publish the first release, merge the tested changes into `main`, then tag that commit:
 
 ```sh
 git switch main

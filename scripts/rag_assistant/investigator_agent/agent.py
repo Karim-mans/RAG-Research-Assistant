@@ -7,6 +7,7 @@ from langchain.agents.structured_output import ToolStrategy
 from langsmith import tracing_context
 
 from scripts.rag_assistant.research_agent.utils.models import llm
+from scripts.retrieval.index import SearchIndex
 
 from scripts.security_patterns import redact_pii
 
@@ -30,9 +31,10 @@ def investigate(run_id: str, reason: str, **options) -> Diagnosis:
 
 def run_investigation(run_id: str, reason: str, *, run_dir: Path | None = None,
                       working_run_id: str | None = None, working_run_dir: Path | None = None,
-                      archive: Path | None = None, graph=None) -> dict:
+                      index: SearchIndex | None = None, graph=None) -> dict:
     """Return the agent's final state: its messages, including tool results, and the Diagnosis.
 
+    index is the one the run answered from (the full index by default); the archive lookups read it.
     graph is the investigator agent to run; it defaults to the one defined above. The evals read the
     messages to check that a diagnosis mentions only refs and searches the investigator actually saw.
     """
@@ -51,7 +53,7 @@ def run_investigation(run_id: str, reason: str, *, run_dir: Path | None = None,
     # Resolve the selected runs locally before making a model call.
     for selected_id, path in exports.items():
         load_trace(path, selected_id)
-    config = {"recursion_limit": 24, "configurable": {"investigator_exports": exports, "investigator_archive": archive,
+    config = {"recursion_limit": 24, "configurable": {"investigator_exports": exports, "investigator_index": index,
                                                       "investigator_lookups": {"left": LOOKUPS}}}
     with tracing_context(enabled=False, parent=False):
         return (graph or agent).invoke({"messages": [("user", message)]}, config=config)
