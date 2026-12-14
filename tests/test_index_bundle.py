@@ -185,3 +185,10 @@ class CommandTests(BundleTest):
             main(["install", "v2", "--store", store, "--root", root, *registry])
             main(["rollback", "--root", root])
         self.assertEqual(bundle.status(self.server), {"current": "v1", "previous": "v2"})
+
+    def test_switching_takes_only_an_installed_version_name(self):
+        bundle.pack(fixture_index(self.root / "mac", {"ons": PASSAGES["ons"]}), self.store, "v1", registry=self.registry)
+        bundle.install(self.store, "v1", self.server, registry=self.registry)
+        with self.assertRaisesRegex(bundle.BundleError, "version name"):
+            bundle.switch(self.server, "../v1")
+        self.assertEqual(bundle.status(self.server)["current"], "v1")

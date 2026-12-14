@@ -23,6 +23,7 @@ import tarfile
 from tempfile import TemporaryDirectory, mkdtemp
 
 import chromadb
+from filelock import FileLock
 
 from scripts.retrieval.corpus import corpus_path, open_corpus
 from scripts.retrieval.keyword import keyword_index_path, open_keyword_index
@@ -89,7 +90,8 @@ class FolderStore:
     def versions(self):
         if not self.path.is_dir():
             return []
-        return sorted(p.name for p in self.path.iterdir() if (p / MANIFEST).is_file())
+        # Unfinished uploads are hidden folders.
+        return sorted(p.name for p in self.path.iterdir() if not p.name.startswith(".") and (p / MANIFEST).is_file())
 
     def put(self, manifest, bundle_file):
         """Publish the bundle and its manifest together; a version is listed only once both are in place."""
@@ -109,10 +111,16 @@ class FolderStore:
         path = self.path / version / MANIFEST
         if not path.is_file():
             raise BundleError(f"Version {version} is not in the bundle store.")
-        return Manifest.from_json(path.read_text())
+        try:
+            return Manifest.from_json(path.read_text())
+        except (ValueError, TypeError) as error:
+            raise BundleError(f"The manifest of {version} is unreadable: {error}") from error
 
     def fetch(self, version, destination):
-        shutil.copyfile(self.path / version / BUNDLE, destination)
+        try:
+            shutil.copyfile(self.path / version / BUNDLE, destination)
+        except FileNotFoundError as error:
+            raise BundleError(f"Version {version} has no bundle file in the store.") from error
 
 
 def _check_version(version):
@@ -153,20 +161,32 @@ def describe(index, version):
     with open_keyword_index(index.keywords) as (model, catalog):
         keyword_count, keyword_digest, _ = _corpus_contents(catalog)
         model_count = model.scores["num_docs"] if model is not None else 0
-    collection_ids = _collection_ids(index.open_collection())
+    collection = index.open_collection()
+    collection_ids = _collection_ids(collection)
     for part, (n, d) in {"keyword index": (keyword_count, keyword_digest),
                          "Chroma collection": (len(collection_ids), _digest(collection_ids))}.items():
         if (n, d) != (count, digest):
             raise BundleError(f"The {part} holds {n:,} passages and the corpus {count:,}, or their IDs differ.")
     if model_count != count:
         raise BundleError(f"The keyword model scores {model_count:,} passages and the corpus holds {count:,}.")
+    _check_vectors(collection, collection_ids)
     return Manifest(version, index.collection, count, digest, tuple(sorted(publishers)))
+
+
+def _check_vectors(collection, ids):
+    """A stored vector must find itself, which IDs alone do not show: the vector index loads and holds it."""
+    if not ids:
+        return
+    probe = collection.get(ids=[ids[-1]], include=["embeddings"])["embeddings"][0]
+    nearest = collection.query(query_embeddings=[probe], n_results=1, include=["distances"])
+    if not nearest["distances"][0] or nearest["distances"][0][0] > 1e-4:
+        raise BundleError("The Chroma collection's vector index does not find a stored vector.")
 
 
 def _check_publishers(publishers, registry):
     excluded = set(publishers) - public_publishers(registry)
     if excluded:
-        raise BundleError(f"The index holds passages of publishers not marked public in the source registry: "
+        raise BundleError(f"The index holds passages of publishers not marked \"public_index\": true in the source registry: "
                           f"{', '.join(sorted(excluded))}. Build the public index without them.")
 
 
@@ -177,9 +197,10 @@ def stage(index, directory):
     target = bundled(directory, index.collection)
     with closing(open_corpus(index.corpus)) as source, closing(sqlite3.connect(target.corpus)) as copy:
         source.backup(copy)
-    generation = index.keywords.read_text().strip()
-    target.keywords.parent.mkdir()
-    shutil.copytree(index.keywords.parent / generation, target.keywords.parent / generation)
+    with FileLock(str(index.keywords) + ".lock"):  # a keyword rebuild cannot delete the generation mid-copy
+        generation = index.keywords.read_text().strip()
+        target.keywords.parent.mkdir()
+        shutil.copytree(index.keywords.parent / generation, target.keywords.parent / generation)
     target.keywords.write_text(generation)
 
     # A fresh store holds only this collection, written compactly, whatever else shares the source store.
@@ -191,6 +212,7 @@ def stage(index, directory):
         copy.add(ids=batch["ids"], embeddings=batch["embeddings"], documents=batch["documents"],
                  metadatas=batch["metadatas"])
         offset += len(batch["ids"])
+    client.close()  # everything on disk before the store is packed or moved
     return target
 
 
@@ -253,8 +275,6 @@ def install(store, version, root, *, registry=REGISTRY):
     """Fetch a bundle, check it against its manifest and only then serve it. The previous bundle is kept."""
     _check_version(version)
     root = Path(root)
-    if (root / "bundles" / version).exists():
-        raise BundleError(f"Bundle {version} is already installed; use switch to serve it.")
     manifest = store.manifest(version)
     if manifest.version != version:
         raise BundleError(f"The manifest under {version} names version {manifest.version}.")
@@ -273,9 +293,12 @@ def activate(root, directory, manifest, *, registry=REGISTRY):
 
     directory must be on the same disk as root, so moving it into place is a rename.
     """
+    _check_version(manifest.version)
+    bundles = Path(root) / "bundles"
+    if (bundles / manifest.version).exists():
+        raise BundleError(f"Bundle {manifest.version} is already installed; use switch to serve it.")
     verify(directory, manifest, registry=registry)
     (Path(directory) / MANIFEST).write_text(manifest.to_json())
-    bundles = Path(root) / "bundles"
     bundles.mkdir(parents=True, exist_ok=True)
     Path(directory).rename(bundles / manifest.version)
     switch(root, manifest.version)
@@ -297,6 +320,7 @@ def _target(root, name):
 
 def switch(root, version):
     """Serve an installed bundle; the one serving until now becomes the previous one. Older bundles are deleted."""
+    _check_version(version)
     root = Path(root)
     if not (root / "bundles" / version / MANIFEST).is_file():
         raise BundleError(f"Bundle {version} is not installed.")
@@ -308,8 +332,8 @@ def switch(root, version):
     _link(root, "current", version)
     keep = {version, current}
     for old in (root / "bundles").iterdir():
-        if old.name not in keep:
-            shutil.rmtree(old)
+        if old.name not in keep and old.is_dir():
+            shutil.rmtree(old, ignore_errors=True)  # the switch is done; a leftover only costs disk
 
 
 def rollback(root):

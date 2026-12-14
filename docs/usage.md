@@ -93,6 +93,20 @@ git push origin v0.1.0
 
 Pushing a `vMAJOR.MINOR.PATCH` tag runs CI on the tagged commit. Once the checks pass, the workflow creates a GitHub Release with generated notes, source archives and the evaluation scorecard from that commit. If uploading the scorecard fails, rerunning the failed job resumes the draft. [Workflow](../.github/workflows/tests.yml)
 
+## Public index bundles
+
+The deployed site answers from the public index, shipped as a versioned bundle: the passage corpus, the current keyword index generation and one Chroma collection, with a manifest of the passage count, a digest of the passage IDs, the publishers and the bundle file's size and digest. Packing refuses any publisher the source registry (`sources.json`) does not mark `"public_index": true`, and it unpacks and checks the bundle before putting it in the store. Where the app runs, a bundle is served only after it matches its manifest; the previous one is kept for rollback, older ones are deleted. The store is a folder for now. No paid API is called, but Chroma reads `OPENAI_API_KEY` to rebuild the collection's embedding function.
+
+```sh
+# On the Mac
+uv run python -m scripts.deploy pack --archive data/public.sqlite3 --collection COLLECTION --store STORE
+# Where the app runs
+uv run python -m scripts.deploy install VERSION --store STORE --root INDEX_ROOT
+uv run python -m scripts.deploy rollback --root INDEX_ROOT   # or: switch VERSION, status
+```
+
+The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts.
+
 ## Security and tracing
 
 The agent screens questions and retrieved text for common instruction overrides and masks common email, formatted phone, SSN, payment-card, and IPv4 patterns. It checks quotes against both the evidence shown to the model and the original source. These rules are heuristic. Names, free-form addresses, and unfamiliar formats may remain. The evaluation judge routes flagged question–passage pairs to local human review. The agent sends screened question and passage text to Cohere and retains original references for citation checks.

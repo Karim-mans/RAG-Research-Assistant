@@ -10,7 +10,9 @@ import argparse
 from datetime import datetime, UTC
 import os
 from pathlib import Path
+import sqlite3
 
+import chromadb
 from dotenv import load_dotenv
 
 from scripts.ingestion.storage import ROOT
@@ -68,3 +70,5 @@ def main(argv=None):
             print("\n".join(f"{name}: {version or 'none'}" for name, version in bundle.status(args.root).items()))
     except bundle.BundleError as error:
         parser.exit(1, f"{error}\n")
+    except (OSError, sqlite3.Error, chromadb.errors.NotFoundError) as error:
+        parser.exit(1, f"Could not read the index or the store: {error}\n")
