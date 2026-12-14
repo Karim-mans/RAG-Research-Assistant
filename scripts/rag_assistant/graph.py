@@ -3,6 +3,7 @@
 rag_assistant: a question runs research → review → investigate (only when a score is below its
 threshold). A reason about an earlier answer goes straight to investigate. When the investigator says
 where the research agent should look, research runs once more with that hint and is reviewed again.
+Every step answers from and investigates the one index the graph is given (the full index by default).
 investigate_answer: the investigate step on its own, for a run ID and a reason.
 
 The research graph and the investigator agent are separate graphs. Each node below names the one it
@@ -71,7 +72,7 @@ def keep_first(first, retry_run_id, trace, error=None):
     return {**steps.saved_answer(first["run_id"]), "review": review, "trace": trace, "kept_first": kept}
 
 
-def pipeline(research_graph, investigator_agent):
+def pipeline(research_graph, investigator_agent, index=None):
     # Check the thresholds before any paid model call.
     limits = thresholds()
 
@@ -81,9 +82,9 @@ def pipeline(research_graph, investigator_agent):
         consumed = {"question": None, "reference_answer": None, "investigation": None, "retry": None}
         try:
             if retry:
-                saved = steps.answer_again(research_graph, retry)
+                saved = steps.answer_again(research_graph, retry, index)
             else:
-                saved = steps.answer(research_graph, state["question"], state.get("reference_answer"))
+                saved = steps.answer(research_graph, state["question"], state.get("reference_answer"), index=index)
         except Exception as error:
             if not retry:
                 raise
@@ -109,10 +110,10 @@ def pipeline(research_graph, investigator_agent):
 
     def investigate(state: AssistantState):
         if state.get("reason"):
-            record = feedback(state["run_id"], state["reason"], agent=investigator_agent)
+            record = feedback(state["run_id"], state["reason"], agent=investigator_agent, index=index)
             update = {"investigation": record, "reason": None}
         else:
-            review = steps.investigate_failures(state["run_id"], state["review"], limits, investigator_agent)
+            review = steps.investigate_failures(state["run_id"], state["review"], limits, investigator_agent, index)
             record = review.get("investigation")
             update = {"review": review}
         retry = steps.retry_request(state["run_id"], record)

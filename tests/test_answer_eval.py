@@ -54,7 +54,7 @@ class AnswerEvaluationTests(unittest.TestCase):
         self.enterContext(patch.dict("os.environ", {"RAG_ANSWER_MODEL": "offline"}))
         archive = self.enterContext(patch.object(collect, "local_collection"))
 
-        def answer(key, case, model, collection, custom):
+        def answer(key, case, model, collection, custom, index=None):
             barrier.wait(timeout=5)
             return {**case, "answer_model": model, "elapsed_seconds": 0.01}
 
@@ -73,7 +73,7 @@ class AnswerEvaluationTests(unittest.TestCase):
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.dict("os.environ", {"RAG_ANSWER_MODEL": "offline"}))
         self.enterContext(patch.object(collect, "local_collection"))
-        answer = lambda key, case, *_: {**case, "answer_model": "offline", "elapsed_seconds": 0.01}  # noqa: E731
+        answer = lambda key, case, *_, **__: {**case, "answer_model": "offline", "elapsed_seconds": 0.01}  # noqa: E731
         with patch.object(collect, "collect_answer", side_effect=answer), patch.object(collect, "Pacer") as pacer:
             collect.collect_cases(cases, folder, checkpoint=False, custom=True, concurrency=2, pace=25)
         pacer.assert_called_once_with(25)
