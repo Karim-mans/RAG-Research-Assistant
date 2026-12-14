@@ -49,10 +49,12 @@ class Claim(Citation):
 class Finish(BaseModel):
     claims: list[Claim]
     limitation: str | None = Field(description=(
-        "Null when the answer is complete. Otherwise the part left unanswered: what is missing and why the evidence "
-        "cannot settle it, such as inputs the question leaves unspecified or a source that predates the outcome "
-        "asked about. The claims still report what the evidence does establish. It is printed as the answer's "
-        "Evidence gap line."))
+        "Null unless a gap changes how the visitor should read the answer: a part of the question the evidence does "
+        "not answer, a forecast where the question asks for an outcome, or an answer that assumes a place or period "
+        "the question does not state. Then say what is missing and why the evidence cannot settle it, such as inputs "
+        "the question leaves unspecified or a source that predates the outcome asked about. Null for caveats the "
+        "claims already make plain. The claims still report what the evidence does establish. It is printed as the "
+        "answer's Evidence gap line."))
 
 
 @dataclass
