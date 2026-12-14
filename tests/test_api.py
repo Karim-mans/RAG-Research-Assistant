@@ -801,7 +801,7 @@ class LogPrivacyTests(ApiCase):
 class ServerLoggingTests(unittest.TestCase):
     def test_the_server_runs_without_an_access_log(self):
         with patch("api.__main__.uvicorn.run") as run, patch("api.__main__.create_app"), \
-                patch("sys.argv", ["api"]), patch("api.__main__.load_dotenv"):
+                patch("sys.argv", ["api"]), patch("api.__main__.load_dotenv"), patch("api.__main__.threading.Thread"):
             api_main()
         self.assertIs(run.call_args.kwargs["access_log"], False)
 
