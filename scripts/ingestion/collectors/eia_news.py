@@ -53,7 +53,7 @@ def feed_articles(read, feed_url, archive_url):
     items = ElementTree.fromstring(read(feed_url)).findall("./channel/item")
     if not items:
         raise ValueError("The RSS feed contains no items")
-    fallback = {}
+    archives = {}
     for item in items:
         try:
             published = parsedate_to_datetime(item.findtext("pubDate", ""))
@@ -62,15 +62,23 @@ def feed_articles(read, feed_url, archive_url):
             published = None
         title = " ".join(item.findtext("title", "").split())
         url = article_url(feed_url, item.findtext("link", ""))
+        if published is not None:
+            # The archive is authoritative: feed links can lack an ID or carry the wrong one
+            # (on 2026-12-14 the 25 November item linked the 24 November article).
+            if published.year not in archives:
+                try:
+                    archives[published.year] = archive_articles(read, archive_url, published.year)
+                except ValueError:
+                    # A new year's archive can still be empty. The feed link stands, and the article's own
+                    # date is checked against the feed's when it is read.
+                    archives[published.year] = []
+            matches = {u for d, t, u in archives[published.year] if (d, t) == (published.date(), title)}
+            if len(matches) == 1:
+                url = matches.pop()
         if not url:
             if published is None:
                 raise ValueError(f"RSS item has neither a usable date nor an ID: {title}")
-            if published.year not in fallback:
-                fallback[published.year] = archive_articles(read, archive_url, published.year)
-            matches = {u for d, t, u in fallback[published.year] if (d, t) == (published.date(), title)}
-            if len(matches) != 1:
-                raise ValueError(f"Cannot resolve RSS item {published} {title}")
-            url = matches.pop()
+            raise ValueError(f"Cannot resolve RSS item {published} {title}")
         yield published, title, url
 
 

@@ -42,5 +42,8 @@ def collect(run):
             roots = page.xpath('//*[@id="article"]') or page.xpath("//main") or page.xpath("//body")
             doc = document("fed", url, f"{title} — {meeting_day}", day, kind)
             extract_body(doc, roots)
+            # Cloudflare re-encodes email links with a new key on every request, so keeping them would save
+            # an unchanged page as a new revision each time it is collected.
+            doc["links"] = [ref for ref in doc["links"] if "/cdn-cgi/l/email-protection" not in ref["url"]]
             doc["meeting_ended_on"] = meeting_day.isoformat()
             run.save(doc, raw)

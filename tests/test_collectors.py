@@ -13,7 +13,7 @@ from scripts.ingestion.collectors import bls, eia_news, eia_steo, fed, ons
 from scripts.ingestion.collectors.ons import read_bulletin
 from scripts.ingestion.common import Collection
 from scripts.ingestion.evidence import unprepared_files
-from scripts.ingestion.storage import asset_path, prepare_database, store_asset
+from scripts.ingestion.storage import asset_path, prepare_database, store_article, store_asset
 
 
 class CollectorTest(unittest.TestCase):
@@ -167,6 +167,20 @@ class CollectorTest(unittest.TestCase):
             self.assertEqual(original.read_bytes(), b"edition one")
             self.assertEqual(revised.read_bytes(), b"edition two")
             self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 2)
+
+    def test_a_field_the_collector_no_longer_derives_is_not_a_revision_when_the_page_markup_varies(self):
+        bulletin = "https://www.ons.gov.uk/bulletins/consumerpriceinflation/october2026"
+        new = {"source": "ons", "url": bulletin, "title": "CPI", "published_on": "2026-11-18",
+               "paragraphs": ["CPI rose by 3.6%."], "tables": [], "visuals": [], "links": [],
+               "metadata": {"document_id": "ons:october2026", "published_at": None}}
+        legacy = dict(new, annual_rates={"CPI": {"percent": 3.6}})
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            self.assertTrue(store_article(db, legacy, b"<script>token-1</script>"))
+            # The publisher's page carries a new script token on every request.
+            self.assertFalse(store_article(db, new, b"<script>token-2</script>"))
+            self.assertTrue(store_article(db, dict(new, paragraphs=["CPI rose by 3.7%."]), b"<script>token-3</script>"))
+            self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0], 2)
 
     def test_repeated_asset_registration_keeps_the_original_record(self):
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:

@@ -10,6 +10,9 @@ from urllib.parse import urljoin
 from ..common import clean_text, source_entry, parse_html
 
 
+# Seconds between requests: FRASER's robots.txt asks for a crawl delay of 10.
+REQUEST_INTERVAL = 10
+
 FRASER_FILES = "https://fraser.stlouisfed.org/files/docs/publications/bls/newsreleases/cpi/"
 MONTH = re.compile(r"\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b", re.I)
 
