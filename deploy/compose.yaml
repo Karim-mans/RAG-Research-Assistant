@@ -29,6 +29,11 @@ services:
       # Passed through from the environment, never given a value here.
       OPENAI_API_KEY:
       COHERE_API_KEY:
+      # The model gateway (dashboard 06): unset, the API calls OpenAI and Cohere itself with the keys above. Set
+      # RAG_GATEWAY_URL=http://gateway:4000 and start the "gateway" profile to send every call through it; the API
+      # then authenticates with RAG_GATEWAY_KEY and needs no provider key (docs/gateway.md).
+      RAG_GATEWAY_URL:
+      RAG_GATEWAY_KEY:
     volumes:
       - ${RAG_DATA:-rag-data}:/srv/rag
     expose:
@@ -64,8 +69,54 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Room for spec 5: a `gateway` service (self-hosted LiteLLM) on this network with no published ports, and the
-  # dashboard behind the proxy (see the Caddyfile).
+  # The self-hosted LiteLLM gateway: it holds the provider keys and costs every call (deploy/gateway/config.yaml).
+  # Started only with the "gateway" profile (COMPOSE_PROFILES=gateway). No published ports: only the API reaches it.
+  gateway:
+    profiles: [gateway]
+    # Pinned: v1.113.4 (released 2026-12-13), by tag and digest.
+    image: ghcr.io/berriai/litellm:v1.113.4@sha256:81d3e9bd0f7f2009b8da0fcf2c047f8b83b1dabbd040e62db613cb43ea597bed
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      # Passed through, never given a value in a file. Compose cannot require them for one profile alone, but the
+      # gateway will not start without a master key, nor the database without a password.
+      LITELLM_MASTER_KEY:
+      LITELLM_SALT_KEY:
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:-}@gateway-db:5432/litellm
+      OPENAI_API_KEY:
+      COHERE_API_KEY:
+      # Errors only: no per-request lines.
+      LITELLM_LOG: ERROR
+    volumes:
+      - ./gateway/config.yaml:/app/config.yaml:ro
+    expose:
+      - "4000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:4000/health/liveliness', timeout=5).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 60s
+    depends_on:
+      gateway-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The gateway's own database: keys, budgets and the spend log (model, tokens and cost per call; no prompts).
+  gateway-db:
+    profiles: [gateway]
+    image: postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD:-}
+    volumes:
+      - gateway-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "litellm", "-d", "litellm"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+    restart: unless-stopped
 
 networks:
   default:
@@ -78,3 +129,4 @@ volumes:
   rag-data:
   caddy-data:
   caddy-config:
+  gateway-db:

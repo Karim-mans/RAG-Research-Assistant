@@ -17,7 +17,9 @@ from .utils.prompts import agent_system_prompt
 from .utils.tools import LOOKUPS, TOOLS, answers_file
 
 agent = create_agent(
-    model=llm.model_copy(update={"max_tokens": 5000}),
+    # Its messages are returned and can be saved, so they carry no response headers (the gateway's cost, but also the
+    # provider's account headers); its calls are not costed per run.
+    model=llm.model_copy(update={"max_tokens": 5000, "include_response_headers": False}),
     tools=TOOLS,
     system_prompt=agent_system_prompt,
     response_format=ToolStrategy(Diagnosis),

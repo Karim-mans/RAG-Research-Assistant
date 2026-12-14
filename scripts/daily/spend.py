@@ -12,8 +12,9 @@ count is what is charged. The run's summary client does not retry, so one call i
 retry a batch it was charged for once. A run killed before it saves its record is not counted. Each of these can
 pass the cap by at most a call or a run, which at about $0.005 a day is far below it.
 
-This is a stopgap for the self-hosted gateway (specs 4 and 5), which does not exist yet. Once it does, send these calls
-through it with an ingestion key whose daily budget is the cap, and let it refuse them; this module then goes away.
+This is a stopgap for the self-hosted gateway (docs/gateway.md). Embeddings already go through it when RAG_GATEWAY_URL is
+set; once summaries do too and an ingestion key carries this cap as its daily budget, let the gateway refuse them and
+retire this module.
 """
 
 from dataclasses import dataclass, field

@@ -1,0 +1,40 @@
+# The self-hosted LiteLLM gateway (deploy/compose.yaml, profile "gateway"). It holds the provider keys, costs every
+# call and answers the app at http://gateway:4000 on the compose network; nothing outside reaches it. Checked against
+# LiteLLM v1.113.4 and its docs on 2026-12-14 (docs/gateway.md). Nothing here is secret: keys are read from the
+# gateway container's environment (os.environ/...).
+#
+# The app asks for these model names; any other is refused, so a bug cannot reach a dearer model. To turn on the
+# escalation model (RAG_ESCALATION_MODEL), add it here first.
+model_list:
+  - model_name: gpt-6-luna
+    litellm_params:
+      model: openai/gpt-6-luna
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: text-embedding-3-small
+    litellm_params:
+      model: openai/text-embedding-3-small
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: rerank-v5.0-pro
+    litellm_params:
+      model: cohere/rerank-v5.0-pro
+      api_key: os.environ/COHERE_API_KEY
+
+litellm_settings:
+  # Prompts, evidence and answers never go to a logging callback (none is configured either). The request header
+  # that would undo this is honoured only for keys whose metadata allows it, and no key here does.
+  turn_off_message_logging: true
+  json_logs: true
+  # Dashboard 07 adds the daily budget here (max_budget and budget_duration: "1d"), equal to the visitors' spend cap.
+
+router_settings:
+  # Dashboard 07: a fallback route would go here (fallbacks: [{"gpt-6-luna": ["<second model>"]}]). None is
+  # configured: there is one provider, and an OpenAI outage gives visitors a "try again later" message instead.
+  num_retries: 0  # the app's clients already retry; a gateway retry would be billed again without the app knowing
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  # The spend log keeps each call's model, tokens and cost, never its prompt or reply (also LiteLLM's default).
+  store_prompts_in_spend_logs: false
+  # A provider error's details can quote the request, so errors are not written to the database.
+  disable_error_logs: true

@@ -3,8 +3,8 @@
 Its own SQLite file (RAG_API_EVENT_STORE), apart from the archive and the run store. Ingestion never writes the
 question events here; the daily run writes its own table, ingestion_runs, in the same file (scripts/daily/report.py).
 A row holds the anonymised visitor ID (api/visitors.py), never an address, and the question as the run saved it,
-redacted. Timings, tokens and models are read from the saved run, and the cost is estimated from its tokens until
-the gateway reports real cost.
+redacted. Timings, tokens, models and costs are read from the saved run: each call's cost is the one the model
+gateway reported (scripts/gateway.py), else an estimate from its tokens (run_figures.run_cost).
 
 Writing an event never fails the visitor's question: an error is logged, without the question, and dropped.
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 import sqlite3
 
 from scripts.rag_assistant.research_agent.utils.question_checks import REFUSED_OUTCOMES, saved_question
-from scripts.rag_assistant.research_agent.utils.run_figures import cost, steps, tokens
+from scripts.rag_assistant.research_agent.utils.run_figures import run_cost, steps, tokens
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
 logger = logging.getLogger(__name__)
@@ -39,17 +39,21 @@ CREATE TABLE IF NOT EXISTS events (
     input_tokens INTEGER,
     cached_tokens INTEGER,
     output_tokens INTEGER,
-    cost_usd REAL,                -- estimated from the tokens; None when a model has no price
+    cost_usd REAL,                -- the sum of cost_by_model
     models TEXT,                  -- JSON: the models called, in order of first use
-    escalated TEXT                -- why the run used the stronger model (citation_repair or retry), or None
+    escalated TEXT,               -- why the run used the stronger model (citation_repair or retry), or None
+    cost_by_model TEXT,           -- JSON: dollars per model, reranker and embedder included
+    unpriced_calls INTEGER        -- calls with no cost from the gateway and no price, left out of cost_usd
 )
 """
+# Columns added after the table was first created, with their types; a store made earlier gains them on opening.
+ADDED_COLUMNS = {"cost_by_model": "TEXT", "unpriced_calls": "INTEGER"}
 
 # What the visitor got. An evidence gap is a cited answer with a gap line; out of scope is apart from refusals.
 OUTCOMES = ("cited_answer", "evidence_gap", "refusal", "citation_failure", "out_of_scope", "capped", "error")
 # Saved-run outcomes the visitor reads as a refusal, kept as the event's refusal_kind.
 REFUSALS = {"insufficient_evidence", *REFUSED_OUTCOMES} - {"out_of_scope"}
-JSON_COLUMNS = ("steps", "models")
+JSON_COLUMNS = ("steps", "models", "cost_by_model")
 
 
 def _now():
@@ -70,13 +74,14 @@ def outcome_of(run: SavedRun) -> str:
 def run_event(visitor: str, ask_id: str, run: SavedRun) -> dict:
     """The event of a finished run."""
     calls, outcome = run.model_call_log or [], outcome_of(run)
-    used = tokens(calls)
+    used, spent = tokens(calls), run_cost(run)
     return {"event": "error" if outcome == "error" else "question", "visitor": visitor, "ask_id": ask_id,
             "run_id": run.run_id, "question": run.question, "outcome": outcome,
             "refusal_kind": run.outcome if outcome == "refusal" else None,
             "error": run.outcome if outcome == "error" else None, "seconds": run.elapsed_seconds,
             "steps": steps(run), "input_tokens": used["input"], "cached_tokens": used["cached"],
-            "output_tokens": used["output"], "cost_usd": cost(calls),
+            "output_tokens": used["output"], "cost_usd": spent["total"], "cost_by_model": spent["by_model"],
+            "unpriced_calls": spent["unpriced_calls"],
             "models": list(dict.fromkeys(c["model"] for c in calls if c["model"])), "escalated": run.escalated}
 
 
@@ -98,6 +103,10 @@ class EventStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute(SCHEMA)
+            present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
+            for column, kind in ADDED_COLUMNS.items():
+                if column not in present:
+                    db.execute(f"ALTER TABLE events ADD COLUMN {column} {kind}")
 
     @contextmanager
     def _connect(self):
@@ -146,15 +155,21 @@ class EventStore:
 
 
 def read_only_events(path: Path) -> list[dict]:
-    """The UTC day, visitor and outcome of every event, for the dashboard: the store is opened read-only, so a
-    reader can never change it. A store not yet created has no events."""
+    """The UTC day, visitor, outcome and costs of every event, for the dashboard: the store is opened read-only, so
+    a reader can never change it. A store not yet created has no events."""
     if not Path(path).is_file():
         return []
     db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     try:
+        # A store the API has not opened since costs by model were added lacks those columns: read them as empty.
+        present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
+        added = ", ".join(column if column in present else f"NULL AS {column}" for column in ADDED_COLUMNS)
         # `at` is written in UTC (_now), so its first ten characters are the UTC day.
-        return [dict(row) for row in db.execute("SELECT substr(at, 1, 10) AS day, visitor, outcome FROM events "
-                                                "ORDER BY id")]
+        rows = [dict(row) for row in db.execute(f"SELECT substr(at, 1, 10) AS day, visitor, outcome, cost_usd, {added} "
+                                                "FROM events ORDER BY id")]
     finally:
         db.close()
+    for row in rows:
+        row["cost_by_model"] = json.loads(row["cost_by_model"]) if row["cost_by_model"] else {}
+    return rows

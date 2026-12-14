@@ -18,6 +18,7 @@ from langsmith import trace, tracing_context
 from langsmith.utils import tracing_is_enabled
 from openai import APIError
 
+from scripts.gateway import metering
 from scripts.retrieval.search import NO_EDITION
 from scripts.security_patterns import evidence_for_model
 
@@ -73,8 +74,9 @@ class RetrievedContext(BaseCallbackHandler):
 class ModelUsage:
     """Tokens sum only calls with provider-reported usage, including tool calls.
 
-    calls keeps one record per call (model, seconds, input, output and cached tokens) for the saved run; a token
-    count the provider did not report stays None.
+    calls keeps one record per call (model, seconds, input, output and cached tokens, and the dollars the gateway
+    reported) for the saved run; a figure that was not reported stays None. service_calls holds the run's reranks and
+    embeddings with their cost (scripts.gateway.charge), apart from the model calls the counts above describe.
     """
 
     model_calls: int = 0
@@ -83,12 +85,13 @@ class ModelUsage:
     output_tokens: int = 0
     model_ms: float = 0.0
     calls: list = field(default_factory=list)
+    service_calls: list = field(default_factory=list)
 
     @contextmanager
     def measure_call(self, model=None):
         self.model_calls += 1
         self.calls.append({"model": model, "seconds": None, "input_tokens": None, "output_tokens": None,
-                           "cached_tokens": None})
+                           "cached_tokens": None, "cost_usd": None})
         started = perf_counter()
         try:
             yield
@@ -106,17 +109,21 @@ class ModelUsage:
             self.calls[-1].update(input_tokens=inputs, output_tokens=outputs,
                                   cached_tokens=cached if isinstance(cached, int) else None)
 
-    def add_call(self, model, seconds, inputs, outputs):
+    def record_cost(self, dollars):
+        """Keep the gateway's cost of the call measure_call just timed (None: not reported)."""
+        self.calls[-1]["cost_usd"] = dollars
+
+    def add_call(self, model, seconds, inputs, outputs, dollars=None):
         """Count a call made outside measure_call (the scope check, on its own thread). Its seconds overlap the
         run's other calls, so they stay out of model_ms."""
         self.model_calls += 1
         self.calls.append({"model": model, "seconds": seconds, "input_tokens": None, "output_tokens": None,
-                           "cached_tokens": None})
+                           "cached_tokens": None, "cost_usd": dollars})
         self.record_tokens(inputs, outputs)
 
     def totals(self):
         """The counts without the per-call records, for the content-free run summary."""
-        return {key: value for key, value in asdict(self).items() if key != "calls"}
+        return {key: value for key, value in asdict(self).items() if key not in ("calls", "service_calls")}
 
     def call(self, method, **kwargs):
         with self.measure_call(kwargs.get("model")):
@@ -178,7 +185,8 @@ def agent_run(model):
     run = AgentRun(model)
     try:
         # Keep prompts, tool arguments and evidence out of automatic graph traces.
-        with tracing_context(enabled=False, parent=False):
+        # The run's reranks and embeddings report their cost to its meter from inside the search.
+        with tracing_context(enabled=False, parent=False), metering(run.usage.service_calls):
             yield run
     except APIError:
         run.outcome = "provider_error"

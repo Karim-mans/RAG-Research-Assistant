@@ -1,4 +1,4 @@
-"""The monitoring dashboard's API: use and quality figures read from the event store, for Karim only.
+"""The monitoring dashboard's API: use, quality and money figures read from the event store, for Karim only.
 
 Every dashboard endpoint needs the password held in the server's secrets (RAG_API_DASHBOARD_PASSWORD), sent in the
 X-Dashboard-Password header, never in the URL, where it would reach logs and history. Unset, the dashboard refuses
@@ -6,7 +6,7 @@ every request. The store is opened read-only, so nothing here can change it.
 """
 
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import hmac
 from pathlib import Path
 
@@ -40,9 +40,29 @@ def by_day(events: list[dict]) -> list[dict]:
         for event in day_events:
             outcomes[event["outcome"]] = outcomes.get(event["outcome"], 0) + 1
         days.append({"day": day, "questions": len(day_events), "visitors": len(visitors),
-                     "returning_visitors": len(visitors & seen), "outcomes": outcomes})
+                     "returning_visitors": len(visitors & seen), "outcomes": outcomes, **money(day_events)})
         seen |= visitors
     return days
+
+
+def money(events: list[dict]) -> dict:
+    """What a day's questions cost: the spend, the spend by model, and the cost per question that ran (a capped
+    question or a run that raised has no cost and is not averaged in). unpriced_calls counts calls left out of the
+    spend because neither the gateway nor a price list gave them a cost."""
+    costed = [event for event in events if event["cost_usd"] is not None]
+    spend = round(sum(event["cost_usd"] for event in costed), 6)
+    by_model = defaultdict(float)
+    for event in costed:
+        for model, dollars in event["cost_by_model"].items():
+            by_model[model] += dollars
+    return {"spend_usd": spend, "questions_costed": len(costed),
+            "cost_per_question_usd": round(spend / len(costed), 6) if costed else None,
+            "spend_by_model": {model: round(dollars, 6) for model, dollars in sorted(by_model.items())},
+            "unpriced_calls": sum(event["unpriced_calls"] or 0 for event in costed)}
+
+
+def utc_today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def _every_day(grouped) -> list[str]:
@@ -59,4 +79,6 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None) -> None
     def dashboard(request: Request):
         if not allowed(request, password):
             return JSONResponse({"status": "refused", "message": REFUSED}, status_code=401)
-        return {"outcome_kinds": list(OUTCOMES), "days": by_day(read_only_events(event_store))}
+        events, today = read_only_events(event_store), utc_today()
+        return {"outcome_kinds": list(OUTCOMES), "days": by_day(events),
+                "today": {"day": today, **money([event for event in events if event["day"] == today])}}
