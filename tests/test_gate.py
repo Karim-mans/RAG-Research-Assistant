@@ -56,15 +56,20 @@ class GateRunTests(unittest.TestCase):
             "question b": saved("b", cited=GAP),
             "question c": saved("c", outcome="insufficient_evidence"),
             "question d": saved("d", outcome="citation_failure"),
+            "question e": saved("e", outcome="security_decline"),
+            "question f": saved("f", outcome="empty_index"),
         })
-        summary = run.run_gate(cases("a", "b", "c", "d"), self.folder, answer)
+        summary = run.run_gate(cases("a", "b", "c", "d", "e", "f"), self.folder, answer)
         rows = read_rows(self.folder / "results.jsonl")
+        # A declined question is a refusal to the visitor; an empty index answers nothing, so it is rerun as an error.
         self.assertEqual([(r["id"], r["outcome"]) for r in rows],
-                         [("a", "cited_answer"), ("b", "evidence_gap"), ("c", "refusal"), ("d", "citation_failure")])
-        self.assertEqual(summary["outcomes"], {"cited_answer": 1, "evidence_gap": 1, "refusal": 1,
-                                               "citation_failure": 1, "error": 0})
+                         [("a", "cited_answer"), ("b", "evidence_gap"), ("c", "refusal"), ("d", "citation_failure"),
+                          ("e", "refusal"), ("f", "error")])
+        self.assertEqual(rows[5]["error"], "empty_index")
+        self.assertEqual(summary["outcomes"], {"cited_answer": 1, "evidence_gap": 1, "refusal": 2,
+                                               "citation_failure": 1, "error": 1})
         self.assertEqual([(r.id, r.run_id) for r in read_saved_runs(self.folder / "answers.jsonl")],
-                         [("a", "a"), ("b", "b"), ("c", "c"), ("d", "d")])
+                         [("a", "a"), ("b", "b"), ("c", "c"), ("d", "d"), ("e", "e"), ("f", "f")])
         self.assertTrue((self.folder / "summary.json").is_file())
 
     def test_waits_are_reported_per_step_and_in_total_with_the_median_against_the_target(self):
@@ -126,15 +131,16 @@ class GateRunTests(unittest.TestCase):
     def test_rerunning_errors_asks_only_the_errored_questions_and_updates_the_folder(self):
         run.run_gate(cases("a", "b", "c"), self.folder,
                      FakeAnswer({"question a": saved("a", cited=CITED), "question b": ConnectionError("provider down"),
-                                 "question c": saved("c", outcome="citation_failure")}))
+                                 "question c": saved("c", outcome="citation_failure")}), settings={"index": "full"})
         again = FakeAnswer({"question b": saved("b2", cited=GAP)})
-        again.scripted["question b"].id = "b2"  # run_question names a run by its run ID
         summary = run.rerun_errors(self.folder, again)
         self.assertEqual(again.asked, ["question b"])
         rows = read_rows(self.folder / "results.jsonl")
         self.assertEqual([(r["id"], r["outcome"], r["run_id"]) for r in rows],
                          [("a", "cited_answer", "a"), ("b", "evidence_gap", "b2"), ("c", "citation_failure", "c")])
         self.assertEqual((summary["errors"], summary["answered"]), ([], 3))
+        # The rerun keeps the run's settings, so its errors are answered from the same index.
+        self.assertEqual(summary["index"], "full")
         self.assertEqual(run.read_summary(self.folder), summary)
         self.assertEqual([(r.id, r.run_id) for r in read_saved_runs(self.folder / "answers.jsonl")],
                          [("a", "a"), ("c", "c"), ("b", "b2")])
