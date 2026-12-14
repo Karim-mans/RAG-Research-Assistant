@@ -6,11 +6,14 @@ const NO_ANSWER: Record<Exclude<Answer["kind"], "answer">, string> = {
   citation_failure: "The answer's quotes could not be checked, so it is not shown",
   out_of_scope: "Outside what this assistant does",
   declined: "This question was not answered",
+  clarify: "One more detail is needed",
 };
 
 export function AnswerView({ answer }: { answer: Answer }) {
   return (
     <article className="answer" aria-label="Answer">
+      {/* A question answered after a clarifying question shows the visitor's reply above the answer. */}
+      {answer.detail_reply && <p className="asked-about">Asked about: {answer.detail_reply}</p>}
       {answer.kind === "answer" ? (
         <ol className="claims">
           {answer.claims.map((claim, i) => (
