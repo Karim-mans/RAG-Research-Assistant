@@ -230,3 +230,10 @@ __marimo__/
 
 # Generated DeepEval session files
 /.deepeval/
+
+# The API's local run store
+/api/runs/
+
+# The web page's packages and build
+/web/node_modules/
+/web/dist/

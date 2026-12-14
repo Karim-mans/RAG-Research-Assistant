@@ -1,0 +1,53 @@
+"""What the page shows of a saved run: its claims with their citations, its evidence gap, or why there is no answer.
+
+Only the verified answer leaves the API. The run's evidence, prompts and model calls stay in the run store.
+"""
+
+from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+from scripts.retrieval import refs
+from scripts.sources.publishers import PUBLISHERS
+
+
+def answer_view(run: SavedRun) -> dict:
+    """The page's answer. `kind` is answer, refusal, citation_failure or declined; only an answer has claims."""
+    cited = run.cited_answer()
+    claims = cited.claims if cited else []
+    view = {"run_id": run.run_id, "question": run.question, "kind": _kind(run, claims),
+            "claims": [], "gap": cited.gap if cited else None, "message": None}
+    if view["kind"] != "answer":
+        # A refusal's text may end with its gap line, which the page shows on its own.
+        view["message"] = INSUFFICIENT if view["kind"] == "refusal" else run.actual_answer
+        return view
+    publishers = _publishers(run)
+    view["claims"] = [{"statement": claim["statement"],
+                       "citations": [_citation(c, cited.sources.get(c["ref"], {}), publishers)
+                                     for c in claim["citations"]]}
+                      for claim in claims]
+    return view
+
+
+def _kind(run, claims):
+    if claims:
+        return "answer"
+    if run.outcome == "citation_failure":
+        return "citation_failure"
+    if run.outcome == "insufficient_evidence":
+        return "refusal"
+    # A declined question, an empty index and the like: the run's own text says why.
+    return "declined"
+
+
+def _publishers(run):
+    """Publisher name by passage ref, from the passages the run was shown."""
+    return {ref: PUBLISHERS.get(passage.get("source_id"), passage.get("source_id"))
+            for ref, passage in run.passages().items()}
+
+
+def _citation(citation, source, publishers):
+    ref = citation["ref"]
+    # An expansion (P1.4-context) is a reading of a shown passage, so it takes that passage's publisher.
+    parsed = refs.parse(ref)
+    publisher = publishers.get(ref) or (publishers.get(parsed.passage_ref) if parsed else None)
+    return {"ref": ref, "quote": citation["quote"], "title": source.get("title"), "date": source.get("date"),
+            "url": source.get("url"), "publisher": publisher}
