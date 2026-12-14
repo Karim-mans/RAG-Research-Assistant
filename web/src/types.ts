@@ -119,6 +119,21 @@ export type Routing = {
   by_reason: Record<string, { escalated: number; cited: number }>;
 };
 
+// A daily ingestion run as its report step recorded it; step and reason name what stopped a run that did not succeed.
+export type IngestionRun = {
+  version: string | null;
+  day: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  status: string;
+  step: string | null;
+  reason: string | null;
+  documents_added: number | null;
+  passages_embedded: number | null;
+  spend_usd: number | null;
+  added: Record<string, { documents?: number; checked?: number; files?: number }>;
+};
+
 export type Dashboard = {
   outcome_kinds: string[];
   days: DashboardDay[];
@@ -126,5 +141,6 @@ export type Dashboard = {
   speed: { overall: Waits; steps: Record<string, Waits> };
   service: Service;
   routing: Routing;
+  ingestion: { last: IngestionRun | null; failures: IngestionRun[] };
   feedback: FeedbackReview[];
 };
