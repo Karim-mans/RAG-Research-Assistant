@@ -58,6 +58,50 @@ class RefusalTests(DashboardCase):
         self.assertIn("days", self.dashboard(self.client()))
 
 
+class LockoutTests(DashboardCase):
+    """Five wrong passwords within ten minutes lock the dashboard for ten minutes, for everyone (Karim's default,
+    2026-12-14): a guesser who changes address gains nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1000.0
+        self.enterContext(patch("api.dashboard.monotonic", lambda: self.now))
+
+    def guess(self, client, password="guess", path="/api/dashboard"):
+        return client.get(path, headers={PASSWORD_HEADER: password})
+
+    def test_five_wrong_passwords_lock_out_even_the_right_one_until_ten_minutes_pass(self):
+        client = self.client()
+        for _ in range(4):
+            self.assertEqual(self.guess(client).status_code, 401)
+        with self.assertLogs("api.dashboard", "WARNING") as logs:
+            self.assertEqual(self.guess(client).status_code, 401)
+            self.assertEqual(self.guess(client, PASSWORD).status_code, 429)
+            self.assertEqual(self.guess(client, PASSWORD, "/api/dashboard/feedback/export").status_code, 429)
+        # The lockout is logged once, without the password tried or anyone's address.
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn("guess", logs.output[0])
+        self.assertNotIn("testclient", logs.output[0])
+        self.now += 9 * 60
+        self.assertEqual(self.guess(client, PASSWORD).status_code, 429)
+        self.now += 61
+        self.assertIn("days", self.dashboard(client))
+
+    def test_wrong_passwords_spread_over_more_than_ten_minutes_do_not_lock_it(self):
+        client = self.client()
+        for _ in range(4):
+            self.guess(client)
+        self.now += 10 * 60 + 1
+        self.assertEqual(self.guess(client).status_code, 401)
+        self.assertIn("days", self.dashboard(client))
+
+    def test_a_request_without_a_password_is_not_counted_as_a_guess(self):
+        client = self.client()
+        for _ in range(6):
+            self.assertEqual(client.get("/api/dashboard").status_code, 401)
+        self.assertIn("days", self.dashboard(client))
+
+
 class FigureTests(DashboardCase):
     def add_fixture_week(self):
         # 10 Dec: A asks twice, B once. 11 Dec: A again (returning), C's run errors. 12 Dec: nobody.

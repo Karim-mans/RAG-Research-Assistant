@@ -2,16 +2,20 @@
 
 Every dashboard endpoint needs the password held in the server's secrets (RAG_API_DASHBOARD_PASSWORD), sent in the
 X-Dashboard-Password header, never in the URL, where it would reach logs and history. Unset, the dashboard refuses
-every request. The store is opened read-only, so nothing here can change it.
+every request. Five wrong passwords within ten minutes lock it for ten minutes, for everyone, the right password
+included (`Lockout`). The store is opened read-only, so nothing here can change it.
 """
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 import hmac
 import json
+import logging
 import math
 from pathlib import Path
 from statistics import median
+import threading
+from time import monotonic
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -21,14 +25,43 @@ from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from .events import (OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback, read_only_health,
                      read_only_ingestion)
 
+logger = logging.getLogger(__name__)
+
 PASSWORD_HEADER = "X-Dashboard-Password"
 REFUSED = "The dashboard needs its password."
+LOCKED = "Too many wrong passwords. The dashboard is locked for a few minutes; try again later."
+WRONG_PASSWORDS = 5  # within GUESS_WINDOW_SECONDS lock the dashboard (Karim's default, 2026-12-14)
+GUESS_WINDOW_SECONDS = 10 * 60
+LOCKOUT_SECONDS = 10 * 60
 
 
 def allowed(request: Request, password: str | None) -> bool:
     """Whether the request carries the password; compared in constant time, so timing reveals nothing of it."""
     given = request.headers.get(PASSWORD_HEADER, "")
     return bool(password) and hmac.compare_digest(given.encode(), password.encode())
+
+
+class Lockout:
+    """Counts wrong passwords across every visitor, so a guesser who changes address gains nothing; the cost is that a
+    guesser can keep Karim out too, of this page only. Kept in memory: the API is one process, and a restart, which
+    clears it, is no faster than waiting."""
+
+    def __init__(self):
+        self.wrong, self.until, self.lock = [], 0.0, threading.Lock()
+
+    def locked(self) -> bool:
+        with self.lock:
+            return monotonic() < self.until
+
+    def wrong_password(self) -> None:
+        with self.lock:
+            now = monotonic()
+            self.wrong = [at for at in self.wrong if now - at < GUESS_WINDOW_SECONDS] + [now]
+            if len(self.wrong) >= WRONG_PASSWORDS:
+                self.wrong, self.until = [], now + LOCKOUT_SECONDS
+                # No address and no password: only that it happened.
+                logger.warning("Dashboard locked for %d minutes after %d wrong passwords.", LOCKOUT_SECONDS // 60,
+                               WRONG_PASSWORDS)
 
 
 def by_day(events: list[dict], feedback=(), totals=None) -> list[dict]:
@@ -190,10 +223,23 @@ def load_feedback_export(text: str) -> list[dict]:
 
 def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, spend_against_cap) -> None:
     """Add the dashboard's routes to the API. Kept here rather than in create_app, so later sections land in this file."""
+    lockout = Lockout()
+
+    def refusal(request: Request) -> JSONResponse | None:
+        """The reply to a request the dashboard turns away, or None to let it in. While locked even the right password
+        is refused. A request with no password at all is not a guess and is not counted."""
+        if lockout.locked():
+            return JSONResponse({"status": "locked", "message": LOCKED}, status_code=429)
+        if allowed(request, password):
+            return None
+        if request.headers.get(PASSWORD_HEADER):
+            lockout.wrong_password()
+        return JSONResponse({"status": "refused", "message": REFUSED}, status_code=401)
+
     @app.get("/api/dashboard")
     def dashboard(request: Request):
-        if not allowed(request, password):
-            return JSONResponse({"status": "refused", "message": REFUSED}, status_code=401)
+        if refused := refusal(request):
+            return refused
         events, feedback, today = read_only_events(event_store), read_only_feedback(event_store), utc_today()
         return {"outcome_kinds": list(OUTCOMES),
                 "days": by_day(events, feedback, read_only_day_totals(event_store)),
@@ -208,7 +254,7 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, s
 
     @app.get("/api/dashboard/feedback/export")
     def export_feedback(request: Request):
-        if not allowed(request, password):
-            return JSONResponse({"status": "refused", "message": REFUSED}, status_code=401)
+        if refused := refusal(request):
+            return refused
         return Response(feedback_export(read_only_feedback(event_store), runs), media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="feedback-{utc_today()}.json"'})
