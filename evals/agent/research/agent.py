@@ -19,9 +19,9 @@ DESCRIPTIONS = {
 }
 
 
-def run(question, collection, archive=None):
+def run(question, collection, index=None):
     """Return the answer without its source list, and every tool call the agent made before answering."""
-    saved = run_question(question, collection=collection, archive=archive, callbacks=[CallbackHandler()])
+    saved = run_question(question, index=index, collection=collection, callbacks=[CallbackHandler()])
     calls = [ToolCall(name=c["name"], input_parameters=c["args"], description=DESCRIPTIONS.get(c["name"]))
              for c in saved.tool_calls if c["name"] != "finish_answer"]
     cited = saved.cited_answer()

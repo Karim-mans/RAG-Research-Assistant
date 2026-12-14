@@ -8,6 +8,7 @@ from unittest.mock import patch
 from langsmith import tracing_context
 
 from scripts.rag_assistant.investigator_agent.utils import tools
+from scripts.retrieval.index import SearchIndex
 
 
 class DiagnosticToolsTest(unittest.TestCase):
@@ -237,7 +238,7 @@ class ArchiveLookupTest(unittest.TestCase):
 
     def setUp(self):
         from scripts.retrieval.corpus import Passage, save_corpus
-        from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+        from scripts.retrieval.keyword import build_keyword_index
 
         root = Path(self.enterContext(TemporaryDirectory()))
         self.archive = root / "eia.sqlite3"
@@ -255,10 +256,12 @@ class ArchiveLookupTest(unittest.TestCase):
                    for sid, source, day, title, period, text in docs]
         corpus = root / "eia.passages.sqlite3"
         save_corpus(corpus, records)
-        build_keyword_index(keyword_index_path(self.archive), corpus)
+        # A named index whose keyword index is not where the archive's full index keeps it.
+        self.index = SearchIndex("public", self.archive, root / "public.bm25s" / "CURRENT", "public", root / "chroma")
+        build_keyword_index(self.index.keywords, corpus)
 
     def config(self, left=3):
-        return {"configurable": {"investigator_archive": self.archive, "investigator_lookups": {"left": left}}}
+        return {"configurable": {"investigator_index": self.index, "investigator_lookups": {"left": left}}}
 
     def test_catalog_lists_editions_so_a_missing_month_is_visible(self):
         found = tools.browse_catalog.invoke({"publisher": "bls", "published_from": "2025-10-01"}, config=self.config())

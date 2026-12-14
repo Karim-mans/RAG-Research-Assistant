@@ -50,8 +50,8 @@ def main():
                       concurrency=args.concurrency, pace=args.pace)
 
 
-def collect_answer(case_id, case, model, collection, custom, *, archive=None):
-    saved = run_question(case["question"], collection=collection, archive=archive, model=model)
+def collect_answer(case_id, case, model, collection, custom, *, index=None):
+    saved = run_question(case["question"], index=index, collection=collection, model=model)
     # A benchmark question's labels describe the question, not the run.
     labels = {}
     if "split" in case and not custom:
@@ -60,8 +60,9 @@ def collect_answer(case_id, case, model, collection, custom, *, archive=None):
                    labels=labels).to_row()
 
 
-def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, archive=None, model=None, pace=0):
-    """Collect every unanswered case. pace is the minimum number of seconds between two question starts."""
+def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, index=None, model=None, pace=0):
+    """Collect every unanswered case on an index (the full one by default). pace is the minimum number of
+    seconds between two question starts."""
     model = model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
     # DeepEval uses string case names, including for numeric IDs in custom datasets.
     by_id = {str(case.get("id", i)): case for i, case in enumerate(cases, 1)}
@@ -88,15 +89,14 @@ def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, archive=
     if remaining and any(row.get("rerank_model") != RERANK_MODEL for row in saved.values()):
         raise ValueError("This checkpoint uses a different retrieval pipeline. Start a fresh evaluation directory.")
     if remaining:
-        collection = local_collection(archive.parent / "chroma") if archive else local_collection()
-        archive_arg = {"archive": archive} if archive else {}
+        collection = local_collection(index)
         save_lock = Lock()
         pacer = Pacer(pace)
 
         def collect_and_save(key):
             case = by_id[key]
             pacer.wait()
-            row = collect_answer(case.get("id", key), case, model, collection, custom, **archive_arg)
+            row = collect_answer(case.get("id", key), case, model, collection, custom, index=index)
             with save_lock:
                 saved[key] = row
                 if checkpoint:

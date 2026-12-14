@@ -122,6 +122,8 @@ A run calls OpenAI and Cohere for every answer, the faithfulness judge for live 
 
 `--workers N` runs N questions at once as threads that share one copy of the index; use it with a production Cohere key and `--pace 0`.
 
+`--index NAME` runs every step (research, review, investigation, retry) on a named index instead of the full one, and records the name in each saved run and in `summary.json`.
+
 One run is a noisy measure of a single question: in the latest release run, 9 of the 20 questions passed in some repeats and failed in others. Two single runs therefore cannot be compared question by question. `--repeats N` runs the selected questions N times in one command. Each repeat keeps its own `results.jsonl`, `live/` and `summary.json` in `run-1/`, `run-2/` and so on, and the top-level `summary.json` combines them: per question, how many repeats passed on the first and on the final answer; the mean, minimum and maximum final pass count across repeats; and which questions passed every time, failed every time, or flipped. A question that errored in a repeat is counted over the repeats where it was graded. With the default of one repeat the folder keeps the flat layout above.
 
 ```sh
