@@ -9,14 +9,16 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 import hmac
 import json
+import math
 from pathlib import Path
+from statistics import median
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
-from .events import OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback
+from .events import OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback, read_only_health
 
 PASSWORD_HEADER = "X-Dashboard-Password"
 REFUSED = "The dashboard needs its password."
@@ -70,6 +72,78 @@ def money(events: list[dict]) -> dict:
             "unpriced_calls": sum(event["unpriced_calls"] or 0 for event in costed)}
 
 
+def waits(seconds: list[float]) -> dict:
+    """How many waits, their median and the slow case: the 95th percentile by nearest rank, so it is a real wait."""
+    if not seconds:
+        return {"count": 0, "median_seconds": None, "p95_seconds": None}
+    ordered = sorted(seconds)
+    return {"count": len(ordered), "median_seconds": median(ordered),
+            "p95_seconds": ordered[math.ceil(0.95 * len(ordered)) - 1]}
+
+
+def speed(events: list[dict]) -> dict:
+    """How long visitors waited, over every run that ran (a capped question or a run that raised has no wait), and
+    how long each kind of step took (model call or search), counting each step of each run."""
+    ran = [event for event in events if event["seconds"] is not None]
+    by_step = defaultdict(list)
+    for event in ran:
+        for step in event["steps"]:
+            by_step[step["step"]].append(step["seconds"])
+    return {"overall": waits([event["seconds"] for event in ran]),
+            "steps": {step: waits(seconds) for step, seconds in sorted(by_step.items())}}
+
+
+def throughput(events: list[dict]) -> dict:
+    """Questions asked (capped ones included, as on the daily rows) a day and an hour, averaged over every day from
+    the first event to the last, and the busiest clock hour."""
+    days = len(_every_day({event["day"] for event in events}))
+    hours = defaultdict(int)
+    for event in events:
+        hours[event["at"][:13]] += 1  # `at` is ISO in UTC: its first 13 characters are the hour
+    busiest = max(sorted(hours), key=hours.get, default=None)
+    return {"questions": len(events), "days": days,
+            "per_day": round(len(events) / days, 3) if days else None,
+            "per_hour": round(len(events) / (days * 24), 3) if days else None,
+            "busiest_hour": {"hour": busiest, "questions": hours[busiest]} if busiest else None}
+
+
+def runs(events: list[dict]) -> list[dict]:
+    """The questions that reached a run: a capped one was turned away before it ran."""
+    return [event for event in events if event["outcome"] != "capped"]
+
+
+def error_rate(events: list[dict]) -> dict:
+    """The share of runs that failed. A capped question never ran, so it is neither a run nor an error."""
+    ran = runs(events)
+    errors = sum(event["outcome"] == "error" for event in ran)
+    return {"ran": len(ran), "errors": errors, "error_rate": round(errors / len(ran), 3) if ran else None}
+
+
+def uptime(checks: list[dict]) -> dict:
+    """The share of recorded health checks that passed, and the last check, so a silence (no checks lately) shows."""
+    passed = sum(check["ok"] for check in checks)
+    last = checks[-1] if checks else None
+    return {"checks": len(checks), "passed": passed, "uptime": round(passed / len(checks), 4) if checks else None,
+            "last_check": last and last["at"], "last_ok": last and last["ok"]}
+
+
+CITED = ("cited_answer", "evidence_gap")  # an evidence gap is a cited answer with a gap line
+
+
+def routing(events: list[dict]) -> dict:
+    """How often a run escalated to the stronger model, by why (citation_repair or retry), and how many of those runs
+    ended in a cited answer."""
+    ran = runs(events)
+    escalated = [event for event in ran if event["escalated"]]
+    by_reason = defaultdict(lambda: {"escalated": 0, "cited": 0})
+    for event in escalated:
+        by_reason[event["escalated"]]["escalated"] += 1
+        by_reason[event["escalated"]]["cited"] += event["outcome"] in CITED
+    return {"ran": len(ran), "escalated": len(escalated),
+            "cited": sum(event["outcome"] in CITED for event in escalated),
+            "by_reason": dict(sorted(by_reason.items()))}
+
+
 def utc_today() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
@@ -110,7 +184,10 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs) -
         return {"outcome_kinds": list(OUTCOMES),
                 "days": by_day(events, feedback, read_only_day_totals(event_store)),
                 "today": {"day": today, **money([event for event in events if event["day"] == today])},
-                "feedback": feedback}
+                "speed": speed(events),
+                "service": {"throughput": throughput(events), "errors": error_rate(events),
+                            "uptime": uptime(read_only_health(event_store))},
+                "routing": routing(events), "feedback": feedback}
 
     @app.get("/api/dashboard/feedback/export")
     def export_feedback(request: Request):

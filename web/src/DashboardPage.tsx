@@ -11,6 +11,14 @@ const label = (kind: string) => kind.charAt(0).toUpperCase() + kind.slice(1).rep
 // "2026-12-10T09:00:00+00:00" as "2026-12-10 09:00" (UTC).
 const minute = (at: string) => at.slice(0, 16).replace("T", " ");
 
+// Seconds to at most one decimal place, or a dash when nothing ran.
+const seconds = (value: number | null) => (value === null ? "–" : `${Math.round(value * 10) / 10} s`);
+
+// A share as a whole percentage, or a dash when there is nothing to divide.
+const percent = (share: number | null) => (share === null ? "–" : `${Math.round(share * 1000) / 10}%`);
+
+const STEP_NAMES: Record<string, string> = { model: "Model call", search: "Search" };
+
 // Saves the export through a temporary link, so the password stays in a header rather than a download URL.
 async function download(password: string) {
   const url = URL.createObjectURL(await exportFeedback(password));
@@ -80,6 +88,49 @@ export function DashboardPage() {
             </tbody>
           </table>
           {figures.days.length === 0 && <p>No questions recorded yet.</p>}
+          <h2>Speed</h2>
+          <table aria-label="Wait">
+            <thead>
+              <tr><th>Step</th><th>How many</th><th>Median</th><th>Slow case (95th percentile)</th></tr>
+            </thead>
+            <tbody>
+              {[["Whole question", figures.speed.overall] as const,
+                ...Object.entries(figures.speed.steps).map(([step, waits]) => [STEP_NAMES[step] ?? label(step), waits] as const)]
+                .map(([name, waits]) => (
+                  <tr key={name}>
+                    <th scope="row">{name}</th><td>{waits.count}</td>
+                    <td>{seconds(waits.median_seconds)}</td><td>{seconds(waits.p95_seconds)}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          <h2>Service</h2>
+          <table aria-label="Service">
+            <tbody>
+              <tr><th scope="row">Questions a day</th><td>{figures.service.throughput.per_day ?? "–"}</td></tr>
+              <tr><th scope="row">Questions an hour</th><td>{figures.service.throughput.per_hour ?? "–"}</td></tr>
+              <tr>
+                <th scope="row">Busiest hour (UTC)</th>
+                <td>{figures.service.throughput.busiest_hour
+                  ? `${figures.service.throughput.busiest_hour.hour.replace("T", " ")}:00, ${figures.service.throughput.busiest_hour.questions} questions`
+                  : "–"}</td>
+              </tr>
+              <tr>
+                <th scope="row">Error rate</th>
+                <td>{percent(figures.service.errors.error_rate)} ({figures.service.errors.errors} of {figures.service.errors.ran} runs)</td>
+              </tr>
+              <tr>
+                <th scope="row">Uptime</th>
+                <td>{percent(figures.service.uptime.uptime)} ({figures.service.uptime.passed} of {figures.service.uptime.checks} health checks)</td>
+              </tr>
+              <tr>
+                <th scope="row">Last health check (UTC)</th>
+                <td>{figures.service.uptime.last_check
+                  ? `${minute(figures.service.uptime.last_check)}, ${figures.service.uptime.last_ok ? "passed" : "failed"}`
+                  : "–"}</td>
+              </tr>
+            </tbody>
+          </table>
           <h2>Money</h2>
           <table aria-label="Spend today">
             <tbody>
@@ -108,6 +159,21 @@ export function DashboardPage() {
                   <td>{day.cost_per_question_usd === null ? "–" : dollars(day.cost_per_question_usd)}</td>
                   <td>{Object.entries(day.spend_by_model).map(([model, amount]) => `${model} ${dollars(amount)}`).join(", ")}</td>
                 </tr>
+              ))}
+            </tbody>
+          </table>
+          <h2>Routing</h2>
+          <table aria-label="Escalations">
+            <thead>
+              <tr><th>Reason</th><th>Escalated</th><th>Ended cited</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">All (of {figures.routing.ran} runs)</th>
+                <td>{figures.routing.escalated}</td><td>{figures.routing.cited}</td>
+              </tr>
+              {Object.entries(figures.routing.by_reason).map(([reason, counts]) => (
+                <tr key={reason}><th scope="row">{label(reason)}</th><td>{counts.escalated}</td><td>{counts.cited}</td></tr>
               ))}
             </tbody>
           </table>

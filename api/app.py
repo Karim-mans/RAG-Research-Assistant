@@ -438,20 +438,28 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def list_sources():
         return {"sources": source_list(index)}
 
+    def healthy():
+        if not opening.acquire(blocking=False):
+            return False
+        try:
+            open_once()
+            return True
+        except Exception:
+            logger.exception("The %s index could not be loaded", index.name)
+            return False
+        finally:
+            opening.release()
+
     @app.get("/api/health")
     def health():
         # Healthy only once the index is loaded, so a deploy is not healthy until it can answer. A failed load is
         # retried on the next check; the error goes to the log, not to the caller.
         # A probe never waits for a load in progress: it says unavailable at once rather than tie up a thread.
-        if not opening.acquire(blocking=False):
+        # Each result is recorded for the dashboard's uptime.
+        ok = healthy()
+        event_store.record_health(ok)
+        if not ok:
             return JSONResponse({"status": "unavailable", "index": index.name}, status_code=503)
-        try:
-            open_once()
-        except Exception:
-            logger.exception("The %s index could not be loaded", index.name)
-            return JSONResponse({"status": "unavailable", "index": index.name}, status_code=503)
-        finally:
-            opening.release()
         return {"status": "ok", "index": index.name}
 
     add_dashboard(app, settings.event_store, settings.dashboard_password, store)

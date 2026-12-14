@@ -6,6 +6,8 @@ figures for it (day_totals) and its rows are deleted, anonymous visitor IDs incl
 dashboard's figures for an old day are unchanged but a visitor back after 90 days counts as new. Shared answer links stay up after 90 days (Karim,
 2026-12-14), so a cited answer's saved run is kept; the API serves the job once a day (api/__main__.py).
 
+Old health checks are deleted too: they hold no text, but a row per probe would grow without end.
+
 Running it again changes nothing: it only touches text that is still there.
 """
 
@@ -41,7 +43,7 @@ def reduce_old_records(event_store: Path, run_store: Path, now: datetime | None 
     """Remove text older than KEEP_DAYS from both stores; how many rows lost text, by kind."""
     now = now or datetime.now(timezone.utc)
     before = cutoff(now)
-    removed = {"questions": 0, "feedback": 0, "days_rolled_up": 0}
+    removed = {"questions": 0, "feedback": 0, "health_checks": 0, "days_rolled_up": 0}
     if Path(event_store).is_file():
         EventStore(event_store)  # a store from before feedback or day totals gains their tables
         with closing(sqlite3.connect(event_store, timeout=10)) as db, db:
@@ -50,6 +52,8 @@ def reduce_old_records(event_store: Path, run_store: Path, now: datetime | None 
             removed["feedback"] = db.execute(
                 "UPDATE feedback SET question = NULL, reason = NULL WHERE at < ? "
                 "AND (question IS NOT NULL OR reason IS NOT NULL)", (before,)).rowcount
+            # Health checks hold no text, but one every few seconds would grow without end; uptime covers 90 days.
+            removed["health_checks"] = db.execute("DELETE FROM health_checks WHERE at < ?", (before,)).rowcount
         removed["days_rolled_up"] = roll_up_old_days(Path(event_store), before[:10])
     return {**removed, **reduce_run_store(Path(run_store), before, now)}
 

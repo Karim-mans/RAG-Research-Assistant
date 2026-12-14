@@ -118,6 +118,16 @@ class EventTextTests(RetentionCase):
         self.assertEqual(self.questions(), before)
 
 
+class HealthCheckTests(RetentionCase):
+    def test_health_checks_older_than_90_days_are_deleted_so_uptime_covers_the_last_90_days(self):
+        with sqlite3.connect(self.events) as db:
+            db.executemany("INSERT INTO health_checks (at, ok) VALUES (?, ?)", [(OLD, 0), (OLD, 1), (RECENT, 1)])
+        self.assertEqual(self.reduce()["health_checks"], 2)
+        uptime = self.dashboard()["service"]["uptime"]
+        self.assertEqual((uptime["checks"], uptime["uptime"]), (1, 1.0))
+        self.assertEqual(self.reduce()["health_checks"], 0)
+
+
 class FeedbackTextTests(RetentionCase):
     def add_feedback(self, at, reason):
         with sqlite3.connect(self.events) as db:
