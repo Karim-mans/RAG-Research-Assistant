@@ -13,6 +13,9 @@
 9. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest.
 
+Summaries and embeddings are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
+it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
+
 The run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
 previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
 failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
@@ -34,6 +37,7 @@ from filelock import FileLock, Timeout
 import tiktoken
 
 from scripts.daily.checks import CheckFailed, check_index
+from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.deploy import bundle
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
@@ -100,12 +104,16 @@ def new_version(paths, now):
 class Steps:
     """The steps of one run, as methods named in STEPS. Each returns what it did, for the record.
 
-    Tests pass a fake embedder and summary client, and fake collectors through the collector modules.
+    spend_cap is ingestion's daily spend cap in dollars, with no default (cli.py reads it from its setting); `run`
+    sets the budget from it once it holds the archive. Tests pass a fake embedder and summary client, and fake
+    collectors through the collector modules.
     """
 
-    def __init__(self, paths, *, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
+    def __init__(self, paths, *, spend_cap, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
                  summary_client=None, sanity_searches=None):
         self.paths = paths
+        self.spend_cap = spend_cap
+        self.budget = None
         self.today = today or date.today()
         self.sources = sources
         self.registry = registry
@@ -150,9 +158,10 @@ class Steps:
     def summarize(self):
         if self.summary_client is None:
             from openai import OpenAI
-            self.summary_client = OpenAI()
+            self.summary_client = OpenAI(max_retries=0)  # a retried call would be billed but charged once
         encoding = tiktoken.encoding_for_model(MODEL)
-        return {source: summarize_source(self.paths.archive, source, self.summary_client, encoding)
+        client = MeteredResponses(self.summary_client, self.budget, encoding)
+        return {source: summarize_source(self.paths.archive, source, client, encoding)
                 for source in SUMMARIZED if source in self.sources}
 
     def export(self):
@@ -162,7 +171,8 @@ class Steps:
         return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus)}
 
     def embed(self):
-        added, skipped = embed_corpus(self.chroma(), self.corpus, self.embedder)
+        metered = MeteredEmbeddings(self.budget, MODEL, tiktoken.encoding_for_model(MODEL))
+        added, skipped = embed_corpus(self.chroma(), self.corpus, self.embedder, metered)
         return {"embedded": added, "already_embedded": skipped}
 
     def public_index(self):
@@ -211,15 +221,18 @@ def coverage(paths):
 
 
 def run(steps):
-    """Run every step in order, stopping at the first failure, and save the record. Returns the record.
+    """Run every step in order, stopping at the first failure or at the spend cap, and save the record.
 
-    The record is saved even if the run is interrupted, which it then reports as such.
+    Returns the record, whose status is succeeded, failed or capped. It is saved even if the run is interrupted,
+    which it then reports as such.
     """
-    record = {"version": steps.version, "started_at": datetime.now(UTC).isoformat(), "status": "interrupted",
-              "steps": []}
+    record = {"version": steps.version, "day": steps.today.isoformat(), "started_at": datetime.now(UTC).isoformat(),
+              "status": "interrupted", "steps": []}
     with archive_lock(steps.paths.archive):
+        # Read once the archive is held, so a run that ended just before this one is counted.
+        steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today))
         try:
-            failed = False
+            failed = capped = False
             for name in STEPS:
                 if failed:
                     record["steps"].append({"step": name, "outcome": "not run"})
@@ -229,6 +242,9 @@ def run(steps):
                 entry = {"step": name}
                 try:
                     entry.update(outcome="ok", detail=getattr(steps, name)())
+                except CapReached as error:
+                    failed = capped = True
+                    entry.update(outcome="capped", error=str(error))
                 except (Exception, SystemExit) as error:  # summarizing exits when the archive lacks its table
                     failed = True
                     entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
@@ -237,11 +253,12 @@ def run(steps):
                         entry["failed_check"] = error.check
                 entry["seconds"] = round(perf_counter() - started, 2)
                 record["steps"].append(entry)
-            record["status"] = "failed" if failed else "succeeded"
+            record["status"] = "capped" if capped else "failed" if failed else "succeeded"
             if not failed:
                 record["coverage"] = steps.coverage
         finally:
             record["added"] = steps.added
+            record["spend"] = steps.budget.record()
             record["ended_at"] = datetime.now(UTC).isoformat()
             steps.paths.records.mkdir(parents=True, exist_ok=True)
             (steps.paths.records / f"{steps.version}.json").write_text(json.dumps(record, indent=2, default=str))
