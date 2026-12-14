@@ -6,6 +6,9 @@
 !scripts/**
 !api/
 !api/**
+!evals/__init__.py
+!evals/answer_quality/__init__.py
+!evals/answer_quality/files.py
 api/runs/
 **/__pycache__/
 **/*.pyc
