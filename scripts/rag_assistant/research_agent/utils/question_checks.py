@@ -2,7 +2,8 @@
 
 Cheapest first: the length cap, then (once they exist) the visitor limit and the global spend cap, then the
 instruction-override screen. Personal data is redacted after these, and the scope check runs alongside the first
-search. Each refusal is a named outcome on the saved run, so refusals can be counted by kind.
+search. Each refusal is a named outcome on the saved run, so refusals can be counted by kind. A visitor's feedback
+reason passes the same checks before it reaches the investigator (`feedback_refusal`).
 """
 
 from collections.abc import Callable
@@ -57,6 +58,24 @@ REFUSED_OUTCOMES = frozenset({*(check.outcome for check in CHECKS), "out_of_scop
 def refusal(question: str, prompt: str) -> Check | None:
     """The first check, in order, that refuses the question; None when it passes them all."""
     return next((check for check in CHECKS if check.refuses(question, prompt)), None)
+
+
+# A visitor's feedback reason is sent to the investigator, so it passes the same checks in the same order and is
+# redacted the same way (see triggers.feedback). Only what the visitor is told differs.
+FEEDBACK_ANSWERS = {
+    "over_length": f"Please shorten your feedback to under {MAX_QUESTION_CHARS:,} characters.",
+    "security_decline": "Please describe what was wrong with the answer.",
+}
+
+
+def feedback_refusal(reason: str) -> dict | None:
+    """The declined outcome and its message when a feedback reason fails a check; None when it passes them all."""
+    # A reason has no added hint, so it is both the visitor's words and the whole prompt.
+    check = refusal(reason, reason)
+    if check is None:
+        return None
+    # A check added later without feedback wording falls back to the question's message.
+    return {"outcome": check.outcome, "answer": FEEDBACK_ANSWERS.get(check.outcome, check.answer)}
 
 
 def saved_question(question: str) -> str:

@@ -1,0 +1,995 @@
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:atom="http://www.w3.org/2005/Atom"
+	xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+	xmlns:slash="http://purl.org/rss/1.0/modules/slash/"
+	>
+
+<channel>
+	<title>Economic policy Publications - House of Commons Library</title>
+	<atom:link href="https://commonslibrary.parliament.uk/topic/economy-business/economy-economy/economic-policy/feed/" rel="self" type="application/rss+xml" />
+	<link>https://commonslibrary.parliament.uk/topic/economy-business/economy-economy/economic-policy/</link>
+	<description>A research and information service based in the UK Parliament</description>
+	<lastBuildDate>Mon, 14 Dec 2026 17:47:48 +0000</lastBuildDate>
+	<language>en-GB</language>
+	<sy:updatePeriod>
+	hourly	</sy:updatePeriod>
+	<sy:updateFrequency>
+	1	</sy:updateFrequency>
+	
+
+<image>
+	<url>https://commonslibrary.parliament.uk/content/uploads/2026/04/UKP-OCo-Portcullis-OCo-Regular-Size-OCo-Commons-Green-OCo-RGB.svg</url>
+	<title>Economic policy Publications - House of Commons Library</title>
+	<link>https://commonslibrary.parliament.uk/topic/economy-business/economy-economy/economic-policy/</link>
+	<width>32</width>
+	<height>32</height>
+</image> 
+	<item>
+		<title>Household debt: statistics and impact on economy</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/cbp-7584/</link>
+		
+		<dc:creator><![CDATA[Alex Adcock]]></dc:creator>
+		<pubDate>Mon, 14 Dec 2026 10:25:33 +0000</pubDate>
+				<guid isPermaLink="false">https://local.parliament.uk/research-briefings/cbp-7584/</guid>
+
+					<description><![CDATA[This briefing provides statistics and forecasts for household debt, guidance on how to interpret debt statistics and analysis on how debt effects the economy. ]]></description>
+										<content:encoded><![CDATA[<p>Household debt is money borrowed by individuals, usually from banks or financial institutions. This includes mortgages, personal loans, student loans and credit card balances.</p>
+<h2>Trends in household debt</h2>
+<p><a href="https://www.ons.gov.uk/economy/grossdomesticproductgdp/timeseries/cvzi/ukea?referrer=search&amp;searchTerm=cvzi">Total household debt in the UK rose sharply from the late 1990s up until the financial crisis began in 2008</a>. Debt as a proportion of household income rose from 87% in 1996 to 157% at its peak in 2008.</p>
+<p>During the 2008/09 recession, banks were much more reluctant to lend money and consumers were less inclined to take on credit. As a result, the household debt-to-income ratio fell to 133% by late 2015. Starting in early 2016, growth in household debt levels accelerated, leading to the debt-to-income ratio to increase to 136% in Q4 2017, before falling to 132% in late 2019.</p>
+<p>During the covid-19 pandemic, total household debt and the debt-to-income ratio rose slowly, driven by rising mortgage debt but tempered by consumers repaying unsecured debt. From Q2 2022, the debt-to-income ratio started falling, reaching 116.5% in Q2 2026, partly due to higher interest rates.</p>
+<p><img decoding="async" style="width: 2288px;" title="Time series chart showing household debt to income ratio: Household debt as a % of aggregate UK disposable household income. The debt to income ratio rose between 2000 and 2007, then gradually fell." src="https://researchbriefings.files.parliament.uk/documents/CBP-7584/assets/c2d5e5f3-499c-432d-a12f-5c8367127ff0.png" alt="Time series chart showing household debt to income ratio: Household debt as a % of aggregate UK disposable household income. The debt to income ratio rose between 2000 and 2007, then gradually fell." data-resource-file-id="80611"/></p>
+<p>Source: ONS, National accounts series&nbsp;<a href="https://www.ons.gov.uk/economy/grossdomesticproductgdp/timeseries/cvzi/ukea">CVZI</a></p>
+<h3>The rising cost of living</h3>
+<p><a href="https://www.jrf.org.uk/cost-of-living/jrfs-cost-of-living-tracker-winter-2025">People are using savings and debt to pay for essentials because of the rising cost of living.</a> An Office for National Statistics survey shows that of the 64% of adults who saw an increase in their cost of living in October 2026 compared with the month before, <a href="https://www.ons.gov.uk/peoplepopulationandcommunity/wellbeing/datasets/publicopinionsandsocialtrendsgreatbritainhouseholdfinances">16% reported using more credit than usual</a> as a result.</p>
+<p>Debt advice charities like <a href="https://www.stepchange.org/policy-and-research/personal-debt-statistics-in-the-uk.aspx">Stepchange</a> and <a href="https://public.flourish.studio/story/1634399/">Citizens Advice</a> both saw the number of debt clients reach a record level in March 2026, before falling. The Joseph Rowntree Foundation found that in October 2026, 4.2 million households with the bottom 40% of household income had borrowed to pay for essentials like electricity bills and food.</p>
+<h2>Interest rates</h2>
+<p>The interest rate set by the Bank of England is an important factor in determining borrowing costs. The Bank of England regularly increased interest rates from December 2021 to August 2023 in response to high inflation. The rate was then cut in 2024 and 2025, reaching 3.75% in December 2025.</p>
+<p>The Bank of England raised interest rates for the first time since August 2023 in November 2026, to 4.0%,<a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/november-2026#:~:text=Global%20energy%20prices%20have%20continued%20to%20rise%20from%20an%20already%20elevated%20level."> in response to the conflict in the Middle East and the effect on global energy prices</a>.</p>
+<p>The Bank of England said it would &ldquo;continue to monitor closely&rdquo; energy prices and their effect on wages and prices and &ldquo;<a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/november-2026">adjust the Bank Rate as necessary to ensure CPI inflation returns to the 2% target in the medium term</a>&rdquo;.</p>
+<h2>Who holds debt?</h2>
+<p><a href="https://www.fca.org.uk/financial-lives/financial-lives-2024">Around 84% of UK adults had some form of credit or loan in the 12 months to May 2024</a>. Excluding debt which is not regulated by the FCA (like student loans, loans from friends and family and buy now pay later) and excluding transactors (adults who hold credit cards but pay the full statement balance every month), 48% of UK adults held some form of credit or loan in May 2024.</p>
+<p>Those aged 35-54 are most likely to hold consumer credit, with 60% of 35&ndash;44-year-olds and 58% of 45 to 54 year olds doing so, compared with 22% of those aged 75 and over.</p>
+<p><a href="https://www.ons.gov.uk/peoplepopulationandcommunity/personalandhouseholdfinances/incomeandwealth/datasets/householddebtwealthingreatbritain">High income households are most likely to hold debt</a>, particularly property debt, because taking out large loans like mortgages requires a high income and savings. However, <a href="https://www.fca.org.uk/news/press-releases/fca-finds-covid-19-pandemic-leaves-over-quarter-uk-adults-low-financial-resilience">low income households are more likely to be overindebted</a>.</p>
+<h2>Household debt and the economy</h2>
+<p><a href="https://www.imf.org/en/Publications/GFSR/Issues/2017/09/27/global-financial-stability-report-october-2017">Household debt can boost economic growth in the short run</a>, as households who borrow can spend more. However, in the medium term, high debt in the economy can make a recession deeper and longer. <a href="https://www.bankofengland.co.uk/quarterly-bulletin/2021/2021-q2/household-debt-and-covid">Households with high debt levels tend to cut back on their spending by more than other households during and after a recession</a>, and are more likely to default on their debt, resulting in losses for lenders.</p>
+<p>The Bank of England&rsquo;s Financial Policy Committee said that in their view<a href="https://www.bankofengland.co.uk/financial-stability-report/2022/july-2022"> the rising cost of living did not pose the same risks to lenders and the financial system as other shocks</a>, because lenders were well capitalised, had limited direct exposures to Russia and Ukraine, and were resilient to risks from sectors with high commodity prices.</p>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Interest rates and monetary policy: Economic indicators</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/sn02802/</link>
+		
+		<dc:creator><![CDATA[Alex Adcock]]></dc:creator>
+		<pubDate>Thu, 10 Dec 2026 10:40:13 +0000</pubDate>
+				<category><![CDATA[Economic indicators]]></category>
+		<guid isPermaLink="false">https://local.parliament.uk/research-briefings/sn02802/</guid>
+
+					<description><![CDATA[Monetary policy affects the amount of money in the economy and the costs of borrowing. Find the latest data on interest rates in the UK, US and Eurozone.]]></description>
+										<content:encoded><![CDATA[<p><strong>Economic indicators are quick-read summaries of the latest data focusing on different aspects of the UK economy. The full suite of indicators can be found on the main&nbsp;<a href="https://commonslibrary.parliament.uk/data/economic-data/economic-indicators/">Economic Indicators page</a>.</strong></p>
+<p>Major central banks around the world tightened monetary policy in response to&nbsp;<a href="https://www.imf.org/en/Publications/WEO/Issues/2023/01/31/world-economic-outlook-update-january-2023">rising inflation</a>, initially caused by higher goods and energy prices, as well as bottlenecks in global supply chains. Since around 2023, rates have been cut.</p>
+<h2><strong>UK (Bank of England)</strong></h2>
+<p>On 5 November, the Bank of England&rsquo;s Monetary Policy Committee (MPC) announced it had <a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026">raised interest rates by 0.25 of a percentage point</a> to 4.0%. This was the first rate increase since August 2023. The MPC vote was eight members voting in favour of raising rates by 0.25 of a percentage point and one in favour of raising rates by 0.5 of a percentage point.</p>
+<p>The MPC cited higher global energy prices and &ldquo;<a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026#:~:text=While%20the%20direct,in%20Bank%20Rate.">the degree of inflationary pressure in the pipeline</a>&rdquo; as reasons for the rate increase. Bank of England staff forecast CPI inflation, which was <a href="https://commonslibrary.parliament.uk/research-briefings/sn02792/">3.6% in October 2026</a>, to rise in coming quarters, <a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/november-2026">reaching around 5% in Q2 2027</a>, well above the MPC&rsquo;s target of 2% in the medium term.</p>
+<p>The results of the next scheduled MPC meeting will be <a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/december-2026">announced on 17 December</a>.</p>
+<p><img decoding="async" style="width: 920px;" title="UK interest rates were increased from 0.1% in December 2021 to 5.25% in August 2023. They were then cut gradually from August 2024 to December 2025 to 3.75%. In November 2026 they were raised to 4.0%." src="https://researchbriefings.files.parliament.uk/documents/SN02802/assets/aa2b6472-9fa3-4f68-bc5c-1e183c0fb90b.png" alt="UK interest rates were increased from 0.1% in December 2021 to 5.25% in August 2023. They were then cut gradually from August 2024 to December 2025 to 3.75%. In November 2026 they were raised to 4.0%." data-resource-file-id="79007"/></p>
+<p>Source:&nbsp;Bank of England,&nbsp;<a href="https://www.bankofengland.co.uk/monetary-policy/the-interest-rate-bank-rate">Interest rates and Bank Rate</a> [accessed 10 Dec 2026]</p>
+<p>The MPC is&nbsp;<a href="https://www.bankofengland.co.uk/markets/bank-of-england-market-operations-guide/results-and-usage-data">reducing the size</a> of its asset purchase &ndash; or <a href="https://www.bankofengland.co.uk/monetary-policy/quantitative-easing">quantitative easing</a>, QE &ndash; programme from its peak value of &pound;895bn to &pound;482bn on 25 November 2026. It is doing this by letting some of the government bonds it holds mature and by actively selling some of the bonds it holds &#8211; this is called quantiative tightening (QT). At its <a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/september-2026">September 2026 meeting</a>, the MPC laid out a <a href="https://www.bankofengland.co.uk/markets/market-notices/2026/asset-purchase-facility-gilt-sales-market-notice-17-september-2026">new approach to QT</a>, with an annual average reduction in the assets it holds of &pound;46 billion up to the end of 2034. This involves letting bonds due before 2035 <a href="https://commonslibrary.parliament.uk/what-are-gilts-a-simple-guide/#:~:text=The%20point%20at%20which%20the%20loan%20period%20expires%20is%20known%20as%20when%20the%20gilt%20%E2%80%98matures%E2%80%99.">reach maturity</a>, alongside <a href="https://www.bankofengland.co.uk/markets/market-notices/2026/asset-purchase-facility-gilt-sales-market-notice-17-september-2026">&pound;20 billion per year in active sales of bonds maturing between 2035 and 2049</a> to the <a href="https://www.dmo.gov.uk/about/who-we-are/">UK Debt Management Office</a> (rather than the Bank selling the bonds directly to the market, as it previously has done).&nbsp;</p>
+<p>QE consisted of the Bank creating new money electronically (as central bank reserves)&nbsp;and then using it to purchase financial assets, mostly government bonds. QT involves the Bank reducing the amount of the assets it had accumulated during QE.</p>
+<p>In March 2020 the Bank introduced measures in response to Covid-19.&nbsp;<a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2020/monetary-policy-summary-for-the-special-monetary-policy-committee-meeting-on-19-march-2020">Interest rates were cut to 0.1%</a> &#8211; the lowest they have ever been. They remained at this level until December 2021. The MPC also expanded its quantitative easing (QE) programme by &pound;450bn in 2020 and 2021, taking the <a href="https://www.bankofengland.co.uk/monetary-policy/quantitative-easing">total value of assets</a> it owned to a peak of &pound;895bn. For more, see section 4.2 of the Library briefing paper, <a href="https://commonslibrary.parliament.uk/research-briefings/cbp-8866/">Coronavirus: Economic impact</a>.</p>
+<h2>United States (Federal Reserve)</h2>
+<p>Interest rates ere <a href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm">raised by 0.25 of a percentage point</a> to a range of 4.00% to 4.25% by the Fed&#8217;s Federal Open Market Committee at its policy meeting ending 9 December 2026. The Fed continued to describe inflation as &ldquo;elevated&rdquo; (the CPI inflation rate was <a href="https://www.bls.gov/charts/consumer-price-index/consumer-price-index-by-category-line-chart.htm">3.7% in September</a>). The Fed raised rates at its September policy meeting and <a href="https://www.cnbc.com/2026/12/09/fed-rate-decision-warshs-press-conference-takeaways.html">financial markets expect further increases</a>.</p>
+<p>The Fed ended its quantitative tightening (QT) policy on 1 December 2025, which had reduced the amount of financial assets &#8211; like government bonds and mortgage-backed securities &#8211; that it owned.&nbsp;It is now reinvesting proceeds from assets that mature.&nbsp;</p>
+<p>The Fed&#8217;s next scheduled policy meeting ends on 27 January.</p>
+<p>Responding to the Covid-19 pandemic, the Fed had by 15 March 2020 <a href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20200315a.htm">cut interest rates</a> to close to 0% from 1.5%‑1.75% <a href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20200303a.htm">prior to the pandemic</a>. On 23 March 2020, the Fed announced a <a href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20200323b.htm">wide range of measures</a> designed to support the economy. This <a href="https://www.ft.com/content/b8fce637-e86e-4ccb-9803-e7ff330f2fd9">included</a> buying debt from the government, corporations and purchasing other securities (such as those backed by mortgages and other assets). The Fed began to raise rates again in March 2022, taking them from 0-0.25% to a peak of 5.25-5.50% in July 2023.&nbsp;</p>
+<h2>Eurozone (European Central Bank)</h2>
+<p>At its 29 October 2026 meeting the ECB <a href="https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.mp261029~9a493adf17.en.html">left its main interest rates unchanged</a>, with the deposit rate at 2.5%. The ECB said that the continuing conflict in the Middle East would likely lead to inflation rising. The ECB previously raised interest rates in June and September 2026, on both occassions by 0.25 of a percentage point.&nbsp;</p>
+<p>ECB President Christine Lagarde announced she would be <a href="https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.pr261029~abbb6dc64b.en.html">leaving her role on 7 February 2027</a>.</p>
+<p>The ECB is unwinding its two main <a href="https://www.ecb.europa.eu/mopo/implement/app/html/index.en.html">quantitative easing programmes</a>, including its <a href="https://www.ecb.europa.eu/mopo/implement/pepp/html/index.en.html">pandemic-related QE programme</a>.</p>
+<p>The ECB&#8217;s next scheduled policy meeting ends on 17 December.</p>
+<p>The ECB <a href="https://www.ecb.europa.eu/press/pr/date/2020/html/ecb.mp200312~8d3aec3ff2.en.html">launched</a> its pandemic response on 12 March 2020 and expanded it significantly on <a href="https://www.ecb.europa.eu/press/pr/date/2020/html/ecb.pr200318_1~3949d6f266.en.html">18 March</a> and <a href="https://www.ecb.europa.eu/press/pr/date/2020/html/ecb.mp200604~a307d3429c.en.html">4 June</a>. The ECB has also made <a href="https://www.ecb.europa.eu/press/pr/date/2020/html/ecb.mp200430~1eaa128265.en.html">cheap loans</a> available to banks to encourage them to lend to businesses.</p>
+<p>In July 2022, the ECB announced the creation of a new bond purchase programme, the Transmission Protection Instrument (<a href="https://www.ecb.europa.eu/press/pr/date/2022/html/ecb.pr220721~973e6e7273.en.html">TPI</a>). The TPI is designed to be used, if needed, to lower government borrowing costs in individual countries, if these costs are rising due to &ldquo;<a href="https://www.ecb.europa.eu/press/pr/date/2022/html/ecb.mp220721~53e5bdd317.en.html#:~:text=unwarranted%2C%20disorderly%20market%20dynamics">unwarranted, disorderly market dynamics</a>&rdquo;.&nbsp;</p>
+<h2>Next updates</h2>
+<p>This page is updated following monetary policy meetings. The next scheduled meetings are:</p>
+<ul>
+<li>UK (<a href="https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates">17 Dec</a>)</li>
+<li>US (<a href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm">27 Jan</a>)</li>
+<li>ECB (<a href="https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html">17 Dec</a>)</li>
+</ul>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Budget 2026 representations: Reading list</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/cbp-12226/</link>
+		
+		<dc:creator><![CDATA[aisaacson]]></dc:creator>
+		<pubDate>Tue, 08 Dec 2026 09:37:51 +0000</pubDate>
+				<guid isPermaLink="false">https://commonslibrary.parliament.uk/research-briefings/cbp-12226/</guid>
+
+					<description><![CDATA[Before the Budget, the Treasury invites 'representations' on policy for the government to consider. This briefing collates the publicly available representations.]]></description>
+										<content:encoded><![CDATA[<p>The government&rsquo;s annual Budget took place on 28 October 2026.</p>
+<p>More information about how the Budget works can be found in the Library briefing <a href="https://commonslibrary.parliament.uk/research-briefings/cbp-11005/">What is the Budget?</a></p>
+<p>Ahead of the Budget <a href="https://www.gov.uk/government/news/budget-to-move-power-and-money-out-of-westminster-and-into-every-postcode-around-britain">the Treasury invites people and organisations from all sectors and industries to provide &lsquo;representations&rsquo;</a> on what they think the government should include in the Budget. This year&rsquo;s representations window closed on 9 September 2026.</p>
+<p>Many organisations publish the Budget representations on their websites; however, the government does not routinely collate and publish these.</p>
+<p>Below is a list of representations published and the main topics they mention.</p>
+<p>The list is not exhaustive. If representations available in the public domain are missing, please email <a href="mailto:papers@parliament.uk">papers@parliament.uk</a> with the subject line &ldquo;Budget representations reading list&rdquo;. Please link the public version of the submission, and we will add it as appropriate.</p>
+<p>The Library will not publish representations that are not in the public domain and it cannot verify whether the documents in the list have actually been submitted to the Treasury.</p>
+<p>The Library does not endorse any of the views expressed in these representations.</p>
+<h2>Sectors<a id="Sectors"></a></h2>
+<p><a href="#arts_and_culture">Arts and Culture</a></p>
+<p><a href="#business_and_finance">Business and Finance</a></p>
+<p><a href="#charity_and_third">Charities, Trade Unions, and Third Sector</a></p>
+<p><a href="#consumer_goods">Consumer Goods</a></p>
+<p><a href="#education">Education</a></p>
+<p><a href="#energy_climate">Energy, Climate and the Environment</a></p>
+<p><a href="#health_and_life">Health and Life Sciences</a></p>
+<p><a href="#housing_construction">Housing, Construction and Infrastructure</a></p>
+<p><a href="#hospitality_farming">Hospitality, Farming, Food and Drink</a></p>
+<p><a href="#local_government">Local Government</a></p>
+<p><a href="#passenger_travel">Passenger Travel</a></p>
+<p><a href="#road_and_rail">Road and Rail Travel</a></p>
+<p><a href="#tax_accountancy">Tax, Accountancy and Professional Bodies</a></p>
+<p><a href="#technology">Technology</a></p><h2>Arts and Culture<a id="arts_and_culture"></a></h2>
+<h3><a href="https://www.rsc.org.uk/news/our-representation-for-the-2026-autumn-budget">Royal Shakespeare Company</a></h3>
+<ul>
+<li>Capital investment</li>
+<li>Theatre Tax Relief</li>
+<li>Skills</li>
+<li>Culture strategy</li>
+<li>Tax credits</li>
+<li>Gift Aid</li>
+<li>Education</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Business and Finance<a id="business_and_finance"></a></h2>
+<h3><a href="https://www.ukfinance.org.uk/policy-and-guidance/reports/autumn-budget-submission-2026">UK Finance</a></h3>
+<ul>
+<li>Bank taxation</li>
+<li>Corporate Tax Roadmap</li>
+<li>Bank Levy</li>
+<li>Bank Corporation Tax Surcharge</li>
+<li>Banking services</li>
+<li>Fraud</li>
+<li>Housing</li>
+</ul>
+<h3><a href="https://startupcoalition.io/news/our-budget-submission/">Startup Coalition</a></h3>
+<ul>
+<li>Capital Gains Tax</li>
+<li>Corporation Tax</li>
+<li>R&amp;D tax credits</li>
+<li>Pensions</li>
+<li>Individual Savings Accounts (ISAs)</li>
+<li>Artificial Intelligence</li>
+<li>Procurement</li>
+<li>Enterprise Management Incentives</li>
+</ul>
+<h3><a href="https://www.britishchambers.org.uk/news/2026/09/budget-must-back-business-cut-costs-and-deliver-growth/">British Chambers of Commerce</a></h3>
+<ul>
+<li>Employer NICs</li>
+<li>Tax reduction package</li>
+<li>Export support</li>
+<li>Growth and Skills Levy</li>
+<li>Planning</li>
+<li>Procurement</li>
+<li>Tax burden</li>
+<li>Business rates</li>
+<li>Fiscal devolution</li>
+</ul>
+<h3><a href="https://www.necc.co.uk/resource/chamber-budget-2026-submission.html">North East Chamber of Commerce</a></h3>
+<ul>
+<li>Business tax burden</li>
+<li>Business rates</li>
+<li>R&amp;D tax credits</li>
+<li>Investment</li>
+<li>Artificial Intelligence</li>
+<li>Local Skills Improvement Plans</li>
+<li>Growth and Skills Levy</li>
+<li>Energy security</li>
+<li>Clean energy</li>
+<li>Business support</li>
+</ul>
+<h3><a href="https://www.cambridgeshirechamber.co.uk/resources/news/chamber-presses-chancellor-to-back-business-unlock-investment-and-deliver-growth/">Cambridgeshire Chamber of Commerce</a></h3>
+<ul>
+<li>Rail infrastructure</li>
+<li>Local Skills Improvement Plans</li>
+<li>Growth and Skills Levy</li>
+<li>Investment</li>
+<li>Infrastructure</li>
+<li>Employer NICs</li>
+</ul>
+<h3><a href="https://www.londonchamber.co.uk/LCCI_Media/LCCI/Media/Policy/Submissions/LCCI-Budget-Submission-September-2026.pdf">London Chamber of Commerce and Industry</a> (PDF)</h3>
+<ul>
+<li>Employer NICs</li>
+<li>Business rates</li>
+<li>Trading laws</li>
+<li>Devolution</li>
+<li>VAT-free shopping</li>
+<li>Artificial Intelligence</li>
+<li>Airport growth</li>
+<li>EU relations</li>
+<li>Research and Development tax relief</li>
+<li>Stamp Duty Reserve Tax</li>
+<li>Infrastructure expansion</li>
+<li>Skills and apprenticeships</li>
+</ul>
+<h3><a href="https://www.innovatefinance.com/policy-blogs/autumn-budget-2026-submission/">Innovate Finance</a></h3>
+<ul>
+<li>Bank Corporation Tax Surcharge</li>
+<li>Artificial Intelligence</li>
+<li>Enterprise Management Incentives and Company Share Option Plans</li>
+<li>Stablecoins</li>
+</ul>
+<h3><a href="https://www.iod.com/app/uploads/2026/09/26.09.09-IoD_Budget_Submission_2026_final-dc4187bd93272269082f21e10b472143.pdf">Institute of Directors</a> (PDF)</h3>
+<ul>
+<li>Fiscal framework</li>
+<li>Public investment</li>
+<li>Heathrow airport</li>
+<li>Devolution</li>
+<li>Tax burden</li>
+<li>Capital taxation</li>
+<li>Tax simplification</li>
+<li>Regulation</li>
+<li>Tax and regulation design</li>
+<li>Employment Rights Act</li>
+<li>National Living Wage</li>
+<li>Employment tribunals</li>
+<li>Off-payroll working</li>
+<li>Skills</li>
+<li>Electricity prices</li>
+<li>Renewable energy</li>
+<li>EU and US relations</li>
+<li>Import/export support</li>
+</ul>
+<h3><a href="https://www.ukprivatecapital.co.uk/resource/uk-private-capital-autumn-budget-submission-2026.html">UK Private Capital</a></h3>
+<ul>
+<li>Capital Gains Tax</li>
+<li>Business growth incentives</li>
+<li>Tax simplification</li>
+<li>Regulation</li>
+<li>Public financial institutions</li>
+<li>Growth and innovation</li>
+<li>Research and Development Tax Relief</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Charities, Trade Unions, and Third Sector<a id="charities_and_third"></a></h2>
+<h3><a href="https://www.cfg.org.uk/news/charity_leaders_set_out_the_sectors_asks_ahead_of_autumn_budget_2026">Charity Finance Group</a></h3>
+<ul>
+<li>Grant levels</li>
+<li>Gift Aid</li>
+<li>Philanthropy</li>
+<li>Artificial Intelligence</li>
+<li>Cyber resilience</li>
+</ul>
+<h3><a href="https://www.citizensadvice.org.uk/policy/publications/citizens-advices-submission-to-the-2026-autumn-budget/">Citizens Advice</a></h3>
+<ul>
+<li>Warm Home Discount</li>
+<li>Energy bills</li>
+<li>VAT on energy-saving materials</li>
+<li>Local Housing Allowance</li>
+<li>Council tax</li>
+<li>Universal Credit</li>
+<li>Statutory Sick Pay</li>
+<li>Pathways to Work</li>
+<li>Investment</li>
+<li>Neighbourhood Health Framework</li>
+<li>Broadband costs</li>
+<li>Digital inclusion</li>
+<li>Contract price rises</li>
+</ul>
+<h3><a href="https://www.actionforme.org.uk/action-for-mes-submission-to-the-autumn-budget-2026/">Action for M.E.</a></h3>
+<ul>
+<li>Recognition</li>
+<li>Research</li>
+</ul>
+<h3><a href="https://www.adass.org.uk/documents/adass-submission-to-the-autumn-budget-2026/">Association of Directors of Adult Social Services</a></h3>
+<ul>
+<li>Disabled Facilities Grant</li>
+<li>Building regulations</li>
+<li>Neighbourhood health</li>
+<li>Adult social care staff pay</li>
+<li>Capital thresholds</li>
+<li>Homelessness</li>
+</ul>
+<h3><a href="https://www.sustainweb.org/reports/sep26-autumn-budget-2026-reducing-hardship-and-the-need-for-emergency-food/">Sustain, Feeding Britain, The Food Foundation, Independent Food Aid Network and Trussell</a></h3>
+<ul>
+<li>Social security</li>
+<li>Local Housing Allowance</li>
+<li>Household hardship</li>
+<li>Food security</li>
+</ul>
+<h3><a href="https://usdawlive.b-cdn.net/live-upgrade/media/2wuchjjj/usdaw-autumn-budget-response-2026.pdf">USDAW</a> (PDF)</h3>
+<ul>
+<li>Tax thresholds freeze</li>
+<li>Minimum wage</li>
+<li>Employment contracts</li>
+<li>Statutory sick pay</li>
+<li>Parental leave and pay</li>
+<li>Universal Credit</li>
+<li>Personal Independence Payment</li>
+<li>Union Learning Fund</li>
+<li>Growth and Skills Levy</li>
+<li>Skills training</li>
+</ul>
+<h3><a href="https://www.stepchange.org/policy-and-research/consultation-responses/hm-treasury-autumn-2026-budget.aspx">StepChange</a></h3>
+<ul>
+<li>Debt Relief Scheme</li>
+<li>Local Housing Allowance</li>
+<li>Council tax support&nbsp;</li>
+<li>Debt repayment plans&nbsp;</li>
+<li>Crisis and Resilience Fund</li>
+</ul>
+<h3><a href="https://www.tuc.org.uk/research-analysis/reports/tuc-submission-2026-budget">Trade Union Congress (TUC)</a></h3>
+<ul>
+<li>Energy bills&nbsp;</li>
+<li>Industrial competitiveness and reindustrialisation&nbsp;</li>
+<li>Skills</li>
+<li>Employment Rights Act</li>
+<li>Young people not in education, employment or training&nbsp;</li>
+<li>Public investment</li>
+<li>Capital Gains Tax</li>
+<li>Corporation Tax reliefs</li>
+<li>Public sector pay and workforce</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Consumer Goods<a id="consumer_goods"></a></h2>
+<h3><a href="https://www.ctpa.org.uk/news/d-g-insights-back-to-school-9235">Cosmetics, Toiletry and Perfumery Association</a></h3>
+<ul>
+<li>Regulation</li>
+<li>European Union</li>
+<li>Sustainable packaging</li>
+<li>Tax-free shopping</li>
+</ul>
+<h3><a href="https://www.makeuk.org/insights/publications/autumn-budget-2026-budget-turbocharge-uk-reindustrialisation">Make UK</a></h3>
+<ul>
+<li>British Industrial Competitiveness Scheme</li>
+<li>Business rates</li>
+<li>Employer NICs</li>
+<li>Apprenticeships</li>
+<li>Artificial Intelligence</li>
+<li>Public procurement</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Education<a id="education"></a></h2>
+<h3><a href="https://www.ascl.org.uk/Our-view/Consultation-responses/Autumn-Budget-2026">Association of School and College Leaders</a></h3>
+<ul>
+<li>Schools funding</li>
+<li>Capital investment</li>
+<li>Employment</li>
+<li>SEND reform</li>
+</ul>
+<h3><a href="https://www.thebritishacademy.ac.uk/documents/6308/Autumn_budget_2026_-_Stakeholder_Representation_-_The_British_Academy.pdf">British Academy</a> (PDF)</h3>
+<ul>
+<li>Research &amp; Development</li>
+<li>Higher education funding</li>
+<li>UK-EU reset</li>
+<li>Research growth</li>
+</ul>
+<h3><a href="https://www.airto.co.uk/2026/09/airtos-representation-to-hmt-for-autumn-budget-2026/">Association for Innovation, Research and Technology Organisations</a></h3>
+<ul>
+<li>Research &amp; Development</li>
+<li>Regulation</li>
+<li>Funding</li>
+<li>Investment</li>
+<li>International collaboration</li>
+</ul>
+<h3><a href="https://www.russellgroup.ac.uk/news/autumn-budget-2026-delivering-government-ambitions-growth-productivity-and-national-renewal">Russell Group</a></h3>
+<ul>
+<li>Research and innovation</li>
+<li>International Student Levy</li>
+<li>EU students</li>
+<li>Higher education funding</li>
+<li>Tertiary education</li>
+</ul>
+<h3><a href="https://www.unialliance.ac.uk/2026/09/10/university-alliances-submission-to-the-2026-autumn-budget/">University Alliance</a></h3>
+<ul>
+<li>Technical education</li>
+<li>Growth and Skills Levy</li>
+<li>Apprenticeships</li>
+<li>Devolution</li>
+<li>Higher education costs</li>
+<li>Student loans</li>
+<li>Bus travel</li>
+<li>Tuition fees</li>
+<li>International student levy</li>
+<li>Research and development</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Energy, Climate and the Environment<a id="energy_climate"></a></h2>
+<h3><a href="https://www.aldersgategroup.org.uk/publications/post/aldersgate-group-representation-to-autumn-budget-2026/">Aldersgate Group</a></h3>
+<ul>
+<li>Energy bills</li>
+<li>Electrification costs</li>
+</ul>
+<h3><a href="https://www.energy-uk.org.uk/publications/energy-uk-autumn-budget-2026-submission/">Energy UK</a></h3>
+<ul>
+<li>Reducing electricity costs</li>
+<li>VAT on public electric vehicle charging</li>
+<li>Warm Homes Discount</li>
+<li>Electrification</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Health and Life Sciences<a id="health_and_life"></a></h2>
+<h3><a href="https://www.bioindustry.org/resource/bia-submission-to-autumn-budget-2026.html">UK Bioindustry Association</a></h3>
+<ul>
+<li>UK Research Institute</li>
+<li>British Business Bank</li>
+<li>Investment</li>
+<li>R&amp;D infrastructure</li>
+<li>R&amp;D tax credits</li>
+<li>Pharmaceuticals</li>
+</ul>
+<h3><a href="https://acmedsci.ac.uk/news-and-insights/analysis/autumn-budget-2026">Academy of Medical Sciences</a></h3>
+<ul>
+<li>Research &amp; Development</li>
+<li>Strategy</li>
+<li>Workforce planning</li>
+<li>Digital systems</li>
+<li>Artificial Intelligence</li>
+</ul>
+<h3><a href="https://www.rcslt.org/wp-content/uploads/2026/09/RCSLT-Autumn-Budget-submission-September-2026.pdf">Royal College of Speech and Language Therapists</a> (PDF)</h3>
+<ul>
+<li>Department for Health and Social Care funding</li>
+<li>Speech and Language Therapy Action Plan</li>
+</ul>
+<h3><a href="https://www.homecareassociation.org.uk/resource/homecare-association-autumn-budget-representation-2026-final-pdf.html">Homecare Association</a></h3>
+<ul>
+<li>Funding</li>
+<li>Employment</li>
+</ul>
+<h3><a href="https://www.abpi.org.uk/publications/abpi-pre-budget-submission/">Association of the British Pharmaceutical Industry</a></h3>
+<ul>
+<li>Funding</li>
+<li>Research</li>
+<li>Research and Development Tax Credit</li>
+<li>VAT reliefs</li>
+<li>Reliefs for imports</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Housing, Construction and Infrastructure<a id="housing_construction"></a></h2>
+<h3><a href="https://mineralproducts.org/News/2026/release25.aspx">Mineral Products Association</a></h3>
+<ul>
+<li>Tax burden</li>
+<li>Infrastructure projects</li>
+</ul>
+<h3><a href="https://www.fmb.org.uk/resource/autumn-budget-2026.html">Federation of Master Builders</a></h3>
+<ul>
+<li>Planning</li>
+<li>Finance</li>
+<li>VAT reliefs</li>
+<li>Employment</li>
+<li>Consumer protection</li>
+</ul>
+<h3><a href="https://www.hbf.co.uk/policy/political-engagement/hbf-autumn-budget-submission-2026/">Home Builders Federation</a></h3>
+<ul>
+<li>First-time buyers</li>
+<li>Stamp Duty Land Tax</li>
+<li>Building Safety Levy</li>
+<li>Tax burden</li>
+<li>Land Remediation Relief</li>
+<li>Council tax</li>
+<li>Economic Crime Levy</li>
+<li>VAT reliefs</li>
+<li>Planning</li>
+<li>Growth and Skills Levy</li>
+</ul>
+<h3><a href="https://www.ceca.co.uk/ceca-submits-evidence-ahead-of-budget-2026">Civil Engineering Contractors Association</a></h3>
+<ul>
+<li>Infrastructure strategy</li>
+<li>Planning reforms</li>
+<li>Skills funding</li>
+<li>Commercial Payments bill</li>
+<li>Construction Playbook</li>
+</ul>
+<h3><a href="https://www.londonpropertyalliance.com/london-property-alliance-submission-representations-to-the-autumn-budget-2026/">London Property Alliance</a></h3>
+<ul>
+<li>Tax burden</li>
+<li>Planning</li>
+<li>Fiscal devolution</li>
+<li>Transport infrastructure</li>
+</ul>
+<h3><a href="https://www.cih.org/news/cih-submission-to-autumn-budget-2026/">Chartered Institute of Housing</a></h3>
+<ul>
+<li>Social and Affordable Homes Programme</li>
+<li>Homelessness</li>
+<li>Social housing</li>
+<li>Fiscal devolution</li>
+</ul>
+<h3><a href="https://fundbritainswaterways.org.uk/fund-britains-waterways-submits-representation-to-the-autumn-budget-2026/">Fund Britain&rsquo;s Waterways</a></h3>
+<ul>
+<li>Recognition</li>
+<li>Investment</li>
+<li>Funding</li>
+</ul>
+<h3><a href="https://waterways.org.uk/about-us/news/give-mayors-the-power-to-unlock-britains-waterways-says-iwa-in-2026-budget-representation">Inland Waterways Association</a></h3>
+<ul>
+<li>Devolution</li>
+<li>Strategy</li>
+<li>Funding</li>
+<li>Investment</li>
+</ul>
+<h3><a href="https://www.nrla.org.uk/news/capital-gains-tax-calls-core-budget-proposal">National Residential Landlords Association</a></h3>
+<ul>
+<li>Capital Gains Tax</li>
+<li>Local Housing Allowance</li>
+<li>Retrofitting investment</li>
+</ul>
+<h3><a href="https://fairershare.org.uk/our-autumn-budget-submission-time-for-a-fairer-property-tax/">Fairer Share</a></h3>
+<ul>
+<li>Council Tax</li>
+<li>Stamp Duty Land Tax</li>
+</ul>
+<h3><a href="https://realestateuk.org/our-work/reuk-budget-representation-2026/">Real Estate UK</a></h3>
+<ul>
+<li>Stamp Duty Land Tax</li>
+<li>Real Estate Investment Trusts</li>
+<li>VAT rules</li>
+<li>Reserved Investor Fund</li>
+<li>Council tax</li>
+<li>Business rates</li>
+<li>Licensing exemptions</li>
+<li>Community Infrastructure Levy</li>
+<li>Capital allowances</li>
+<li>Decarbonisation</li>
+</ul>
+<h3><a href="https://www.rtpi.org.uk/policy-and-research/planning-reform-hub/briefings/autumn-budget-2026-submission/">Royal Town Planning Institute</a></h3>
+<ul>
+<li>Devolution</li>
+<li>Planning</li>
+<li>Skills</li>
+<li>Funding</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Hospitality, Farming, Food, and Drink<a id="hospitality_farming"></a></h2>
+<h3><a href="https://www.scotch-whisky.org.uk/newsroom/uk-budget-submission-2026/">Scotch Whisky Association</a></h3>
+<ul>
+<li>Alcohol duties</li>
+<li>Spirits industry</li>
+<li>Draught relief</li>
+</ul>
+<h3><a href="https://www.ukhospitality.org.uk/campaigns/budget26/">UKHospitality</a></h3>
+<ul>
+<li>VAT</li>
+<li>Business rates</li>
+<li>Employer NICs</li>
+<li>Visitor levies</li>
+</ul>
+<h3><a href="https://joinclubsoda.com/hub/removing-vat-would-encourage-moderation-club-sodas-autumn-budget-2026-submission/">Club Soda</a></h3>
+<ul>
+<li>VAT on alcohol-free drinks</li>
+<li>Alcohol consumption</li>
+</ul>
+<h3><a href="https://www.nfus.org.uk/news/news/nfu-scotland-takes-budget-asks-to-westminster-back-british-farming-must-mean-backing-farming-in-the-">National Farmers&rsquo; Union Scotland</a> and <a href="https://www.fruitnet.com/nfu-sets-out-budget-wishlist/272779.article">National Farmers&rsquo; Union</a></h3>
+<ul>
+<li>Inheritance tax</li>
+<li>Employer NICs</li>
+<li>Annual Investment Allowance</li>
+<li>Carbon Border Adjustment Mechanism</li>
+<li>Capital allowances</li>
+<li>Vehicle Excise Duty</li>
+<li>Red diesel</li>
+<li>Keep Britain Growing Loans</li>
+<li>Sustainable Farming Incentive</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Local Government<a id="local_government"></a></h2>
+<h3><a href="https://www.countycouncilsnetwork.org.uk/publications/autumn-budget-2026-submission">County Councils Network</a></h3>
+<ul>
+<li>Council funding</li>
+<li>Devolution</li>
+<li>Adult social care</li>
+<li>SEND and children&#8217;s services</li>
+<li>Housing</li>
+<li>Homelessness</li>
+<li>Transport</li>
+</ul>
+<h3><a href="https://www.local.gov.uk/parliament/briefings-and-responses/autumn-budget-2026-lga-submission">Local Government Association</a></h3>
+<ul>
+<li>Council funding</li>
+<li>Adult social care</li>
+<li>Growth and Skills Levy</li>
+<li>Apprenticeships</li>
+<li>Local government reorganisation</li>
+<li>Digitisation</li>
+<li>Artificial Intelligence</li>
+<li>Integrated Settlements</li>
+<li>Planning</li>
+<li>Funding arrangements</li>
+<li>Youth Guarantee</li>
+<li>Pathways to Work</li>
+<li>Local Get Britain Working Plans</li>
+<li>Jobs and Careers Service</li>
+<li>Transport</li>
+<li>Local housing</li>
+<li>Homelessness</li>
+<li>Waste and recycling</li>
+<li>Climate action</li>
+<li>Long-term investment</li>
+<li>Visitor levies</li>
+<li>Community safety</li>
+<li>Public health</li>
+<li>Children&#8217;s social care</li>
+<li>SEND</li>
+</ul>
+<h3><a href="https://www.londoncouncils.gov.uk/news-and-press-releases/2026/budget-2026-exciting-opportunities-devolution-and-growth-ps52-billion">London Councils</a></h3>
+<ul>
+<li>Devolution</li>
+<li>Housing</li>
+<li>Homelessness</li>
+<li>Employment</li>
+<li>Skills</li>
+<li>Transport</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Passenger Travel<a id="passenger_travel"></a></h2>
+<h3><a href="https://www.abta.com/news/abta-submits-its-representation-treasury-ahead-autumn-budget">ABTA (Association of British Travel Agents)</a></h3>
+<ul>
+<li>Business tax burden</li>
+<li>Air Passenger Duty</li>
+<li>European Union</li>
+<li>Business rates</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Road and Rail Travel<a id="road_and_rail"></a></h2>
+<h3><a href="https://www.riagb.org.uk/RIA/Newsroom/Press_Releases/RIA-sets-out-rail-supply-sector%27s-asks-of-Government-ahead-of-the-October-Budget.aspx">Railway Industry Association</a></h3>
+<ul>
+<li>Investment</li>
+<li>Great British Railways</li>
+<li>Railway resilience</li>
+</ul>
+<h3><a href="https://bettertransport.org.uk/policy/campaign-for-better-transports-representation-to-the-budget-2026-september-2026/">Campaign for Better Transport</a></h3>
+<ul>
+<li>Transport funding</li>
+<li>Transport investment</li>
+<li>Fuel duty</li>
+<li>Vehicle Excise Duty</li>
+<li>Air Passenger Duty</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Tax, Accountancy, and Professional Bodies<a id="tax_accountancy"></a></h2>
+<h3><a href="https://www.icaew.com/-/media/corporate/files/technical/icaew-representations/2026/icaew-rep-075-26-autumn-budget-2026-give-business-breathing-space-to-deliver-growth.ashx">Institute of Chartered Accountants in England and Wales (ICAEW)</a> (PDF)</h3>
+<ul>
+<li>Fiscal sustainability</li>
+<li>Tax administration</li>
+<li>Making Tax Digital</li>
+<li>Business rates</li>
+<li>VAT</li>
+<li>Income tax</li>
+<li>Employer NICs</li>
+<li>Public investment</li>
+<li>Tax simplification</li>
+</ul>
+<h3><a href="https://www.aat.org.uk/about/what-we-do/public-affairs/autumn-budget-2026-representation-2026-09-09">Association of Accounting Technicians</a></h3>
+<ul>
+<li>Career start</li>
+<li>Career support</li>
+<li>Training</li>
+<li>Skills planning</li>
+<li>Tax simplification</li>
+<li>HMRC modernisation</li>
+<li>Tax digitisation</li>
+</ul>
+<h3>Association of Taxation Technicians</h3>
+<ul>
+<li><a href="https://www.att.org.uk/technical/submissions/att-budget-representation-iht-simplification-1">Inheritance tax</a></li>
+<li><a href="https://www.att.org.uk/technical/submissions/att-budget-representation-employment-status">Employment status</a></li>
+<li><a href="https://www.att.org.uk/technical/submissions/att-budget-representation-hmrc-approved-mileage-rates">Mileage rates</a></li>
+<li><a href="https://www.att.org.uk/technical/submissions/att-budget-representation-extending-tax-relief-annual-parties-and-social">Tax relief for parties and social functions</a></li>
+<li><a href="https://www.att.org.uk/technical/submissions/att-budget-representation-reforming-tax-relief-trivial-benefits-0">Tax relief on trivial benefits</a></li>
+<li><a href="https://www.att.org.uk/technical/submissions/att-budget-representation-extension-mtd-penalty-soft-landing">Making Tax Digital</a></li>
+</ul>
+<h3><a href="https://www.lawsociety.org.uk/campaigns/consultation-responses/autumn-budget-2026-submission">Law Society of England and Wales</a></h3>
+<ul>
+<li>Solicitor apprenticeships</li>
+<li>Payment obligations</li>
+<li>Regulatory burden</li>
+<li>LLP framework</li>
+<li>Artificial Intelligence</li>
+<li>Legal aid</li>
+<li>Court investment</li>
+</ul>
+<h3><a href="https://www.accaglobal.com/gb/en/news/2026/September/pre_budget.html">Association of Chartered Certified Accountants (ACCA)</a></h3>
+<ul>
+<li>Tax simplification</li>
+<li>Tax profession</li>
+<li>Business costs</li>
+<li>VAT on labour-intensive businesses</li>
+<li>HMRC administration</li>
+<li>Making Tax Digital</li>
+<li>Apprenticeships</li>
+</ul>
+<h3><a href="https://taxjustice.uk/tjuk-budget-submission-2026/">Tax Justice UK</a></h3>
+<ul>
+<li>Capital Gains Tax</li>
+<li>National Insurance contributions&nbsp;</li>
+<li>Country by country reporting</li>
+<li>Council Tax&nbsp;</li>
+<li>HMRC administration&nbsp;</li>
+<li>Wealth tax</li>
+<li>International tax cooperation</li>
+</ul>
+<h3><a href="https://www.charteredaccountants.ie/knowledge-centre/Tax/Representations/2026#:~:text=2026%2D19%20Chartered%20Accountants%20Ireland%20Pre%20Autumn%20Budget%202026%20Submission">Chartered Accountants Ireland</a></h3>
+<ul>
+<li>Tax devolution to Northern Ireland&nbsp;</li>
+<li>UK tax policy framework</li>
+<li>Tax and working between the UK and Ireland&nbsp;</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+<h2>Technology<a id="technology"></a></h2>
+<h3><a href="https://www.techuk.org/resource/autumn-budget-2026-techuk-submission-to-hm-treasury.html">TechUK</a></h3>
+<ul>
+<li>Energy levies</li>
+<li>Employer NICs</li>
+<li>Skilled Worker Visas</li>
+<li>Growth and Skills Levy</li>
+<li>Investment credit</li>
+<li>NHS reforms</li>
+<li>Local government reorganisation</li>
+<li>Defence Investment Plan</li>
+<li>VAT on cyber resilience supplies</li>
+<li>Investment schemes</li>
+<li>Stamp Duty Reserve Tax</li>
+<li>Creative tax relief for video games</li>
+</ul>
+<p><a href="#Sectors">Back to top</a></p>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Debate on the impact of energy policy on the UK economy</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/cbp-12339/</link>
+		
+		<dc:creator><![CDATA[]]></dc:creator>
+		<pubDate>Mon, 07 Dec 2026 18:46:56 +0000</pubDate>
+				<guid isPermaLink="false">https://commonslibrary.parliament.uk/research-briefings/cbp-12339/</guid>
+
+					<description><![CDATA[A debate has been scheduled for 10 December 2026 on the impact of energy policy on the UK economy. The debate will be opened by Henry Tufnell MP.]]></description>
+										<content:encoded><![CDATA[<p>A debate on the impact of energy policy on the UK economy will be held on 10 December 2026.</p>
+<p><a href="https://committees.parliament.uk/oralevidence/17452/html/#:~:text=Henry%20Tufnell%20made%20representations.">The application for the debate was made on 14 April 2026</a> in the Chamber by Henry Tufnell MP.</p>
+<p>Energy policy affects the UK economy through energy prices, investment, industrial competitiveness, regional employment and security of supply. The debate application highlighted three themes for the debate:</p>
+<ul>
+<li>The energy transition could create jobs and industries, but poorly-sequenced policies could harm British manufacturing, oil and gas businesses, and regional economies.</li>
+<li>Conflicts in Ukraine and the Middle East have heightened concerns about security of supply and rising energy prices.</li>
+<li>UK-EU negotiations, including on emissions trading, could have significant implications across the economy and require scrutiny by MPs.</li>
+</ul>
+<p>UK oil and gas production is in long-term decline, while the government is seeking to expand clean-energy industries and support workers and regions affected by the transition.</p>
+<p>UK industrial electricity prices are high by international standards, prompting government support for energy-intensive manufacturers. Recent increases in household and business energy costs have mainly reflected international gas prices, although network investment, policy costs and carbon pricing also affect bills.</p>
+<p>The UK and EU agreed in November 2026 to link their emissions trading systems (ETS), but implementation and technical work remain before the link is intended to become operational in January 2028.</p>
+<p>This briefing covers UK-wide economic and energy policy where applicable. The discussion of Ofgem-regulated retail markets and the domestic energy price cap relates to Great Britain. The UK ETS covers Great Britain and Northern Ireland, except for activities that remain within the EU ETS under the Windsor Framework.</p>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Sterling exchange rates: Economic indicators</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/sn02811/</link>
+		
+		<dc:creator><![CDATA[Alex Adcock]]></dc:creator>
+		<pubDate>Fri, 04 Dec 2026 15:05:56 +0000</pubDate>
+				<category><![CDATA[Economic indicators]]></category>
+		<guid isPermaLink="false">https://local.parliament.uk/research-briefings/sn02811/</guid>
+
+					<description><![CDATA[Sterling often changes in value relative to other currencies. Find the latest data on exchange rates overall and against the dollar and euro.]]></description>
+										<content:encoded><![CDATA[<p><strong>Economic indicators are quick-read summaries of the latest data focusing on different aspects of the UK economy. The full suite of indicators can be found on the main&nbsp;<a href="https://commonslibrary.parliament.uk/data/economic-data/economic-indicators/">Economic Indicators page</a>.</strong></p>
+<p>The Sterling Exchange Rate Index (SERI) measures sterling&rsquo;s value against a &lsquo;basket&rsquo; of currencies, &lsquo;trade‑weighted&rsquo; (based on currencies&rsquo; relative importance in UK trade).</p>
+<p>The SERI rose by 0.2% between October and November, having increased by 0.5% between September and October. It was 2.7% higher in November compared with a year earlier. It is 18.7% below its January 2007 peak.</p>
+<p><img decoding="async" style="width: 3775px;" title="Line chart showing Sterling Exchange Rate Index since 1994. The index rose by 19% between 1996 and 1998. It remained fairly stable until 2008 when it fell by 12%. It fell by 10% in 2016. Since then, it has remained below its pre-Brexit level, although the index has increased by 6% over the last three years." src="https://researchbriefings.files.parliament.uk/documents/SN02811/assets/86690c16-9b24-4c7a-ade1-69a6bae8797f.png" alt="Line chart showing Sterling Exchange Rate Index since 1994. The index rose by 19% between 1996 and 1998. It remained fairly stable until 2008 when it fell by 12%. It fell by 10% in 2016. Since then, it has remained below its pre-Brexit level, although the index has increased by 6% over the last three years." data-resource-file-id="80200"/></p>
+<p>Between October and November, the value of the pound decreased by 0.5% against the dollar, to $1.32. The value of the pound reached $1.43 in April 2018, its highest level since the EU referendum. The pound fell to $1.08, its lowest ever level, in September 2022 (based on daily spot exchange rates). Sterling rose by 0.9% against the euro between October and November, to &euro;1.20.</p>
+<p>This page is updated when new data is published. The next source updates will be:</p>
+<ul>
+<li>
+<p>Bank of England, <a href="http://www.bankofengland.co.uk/mfsd/iadb/fromshowcolumns.asp?excel97.x=yes&amp;Datefrom=01/Jan/1992&amp;Dateto=Now&amp;SeriesCodes=XUMABK67,XUMAUSS,XUMAJYS,XUMAERS&amp;UsingCodes=Y&amp;VPD=Y">SERI &amp; monthly rates</a>, 8 January 2027</p>
+</li>
+</ul>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Sanctions against Russia: What has changed since January 2025?</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/cbp-10342/</link>
+		
+		<dc:creator><![CDATA[aisaacson]]></dc:creator>
+		<pubDate>Fri, 04 Dec 2026 12:50:18 +0000</pubDate>
+				<guid isPermaLink="false">https://commonslibrary.parliament.uk/research-briefings/cbp-10342/</guid>
+
+					<description><![CDATA[How have sanctions against Russia changed since January 2025? Is US policy diverging from that of its allies? ]]></description>
+										<content:encoded><![CDATA[<p>The extensive sanctions regimes established by the UK, the EU, the US and other allies and partners, in response to the Russian invasion of Ukraine in February 2022, remain in place.</p>
+<p>The <a href="https://www.gov.uk/government/news/unbreakable-bond-between-uk-and-ukraine-will-continue-under-my-government-26-july-2026">UK Government</a> and <a href="https://www.consilium.europa.eu/en/meetings/european-council/2026/06/18-19/">EU leaders</a> have been clear in their continued support for Ukraine. There has been concern among some commentators, however, that <a href="https://www.reuters.com/sustainability/climate-energy/eu-us-policy-divide-russian-oil-sales-india-hit-october-trade-2025-09-10/">sanctions coordination with respect to Ukraine</a>, has been slowly unravelling among allies as the Trump administration pursues a different Ukraine strategy from that of the previous US administration.</p>
+<h2>A US divergence from the EU and the G7?</h2>
+<p>The US sanctions regime against Russia is extensive and remains largely intact under the Trump administration. However, there has been a notable shift in US sanctions policy towards Russia during President Trump&rsquo;s second term.</p>
+<p>Since the start of 2025, US sanctions policy has been predominantly <a href="https://ofac.treasury.gov/press-releases?page=0">focused on Iran, counter narcotics and countering malicious cyber activity</a>, as opposed to those facilitating Russia&rsquo;s war in Ukraine.&nbsp;Except for some <a href="https://home.treasury.gov/news/press-releases/sb0290">oil-related sanctions imposed in October 2025</a>, the US has not joined the UK, the EU and other allies and partners, in imposing any new wide-ranging sanctions on Russia or in lowering the Oil Price Cap, which aims to limit Russian energy revenues.</p>
+<p>In a further split with allies, the US administration has granted sanctions waivers in relation to Russian energy supplies. In March 2026, the US <a href="https://ofac.treasury.gov/media/935371/download?inline">temporarily eased sanctions on seaborne Russian oil</a> in an attempt to lower global oil prices, which had surged because of <a href="https://commonslibrary.parliament.uk/iran-in-2026/">conflict in the Middle East</a>. In October 2026, the US Treasury also <a href="https://ofac.treasury.gov/recent-actions/20261009_33">suspended sanctions relating to the sale, delivery and import of Russian diesel</a>; at the same time President Trump and President Putin agreed for the <a href="https://www.bbc.co.uk/news/articles/cm1dwgr666wno">US to import of millions of tonnes of Russian diesel</a>.</p>
+<p>That agreement was followed a week later by an executive order from President Trump suspending the sanctions against Russia provided for in the <a href="https://www.congress.gov/bill/119th-congress/house-bill/5334/text">Lindsey Graham Act</a>, days before they were due to take effect. The President said that it was <a href="https://www.whitehouse.gov/presidential-actions/2026/10/implementing-the-lindsey-o-graham-sanctioning-russia-and-iran-act-of-2026/">in the US national interest</a>, later stating on Truth Social that the suspension was <a href="https://truthsocial.com/@realDonaldTrump/posts/117463828588421761">part of efforts to keep Russia engaged in peace talks</a>.</p>
+<p>The US decision has been met with <a href="https://www.rferl.org/a/trump-waives-graham-act-sanctions-on-russia/33878335.html">widespread concern from US lawmakers and Ukraine&rsquo;s allies</a>.</p>
+<h2>UK and EU sanctions since January 2025</h2>
+<p>Since the beginning of 2025, the UK and the EU have continued to tighten sanctions against Russia. Sanctions continue to target strategic sectors of Russia&rsquo;s economy including Russia&rsquo;s defence industry, its banking sector, international finance and procurement networks, Russia&rsquo;s shadow fleet and its energy sector more broadly, those supporting and facilitating Russia&rsquo;s invasion of Ukraine and the occupation of the annexed territories, and those enabling sanctions evasion, including in third countries.</p>
+<p>Measures designed to restrict Russia&rsquo;s energy revenues have included <a href="https://www.gov.uk/government/news/uk-tightens-oil-price-cap-in-blow-to-putins-war-machine">lowering the Oil Price Cap</a>, and in May 2025 the European Commission presented a roadmap for achieving <a href="https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A52025DC0440R%2801%29&amp;qid=1747125158211">a total end to the EU&rsquo;s dependence on Russian energy</a>. By the end of 2027, <a href="https://ec.europa.eu/commission/presscorner/detail/en/ip_25_1131">imports of Russian oil and gas will be stopped</a> and Russian nuclear energy will be phased out.</p>
+<p>Both the UK and the EU have financed the <a href="https://www.gov.uk/government/news/uk-to-provide-hundreds-of-air-defence-missiles-for-ukraine-with-money-from-seized-russian-assets">purchase of some military equipment for Ukraine using the proceeds from frozen Russian assets</a>. However, the debate over the seizure of Russian state-owned assets as a means of supporting Ukraine remains ongoing.</p>
+<p>The government has estimated that UK, EU and US <a href="https://www.gov.uk/government/publications/uk-support-to-ukraine-factsheet/uk-support-to-ukraine-factsheet#sanctions">sanctions have denied Russia access to almost $500 billion</a> since February 2022. This includes $285&nbsp;billion in immobilised foreign currency reserves of the Russian Central Bank that is held within EU and G7 countries. In October 2025, the Office for Financial Sanctions Implementation (OFSI) said that, as of May 2025, <a href="https://assets.publishing.service.gov.uk/media/68ef7ec68427701993d5e0d9/OFSI_Annual_Review_2024-25.pdf">&pound;28.7&nbsp;billion of assets linked to Russia had been frozen in the UK since 2022</a> (PDF).</p>
+<p>The UK has mainly used its <a href="https://www.gov.uk/guidance/russia-list-of-designations-and-sanctions-notices">Russia sanctions regime</a> to impose sanctions relating to the Ukraine conflict . At the time of writing, the UK has sanctioned 3,556 individuals, entities and ships under this specific regime. Of those, 3,321 designations have been made since 24 February 2022 and include individuals and entities from third countries and <a href="https://www.gov.uk/government/publications/uk-support-to-ukraine-factsheet/uk-support-to-ukraine-factsheet#sanctions">over 650 shadow fleet vessels</a>.</p>
+<p>The <a href="https://www.consilium.europa.eu/en/policies/sanctions-against-russia/">EU has sanctioned over 4,700 individuals and entities</a> and <a href="https://www.consilium.europa.eu/en/press/press-releases/2026/07/23/21st-package-of-sanctions-eu-hits-russian-energy-financial-services-and-crypto-hard/">673 shadow fleet vessels</a>.</p>
+<p>Designations have also continued under other UK and EU sanctions regimes relating to human rights, chemical weapons, cyber and the broader hybrid threats.</p>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Inflation international comparisons: Economic indicators</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/sn02794/</link>
+		
+		<dc:creator><![CDATA[Alex Adcock]]></dc:creator>
+		<pubDate>Thu, 03 Dec 2026 15:16:13 +0000</pubDate>
+				<category><![CDATA[Economic indicators]]></category>
+		<guid isPermaLink="false">https://local.parliament.uk/research-briefings/sn02794/</guid>
+
+					<description><![CDATA[Inflation measures the change in prices over time. Find the latest data on inflation in the UK, the Eurozone, and selected EU countries.]]></description>
+										<content:encoded><![CDATA[<p><strong>Economic indicators are quick-read summaries of the latest data focusing on different aspects of the UK economy. The full suite of indicators can be found on the main&nbsp;<a href="https://commonslibrary.parliament.uk/data/economic-data/economic-indicators/">Economic Indicators page</a>.</strong></p>
+<p>Inflation in different countries can be compared using the Harmonised Index of Consumer Prices (HICP) or the Consumer Prices Index (CPI) as it is known in the UK.</p>
+<p>UK inflation was 3.6% in the year to October, up from 3.5% in the year to September. UK inflation was 3.6% in the year to October 2025.</p>
+<p>EU inflation was 4.0% in the year to October, up from 3.8% in the year to September. In the year to October 2025, EU inflation was 2.5%.</p>
+<p>Inflation in the Eurozone (the EU member states that use the euro as their currency) is provisionally estimated as 3.7% in the year to November, down from 4.0% in the year to October.</p>
+<p>In Germany, inflation is provisionally estimated as 2.7% in the year to November, down from 2.9% in the year to October.</p>
+<p>In France, inflation is provisionally estimated as 3.2% in the year to November, down from was 3.7% in the year to October.</p>
+<p>Romania had the highest inflation rate in the EU in the year to October (7.0%). Sweden had the lowest inflation rate (0.6%).</p>
+<h2>Next updates</h2>
+<p>This page is updated when new data is published. The next source updates will be:</p>
+<ul>
+<li>
+<p>ONS, <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/previousReleases">Consumer Prices Bulletin</a>, 16 December 2026</p>
+</li>
+<li>
+<p>Eurostat, <a href="https://ec.europa.eu/eurostat/web/hicp/publications#newsreleases">Harmonised Index of Consumer Prices (flash estimate)</a>, 6 January 2027</p>
+</li>
+<li>
+<p>Eurostat, <a href="https://ec.europa.eu/eurostat/web/hicp/publications#newsreleases">Harmonised Index of Consumer Prices</a>, 17 December 2026</p>
+</li>
+</ul>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Economic indicators: Key statistics for the UK economy</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/cbp-9040/</link>
+		
+		<dc:creator><![CDATA[Alex Adcock]]></dc:creator>
+		<pubDate>Mon, 30 Nov 2026 15:51:24 +0000</pubDate>
+				<category><![CDATA[Economic indicators]]></category>
+		<guid isPermaLink="false">https://commonslibrary.parliament.uk/research-briefings/cbp-9040/</guid>
+
+					<description><![CDATA[Analysis of the latest UK and international economic indicators]]></description>
+										<content:encoded><![CDATA[<h2>Summary</h2>
+<p>In the face of high energy prices, UK GDP growth has been resilient in 2026, supported by parts of the economy linked to AI. With inflation forecast to rise, and the prospect of higher interest rates, further challenges await the economy in 2027.</p>
+<h3>Gross domestic product (GDP) and productivity</h3>
+<p>GDP is estimated to have grown by 0.7% in July to September 2026 compared to the previous three-month period (April to June 2026). Eurozone GDP grew by 0.4% in July to September 2026.</p>
+<p>Services output was up by 2.3% in July to September 2026 compared to the previous year.</p>
+<p>Manufacturing output increased by 3.0% over the same period.</p>
+<p>Productivity across the whole UK economy increased by 1.3% in Q3&nbsp;2026 compared with the previous quarter, when measured using the ONS&rsquo;s new approach. Compared with the previous year, it was up by 2.5%.</p>
+<h3>Inflation and interest rates</h3>
+<p>CPI inflation was 3.6% in October 2026, up from 3.5% in September. Inflation in the Eurozone was 4.0% in October 2026, up from 3.8% in September.</p>
+<p>The Bank of England&rsquo;s Monetary Policy Committee (MPC) raised interest rates by 0.25 percentage points to 4.0% on 5 November. This was the first increase since August 2023.</p>
+<h3>Earnings and employment</h3>
+<p>Average wages excluding bonuses were 3.5% higher in the three months to September 2026 compared with the year before, and 0.4% higher after adjusting for inflation. CPI inflation for this period was 3.1%.</p>
+<p>Data from the Labour Force Survey shows that 34.63 million people were in employment in July to September 2026, up 427,000 from a year before (but note that other data shows a fall in payrolled employees of 90,000 over the same period). The employment rate was 75.4%, down from 75.1% the previous year.</p>
+<p>1.68 million people were unemployed in July to September 2026, down 102,000 from the year before. The unemployment rate was 4.6%. There is no internationally comparable data available for UK unemployment, but in Q3 2026 the unemployment rate in Germany was 4.1%, in the US it was 4.1%, and in France it was 8.4%.</p>
+<h3>Public finances</h3>
+<p>Government borrowing in the first seven months of the 2026/27 financial year was &pound;111 billion, which is &pound;7 billion less than the amount borrowed during the same period in 2025/26.</p>
+<p>At the end of October 2026, public sector net debt was equivalent to 95.8% of GDP, compared to 93.9% a year before.</p>
+<h3>Trade and exchange rates</h3>
+<p>The UK had a trade deficit of &pound;10.4 billion in the three months to September 2026, compared to a deficit of &pound;4.2 billion in the three months to June 2026.</p>
+<p>The current account deficit was &pound;11.3 billion in Q2 2026 (1.4% of GDP), down from &pound;14.3 billion in Q1 2026 (1.8% of GDP).</p>
+<p>The value of sterling rose by 0.5% between September and October 2026, having decreased by 0.6% between August and September. Compared with a year ago, it is 1.4% higher.</p>
+<h3>Retail sales and consumer confidence</h3>
+<p>The volume of retail sales rose by 0.4% in the three months to October 2026 compared with the previous three months, and increased by 1.7% compared with the previous year.</p>
+<p>GfK&rsquo;s Consumer Confidence Index, which measures consumer attitudes, was at -22 in November 2026, up by 2 points from October.</p>
+<h3>House prices</h3>
+<p>House prices increased by 1.2% over the year to September 2026.</p>
+<h3>Household debt</h3>
+<p>Household debt stood at 116.5% of disposable income in Q2 2026. This ratio has generally been decreasing since 2022.</p>
+<p><strong>Economic indicators are quick-read summaries of the latest data focusing on different aspects of the UK economy. The full suite of indicators can be found on the main </strong><a href="https://commonslibrary.parliament.uk/data/economic-data/economic-indicators/"><strong>Economic Indicators page</strong></a><strong>.</strong></p>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Economic update: ICT and AI keep GDP growth resilient</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/cbp-12327/</link>
+		
+		<dc:creator><![CDATA[]]></dc:creator>
+		<pubDate>Fri, 27 Nov 2026 18:02:00 +0000</pubDate>
+				<guid isPermaLink="false">https://commonslibrary.parliament.uk/research-briefings/cbp-12327/</guid>
+
+					<description><![CDATA[The UK economy has grown by more than expected in 2026, despite higher energy prices, but inflation is forecast to rise further, weighing on growth in 2027. ]]></description>
+										<content:encoded><![CDATA[<p>In the face of high energy prices, UK GDP growth has been resilient in 2026, supported by parts of the economy linked to AI. With inflation forecast to rise, and the prospect of higher interest rates, further challenges await the economy in 2027.</p>
+<h2>GDP growth stronger than expected</h2>
+<p>The UK economy in 2026 has grown at a relatively strong pace, despite the conflict in the Middle East. The resulting <a href="https://commonslibrary.parliament.uk/research-briefings/cbp-10601/">increase in energy costs had been expected to slow growth</a>.</p>
+<p>However, with quarter-on-quarter GDP growth of 0.7% in the third quarter (Q3) of 2026, the UK has recorded <a href="https://www.ons.gov.uk/economy/grossdomesticproductgdp/timeseries/ihyq/pn2">three consecutive quarters of at least 0.5% growth</a>. This is the first time that this has happened since the pandemic recovery in late 2021 and early 2022 (and 2017 before that), as shown in the chart below.</p>
+<p><img decoding="async" style="width: 1010px;" title="Chart showing UK quarterly GDP growth from Q1 2022 to Q3 2026. GDP contracted by 0.2% in Q3 and 0.3% in Q4 2023, before returning to growth in 2024. Following uneven growth in 2025, GDP rose by 0.6%, 0.5% and 0.7% in the first three quarters of 2026 respectively." src="https://researchbriefings.files.parliament.uk/documents/CBP-12327/assets/343d4e1d-6c26-48d1-a98d-c294d3bd1d35.png" alt="Chart showing UK quarterly GDP growth from Q1 2022 to Q3 2026. GDP contracted by 0.2% in Q3 and 0.3% in Q4 2023, before returning to growth in 2024. Following uneven growth in 2025, GDP rose by 0.6%, 0.5% and 0.7% in the first three quarters of 2026 respectively." data-resource-file-id="79923"/></p>
+<p>Source: ONS, series <a href="https://www.ons.gov.uk/economy/grossdomesticproductgdp/timeseries/ihyq/pn2">IHYQ </a>(12 Nov 2026 data)</p>
+<h2>ICT sector and AI boosting growth</h2>
+<p>GDP growth in Q3 2026 was supported by the business-to-business services sector, which grew by 1.0% during the quarter. There was a <a href="https://www.ons.gov.uk/economy/grossdomesticproductgdp/bulletins/gdpfirstquarterlyestimateuk/julytoseptember2026#output">particularly strong expansion in the information and communication (ICT) sector</a>, with growth of 2.1% during the quarter.</p>
+<p>The Office for National Statistics, who compile the GDP statistics, said that many of the businesses with the largest increases in turnover are <a href="https://www.ons.gov.uk/economy/grossdomesticproductgdp/bulletins/gdpfirstquarterlyestimateuk/julytoseptember2026#output:~:text=This%20industry%20has%20been%20the%20largest%20driver%20of%20GDP%20growth%20across%202026%2C%20with%20evidence%20that%20many%20of%20the%20businesses%20reporting%20the%20largest%20increases%20in%20turnover%20are%20involved%20in%20activities%20related%20to%20artificial%20intelligence%20and%20cloud%20computing.">involved in artificial intelligence (AI) and cloud computing</a>.</p>
+<p>There is <a href="https://www.ons.gov.uk/economy/nationalaccounts/satelliteaccounts/methodologies/measuringartificialintelligenceintheukeconomyusingathematicaccount">no official GDP data on the contribution of AI to the economy</a>, but many analysts have attributed these strong gains in ICT output to the increased rollout and use of AI in the UK. For example, the Bank of England estimated that <a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/november-2026#:~:text=Adjusting%20for%20this%20trend%20suggests%20that%20novel%20AI%2Drelated%20activity%20accounts%20for%20just%20under%20a%20fifth%20of%20GDP%20growth%20since%20the%20start%20of%202026.">AI-related activity accounted for around one fifth of economic growth</a> in the year to August 2026, while economists at <a href="https://www.bloomberg.com/news/articles/2026-11-11/ai-has-driven-a-quarter-of-uk-growth-this-year-analysis-shows">Bloomberg put the figure at around one quarter</a>.</p>
+<p><a href="https://www.ons.gov.uk/economy/grossdomesticproductgdp/datasets/businessinvestmentbyindustryandasset">Increased investment in the ICT sector</a> has helped to boost overall business investment after a sustained period of stagnation from 2016 to 2023. In Q3 2026, <a href="https://www.ons.gov.uk/economy/grossdomesticproductgdp/bulletins/businessinvestment/julytoseptember2026provisionalresults">business investment was 3.0% higher than a year before</a> and 7.4% higher than two years ago.</p>
+<h2>Outlook for GDP growth and inflation in 2027</h2>
+<p>The better-than-expected growth performance in 2026 is not forecast to continue into 2027. Economists expect higher inflation will <a href="https://www.goldmansachs.com/insights/articles/will-the-uk-economy-beat-expectations-again-in-2027">squeeze household budgets and rein in consumer spending</a>.</p>
+<p>GDP growth is forecast to slow from 1.5% in 2026 to 1.2% in 2027, according to a <a href="https://www.gov.uk/government/statistics/forecasts-for-the-uk-economy-november-2026">survey of economists conducted by the Treasury in November</a>.</p>
+<p>The disruption to energy and other commodity markets caused by the Middle East conflict seems unlikely to fully resolve in the short term. And the effects to date are expected to result in inflation rising in the coming months. For example<a href="https://www.ofgem.gov.uk/press-release/energy-price-cap-rise-26-january-2027">, typical household energy bills (under the Ofgem price cap) are set to rise by 26% in January.</a></p>
+<p><a href="https://youtu.be/VcEilgANBaQ?si=K2-X_F7PLG0Lt7Jc&amp;t=336">These inflationary pressures are largely &ldquo;baked in&rdquo;</a>, in the words of the Bank of England Governor Andrew Bailey. The annual rate of inflation, <a href="https://commonslibrary.parliament.uk/research-briefings/sn02792/">3.6% in October 2026</a>, is expected to rise above 4% in the new year, with the Bank of England forecasting a <a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/november-2026#:~:text=CPI%20inflation%20is%20projected%20to%20average%204.9%25%20in%202027%20Q2%20(Chart%201.1)">peak of 4.9% in Q2 2027</a>, as the chart below shows.</p>
+<p><img decoding="async" style="width: 1008px;" title="Chart showing UK annual CPI inflation and Bank of England forecasts. Inflation rose from 2.6% in June to 3.6% in October 2026. The November 2026 forecast shows inflation rising and peaking at 4.9% in Q2 2027" src="https://researchbriefings.files.parliament.uk/documents/CBP-12327/assets/3e5b54ee-09cf-4a1b-adec-1800ead1362d.png" alt="Chart showing UK annual CPI inflation and Bank of England forecasts. Inflation rose from 2.6% in June to 3.6% in October 2026. The November 2026 forecast shows inflation rising and peaking at 4.9% in Q2 2027" data-resource-file-id="79924"/></p>
+<p>Sources: ONS, series <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/d7g7/mm23">D7G7</a>; Bank of England, <a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/november-2026#downloads">Monetary Policy Report</a>, 5 Nov 2026</p>
+<h2>How high will interest rates go?</h2>
+<p>The prospect of higher inflation led the Bank of England&rsquo;s Monetary Policy Committee (MPC) to <a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026">raise its main interest rate</a>, bank rate, from 3.75% to 4.0% in early November 2026. This was the first time the MPC has increased interest rates since mid-2023, as the chart below shows.</p>
+<p><img decoding="async" style="width: 1000px;" title="UK interest rates were increased from 0.1% in December 2021 to 5.25% in August 2023. They were then cut gradually from August 2024 to December 2025 to 3.75%. In November 2026 they were raised to 4.0%." src="https://researchbriefings.files.parliament.uk/documents/CBP-12327/assets/8a67e99a-7028-4112-a5ba-1850faccb79b.png" alt="UK interest rates were increased from 0.1% in December 2021 to 5.25% in August 2023. They were then cut gradually from August 2024 to December 2025 to 3.75%. In November 2026 they were raised to 4.0%." data-resource-file-id="79925"/></p>
+<p>Source: Bank of England, <a href="https://www.bankofengland.co.uk/monetary-policy/the-interest-rate-bank-rate">Interest rates and Bank Rate</a></p>
+<p><a href="https://www.reuters.com/world/uk/bank-england-wait-until-february-next-raise-rates-say-economists-2026-11-13/">Most economists expect the MPC to raise bank rate</a> again and <a href="https://www.bankofengland.co.uk/markets/market-intelligence/survey-results/2026/market-participants-survey-results-november-2026">financial markets have priced in additional increases</a>. However, forecasts and market expectations differ over how high rates will go.</p>
+<p><a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026">The MPC said that rates are &ldquo;not on a pre-set path&rdquo;</a> and they will depend on economic conditions, particularly developments in energy prices and how likely they are to affect broader non-energy related prices in the economy. These so-called &lsquo;<a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/november-2026#:~:text=the%20MPC%E2%80%99s%20discussions.-,Box%20A%3A%20An%20update%20on%20evidence%20for%20second%2Dround%20effects%20from%20the%20rise%20in%20energy%20prices,-Global%20energy%20prices">second round effects</a>&rsquo; are crucial in determining how sustained higher inflation will be in the UK.</p>
+<p>If the initial rise in inflation caused by energy prices leads workers to seek higher wages to compensate for lost purchasing power, and businesses to raise prices in response to higher costs, then inflationary pressures could persist.</p>
+<p>The MPC may raise interest rates in an attempt to mitigate these factors: higher interest rates make borrowing more expensive for households and businesses, which broadly weakens spending and investment in the economy. When demand is weaker, businesses have less scope to increase prices without losing sales, thus reducing inflationary pressures.</p>
+<p>All MPC members voted to raise rates in November, but disagree on how likely it is that the UK economy will experience these second round effects and on the case for further rate increases. Some argue that because inflation has persistently been above the MPC&rsquo;s 2% target in recent years, <a href="https://www.ft.com/content/806b0158-41c5-4db2-ac33-93621f72297b?syn-25a6b1a6=1">the committee needs to be proactive</a> in mitigating the risks of inflation remaining high in the years ahead. Other MPC members feel that <a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026#:~:text=To%20support%20maintaining%20Bank%20Rate%20at%20a%20higher%20level%20for%20an%20extended%20period%2C%20I%20would%20need%20to%20see%20clear%20evidence%20of%20a%20recovery%20in%20firms%E2%80%99%20pricing%20power%20and%20households%E2%80%99%20purchasing%20power%20alongside%20signs%20of%20mutually%20reinforcing%20wage%20and%20price%20pressures.">stronger evidence of second round effects is needed</a> before they vote for further rate rises.</p>
+<p>The MPC will announce its next interest rate decision on 17 December 2026.</p>
+]]></content:encoded>
+					
+		
+		
+			</item>
+		<item>
+		<title>Inflation in the UK: Economic indicators</title>
+		<link>https://commonslibrary.parliament.uk/research-briefings/sn02792/</link>
+		
+		<dc:creator><![CDATA[Alex Adcock]]></dc:creator>
+		<pubDate>Fri, 20 Nov 2026 15:47:51 +0000</pubDate>
+				<category><![CDATA[Economic indicators]]></category>
+		<guid isPermaLink="false">https://local.parliament.uk/research-briefings/sn02792/</guid>
+
+					<description><![CDATA[Inflation measures the change in prices over time. Find the latest data on changes in UK consumer prices, measured by CPI and RPI.]]></description>
+										<content:encoded><![CDATA[<p><strong>Economic indicators are quick-read summaries of the latest data focusing on different aspects of the UK economy. The full suite of indicators can be found on the main&nbsp;<a href="https://commonslibrary.parliament.uk/data/economic-data/economic-indicators/">Economic Indicators page</a>.</strong></p>
+<p>Inflation is the rate at which the general price level of the economy increases. This is usually shown as an annual percentage change in consumer prices &ndash; the prices consumers pay for goods and services &ndash; and affects what is often described as the cost of living.</p>
+<h2>Latest inflation data</h2>
+<p>The CPI annual inflation rate was <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/july2026">3.6% in October</a>, up from 3.5% in September. The largest upward contributions came from petrol and diesel prices. <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/l563/mm23">Good prices rose by 3.5% in October</a>, up from 3.2% in September, and the highest rate since September 2023. <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/d7g8/mm23">Food price inflation</a> was 0.9% in October, down from 1.3% in September, and the lowest since September 2021.</p>
+<p><img decoding="async" style="width: 1721px;" title="UK inflation rose sharply from early 2021, peaking at 11.1% in October 2022. It fell to 1.7% in September 2024 before rising again over the next year. It fell during the first half of 2026 but has risen in recent months to 3.6% in October 2026." src="https://researchbriefings.files.parliament.uk/documents/SN02792/assets/9abe6a83-df58-4f82-b133-3529c30fba21.png" alt="UK inflation rose sharply from early 2021, peaking at 11.1% in October 2022. It fell to 1.7% in September 2024 before rising again over the next year. It fell during the first half of 2026 but has risen in recent months to 3.6% in October 2026." data-resource-file-id="79522"/></p>
+<p>Source: ONS, CPI annual inflation rate, series <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/d7g7/mm23">D7G7</a>, monthly data up to October 2026</p>
+<p>UK inflation rose almost continuously from under 1% in early 2021 to 11.1% in October 2022, a 41-year high, before easing over the following two years. Further detail on the factors that lead to this period of high inflation is covered in the Library research briefing, <a href="https://commonslibrary.parliament.uk/research-briefings/cbp-9428/">Rising cost of living in the UK</a>.</p>
+<h2>Inflation forecasts</h2>
+<p>The <a href="https://commonslibrary.parliament.uk/iran-in-2026/">conflict in the Middle East</a> and the associated rise in energy prices is leading to higher UK inflation. Prior to the conflict the CPI annual inflation rate was expected to <a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/february-2026#:~:text=It%20is%20projected%20to%20return%20to%20around%20the%202%25%20target%20in%202026%20Q2%20and%20to%20remain%20close%20to%20that%20level%20over%20the%20forecast%20period">fall to around 2% from April</a> and remain around 2% for the rest of 2026.</p>
+<p>On 5 November, Bank of England staff forecast CPI inflation to rise in coming quarters, <a href="https://www.bankofengland.co.uk/monetary-policy-report/2026/november-2026">reaching around 5% in Q2 2027</a>, well above the Bank&rsquo;s target of 2%. The Bank&#8217;s Monetary Policy Committee cited higher global energy prices and &ldquo;<a href="https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026#:~:text=While%20the%20direct,in%20Bank%20Rate.">the degree of inflationary pressure in the pipeline</a>&rdquo; as reasons for <a href="https://commonslibrary.parliament.uk/research-briefings/sn02802/">raising UK interest rates</a> on 5 November.</p>
+<p>The Bank of England&rsquo;s Monetary Policy Committee sets interest rates in the UK. The government has given the MPC a <a href="https://www.gov.uk/government/collections/monetary-policy-remit">remit to target an inflation rate of 2%</a> over the &ldquo;medium term&rdquo; &ndash; usually thought of as a few years&rsquo; time. For latest information on interest rates, see the Library briefing, <a href="https://commonslibrary.parliament.uk/research-briefings/sn02802/">Interest Rates and Monetary Policy: Key Economic Indicators</a>.</p>
+<h2>Underlying measures of&nbsp;inflation</h2>
+<p>The annual rate of so-called &ldquo;core inflation&rdquo;, which excludes the volatile energy and food components of the CPI, peaked at 7.1% in May 2023, its highest rate since 1992. It has since fallen. It was <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/latest#latest-movements-in-cpi-inflation">2.8% in October 2026</a>, unchanged from September, but down from 3.1% at the beginning of the year in January.&nbsp;</p>
+<p>Services inflation also hit a 31-year high of 7.4% in spring/summer 2023, before easing. It was <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/d7nn/mm23">3.7% in October 2026</a>, unchanged from September, but down from 4.4% at the beginning of the year in January. The Bank of England pays close attention to services prices when setting interest rates, as they are seen as less exposed to global factors and more dependent on domestic costs. Inflation in services is also considered to be more persistent than inflation in goods.</p>
+<p><img decoding="async" style="width: 1721px;" title="UK core and services inflation rates rose to their highest since 1992 in May 2023. They have since fallen. " src="https://researchbriefings.files.parliament.uk/documents/SN02792/assets/77b54804-9f4c-42cc-bb82-7456e2291185.png" alt="UK core and services inflation rates rose to their highest since 1992 in May 2023. They have since fallen. " data-resource-file-id="79523"/></p>
+<p>Sources: ONS, CPI measure of inflation, series&nbsp;<a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/dko8/mm23">DKO8</a> (core) and&nbsp;<a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/d7nn/mm23">D7NN</a> (services); monthly data up to October 2026</p>
+<h2><strong>RPI measure of inflation</strong></h2>
+<p>The CPI is the main measure of inflation in the UK. The Retail Prices Index (RPI) is no longer classified as a National Statistic because it has <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/methodologies/consumerpricesindicestechnicalmanual2019#retail-prices-index">technical deficiencies in how it is calculated</a>. However, it is still used to uprate certain items (such as rail ticket prices and student loans). The <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/czbh/mm23">RPI annual inflation rate</a> was 4.2% in October 2026.</p>
+<p><img decoding="async" style="width: 1721px;" title="RPI and CPI inflation rates since 1989 are shown. The RPI rate is usually above the CPI rate." src="https://researchbriefings.files.parliament.uk/documents/SN02792/assets/698d8f62-2fbe-40a5-8649-83f833fbfbf0.png" alt="RPI and CPI inflation rates since 1989 are shown. The RPI rate is usually above the CPI rate." data-resource-file-id="79524"/></p>
+<p>Sources: ONS, CPI and RPI annual inflation rate, series&nbsp;<a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/d7g7/mm23">D7G7</a> and <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/czbh/mm23">CZBH</a>, monthly data up to October 2026</p>
+<h2>Next updates</h2>
+<p>This page is updated when new data is published. The next source updates will be:</p>
+<ul>
+<li>
+<p>ONS, <a href="https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/previousReleases">Consumer Price Inflation</a>, 16 December 2026</p>
+</li>
+</ul>
+]]></content:encoded>
+					
+		
+		
+			</item>
+	</channel>
+</rss>

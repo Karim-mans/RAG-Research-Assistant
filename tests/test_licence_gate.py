@@ -36,6 +36,9 @@ class RegistryTests(unittest.TestCase):
     def test_the_bank_of_england_is_kept_out_by_its_registry_entry(self):
         self.assertNotIn("boe", public_publishers(ROOT / "sources.json"))
 
+    def test_the_commons_library_briefings_may_be_shown_publicly(self):
+        self.assertIn("commons_library", public_publishers(ROOT / "sources.json"))
+
     def test_a_source_marked_not_allowed_or_missing_a_licence_field_is_not_public(self):
         with tempfile.TemporaryDirectory() as tmp:
             no_credit = licensed("c")

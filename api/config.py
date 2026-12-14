@@ -5,6 +5,7 @@ RAG_API_RUN_STORE is the SQLite file for visitors' runs; it is kept apart from t
 RAG_API_MAX_RUNS caps the questions answered at once; one process holds one Chroma index and answers on threads.
 RAG_API_BUNDLE_ROOT, on the server, serves the public index from the bundle installed there (scripts/deploy) rather
 than from data/; RAG_API_ARCHIVE is then the full archive on the private disk, which lookups by reference read.
+RAG_API_EXAMPLE_ANSWER is the share ID of the cited answer the first page shows as its worked example; unset, it shows none.
 """
 
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ class Settings:
     max_runs: int = 2
     bundle_root: Path | None = None
     archive: Path = ARCHIVE
+    example_answer: str | None = None
 
     def __post_init__(self):
         # Checked here so a wrong setting stops the API at start-up rather than at the first question.
@@ -41,7 +43,7 @@ def from_environment(env=os.environ) -> Settings:
     """The settings, with the defaults above for any variable that is unset or empty."""
     given = {"run_store": env.get("RAG_API_RUN_STORE"), "index": env.get("RAG_API_INDEX"),
              "max_runs": env.get("RAG_API_MAX_RUNS"), "bundle_root": env.get("RAG_API_BUNDLE_ROOT"),
-             "archive": env.get("RAG_API_ARCHIVE")}
+             "archive": env.get("RAG_API_ARCHIVE"), "example_answer": env.get("RAG_API_EXAMPLE_ANSWER")}
     given = {key: value for key, value in given.items() if value}
     for path in ("run_store", "bundle_root", "archive"):
         if path in given:
