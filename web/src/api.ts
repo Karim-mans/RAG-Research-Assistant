@@ -1,5 +1,5 @@
-// The page's calls: ask a question, follow its run's stream of events until it ends, and list the sources.
-import type { RunEvent, Source } from "./types";
+// The page's calls: ask a question, follow its run's stream of events until it ends, read a shared answer, and list the sources.
+import type { Answer, RunEvent, Source } from "./types";
 
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "failed"; message: string };
 
@@ -63,6 +63,14 @@ async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Run
       if (fields.event && fields.data) yield { event: fields.event, data: JSON.parse(fields.data) } as RunEvent;
     }
   }
+}
+
+/** A finished answer by its ID, or null if none has it (unknown, still running or failed). */
+export async function fetchSharedAnswer(id: string): Promise<Answer | null> {
+  const response = await fetch(`/api/answers/${encodeURIComponent(id)}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Shared answer request failed with ${response.status}`);
+  return response.json();
 }
 
 export async function fetchSources(): Promise<Source[]> {
