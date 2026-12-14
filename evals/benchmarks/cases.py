@@ -1,4 +1,4 @@
-"""Load the energy and economics benchmark: the eight-question pilot and the three splits."""
+"""Load the energy and economics benchmark: the eight-question pilot, the three splits and the visitor set."""
 
 import json
 from pathlib import Path
@@ -8,6 +8,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SPLITS = ("development", "validation", "release")
 PILOT = HERE / "pilot.json"
+# Questions written as a visitor would ask them, for the publishing gate; no references, Karim grades the answers.
+VISITOR = HERE / "visitor.json"
 DATASETS = HERE
 
 
@@ -21,6 +23,10 @@ def open_catalog(path):
 
 
 def load_cases(split="pilot"):
+    if split == "visitor":
+        return [{**case, "facts": {}, "anchors": {}, "expected_answer": "",
+                 "answerability": "unanswerable" if case["kind"] == "unanswerable" else "answerable"}
+                for case in json.loads(VISITOR.read_text())]
     if split not in ("pilot", *SPLITS):
         raise ValueError(f"Unknown benchmark split: {split}")
     cases = []

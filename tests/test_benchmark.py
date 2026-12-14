@@ -25,6 +25,23 @@ class BenchmarkTests(unittest.TestCase):
         self.assertNotIn("october-monthly-gap", retrieval)
         self.assertEqual(cases["october-monthly-gap"]["answerability"], "unanswerable")
 
+    def test_visitor_questions_load_without_references_and_outside_the_splits(self):
+        visitors = load_cases("visitor")
+        kinds = [c["kind"] for c in visitors]
+        self.assertTrue(25 <= len(visitors) <= 35)
+        self.assertEqual(set(kinds), {"everyday", "analyst", "unanswerable"})
+        self.assertGreater(kinds.count("everyday"), kinds.count("analyst"))
+        self.assertTrue(2 <= kinds.count("unanswerable") <= 4)
+        for case in visitors:
+            self.assertEqual((case["facts"], case["anchors"], case["expected_answer"]), ({}, {}, ""))
+            self.assertEqual(case["answerability"],
+                             "unanswerable" if case["kind"] == "unanswerable" else "answerable")
+        self.assertEqual(retrieval_cases("visitor"), [])
+        ids = {c["id"] for c in visitors}
+        self.assertEqual(len(ids), len(visitors))
+        splits = set().union(*({c["id"] for c in load_cases(s)} for s in ("development", "validation", "release")))
+        self.assertFalse(ids & splits)
+
     def test_drafts_require_distinct_document_support_and_verbatim_quotes(self):
         pack = {
             "S1": dict(key="first", document="oct", text="costs steady", original="costs steady"),
