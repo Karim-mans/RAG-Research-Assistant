@@ -62,7 +62,10 @@ DOCUMENT_SUMMARIES_SQL = """CREATE TABLE IF NOT EXISTS document_summaries (
     summary TEXT NOT NULL, created_at TEXT NOT NULL)"""
 
 
-def store_article(db, document, raw, *, retrieved_at=None):
+def store_article(db, document, raw, *, retrieved_at=None, unrevised=()):
+    """Save a snapshot unless it matches the latest one of its document; True if saved. Fields in `unrevised` are
+    left out of that match (a collector's reading of them changed, not the publisher's page); a saved snapshot keeps
+    them all, and so does its content hash."""
     evidence = {k: v for k, v in document.items() if k != "metadata"}
     digest = hashlib.sha256(json.dumps(evidence, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     metadata = document["metadata"].copy()
@@ -81,7 +84,7 @@ def store_article(db, document, raw, *, retrieved_at=None):
             # compared: ONS and Fed pages carry a new script token on every request.
             if previous_hash != digest and metadata == previous:
                 saved = json.loads(db.execute("SELECT document_json FROM snapshots WHERE id=?", (row_id,)).fetchone()[0])
-                if all(k in saved and v == saved[k] for k, v in evidence.items()):
+                if all(k in saved and v == saved[k] for k, v in evidence.items() if k not in unrevised):
                     return False
             if previous_day == document["published_on"] and previous["published_at"]:
                 if not metadata["published_at"] or (metadata["published_at_source"] == "rss"

@@ -48,6 +48,35 @@ class CollectorSampleTest(unittest.TestCase):
                                        "WHERE document_json->>'$.metadata.document_type'='policy_statement'").fetchone())
             self.assertIn("Federal Open Market Committee", text)
 
+    def test_fed_pages_already_in_the_archive_are_not_saved_again_when_read_the_same_way(self):
+        # Two pages as the archive holds them (fixtures/collectors/fed/archived/): the saved document and the page it
+        # was read from, saved on 2026-11-19 by an earlier version of the collector. A backfill that meets them again
+        # must find nothing new; the statement's saved copy still has its obfuscated email link.
+        archived = SAMPLES / "fed" / "archived"
+        calendar = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+        pages, links = {}, ""
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            for name in ("monetary20260128a", "fomcprojtabl20260318"):
+                saved = json.loads((archived / f"{name}.json").read_text())
+                url = saved["document"]["url"]
+                pages[url] = f"archived/{name}.htm"
+                links += f'<a href="{url}">{name}</a>'
+                db.execute("INSERT INTO snapshots (url, retrieved_at, content_hash, document_json, raw_html) "
+                           "VALUES (?, '2026-11-19T19:55:02+00:00', ?, ?, ?)",
+                           (url, saved["content_hash"], json.dumps(saved["document"], ensure_ascii=False),
+                            (archived / f"{name}.htm").read_bytes()))
+            db.commit()
+            page = Path(tmp) / "calendar.htm"
+            page.write_text(f'<html><body><div class="fomc-meeting">{links}</div></body></html>')
+            pages[calendar] = str(page)
+            before = db.execute("SELECT id, content_hash, document_json FROM snapshots ORDER BY id").fetchall()
+            run = Collection(db, Path(tmp), date(2026, 1, 1), date(2026, 3, 31), saved_pages("fed", pages))
+            fed.collect(run)
+            self.assertEqual((run.processed, run.added), (2, 0))
+            self.assertEqual(db.execute("SELECT id, content_hash, document_json FROM snapshots ORDER BY id").fetchall(),
+                             before)
+
     def test_eia_news_archive_entry_is_read_as_a_dated_article(self):
         archive = "https://www.eia.gov/todayinenergy/archive.php?my=2026"
         article = "https://www.eia.gov/todayinenergy/detail.php?id=68584"
