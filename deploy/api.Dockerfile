@@ -22,6 +22,9 @@ RUN --mount=from=uv,source=/uv,target=/bin/uv \
 
 COPY scripts/ scripts/
 COPY api/ api/
+# The feedback steps read the answer metrics' names and threshold from here; the rest of evals/ stays out.
+COPY evals/__init__.py evals/
+COPY evals/answer_quality/__init__.py evals/answer_quality/files.py evals/answer_quality/
 COPY sources.json ./
 USER rag
 EXPOSE 8000
