@@ -167,13 +167,13 @@ class ScopeModelTests(unittest.TestCase):
     def model(self, **answer):
         fake = Mock()
         structured = fake.with_structured_output.return_value
-        structured.invoke.return_value = {"parsed": question_checks.ScopeVerdict(**answer),
+        structured.invoke.return_value = {"parsed": question_checks.ScopeVerdict(**{"detail": None, **answer}),
                                           "raw": AIMessage(content="", usage_metadata={"input_tokens": 120,
                                                                                        "output_tokens": 30,
                                                                                        "total_tokens": 150})}
         return fake, structured
 
-    def test_the_model_gives_one_of_two_fixed_answers(self):
+    def test_the_model_gives_one_of_three_fixed_answers(self):
         for verdict in ("in_scope", "out_of_scope"):
             fake, structured = self.model(verdict=verdict)
             with self.subTest(verdict=verdict):
@@ -182,8 +182,12 @@ class ScopeModelTests(unittest.TestCase):
                 messages = structured.invoke.call_args.args[0]
                 self.assertEqual(messages[0].content, SCOPE_INSTRUCTIONS)
                 self.assertEqual(messages[1].content, "A question?")
+        fake, _ = self.model(verdict="needs_detail", detail="place")
+        self.assertEqual(question_checks.check_scope("A question?", fake)["detail"], "place")
         with self.assertRaises(ValueError):
-            question_checks.ScopeVerdict(verdict="maybe")
+            question_checks.ScopeVerdict(verdict="maybe", detail=None)
+        with self.assertRaises(ValueError):
+            question_checks.ScopeVerdict(verdict="needs_detail", detail="period")  # place is the only detail asked
 
     def test_the_gateways_cost_of_the_check_is_kept(self):
         fake, structured = self.model(verdict="in_scope")

@@ -1,8 +1,9 @@
 """Keep visitors' text for 90 days, then only the counts: uv run python -m api.retention.
 
 The Privacy page promises it (decisions Q55). Past the cutoff the job removes the question text of question events and
-the question and reason of feedback events. Every other column stays, so the dashboard's figures for an old day (questions,
-visitors, returning visitors, outcomes, spend) are unchanged. Shared answer links stay up after 90 days (Karim,
+the question and reason of feedback events. Each whole UTC day before the cutoff is then kept only as the dashboard's
+figures for it (day_totals) and its rows are deleted, anonymous visitor IDs included (Karim, 2026-12-14), so the
+dashboard's figures for an old day are unchanged but a visitor back after 90 days counts as new. Shared answer links stay up after 90 days (Karim,
 2026-12-14), so a cited answer's saved run is kept; the API serves the job once a day (api/__main__.py).
 
 Old health checks are deleted too: they hold no text, but a row per probe would grow without end.
@@ -23,6 +24,8 @@ from dotenv import load_dotenv
 
 from .answer import shared_view
 from .config import from_environment
+from .dashboard import by_day
+from .events import EventStore, read_only_day_totals, read_only_events, read_only_feedback
 from .store import RunStore
 
 logger = logging.getLogger(__name__)
@@ -40,20 +43,39 @@ def reduce_old_records(event_store: Path, run_store: Path, now: datetime | None 
     """Remove text older than KEEP_DAYS from both stores; how many rows lost text, by kind."""
     now = now or datetime.now(timezone.utc)
     before = cutoff(now)
-    removed = {"questions": 0, "feedback": 0, "health_checks": 0}
+    removed = {"questions": 0, "feedback": 0, "health_checks": 0, "days_rolled_up": 0}
     if Path(event_store).is_file():
+        EventStore(event_store)  # a store from before feedback or day totals gains their tables
         with closing(sqlite3.connect(event_store, timeout=10)) as db, db:
             removed["questions"] = db.execute("UPDATE events SET question = NULL WHERE at < ? AND question IS NOT NULL",
                                               (before,)).rowcount
-            # A store the API has not opened since feedback was recorded has no feedback table yet.
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'feedback'").fetchone():
-                removed["feedback"] = db.execute(
-                    "UPDATE feedback SET question = NULL, reason = NULL WHERE at < ? "
-                    "AND (question IS NOT NULL OR reason IS NOT NULL)", (before,)).rowcount
+            removed["feedback"] = db.execute(
+                "UPDATE feedback SET question = NULL, reason = NULL WHERE at < ? "
+                "AND (question IS NOT NULL OR reason IS NOT NULL)", (before,)).rowcount
             # Health checks hold no text, but one every few seconds would grow without end; uptime covers 90 days.
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'health_checks'").fetchone():
-                removed["health_checks"] = db.execute("DELETE FROM health_checks WHERE at < ?", (before,)).rowcount
+            removed["health_checks"] = db.execute("DELETE FROM health_checks WHERE at < ?", (before,)).rowcount
+        removed["days_rolled_up"] = roll_up_old_days(Path(event_store), before[:10])
     return {**removed, **reduce_run_store(Path(run_store), before, now)}
+
+
+def roll_up_old_days(path: Path, first_kept: str) -> int:
+    """Keep each whole day before first_kept as the dashboard's figures for it, then delete its question and feedback
+    rows, visitor IDs included. Figures are worked out from every row first, so returning visitors stay as shown."""
+    totals = read_only_day_totals(path)
+    days = by_day(read_only_events(path), read_only_feedback(path), totals)
+    # Quiet days are not kept: the dashboard fills them in as zeros.
+    new = [day for day in days if day["day"] < first_kept and day["day"] not in totals
+           and (day["questions"] or day["feedback"])]
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        # OR IGNORE: a manual run overlapping the daily one keeps the figures the first wrote.
+        db.executemany("INSERT OR IGNORE INTO day_totals (day, figures) VALUES (?, ?)",
+                       [(day["day"], json.dumps(day)) for day in new])
+        db.execute("DELETE FROM events WHERE substr(at, 1, 10) < ?", (first_kept,))
+        db.execute("DELETE FROM feedback WHERE substr(at, 1, 10) < ?", (first_kept,))
+        # The daily limit's counts are dropped by the API only when someone asks; after a quiet spell, here.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'visitor_days'").fetchone():
+            db.execute("DELETE FROM visitor_days WHERE day < ?", (first_kept,))
+    return len(new)
 
 
 def reduce_run_store(path: Path, before: str, now: datetime) -> dict:

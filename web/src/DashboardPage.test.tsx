@@ -15,10 +15,10 @@ const noSpend = { spend_usd: 0, questions_costed: 0, cost_per_question_usd: null
 const figures = {
   outcome_kinds: kinds,
   days: [
-    { day: "2026-12-10", questions: 3, visitors: 2, returning_visitors: 0, outcomes: { ...zero, cited_answer: 2, refusal: 1 },
+    { day: "2026-12-10", questions: 3, visitors: 2, returning_visitors: 0, outcomes: { ...zero, cited_answer: 2, refusal: 1 }, feedback: 0,
       spend_usd: 0.0123, questions_costed: 3, cost_per_question_usd: 0.0041,
       spend_by_model: { "gpt-6-luna": 0.0103, "rerank-v5.0-pro": 0.002 }, unpriced_calls: 0 },
-    { day: "2026-12-11", questions: 2, visitors: 2, returning_visitors: 1, outcomes: { ...zero, evidence_gap: 1, error: 1 },
+    { day: "2026-12-11", questions: 2, visitors: 2, returning_visitors: 1, outcomes: { ...zero, evidence_gap: 1, error: 1 }, feedback: 0,
       ...noSpend },
   ],
   today: { day: "2026-12-11", spend_usd: 0.0062, questions_costed: 2, cost_per_question_usd: 0.0031,

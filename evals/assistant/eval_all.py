@@ -75,6 +75,8 @@ def grade(saved, reference, make_metric):
     """Correctness against the benchmark reference: the median of three scores when the first is borderline."""
     from evals.answer_quality.metrics import test_case
 
+    if saved.outcome == "needs_detail":  # a clarifying question answers nothing, so it fails without a judge call
+        return 0.0, "Asked a clarifying question instead of answering.", [0.0]
     case = test_case({**saved.to_row(), "expected_answer": reference})
     scores, reasons = [], []
     for _ in range(3):
@@ -151,6 +153,8 @@ def summarize(rows):
         "investigated": count("investigated"), "retried": count("retried"),
         **{name: count("result", name) for name in ("rescued", "degraded", "worse", "unneeded", "missed", "unchanged")},
         "kept_first": count("kept_first"),
+        # Questions the assistant answered with a clarifying question (with the scope check on).
+        "needs_detail": sum(r.get("first_outcome") == "needs_detail" for r in rows),
         "seconds_without_retry": round(sum(r["seconds"] for r in rows if not r["retried"]), 1),
         "seconds_with_retry": round(sum(r["seconds"] for r in rows if r["retried"]), 1),
         "failure_kinds": {kind: count("failure_kind", kind) for kind in FAILURE_KINDS},
