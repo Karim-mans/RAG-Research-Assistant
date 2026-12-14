@@ -4,7 +4,10 @@
 	encode gzip
 
 	handle /api/* {
-		reverse_proxy api:8000
+		# The visitor's address, replacing any X-Forwarded-For the visitor sent; the API trusts it from here only.
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 
 	# Room for spec 5: the dashboard gets its own handle here, behind its password. The model gateway is never

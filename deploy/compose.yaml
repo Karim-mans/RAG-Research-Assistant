@@ -13,12 +13,16 @@ services:
       context: ..
       dockerfile: deploy/api.Dockerfile
     image: ${RAG_API_IMAGE:-rag-assistant-api}
+    # X-Forwarded-For is trusted only from the proxy's fixed address, so a visitor cannot set their own.
+    command: ["python", "-m", "api", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "172.30.115.10"]
     environment:
       RAG_API_INDEX: public
       RAG_API_BUNDLE_ROOT: /srv/rag/index
       RAG_API_ARCHIVE: /srv/rag/archive/eia.sqlite3
       RAG_API_RUN_STORE: /srv/rag/runs/runs.sqlite3
       RAG_API_MAX_RUNS: ${RAG_API_MAX_RUNS:-2}
+      # The key that anonymises visitors' addresses: required, passed through, never given a value in a file.
+      RAG_API_VISITOR_KEY: ${RAG_API_VISITOR_KEY:?Set RAG_API_VISITOR_KEY (a long random secret) before starting.}
       LANGSMITH_TRACING: "false"
       # Passed through from the environment, never given a value here.
       OPENAI_API_KEY:
@@ -50,6 +54,9 @@ services:
     volumes:
       - caddy-data:/data
       - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: 172.30.115.10
     depends_on:
       api:
         condition: service_healthy
@@ -57,6 +64,13 @@ services:
 
   # Room for spec 5: a `gateway` service (self-hosted LiteLLM) on this network with no published ports, and the
   # dashboard behind the proxy (see the Caddyfile).
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed so the API can trust forwarded addresses from the proxy alone (its command names 172.30.115.10).
+        - subnet: 172.30.115.0/24
 
 volumes:
   rag-data:
