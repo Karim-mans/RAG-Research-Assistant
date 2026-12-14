@@ -17,7 +17,6 @@ happened), and after a retry that answered, the new answer the same way as a que
 
 from datetime import date
 from functools import cache, partial
-from itertools import islice
 from typing import Annotated
 import json
 import logging
@@ -57,13 +56,13 @@ logger = logging.getLogger(__name__)
 BUSY = "The assistant is busy answering other questions. Please try again shortly."
 FAILED = "Something went wrong while answering this question. Please try again later."
 NO_SHARED_ANSWER = "No shared answer has this ID."
-# The list of shared answers shows the newest this many; older ones stay open by their links.
-SHARED_LIST_LENGTH = 100
 NO_EXAMPLE = "No example answer is set."
 FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
 NO_CLARIFYING_QUESTION = "This question is not waiting for a reply."
+# The list of shared answers shows the newest this many; older ones stay open by their links.
+SHARED_LIST_LENGTH = 100
 CAPPED = ("You have used today's questions. You can still browse the answers others have shared, "
           "and ask again tomorrow.")
 SPEND_CAPPED = ("The assistant has reached today's spending limit. You can still browse the answers others have "
@@ -451,9 +450,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def shared_list():
         """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
         (python -m api.shared remove): open to every visitor, capped or not."""
-        answers = islice((entry for entry in store.finished_answers() if listable(entry)), SHARED_LIST_LENGTH)
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
-                            for entry in answers]}
+                            for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
 
     @app.get("/api/sources")
     def list_sources():

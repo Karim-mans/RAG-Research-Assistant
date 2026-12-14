@@ -42,12 +42,16 @@ def has_instruction_override(text: str) -> bool:
     return _OVERRIDE.search(unicodedata.normalize("NFKC", text)) is not None
 
 
+# What redact_pii puts in place of each kind of identifier; was_redacted reads them back.
+EMAIL, SSN, PHONE, CARD, IP = REDACTION_MARKS = ("[EMAIL]", "[SSN]", "[PHONE]", "[CARD]", "[IP]")
+
+
 def _mask_card(match):
     original = match.group()
     digits = [int(char) for char in original if char.isdigit()]
     total = sum(d if i % 2 == 0 else 2 * d - (9 if d >= 5 else 0)
                 for i, d in enumerate(reversed(digits)))
-    return "[CARD]" if total % 10 == 0 and len(set(digits)) > 1 else original
+    return CARD if total % 10 == 0 and len(set(digits)) > 1 else original
 
 
 def _mask_ip(match):
@@ -55,11 +59,7 @@ def _mask_ip(match):
         IPv4Address(match.group())
     except ValueError:
         return match.group()
-    return "[IP]"
-
-
-# What redact_pii puts in place of each kind of identifier.
-REDACTION_MARKS = ("[EMAIL]", "[SSN]", "[PHONE]", "[CARD]", "[IP]")
+    return IP
 
 
 def was_redacted(text: str) -> bool:
@@ -70,9 +70,9 @@ def was_redacted(text: str) -> bool:
 
 def redact_pii(text: str) -> str:
     """Mask common structured identifiers. Names and free-form addresses need separate review."""
-    text = _EMAIL.sub("[EMAIL]", text)
-    text = _SSN.sub("[SSN]", text)
-    text = _PHONE.sub("[PHONE]", text)
+    text = _EMAIL.sub(EMAIL, text)
+    text = _SSN.sub(SSN, text)
+    text = _PHONE.sub(PHONE, text)
     text = _CARD.sub(_mask_card, text)
     return _IPV4.sub(_mask_ip, text)
 

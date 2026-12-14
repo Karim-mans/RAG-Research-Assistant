@@ -438,7 +438,6 @@ class SharedListTests(ApiCase):
         self.finished("ask-1", replace(cited_run(), scope_check={"verdict": "needs_detail", "detail": "place"}))
         self.assertEqual(self.listed(), ["ask-1"])
 
-
     def test_an_answer_whose_question_or_reply_lost_personal_data_is_not_listed_and_its_link_still_works(self):
         asked = "How did US gas stocks change? Email me at dana@example.com or call 212-555-0187"
         self.finished("ask-question", in_scope(replace(cited_run(), question=saved_question(asked))), asked)
@@ -447,7 +446,6 @@ class SharedListTests(ApiCase):
         client = self.client(FakeAssistant())
         for ask_id in ("ask-question", "ask-reply"):
             self.assertEqual(client.get(f"/api/answers/{ask_id}").status_code, 200, ask_id)
-
 
     def test_refusals_citation_failures_declined_and_unfinished_runs_are_not_listed(self):
         self.finished("ask-refusal", in_scope(refusal_run()))

@@ -186,14 +186,19 @@ class RunStore:
         with self._connect() as db:
             return db.execute("DELETE FROM hidden WHERE id = ?", (ask_id,)).rowcount > 0
 
-    def finished_answers(self):
-        """The finished entries not hidden by hand, most recently answered first, read one at a time so a caller
-        that stops early does not decode every saved run."""
+    def listed(self, keep, limit: int) -> list[Entry]:
+        """The newest `limit` finished entries that `keep(entry)` accepts and were not hidden by hand, most recently
+        answered first. Rows are decoded one at a time, so a long store is read only as far as the list needs."""
+        entries = []
         with self._connect() as db:
             for row in db.execute(f"SELECT {COLUMNS} FROM runs WHERE status = 'finished' "
                                   "AND id NOT IN (SELECT id FROM hidden) ORDER BY finished_at DESC, rowid DESC"):
-                yield _entry(row)
-
+                if len(entries) == limit:
+                    break
+                entry = _entry(row)
+                if keep(entry):
+                    entries.append(entry)
+        return entries
 
     # The run location the graph's steps are given: has, load, save and folder, by the saved run's own run_id.
 
