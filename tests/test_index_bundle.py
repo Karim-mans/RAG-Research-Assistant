@@ -5,10 +5,10 @@ hand-written vectors, so nothing is embedded.
 """
 
 from contextlib import closing, redirect_stdout
+from dataclasses import replace
 import io
 import json
 import os
-import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -183,15 +183,13 @@ class ActivateTests(BundleTest):
             bundle.activate(self.server, directory, self.manifest, registry=self.registry)
         self.assertEqual(passage_ids(bundle.served(self.server)), passage_ids(self.v1))
 
-    def test_an_update_whose_passage_text_changed_is_not_served(self):
+    def test_an_update_whose_passage_text_differs_from_its_manifest_is_not_served(self):
         directory = self.server / "building"
-        staged = bundle.stage(self.update, directory)
-        with closing(sqlite3.connect(staged.corpus)) as db, db:
-            db.execute("UPDATE passages SET text = text || ' Revised.' WHERE position = 0")
-        with self.assertRaisesRegex(bundle.BundleError, "text"):
-            bundle.activate(self.server, directory, self.manifest, registry=self.registry)
+        bundle.stage(self.update, directory)
+        before = replace(self.manifest, passage_text_sha256=bundle.describe(self.v1, "v1").passage_text_sha256)
+        with self.assertRaisesRegex(bundle.BundleError, "passage IDs, but their text differs"):
+            bundle.activate(self.server, directory, before, registry=self.registry)
         self.assertEqual(passage_ids(bundle.served(self.server)), passage_ids(self.v1))
-
 
 class CommandTests(BundleTest):
     def test_pack_install_and_roll_back_from_the_command_line(self):

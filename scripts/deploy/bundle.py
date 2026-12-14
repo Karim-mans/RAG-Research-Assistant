@@ -2,7 +2,7 @@
 
 A bundle is one tar file holding everything the app reads to answer from an index: the passage corpus (which the
 citation viewer also reads), the current keyword index generation and one Chroma collection. Its manifest records
-the passage count, a digest of the passage IDs and the publishers, plus the tar file's size and digest. Where the
+the passage count, digests of the passage IDs and of their text, the publishers, plus the tar file's size and digest. Where the
 app runs, bundles are unpacked under <root>/bundles/<version>; <root>/current points at the one being served and
 <root>/previous at the one before, kept for rollback. A switch deletes nothing, because a running process keeps
 the bundle it opened until it restarts; prune() deletes the others once the app has restarted.
@@ -69,7 +69,7 @@ class Manifest:
     collection: str
     passage_count: int
     passage_ids_sha256: str  # of the sorted passage IDs, one per line
-    passage_text_sha256: str  # of "ID sha256(text)" for each passage, sorted by ID, one per line
+    passage_text_sha256: str  # of the sorted lines "ID sha256(text)", one per passage
     publishers: tuple
     bundle_bytes: int | None = None
     bundle_sha256: str | None = None
@@ -162,7 +162,14 @@ class _Contents:
 
 
 def _contents(rows):
-    return _Contents({key: hashlib.sha256(text.encode()).hexdigest() for key, text in rows})
+    texts = {}
+    for key, text in rows:
+        if text is None:
+            raise BundleError(f"Passage {key} has no stored text.")
+        if key in texts:
+            raise BundleError(f"Passage {key} appears twice.")
+        texts[key] = hashlib.sha256(text.encode()).hexdigest()
+    return _Contents(texts)
 
 
 def _corpus_contents(db):
@@ -174,10 +181,11 @@ def _corpus_publishers(db):
 
 
 def _collection_contents(collection):
-    texts = {}
-    while (batch := collection.get(include=["documents"], limit=BATCH, offset=len(texts)))["ids"]:
-        texts.update(_contents(zip(batch["ids"], batch["documents"], strict=True)).texts)
-    return _Contents(texts)
+    rows, offset = [], 0
+    while (batch := collection.get(include=["documents"], limit=BATCH, offset=offset))["ids"]:
+        rows.extend(zip(batch["ids"], batch["documents"], strict=True))
+        offset += len(batch["ids"])
+    return _contents(rows)
 
 
 def describe(index, version):
@@ -332,8 +340,9 @@ def activate(root, directory, manifest, *, registry=REGISTRY):
     verify(directory, manifest, registry=registry)
     (Path(directory) / MANIFEST).write_text(manifest.to_json())
     bundles.mkdir(parents=True, exist_ok=True)
-    Path(directory).rename(bundles / manifest.version)
-    switch(root, manifest.version)
+    with _lock(root):  # a prune cannot see the new bundle before it is current
+        Path(directory).rename(bundles / manifest.version)
+        _switch(root, manifest.version)
 
 
 def _link(root, name, version):
@@ -350,8 +359,18 @@ def _target(root, name):
     return Path(os.readlink(link)).name if link.is_symlink() else None
 
 
+def _lock(root):
+    """One switch or prune at a time under root."""
+    return FileLock(str(Path(root) / ".bundles.lock"))
+
+
 def switch(root, version):
     """Serve an installed bundle; the one serving until now becomes the previous one. Nothing is deleted."""
+    with _lock(root):
+        _switch(root, version)
+
+
+def _switch(root, version):
     _check_version(version)
     root = Path(root)
     if not (root / "bundles" / version / MANIFEST).is_file():
@@ -370,13 +389,16 @@ def prune(root):
     A process keeps the bundle it opened until it restarts, so run this once the app has restarted on the current
     bundle, never as part of a switch.
     """
-    keep = set(status(root).values())
-    removed = []
-    for old in sorted((Path(root) / "bundles").iterdir()):
-        if old.name not in keep and old.is_dir():
-            shutil.rmtree(old)
-            removed.append(old.name)
-    return removed
+    with _lock(root):
+        keep = set(status(root).values())
+        if not (Path(root) / "current").is_symlink():
+            raise BundleError(f"No bundle is being served under {root}, so nothing is pruned.")
+        removed = []
+        for old in sorted((Path(root) / "bundles").iterdir()):
+            if old.name not in keep and old.is_dir():
+                shutil.rmtree(old)
+                removed.append(old.name)
+        return removed
 
 
 def rollback(root):
