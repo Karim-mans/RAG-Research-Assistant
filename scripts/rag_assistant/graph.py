@@ -3,7 +3,9 @@
 rag_assistant: a question runs research → review → investigate (only when a score is below its
 threshold). A reason about an earlier answer goes straight to investigate. When the investigator says
 where the research agent should look, research runs once more with that hint and is reviewed again.
-Every step answers from and investigates the one index the graph is given (the full index by default).
+Every step answers from and investigates the one index the graph is given (the full index by default),
+and reads and saves runs in the one run location it is given (the live-runs folder by default; the public
+site's API passes its run store).
 investigate_answer: the investigate step on its own, for a run ID and a reason.
 
 The research graph and the investigator agent are separate graphs. Each node below names the one it
@@ -64,18 +66,21 @@ def route(state: AssistantState):
     raise ValueError("Enter a question, or a reason about an earlier answer.")
 
 
-def keep_first(first, retry_run_id, trace, error=None):
+def keep_first(first, retry_run_id, trace, runs, error=None):
     """Show the first attempt's saved answer, tool calls and review instead of the retry's."""
     kept = {"retry_run_id": retry_run_id, **({"retry_error": error} if error else {})}
     # After a user's reason the first answer has no review in this thread. Its saved scores stand and are
     # not graded again, so review says so rather than staying empty (which would send it to review).
     review = first["review"] or {"status": "kept_first", "detail": "The first answer's saved scores are unchanged."}
-    return {**steps.saved_answer(first["run_id"]), "review": review, "trace": trace, "kept_first": kept}
+    return {**steps.saved_answer(first["run_id"], runs), "review": review, "trace": trace, "kept_first": kept}
 
 
-def pipeline(research_graph, investigator_agent, index=None):
+def pipeline(research_graph, investigator_agent, index=None, *, runs=steps.LIVE, limits=None, ask=None):
+    """The graph. `runs` is where its steps read and save runs, `limits` the review thresholds (from the
+    environment by default; empty turns grading and automatic investigation off), and `ask` answers in place
+    of run_question."""
     # Check the thresholds before any paid model call.
-    limits = thresholds()
+    limits = thresholds() if limits is None else limits
 
     def research(state: AssistantState):
         retry = state.get("retry")
@@ -83,9 +88,10 @@ def pipeline(research_graph, investigator_agent, index=None):
         consumed = {"question": None, "reference_answer": None, "investigation": None, "retry": None}
         try:
             if retry:
-                saved = steps.answer_again(research_graph, retry, index)
+                saved = steps.answer_again(research_graph, retry, index, runs, ask)
             else:
-                saved = steps.answer(research_graph, state["question"], state.get("reference_answer"), index=index)
+                saved = steps.answer(research_graph, state["question"], state.get("reference_answer"), index=index,
+                                     runs=runs, ask=ask)
         except Exception as error:
             if not retry:
                 raise
@@ -93,31 +99,33 @@ def pipeline(research_graph, investigator_agent, index=None):
             run_id = getattr(error, "run_id", None)
             logger.warning("Retry %s failed (%s); keeping the first answer", run_id, type(error).__name__)
             note = f"The retry failed ({type(error).__name__}), so the first answer is kept."
-            return {**consumed, **keep_first(state["first_attempt"], run_id, [note], type(error).__name__)}
+            return {**consumed, **keep_first(state["first_attempt"], run_id, [note], runs, type(error).__name__)}
         result = saved.graph_result()
         declined = saved.outcome in REFUSED_OUTCOMES
         update = {**result, **consumed, "review": {"status": "declined"} if declined else None}
         if not retry:
             update["first_attempt"] = None
             update["kept_first"] = None
-        elif steps.retry_lost_the_answer(saved.outcome, state["first_attempt"]):
+        elif steps.retry_lost_the_answer(saved.outcome, state["first_attempt"], runs):
             # A retry must not replace cited findings with nothing.
             note = "The retry found no answer, so the first answer is kept."
-            update.update(keep_first(state["first_attempt"], result["run_id"], [*result["trace"], note]))
+            update.update(keep_first(state["first_attempt"], result["run_id"], [*result["trace"], note], runs))
         return update
 
     def review(state: AssistantState):
-        return {"review": steps.review(state["run_id"], limits)}
+        return {"review": steps.review(state["run_id"], limits, runs)}
 
     def investigate(state: AssistantState):
         if state.get("reason"):
-            record = feedback(state["run_id"], state["reason"], agent=investigator_agent, index=index)
+            record = feedback(state["run_id"], state["reason"], agent=investigator_agent, index=index,
+                              run_dir=runs.folder(state["run_id"]))
             update = {"investigation": record, "reason": None}
         else:
-            review = steps.investigate_failures(state["run_id"], state["review"], limits, investigator_agent, index)
+            review = steps.investigate_failures(state["run_id"], state["review"], limits, investigator_agent, index,
+                                                runs)
             record = review.get("investigation")
             update = {"review": review}
-        retry = steps.retry_request(state["run_id"], record)
+        retry = steps.retry_request(state["run_id"], record, runs)
         if retry:
             update["first_attempt"] = {"run_id": state["run_id"], "answer": retry.pop("first_answer"),
                                        "cited": retry.pop("first_cited", None),
