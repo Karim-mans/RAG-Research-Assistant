@@ -347,6 +347,21 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(next_day["status"], "succeeded", next_day["steps"])
         self.assertEqual(next_day["spend"]["spent_earlier_today"], 0)
 
+    def test_a_summary_call_that_fails_is_still_counted(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+
+        def timed_out(**kwargs):
+            raise TimeoutError("read timed out")
+
+        steps = self.steps()
+        steps.summary_client = SimpleNamespace(responses=SimpleNamespace(create=timed_out))
+        with redirect_stdout(io.StringIO()):
+            record = daily.run(steps)
+
+        self.assertEqual(record["status"], "failed")
+        summaries = record["spend"]["by_model"]["gpt-6-luna"]
+        self.assertEqual((summaries["calls"], summaries["output_tokens"]), (1, 1500))  # the most it could have cost
+
     def test_a_summary_model_with_no_price_is_refused_rather_than_counted_as_free(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
         with patch.dict("os.environ", {"SUMMARY_MODEL": "unpriced-model"}):
@@ -380,6 +395,22 @@ class DailyCommandTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn(cli.CAP_SETTING, errors)
         started.assert_not_called()
+
+    def test_a_capped_run_exits_with_its_own_status(self):
+        record = {"version": "daily-1", "status": "capped",
+                  "steps": [{"step": "embed", "outcome": "capped", "error": "Ingestion's daily spend cap ..."}]}
+        archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "eia.sqlite3"
+        archive.write_bytes(b"")
+        self.enterContext(patch.dict("os.environ", {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20"}))
+        self.enterContext(patch.object(cli, "load_dotenv"))
+        self.enterContext(patch.object(cli, "Steps"))
+        started = self.enterContext(patch.object(cli, "run", return_value=record))
+        with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as exit:
+            cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)])
+        self.assertEqual(exit.exception.code, 3)
+        self.assertIn("stopped at embed", errors.getvalue())
+        self.assertEqual(cli.Steps.call_args.kwargs["spend_cap"], 0.20)
+        started.assert_called_once()
 
     def test_a_cap_that_is_not_a_positive_amount_refuses_to_run(self):
         for value in ("", "unlimited", "-1", "0", "nan", "inf"):

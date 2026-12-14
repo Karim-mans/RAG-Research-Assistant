@@ -158,7 +158,7 @@ class Steps:
     def summarize(self):
         if self.summary_client is None:
             from openai import OpenAI
-            self.summary_client = OpenAI()
+            self.summary_client = OpenAI(max_retries=0)  # a retried call would be billed but charged once
         encoding = tiktoken.encoding_for_model(MODEL)
         client = MeteredResponses(self.summary_client, self.budget, encoding)
         return {source: summarize_source(self.paths.archive, source, client, encoding)

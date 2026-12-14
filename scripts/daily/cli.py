@@ -48,11 +48,11 @@ def main(argv=None):
                            spend_cap=cap))
     except Busy as error:
         parser.exit(2, f"{error}\n")
-    failed = next((step for step in record["steps"] if step["outcome"] in ("failed", "capped")), None)
-    if failed and failed["outcome"] == "capped":
-        parser.exit(3, f"Daily run {record['version']} stopped at {failed['step']}: {failed['error']} "
+    stopped = next((step for step in record["steps"] if step["outcome"] in ("failed", "capped")), None)
+    if record["status"] == "capped":
+        parser.exit(3, f"Daily run {record['version']} stopped at {stopped['step']}: {stopped['error']} "
                        "The previous index is still served.\n")
-    if failed:
-        parser.exit(1, f"Daily run {record['version']} failed at {failed['step']}: {failed['error']}. "
+    if record["status"] == "failed":
+        parser.exit(1, f"Daily run {record['version']} failed at {stopped['step']}: {stopped['error']}. "
                        "The previous index is still served.\n")
     print(f"Daily run {record['version']} succeeded; serving it.")

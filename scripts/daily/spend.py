@@ -7,7 +7,10 @@ recorded for the same day in data/daily-runs/.
 
 Embeddings are counted with tiktoken, as Chroma sends the texts as they are. A summary is checked against the most it
 could cost (its input plus max_output_tokens) and charged what the provider reports, or that most if it reports
-nothing.
+nothing or the call fails. Its input is counted with the embedding model's tokenizer, an estimate; the provider's own
+count is what is charged. The run's summary client does not retry, so one call is one charge; Chroma's embedder may
+retry a batch it was charged for once. A run killed before it saves its record is not counted. Each of these can
+pass the cap by at most a call or a run, which at about $0.005 a day is far below it.
 
 This is a stopgap for the self-hosted gateway (specs 4 and 5), which does not exist yet. Once it does, send these calls
 through it with an ingestion key whose daily budget is the cap, and let it refuse them; this module then goes away.
@@ -116,8 +119,12 @@ class MeteredResponses:
     def create(self, *, model, instructions, input, max_output_tokens, **kwargs):
         estimate = len(self.encoding.encode_ordinary(instructions)) + len(self.encoding.encode_ordinary(input))
         self.budget.check(model, estimate, max_output_tokens)
-        response = self.client.responses.create(model=model, instructions=instructions, input=input,
-                                                max_output_tokens=max_output_tokens, **kwargs)
+        try:
+            response = self.client.responses.create(model=model, instructions=instructions, input=input,
+                                                    max_output_tokens=max_output_tokens, **kwargs)
+        except Exception:
+            self.budget.charge(model, estimate, max_output_tokens)  # a call that failed may still have been billed
+            raise
         usage = getattr(response, "usage", None)
         reported_in, reported_out = getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None)
         self.budget.charge(model, estimate if reported_in is None else reported_in,
