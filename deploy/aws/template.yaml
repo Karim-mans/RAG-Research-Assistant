@@ -1,16 +1,16 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   The RAG research assistant on one EC2 server: a private network with no inbound port, the server and its separate
-  data disk, a private bucket (index bundles, the archive, server files, backups), private image registries, and a
+  data disk, a private bucket (index bundles, the archive, server files), private image registries, and a
   role that lets the server read only its own bucket, images and keys. Reached through a Session Manager tunnel.
   Keys are SecureString parameters under ParameterPrefix, written by `deploy/aws/site.sh secrets`, never in this template.
 
 Parameters:
   InstanceType:
     Type: String
-    Default: t4g.medium
-    AllowedValues: [t4g.medium, t3.medium, c7i-flex.large]
-    Description: The server size. t4g is an ARM chip like the Mac's; the others are Intel and need Intel images.
+    Default: t4g.small
+    AllowedValues: [t4g.small, t4g.medium, t3.small, t3.medium, c7i-flex.large]
+    Description: The server size (see Sizes). t4g is an ARM chip like the Mac's; the others are Intel.
   DataVolumeSize:
     Type: Number
     Default: 30
@@ -35,8 +35,18 @@ Parameters:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
 
+Mappings:
+  # Each size's chip, and whether it is burstable (runs on CPU credits).
+  Sizes:
+    t4g.small: {Chip: arm, Burstable: "yes"}
+    t4g.medium: {Chip: arm, Burstable: "yes"}
+    t3.small: {Chip: intel, Burstable: "yes"}
+    t3.medium: {Chip: intel, Burstable: "yes"}
+    c7i-flex.large: {Chip: intel, Burstable: "no"}
+
 Conditions:
-  IsArm: !Equals [!Ref InstanceType, t4g.medium]
+  IsArm: !Equals [!FindInMap [Sizes, !Ref InstanceType, Chip], arm]
+  IsBurstable: !Equals [!FindInMap [Sizes, !Ref InstanceType, Burstable], "yes"]
 
 Resources:
   # A network of our own, so nothing depends on the project's default network. All free of charge.
@@ -100,8 +110,8 @@ Resources:
     UpdateReplacePolicy: Retain
     Metadata:
       com.aws.cloudformation.Context:
-        why: Index bundles (bundles/VERSION/), the full archive (archive/), server files (server/) and backups.
-        must: Private. Kept if the stack is deleted, because it holds the only off-server copy of the backups.
+        why: Index bundles (bundles/VERSION/), the full archive (archive/) and the server's start-up files (server/).
+        must: Private. Kept if the stack is deleted, with the copy of the archive the server was given.
     Properties:
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
@@ -220,10 +230,11 @@ Resources:
     Type: AWS::EC2::LaunchTemplate
     Properties:
       LaunchTemplateData:
-        # Instance metadata only with a session token, and reachable from the containers (one extra hop).
+        # Instance metadata only with a session token, and only from the server itself: one hop, so the containers
+        # cannot reach the role's credentials (only start.sh, on the server, reads keys and images).
         MetadataOptions:
           HttpTokens: required
-          HttpPutResponseHopLimit: 2
+          HttpPutResponseHopLimit: 1
         BlockDeviceMappings:
           - DeviceName: /dev/xvda
             Ebs:
@@ -238,8 +249,7 @@ Resources:
       ImageId: !If [IsArm, !Ref ArmImage, !Ref IntelImage]
       InstanceType: !Ref InstanceType
       # Burstable sizes run at their baseline when their CPU credits run out, rather than billing extra.
-      CreditSpecification:
-        CPUCredits: standard
+      CreditSpecification: !If [IsBurstable, {CPUCredits: standard}, !Ref AWS::NoValue]
       LaunchTemplate:
         LaunchTemplateId: !Ref ServerTemplate
         Version: !GetAtt ServerTemplate.LatestVersionNumber
@@ -262,6 +272,13 @@ Resources:
             echo "${ComposeSha}  /usr/local/lib/docker/cli-plugins/docker-compose" | sha256sum -c -
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
             systemctl enable --now docker
+
+            # Swap on the system disk: a 2 GB server holds the loaded index (about 1.75 GB) with little to spare.
+            fallocate -l 2G /swapfile
+            chmod 600 /swapfile
+            mkswap /swapfile
+            swapon /swapfile
+            echo "/swapfile none swap defaults 0 0" >> /etc/fstab
 
             # The data disk, found by its volume ID once it is attached; formatted only if it has no file system.
             disk=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${VolumeSerial}

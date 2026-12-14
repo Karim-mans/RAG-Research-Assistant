@@ -18,9 +18,14 @@ export AWS_PROFILE=${AWS_PROFILE:-rag-deploy} AWS_REGION=${AWS_REGION:-eu-north-
 stack=${RAG_STACK:-rag-assistant}
 cd "$(git rev-parse --show-toplevel)"
 
+outputs=""  # The stack's outputs, one "Key Value" per line, read once (load_outputs).
+load_outputs() {
+  outputs=$(aws cloudformation describe-stacks --stack-name "$stack" \
+    --query 'Stacks[0].Outputs[].[OutputKey, OutputValue]' --output text)
+}
+
 output() {  # One output of the stack, such as BucketName.
-  aws cloudformation describe-stacks --stack-name "$stack" \
-    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
+  awk -v key="$1" '$1 == key {print $2}' <<<"$outputs"
 }
 
 put_parameter() {  # put_parameter NAME TYPE: the value comes on standard input.
@@ -33,7 +38,7 @@ has_parameter() {
 }
 
 secrets() {
-  local key
+  local key name
   for name in openai-api-key cohere-api-key; do
     read -rsp "Paste the value for $name (hidden; Enter keeps the stored one): " key && echo
     if [ -n "$key" ]; then
@@ -52,11 +57,11 @@ secrets() {
 
 archive() {
   # A consistent copy even if ingestion is writing, taken outside data/.
-  local copy
-  copy=$(mktemp -d)/eia.sqlite3
-  sqlite3 data/eia.sqlite3 ".backup '$copy'"
-  aws s3 cp "$copy" "s3://$(output BucketName)/archive/eia.sqlite3"
-  rm -f "$copy"
+  local folder
+  folder=$(mktemp -d)
+  sqlite3 data/eia.sqlite3 ".backup '$folder/eia.sqlite3'"
+  aws s3 cp "$folder/eia.sqlite3" "s3://$(output BucketName)/archive/eia.sqlite3"
+  rm -rf "$folder"
 }
 
 bundle() {
@@ -98,14 +103,23 @@ server_files() {  # What the server's start-up service fetches before each start
 }
 
 restart() {
-  local command
-  command=$(aws ssm send-command --instance-ids "$(output ServerId)" --document-name AWS-RunShellScript \
+  local server command state
+  server=$(output ServerId)
+  command=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript \
     --comment "Restart the site" --parameters 'commands=["systemctl restart rag-assistant"]' \
     --timeout-seconds 1800 --query Command.CommandId --output text)
   echo "Restarting; loading the index takes several minutes."
-  aws ssm wait command-executed --command-id "$command" --instance-id "$(output ServerId)" 2>/dev/null || true
-  aws ssm get-command-invocation --command-id "$command" --instance-id "$(output ServerId)" \
-    --query '[Status, StandardErrorContent]' --output text
+  # Polled here: the CLI's own waiter gives up after about 100 seconds.
+  for _ in $(seq 120); do
+    sleep 15
+    state=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+      --query Status --output text 2>/dev/null || echo Pending)
+    case "$state" in Pending|InProgress|Delayed) continue ;; esac
+    break
+  done
+  echo "Restart: $state"
+  [ "$state" = Success ] || aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+    --query StandardErrorContent --output text
 }
 
 tunnel() {
@@ -129,6 +143,6 @@ status() {
 }
 
 case "${1:-}" in
-  secrets|archive|bundle|images|restart|tunnel|status) "$1" ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  secrets|archive|bundle|images|restart|tunnel|status) load_outputs; "$1" ;;
+  *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac
