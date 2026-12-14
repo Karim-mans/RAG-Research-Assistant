@@ -1,0 +1,145 @@
+"""The event store: one row per question asked through the API, for the monitoring dashboard.
+
+Its own SQLite file (RAG_API_EVENT_STORE), apart from the archive and the run store. Ingestion never writes the
+question events here; the daily run writes its own table, ingestion_runs, in the same file (scripts/daily/report.py).
+A row holds the anonymised visitor ID (api/visitors.py), never an address, and the question as the run saved it,
+redacted. Timings, tokens and models are read from the saved run, and the cost is estimated from its tokens until
+the gateway reports real cost.
+
+Writing an event never fails the visitor's question: an error is logged, without the question, and dropped.
+"""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import logging
+from pathlib import Path
+import sqlite3
+
+from scripts.rag_assistant.research_agent.utils.question_checks import REFUSED_OUTCOMES, saved_question
+from scripts.rag_assistant.research_agent.utils.run_figures import cost, steps, tokens
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+
+logger = logging.getLogger(__name__)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    event TEXT NOT NULL,          -- question (the assistant answered, refused or was capped) or error
+    at TEXT NOT NULL,             -- when the run ended, UTC
+    visitor TEXT NOT NULL,        -- the anonymised visitor ID
+    ask_id TEXT,                  -- the ID the page asked with
+    run_id TEXT,
+    question TEXT,                -- redacted
+    outcome TEXT NOT NULL,        -- see OUTCOMES
+    refusal_kind TEXT,            -- a refusal's saved-run outcome; a capped question's cap
+    error TEXT,                   -- an error's exception type, or the run's outcome (missing_index, ...)
+    seconds REAL,
+    steps TEXT,                   -- JSON: each model call and search with its seconds
+    input_tokens INTEGER,
+    cached_tokens INTEGER,
+    output_tokens INTEGER,
+    cost_usd REAL,                -- estimated from the tokens; None when a model has no price
+    models TEXT,                  -- JSON: the models called, in order of first use
+    escalated TEXT                -- why the run used the stronger model (citation_repair or retry), or None
+)
+"""
+
+# What the visitor got. An evidence gap is a cited answer with a gap line; out of scope is apart from refusals.
+OUTCOMES = ("cited_answer", "evidence_gap", "refusal", "citation_failure", "out_of_scope", "capped", "error")
+# Saved-run outcomes the visitor reads as a refusal, kept as the event's refusal_kind.
+REFUSALS = {"insufficient_evidence", *REFUSED_OUTCOMES} - {"out_of_scope"}
+JSON_COLUMNS = ("steps", "models")
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def outcome_of(run: SavedRun) -> str:
+    if run.outcome == "cited_answer":
+        return "evidence_gap" if (run.cited or {}).get("gap") else "cited_answer"
+    if run.outcome in REFUSALS:
+        return "refusal"
+    if run.outcome in ("citation_failure", "out_of_scope"):
+        return run.outcome
+    # An empty or missing index and the like: the assistant could not run.
+    return "error"
+
+
+def run_event(visitor: str, ask_id: str, run: SavedRun) -> dict:
+    """The event of a finished run."""
+    calls, outcome = run.model_call_log or [], outcome_of(run)
+    used = tokens(calls)
+    return {"event": "error" if outcome == "error" else "question", "visitor": visitor, "ask_id": ask_id,
+            "run_id": run.run_id, "question": run.question, "outcome": outcome,
+            "refusal_kind": run.outcome if outcome == "refusal" else None,
+            "error": run.outcome if outcome == "error" else None, "seconds": run.elapsed_seconds,
+            "steps": steps(run), "input_tokens": used["input"], "cached_tokens": used["cached"],
+            "output_tokens": used["output"], "cost_usd": cost(calls),
+            "models": list(dict.fromkeys(c["model"] for c in calls if c["model"])), "escalated": run.escalated}
+
+
+def error_event(visitor: str, ask_id: str, question: str, error: BaseException) -> dict:
+    """The event of a run that raised: only the exception's type, since its message may quote the question."""
+    return {"event": "error", "visitor": visitor, "ask_id": ask_id, "run_id": getattr(error, "run_id", None),
+            "question": saved_question(question), "outcome": "error", "error": type(error).__name__}
+
+
+def capped_event(visitor: str, question: str, cap: str) -> dict:
+    """The event of a question turned away by a cap (the visitor's daily limit or the spend cap), with no run."""
+    return {"event": "question", "visitor": visitor, "question": saved_question(question), "outcome": "capped",
+            "refusal_kind": cap}
+
+
+class EventStore:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute(SCHEMA)
+
+    @contextmanager
+    def _connect(self):
+        # A connection per call: events are written on the runs' worker threads.
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def record_run(self, visitor: str, ask_id: str, run: SavedRun) -> None:
+        self._record(run_event, visitor, ask_id, run)
+
+    def record_error(self, visitor: str, ask_id: str, question: str, error: BaseException) -> None:
+        self._record(error_event, visitor, ask_id, question, error)
+
+    def record_capped(self, visitor: str, question: str, cap: str) -> None:
+        self._record(capped_event, visitor, question, cap)
+
+    def _record(self, build, *args) -> None:
+        """Build one event and write it. Any failure is logged and dropped, so the visitor's question never fails on it."""
+        event = {}
+        try:
+            event = build(*args)
+            row = {"at": _now(), **event}
+            for column in JSON_COLUMNS:
+                if column in row:
+                    row[column] = json.dumps(row[column], ensure_ascii=False)
+            with self._connect() as db:
+                db.execute(f"INSERT INTO events ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                           tuple(row.values()))
+        except Exception as error:
+            # The type only: the message of a failed insert can quote the row, question included.
+            logger.error("Could not record a %s event: %s", event.get("outcome"), type(error).__name__)
+
+    def events(self) -> list[dict]:
+        """Every event, oldest first, with the JSON columns read back."""
+        with self._connect() as db:
+            rows = [dict(row) for row in db.execute("SELECT * FROM events ORDER BY id")]
+        for row in rows:
+            for column in JSON_COLUMNS:
+                row[column] = json.loads(row[column]) if row[column] is not None else None
+        return rows

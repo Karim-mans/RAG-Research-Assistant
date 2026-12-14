@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.daily import cli, report
+from scripts.daily import checkout, cli, report
 
 STARTED = "2026-12-14T03:00:00+00:00"
 ENDED = "2026-12-14T03:04:10+00:00"
@@ -139,6 +139,7 @@ class DailyCommandReportTest(unittest.TestCase):
                                                     cli.EVENT_STORE_SETTING: str(self.store)}))
         self.enterContext(patch.object(cli, "load_dotenv"))
         self.enterContext(patch.object(cli, "Steps"))
+        cli.Steps.return_value.version = "daily-20261214T030000Z"
 
     def main(self):
         cli.main(["--bundle-root", str(self.archive.parent / "served"), "--db", str(self.archive)], sender=self.sender)
@@ -162,7 +163,6 @@ class DailyCommandReportTest(unittest.TestCase):
         self.assertEqual((row["status"], row["reason"]), ("busy", "Another run is writing eia.sqlite3."))
 
     def test_a_run_that_crashes_outside_its_steps_is_reported_as_interrupted(self):
-        cli.Steps.return_value.version = "daily-20261214T030000Z"
         self.enterContext(patch.object(cli, "run", side_effect=KeyboardInterrupt()))
         with redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
             self.main()
@@ -172,12 +172,40 @@ class DailyCommandReportTest(unittest.TestCase):
         self.assertEqual((row["status"], row["version"]), ("interrupted", "daily-20261214T030000Z"))
 
     def test_a_status_the_command_does_not_know_does_not_exit_as_a_success(self):
-        self.enterContext(patch.object(cli, "run", return_value=BLOCKED))
+        halted = {**BLOCKED, "status": "halted"}
+        self.enterContext(patch.object(cli, "run", return_value=halted))
         with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as exit:
             self.main()
         self.assertEqual(exit.exception.code, 1)
-        self.assertIn("blocked at check", errors.getvalue())
+        self.assertIn("halted at check", errors.getvalue())
         self.assertEqual(len(self.sender.sent), 1)
+
+    def test_a_stale_checkout_recorded_as_blocked_alerts_and_exits_4(self):
+        blocked = record("blocked", [], error="The archive is checked out by karims-mac since 2026-12-01 without a "
+                                              "check-in.", blocked_by={"holder": "karims-mac", "stale": True})
+        self.enterContext(patch.object(cli, "run", return_value=blocked))
+        with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as exit:
+            self.main()
+        self.assertEqual(exit.exception.code, 4)
+        self.assertIn("did not start", errors.getvalue())
+        [(subject, body)] = self.sender.sent
+        self.assertIn("blocked", subject)
+        self.assertIn("checked out by karims-mac", body)
+        [row] = report.IngestionRuns(self.store).runs()
+        self.assertEqual(row["status"], "blocked")
+        self.assertIn("karims-mac", row["reason"])
+
+    def test_a_stale_checkout_that_stops_the_run_before_any_record_still_alerts_and_exits_4(self):
+        held = {"holder": "karims-mac", "checked_out_at": "2026-12-01T09:00:00+00:00"}
+        self.enterContext(patch.object(cli, "run", side_effect=checkout.StaleCheckout(held)))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit:
+            self.main()
+        self.assertEqual(exit.exception.code, 4)
+        [(subject, body)] = self.sender.sent
+        self.assertIn("blocked", subject)
+        self.assertIn("karims-mac", body)
+        [row] = report.IngestionRuns(self.store).runs()
+        self.assertEqual((row["status"], row["version"]), ("blocked", "daily-20261214T030000Z"))
 
     def test_without_its_own_setting_the_event_store_sits_beside_the_api_run_store(self):
         runs = self.store.parent / "api-runs" / "runs.sqlite3"

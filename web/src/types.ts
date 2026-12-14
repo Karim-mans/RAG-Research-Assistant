@@ -15,7 +15,7 @@ export type Answer = {
   run_id: string;
   question: string;
   // Only an answer has claims; the others carry a message saying why there is none.
-  kind: "answer" | "refusal" | "citation_failure" | "declined";
+  kind: "answer" | "refusal" | "citation_failure" | "out_of_scope" | "declined";
   claims: Claim[];
   gap: string | null;
   message: string | null;
@@ -23,6 +23,9 @@ export type Answer = {
 
 // A finished answer read by its share link (/api/answers/{id}).
 export type SharedAnswer = Answer & { id: string };
+
+// One entry of the shared answers list (/api/answers), newest first; `answered_at` is an ISO time.
+export type SharedListEntry = { id: string; question: string; answered_at: string };
 
 // A run's progress: step names and safe labels only (api/progress.py).
 export type Search = { publisher: string | null; months: string[] };

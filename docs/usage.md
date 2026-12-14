@@ -75,7 +75,16 @@ uv run python -m api            # http://127.0.0.1:8000, health check at /api/he
 cd web && npm install && npm run dev   # the page, with /api proxied to the API
 ```
 
-Settings come from the environment: `RAG_API_INDEX` chooses the index (`full` by default, `public` on the server, which leaves out the Bank of England), `RAG_API_RUN_STORE` the SQLite file that keeps visitors' runs (default `api/runs/runs.sqlite3`, ignored by git and apart from the runs under `data/`), `RAG_API_MAX_RUNS` how many questions are answered at once (default 2), and `RAG_API_EXAMPLE_ANSWER` the share ID of a cited answer the first page shows as its worked example (unset, the page shows only the question box and "how it works"). One process holds the index's Chroma collection and answers on threads; beyond the cap a question gets a "busy, try again shortly" reply. Each stored run is the saved-run record (`SavedRun`), so the investigator can read it. Asking a question makes paid model calls. Check the page with `npm run typecheck` and `npm test` in `web/`.
+Settings come from the environment: `RAG_API_INDEX` chooses the index (`full` by default, `public` on the server, which leaves out the Bank of England), `RAG_API_RUN_STORE` the SQLite file that keeps visitors' runs (default `api/runs/runs.sqlite3`, ignored by git and apart from the runs under `data/`), `RAG_API_MAX_RUNS` how many questions are answered at once (default 2), `RAG_API_EVENT_STORE` the SQLite file of question events for the dashboard (default `events.sqlite3` beside the run store), `RAG_API_VISITOR_KEY` the secret that keys anonymised visitor IDs (set it in the server's secrets; the API refuses to start on the public index without it, and on the full index each process makes its own, so IDs last only until a restart), and `RAG_API_EXAMPLE_ANSWER` the share ID of a cited answer the first page shows as its worked example (unset, the page shows only the question box and "how it works"). Each question leaves one event (`api/events.py`): the anonymised visitor ID (an HMAC of the address, which is never stored), the redacted question, the outcome (cited answer, evidence gap, refusal with its kind, citation failure, out of scope, capped, error), and the saved run's seconds per step, tokens, models, escalation and estimated cost; a failure to write it is logged and never fails the question. One process holds the index's Chroma collection and answers on threads; beyond the cap a question gets a "busy, try again shortly" reply. Each stored run is the saved-run record (`SavedRun`), so the investigator can read it. Asking a question makes paid model calls. Check the page with `npm run typecheck` and `npm test` in `web/`.
+
+The page `/answers` lists shared answers for browsing, newest first, from `/api/answers`. For now an answer is listed only when you mark it; marking keeps the list in the run store beside the runs and never edits a saved run. The command takes the ID in the share link or the saved run's own run ID, and refuses an unknown ID or a run that is not a cited answer:
+
+```sh
+uv run python -m api.shared add RUN_ID      # list it
+uv run python -m api.shared remove RUN_ID   # take it off the list
+```
+
+Two replies have a fixed shape for the checks that will produce them: a question the scope check finds out of scope ends as a finished run of kind `out_of_scope` with a fixed friendly message, and a visitor over a daily limit gets a 429 reply `{"status": "capped", "message": ...}` (`capped_reply` in `api/app.py`), which the page shows with a link to the shared answers, still open to them.
 
 ## Investigate a user's answer
 
@@ -97,7 +106,7 @@ Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (ove
 
 ## CI and releases
 
-GitHub Actions lints the code with ruff, runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". Run the same lint check locally with `uv run ruff check .`. The rules are ruff's defaults with the exceptions listed, each with its reason, under `[tool.ruff.lint]` in `pyproject.toml`.
+GitHub Actions lints the code with ruff, runs the offline test suite, validates the evaluation scorecard, builds and smoke-tests the Linux container and the production image on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". Run the same lint check locally with `uv run ruff check .`. The rules are ruff's defaults with the exceptions listed, each with its reason, under `[tool.ruff.lint]` in `pyproject.toml`.
 
 To publish the first release, merge the tested changes into `main`, then tag that commit:
 
@@ -124,6 +133,25 @@ uv run python -m scripts.deploy rollback --root INDEX_ROOT   # or: switch VERSIO
 
 The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts, so once the app has restarted on the current bundle, `prune --root INDEX_ROOT` deletes every bundle other than the current and previous ones.
 
+## Production image
+
+`deploy/compose.yaml` runs the public site as it runs on the server: the API (`deploy/api.Dockerfile`, without Torch, which only PDF table extraction needs) and a Caddy proxy (`deploy/proxy.Dockerfile`) that serves the built page and passes `/api/` to the API. Only the proxy publishes ports (80 and 443, or `RAG_HTTP_PORT` and `RAG_HTTPS_PORT`). `SITE_ADDRESS` is `:80` (plain HTTP, for the private tunnel) until there is a domain; set it to the domain and Caddy gets a certificate and redirects HTTP to HTTPS, or to `localhost` for a local certificate.
+
+The data volume (`RAG_DATA`: a named volume by default, the data disk's mount point on the server, owned by UID 1000) holds `index/` (bundles, installed with `python -m scripts.deploy install ... --root /srv/rag/index`), `archive/eia.sqlite3` (the full archive, which lookups by reference read and which is never served whole) and `runs/` (visitors' runs). The API serves the bundle that was current when it started (`RAG_API_BUNDLE_ROOT`), so restart it after a switch. Its health check, `/api/health`, answers 200 only once the index's collection has opened and its vectors are loaded, with the archive and keyword index in place; until then it answers 503. The API trusts `X-Forwarded-For` only from the proxy's fixed address (172.30.115.10 on the compose network), and Caddy sets that header to the visitor's address, so the visitor ID is derived from the real client. Keys, including the required `RAG_API_VISITOR_KEY`, are passed through from the environment of whoever starts Compose; nothing secret is in the images or the compose file. The volume is mounted writable: a search takes a lock file beside the keyword index.
+
+```sh
+export COMPOSE_FILE=deploy/compose.yaml OPENAI_API_KEY=not-a-key   # a real key to answer questions
+export RAG_API_VISITOR_KEY=$(openssl rand -hex 32)   # required; keep the server's in the parameter store
+docker compose build
+docker compose run --rm --no-deps api python -m scripts.deploy.fixture /srv/rag   # a tiny index, for a check
+docker compose up --wait
+curl http://127.0.0.1/api/health
+```
+
+**Memory and machine size** (measured 2026-12-14 with the API image and the real public index, 217,504 passages, no paid calls): the API process holds 1.65 GiB once its collection is loaded (peak 1.74 GB while loading, about 6 minutes from a bind mount on the Mac), and its first keyword searches add about 0.1 GiB. Runs in flight were not measured, as they make paid calls. With the proxy, Docker and the operating system that leaves too little headroom on 2 GiB, so the recommended size is the cheapest 4 GiB machine (2 vCPUs, for example t4g.medium if the image is built for ARM, otherwise t3.medium); confirm with a few runs in flight before choosing.
+
+CI runs these steps on every push (the `production-image` job), and a tagged release waits for them.
+
 ## The daily run
 
 On the server, one command updates the public index each day:
@@ -133,6 +161,14 @@ uv run python -m scripts.daily --bundle-root INDEX_ROOT
 ```
 
 In order it backs up the archive to `data/backups/` (the last seven daily copies are kept), collects EIA news, ONS, BLS and the Federal Reserve from each one's resume checkpoint through today (through the licence gate, as `--server` does), summarizes new EIA news documents, exports the corpus, builds a keyword generation, embeds new or changed passages, builds the public index, checks it, and stages it as a bundle under `INDEX_ROOT` that is served only once it matches its manifest. It stops at the first failed step, and nothing before the switch changes what is served. The checks (`scripts/daily/checks.py`) block the switch if the new public index holds fewer passages than the served one, lacks a served passage ID or holds different text under it, finds nothing for one of the fixed keyword-only sanity searches (`scripts/daily/sanity_searches.json`, one per public publisher; a publisher in neither index yet is listed as not collected), or holds a publisher the source registry keeps out; the record names the check that failed. Each run is recorded in `data/daily-runs/VERSION.json`: start, end, each step's outcome, what was added and, after a successful run, each publisher's latest release and collection date. The embeddings and summaries are paid calls; run it locally only on a copy of the archive. They are held under ingestion's own daily spend cap, separate from the visitors' cap: set `INGESTION_DAILY_CAP_USD` (in dollars; $0.20 for the server), which has no default. Each call is priced from its token counts and the per-model prices in `scripts/daily/spend.py` before it is sent; one that would take the day's spend (this run's plus earlier runs recorded for the same day) past the cap is not sent, the run stops with status `capped` (exit status 3) and the previous index stays served. Each record keeps the cap and what the run spent per model. Once the self-hosted gateway exists, these calls should go through it with their own budget instead. After each run the command records it for the dashboard, in its own table `ingestion_runs` of the event store (`RAG_API_EVENT_STORE`, by default `events.sqlite3` beside the API's run store `RAG_API_RUN_STORE`; never the archive): status, the step that stopped it and why, documents added, passages embedded, spend and coverage. A run that did not succeed (failed, capped, busy because another run held the archive, interrupted because it crashed or was killed outside a step, or any later status such as blocked; read from the run's record, not its exit status) sends one alert naming the step, the reason and the run time (`scripts/daily/report.py`). The email channel is spec 3's and does not exist yet, so for now the alert is written to standard error, where the scheduler's log keeps it.
+
+STEO and Ofgem need PDF table extraction, which is too slow for the server, so they are refreshed from the Mac (about once every two weeks):
+
+```sh
+uv run python -m scripts.mac_refresh --server-archive SERVER_ARCHIVE
+```
+
+It checks the server's archive out (a `<archive>.checkout.json` file beside it), copies it to the Mac's `data/eia.sqlite3` (the Mac's previous archive is backed up to `data/backups/` first), runs the `eia_steo` and `ofgem` collectors from their checkpoints with table extraction, and checks the result in: the server backs up its archive (`-before-checkin`, the last four kept) and replaces it, then the check-out is removed. A check-in is refused if the server's archive changed since the check-out (diverged archives are never merged) or the upload fails SQLite's integrity check. A failed collection or a refused check-in uploads nothing and releases the archive; what was collected stays only in the Mac's copy, and the next check-out overwrites it (the Mac keeps its last two backups). While the archive is checked out the daily run waits, looking again every ten minutes, and records the wait (`waited_for_checkout`); a check-out older than a day stops it with status `blocked` (exit 4) and is left in place. Once you know the refresh is no longer running, drop it with `--release`, which uploads nothing. The server is reached as a path for now (a mounted disk); a remote transport goes beside `LocalServer` in `scripts/daily/checkout.py` once the server exists.
 
 ## Security and tracing
 

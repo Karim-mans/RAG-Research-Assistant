@@ -2,15 +2,17 @@
 
 Paid: embeds new or changed passages and summarizes new EIA news documents (OpenAI). Karim's standing OK for unattended
 paid calls covers this run on the server only; run it locally only on a copy, with his OK. The result is saved in
-data/daily-runs/<version>.json. Exits with status 1 if a step failed (the previous index keeps serving), 2 if
-another run holds the archive or a setting is missing, 3 if the run stopped at its spend cap (the previous index keeps
-serving).
+data/daily-runs/<version>.json. While the Mac has the archive checked out (scripts.mac_refresh) the run waits and
+records the wait. Exits with status 1 if a step failed (the previous index keeps serving), 2 if another run holds
+the archive or a setting is missing, 3 if the run stopped at its spend cap (the previous index keeps serving), 4 if a
+check-out is stale (older than a day; reported, never broken).
 
 Set INGESTION_DAILY_CAP_USD to ingestion's daily spend cap in dollars (Karim set $0.20 on 2026-12-14). It has no
 default, so the run cannot spend without a limit; earlier runs the same day count against it.
 
-Every run, a busy one included, is recorded for the dashboard in the event store (RAG_API_EVENT_STORE, by default
-beside the API's run store, as the API places it), and a run that did not succeed sends an alert (`report.py`).
+Every run, busy and blocked ones included, is recorded for the dashboard in the event store (RAG_API_EVENT_STORE, by
+default beside the API's run store, as `api/config.py` places it), and a run that did not succeed sends an alert
+(`report.py`).
 """
 
 import argparse
@@ -23,8 +25,9 @@ from dotenv import load_dotenv
 from api.config import DEFAULT_RUN_STORE
 from scripts.ingestion.storage import ROOT
 
+from .checkout import Busy, StaleCheckout
 from .report import AlertChannelNotSetUp, report, stopped
-from .run import DAILY_SOURCES, Busy, Paths, Steps, run
+from .run import DAILY_SOURCES, Paths, Steps, run
 from .spend import parse_cap
 
 CAP_SETTING = "INGESTION_DAILY_CAP_USD"
@@ -72,8 +75,11 @@ def main(argv=None, sender=None):
     try:
         record = run(steps)
     except Busy as error:
-        report_unrecorded("busy", str(error), sender)  # the run did not happen, so it alerts
+        report_unrecorded("busy", str(error), sender, version=steps.version)  # the run did not happen, so it alerts
         parser.exit(2, f"{error}\n")
+    except StaleCheckout as error:  # run() records this as blocked; reported here too should it ever escape
+        report_unrecorded("blocked", str(error), sender, version=steps.version)
+        parser.exit(4, f"Daily run {steps.version} did not start: {error}\n")
     except BaseException as error:  # killed or crashed outside a step: its record, if saved, says interrupted
         report_unrecorded("interrupted", f"{type(error).__name__}: {error}", sender, version=steps.version)
         raise
@@ -83,6 +89,8 @@ def main(argv=None, sender=None):
         print(f"Daily run {record['version']} succeeded; serving it.")
         return
     step, reason = stopped(record)
+    if record["status"] == "blocked":
+        parser.exit(4, f"Daily run {record['version']} did not start: {reason}\n")
     parser.exit(3 if record["status"] == "capped" else 1,
                 f"Daily run {record['version']} {record['status']} at {step}: {reason.rstrip('.')}. "
                 "The previous index is still served.\n")
