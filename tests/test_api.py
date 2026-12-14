@@ -16,12 +16,16 @@ from langgraph.graph import START, MessagesState, StateGraph
 from api.app import create_app
 from api.config import Settings, from_environment
 from api.progress import Channel
+from api.sources import source_list
 from api.store import RunStore
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, OVER_LENGTH
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_saved_run, write_saved_runs
+from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
+from scripts.retrieval.index import SearchIndex
+from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 
 
 def cited_run():
@@ -120,6 +124,8 @@ class ApiTests(ApiCase):
 
     def test_the_sources_list_comes_from_the_registry_and_leaves_out_publishers_the_index_does_not_serve(self):
         public = self.client(FakeAssistant(), index="public").get("/api/sources").json()["sources"]
+        # The coverage date depends on the index on this machine; its own test below uses a temporary index.
+        public = [{key: value for key, value in entry.items() if key != "latest_release"} for entry in public]
         self.assertIn({"id": "ons", "publisher": "Office for National Statistics",
                        "licence": "Open Government Licence v3.0",
                        "credit": "Office for National Statistics. Contains public sector information licensed under "
@@ -129,6 +135,42 @@ class ApiTests(ApiCase):
         full = self.client(FakeAssistant(), index="full").get("/api/sources").json()["sources"]
         self.assertEqual({entry["id"] for entry in full} - {entry["id"] for entry in public}, {"boe"})
         self.assertTrue(all(entry["licence"] and entry["credit"] and entry["terms_url"] for entry in full))
+
+    def test_each_source_carries_the_latest_release_date_of_the_index_being_served(self):
+        archive = self.folder / "index.sqlite3"
+        index = SearchIndex("public", archive, keyword_index_path(archive), "unused", self.folder / "chroma",
+                            frozenset({"eia_news", "ons", "bls"}))
+
+        def dates():
+            return {entry["id"]: entry["latest_release"] for entry in source_list(index)}
+
+        def serve(releases):
+            # A new keyword generation replaces the served one only once it is complete, as the daily run's is.
+            records = [Passage(f"{source}:{n}:0", "Heading\n\nText.",
+                               {"snapshot_id": n, "source_id": source, "published_on": published})
+                       for n, (source, published) in enumerate(releases, 1)]
+            save_corpus(corpus_path(archive), records)
+            build_keyword_index(keyword_index_path(archive), corpus_path(archive))
+
+        serve([("eia_news", "2026-12-01"), ("eia_news", "2026-12-11"), ("ons", "2026-11-19")])
+        served = {"eia_news": "2026-12-11", "ons": "2026-11-19", "bls": None}
+        # BLS is served but holds nothing yet, so it has no date rather than a wrong one.
+        self.assertEqual(dates(), served)
+
+        # A run that fails after collecting leaves the served index, and so the dates, as they were.
+        save_corpus(corpus_path(archive), [Passage("ons:9:0", "Heading\n\nText.",
+                                                   {"snapshot_id": 9, "source_id": "ons",
+                                                    "published_on": "2026-12-12"})])
+        self.assertEqual(dates(), served)
+
+        serve([("eia_news", "2026-12-13"), ("ons", "2026-12-12")])
+        self.assertEqual(dates()["ons"], "2026-12-12")
+
+    def test_sources_have_no_dates_when_the_index_has_not_been_built(self):
+        archive = self.folder / "missing.sqlite3"
+        index = SearchIndex("public", archive, keyword_index_path(archive), "unused", self.folder / "chroma",
+                            frozenset({"ons"}))
+        self.assertEqual([entry["latest_release"] for entry in source_list(index)], [None])
 
     def test_asking_returns_an_id_whose_run_reads_back_as_a_cited_answer(self):
         assistant = FakeAssistant(cited_run())
