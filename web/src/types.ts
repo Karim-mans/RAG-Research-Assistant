@@ -20,3 +20,21 @@ export type Answer = {
   gap: string | null;
   message: string | null;
 };
+
+// A run's progress: step names and safe labels only (api/progress.py).
+export type Search = { publisher: string | null; months: string[] };
+
+export type Step =
+  | { step: "start" | "read" | "check" }
+  | { step: "search"; searches: Search[] };
+
+export type End =
+  | { status: "finished"; kind: Answer["kind"] }
+  | { status: "failed"; message: string };
+
+// The stream of one run: progress steps, then the verified answer without its claims, each claim, then end.
+export type RunEvent =
+  | { event: "progress"; data: Step }
+  | { event: "answer"; data: Answer }
+  | { event: "claim"; data: Claim }
+  | { event: "end"; data: End };

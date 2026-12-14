@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App";
 
@@ -22,31 +22,94 @@ async function ask(question: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-test("asks, waits while the run is not finished, then shows the answer", async () => {
-  const fetch = vi.fn()
-    .mockReturnValueOnce(reply(202, { id: "ask-1" }))
-    .mockReturnValueOnce(reply(202, { id: "ask-1", status: "running" }))
-    .mockReturnValueOnce(reply(200, { id: "ask-1", status: "finished", answer }));
+// A stream the test feeds one server-sent event at a time, as the API sends them.
+function eventStream() {
+  let push!: (chunk: string) => void;
+  let close!: () => void;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      push = (chunk) => controller.enqueue(new TextEncoder().encode(chunk));
+      close = () => controller.close();
+    },
+  });
+  const send = (event: string, data: unknown) => push(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  return { response: Promise.resolve(new Response(body, { status: 200 })), send, push, close };
+}
+
+test("asks, shows each step while the run works, then the answer claim by claim", async () => {
+  const stream = eventStream();
+  const fetch = vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response);
   vi.stubGlobal("fetch", fetch);
-  render(<App pollMs={1} />);
+  render(<App />);
   await ask("How did US gas stocks change?");
+  stream.send("progress", { step: "start" });
+  stream.send("progress", { step: "search", searches: [
+    { publisher: "U.S. Energy Information Administration (EIA), Today in Energy", months: ["2026-01"] },
+    { publisher: null, months: [] }] });
+  expect(await screen.findByText(/Searching U\.S\. Energy Information Administration \(EIA\), Today in Energy for January 2026/)).toBeInTheDocument();
+  expect(screen.getByText(/Searching all publishers/)).toBeInTheDocument();
+  stream.push(": keep-alive\n\n");
+  stream.send("progress", { step: "read" });
+  stream.send("progress", { step: "check" });
+  expect(await screen.findByText(/Checking the quotes/)).toBeInTheDocument();
+  stream.send("answer", { ...answer, claims: [] });
+  stream.send("claim", answer.claims[0]);
   expect(await screen.findByText("Stocks rose 5%.")).toBeInTheDocument();
+  expect(screen.queryByText("Prices fell.")).not.toBeInTheDocument();
+  stream.send("claim", { statement: "Prices fell.", citations: [] });
+  expect(await screen.findByText("Prices fell.")).toBeInTheDocument();
+  stream.send("end", { status: "finished", kind: "answer" });
+  stream.close();
+  await waitFor(() => expect(screen.getByRole("button", { name: /ask/i })).toHaveTextContent("Ask"));
+  expect(screen.queryByText(/Checking the quotes/)).not.toBeInTheDocument();
   expect(fetch).toHaveBeenNthCalledWith(1, "/api/questions", expect.objectContaining({ method: "POST" }));
-  expect(fetch).toHaveBeenLastCalledWith("/api/runs/ask-1");
+  expect(fetch).toHaveBeenLastCalledWith("/api/runs/ask-1/events");
+});
+
+test("a refusal shows its outcome and no steps once the stream ends", async () => {
+  const stream = eventStream();
+  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  render(<App />);
+  await ask("Winter 2027?");
+  stream.send("answer", { ...answer, kind: "refusal", claims: [], message: "No answer.", gap: "No outlook." });
+  stream.send("end", { status: "finished", kind: "refusal" });
+  stream.close();
+  expect(await screen.findByText("No verified answer in the archive")).toBeInTheDocument();
+  expect(screen.getByText("No outlook.")).toBeInTheDocument();
+});
+
+test("a dropped stream is reopened and the finished answer read from it", async () => {
+  const first = eventStream();
+  const second = eventStream();
+  vi.stubGlobal("fetch", vi.fn()
+    .mockReturnValueOnce(reply(202, { id: "ask-1" }))
+    .mockReturnValueOnce(first.response)
+    .mockReturnValueOnce(second.response));
+  render(<App />);
+  await ask("How did US gas stocks change?");
+  first.send("progress", { step: "start" });
+  first.close();
+  second.send("answer", { ...answer, claims: [] });
+  second.send("claim", answer.claims[0]);
+  second.send("end", { status: "finished", kind: "answer" });
+  second.close();
+  expect(await screen.findByText("Stocks rose 5%.")).toBeInTheDocument();
 });
 
 test("shows the busy reply when too many questions are running", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(503, { status: "busy", message: "Busy. Please try again shortly." })));
-  render(<App pollMs={1} />);
+  render(<App />);
   await ask("Anything?");
   expect(await screen.findByRole("status")).toHaveTextContent("Busy. Please try again shortly.");
 });
 
 test("shows a plain message when the run failed", async () => {
-  vi.stubGlobal("fetch", vi.fn()
-    .mockReturnValueOnce(reply(202, { id: "ask-1" }))
-    .mockReturnValueOnce(reply(200, { id: "ask-1", status: "failed", message: "Something went wrong." })));
-  render(<App pollMs={1} />);
+  const stream = eventStream();
+  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  render(<App />);
+  stream.send("progress", { step: "start" });
+  stream.send("end", { status: "failed", message: "Something went wrong." });
+  stream.close();
   await ask("Anything?");
   expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
 });

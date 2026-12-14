@@ -1,15 +1,13 @@
-// The two calls the page makes: ask a question, then fetch its run by ID until it has finished.
-import type { Answer } from "./types";
+// The two calls the page makes: ask a question, then follow its run's stream of events until it ends.
+import type { RunEvent } from "./types";
 
-export type Outcome =
-  | { status: "finished"; answer: Answer }
-  | { status: "busy" | "failed"; message: string };
+export type Asked = { status: "asked"; id: string } | { status: "busy" | "failed"; message: string };
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-// A run takes about a minute and rarely three; past ten, stop waiting rather than spin forever.
-const GIVE_UP_MS = 10 * 60 * 1000;
+// A dropped stream is reopened this many times. The API replays a working run's steps from its "start" step,
+// or a finished run's answer, so the page starts again from either.
+const RECONNECTS = 3;
 
-export async function askQuestion(question: string, pollMs = 1500): Promise<Outcome> {
+export async function askQuestion(question: string): Promise<Asked> {
   const asked = await fetch("/api/questions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -17,16 +15,46 @@ export async function askQuestion(question: string, pollMs = 1500): Promise<Outc
   });
   if (asked.status === 503) return { status: "busy", message: (await asked.json()).message };
   if (!asked.ok) return { status: "failed", message: "The question could not be sent. Please try again." };
-  const { id } = await asked.json();
-  // No streaming yet: the API replies 202 until the run has finished.
-  for (let waited = 0; waited < GIVE_UP_MS; waited += pollMs) {
-    const response = await fetch(`/api/runs/${id}`);
-    if (response.status !== 202) {
-      const body = await response.json();
-      if (body.status === "finished") return { status: "finished", answer: body.answer };
-      return { status: "failed", message: body.message ?? "Something went wrong. Please try again later." };
+  return { status: "asked", id: (await asked.json()).id };
+}
+
+/** Call `onEvent` for each event of the run until its end event; false if the stream never reached it. */
+export async function followRun(id: string, onEvent: (event: RunEvent) => void): Promise<boolean> {
+  for (let attempt = 0; attempt <= RECONNECTS; attempt++) {
+    try {
+      const response = await fetch(`/api/runs/${id}/events`);
+      if (!response.ok || !response.body) return false;
+      for await (const event of readEvents(response.body)) {
+        onEvent(event);
+        if (event.event === "end") return true;
+      }
+    } catch {
+      // A network drop: try again.
     }
-    await wait(pollMs);
   }
-  return { status: "failed", message: "The answer is taking too long. Please try again later." };
+  return false;
+}
+
+// Server-sent events, parsed by hand: EventSource reconnects on its own and cannot be told the stream has ended.
+async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<RunEvent> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    let end;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const fields = Object.fromEntries(
+        block.split("\n").filter((line) => !line.startsWith(":")).map((line) => {
+          const colon = line.indexOf(": ");
+          return [line.slice(0, colon), line.slice(colon + 2)];
+        }),
+      );
+      if (fields.event && fields.data) yield { event: fields.event, data: JSON.parse(fields.data) } as RunEvent;
+    }
+  }
 }

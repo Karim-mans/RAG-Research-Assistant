@@ -1,21 +1,52 @@
 import { useState, type FormEvent } from "react";
-import { askQuestion, type Outcome } from "./api";
+import { askQuestion, followRun } from "./api";
 import { AnswerView } from "./AnswerView";
+import { Steps } from "./Steps";
+import type { Answer, RunEvent, Step } from "./types";
 
-export function App({ pollMs }: { pollMs?: number }) {
+const UNREACHABLE = "The assistant could not be reached. Please try again.";
+
+export function App() {
   const [question, setQuestion] = useState("");
   const [waiting, setWaiting] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [steps, setSteps] = useState<Step[]>([]);
+  // The verified answer, which grows a claim at a time as the stream delivers it.
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string } | null>(null);
+
+  function show(event: RunEvent) {
+    if (event.event === "progress") {
+      // A reconnected stream replays the run from its start step.
+      if (event.data.step === "start") setAnswer(null);
+      setSteps((shown) => (event.data.step === "start" ? [event.data] : [...shown, event.data]));
+    } else if (event.event === "answer") {
+      setSteps([]);
+      setAnswer(event.data);
+    } else if (event.event === "claim") {
+      const claim = event.data;
+      setAnswer((shown) => shown && { ...shown, claims: [...shown.claims, claim] });
+    } else if (event.data.status === "failed") {
+      setNotice({ role: "alert", message: event.data.message });
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setWaiting(true);
-    setOutcome(null);
+    setSteps([]);
+    setAnswer(null);
+    setNotice(null);
     try {
-      setOutcome(await askQuestion(question, pollMs));
+      const asked = await askQuestion(question);
+      if (asked.status !== "asked") {
+        setNotice({ role: asked.status === "busy" ? "status" : "alert", message: asked.message });
+      } else if (!(await followRun(asked.id, show))) {
+        setNotice({ role: "alert", message: UNREACHABLE });
+      }
     } catch {
-      setOutcome({ status: "failed", message: "The assistant could not be reached. Please try again." });
+      setNotice({ role: "alert", message: UNREACHABLE });
     } finally {
+      setSteps([]);
       setWaiting(false);
     }
   }
@@ -31,10 +62,10 @@ export function App({ pollMs }: { pollMs?: number }) {
           {waiting ? "Answering…" : "Ask"}
         </button>
       </form>
-      {waiting && <p className="waiting">Searching the archive and checking quotes. This takes about a minute.</p>}
-      {outcome?.status === "busy" && <p role="status" className="notice">{outcome.message}</p>}
-      {outcome?.status === "failed" && <p role="alert" className="notice">{outcome.message}</p>}
-      {outcome?.status === "finished" && <AnswerView answer={outcome.answer} />}
+      {waiting && !answer && <p className="waiting">The answer appears once its quotes have been checked. This takes about a minute.</p>}
+      {steps.length > 0 && <Steps steps={steps} />}
+      {notice && <p role={notice.role} className="notice">{notice.message}</p>}
+      {answer && <AnswerView answer={answer} />}
     </main>
   );
 }
