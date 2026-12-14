@@ -136,6 +136,20 @@ class BuildPublicIndexTests(unittest.TestCase):
             self.assertEqual(public.get(ids=["boe:2:h:1"], include=[])["ids"], [])
 
 
+    def test_a_failed_export_still_removes_vectors_of_a_publisher_no_longer_public(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, full = tiny_index(root, self.RECORDS)
+            client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
+            public = matching_collection(client, full, "public", WordCounts())
+            boe = full.get(ids=["boe:2:h:1"], include=["embeddings", "documents", "metadatas"])
+            public.add(ids=boe["ids"], embeddings=boe["embeddings"], documents=boe["documents"], metadatas=boe["metadatas"])
+            with self.assertRaises(Exception):
+                build_public_index(root / "missing.passages.sqlite3", full, corpus_path(root / "public.sqlite3"),
+                                   keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
+            self.assertEqual(public.get(ids=["boe:2:h:1"], include=[])["ids"], [])
+
+
 class MatchingCollectionTests(unittest.TestCase):
     def test_the_public_collection_searches_with_the_full_collections_settings(self):
         with tempfile.TemporaryDirectory() as tmp:

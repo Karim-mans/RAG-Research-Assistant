@@ -58,8 +58,7 @@ def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
 def copy_vectors(full, public, ids: list[str], batch_size=1000):
     """Copy each passage's stored vector, text and metadata from the full collection: nothing is embedded again.
 
-    A passage left over from an earlier build that is no longer allowed is removed first, so a publisher just
-    switched off stops being searchable even if the copy then fails.
+    A passage left over from an earlier build that is no longer wanted is removed.
     """
     wanted = set(ids)
     stale = [key for key in public.get(include=[])["ids"] if key not in wanted]
@@ -96,9 +95,16 @@ def matching_collection(client, full, name: str, embedding_function):
     return public
 
 
+def remove_excluded(public, allowed: set[str]):
+    """Delete the vectors of every publisher not allowed, before anything else can fail, so a publisher just
+    switched off stops being searchable even if the rest of the build fails."""
+    public.delete(where={"source_id": {"$nin": sorted(allowed)}})
+
+
 def build_public_index(full_corpus: Path, full_collection, corpus: Path, keywords: Path, collection,
                        allowed: set[str]) -> dict:
     """Write the public corpus, its keyword index generation and its collection, beside the full index."""
+    remove_excluded(collection, allowed)
     counts = public_corpus(full_corpus, corpus, allowed)
     build_keyword_index(keywords, corpus)
     with closing(open_corpus(corpus)) as db:
