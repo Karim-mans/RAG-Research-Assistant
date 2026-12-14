@@ -20,3 +20,12 @@ export type Answer = {
   gap: string | null;
   message: string | null;
 };
+
+// One entry of the Sources page (api/sources.py); licence and credit are null where the registry records none.
+export type Source = {
+  id: string;
+  publisher: string;
+  licence: string | null;
+  credit: string | null;
+  terms_url: string | null;
+};
