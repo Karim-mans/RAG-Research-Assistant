@@ -59,6 +59,7 @@ NO_EXAMPLE = "No example answer is set."
 FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
+NO_CLARIFYING_QUESTION = "This question is not waiting for a reply."
 CAPPED = ("You have used today's questions. You can still browse the answers others have shared, "
           "and ask again tomorrow.")
 SPEND_CAPPED = ("The assistant has reached today's spending limit. You can still browse the answers others have "
@@ -73,6 +74,10 @@ def capped_reply(message: str = CAPPED) -> JSONResponse:
 
 class Question(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class Reply(BaseModel):
+    reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class Reason(BaseModel):
@@ -146,10 +151,13 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
         return visitor_id(request.client.host if request.client else "unknown", visitor_key)
 
-    def run(ask_id, question, channel, visitor):
+    def run(ask_id, question, channel, visitor, clarifying=None, **options):
+        """Answer on this thread. `options` continue an ask after a clarifying question (`clarifying`, its run): the
+        visitor's reply as `detail`, or `clarify=False` when they skipped it."""
         try:
             try:
-                saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)])
+                saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)],
+                               **options)
             finally:
                 # The run's work is done: free its slot before the outcome can show, so a visitor who asks again the
                 # instant the answer appears is not told "busy" while the store and event log are still written.
@@ -212,6 +220,44 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             channels.pop(ask_id, None)
             slots.release()
             give_back(who, day)
+            raise
+        return {"id": ask_id}
+
+    @app.post("/api/runs/{ask_id}/reply", status_code=202)
+    def reply(ask_id: str, body: Reply, request: Request):
+        """The visitor's reply to the ask's clarifying question: the question is answered again with it, on the same
+        ID, so the page follows /api/runs/{ask_id}/events as for a question. The reply is checked like a question by
+        the run; it does not use one of the visitor's questions (the question was counted), but is turned away once
+        the day's spend has reached the cap."""
+        return continue_ask(ask_id, visitor(request), {"detail": body.reply}, body.reply)
+
+    @app.post("/api/runs/{ask_id}/skip", status_code=202)
+    def skip(ask_id: str, request: Request):
+        """"Answer without it": the question is answered as asked, never asked about again."""
+        return continue_ask(ask_id, visitor(request), {"clarify": False}, None)
+
+    def continue_ask(ask_id, who, options, reply):
+        entry = store.get(ask_id)
+        if entry is None:
+            return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
+        if entry.status != "finished" or entry.run.outcome != "needs_detail":
+            return JSONResponse({"status": "refused", "message": NO_CLARIFYING_QUESTION}, status_code=409)
+        if spend_cap.reached(today()):
+            return capped_reply(SPEND_CAPPED)
+        if not slots.acquire(blocking=False):
+            return JSONResponse({"status": "busy", "message": BUSY}, status_code=503)
+        try:
+            # Checked again in the same statement that takes it, so of two replies sent at once only one runs.
+            if not store.continue_ask(ask_id, reply):
+                slots.release()
+                return JSONResponse({"status": "refused", "message": NO_CLARIFYING_QUESTION}, status_code=409)
+            channel = channels[ask_id] = Channel()
+            channel.add({"step": "start"})
+            threading.Thread(target=run, args=(ask_id, entry.run.question, channel, who),
+                             kwargs={"clarifying": entry.run, **options}, daemon=True).start()
+        except BaseException:
+            channels.pop(ask_id, None)
+            slots.release()
             raise
         return {"id": ask_id}
 
