@@ -139,6 +139,17 @@ export function DashboardPage() {
             </tbody>
           </table>
           <h2>Money</h2>
+          <table aria-label="Spend against the cap">
+            <tbody>
+              <tr>
+                <th scope="row">Spent today against the cap ({figures.spend_cap.day}, UTC)</th>
+                <td>{figures.spend_cap.spent_usd === null
+                  ? `Could not be read, so new questions are capped (cap $${figures.spend_cap.cap_usd.toFixed(2)})`
+                  : `${dollars(figures.spend_cap.spent_usd)} of $${figures.spend_cap.cap_usd.toFixed(2)} `
+                    + `(${percent(figures.spend_cap.spent_usd / figures.spend_cap.cap_usd)})`}</td>
+              </tr>
+            </tbody>
+          </table>
           <table aria-label="Spend today">
             <tbody>
               <tr><th scope="row">Spent today ({figures.today.day}, UTC)</th><td>{dollars(figures.today.spend_usd)}</td></tr>

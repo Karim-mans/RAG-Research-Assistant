@@ -45,6 +45,7 @@ from .dashboard import add_dashboard
 from .events import EventStore
 from .limits import DailyLimit, utc_today
 from .progress import Channel, Progress
+from .provider import failure_kind
 from .sources import source_list
 from .spend import SpendCap, spend_meter
 from .store import RunStore
@@ -64,6 +65,10 @@ CAPPED = ("You have used today's questions. You can still browse the answers oth
           "and ask again tomorrow.")
 SPEND_CAPPED = ("The assistant has reached today's spending limit. You can still browse the answers others have "
                 "shared, and ask again tomorrow.")
+PROVIDER_DOWN = ("The language model the assistant relies on is not answering right now. Please try again later; "
+                 "this question was not counted against today's.")
+# What a visitor reads when a run failed, by the kind of provider failure that stopped it (api/provider.py).
+FAILURE_MESSAGES = {"gateway_budget": SPEND_CAPPED, "provider_unavailable": PROVIDER_DOWN}
 
 
 def capped_reply(message: str = CAPPED) -> JSONResponse:
@@ -151,9 +156,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
         return visitor_id(request.client.host if request.client else "unknown", visitor_key)
 
-    def run(ask_id, question, channel, visitor, clarifying=None, **options):
-        """Answer on this thread. `options` continue an ask after a clarifying question (`clarifying`, its run): the
-        visitor's reply as `detail`, or `clarify=False` when they skipped it."""
+    def run(ask_id, question, channel, visitor, day=None, clarifying=None, **options):
+        """Answer on this thread. `day` is the day the question was counted on, handed back when the provider fails.
+        `options` continue an ask after a clarifying question (`clarifying`, its run): the visitor's reply as
+        `detail`, or `clarify=False` when they skipped it."""
         try:
             try:
                 saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)],
@@ -168,8 +174,17 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # The visitor gets a plain message; the error, with the run's ID when it has one, goes to the log.
             run_id = getattr(error, "run_id", None)
             logger.error("Run %s (saved run %s) failed: %s", ask_id, run_id, traceback_without_message(error))
-            store.fail(ask_id, f"{type(error).__name__}: {error}", run_id)
-            event_store.record_error(visitor, ask_id, question, error, clarifying)
+            kind = failure_kind(error)
+            # The stored error starts with the kind, which picks the visitor's message (failed_message).
+            store.fail(ask_id, f"{kind + ': ' if kind else ''}{type(error).__name__}: {error}", run_id)
+            if kind == "gateway_budget":
+                # The gateway's budget is the spend cap's backstop: the visitor reads the capped message.
+                event_store.record_capped(visitor, question, kind)
+            else:
+                event_store.record_error(visitor, ask_id, question, error, kind, clarifying)
+            if kind:
+                # The provider, not the question, failed: the visitor did not get an answer, so it is handed back.
+                give_back(visitor, day)
         finally:
             # The store holds the outcome before the channel closes, so a stream that sees it closed finds the end.
             channel.close()
@@ -215,7 +230,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         channel.add({"step": "start"})
         try:
             store.start(ask_id, body.question)
-            threading.Thread(target=run, args=(ask_id, body.question, channel, who), daemon=True).start()
+            threading.Thread(target=run, args=(ask_id, body.question, channel, who, day), daemon=True).start()
         except BaseException:
             channels.pop(ask_id, None)
             slots.release()
@@ -269,7 +284,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         if entry.status == "running":
             return JSONResponse({"id": ask_id, "status": "running"}, status_code=202)
         if entry.status == "failed":
-            return {"id": ask_id, "status": "failed", "message": FAILED}
+            return {"id": ask_id, "status": "failed", "message": failed_message(entry.error)}
         return {"id": ask_id, "status": "finished", "answer": answer_view(entry.run)}
 
     @app.get("/api/runs/{ask_id}/events")
@@ -289,7 +304,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             yield _sse("progress", event) if event else ": keep-alive\n\n"
         entry = store.get(ask_id)
         if entry.status != "finished":
-            yield _sse("end", {"status": "failed", "message": FAILED})
+            yield _sse("end", {"status": "failed", "message": failed_message(entry.error)})
             return
         view = answer_view(entry.run)
         yield from _answer_events(view)
@@ -462,8 +477,15 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             return JSONResponse({"status": "unavailable", "index": index.name}, status_code=503)
         return {"status": "ok", "index": index.name}
 
-    add_dashboard(app, settings.event_store, settings.dashboard_password, store)
+    add_dashboard(app, settings.event_store, settings.dashboard_password, store,
+                  spend_against_cap=lambda: spend_cap.against_cap(today()))
     return app
+
+
+def failed_message(error: str | None) -> str:
+    """The visitor's message for a failed run: a provider failure's own (FAILURE_MESSAGES), else the plain one."""
+    kind = (error or "").split(":", 1)[0]
+    return FAILURE_MESSAGES.get(kind, FAILED)
 
 
 def traceback_without_message(error: BaseException) -> str:

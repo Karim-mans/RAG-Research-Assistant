@@ -10,6 +10,7 @@ import httpx
 import yaml
 from langchain_core.messages import AIMessage
 
+from api import spend
 from scripts import gateway
 from scripts.indexing import embeddings
 from scripts.rag_assistant.research_agent.utils import models
@@ -86,6 +87,18 @@ class DeployedGatewayTests(unittest.TestCase):
                          {models.ANSWER_MODEL, embeddings.MODEL, "rerank-v5.0-pro"})
         for entry in config["model_list"]:
             self.assertTrue(entry["litellm_params"]["api_key"].startswith("os.environ/"))  # no key in the file
+
+    def test_the_gateways_daily_budget_equals_the_spend_cap_and_resets_each_day(self):
+        settings = yaml.safe_load((self.root / "gateway" / "config.yaml").read_text())["litellm_settings"]
+        compose = yaml.safe_load((self.root / "compose.yaml").read_text())["services"]["api"]["environment"]
+        self.assertEqual(settings["max_budget"], spend.DAILY_SPEND_CAP_USD)
+        self.assertEqual(compose["RAG_API_SPEND_CAP_USD"], f"${{RAG_API_SPEND_CAP_USD:-{spend.DAILY_SPEND_CAP_USD:g}}}")
+        self.assertEqual(settings["budget_duration"], "1d")
+
+    def test_a_fallback_route_has_its_place_but_none_is_configured(self):
+        text = (self.root / "gateway" / "config.yaml").read_text()
+        self.assertNotIn("fallbacks", yaml.safe_load(text)["router_settings"])
+        self.assertIn("# fallbacks:", text)
 
     def test_compose_pins_the_gateway_image_publishes_no_port_and_holds_no_secret(self):
         services = yaml.safe_load((self.root / "compose.yaml").read_text())["services"]

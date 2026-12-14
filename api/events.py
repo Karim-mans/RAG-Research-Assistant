@@ -135,16 +135,17 @@ def with_calls_of(first: SavedRun, run: SavedRun) -> SavedRun:
                    elapsed_seconds=round((first.elapsed_seconds or 0) + (run.elapsed_seconds or 0), 3))
 
 
-def error_event(visitor: str, ask_id: str, question: str, error: BaseException,
+def error_event(visitor: str, ask_id: str, question: str, error: BaseException, kind: str | None = None,
                 clarifying: SavedRun | None = None) -> dict:
-    """The event of a run that raised: only the exception's type, since its message may quote the question. After a
-    clarifying question, it keeps the clarifying run's costs, which were spent."""
+    """The event of a run that raised: its kind (provider_unavailable, api/provider.py) or only the exception's type,
+    since its message may quote the question. After a clarifying question, it keeps the clarifying run's costs, which
+    were spent."""
     if clarifying is not None:
         spent = run_cost(clarifying)
-        return {**error_event(visitor, ask_id, question, error), "clarified": 1, "cost_usd": spent["total"],
+        return {**error_event(visitor, ask_id, question, error, kind), "clarified": 1, "cost_usd": spent["total"],
                 "cost_by_model": spent["by_model"], "unpriced_calls": spent["unpriced_calls"]}
     return {"event": "error", "visitor": visitor, "ask_id": ask_id, "run_id": getattr(error, "run_id", None),
-            "question": saved_question(question), "outcome": "error", "error": type(error).__name__}
+            "question": saved_question(question), "outcome": "error", "error": kind or type(error).__name__}
 
 
 def capped_event(visitor: str, question: str, cap: str) -> dict:
@@ -196,8 +197,8 @@ class EventStore:
         self._record(run_event, visitor, ask_id, run, clarifying, replaces=ask_id if clarifying else None)
 
     def record_error(self, visitor: str, ask_id: str, question: str, error: BaseException,
-                     clarifying: SavedRun | None = None) -> None:
-        self._record(error_event, visitor, ask_id, question, error, clarifying,
+                     kind: str | None = None, clarifying: SavedRun | None = None) -> None:
+        self._record(error_event, visitor, ask_id, question, error, kind, clarifying,
                      replaces=ask_id if clarifying else None)
 
     def record_capped(self, visitor: str, question: str, cap: str) -> None:
