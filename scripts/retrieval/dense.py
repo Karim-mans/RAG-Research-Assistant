@@ -11,6 +11,18 @@ class DenseHit(Passage):
     cosine: float
 
 
+# Chroma scans its table to count, which takes over two seconds on 218,000 passages, and the answer changes only
+# when the index is rebuilt. Each collection is counted once per process. An empty one is counted again, so an
+# index built while the assistant is running is found.
+_counts = {}
+
+
+def passage_count(collection):
+    if not _counts.get(collection.id):
+        _counts[collection.id] = collection.count()
+    return _counts[collection.id]
+
+
 def vector_hits(collection, query, limit, ids=None, query_embedding=None, *, source_id=None):
     """Rank passages by cosine similarity, within the given passage IDs or publisher.
 
@@ -18,7 +30,7 @@ def vector_hits(collection, query, limit, ids=None, query_embedding=None, *, sou
     """
     if ids == []:
         return []
-    count = min(limit, collection.count() if ids is None else len(ids))
+    count = min(limit, passage_count(collection) if ids is None else len(ids))
     if not count:
         return []
     inputs = {"query_texts": [query]} if query_embedding is None else {"query_embeddings": [query_embedding]}

@@ -15,6 +15,7 @@ from filelock import FileLock
 from pydantic import BaseModel
 
 from scripts.indexing.summaries import split_summary
+from scripts.retrieval.dense import passage_count
 from scripts.retrieval.hybrid import hybrid_search
 from scripts.retrieval.corpus import Passage, open_corpus
 from scripts.retrieval.search import SearchRequest, screened_for_reranking, shown_passages
@@ -82,7 +83,7 @@ def _collect(case, directory, collection, keyword_path, catalog, reranker, embed
         vector = None
         embedding_ms = 0.0
         embedding_tokens = None
-        if embed_query is not None and collection.count():
+        if embed_query is not None and passage_count(collection):
             embedding_start = perf_counter()
             response = embed_query(case["question"])
             embedding_ms = (perf_counter() - embedding_start) * 1000

@@ -1,12 +1,21 @@
 import unittest
+from unittest.mock import MagicMock
 
-from scripts.retrieval.dense import DenseHit
+from scripts.retrieval.dense import DenseHit, passage_count
 from scripts.retrieval.hybrid import Hit, fuse
 from scripts.retrieval.keyword import KeywordHit
 
 
 def meta(snapshot, start, end=None):
     return {"snapshot_id": snapshot, "paragraph_start": start, "paragraph_end": end or start}
+
+
+class PassageCountTests(unittest.TestCase):
+    def test_a_collection_is_counted_once_and_an_empty_one_again(self):
+        collection = MagicMock()
+        collection.count.side_effect = [0, 7, 9]
+        self.assertEqual([passage_count(collection) for _ in range(3)], [0, 7, 7])
+        self.assertEqual(collection.count.call_count, 2)
 
 
 class FuseTests(unittest.TestCase):
