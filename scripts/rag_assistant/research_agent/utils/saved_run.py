@@ -79,18 +79,18 @@ class SavedRun:
 
     def passages(self) -> dict:
         """The shown passages by ref."""
-        return shown_passages(self.context)
+        return saved_passages(self.context)
 
     def cited_answer(self) -> CitedAnswer | None:
         return CitedAnswer(**self.cited) if self.cited else None
 
-    def result(self) -> dict:
+    def graph_result(self) -> dict:
         """The answer as the graphs return it."""
         return {"model": self.answer_model, "answer": self.actual_answer, "trace": list(self.trace),
                 "run_id": self.run_id, "tool_calls": list(self.tool_calls or []), "cited": self.cited}
 
 
-def shown_passages(context) -> dict:
+def saved_passages(context) -> dict:
     """{ref: passage} from a saved context: `[REF] {passage JSON}` lines or passage dicts. Notes are skipped."""
     passages = {}
     for entry in context:
@@ -114,7 +114,7 @@ def read_rows(path):
     with path.open(encoding="utf-8") as file:
         rows = [json.loads(line) for line in file if line.strip()]
     if not rows:
-        raise ValueError(f"No evaluation cases in {path}.")
+        raise ValueError(f"No rows in {path}.")
     return rows
 
 

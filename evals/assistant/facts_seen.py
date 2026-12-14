@@ -12,7 +12,7 @@ Each fact of a benchmark case is anchored to the passage that states it. A fact 
 import re
 
 from scripts.rag_assistant.research_agent.utils.citations import comparable, contains
-from scripts.rag_assistant.research_agent.utils.saved_run import shown_passages
+from scripts.rag_assistant.research_agent.utils.saved_run import saved_passages
 from scripts.retrieval.refs import parse, passage_ref
 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
@@ -26,7 +26,7 @@ def base_ref(ref):
 
 def context_passages(context):
     """{ref: comparable text} for the passages of a saved run's context."""
-    return {ref: comparable(passage["text"]) for ref, passage in shown_passages(context).items()}
+    return {ref: comparable(passage["text"]) for ref, passage in saved_passages(context).items()}
 
 
 def snapshot(ref):

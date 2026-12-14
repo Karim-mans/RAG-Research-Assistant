@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import nullcontext
+from dataclasses import replace
 from itertools import islice
 import os
 from pathlib import Path
@@ -51,11 +52,12 @@ def main():
 
 def collect_answer(case_id, case, model, collection, custom, *, archive=None):
     saved = run_question(case["question"], collection=collection, archive=archive, model=model)
-    row = {**saved.to_row(), "id": case_id, "question": case["question"], "expected_answer": case["expected_answer"]}
+    # A benchmark question's labels describe the question, not the run.
+    labels = {}
     if "split" in case and not custom:
-        row["split"] = case["split"]
-        row.update({k: case[k] for k in ("kind", "origin", "family", "answerability")})
-    return row
+        labels = {k: case[k] for k in ("split", "kind", "origin", "family", "answerability")}
+    return replace(saved, id=case_id, question=case["question"], expected_answer=case["expected_answer"],
+                   labels=labels).to_row()
 
 
 def collect_cases(cases, run_dir, *, checkpoint, custom, concurrency=1, archive=None, model=None, pace=0):

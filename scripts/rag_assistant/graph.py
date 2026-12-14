@@ -92,7 +92,7 @@ def pipeline(research_graph, investigator_agent):
             logger.warning("Retry %s failed (%s); keeping the first answer", run_id, type(error).__name__)
             note = f"The retry failed ({type(error).__name__}), so the first answer is kept."
             return {**consumed, **keep_first(state["first_attempt"], run_id, [note], type(error).__name__)}
-        result = saved.result()
+        result = saved.graph_result()
         declined = saved.outcome == "security_decline"
         update = {**result, **consumed, "review": {"status": "declined"} if declined else None}
         if not retry:

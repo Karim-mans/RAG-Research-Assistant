@@ -145,7 +145,7 @@ def live_run(run_id):
 
 def saved_answer(run_id):
     """A saved run's answer as the graph returns it."""
-    return live_run(run_id).result()
+    return live_run(run_id).graph_result()
 
 
 def retry_lost_the_answer(outcome, first_attempt):
