@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 BUSY = "The assistant is busy answering other questions. Please try again shortly."
 FAILED = "Something went wrong while answering this question. Please try again later."
-NO_SHARED_ANSWER = "No finished answer has this ID."
+NO_SHARED_ANSWER = "No shared answer has this ID."
 
 
 class Question(BaseModel):
@@ -135,12 +135,14 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def shared(ask_id: str):
         """A finished answer for its share link, read from the run store: nothing runs and nothing is spent.
 
-        A running or failed run has no answer to share, so it reads as not found, like an unknown ID.
+        Only a cited answer is shared: a refusal, a declined question, a citation failure, or a run still working
+        or failed reads as not found, like an unknown ID.
         """
         entry = store.get(ask_id)
-        if entry is None or entry.status != "finished":
+        view = answer_view(entry.run) if entry and entry.status == "finished" else None
+        if view is None or view["kind"] != "answer":
             return JSONResponse({"status": "not_found", "message": NO_SHARED_ANSWER}, status_code=404)
-        return {"id": ask_id, **answer_view(entry.run)}
+        return {"id": ask_id, **view}
 
     @app.get("/api/sources")
     def list_sources():

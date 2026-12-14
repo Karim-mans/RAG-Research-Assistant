@@ -31,7 +31,7 @@ export function SharedAnswerPage({ id }: { id: string }) {
       {loaded.status === "not_found" && (
         <>
           <h1>Answer not found</h1>
-          <p>No finished answer has this link. It may be mistyped, or the question may still be running or have failed.</p>
+          <p>No shared answer has this link. It may be mistyped, or the question may still be running or have ended without a cited answer.</p>
           <p><a href="/">Ask your own question</a></p>
         </>
       )}

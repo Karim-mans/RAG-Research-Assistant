@@ -76,6 +76,9 @@ test("a refusal shows its outcome and no steps once the stream ends", async () =
   stream.close();
   expect(await screen.findByText("No verified answer in the archive")).toBeInTheDocument();
   expect(screen.getByText("No outlook.")).toBeInTheDocument();
+  // Only a cited answer is shared.
+  await waitFor(() => expect(screen.getByRole("button", { name: /ask/i })).toHaveTextContent("Ask"));
+  expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
 });
 
 test("a dropped stream is reopened and the finished answer read from it", async () => {

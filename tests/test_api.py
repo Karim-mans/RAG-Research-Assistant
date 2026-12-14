@@ -241,12 +241,19 @@ class SharedAnswerTests(ApiCase):
                          "U.S. Energy Information Administration (EIA), Today in Energy")
         self.assertEqual(assistant.calls, [])
 
-    def test_a_shared_refusal_reads_as_a_refusal(self):
+    def test_only_a_cited_answer_is_shared_and_refusals_declines_and_citation_failures_are_not_found(self):
         store = RunStore(self.folder / "runs.sqlite3")
-        store.start("ask-1", "What will winter 2027 bring?")
-        store.finish("ask-1", refusal_run())
-        shared = self.client(FakeAssistant()).get("/api/answers/ask-1").json()
-        self.assertEqual((shared["kind"], shared["message"]), ("refusal", INSUFFICIENT))
+        declined = SavedRun(run_id="run-declined", question="q", outcome="over_length", actual_answer=OVER_LENGTH)
+        for ask_id, run in (("ask-refusal", refusal_run()), ("ask-failure", citation_failure_run()),
+                            ("ask-declined", declined)):
+            store.start(ask_id, "q")
+            store.finish(ask_id, run)
+        client = self.client(FakeAssistant())
+        for ask_id in ("ask-refusal", "ask-failure", "ask-declined"):
+            response = client.get(f"/api/answers/{ask_id}")
+            self.assertEqual(response.status_code, 404, ask_id)
+            self.assertEqual(response.json()["status"], "not_found")
+            self.assertNotIn(INSUFFICIENT, response.text)
 
     def test_an_unknown_running_or_failed_id_is_not_found(self):
         store = RunStore(self.folder / "runs.sqlite3")

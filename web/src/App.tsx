@@ -15,7 +15,7 @@ export function App({ retryMs }: { retryMs?: number }) {
   // The verified answer, which grows a claim at a time as the stream delivers it.
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [notice, setNotice] = useState<{ role: "status" | "alert"; message: string } | null>(null);
-  // The ID of a run whose answer has finished arriving, so it can be shared; null until its end event.
+  // The ID of a run whose cited answer has finished arriving, so it can be shared; null until its end event.
   const [shareId, setShareId] = useState<string | null>(null);
 
   function show(id: string, event: RunEvent) {
@@ -31,7 +31,8 @@ export function App({ retryMs }: { retryMs?: number }) {
       setAnswer((shown) => shown && { ...shown, claims: [...shown.claims, claim] });
     } else if (event.data.status === "failed") {
       setNotice({ role: "alert", message: event.data.message });
-    } else {
+    } else if (event.data.kind === "answer") {
+      // Only a cited answer is shared; a refusal or a declined question has no link.
       setShareId(id);
     }
   }
