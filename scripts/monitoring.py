@@ -112,6 +112,9 @@ class ModelUsage:
 class AgentRun:
     model: str
     run_id: str = field(default_factory=lambda: str(uuid4()))
+    # The stronger model a failure escalates to (None: off), and why this run used it: citation_repair or retry.
+    escalation_model: str | None = None
+    escalated: str | None = None
     outcome: str = "application_error"
     usage: ModelUsage = field(default_factory=ModelUsage)
     retrievals: int = 0
@@ -159,7 +162,7 @@ def agent_run(model):
     finally:
         summary = {
             "event": "research_agent.summary", "timestamp": datetime.now(timezone.utc).isoformat(),
-            "run_id": run.run_id, "model": run.model, "outcome": run.outcome,
+            "run_id": run.run_id, "model": run.model, "escalated": run.escalated, "outcome": run.outcome,
             "elapsed_ms": round((perf_counter() - started) * 1000, 2),
             "retrievals": run.retrievals, "citation_repairs": run.citation_repairs, "search_nudges": run.search_nudges,
             "rerank_calls": run.rerank_calls, "rerank_search_units": run.rerank_search_units,

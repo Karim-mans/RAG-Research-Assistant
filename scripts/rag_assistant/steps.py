@@ -26,11 +26,11 @@ RETRY_NOTE = "A review of an earlier attempt at this question suggests: "
 def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None):
     """Answer with the research graph and save the run for review. A declined question is not saved.
 
-    A retry adds the investigator's hint to the agent's prompt. The saved question stays the user's own,
-    so the judge grades the retry against the same question.
+    A retry adds the investigator's hint to the agent's prompt and escalates to the stronger model when one is
+    set. The saved question stays the user's own, so the judge grades the retry against the same question.
     """
     prompt = f"{question}\n\n{RETRY_NOTE}{hint}" if hint else question
-    saved = run_question(prompt, graph=graph)
+    saved = run_question(prompt, graph=graph, escalate=retry_of is not None)
     if saved.outcome == "security_decline":
         return saved
     saved = replace(saved, question=redact_pii(question),

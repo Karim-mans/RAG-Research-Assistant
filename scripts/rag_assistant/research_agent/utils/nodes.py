@@ -56,9 +56,14 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     model = llm if client is None else llm.model_copy(update={"root_client": client})
     model = model.bind_tools(available, strict=True, tool_choice=required or "required", parallel_tool_calls=False)
     messages = state["messages"]
+    requested = run.model
+    if run.citation_repairs and run.escalation_model:
+        # A failed citation check is repaired by the stronger model; nothing else escalates within a run.
+        requested = run.escalation_model
+        run.escalated = run.escalated or "citation_repair"
     try:
-        with run.usage.measure_call(run.model):
-            response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=run.model)
+        with run.usage.measure_call(requested):
+            response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=requested)
         # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
         if usage := response.usage_metadata:
             run.usage.record_tokens(usage["input_tokens"], usage["output_tokens"],

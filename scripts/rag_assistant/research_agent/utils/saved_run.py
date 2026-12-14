@@ -46,6 +46,8 @@ class SavedRun:
     calls_with_usage: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # Why the run used the escalation model: citation_repair (that call only) or retry (every call); None if not.
+    escalated: str | None = None
     # One record per answer-model call, in order: model, seconds, input, output and cached tokens (None if unreported).
     model_call_log: list[dict] | None = None
     rerank_model: str | None = None

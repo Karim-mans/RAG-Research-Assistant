@@ -9,6 +9,14 @@ load_dotenv()
 
 ANSWER_MODEL = "gpt-6-luna"
 
+
+def escalation_model():
+    """The stronger model for a citation repair and for the retry after an investigation, or None (off).
+
+    Escalation follows a failure only; the first attempt always uses the default model.
+    """
+    return os.getenv("RAG_ESCALATION_MODEL") or None
+
 llm = ChatOpenAI(
     model=ANSWER_MODEL,
     api_key=lambda: os.environ["OPENAI_API_KEY"],

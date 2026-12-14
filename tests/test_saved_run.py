@@ -33,6 +33,7 @@ class SavedRunTests(unittest.TestCase):
         self.assertEqual((saved.id, saved.model_calls, saved.labels), ("case-1", 3, {"split": "development"}))
         self.assertIsNone(saved.input_tokens)
         self.assertIsNone(saved.model_call_log)
+        self.assertIsNone(saved.escalated)
         self.assertEqual({k: v for k, v in saved.to_row().items() if k in row}, row)
         with self.assertRaisesRegex(KeyError, "run-2"):
             load_saved_run(self.folder / "answers.jsonl", "run-2")
@@ -53,10 +54,11 @@ class SavedRunTests(unittest.TestCase):
                                "cached_tokens": None}]
         run.searches = {"search-1": {"query": "gas", "seconds": {"total": 0.9, "keyword": None, "vector": 0.4,
                                                                  "rerank": 0.3}}}
+        run.escalated = "citation_repair"
         write_rows(self.folder / "answers.jsonl", [run.to_row()])
         loaded = load_saved_run(self.folder / "answers.jsonl", "run-1")
-        self.assertEqual((loaded.model_call_log, loaded.searches, loaded.labels),
-                         (run.model_call_log, run.searches, {}))
+        self.assertEqual((loaded.model_call_log, loaded.searches, loaded.escalated, loaded.labels),
+                         (run.model_call_log, run.searches, "citation_repair", {}))
 
     def test_a_row_with_only_the_required_fields_loads(self):
         write_rows(self.folder / "answers.jsonl", [{"run_id": "r", "question": "q", "actual_answer": "a"}])

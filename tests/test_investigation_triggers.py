@@ -70,7 +70,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         """Stand in for the research agent; each question gets a run of its own."""
         runs = []
 
-        def ask(question, graph=None):
+        def ask(question, graph=None, escalate=False):
             runs.append(research_run(text, outcome or "application_error", calls))
             return runs[-1]
 
@@ -89,7 +89,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         judge.assert_not_called()
         self.diagnose.assert_not_called()
         result = workflow.invoke({"question": "How did inflation change?", "reference_answer": "It fell."})
-        ask.assert_called_with("How did inflation change?", graph=research)
+        ask.assert_called_with("How did inflation change?", graph=research, escalate=False)
         self.assertNotEqual(runs[0].run_id, runs[1].run_id)
         self.assertEqual(metric.measure.call_args.args[0].expected_output, "It fell.")
         self.assertEqual(result["review"]["investigation"]["trigger"]["type"], "metric_failure")
@@ -138,9 +138,11 @@ class InvestigationTriggersTest(unittest.TestCase):
         """Two research answers, judge scores in order, and the investigator's diagnosis."""
         self.enterContext(patch.dict(os.environ, {"RAG_INVESTIGATE_THRESHOLDS": '{"correctness":0.7}'}))
         prompts, answers = [], iter(["It rose.", "It fell."])
+        self.escalations = []
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, escalate=False):
             prompts.append(prompt)
+            self.escalations.append(escalate)
             return research_run(next(answers))
 
         self.enterContext(patch.object(steps, "run_question", side_effect=ask))
@@ -170,6 +172,8 @@ class InvestigationTriggersTest(unittest.TestCase):
                          (first["run_id"], hint, "It fell."))
         self.assertIsNone(result["retry"])
         self.diagnose.assert_called_once()
+        # Only the retry may escalate to the stronger model; the runner decides whether one is set.
+        self.assertEqual(self.escalations, [False, True])
 
     def test_retry_that_fails_again_stops(self):
         prompts = self.retry_setup([0.3, 0.2], Diagnosis(stage="answer_citation", evidence="Misread.",
@@ -221,7 +225,7 @@ class InvestigationTriggersTest(unittest.TestCase):
         prompts = []
         replies = iter([first, ("It fell 0.4 points.", "cited_answer")])
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, escalate=False):
             prompts.append(prompt)
             return research_run(*next(replies))
 
@@ -286,7 +290,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                         ("I couldn't verify an answer.", "insufficient_evidence")])
         prompts = []
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, escalate=False):
             prompts.append(prompt)
             return research_run(*next(replies))
 
@@ -312,7 +316,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                             {"P1.1": {"title": "CPI", "date": "2026-01-14", "snapshot_id": 1, "locator": "paragraph 1",
                                       "url": "https://example.com/cpi"}})
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, escalate=False):
             if steps.RETRY_NOTE in prompt:
                 error = RerankError("Cohere reranking failed (ReadTimeout).")
                 error.run_id = "retry-run"
@@ -347,7 +351,7 @@ class InvestigationTriggersTest(unittest.TestCase):
                         ("I couldn't verify an answer.", "insufficient_evidence",
                          [{"name": "search_articles", "args": {"query": "retry"}}])])
 
-        def ask(prompt, graph=None):
+        def ask(prompt, graph=None, escalate=False):
             return research_run(*next(replies))
 
         self.enterContext(patch.object(steps, "run_question", side_effect=ask))
