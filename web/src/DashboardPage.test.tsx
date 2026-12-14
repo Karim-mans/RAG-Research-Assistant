@@ -41,7 +41,7 @@ test("sends the password in a header, never in the URL, and shows use per day", 
   await signIn();
   const use = await screen.findByRole("table", { name: "Use per day" });
   const rows = within(use).getAllByRole("row").map((row) => row.textContent);
-  expect(rows).toEqual(["DayQuestionsVisitorsReturning", "2026-12-10320", "2026-12-11221"]);
+  expect(rows).toEqual(["Day (UTC)QuestionsVisitorsReturning", "2026-12-10320", "2026-12-11221"]);
   const [url, options] = fetch.mock.calls[0];
   expect(url).toBe("/api/dashboard");
   expect(options.headers).toEqual({ "X-Dashboard-Password": "secret" });
