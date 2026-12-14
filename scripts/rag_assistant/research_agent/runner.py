@@ -15,7 +15,7 @@ from scripts.security_patterns import redact_pii
 
 from .agent import graph as research_graph
 from .utils.citations import INSUFFICIENT
-from .utils.models import ANSWER_MODEL, escalation_model, llm
+from .utils.models import ANSWER_MODEL, as_of_date, escalation_model, llm
 from .utils.question_checks import check_scope, refusal, saved_question, settle_scope_check, start_scope_check
 from .utils.saved_run import SavedRun
 from .utils.states import AgentContext
@@ -50,7 +50,7 @@ def default_scope_check(client):
 
 
 def run_question(question, *, hint=None, index=None, collection=None, client=None, model=None, filters=None,
-                 callbacks=(), graph=None, escalate=False, scope_check=None):
+                 callbacks=(), graph=None, escalate=False, scope_check=None, as_of=None):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
@@ -61,8 +61,11 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     whole question on it. `scope_check(question) -> {"verdict": ...}` replaces the default scope check (tests
     pass a fake); it reads the screened question without the hint, alongside the first search. A retry (with a
     hint) skips the default check: its question already passed one, and an out-of-scope verdict there would replace
-    the first attempt's answer.
+    the first attempt's answer. `as_of` (a date or YYYY-MM-DD) is the date the agent is told is today, so "latest"
+    and "this winter" are read from it; without one it is the date an evaluation pinned (models.set_as_of), else
+    today. The saved run records it.
     """
+    as_of = as_of_date(as_of)
     escalation = escalation_model()
     retrying = bool(escalate and escalation)
     model = escalation if retrying else model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
@@ -73,7 +76,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         run.escalated = "retry" if retrying else None
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
-                             [seen, *callbacks], scope_check or (None if hint else default_scope_check(client)))
+                             [seen, *callbacks], scope_check or (None if hint else default_scope_check(client)), as_of)
         except Exception as error:
             error.run_id = run.run_id
             raise
@@ -87,11 +90,11 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
         rerank_model=RERANK_MODEL, rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
         rerank_ms=round(run.rerank_ms, 2), archive=str(index.archive.resolve()) if index else None,
-        index=index.name if index else None,
+        index=index.name if index else None, as_of=as_of.isoformat(),
         elapsed_seconds=round(perf_counter() - started, 3))
 
 
-def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check):
+def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of):
     if client is None and not os.getenv("OPENAI_API_KEY"):
         run.outcome = "configuration_error"
         raise ValueError("Set OPENAI_API_KEY in the project .env or environment.")
@@ -119,7 +122,7 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     # Started before the graph, so the check overlaps the first decision and search instead of delaying them.
     scope = start_scope_check(scope_check, redact_pii(question)) if scope_check else None
     context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
-                           scope)
+                           scope, as_of)
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
                                                           context=context)
     if scope is not None and run.scope_check is None:  # the run ended without a first search
