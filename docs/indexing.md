@@ -33,6 +33,16 @@ The indexer only reads the archive. Ingestion has already turned downloaded PDFs
 
 For keyword search alone, run `uv run python -m scripts.indexing --export-passages` and `uv run python -m scripts.indexing --build-keywords`, then search with `uv run python -m scripts.indexing --query "natural gas storage" --keyword-only`. Keyword search runs locally and needs no API keys. If an export reports downloaded files without a prepared snapshot, for example after a failed ingestion run, run `uv run python -m scripts.ingestion --prepare-only` and export again.
 
+## The public index
+
+The public site answers from a second index that leaves out publishers whose text may not be republished (today the Bank of England). Build it after the two commands above:
+
+```sh
+uv run python -m scripts.indexing --build-public
+```
+
+It reads which publishers are allowed from the `public_index` field of each entry in `sources.json` (an entry without `"public_index": true` is left out) and writes, beside the full index: `data/eia-public.passages.sqlite3` (the full corpus minus those passages; every kept passage has the same ID, text and metadata, renumbered positions only), its own keyword index in `data/eia-public.bm25s/`, and the `article-passages-openai-3-small-v2-public` collection in `data/chroma/`, whose vectors are copied by passage ID from the full collection (no embedding calls; Chroma's cosine store can change the last float32 bit of a copied vector). It takes about ten minutes and is safe to run again. Pass `--index public` to the evals to answer from it. Lookups by passage reference (the research agent's `read_context` and `read_workbook_cells`, the investigator's `inspect_chunk`) still read the full archive, so on the public index they refuse a document from a publisher it leaves out; the investigator's `browse_catalog` and `search_archive` read the public keyword index and never see one.
+
 ## Inspect a result
 
 ```sh

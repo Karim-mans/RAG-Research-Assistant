@@ -1,4 +1,5 @@
 from contextlib import redirect_stdout
+import importlib
 from io import StringIO
 import os
 from pathlib import Path
@@ -6,8 +7,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
+from dotenv import load_dotenv
+
+import evals
 from evals.assistant import eval_all
 from evals.assistant.facts_seen import facts_seen, failure_kind
+from scripts.rag_assistant.research_agent.utils.models import escalation_model, set_escalation_model
 from scripts.rag_assistant.research_agent.utils.saved_run import read_rows, write_rows
 
 
@@ -168,3 +173,21 @@ class PairedEvalTest(unittest.TestCase):
         workflow.invoke.return_value = {"run_id": "only"}
         eval_all.run_case(workflow, "What changed?", pacer)
         self.assertEqual(pacer.wait.call_count, 3)
+
+
+class EscalationOffInEvalsTest(unittest.TestCase):
+    def test_the_live_assistant_keeps_an_escalation_model_while_importing_eval_code(self):
+        # The investigator's triggers import evals.answer_quality, so importing evals must not change the setting.
+        with patch.dict(os.environ, RAG_ESCALATION_MODEL="strong-model"):
+            importlib.reload(evals)
+            self.assertEqual(escalation_model(), "strong-model")
+
+    def test_an_eval_stays_on_the_default_model_whatever_env_says(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        (folder / ".env").write_text("RAG_ESCALATION_MODEL=strong-model\n")
+        with patch.dict(os.environ):
+            set_escalation_model(None)
+            load_dotenv(folder / ".env")
+            self.assertIsNone(escalation_model())
+            set_escalation_model("strong-model")  # the assistant eval's --escalation-model
+            self.assertEqual(escalation_model(), "strong-model")

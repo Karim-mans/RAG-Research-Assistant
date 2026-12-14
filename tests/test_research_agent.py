@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -202,6 +203,30 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result.tool_calls[0]["args"]["query"], "working gas stocks")
         self.assertEqual(result.tool_calls[1]["args"], {"ref": "P2.1"})
 
+    def test_an_index_reads_context_only_from_the_publishers_it_serves(self):
+        # The public index reads the full archive, so it must refuse a document whose publisher it leaves out.
+        from dataclasses import replace
+
+        self.meta["source_id"] = "boe"
+        paragraphs = ["Bank Rate was held.", "Working gas stocks increased.", "Demand rose."]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "articles.sqlite3"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE snapshots(id INTEGER, content_hash TEXT, url TEXT, document_json TEXT)")
+                db.execute("INSERT INTO snapshots VALUES (2, 'abc', ?, ?)",
+                           (self.meta["canonical_url"], json.dumps({"paragraphs": paragraphs})))
+            for publishers, served in ((None, True), (frozenset({"boe", "bls"}), True), (frozenset({"bls"}), False)):
+                with self.subTest(publishers=publishers):
+                    self.mock_model()
+                    claim = dict(statement="Stocks increased.", ref="P2.1", quote="stocks increased.")
+                    self.invoke.side_effect = [first_search(query="gas stocks"), response("read_context", ref="P2.1"),
+                                               response("finish_answer", claims=[claim], limitation=None)]
+                    index = replace(archive_index(path), publishers=publishers)
+                    result = run_question("How did gas stocks change?", collection=self.collection, index=index)
+                    read = next(step for step in result.trace if step.startswith("read_context"))
+                    self.assertEqual("source read failed" not in read, served)
+                    self.assertIn("Stocks increased. [P2.1]", result.actual_answer)
+
     def test_the_saved_run_times_each_model_call_and_search(self):
         self.mock_model()
         search = first_search(query="gas stocks").model_copy(update={"usage_metadata": {
@@ -276,6 +301,62 @@ class AgentTests(unittest.TestCase):
         self.assertIn("P2.1 needs an exact supporting quote", repair["error"])
         self.assertEqual(repair["available_refs"], ["P2.1"])
         self.assertIn("Gas stocks increased. [P2.1]", result.actual_answer)
+
+    def repaired_run(self, **env):
+        """A run whose first answer misquotes and whose citation repair succeeds."""
+        self.mock_model()
+        claim = dict(statement="Gas stocks increased.", ref="P2.1", quote="invented quote")
+        self.invoke.side_effect = [
+            first_search(query="gas stocks"),
+            response("finish_answer", claims=[claim], limitation=None),
+            response("finish_answer", claims=[dict(claim, quote="gas stocks increased.")], limitation=None),
+        ]
+        with patch.dict(os.environ, env):
+            result = run_question("How did gas stocks change?", collection=self.collection, index=NO_ARCHIVE,
+                                  model="cheap-model")
+        return result, [call.kwargs["model"] for call in self.invoke.call_args_list]
+
+    def test_the_citation_repair_uses_the_escalation_model(self):
+        result, requested = self.repaired_run(RAG_ESCALATION_MODEL="strong-model")
+        self.assertEqual(requested, ["cheap-model", "cheap-model", "strong-model"])
+        self.assertEqual([call["model"] for call in result.model_call_log], requested)
+        self.assertEqual((result.escalated, result.answer_model), ("citation_repair", "cheap-model"))
+        self.assertEqual(result.outcome, "cited_answer")
+
+    def test_without_an_escalation_model_the_repair_uses_the_default(self):
+        result, requested = self.repaired_run(RAG_ESCALATION_MODEL="")
+        self.assertEqual(requested, ["cheap-model"] * 3)
+        self.assertIsNone(result.escalated)
+
+    def test_only_the_repair_call_escalates_and_later_calls_return_to_the_default_model(self):
+        self.mock_model()
+        bad = dict(statement="Storage rose.", ref="P99.1", quote="stocks increased.")
+        self.invoke.side_effect = [
+            first_search(query="winter outlook", source_id="eia_steo"),
+            response("finish_answer", claims=[bad], limitation=""),
+            response("finish_answer", claims=[], limitation="The editions do not give household costs."),
+            response("search_articles", query="winter household heating costs"),
+            response("finish_answer", claims=[], limitation="Still not found."),
+        ]
+        with patch.dict(os.environ, RAG_ESCALATION_MODEL="strong-model"):
+            result = run_question("What changed in the winter outlook?", collection=self.collection,
+                                  index=NO_ARCHIVE, model="cheap-model")
+        self.assertEqual([call.kwargs["model"] for call in self.invoke.call_args_list],
+                         ["cheap-model", "cheap-model", "strong-model", "cheap-model", "cheap-model"])
+        self.assertEqual(result.escalated, "citation_repair")
+
+    def test_an_escalated_retry_runs_every_call_on_the_escalation_model(self):
+        for setting, expected, marked in (("strong-model", "strong-model", "retry"), ("", "cheap-model", None)):
+            with self.subTest(setting=setting):
+                self.mock_model()
+                claim = dict(statement="Gas stocks increased.", ref="P2.1", quote="gas stocks increased.")
+                self.invoke.side_effect = [first_search(query="gas stocks"),
+                                           response("finish_answer", claims=[claim], limitation=None)]
+                with patch.dict(os.environ, RAG_ESCALATION_MODEL=setting):
+                    result = run_question("How did gas stocks change?", collection=self.collection,
+                                          index=NO_ARCHIVE, model="cheap-model", escalate=True)
+                self.assertEqual([call.kwargs["model"] for call in self.invoke.call_args_list], [expected] * 2)
+                self.assertEqual((result.answer_model, result.escalated), (expected, marked))
 
     def test_agent_can_search_again_and_must_finish_at_the_limit(self):
         self.mock_model()

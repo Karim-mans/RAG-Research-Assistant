@@ -21,6 +21,7 @@ from evals.answer_quality.metrics import make_metrics
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import local_collection
+from scripts.rag_assistant.research_agent.utils.models import set_escalation_model
 from scripts.rag_assistant.research_agent.utils.saved_run import write_rows
 
 from .agent import run, structured
@@ -135,6 +136,7 @@ def main():
                              "for a trial key; use 0 with a production key)")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
+    set_escalation_model(None)
 
     names = [args.metric] if args.metric else list(METRICS)
     path = results_path(None)
