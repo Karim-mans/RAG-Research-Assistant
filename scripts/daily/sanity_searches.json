@@ -6,5 +6,6 @@
   {"publisher": "fed", "query": "federal funds rate target range"},
   {"publisher": "boe_database", "query": "Official Bank Rate"},
   {"publisher": "ofgem", "query": "energy price cap"},
-  {"publisher": "clew", "query": "Germany energy transition"}
+  {"publisher": "clew", "query": "Germany energy transition"},
+  {"publisher": "commons_library", "query": "Bank Rate interest rates inflation"}
 ]

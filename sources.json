@@ -60,6 +60,30 @@
       ]
     },
     {
+      "id": "commons_library",
+      "public_index": true,
+      "licence": "Open Parliament Licence v3.0",
+      "credit": "Contains Parliamentary information licensed under the Open Parliament Licence v3.0 (https://www.parliament.uk/site-information/copyright-parliament/open-parliament-licence/)",
+      "publisher": "House of Commons Library",
+      "source_type": "Parliamentary research briefings",
+      "coverage": "UK Bank Rate, interest rates, inflation and monetary policy briefings, with US and euro area comparisons.",
+      "pilot_use": "Replaces Bank of England minutes on the public site",
+      "archive_coverage": "Briefings are updated in place, so the feed holds only each briefing's latest version. Earlier versions are not recoverable from it.",
+      "publication_and_updates": "The feed's pubDate is the briefing's latest publication date, as shown on its page. An updated briefing keeps its URL and becomes a new snapshot.",
+      "public_use": "Open Parliament Licence v3.0, read on 2026-12-14: copy, publish, adapt and exploit commercially or not, on condition of the attribution statement 'Contains Parliamentary information licensed under the Open Parliament Licence v3.0' and, where possible, a link to the licence. Not covered: personal data, the Royal Arms and Crowned Portcullis, third-party rights and other intellectual property; no use suggesting official status or endorsement. Briefings quote other publishers (such as the Bank of England), whose words keep their own rights. The Library's footer states its content is reusable under this licence.",
+      "terms_url": "https://www.parliament.uk/site-information/copyright-parliament/open-parliament-licence/",
+      "access": [
+        {
+          "role": "Discover and backfill",
+          "format": "RSS",
+          "url": "https://commonslibrary.parliament.uk/topic/economy-business/economy-economy/economic-policy/feed/",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed (2026-12-14); briefing pages and PDFs return a bot check to this client",
+          "usage": "Page with ?paged=N, newest first, until a page reaches before the window. Keep research briefings whose title names interest rates, Bank Rate, monetary policy or inflation; content:encoded holds the summary page."
+        }
+      ]
+    },
+    {
       "id": "desnz",
       "public_index": true,
       "publisher": "UK Department for Energy Security and Net Zero",
