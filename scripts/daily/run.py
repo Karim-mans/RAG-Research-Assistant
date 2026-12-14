@@ -8,7 +8,9 @@
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
 4. export, 5. keywords, 6. embed (paid, new or changed passages only), 7. public_index: as `python -m
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public;
-8. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+8. check: the new public index holds every passage of the served one with the same text (so its count did not
+   fall), answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`);
+9. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest.
 
 The run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
@@ -31,6 +33,7 @@ import chromadb
 from filelock import FileLock, Timeout
 import tiktoken
 
+from scripts.daily.checks import Built, CheckFailed, check_index
 from scripts.deploy import bundle
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
@@ -38,14 +41,14 @@ from scripts.indexing.export import export_corpus
 from scripts.indexing.summaries import summarize_source
 from scripts.ingestion.cli import refresh
 from scripts.retrieval.corpus import corpus_path
-from scripts.retrieval.index import public_index, public_name
+from scripts.retrieval.index import public_corpus_path, public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 from scripts.sources.registry import REGISTRY
 
 # Mostly web text, so they can run unattended; STEO and Ofgem need PDF table extraction and are refreshed from the Mac.
 DAILY_SOURCES = ("eia_news", "ons", "bls", "fed")
 SUMMARIZED = ("eia_news",)
-STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "switch")
+STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "switch")
 KEEP_BACKUPS = 7
 BACKUP_SUFFIX = "-before-daily.sqlite3"
 
@@ -101,13 +104,14 @@ class Steps:
     """
 
     def __init__(self, paths, *, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
-                 summary_client=None):
+                 summary_client=None, sanity_searches=None):
         self.paths = paths
         self.today = today or date.today()
         self.sources = sources
         self.registry = registry
         self.embedder = embedder
         self.summary_client = summary_client
+        self.sanity_searches = sanity_searches  # None: the fixed list in sanity_searches.json
         self.version = new_version(paths, datetime.now(UTC))
         self.added = {}
         self.coverage = None  # set once the new index is served
@@ -164,6 +168,13 @@ class Steps:
     def public_index(self):
         return build_public(self.chroma(), self.paths.archive, self.embedder, self.registry)
 
+    def check(self):
+        """Raise CheckFailed, naming the check, unless the new public index is fit to replace the served one."""
+        served = bundle.served(self.paths.bundle_root).corpus if bundle.status(self.paths.bundle_root)["current"] \
+            else None
+        new = Built(public_corpus_path(self.paths.archive), public_index(self.paths.archive, self.registry).keywords)
+        return check_index(new, served, registry=self.registry, searches=self.sanity_searches)
+
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
         index = bundle.Index(public_name(self.paths.archive), self.paths.chroma,
@@ -218,6 +229,8 @@ def run(steps):
                     failed = True
                     entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
                                  where=traceback.format_exc(limit=-3).splitlines()[-8:])
+                    if isinstance(error, CheckFailed):
+                        entry["failed_check"] = error.check
                 entry["seconds"] = round(perf_counter() - started, 2)
                 record["steps"].append(entry)
             record["status"] = "failed" if failed else "succeeded"
