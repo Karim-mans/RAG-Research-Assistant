@@ -12,6 +12,7 @@ const ons = {
   licence: "Open Government Licence v3.0",
   credit: "Office for National Statistics. Contains public sector information licensed under the Open Government Licence v3.0.",
   terms_url: "https://www.ons.gov.uk/help/terms-conditions",
+  latest_release: "2026-12-11",
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -25,6 +26,17 @@ test("lists each source the API returns with its licence, credit line and terms 
   expect(entry).toHaveTextContent(ons.credit);
   expect(within(entry).getByRole("link", { name: /terms/i })).toHaveAttribute("href", ons.terms_url);
   expect(fetch).toHaveBeenCalledWith("/api/sources");
+});
+
+test("shows the date of each publisher's latest release, or says there is none yet", async () => {
+  const bls = { ...ons, id: "bls", publisher: "Bureau of Labor Statistics", latest_release: null };
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { sources: [ons, bls] })));
+  render(<SourcesPage />);
+  const entry = await screen.findByRole("listitem", { name: "Office for National Statistics" });
+  expect(entry).toHaveTextContent("Latest release: 11 December 2026");
+  expect(screen.getByRole("listitem", { name: "Bureau of Labor Statistics" })).toHaveTextContent(
+    "Latest release: none yet",
+  );
 });
 
 test("states the site is independent", async () => {
