@@ -1,11 +1,21 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { sharedAnswerId } from "./ShareLink";
+import { SharedAnswerPage } from "./SharedAnswerPage";
 import { SourcesPage } from "./SourcesPage";
 import "./styles.css";
 
+function Page() {
+  const path = window.location.pathname;
+  if (path === "/sources") return <SourcesPage />;
+  const shared = sharedAnswerId(path);
+  if (shared) return <SharedAnswerPage id={shared} />;
+  return <App />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {window.location.pathname === "/sources" ? <SourcesPage /> : <App />}
+    <Page />
   </StrictMode>,
 );
