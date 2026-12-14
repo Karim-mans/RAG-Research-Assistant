@@ -76,6 +76,9 @@ test("a refusal shows its outcome and no steps once the stream ends", async () =
   stream.close();
   expect(await screen.findByText("No verified answer in the archive")).toBeInTheDocument();
   expect(screen.getByText("No outlook.")).toBeInTheDocument();
+  // Only a cited answer is shared.
+  await waitFor(() => expect(screen.getByRole("button", { name: /ask/i })).toHaveTextContent("Ask"));
+  expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
 });
 
 test("a dropped stream is reopened and the finished answer read from it", async () => {
@@ -112,4 +115,32 @@ test("shows a plain message when the run failed", async () => {
   stream.close();
   await ask("Anything?");
   expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+});
+
+test("a finished answer gets a copy-link control with its share link, not while it is still arriving", async () => {
+  const stream = eventStream();
+  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(screen.getByLabelText(/your question/i), "How did US gas stocks change?");
+  await user.click(screen.getByRole("button", { name: /ask/i }));
+  stream.send("answer", { ...answer, claims: [] });
+  stream.send("claim", answer.claims[0]);
+  expect(await screen.findByText("Stocks rose 5%.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
+  stream.send("end", { status: "finished", kind: "answer" });
+  stream.close();
+  await user.click(await screen.findByRole("button", { name: /copy link/i }));
+  expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/answers/ask-1`);
+});
+
+test("a failed run gets no copy-link control", async () => {
+  const stream = eventStream();
+  vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
+  render(<App />);
+  await ask("Anything?");
+  stream.send("end", { status: "failed", message: "Something went wrong." });
+  stream.close();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+  expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
 });
