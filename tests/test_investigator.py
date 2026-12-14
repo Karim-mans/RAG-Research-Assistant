@@ -83,6 +83,8 @@ class DiagnosticToolsTest(unittest.TestCase):
         self.save(self.row, {**self.row, "run_id": "new", "cited": {**cited, "claims": cited["claims"][1:]}})
         diff = tools.compare_runs.invoke({"run_id": "new", "working_run_id": "working"})
         self.assertEqual(diff["changes"]["citations"], {"working": ["P325.1"], "suspect": ["P325.2"]})
+        # The investigator reads the quotes behind each claim from the run trace.
+        self.assertEqual(tools.get_run_trace.invoke({"run_id": "new"})["cited"]["claims"], cited["claims"][1:])
 
     def test_comparison_matches_a_split_by_source_span(self):
         context = []

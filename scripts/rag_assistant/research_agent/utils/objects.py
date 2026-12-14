@@ -1,6 +1,6 @@
 """Tool input schemas and the result returned by the research agent."""
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from typing import Literal
 
@@ -67,6 +67,9 @@ class CitedAnswer:
     # ref -> {"title", "date", "snapshot_id", "locator", "url"}, in order of first citation.
     sources: dict[str, dict] = field(default_factory=dict)
 
+    def to_dict(self):
+        return asdict(self)
+
     @property
     def refs(self):
         """Cited refs in order of first mention."""
@@ -81,5 +84,6 @@ class ResearchAnswer:
     run_id: str | None = None
     # Every tool call the graph executed, in order, with its screened arguments.
     tool_calls: list[dict] = field(default_factory=list)
-    # None when nothing was verified: a refusal, a citation failure, a declined question or an empty index.
+    # None for a refusal, a citation failure, a declined question or an empty index. A refusal the coverage
+    # check gave an evidence gap is a cited answer with no claims.
     cited: CitedAnswer | None = None

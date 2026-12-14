@@ -1,7 +1,6 @@
 """The four steps in the research graph."""
 
 import json
-from dataclasses import asdict
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
@@ -27,11 +26,6 @@ OPEN_SEARCH = ("Every search so far was limited to {scope}. Before finishing, ru
 
 def open_search_done(run):
     return any(not s.get("source_id") and not s.get("requested", {}).get("reference_months") for s in run.searches.values())
-
-
-def as_dict(cited):
-    """Graph state holds the cited answer as a plain dict, as runs save it."""
-    return asdict(cited) if cited else None
 
 
 def needs_open_search(run, draft, ctx):
@@ -220,7 +214,7 @@ def finish(state: State, runtime: Runtime[AgentContext]):
             run.search_nudges += 1
             run.open_search_due = True
             # If anything after the nudge fails, the user still gets this draft rather than an error.
-            run.fallback = {"answer": answer, "cited": as_dict(cited),
+            run.fallback = {"answer": answer, "cited": cited and cited.to_dict(),
                             "outcome": "cited_answer" if draft.claims else "insufficient_evidence"}
             scope = ", ".join(sorted({s.get("source_id") or "the requested editions" for s in run.searches.values()}))
             return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
@@ -236,4 +230,5 @@ def finish(state: State, runtime: Runtime[AgentContext]):
             return {"messages": [tool_reply(call, repair)], "trace": ["Requested a citation correction."]}
         run.outcome = "citation_failure"
         answer, cited = "The model could not produce verifiable citations for this answer.", None
-    return {"answer": answer, "cited": as_dict(cited), "trace": ["Finish answer."]}
+    # Graph state holds the cited answer as a plain dict, as runs save it.
+    return {"answer": answer, "cited": cited and cited.to_dict(), "trace": ["Finish answer."]}

@@ -5,7 +5,6 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
-
 class Diagnosis(BaseModel):
     stage: Literal["retrieval", "reranking", "answer_citation", "evaluation",
                    "healthy", "insufficient_evidence"] = Field(
@@ -72,6 +71,7 @@ class RunTrace(BaseModel):
     @property
     def citations(self) -> list[str]:
         """References the answer's claims cite, in order of first mention."""
+        # Imported here: the research agent's citations module is heavy, and only this property needs it.
         from scripts.rag_assistant.research_agent.utils.citations import cited_parts
 
         cited = cited_parts({"cited": self.cited, "actual_answer": self.actual_answer})

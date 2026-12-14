@@ -49,7 +49,7 @@ def get_run_trace(run_id: str) -> dict:
     run = _run(run_id, "get_run_trace")
     if isinstance(run, dict):
         return run
-    fields = {"run_id", "question", "actual_answer", "tool_calls",
+    fields = {"run_id", "question", "actual_answer", "cited", "tool_calls",
               "model_call_count", "rerank_model", "rerank_calls", "coverage"}
     summary = run.model_dump(include=fields, exclude_none=True)
     # The agent can follow these IDs when it needs the evidence behind the answer.

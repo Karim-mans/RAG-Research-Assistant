@@ -40,7 +40,7 @@ class Request(TypedDict, total=False):
 class AssistantState(Request, total=False):
     model: str
     answer: str
-    # The cited answer as a dict, or None when nothing was verified.
+    # The cited answer as a dict, or None (see ResearchAnswer.cited).
     cited: dict | None
     trace: list[str]
     tool_calls: list[dict]

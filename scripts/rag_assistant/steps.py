@@ -37,7 +37,7 @@ def answer(graph, question, run, reference_answer=None, *, hint=None, retry_of=N
     if run.outcome == "security_decline":
         return asdict(response)
     row = {"id": response.run_id, "run_id": response.run_id, "question": redact_pii(question),
-           "actual_answer": response.answer, "cited": asdict(response.cited) if response.cited else None,
+           "actual_answer": response.answer, "cited": response.cited and response.cited.to_dict(),
            "expected_answer": redact_pii(reference_answer.strip()) if reference_answer else None,
            "answer_model": response.model, "outcome": run.outcome, "tool_calls": response.tool_calls,
            "context": list(seen.passages.values()),
