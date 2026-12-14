@@ -30,9 +30,12 @@ CREATE TABLE IF NOT EXISTS runs (
     saved_run TEXT,               -- the saved-run row as JSON
     error TEXT                    -- why a run failed, screened; for the log reader, never sent to the page
 );
+"""
+
+FEEDBACK_TABLE = """
 CREATE TABLE IF NOT EXISTS feedback (
     id TEXT PRIMARY KEY,          -- the ID the page follows the investigation with
-    ask_id TEXT NOT NULL UNIQUE,  -- the answer the feedback is about; one feedback per answer
+    ask_id TEXT NOT NULL,         -- the answer the feedback is about
     reason TEXT NOT NULL,         -- screened and redacted
     status TEXT NOT NULL,         -- running, finished or failed
     given_at TEXT NOT NULL,
@@ -41,7 +44,12 @@ CREATE TABLE IF NOT EXISTS feedback (
     investigation TEXT,           -- the investigator's record as JSON
     retry_id TEXT,                -- the runs row of the retry's answer, when one was saved
     error TEXT
-)
+)"""
+
+SCHEMA += FEEDBACK_TABLE + """;
+-- One feedback per answer that is running or has finished, so a question is retried at most once; a failed
+-- investigation leaves the answer open to a new one.
+CREATE UNIQUE INDEX IF NOT EXISTS one_feedback_per_answer ON feedback (ask_id) WHERE status != 'failed';
 """
 
 
@@ -53,6 +61,20 @@ class Entry:
     error: str | None = None
 
 
+def _drop_once_per_answer(db):
+    """Rebuild a feedback table made when ask_id was UNIQUE (one feedback per answer, even after a failure)."""
+    unique = [row for row in db.execute("PRAGMA index_list(feedback)") if row[3] == "u"]
+    if not unique:
+        return
+    # One transaction, so a stop halfway leaves the old table as it was.
+    db.execute("BEGIN")
+    db.execute("ALTER TABLE feedback RENAME TO feedback_once_per_answer")
+    db.execute(FEEDBACK_TABLE)
+    db.execute("INSERT INTO feedback SELECT * FROM feedback_once_per_answer")
+    db.execute("DROP TABLE feedback_once_per_answer")
+    db.commit()
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -62,6 +84,7 @@ class RunStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
+            _drop_once_per_answer(db)
             db.executescript(SCHEMA)
 
     @contextmanager

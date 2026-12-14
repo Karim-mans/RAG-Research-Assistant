@@ -3,6 +3,7 @@
 from dataclasses import replace
 import json
 import os
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
@@ -473,6 +474,13 @@ def retry_run(outcome="cited_answer"):
                           "gap": None})
 
 
+# The feedback table as first written, when an answer took one feedback even after a failed investigation.
+OLD_FEEDBACK_TABLE = """
+CREATE TABLE feedback (id TEXT PRIMARY KEY, ask_id TEXT NOT NULL UNIQUE, reason TEXT NOT NULL, status TEXT NOT NULL,
+    given_at TEXT NOT NULL, finished_at TEXT, outcome TEXT, investigation TEXT, retry_id TEXT, error TEXT);
+"""
+
+
 class FeedbackTests(ApiCase):
     """A visitor's reason runs the graph's investigate and retry steps on runs kept in the API's run store."""
 
@@ -616,6 +624,35 @@ class FeedbackTests(ApiCase):
         feedback_id, _ = self.follow_feedback(client, ask_id, "Wrong figure; email me at jane.doe@example.com")
         self.assertNotIn("jane.doe@example.com", self.diagnose.call_args.args[1])
         self.assertNotIn("jane.doe", RunStore(self.folder / "runs.sqlite3").feedback(feedback_id)["reason"])
+
+    def test_after_a_failed_investigation_the_answer_takes_feedback_again(self):
+        self.diagnose.side_effect = [RuntimeError("timeout"), Diagnosis(stage="evaluation", evidence="Fine.")]
+        client, ask_id = self.answered(cited_run())
+        with self.assertLogs("api.app", "ERROR"):
+            failed, _ = self.follow_feedback(client, ask_id)
+        second, events = self.follow_feedback(client, ask_id, "Still wrong.")
+        self.assertEqual(events[-2][1], {"stage": "evaluation", "outcome": "no_retry"})
+        store = RunStore(self.folder / "runs.sqlite3")
+        self.assertEqual((store.feedback(failed)["status"], store.feedback(second)["status"]), ("failed", "finished"))
+        # Once one has finished, the answer takes no more.
+        self.assertEqual(self.give(client, ask_id, "Third try.").status_code, 409)
+
+    def test_a_store_made_when_feedback_was_once_per_answer_reopens_and_takes_feedback_after_a_failure(self):
+        path = self.folder / "runs.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.executescript(OLD_FEEDBACK_TABLE)
+            db.execute("INSERT INTO feedback (id, ask_id, reason, status, given_at) "
+                       "VALUES ('feedback-1', 'ask-1', 'Wrong.', 'running', 'then')")
+        db.close()
+        store = RunStore(path)
+        store.start("ask-1", "q")
+        store.finish("ask-1", cited_run())
+        client = self.client(FakeAssistant())  # marks the feedback left running as failed
+        self.assertEqual(store.feedback("feedback-1")["reason"], "Wrong.")
+        self.diagnosis(stage="evaluation")
+        _, events = self.follow_feedback(client, "ask-1")
+        self.assertEqual(events[-1][1], {"status": "finished", "outcome": "no_retry"})
+        self.assertEqual(self.give(client, "ask-1", "Again.").status_code, 409)
 
     def test_feedback_needs_a_finished_answer(self):
         client = self.client(FakeAssistant())
