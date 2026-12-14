@@ -6,6 +6,8 @@ export type Outcome =
   | { status: "busy" | "failed"; message: string };
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// A run takes about a minute and rarely three; past ten, stop waiting rather than spin forever.
+const GIVE_UP_MS = 10 * 60 * 1000;
 
 export async function askQuestion(question: string, pollMs = 1500): Promise<Outcome> {
   const asked = await fetch("/api/questions", {
@@ -17,7 +19,7 @@ export async function askQuestion(question: string, pollMs = 1500): Promise<Outc
   if (!asked.ok) return { status: "failed", message: "The question could not be sent. Please try again." };
   const { id } = await asked.json();
   // No streaming yet: the API replies 202 until the run has finished.
-  for (;;) {
+  for (let waited = 0; waited < GIVE_UP_MS; waited += pollMs) {
     const response = await fetch(`/api/runs/${id}`);
     if (response.status !== 202) {
       const body = await response.json();
@@ -26,4 +28,5 @@ export async function askQuestion(question: string, pollMs = 1500): Promise<Outc
     }
     await wait(pollMs);
   }
+  return { status: "failed", message: "The answer is taking too long. Please try again later." };
 }

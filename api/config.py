@@ -23,6 +23,7 @@ class Settings:
     max_runs: int = 2
 
     def __post_init__(self):
+        # Checked here so a wrong setting stops the API at start-up rather than at the first question.
         if self.index not in INDEXES:
             raise ValueError(f"RAG_API_INDEX must be one of: {', '.join(INDEXES)}; got {self.index!r}.")
         if self.max_runs < 1:
@@ -30,6 +31,12 @@ class Settings:
 
 
 def from_environment(env=os.environ) -> Settings:
-    return Settings(run_store=Path(env.get("RAG_API_RUN_STORE") or DEFAULT_RUN_STORE).expanduser(),
-                    index=env.get("RAG_API_INDEX") or "full",
-                    max_runs=int(env.get("RAG_API_MAX_RUNS") or 2))
+    """The settings, with the defaults above for any variable that is unset or empty."""
+    given = {"run_store": env.get("RAG_API_RUN_STORE"), "index": env.get("RAG_API_INDEX"),
+             "max_runs": env.get("RAG_API_MAX_RUNS")}
+    given = {key: value for key, value in given.items() if value}
+    if "run_store" in given:
+        given["run_store"] = Path(given["run_store"]).expanduser()
+    if "max_runs" in given:
+        given["max_runs"] = int(given["max_runs"])
+    return Settings(**given)

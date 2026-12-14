@@ -38,14 +38,22 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     answer = answer or run_question
     index = named_index(settings.index)
     store = RunStore(settings.run_store)
+    store.abandon_running()
     # Each run holds a slot until it ends; a question that finds none free is turned away rather than queued.
     slots = threading.BoundedSemaphore(settings.max_runs)
     app = FastAPI(title="RAG research assistant")
 
+    opening = threading.Lock()
+
     @cache
-    def collection():
-        # Opened on the first question, then shared by every run of this process.
+    def open_once():
         return (open_collection or local_collection)(index)
+
+    def collection():
+        # Opened on the first question, then shared by every run of this process. The lock stops two first
+        # questions arriving together from each loading the index.
+        with opening:
+            return open_once()
 
     def run(ask_id, question):
         try:
@@ -54,7 +62,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # The visitor gets a plain message; the error, with the run's ID when it has one, goes to the log.
             run_id = getattr(error, "run_id", None)
             logger.exception("Run %s (saved run %s) failed", ask_id, run_id)
-            store.fail(ask_id, f"{type(error).__name__}: {error}")
+            store.fail(ask_id, f"{type(error).__name__}: {error}", run_id)
         finally:
             slots.release()
 

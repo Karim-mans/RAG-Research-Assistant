@@ -63,6 +63,11 @@ class RunStoreTests(unittest.TestCase):
         entry = RunStore(self.folder / "runs.sqlite3").get("ask-1")
         self.assertEqual((entry.status, entry.error), ("failed", "boom"))
 
+    def test_runs_left_running_by_an_earlier_process_read_as_failed_once_the_api_restarts(self):
+        self.store.start("ask-1", "q")
+        create_app(Settings(run_store=self.folder / "runs.sqlite3"), answer=FakeAssistant())
+        self.assertEqual(self.store.get("ask-1").status, "failed")
+
 
 class FakeAssistant:
     """Stands in for run_question: records each call and returns the next fixture run."""

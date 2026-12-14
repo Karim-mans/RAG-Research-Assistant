@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS runs (
     finished_at TEXT,
     run_id TEXT,
     saved_run TEXT,               -- the saved-run row as JSON
-    error TEXT
+    error TEXT                    -- why a run failed, screened; for the log reader, never sent to the page
 )
 """
 
@@ -69,10 +69,16 @@ class RunStore:
                        "WHERE id = ?", (_now(), run.run_id, run.question,
                                         json.dumps(run.to_row(), ensure_ascii=False), ask_id))
 
-    def fail(self, ask_id: str, error: str) -> None:
+    def fail(self, ask_id: str, error: str, run_id: str | None = None) -> None:
         with self._connect() as db:
-            db.execute("UPDATE runs SET status = 'failed', finished_at = ?, error = ? WHERE id = ?",
-                       (_now(), error, ask_id))
+            db.execute("UPDATE runs SET status = 'failed', finished_at = ?, run_id = ?, error = ? WHERE id = ?",
+                       (_now(), run_id, redact_pii(error), ask_id))
+
+    def abandon_running(self) -> None:
+        """Mark runs left running by an earlier process as failed: no thread of this one will finish them."""
+        with self._connect() as db:
+            db.execute("UPDATE runs SET status = 'failed', finished_at = ?, error = 'The API restarted mid-run.' "
+                       "WHERE status = 'running'", (_now(),))
 
     def get(self, ask_id: str) -> Entry | None:
         with self._connect() as db:

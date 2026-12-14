@@ -66,7 +66,8 @@ flowchart LR
 | Retrieval | Keyword and dense search, RRF fusion and Cohere reranking, with publisher, date and reference-month filters. A search keeps five passages, at most two per document unless it names months | [scripts/retrieval/](scripts/retrieval/) |
 | Research agent | Each attempt has four retrieval steps, with one extra unfiltered search allowed after filtered searches find too little. The agent can repair citations once. | [research_agent/](scripts/rag_assistant/research_agent/) |
 | Review and investigation | Judges the answer, investigates failures and refusals, retries once | [graph.py](scripts/rag_assistant/graph.py), [investigator_agent/](scripts/rag_assistant/investigator_agent/) |
-| Evaluation | Benchmark, retrieval, answer, agent and paired whole-assistant evaluations | [evals/](evals/) |
+| Evaluation | Benchmark, retrieval, answer, agent and paired whole-assistant evaluations | [api/](api/), [web/](web/) | The public site: a FastAPI service and a React and TypeScript page ([guide](docs/usage.md#run-the-web-page-and-its-api)) |
+| [evals/](evals/) |
 
 Optional LangSmith traces carry run metadata, stage timings, token counts and rerank usage. The monitoring code excludes prompt and passage text from those traces. OpenAI receives content for embeddings, answers and grading, and Cohere receives candidate passages for reranking. [Monitoring](scripts/monitoring.py)
 
@@ -181,7 +182,7 @@ Or run the server with Docker and open LangGraph Studio:
 docker compose up --build --wait
 ```
 
-The [usage guide](docs/usage.md) covers the CLI, Docker, Studio, investigating an answer, CI and releases, security screening and monitoring.
+The [usage guide](docs/usage.md) covers the CLI, Docker, Studio, the web page and its API, investigating an answer, CI and releases, security screening and monitoring.
 
 ## Repository layout
 
