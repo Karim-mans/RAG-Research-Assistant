@@ -27,7 +27,9 @@ def main(argv=None, env=os.environ):
         if shared_view(entry) is None:
             parser.exit(1, f"Run {args.run_id} is not a finished, cited answer, so it cannot be shared.\n")
         store.share(entry.id)
-        print(f"Listed {entry.id}: {entry.run.question}")
+        # A clarified answer is listed with the visitor's reply, which its link shows too.
+        asked_about = f" (asked about: {entry.run.detail_reply})" if entry.run.detail_reply else ""
+        print(f"Listed {entry.id}: {entry.run.question}{asked_about}")
     elif store.unshare(entry.id):
         print(f"Removed {entry.id} from the shared list.")
     else:

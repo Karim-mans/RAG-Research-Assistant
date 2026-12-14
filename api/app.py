@@ -163,13 +163,13 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                 # instant the answer appears is not told "busy" while the store and event log are still written.
                 slots.release()
             store.finish(ask_id, saved)
-            event_store.record_run(visitor, ask_id, saved)
+            event_store.record_run(visitor, ask_id, saved, clarifying)
         except Exception as error:
             # The visitor gets a plain message; the error, with the run's ID when it has one, goes to the log.
             run_id = getattr(error, "run_id", None)
             logger.error("Run %s (saved run %s) failed: %s", ask_id, run_id, traceback_without_message(error))
             store.fail(ask_id, f"{type(error).__name__}: {error}", run_id)
-            event_store.record_error(visitor, ask_id, question, error)
+            event_store.record_error(visitor, ask_id, question, error, clarifying)
         finally:
             # The store holds the outcome before the channel closes, so a stream that sees it closed finds the end.
             channel.close()
@@ -323,8 +323,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         entry = store.get(ask_id)
         if entry is None:
             return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
-        # A declined or out-of-scope question was never answered, so there is nothing to investigate.
-        if entry.status != "finished" or answer_view(entry.run)["kind"] in ("declined", "out_of_scope"):
+        # A declined or out-of-scope question was never answered, so there is nothing to investigate; one waiting for
+        # its clarifying question's reply has not been answered yet.
+        if entry.status != "finished" or answer_view(entry.run)["kind"] in ("declined", "out_of_scope", "clarify"):
             return JSONResponse({"status": "not_finished", "message": NO_FEEDBACK}, status_code=409)
         # The same checks as a question, in the same order; the investigate step screens it again, so a reason it
         # would decline gets the visitor's message here rather than an empty investigation.
@@ -374,7 +375,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # leaves out a handler it already has when it is the same object.
             try:
                 progress = Progress(channel)
-                ask = partial(answer, collection=collection(), callbacks=[progress])
+                # A retry of a clarified question answers with the visitor's reply too.
+                reply = {"detail": run.detail_reply} if run.detail_reply else {}
+                ask = partial(answer, collection=collection(), callbacks=[progress], **reply)
                 workflow = pipeline(research_graph, investigator, index, runs=store, limits={}, ask=ask)
                 # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
                 with tracing_context(enabled=False, parent=False):
