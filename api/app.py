@@ -39,7 +39,7 @@ from scripts.rag_assistant.research_agent.runner import local_collection, run_qu
 from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
 from scripts.retrieval.index import named_index
 
-from .answer import answer_view, shared_view
+from .answer import answer_view, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
@@ -61,6 +61,8 @@ FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answ
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
 NO_CLARIFYING_QUESTION = "This question is not waiting for a reply."
+# The list of shared answers shows the newest this many; older ones stay open by their links.
+SHARED_LIST_LENGTH = 100
 CAPPED = ("You have used today's questions. You can still browse the answers others have shared, "
           "and ask again tomorrow.")
 SPEND_CAPPED = ("The assistant has reached today's spending limit. You can still browse the answers others have "
@@ -447,9 +449,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @app.get("/api/answers")
     def shared_list():
-        """The answers marked for browsing (python -m api.shared), newest first: open to every visitor, capped or not."""
+        """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
+        (python -m api.shared remove): open to every visitor, capped or not."""
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
-                            for entry in store.shared() if shared_view(entry)]}
+                            for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
 
     @app.get("/api/sources")
     def list_sources():
