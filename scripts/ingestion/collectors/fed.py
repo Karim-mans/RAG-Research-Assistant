@@ -47,6 +47,7 @@ def collect(run):
             doc["meeting_ended_on"] = meeting_day.isoformat()
             # Links are not what the Fed revises: the archive's copies still hold the email links dropped above, so
             # comparing them would save every archived statement again on a backfill.
+            # The cost: a page whose only change is a link is not saved again.
             run.save(doc, raw, unrevised=("links",))
 
 
