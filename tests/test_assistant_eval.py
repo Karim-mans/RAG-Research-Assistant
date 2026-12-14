@@ -99,6 +99,13 @@ class PairedEvalTest(unittest.TestCase):
         summary = eval_all.summarize([row, {"id": "broken", "error": "RerankError"}])
         self.assertEqual((summary["questions"], summary["errors"], summary["missed"], summary["final_pass"]), (1, 1, 1, 0))
 
+    def test_a_clarifying_question_scores_zero_without_the_judge_and_is_counted(self):
+        self.save("asked", "Which country or region do you mean?", "needs_detail")
+        result = {"run_id": "asked", "review": {"status": "declined"}}
+        row = eval_all.paired_row(self.case, result, 3.0, self.live, self.metric({}))  # a judge call would fail
+        self.assertEqual((row["first_outcome"], row["final_correctness"]), ("needs_detail", 0.0))
+        self.assertEqual(eval_all.summarize([row])["needs_detail"], 1)
+
     def test_a_failed_answer_says_whether_its_facts_reached_the_model(self):
         anchor = "bls:cpi_04102026.htm:2171:abc:page-1.1"
         case = {**self.case, "facts": {"f1": "In March 2026 CPI-U rose 3.3%.", "f2": "Gasoline rose 21.2%."},
