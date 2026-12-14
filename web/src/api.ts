@@ -123,3 +123,10 @@ export async function fetchDashboard(password: string): Promise<Dashboard | null
   if (!response.ok) throw new Error(`Dashboard request failed with ${response.status}`);
   return response.json();
 }
+
+/** The feedback with its saved runs, as the export file's text. */
+export async function exportFeedback(password: string): Promise<Blob> {
+  const response = await fetch("/api/dashboard/feedback/export", { headers: { "X-Dashboard-Password": password } });
+  if (!response.ok) throw new Error(`Feedback export failed with ${response.status}`);
+  return response.blob();
+}

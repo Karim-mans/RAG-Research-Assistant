@@ -9,8 +9,10 @@ from langchain_core.messages import HumanMessage
 from scripts.gateway import openai_endpoint
 from scripts.indexing.embeddings import article_embedder
 from scripts.monitoring import RetrievedContext, agent_run
+from scripts.retrieval.corpus import latest_reference_months
 from scripts.retrieval.dense import passage_count
 from scripts.retrieval.index import FULL
+from scripts.retrieval.keyword import open_catalog
 from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages
 from scripts.security_patterns import redact_pii
 
@@ -146,7 +148,7 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     # The check reads the visitor's words (the question and any reply), without a retry's hint.
     scope = start_scope_check(scope_check, redact_pii(retry_prompt(question, detail=detail))) if scope_check else None
     context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
-                           scope, as_of, clarify)
+                           scope, as_of, latest_editions(keywords, as_of, index.publishers), clarify)
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
                                                           context=context)
     if scope is not None and run.scope_check is None:  # the run ended without a first search
@@ -157,6 +159,14 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     cited = result.get("cited")
     return {"answer": result["answer"], "trace": result["trace"], "tool_calls": calls, "cited": cited,
             "cited_evidence": {ref: evidence[ref] for ref in (cited or {}).get("sources", {}) if ref in evidence}}
+
+
+def latest_editions(keywords, as_of, publishers):
+    """Each month-tagged publisher's latest edition month on `as_of`, read from the keyword index's catalog."""
+    if keywords is None:
+        return None
+    with open_catalog(keywords) as (_, db):
+        return latest_reference_months(db, as_of, publishers)
 
 
 def _ended(answer, note):

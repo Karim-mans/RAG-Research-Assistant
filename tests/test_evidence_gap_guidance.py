@@ -47,6 +47,22 @@ class EvidenceGapGuidanceTest(unittest.TestCase):
             with self.subTest(where):
                 self.assertIn("even when a claim already mentions it", " ".join(text.split()))
 
+    def test_a_later_release_not_yet_out_is_not_a_gap(self):
+        # Read against today's date, every "now" question had a source older than today, so the agent wrote
+        # "no November edition" or "the December meeting is not indexed" on answers that were complete.
+        for where, text in limitation_guidance().items():
+            with self.subTest(where):
+                lowered = " ".join(text.lower().split())
+                self.assertIn("latest release the archive holds answers", lowered)
+                self.assertIn("not yet published is not a gap", lowered)
+
+    def test_an_old_source_is_a_gap_only_for_a_named_period_or_a_late_release(self):
+        for where, text in limitation_guidance().items():
+            with self.subTest(where):
+                lowered = " ".join(text.lower().split())
+                self.assertIn("predates a period the question names", lowered)
+                self.assertIn("older than the publisher's usual schedule", lowered)
+
     def test_neither_names_a_publisher(self):
         for where, text in limitation_guidance().items():
             for name in NAMES:
