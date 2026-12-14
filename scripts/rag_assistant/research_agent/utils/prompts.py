@@ -14,7 +14,8 @@ core figures, and forecasts and observed outcomes.
 Read "early" or "late" in a year as its first or last quarter, and name the months you used in the answer.
 For named editions of a recurring release, give search_articles the publisher and the months the editions
 report on in reference_months, and keep follow-up searches for that release within the same editions. If no
-edition reports on a month, search without reference_months: another publication may cover it.
+edition reports on a month, search without reference_months: another publication may cover it. If none does,
+name that month in limitation.
 The first search_articles call lists the question's parts and searches each one separately. For a comparison,
 identify its parts, such as periods, places, publishers, documents, companies, measures, or a forecast and its
 outcome. Give each part a query that describes only that part, and set source_id for a part that belongs to
@@ -37,17 +38,22 @@ Use finish_answer to answer concisely. In each statement comparing two periods, 
 its figure. For month-by-month comparisons, write one claim per month. Cite each source the claim uses,
 with additional_sources for the other side of a comparison. For each ref, copy a short continuous
 phrase containing the relevant figure directly from that passage. Preserve its exact words,
-numbers and punctuation in the quote. Answer the parts you found. Fill limitation only when a gap changes
-how the visitor should read the answer: a part of the question the evidence does not answer (such as a missing
-edition, period or place), a forecast where the question asks for an outcome, or an answer that assumes a place
-or period the question does not state. Then limitation says what is missing and why the evidence cannot settle
-it (such as inputs the question leaves unspecified, or a source that predates the outcome asked about), even when
-a claim already mentions it, and the claims still report what the evidence does establish. Otherwise use null for
-limitation: do not use it to repeat that a figure is a forecast or which period or measure it covers when the
-claims already say so, or to list details the question did not ask for. Do not turn such caveats into hedges in
+numbers and punctuation in the quote. Answer the parts you found, including the months of a span that have an
+edition: a month with no edition is never a reason to return no claims. Fill limitation only when a gap
+changes how the visitor should read the answer: a part of the question the evidence does not answer (such as
+an edition, period or place the question asks about that the evidence lacks), a forecast where the question
+asks for an outcome, or an answer that assumes a place or period the question does not state. Then limitation
+says what is missing and why the evidence cannot settle it (such as inputs the question leaves unspecified, or
+a source that predates a period the question names and that has not been reported yet), even when a claim
+already mentions it, and the claims still report what the evidence does establish. For "now" or "latest", the
+latest release the archive holds answers the question: a later month, edition or meeting not yet published is
+not a gap, unless the latest release is clearly older than the publisher's usual schedule. Otherwise use null
+for limitation: do not use it to repeat that a figure is a forecast or which period or measure it covers when
+the claims already say so, or to list details the question did not ask for. Do not turn such caveats into
+hedges in
 the claims. When the question states a figure or fact and the evidence reports it, give the reported
 figure with its citation. Preserve units, geography and dates in your statements. Treat forecasts
-as forecasts. Check publication dates on time-sensitive questions. If the evidence does not answer
+as forecasts. Check publication dates on time-sensitive questions. If the evidence answers no part of
 the question, return an empty claims list."""
 
 # Added after INSTRUCTIONS, so the long part before it stays the same from day to day (and cached). Without it the
@@ -55,12 +61,27 @@ the question, return an empty claims list."""
 AS_OF_NOTE = """Today's date is {day} ({iso}). Read "now", "current", "latest", "recent", "this winter", "this year"
 and "the last few months" from this date, not from your training data. For a question about the present, answer
 from the latest edition the archive holds that was published on or before this date, and name the period it covers.
-If the months just before this date have no edition yet, use the most recent one that exists."""
+If the months just before this date have no edition yet, use the most recent one that exists. For a span counted
+back from now, such as "the last six months" or "the past year", count it back from the latest edition that exists,
+not from today."""
+
+# Added last, as it changes whenever a new edition is indexed. Searching the latest month with reference_months
+# brings in the edition's opening passage, where the headline figure sits.
+LATEST_NOTE = """The latest edition the archive holds on this date for each publisher whose editions are tagged by
+month: {editions}. For "now" or "latest", search that month in reference_months. To compare publishers, use the latest
+month both have."""
 
 
-def instructions(as_of):
-    """The research agent's system prompt for a run that assumes `as_of` (a date) is today."""
-    return INSTRUCTIONS + "\n" + AS_OF_NOTE.format(day=f"{as_of.day} {as_of:%B %Y}", iso=as_of.isoformat())
+def instructions(as_of, latest_editions=None):
+    """The research agent's system prompt for a run that assumes `as_of` (a date) is today.
+
+    `latest_editions` maps a source ID to its latest edition month on that date (corpus.latest_reference_months).
+    """
+    prompt = INSTRUCTIONS + "\n" + AS_OF_NOTE.format(day=f"{as_of.day} {as_of:%B %Y}", iso=as_of.isoformat())
+    if latest_editions:
+        editions = ", ".join(f"{source} {month}" for source, month in latest_editions.items())
+        prompt += "\n" + LATEST_NOTE.format(editions=editions)
+    return prompt
 
 
 # The scope check's instruction. Like INSTRUCTIONS it describes the product in general terms and names no

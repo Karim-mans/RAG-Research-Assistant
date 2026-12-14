@@ -89,4 +89,21 @@ export type DashboardDay = Money & {
   outcomes: Record<string, number>;
 };
 
-export type Dashboard = { outcome_kinds: string[]; days: DashboardDay[]; today: Money & { day: string } };
+// A visitor's feedback as the weekly review reads it: retry is no_retry, retried, kept_first, retry_failed or failed.
+export type FeedbackReview = {
+  at: string;
+  ask_id: string;
+  run_id: string | null;
+  question: string | null;
+  reason: string | null;
+  stage: string | null;
+  retry: string;
+  retry_run_id: string | null;
+};
+
+export type Dashboard = {
+  outcome_kinds: string[];
+  days: DashboardDay[];
+  today: Money & { day: string };
+  feedback: FeedbackReview[];
+};

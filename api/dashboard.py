@@ -8,12 +8,15 @@ every request. The store is opened read-only, so nothing here can change it.
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 import hmac
+import json
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
-from .events import OUTCOMES, read_only_events
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+
+from .events import OUTCOMES, read_only_events, read_only_feedback
 
 PASSWORD_HEADER = "X-Dashboard-Password"
 REFUSED = "The dashboard needs its password."
@@ -73,7 +76,25 @@ def _every_day(grouped) -> list[str]:
     return [(first + timedelta(days=n)).isoformat() for n in range((last - first).days + 1)]
 
 
-def add_dashboard(app: FastAPI, event_store: Path, password: str | None) -> None:
+def feedback_export(feedback: list[dict], runs) -> str:
+    """Each piece of feedback with the saved run it is about and the retry's saved run, if one was saved, as one JSON
+    file to turn into graded examples. Runs are the saved-run rows, so load_feedback_export reads them back whole."""
+    def row(run_id):
+        entry = runs.find(run_id) if run_id else None
+        return entry.run.to_row() if entry and entry.run else None
+    return json.dumps({"feedback": [{**item, "run": row(item["run_id"]), "retry_run": row(item["retry_run_id"])}
+                                    for item in feedback]}, ensure_ascii=False, indent=1)
+
+
+def load_feedback_export(text: str) -> list[dict]:
+    """A feedback export read back, each run as a SavedRun."""
+    def run(row):
+        return SavedRun.from_row(row) if row else None
+    return [{**item, "run": run(item["run"]), "retry_run": run(item["retry_run"])}
+            for item in json.loads(text)["feedback"]]
+
+
+def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs) -> None:
     """Add the dashboard's routes to the API. Kept here rather than in create_app, so later sections land in this file."""
     @app.get("/api/dashboard")
     def dashboard(request: Request):
@@ -81,4 +102,12 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None) -> None
             return JSONResponse({"status": "refused", "message": REFUSED}, status_code=401)
         events, today = read_only_events(event_store), utc_today()
         return {"outcome_kinds": list(OUTCOMES), "days": by_day(events),
-                "today": {"day": today, **money([event for event in events if event["day"] == today])}}
+                "today": {"day": today, **money([event for event in events if event["day"] == today])},
+                "feedback": read_only_feedback(event_store)}
+
+    @app.get("/api/dashboard/feedback/export")
+    def export_feedback(request: Request):
+        if not allowed(request, password):
+            return JSONResponse({"status": "refused", "message": REFUSED}, status_code=401)
+        return Response(feedback_export(read_only_feedback(event_store), runs), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="feedback-{utc_today()}.json"'})

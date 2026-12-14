@@ -67,7 +67,8 @@ def decide(state: State, runtime: Runtime[AgentContext]):
             run.escalated = run.escalated or "citation_repair"
     try:
         with run.usage.measure_call(requested):
-            system = SystemMessage(content=instructions(as_of_date(runtime.context.as_of)))
+            prompt = instructions(as_of_date(runtime.context.as_of), runtime.context.latest_editions)
+            system = SystemMessage(content=prompt)
             response = model.invoke([system, *messages], model=requested)
         # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
         if usage := response.usage_metadata:

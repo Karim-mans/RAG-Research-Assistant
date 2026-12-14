@@ -44,3 +44,5 @@ class AgentContext:
     # Whether a needs_detail verdict ends the run with a clarifying question: False once the visitor has replied to
     # one or chosen to skip it, so a run asks at most once.
     clarify: bool = True
+    # Each month-tagged publisher's latest edition month on that date, stated in the system prompt.
+    latest_editions: dict | None = None
