@@ -1,6 +1,7 @@
 """The event store: one row per question asked through the API, for the monitoring dashboard.
 
-Its own SQLite file (RAG_API_EVENT_STORE), apart from the archive and the run store, and never written by ingestion.
+Its own SQLite file (RAG_API_EVENT_STORE), apart from the archive and the run store. Ingestion never writes the
+question events here; the daily run writes its own table, ingestion_runs, in the same file (scripts/daily/report.py).
 A row holds the anonymised visitor ID (api/visitors.py), never an address, and the question as the run saved it,
 redacted. Timings, tokens and models are read from the saved run, and the cost is estimated from its tokens until
 the gateway reports real cost.

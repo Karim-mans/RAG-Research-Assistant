@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlparse
 
 from chromadb.api.types import EmbeddingFunction
 
-from scripts.daily import checkout, cli, run as daily
+from scripts.daily import checkout, cli, report, run as daily
 from scripts.deploy import bundle
 from scripts.ingestion import cli as ingestion_cli
 from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_news, fed, ons
@@ -160,6 +160,10 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(saved, record)
         backups = list(self.paths.backups.glob("*-before-daily.sqlite3"))
         self.assertEqual(len(backups), 1)
+        # The dashboard row reads the real record's shape, not only the report tests' fixtures.
+        row = report.row(record)
+        self.assertEqual(row["documents_added"], 1)
+        self.assertGreater(row["passages_embedded"], 0)
 
     def test_the_next_day_picks_up_from_the_checkpoint_and_collects_nothing_twice(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
@@ -440,6 +444,9 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(self.collectors.windows, {})
         self.assertTrue(lock.is_file())  # left for Karim to release
         self.assertTrue((self.paths.records / f"{record['version']}.json").is_file())
+        subject, body = report.alert(record)  # the real blocked record alerts, naming the holder
+        self.assertIn("blocked", subject)
+        self.assertIn("karims-mac", body)
 
 
 SAMPLES = Path(__file__).parent / "fixtures" / "collectors"
@@ -545,14 +552,16 @@ class DailyCommandTest(unittest.TestCase):
                   "steps": [{"step": "embed", "outcome": "capped", "error": "Ingestion's daily spend cap ..."}]}
         archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "eia.sqlite3"
         archive.write_bytes(b"")
-        self.enterContext(patch.dict("os.environ", {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20"}))
+        self.enterContext(patch.dict("os.environ", {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20",
+                                                    cli.EVENT_STORE_SETTING: str(archive.parent / "events.sqlite3")}))
         self.enterContext(patch.object(cli, "load_dotenv"))
         self.enterContext(patch.object(cli, "Steps"))
         started = self.enterContext(patch.object(cli, "run", return_value=record))
         with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as exit:
-            cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)])
+            cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)],
+                     sender=SimpleNamespace(send=lambda subject, body: None))
         self.assertEqual(exit.exception.code, 3)
-        self.assertIn("stopped at embed", errors.getvalue())
+        self.assertIn("capped at embed", errors.getvalue())
         self.assertEqual(cli.Steps.call_args.kwargs["spend_cap"], 0.20)
         started.assert_called_once()
 
