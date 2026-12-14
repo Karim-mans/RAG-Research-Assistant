@@ -30,15 +30,18 @@ class SavedRun:
     # The case ID in an evaluation; the run ID otherwise.
     id: str | None = None
     trace: list[str] = field(default_factory=list)
-    # Every tool call the graph executed, in order, with its screened arguments.
-    tool_calls: list[dict] = field(default_factory=list)
-    # Each shown passage once, as `[REF] {passage JSON}`, in the order the model first saw it.
+    # Each shown passage once, as `[REF] {passage JSON}`, in the order the model first saw it, and any notes.
     context: list = field(default_factory=list)
+    # None means the run did not record it; an empty list or mapping is a recorded observation.
+    # Every tool call the graph executed, in order, with its screened arguments.
+    tool_calls: list[dict] | None = None
     # The refs sent to each answer-model call, keyed call-1, call-2, ...
-    model_contexts: dict = field(default_factory=dict)
-    searches: dict = field(default_factory=dict)
+    model_contexts: dict | None = None
+    # Each search's candidates, ranks and cutoffs, keyed by search ID.
+    searches: dict | None = None
     retrievals: int | None = None
-    model_calls: int | None = None
+    # A count of answer-model calls. Some early exports saved detailed call records here instead.
+    model_calls: int | dict | None = None
     calls_with_usage: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -74,13 +77,37 @@ class SavedRun:
                 del row[key]
         return {**row, **row.pop("labels")}
 
+    def passages(self) -> dict:
+        """The shown passages by ref."""
+        return shown_passages(self.context)
+
     def cited_answer(self) -> CitedAnswer | None:
         return CitedAnswer(**self.cited) if self.cited else None
 
     def result(self) -> dict:
         """The answer as the graphs return it."""
         return {"model": self.answer_model, "answer": self.actual_answer, "trace": list(self.trace),
-                "run_id": self.run_id, "tool_calls": list(self.tool_calls), "cited": self.cited}
+                "run_id": self.run_id, "tool_calls": list(self.tool_calls or []), "cited": self.cited}
+
+
+def shown_passages(context) -> dict:
+    """{ref: passage} from a saved context: `[REF] {passage JSON}` lines or passage dicts. Notes are skipped."""
+    passages = {}
+    for entry in context:
+        if isinstance(entry, dict):
+            ref = entry.get("ref") or entry.get("passage_id")
+            passage = entry
+        elif isinstance(entry, str) and entry.startswith("["):
+            ref, _, payload = entry.partition("]")
+            try:
+                passage = json.loads(payload)
+            except ValueError:
+                continue
+        else:
+            continue
+        if isinstance(ref, str) and isinstance(passage, dict) and isinstance(passage.get("text"), str):
+            passages[ref.strip().strip("[]")] = passage
+    return passages
 
 
 def read_rows(path):

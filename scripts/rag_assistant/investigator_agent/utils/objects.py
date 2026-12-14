@@ -67,6 +67,29 @@ class RunTrace(BaseModel):
         default=None, description="Model calls keyed by call ID, with the ordered evidence sent to each call."
     )
 
+    @classmethod
+    def from_saved_run(cls, saved) -> "RunTrace":
+        """The investigator's view of a saved run, under the names its tools have always returned."""
+        if not isinstance(saved.context, list):
+            raise ValueError("The saved context must be a list.")
+        if saved.tool_calls is not None and not isinstance(saved.tool_calls, list):
+            raise ValueError("The saved tool_calls must be a list.")
+        if saved.searches is not None and not isinstance(saved.searches, dict):
+            raise ValueError("The saved searches must be a JSON object.")
+        count, calls = None, None
+        if isinstance(saved.model_calls, dict):
+            calls = saved.model_calls
+        elif saved.model_calls is not None:
+            if type(saved.model_calls) is not int or saved.model_calls < 0:
+                raise ValueError("The saved model_calls must be a nonnegative integer or a JSON object.")
+            count = saved.model_calls
+        if isinstance(saved.model_contexts, dict):
+            calls = saved.model_contexts
+        return cls(run_id=saved.run_id, question=saved.question, actual_answer=saved.actual_answer, cited=saved.cited,
+                   passages_by_ref=saved.passages(), model_visible_context=saved.context, model_call_count=count,
+                   rerank_model=saved.rerank_model, rerank_calls=saved.rerank_calls, tool_calls=saved.tool_calls,
+                   searches=saved.searches, model_calls=calls)
+
     @property
     def citations(self) -> list[str]:
         """References the answer's claims cite, in order of first mention."""
