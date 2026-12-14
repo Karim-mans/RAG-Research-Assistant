@@ -80,11 +80,11 @@ Users can flag a passing or ungraded answer. In the `rag_assistant` thread that 
 uv run python -m scripts.rag_assistant.investigator_agent RUN_ID --reason "The answer compares the wrong months."
 ```
 
-Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (override the parent with `RAG_LIVE_RUN_DIR`). It contains the saved answer, scores, and any diagnoses in `investigations/`. The report records the trigger, observed evidence, possible causes and missing evidence. Repeated identical triggers reuse the saved diagnosis. To investigate a benchmark answer manually, add `--run-dir data/answer-eval/runs/EXPERIMENT`. For older exports from a custom archive, add `--archive PATH`. New runs record the agent's tool calls in order, candidate and selected refs, and the evidence refs shown to each model call. Older runs can still be investigated using the evidence they saved.
+Each live query has its own directory under `data/answer-eval/live/RUN_ID/` (override the parent with `RAG_LIVE_RUN_DIR`). It contains the saved answer, scores, and any diagnoses in `investigations/`. The report records the trigger, observed evidence, possible causes and missing evidence. Repeated identical triggers reuse the saved diagnosis. To investigate a benchmark answer manually, add `--run-dir data/answer-eval/runs/EXPERIMENT`. For older exports from a custom archive, add `--archive PATH`. New runs record the agent's tool calls in order, candidate and selected refs, and the evidence refs shown to each model call. They also record each answer-model call's model, seconds and input, output and cached tokens (`model_call_log`), and each search's seconds in all and for its keyword, vector and rerank parts (`seconds` in its search entry). Older runs can still be investigated using the evidence they saved.
 
 ## CI and releases
 
-GitHub Actions runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on branch pushes, pull requests, and version tags. To publish the first release, merge the tested changes into `main`, then tag that commit:
+GitHub Actions runs the offline test suite, validates the evaluation scorecard, and builds and smoke-tests the Linux container on pull requests, pushes to `main`, and version tags, all on Ubuntu runners. A newer push to a pull request cancels its older run. To check a branch that has no pull request yet, start the workflow from the Actions tab with "Run workflow". To publish the first release, merge the tested changes into `main`, then tag that commit:
 
 ```sh
 git switch main

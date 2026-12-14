@@ -57,10 +57,12 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     model = model.bind_tools(available, strict=True, tool_choice=required or "required", parallel_tool_calls=False)
     messages = state["messages"]
     try:
-        with run.usage.measure_call():
+        with run.usage.measure_call(run.model):
             response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=run.model)
-        if response.usage_metadata:
-            run.usage.record_tokens(response.usage_metadata["input_tokens"], response.usage_metadata["output_tokens"])
+        # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
+        if usage := response.usage_metadata:
+            run.usage.record_tokens(usage["input_tokens"], usage["output_tokens"],
+                                    (usage.get("input_token_details") or {}).get("cache_read"))
         return {"messages": [checked_tool_message(response, required)]}
     except (OpenAIError, RuntimeError):
         if run.fallback is None:
