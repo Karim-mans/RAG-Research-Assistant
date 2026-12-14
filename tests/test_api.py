@@ -1,13 +1,15 @@
 """The public site's API, offline: run_question is replaced by a fake that returns fixture saved runs."""
 
+from contextlib import redirect_stdout
+import io
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
-
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -18,6 +20,7 @@ from api.config import Settings, from_environment
 from api.progress import Channel
 from api.sources import source_list
 from api.store import RunStore
+from scripts.deploy import fixture
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
@@ -114,6 +117,44 @@ class ApiTests(ApiCase):
     def test_the_health_check_answers_with_the_configured_index(self):
         response = self.client(FakeAssistant(), index="public").get("/api/health")
         self.assertEqual((response.status_code, response.json()), (200, {"status": "ok", "index": "public"}))
+
+    def test_the_health_check_fails_until_the_index_loads_and_the_first_question_reuses_it(self):
+        assistant, opened = FakeAssistant(cited_run()), []
+
+        def open_collection(index):
+            opened.append(index.name)
+            if len(opened) == 1:
+                raise FileNotFoundError("No bundle is installed.")
+            return "collection"
+
+        settings = Settings(run_store=self.folder / "runs.sqlite3")
+        client = self.enterContext(TestClient(create_app(settings, answer=assistant, open_collection=open_collection)))
+        self.assertEqual(client.get("/api/health").status_code, 503)
+        self.assertEqual(client.get("/api/health").json(), {"status": "ok", "index": "full"})
+        self.finished(client, self.ask(client))
+        self.assertEqual(opened, ["full", "full"])
+        self.assertEqual(assistant.calls[0][1]["collection"], "collection")
+
+    def test_while_the_index_loads_the_health_check_answers_at_once_that_it_is_unavailable(self):
+        loading, release = threading.Event(), threading.Event()
+
+        def open_collection(index):
+            loading.set()
+            release.wait(5)
+            return "collection"
+
+        settings = Settings(run_store=self.folder / "runs.sqlite3")
+        client = self.enterContext(TestClient(create_app(settings, answer=FakeAssistant(),
+                                                         open_collection=open_collection)))
+        first = threading.Thread(target=client.get, args=("/api/health",))
+        first.start()
+        loading.wait(5)
+        started = time.monotonic()
+        self.assertEqual(client.get("/api/health").status_code, 503)
+        self.assertLess(time.monotonic() - started, 1)
+        release.set()
+        first.join(5)
+        self.assertEqual(client.get("/api/health").status_code, 200)
 
     def finished(self, client, ask_id):
         for _ in range(200):
@@ -514,6 +555,32 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "RAG_API_VISITOR_KEY"):
             from_environment({"RAG_API_INDEX": "public"})
         self.assertIsNone(from_environment({"RAG_API_INDEX": "full"}).visitor_key)
+
+    def test_on_the_server_the_index_is_the_active_bundle_and_lookups_read_the_private_archive(self):
+        settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": "/srv/rag/index",
+                                     "RAG_API_ARCHIVE": "/srv/rag/archive/eia.sqlite3", "RAG_API_VISITOR_KEY": "k"})
+        self.assertEqual((settings.bundle_root, settings.archive),
+                         (Path("/srv/rag/index"), Path("/srv/rag/archive/eia.sqlite3")))
+        self.assertIsNone(from_environment({}).bundle_root)
+        with self.assertRaisesRegex(ValueError, "public"):
+            from_environment({"RAG_API_BUNDLE_ROOT": "/srv/rag/index"})
+
+
+class BundleServingTests(unittest.TestCase):
+    def test_the_api_answers_from_the_bundle_installed_under_its_bundle_root(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        # Chroma needs a key to record the OpenAI embedding function; nothing is embedded.
+        with redirect_stdout(io.StringIO()), patch.dict(os.environ, {"OPENAI_API_KEY": "not-a-key"}):
+            fixture.main([str(folder)])
+        opened = []
+        settings = Settings(run_store=folder / "runs.sqlite3", index="public", bundle_root=folder / "index",
+                            archive=folder / "archive" / "eia.sqlite3", visitor_key="k")
+        app = create_app(settings, answer=FakeAssistant(), open_collection=lambda index: opened.append(index))
+        response = self.enterContext(TestClient(app)).get("/api/health")
+        self.assertEqual(response.json(), {"status": "ok", "index": "public"})
+        self.assertEqual(opened[0].collection, "public-passages")
+        self.assertEqual(opened[0].chroma, (folder / "index" / "bundles" / "fixture" / "chroma").resolve())
+        self.assertEqual(opened[0].archive, folder / "archive" / "eia.sqlite3")
 
 
 if __name__ == "__main__":

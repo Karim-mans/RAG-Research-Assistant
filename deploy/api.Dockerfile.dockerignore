@@ -1,0 +1,12 @@
+**
+!pyproject.toml
+!uv.lock
+!sources.json
+!scripts/
+!scripts/**
+!api/
+!api/**
+api/runs/
+**/__pycache__/
+**/*.pyc
+**/.env*

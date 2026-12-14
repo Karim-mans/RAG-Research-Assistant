@@ -21,6 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, StringConstraints
 
+from scripts.deploy.bundle import served_index
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
 from scripts.retrieval.index import named_index
 
@@ -44,11 +45,30 @@ class Question(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+def loaded_collection(index):
+    """Open the index's Chroma collection and load its vectors with one search by a stored vector (no API call).
+
+    Raises if a part of the index is missing or the collection is empty: without the archive or the keyword index
+    a run would quietly search vectors alone.
+    """
+    for part in (index.archive, index.keywords):
+        if not part.is_file():
+            raise FileNotFoundError(f"The {index.name} index has no {part}.")
+    collection = local_collection(index)
+    first = collection.get(limit=1, include=["embeddings"])
+    if not first["ids"]:
+        raise ValueError(f"The {index.name} index's collection {index.collection} is empty.")
+    collection.query(query_embeddings=first["embeddings"], n_results=1, include=[])
+    return collection
+
+
 def create_app(settings: Settings | None = None, *, answer=None, open_collection=None) -> FastAPI:
     """Build the API. Tests pass a fake `answer` (in place of run_question) and `open_collection`."""
     settings = settings or from_environment()
     answer = answer or run_question
-    index = named_index(settings.index)
+    # A bundle is resolved once: this process keeps answering from it until it restarts, whatever is switched.
+    index = (served_index(settings.bundle_root, settings.archive) if settings.bundle_root
+             else named_index(settings.index))
     store = RunStore(settings.run_store)
     store.abandon_running()
     event_store = EventStore(settings.event_store)
@@ -65,7 +85,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @cache
     def open_once():
-        return (open_collection or local_collection)(index)
+        return (open_collection or loaded_collection)(index)
 
     def collection():
         # Opened on the first question, then shared by every run of this process. The lock stops two first
@@ -175,6 +195,18 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @app.get("/api/health")
     def health():
+        # Healthy only once the index is loaded, so a deploy is not healthy until it can answer. A failed load is
+        # retried on the next check; the error goes to the log, not to the caller.
+        # A probe never waits for a load in progress: it says unavailable at once rather than tie up a thread.
+        if not opening.acquire(blocking=False):
+            return JSONResponse({"status": "unavailable", "index": index.name}, status_code=503)
+        try:
+            open_once()
+        except Exception:
+            logger.exception("The %s index could not be loaded", index.name)
+            return JSONResponse({"status": "unavailable", "index": index.name}, status_code=503)
+        finally:
+            opening.release()
         return {"status": "ok", "index": index.name}
 
     return app
