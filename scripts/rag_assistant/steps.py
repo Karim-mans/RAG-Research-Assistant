@@ -13,6 +13,7 @@ from scripts.retrieval.index import saved_index
 from scripts.security_patterns import has_instruction_override, redact_pii
 
 from .research_agent.runner import run_question
+from .research_agent.utils.question_checks import REFUSED_OUTCOMES
 from .research_agent.utils.saved_run import read_rows, read_saved_runs, write_rows, write_saved_runs
 from .investigator_agent.utils.triggers import (NO_ANSWER_OUTCOMES, automatic, live_folder, metric_findings,
                                                  no_answer, stated_gap)
@@ -33,7 +34,7 @@ def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, 
     """
     prompt = f"{question}\n\n{RETRY_NOTE}{hint}" if hint else question
     saved = run_question(prompt, graph=graph, index=index, escalate=retry_of is not None)
-    if saved.outcome == "security_decline":
+    if saved.outcome in REFUSED_OUTCOMES:
         return saved
     saved = replace(saved, question=redact_pii(question),
                     expected_answer=redact_pii(reference_answer.strip()) if reference_answer else None)

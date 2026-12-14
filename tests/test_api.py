@@ -6,13 +6,17 @@ import threading
 import time
 import unittest
 
+from unittest.mock import Mock
+
 from fastapi.testclient import TestClient
 
 from api.app import create_app
 from api.config import Settings, from_environment
 from api.store import RunStore
 from scripts.ingestion.storage import ROOT
+from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
+from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, OVER_LENGTH
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_saved_run, write_saved_runs
 
 
@@ -123,6 +127,19 @@ class ApiTests(unittest.TestCase):
         self.assertEqual((question, options["index"].name, options["collection"]),
                          ("How did US gas stocks change?", "full", "collection of full"))
         self.assertEqual(set(options), {"index", "collection"})
+
+    def test_an_over_long_question_gets_the_length_reply_without_a_search_or_model_call(self):
+        collection, model = Mock(), Mock()
+        settings = Settings(run_store=self.folder / "runs.sqlite3")
+        app = create_app(settings, answer=lambda question, **options: run_question(question, client=model, **options),
+                         open_collection=lambda index: collection)
+        client = self.enterContext(TestClient(app))
+        response = self.finished(client, self.ask(client, "How did gas stocks change? " * MAX_QUESTION_CHARS))
+        answer = response.json()["answer"]
+        self.assertEqual((answer["kind"], answer["message"], answer["claims"]), ("declined", OVER_LENGTH, []))
+        self.assertLessEqual(len(answer["question"]), MAX_QUESTION_CHARS + 1)
+        collection.count.assert_not_called()
+        model.responses.create.assert_not_called()
 
     def test_a_run_reads_not_finished_until_run_question_returns(self):
         release = threading.Event()

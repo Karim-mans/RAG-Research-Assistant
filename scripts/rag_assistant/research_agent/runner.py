@@ -11,11 +11,12 @@ from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.dense import passage_count
 from scripts.retrieval.index import FULL
 from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages
-from scripts.security_patterns import has_instruction_override, redact_pii
+from scripts.security_patterns import redact_pii
 
 from .agent import graph as research_graph
 from .utils.citations import INSUFFICIENT
 from .utils.models import ANSWER_MODEL, escalation_model
+from .utils.question_checks import refusal, saved_question
 from .utils.saved_run import SavedRun
 from .utils.states import AgentContext
 from .utils.tools import executed_calls
@@ -53,7 +54,7 @@ def run_question(question, *, index=None, collection=None, client=None, model=No
             error.run_id = run.run_id
             raise
     return SavedRun(
-        run_id=run.run_id, question=redact_pii(question), actual_answer=answer["answer"], answer_model=model,
+        run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
         outcome=run.outcome, escalated=run.escalated, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
@@ -77,9 +78,10 @@ def _answer(graph, question, index, collection, run, client, filters, callbacks)
     if not question.strip():
         run.outcome = "invalid_input"
         raise ValueError("Enter a research question.")
-    if has_instruction_override(question):
-        run.outcome = "security_decline"
-        return _ended("Please ask a question about the indexed sources.", "Question declined.")
+    refused = refusal(question)
+    if refused:
+        run.outcome = refused.outcome
+        return _ended(refused.answer, refused.note)
     question = redact_pii(question)
     if not passage_count(collection):
         run.outcome = "empty_index"
