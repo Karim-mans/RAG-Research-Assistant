@@ -22,6 +22,15 @@ from .utils.states import AgentContext
 from .utils.tools import executed_calls
 
 
+# A retry's hint follows the question in the prompt, after this note.
+RETRY_NOTE = "A review of an earlier attempt at this question suggests: "
+
+
+def retry_prompt(question, hint=None):
+    """The prompt the agent reads: the question, then a retry's hint when there is one."""
+    return f"{question}\n\n{RETRY_NOTE}{hint}" if hint else question
+
+
 def local_collection(index=None):
     """Open an index's Chroma collection (the full index's by default)."""
     index = index or FULL
@@ -29,15 +38,16 @@ def local_collection(index=None):
     return chroma.get_collection(index.collection, embedding_function=article_embedder())
 
 
-def run_question(question, *, index=None, collection=None, client=None, model=None, filters=None,
+def run_question(question, *, hint=None, index=None, collection=None, client=None, model=None, filters=None,
                  callbacks=(), graph=None, escalate=False):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
     if given, is that index's collection already open. The saved run records a named index. The run summary
     covers this call only. If the run raises, the error carries the run's ID as `run_id`, so a caller can
-    still name it. With an escalation model set, a citation repair uses it, and `escalate` (the retry after an
-    investigation) runs the whole question on it.
+    still name it. A retry's `hint` is added to the prompt; the length cap counts the question alone. With an
+    escalation model set, a citation repair uses it, and `escalate` (the retry after an investigation) runs the
+    whole question on it.
     """
     escalation = escalation_model()
     retrying = bool(escalate and escalation)
@@ -48,7 +58,7 @@ def run_question(question, *, index=None, collection=None, client=None, model=No
         run.escalation_model = escalation
         run.escalated = "retry" if retrying else None
         try:
-            answer = _answer(graph or research_graph, question, index or FULL, collection, run, client, filters,
+            answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
                              [seen, *callbacks])
         except Exception as error:
             error.run_id = run.run_id
@@ -65,7 +75,7 @@ def run_question(question, *, index=None, collection=None, client=None, model=No
         elapsed_seconds=round(perf_counter() - started, 3))
 
 
-def _answer(graph, question, index, collection, run, client, filters, callbacks):
+def _answer(graph, question, hint, index, collection, run, client, filters, callbacks):
     if client is None and not os.getenv("OPENAI_API_KEY"):
         run.outcome = "configuration_error"
         raise ValueError("Set OPENAI_API_KEY in the project .env or environment.")
@@ -78,11 +88,12 @@ def _answer(graph, question, index, collection, run, client, filters, callbacks)
     if not question.strip():
         run.outcome = "invalid_input"
         raise ValueError("Enter a research question.")
-    refused = refusal(question)
+    prompt = retry_prompt(question, hint)
+    refused = refusal(question, prompt)
     if refused:
         run.outcome = refused.outcome
         return _ended(refused.answer, refused.note)
-    question = redact_pii(question)
+    prompt = redact_pii(prompt)
     if not passage_count(collection):
         run.outcome = "empty_index"
         return _ended(INSUFFICIENT, "The collection is empty.")
@@ -90,7 +101,7 @@ def _answer(graph, question, index, collection, run, client, filters, callbacks)
     keywords = index.keywords if index.archive.is_file() and index.keywords.is_file() else None
 
     context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers)
-    result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=question)]},
+    result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
                                                           context=context)
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]

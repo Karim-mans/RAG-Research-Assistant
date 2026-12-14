@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 
 # Diagnoses a second attempt can act on. The others blame the judge, the archive or nothing.
 RETRY_STAGES = ("retrieval", "answer_citation")
-RETRY_NOTE = "A review of an earlier attempt at this question suggests: "
 
 
 def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, index=None):
@@ -32,8 +31,7 @@ def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, 
     A retry adds the investigator's hint to the agent's prompt and escalates to the stronger model when one is
     set. The saved question stays the user's own, so the judge grades the retry against the same question.
     """
-    prompt = f"{question}\n\n{RETRY_NOTE}{hint}" if hint else question
-    saved = run_question(prompt, graph=graph, index=index, escalate=retry_of is not None)
+    saved = run_question(question, hint=hint, graph=graph, index=index, escalate=retry_of is not None)
     if saved.outcome in REFUSED_OUTCOMES:
         return saved
     saved = replace(saved, question=redact_pii(question),

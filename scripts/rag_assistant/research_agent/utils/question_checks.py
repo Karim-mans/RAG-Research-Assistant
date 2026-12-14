@@ -23,25 +23,28 @@ DECLINED = "Please ask a question about the indexed sources."
 @dataclass(frozen=True)
 class Check:
     outcome: str  # the saved run's outcome when the check refuses
-    refuses: Callable[[str], bool]
+    refuses: Callable[[str, str], bool]  # (the visitor's question, the whole prompt) -> refused
     answer: str  # what the visitor is told
     note: str  # the run's trace
 
 
 CHECKS = (
-    Check("over_length", lambda question: len(question) > MAX_QUESTION_CHARS, OVER_LENGTH,
+    # The cap counts the visitor's words only, so a retry's added hint cannot push a question over it.
+    Check("over_length", lambda question, prompt: len(question) > MAX_QUESTION_CHARS, OVER_LENGTH,
           "Question over the length cap."),
     # The visitor limit and the global spend cap go here.
-    Check("security_decline", lambda question: has_instruction_override(question), DECLINED, "Question declined."),
+    # The screen reads the whole prompt, hint included, as it did before the cap.
+    Check("security_decline", lambda question, prompt: has_instruction_override(prompt), DECLINED,
+          "Question declined."),
 )
 
 # Outcomes of a question refused before any model call: such a run has nothing to review or investigate.
 REFUSED_OUTCOMES = frozenset(check.outcome for check in CHECKS)
 
 
-def refusal(question: str) -> Check | None:
+def refusal(question: str, prompt: str) -> Check | None:
     """The first check, in order, that refuses the question; None when it passes them all."""
-    return next((check for check in CHECKS if check.refuses(question)), None)
+    return next((check for check in CHECKS if check.refuses(question, prompt)), None)
 
 
 def saved_question(question: str) -> str:
