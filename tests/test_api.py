@@ -430,12 +430,37 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual(list(following), [{"step": "read"}])
 
 
+class ExampleAnswerTests(ApiCase):
+    """The first page's worked example: the shared answer whose ID the settings name."""
+
+    def test_the_example_is_the_configured_shared_answer(self):
+        store = RunStore(self.folder / "runs.sqlite3")
+        store.start("ask-1", "How did US gas stocks change?")
+        store.finish("ask-1", cited_run())
+        assistant = FakeAssistant()
+        response = self.client(assistant, example_answer="ask-1").get("/api/example")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((response.json()["id"], response.json()["question"]), ("ask-1", "How did US gas stocks change?"))
+        self.assertEqual(assistant.calls, [])
+
+    def test_no_example_is_set_or_it_is_not_a_shared_answer(self):
+        store = RunStore(self.folder / "runs.sqlite3")
+        store.start("ask-refusal", "q")
+        store.finish("ask-refusal", refusal_run())
+        for setting in ({}, {"example_answer": "nope"}, {"example_answer": "ask-refusal"}):
+            response = self.client(FakeAssistant(), **setting).get("/api/example")
+            self.assertEqual(response.status_code, 404, setting)
+            self.assertEqual(response.json()["status"], "not_found")
+
+
 class SettingsTests(unittest.TestCase):
     def test_the_index_store_and_cap_come_from_the_environment(self):
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_RUN_STORE": "/tmp/x/runs.sqlite3",
-                                     "RAG_API_MAX_RUNS": "3"})
+                                     "RAG_API_MAX_RUNS": "3", "RAG_API_EXAMPLE_ANSWER": "ask-1"})
         self.assertEqual((settings.index, settings.run_store, settings.max_runs),
                          ("public", Path("/tmp/x/runs.sqlite3"), 3))
+        self.assertEqual(settings.example_answer, "ask-1")
+        self.assertIsNone(from_environment({}).example_answer)
         self.assertEqual(from_environment({}).index, "full")
         self.assertNotIn("data", from_environment({}).run_store.relative_to(ROOT).parts)
         with self.assertRaisesRegex(ValueError, "RAG_API_INDEX"):
