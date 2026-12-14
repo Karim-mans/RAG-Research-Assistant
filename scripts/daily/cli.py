@@ -2,8 +2,9 @@
 
 Paid: embeds new or changed passages and summarizes new EIA news documents (OpenAI). Karim's standing OK for unattended
 paid calls covers this run on the server only; run it locally only on a copy, with his OK. The result is saved in
-data/daily-runs/<version>.json. Exits with status 1 if a step failed (the previous index keeps serving), 2 if
-another run holds the archive.
+data/daily-runs/<version>.json. While the Mac has the archive checked out (scripts.mac_refresh) the run waits and
+records the wait. Exits with status 1 if a step failed (the previous index keeps serving), 2 if another run holds
+the archive, 3 if a check-out is stale (older than a day; reported, never broken).
 """
 
 import argparse
@@ -14,7 +15,8 @@ from dotenv import load_dotenv
 
 from scripts.ingestion.storage import ROOT
 
-from .run import DAILY_SOURCES, Busy, Paths, Steps, run
+from .checkout import Busy
+from .run import DAILY_SOURCES, Paths, Steps, run
 
 
 def main(argv=None):
@@ -36,6 +38,8 @@ def main(argv=None):
         record = run(Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources)))
     except Busy as error:
         parser.exit(2, f"{error}\n")
+    if record["status"] == "blocked":
+        parser.exit(3, f"Daily run {record['version']} did not start: {record['error']}\n")
     failed = next((step for step in record["steps"] if step["outcome"] == "failed"), None)
     if failed:
         parser.exit(1, f"Daily run {record['version']} failed at {failed['step']}: {failed['error']}. "

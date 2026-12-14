@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from chromadb.api.types import EmbeddingFunction
 
-from scripts.daily import run as daily
+from scripts.daily import checkout, run as daily
 from scripts.deploy import bundle
 from scripts.ingestion.collectors import bls, eia_news, fed, ons
 from scripts.ingestion.common import document
@@ -106,12 +106,16 @@ class DailyRunTest(unittest.TestCase):
         return daily.Steps(self.paths, today=day, embedder=FixedVectors(), summary_client=summary_client(),
                            sanity_searches=SANITY_SEARCHES)
 
-    def run_daily(self, day=TODAY, **overrides):
+    def run_daily(self, day=TODAY, sleep=None, **overrides):
         steps = self.steps(day)
         for name, replacement in overrides.items():
             setattr(steps, name, replacement)
         with redirect_stdout(io.StringIO()):
-            return daily.run(steps)
+            return daily.run(steps, sleep=sleep or self.no_waiting)
+
+    @staticmethod
+    def no_waiting(seconds):
+        raise AssertionError("the run waited with nothing checked out")
 
     def checkpoint(self, source):
         with closing(sqlite3.connect(self.paths.archive)) as db:
@@ -283,9 +287,63 @@ class DailyRunTest(unittest.TestCase):
         raise OSError("stop after the backup")
 
     def test_a_second_run_cannot_start_while_one_holds_the_archive(self):
-        with daily.archive_lock(self.paths.archive):
-            with self.assertRaises(daily.Busy):
+        with checkout.archive_lock(self.paths.archive):
+            with self.assertRaises(checkout.Busy):
                 self.run_daily()
+
+    def test_while_the_mac_has_the_archive_checked_out_the_daily_run_waits_and_records_it(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        server = checkout.LocalServer(self.paths.archive)
+        held = server.check_out("karims-mac", self.paths.archive.parent / "mac.sqlite3")
+        waits = []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            self.assertEqual(self.collectors.windows, {})  # nothing collected while it is checked out
+            if len(waits) == 2:
+                server.check_in(self.paths.archive.parent / "mac.sqlite3", held)
+
+        record = self.run_daily(sleep=sleep)
+
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual(len(waits), 2)
+        self.assertEqual(record["waited_for_checkout"]["holder"], "karims-mac")
+        self.assertEqual(record["waited_for_checkout"]["seconds"], 2 * daily.WAIT_POLL_SECONDS)
+
+    def test_a_run_that_finds_the_mac_checking_in_waits_rather_than_stopping(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        server = checkout.LocalServer(self.paths.archive)
+        mac = self.paths.archive.parent / "mac.sqlite3"
+        held = server.check_out("karims-mac", mac)
+        checking_in = checkout.archive_lock(self.paths.archive)  # the writer lock, as check-in holds it
+        checking_in.__enter__()
+
+        def sleep(seconds):
+            checking_in.__exit__(None, None, None)
+            server.check_in(mac, held)
+
+        record = self.run_daily(sleep=sleep)
+
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual(record["waited_for_checkout"]["seconds"], daily.WAIT_POLL_SECONDS)
+
+    def test_a_stale_checkout_stops_the_run_and_is_reported_not_broken(self):
+        server = checkout.LocalServer(self.paths.archive)
+        server.check_out("karims-mac", self.paths.archive.parent / "mac.sqlite3")
+        lock = checkout.lock_path(self.paths.archive)
+        held = json.loads(lock.read_text())
+        held["checked_out_at"] = "2026-12-01T09:00:00+00:00"
+        lock.write_text(json.dumps(held))
+
+        record = self.run_daily()
+
+        self.assertEqual(record["status"], "blocked")
+        self.assertEqual(record["blocked_by"]["holder"], "karims-mac")
+        self.assertTrue(record["blocked_by"]["stale"])
+        self.assertEqual(record["steps"], [])
+        self.assertEqual(self.collectors.windows, {})
+        self.assertTrue(lock.is_file())  # left for Karim to release
+        self.assertTrue((self.paths.records / f"{record['version']}.json").is_file())
 
 
 if __name__ == "__main__":
