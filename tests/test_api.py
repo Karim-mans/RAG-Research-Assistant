@@ -95,7 +95,8 @@ class ApiCase(unittest.TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
     def client(self, answer, **settings):
-        settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2, **settings})
+        settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2,
+                               "visitor_key": "test-visitor-key", **settings})
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}")
         return self.enterContext(TestClient(app))
 
@@ -433,13 +434,18 @@ class ChannelTests(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
     def test_the_index_store_and_cap_come_from_the_environment(self):
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_RUN_STORE": "/tmp/x/runs.sqlite3",
-                                     "RAG_API_MAX_RUNS": "3"})
+                                     "RAG_API_MAX_RUNS": "3", "RAG_API_VISITOR_KEY": "k"})
         self.assertEqual((settings.index, settings.run_store, settings.max_runs),
                          ("public", Path("/tmp/x/runs.sqlite3"), 3))
         self.assertEqual(from_environment({}).index, "full")
         self.assertNotIn("data", from_environment({}).run_store.relative_to(ROOT).parts)
         with self.assertRaisesRegex(ValueError, "RAG_API_INDEX"):
             from_environment({"RAG_API_INDEX": "everything"})
+
+    def test_the_public_index_refuses_to_start_without_a_visitor_key_and_the_full_index_does_not(self):
+        with self.assertRaisesRegex(ValueError, "RAG_API_VISITOR_KEY"):
+            from_environment({"RAG_API_INDEX": "public"})
+        self.assertIsNone(from_environment({"RAG_API_INDEX": "full"}).visitor_key)
 
 
 if __name__ == "__main__":

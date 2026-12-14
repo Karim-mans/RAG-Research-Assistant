@@ -6,7 +6,8 @@ RAG_API_MAX_RUNS caps the questions answered at once; one process holds one Chro
 RAG_API_EVENT_STORE is the SQLite file of question events for the dashboard (api/events.py), apart from the archive;
 by default events.sqlite3 beside the run store.
 RAG_API_VISITOR_KEY is the secret that keys anonymised visitor IDs (api/visitors.py); it belongs in the server's
-secrets, never in a file in the repo. Unset, each process makes its own, so IDs then last only until a restart.
+secrets, never in a file in the repo. The public index refuses to start without it; on the full index (local use)
+each process makes its own, so IDs then last only until a restart.
 """
 
 from dataclasses import dataclass, field
@@ -36,6 +37,9 @@ class Settings:
             raise ValueError(f"RAG_API_INDEX must be one of: {', '.join(INDEXES)}; got {self.index!r}.")
         if self.max_runs < 1:
             raise ValueError("RAG_API_MAX_RUNS must be at least 1.")
+        # The public site counts returning visitors and limits each one per day, so its IDs must outlive a restart.
+        if self.index == "public" and not self.visitor_key:
+            raise ValueError("RAG_API_VISITOR_KEY must be set when serving the public index.")
 
 
 def from_environment(env=os.environ) -> Settings:
