@@ -70,8 +70,12 @@ FEEDBACK_ANSWERS = {
 
 def feedback_refusal(reason: str) -> dict | None:
     """The declined outcome and its message when a feedback reason fails a check; None when it passes them all."""
+    # A reason has no added hint, so it is both the visitor's words and the whole prompt.
     check = refusal(reason, reason)
-    return check and {"outcome": check.outcome, "answer": FEEDBACK_ANSWERS[check.outcome]}
+    if check is None:
+        return None
+    # A check added later without feedback wording falls back to the question's message.
+    return {"outcome": check.outcome, "answer": FEEDBACK_ANSWERS.get(check.outcome, check.answer)}
 
 
 def saved_question(question: str) -> str:
