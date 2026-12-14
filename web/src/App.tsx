@@ -56,16 +56,17 @@ export function App({ retryMs }: { retryMs?: number }) {
     setAnswer(null);
     setShareId(null);
     setFeedbackId(null);
-    await run(() => askQuestion(question));
+    await askAndFollow(() => askQuestion(question));
   }
 
   // A reply to the clarifying question (or none: answer without it) runs the same question again under its ID. A
   // refused reply leaves the clarifying question in place, with the reason below it.
   async function continueWith(id: string, reply: string | null) {
-    await run(() => continueAsk(id, reply), true);
+    await askAndFollow(() => continueAsk(id, reply), true);
   }
 
-  async function run(start: () => Promise<Asked>, keepUntilStarted = false) {
+  // `continuing`: the clarifying question stays shown until its reply is accepted, so a refused reply can be sent again.
+  async function askAndFollow(start: () => Promise<Asked>, continuing = false) {
     setWaiting(true);
     setSteps([]);
     setNotice(null);
@@ -76,7 +77,7 @@ export function App({ retryMs }: { retryMs?: number }) {
         setNotice({ role: asked.status === "failed" ? "alert" : "status", message: asked.message, capped });
         return;
       }
-      if (keepUntilStarted) setAnswer(null);
+      if (continuing) setAnswer(null);
       if (!(await followRun(asked.id, (event) => show(asked.id, event), retryMs))) {
         setNotice({ role: "alert", message: UNREACHABLE });
       }

@@ -376,8 +376,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             try:
                 progress = Progress(channel)
                 # A retry of a clarified question answers with the visitor's reply too.
-                reply = {"detail": run.detail_reply} if run.detail_reply else {}
-                ask = partial(answer, collection=collection(), callbacks=[progress], **reply)
+                # (A skipped one needs nothing: a retry, having a hint, never asks a clarifying question.)
+                with_reply = {"detail": run.detail_reply} if run.detail_reply else {}
+                ask = partial(answer, collection=collection(), callbacks=[progress], **with_reply)
                 workflow = pipeline(research_graph, investigator, index, runs=store, limits={}, ask=ask)
                 # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
                 with tracing_context(enabled=False, parent=False):
