@@ -14,7 +14,7 @@ from filelock import FileLock
 from evals.benchmarks.cases import SPLITS, load_cases
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
-from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL, set_escalation_model
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL, set_escalation_model, set_scope_check
 from scripts.rag_assistant.research_agent.utils.saved_run import RUN_DIR, read_rows, write_rows
 from scripts.retrieval.rerank import RERANK_MODEL
 
@@ -36,6 +36,7 @@ def main():
                              "for a trial key; use 0 with a production key)")
     args = parser.parse_args()
     set_escalation_model(None)
+    set_scope_check(False)  # no extra paid call per question
     split = args.split or "pilot"
     run_dir = args.run_dir or (RUN_DIR if split == "pilot" else RUN_DIR / split)
     if args.dataset:

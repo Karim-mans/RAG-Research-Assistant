@@ -15,4 +15,6 @@ os.environ.update({
     "OPENAI_API_KEY": "", "COHERE_API_KEY": "",
     # DeepEval would otherwise read .env itself on import and send usage telemetry.
     "DEEPEVAL_DISABLE_DOTENV": "1", "DEEPEVAL_TELEMETRY_OPT_OUT": "1",
+    # The scope check is a model call; tests of it pass a fake check to run_question instead.
+    "RAG_SCOPE_CHECK": "off",
 })

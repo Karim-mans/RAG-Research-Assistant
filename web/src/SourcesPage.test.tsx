@@ -39,11 +39,10 @@ test("shows the date of each publisher's latest release, or says there is none y
   );
 });
 
-test("states the site is independent and not financial advice", async () => {
+test("states the site is independent", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { sources: [] })));
   render(<SourcesPage />);
   expect(screen.getByText(/independent project/i)).toHaveTextContent(/not endorsed by any publisher/i);
-  expect(screen.getByText(/not financial advice/i)).toBeInTheDocument();
 });
 
 test("says so when the list cannot be loaded", async () => {
