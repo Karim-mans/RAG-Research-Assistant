@@ -32,9 +32,31 @@ class SavedRunTests(unittest.TestCase):
         saved = load_saved_run(self.folder / "answers.jsonl", "run-1")
         self.assertEqual((saved.id, saved.model_calls, saved.labels), ("case-1", 3, {"split": "development"}))
         self.assertIsNone(saved.input_tokens)
+        self.assertIsNone(saved.model_call_log)
         self.assertEqual({k: v for k, v in saved.to_row().items() if k in row}, row)
         with self.assertRaisesRegex(KeyError, "run-2"):
             load_saved_run(self.folder / "answers.jsonl", "run-2")
+
+    def test_labels_are_saved_as_top_level_keys_only(self):
+        run = research_run()
+        run.labels = {"split": "development"}
+        write_rows(self.folder / "answers.jsonl", [run.to_row()])
+        [row] = read_rows(self.folder / "answers.jsonl")
+        self.assertNotIn("labels", row)
+        self.assertEqual(load_saved_run(self.folder / "answers.jsonl", "run-1").labels, {"split": "development"})
+
+    def test_step_timings_survive_a_write_and_load(self):
+        run = research_run()
+        run.model_call_log = [{"model": "offline", "seconds": 1.25, "input_tokens": 1200, "output_tokens": 40,
+                               "cached_tokens": 1024},
+                              {"model": "offline", "seconds": 0.5, "input_tokens": None, "output_tokens": None,
+                               "cached_tokens": None}]
+        run.searches = {"search-1": {"query": "gas", "seconds": {"total": 0.9, "keyword": None, "vector": 0.4,
+                                                                 "rerank": 0.3}}}
+        write_rows(self.folder / "answers.jsonl", [run.to_row()])
+        loaded = load_saved_run(self.folder / "answers.jsonl", "run-1")
+        self.assertEqual((loaded.model_call_log, loaded.searches, loaded.labels),
+                         (run.model_call_log, run.searches, {}))
 
     def test_a_row_with_only_the_required_fields_loads(self):
         write_rows(self.folder / "answers.jsonl", [{"run_id": "r", "question": "q", "actual_answer": "a"}])
