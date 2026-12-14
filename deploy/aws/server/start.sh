@@ -1,0 +1,67 @@
+#!/bin/bash
+# Starts the site on the server, at every boot and after every deploy (the rag-assistant service runs it).
+# It reads which images and which index bundle to serve from Parameter Store, fetches what is missing, and starts
+# the containers. It fails, and the service retries it, until the images, the bundle and the keys are published.
+# The keys go from Parameter Store into the containers' environment only: nothing here prints or writes them.
+set -euo pipefail
+
+: "${RAG_BUCKET:?} ${RAG_PARAMETERS:?} ${RAG_API_REPOSITORY:?} ${RAG_PROXY_REPOSITORY:?}"
+here=$(cd "$(dirname "$0")" && pwd)
+data=/data
+
+parameter() {  # The value of one parameter under the prefix; SecureStrings are decrypted.
+  aws ssm get-parameter --name "$RAG_PARAMETERS/$1" --with-decryption --query Parameter.Value --output text
+}
+
+image_tag=$(parameter image-tag)
+bundle_version=$(parameter bundle-version)
+OPENAI_API_KEY=$(parameter openai-api-key)
+COHERE_API_KEY=$(parameter cohere-api-key)
+RAG_API_VISITOR_KEY=$(parameter visitor-key)
+export OPENAI_API_KEY COHERE_API_KEY RAG_API_VISITOR_KEY
+export RAG_DATA=$data
+export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag"
+export RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
+export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
+
+# The data disk's folders belong to the app's user (uid 1000 in the API image).
+install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store"
+
+# The full archive, which lookups by reference read and which is never served whole.
+if [ ! -s "$data/archive/eia.sqlite3" ]; then
+  aws s3 cp --only-show-errors "s3://$RAG_BUCKET/archive/eia.sqlite3" "$data/archive/.eia.sqlite3.part"
+  chown 1000:1000 "$data/archive/.eia.sqlite3.part"
+  mv "$data/archive/.eia.sqlite3.part" "$data/archive/eia.sqlite3"
+fi
+
+registry=${RAG_API_REPOSITORY%%/*}
+aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null
+docker compose pull --quiet api proxy
+
+# The index bundle: downloaded into a hidden folder (the bundle store lists only finished ones), then installed,
+# which checks it against its manifest before serving it. An installed one is switched to without downloading.
+current=$(basename "$(readlink "$data/index/current" 2>/dev/null || echo none)")
+recreate=()
+if [ "$current" != "$bundle_version" ]; then
+  if [ -d "$data/index/bundles/$bundle_version" ]; then
+    docker compose run --rm --no-deps api python -m scripts.deploy switch "$bundle_version" --root /srv/rag/index
+  else
+    download="$data/store/.download-$bundle_version"
+    rm -rf "$download" && install -d -o 1000 -g 1000 "$download"
+    aws s3 cp --only-show-errors "s3://$RAG_BUCKET/bundles/$bundle_version/bundle.tar" "$download/bundle.tar"
+    aws s3 cp --only-show-errors "s3://$RAG_BUCKET/bundles/$bundle_version/manifest.json" "$download/manifest.json"
+    chown -R 1000:1000 "$download"
+    rm -rf "${data:?}/store/$bundle_version" && mv "$download" "$data/store/$bundle_version"
+    docker compose run --rm --no-deps api \
+      python -m scripts.deploy install "$bundle_version" --store /srv/rag/store --root /srv/rag/index
+    rm -rf "${data:?}/store/$bundle_version"
+  fi
+  # A running API keeps the bundle it opened, so it restarts onto the new one.
+  recreate=(--force-recreate)
+fi
+
+# Healthy only once the index has loaded; loading takes minutes, so the wait is long.
+docker compose up --detach --wait --wait-timeout 1200 "${recreate[@]}"
+docker compose exec -T api python -m scripts.deploy prune --root /srv/rag/index
+docker image prune --force >/dev/null
+echo "Serving images $image_tag with index bundle $bundle_version."

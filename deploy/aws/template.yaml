@@ -1,0 +1,334 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  The RAG research assistant on one EC2 server: a private network with no inbound port, the server and its separate
+  data disk, a private bucket (index bundles, the archive, server files, backups), private image registries, and a
+  role that lets the server read only its own bucket, images and keys. Reached through a Session Manager tunnel.
+  Keys are SecureString parameters under ParameterPrefix, written by `deploy/aws/site.sh secrets`, never in this template.
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t4g.medium
+    AllowedValues: [t4g.medium, t3.medium, c7i-flex.large]
+    Description: The server size. t4g is an ARM chip like the Mac's; the others are Intel and need Intel images.
+  DataVolumeSize:
+    Type: Number
+    Default: 30
+    MinValue: 15
+    MaxValue: 200
+    Description: GB on the data disk (two index bundles, a bundle download, the archive, saved runs and feedback).
+  SystemVolumeSize:
+    Type: Number
+    Default: 20
+    MinValue: 12
+    MaxValue: 100
+    Description: GB on the system disk (Linux, Docker and the app images).
+  ParameterPrefix:
+    Type: String
+    Default: /rag-assistant
+    AllowedPattern: "^/[a-z0-9-]+$"
+    Description: Parameter Store folder holding the keys, the image tag and the bundle version.
+  ArmImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+  IntelImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  IsArm: !Equals [!Ref InstanceType, t4g.medium]
+
+Resources:
+  # A network of our own, so nothing depends on the project's default network. All free of charge.
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.42.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: !Ref AWS::StackName}]
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Network
+      InternetGatewayId: !Ref InternetGateway
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.42.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      # The public address lets the server reach OpenAI, Cohere and AWS; the security group lets nothing in.
+      MapPublicIpOnLaunch: true
+      Tags: [{Key: Name, Value: !Ref AWS::StackName}]
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Network
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  ServerFirewall:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The site is private until there is a domain; Karim reaches it through a Session Manager tunnel.
+        must: No ingress rule. Web ports open only with the domain step; never SSH.
+    Properties:
+      GroupDescription: No inbound traffic; the server may connect out.
+      VpcId: !Ref Network
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+          Description: Out to the model APIs, AWS and package mirrors
+
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Index bundles (bundles/VERSION/), the full archive (archive/), server files (server/) and backups.
+        must: Private. Kept if the stack is deleted, because it holds the only off-server copy of the backups.
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      VersioningConfiguration: {Status: Enabled}
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      LifecycleConfiguration:
+        Rules:
+          - Id: forget-replaced-files
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: 30}
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 2}
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Condition: {Bool: {aws:SecureTransport: "false"}}
+
+  # One registry per image. Tags are commit IDs and never reused, so a tag always means the same image.
+  ApiImages:
+    Type: AWS::ECR::Repository
+    Properties:
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules": [{"rulePriority": 1, "description": "Keep the last 10 images",
+          "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 10},
+          "action": {"type": "expire"}}]}
+  ProxyImages:
+    Type: AWS::ECR::Repository
+    Properties:
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules": [{"rulePriority": 1, "description": "Keep the last 10 images",
+          "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 10},
+          "action": {"type": "expire"}}]}
+
+  ServerRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: What the server itself may do. Session Manager needs the managed core policy; the rest is read-only.
+        must: Read-only on its own bucket folders, images and parameters; nothing else.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: read-own-files-images-and-keys
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Bucket.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub "${Bucket.Arn}/bundles/*"
+                  - !Sub "${Bucket.Arn}/archive/*"
+                  - !Sub "${Bucket.Arn}/server/*"
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:BatchCheckLayerAvailability]
+                Resource: [!GetAtt ApiImages.Arn, !GetAtt ProxyImages.Arn]
+              - Effect: Allow
+                Action: [ssm:GetParameter, ssm:GetParameters]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/*"
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+
+  DataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Index bundles, the full archive (never served), saved runs and feedback, apart from the system disk.
+        must: Kept if the stack or the server is deleted; same zone as the server.
+    Properties:
+      AvailabilityZone: !GetAtt Subnet.AvailabilityZone
+      Size: !Ref DataVolumeSize
+      VolumeType: gp3
+      Encrypted: true
+      Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-data"}]
+
+  ServerTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        # Instance metadata only with a session token, and reachable from the containers (one extra hop).
+        MetadataOptions:
+          HttpTokens: required
+          HttpPutResponseHopLimit: 2
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: !Ref SystemVolumeSize
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !If [IsArm, !Ref ArmImage, !Ref IntelImage]
+      InstanceType: !Ref InstanceType
+      # Burstable sizes run at their baseline when their CPU credits run out, rather than billing extra.
+      CreditSpecification:
+        CPUCredits: standard
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ServerTemplate
+        Version: !GetAtt ServerTemplate.LatestVersionNumber
+      IamInstanceProfile: !Ref ServerProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref ServerFirewall]
+      Tags: [{Key: Name, Value: !Ref AWS::StackName}]
+      # First boot only: Docker, the data disk, and a service that fetches the server files and starts the site
+      # at every boot (deploy/aws/server/start.sh). It retries every two minutes until the images, the bundle and
+      # the keys have been published, so the order of the guide's steps does not matter.
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euxo pipefail
+            dnf install -y docker
+            mkdir -p /usr/local/lib/docker/cli-plugins
+            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+              https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-${ComposeArch}
+            echo "${ComposeSha}  /usr/local/lib/docker/cli-plugins/docker-compose" | sha256sum -c -
+            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+            systemctl enable --now docker
+
+            # The data disk, found by its volume ID once it is attached; formatted only if it has no file system.
+            disk=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${VolumeSerial}
+            for _ in $(seq 120); do [ -e "$disk" ] && break; sleep 5; done
+            blkid "$disk" || mkfs -t xfs "$disk"
+            mkdir -p /data
+            echo "UUID=$(blkid -s UUID -o value "$disk") /data xfs defaults,nofail 0 2" >> /etc/fstab
+            mount /data
+
+            mkdir -p /opt/rag
+            cat > /opt/rag/site.env <<'EOF'
+            RAG_BUCKET=${Bucket}
+            RAG_PARAMETERS=${ParameterPrefix}
+            RAG_API_REPOSITORY=${ApiImages.RepositoryUri}
+            RAG_PROXY_REPOSITORY=${ProxyImages.RepositoryUri}
+            AWS_DEFAULT_REGION=${AWS::Region}
+            EOF
+            cat > /etc/systemd/system/rag-assistant.service <<'EOF'
+            [Unit]
+            Description=The RAG assistant site (deploy/aws/server/start.sh)
+            After=docker.service network-online.target
+            Wants=network-online.target
+            Requires=docker.service
+            RequiresMountsFor=/data
+
+            [Service]
+            Type=oneshot
+            RemainAfterExit=yes
+            EnvironmentFile=/opt/rag/site.env
+            ExecStartPre=/usr/bin/aws s3 sync --delete s3://${Bucket}/server/ /opt/rag/server/
+            ExecStart=/bin/bash /opt/rag/server/start.sh
+            Restart=on-failure
+            RestartSec=120
+            TimeoutStartSec=1800
+
+            [Install]
+            WantedBy=multi-user.target
+            EOF
+            systemctl daemon-reload
+            systemctl enable rag-assistant.service
+            systemctl start --no-block rag-assistant.service
+          - ComposeArch: !If [IsArm, aarch64, x86_64]
+            ComposeSha: !If
+              - IsArm
+              - e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce
+              - cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+            VolumeSerial: !Join ["", !Split ["-", !Ref DataVolume]]
+
+  DataVolumeAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      InstanceId: !Ref Server
+      VolumeId: !Ref DataVolume
+      Device: /dev/sdf
+
+Outputs:
+  ServerId:
+    Description: The server's instance ID (for the tunnel)
+    Value: !Ref Server
+  BucketName:
+    Value: !Ref Bucket
+  ApiRepository:
+    Value: !GetAtt ApiImages.RepositoryUri
+  ProxyRepository:
+    Value: !GetAtt ProxyImages.RepositoryUri
+  ParameterPrefix:
+    Value: !Ref ParameterPrefix
+  Architecture:
+    Description: The CPU the images must be built for
+    Value: !If [IsArm, linux/arm64, linux/amd64]
