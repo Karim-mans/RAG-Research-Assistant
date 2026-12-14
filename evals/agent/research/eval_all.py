@@ -7,6 +7,7 @@ Results are saved under data/agent-eval/.
 """
 
 import argparse
+from datetime import date
 import json
 import re
 
@@ -21,7 +22,7 @@ from evals.answer_quality.metrics import make_metrics
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.runner import local_collection
-from scripts.rag_assistant.research_agent.utils.models import set_escalation_model, set_scope_check
+from scripts.rag_assistant.research_agent.utils.models import set_as_of, set_escalation_model, set_scope_check
 from scripts.rag_assistant.research_agent.utils.saved_run import write_rows
 
 from .agent import run, structured
@@ -134,10 +135,14 @@ def main():
     parser.add_argument("--pace", type=float, default=TRIAL_PACE,
                         help=f"Minimum seconds between agent runs, for Cohere rate limits (default: {TRIAL_PACE:g}, "
                              "for a trial key; use 0 with a production key)")
+    parser.add_argument("--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="The date the agent is told is today, such as the one the references assume "
+                             "(default: today)")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     set_escalation_model(None)
     set_scope_check(False)  # no extra paid call per golden
+    set_as_of(args.as_of)
 
     names = [args.metric] if args.metric else list(METRICS)
     path = results_path(None)

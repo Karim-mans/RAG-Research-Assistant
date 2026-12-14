@@ -49,15 +49,18 @@ class LiveRuns:
 LIVE = LiveRuns()
 
 
-def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, index=None, runs=LIVE, ask=None):
+def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, index=None, runs=LIVE, ask=None,
+           as_of=None):
     """Answer with the research graph on an index (the full one by default) and save the run for review.
     A declined question is not saved.
 
     A retry adds the investigator's hint to the agent's prompt and escalates to the stronger model when one is
     set. The saved question stays the user's own, so the judge grades the retry against the same question.
+    `as_of` is the date the run assumes as today (None: the pinned date or today; see run_question).
     `ask` answers in place of run_question (the API passes its open collection and progress callbacks).
     """
-    saved = (ask or run_question)(question, hint=hint, graph=graph, index=index, escalate=retry_of is not None)
+    saved = (ask or run_question)(question, hint=hint, graph=graph, index=index, escalate=retry_of is not None,
+                                  as_of=as_of)
     if saved.outcome in REFUSED_OUTCOMES:
         return saved
     saved = replace(saved, question=redact_pii(question),
@@ -181,8 +184,8 @@ def retry_lost_the_answer(outcome, first_attempt, runs=LIVE):
 
 
 def answer_again(graph, retry, index=None, runs=LIVE, ask=None):
-    """Ask the earlier question once more with the hint, on the given index or else the earlier run's own.
-    The reference is kept for grading only."""
+    """Ask the earlier question once more with the hint, on the given index or else the earlier run's own, and on
+    its date, so "latest" means the same edition in both. The reference is kept for grading only."""
     earlier = runs.load(retry["retry_of"])
     return answer(graph, earlier.question, earlier.expected_answer, hint=retry["hint"], retry_of=retry["retry_of"],
-                  index=index or saved_index(earlier.to_row()), runs=runs, ask=ask)
+                  index=index or saved_index(earlier.to_row()), runs=runs, ask=ask, as_of=earlier.as_of)

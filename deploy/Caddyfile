@@ -27,8 +27,10 @@
 		}
 	}
 
-	# Room for spec 5: the dashboard gets its own handle here, behind its password. The model gateway is never
-	# routed from outside; the API reaches it on the compose network.
+	# The dashboard page (/dashboard) is served like any page; its figures come from /api/dashboard, which needs the
+	# password in a header (api/dashboard.py). Kept out of search engines; nothing links to it. The model gateway is
+	# never routed from outside; the API reaches it on the compose network.
+	header /dashboard X-Robots-Tag "noindex, nofollow"
 
 	handle {
 		root * /srv/site

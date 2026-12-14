@@ -8,7 +8,7 @@ Each passage has a 256-token budget shared by its title, overlap, and new text. 
 
 ## PDF tables
 
-Each table extracted from a PDF page (see the [ingestion guide](ingestion.md)) becomes its own passages, after the PDF's page text, with IDs such as `…:page-3-table-1.1`. Adding tables therefore never changes an existing passage ID. Every row names its own labels and column headings, so a table splits between rows to fit the token budget, without overlap; a row longer than the budget stays whole, because citations quote rows exactly. A table passage is verified table evidence (`evidence_type` `pdf_table`) and links to its PDF page. In the agent, `read_context` on a table passage returns every row of that table.
+Each table extracted from a PDF page (see the [ingestion guide](ingestion.md)) becomes its own passages, after the PDF's page text, with IDs such as `…:page-3-table-1.1`. Adding tables therefore never changes an existing passage ID. Every row names its own labels and column headings, so a table splits between rows to fit the token budget, without overlap; a row longer than the budget stays whole, because citations quote rows exactly. A table passage is verified table evidence (`evidence_type` `pdf_table`) and links to its PDF page. In the agent, `read_context` on a table passage returns every row of that table. A table value the model quotes from the page text's dotted row ("Motor vehicle insurance..... 3.015 11.3") is cited on the table passage of that page whose row has the same label followed by the same figures, with the row's cells as its quote; without such a row the citation is refused.
 
 ## Document summaries
 

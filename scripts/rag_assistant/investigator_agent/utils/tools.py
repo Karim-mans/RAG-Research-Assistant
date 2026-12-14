@@ -46,11 +46,12 @@ def _run(run_id: str, tool_name: str) -> data.RunTrace | dict:
 
 @tool
 def get_run_trace(run_id: str) -> dict:
-    """Read the question, answer, tool calls, reported call count, and available evidence IDs."""
+    """Read the question, the date the run assumed as today, answer, tool calls, reported call count, and available
+    evidence IDs."""
     run = _run(run_id, "get_run_trace")
     if isinstance(run, dict):
         return run
-    fields = {"run_id", "question", "actual_answer", "cited", "tool_calls",
+    fields = {"run_id", "question", "as_of", "actual_answer", "cited", "tool_calls",
               "model_call_count", "rerank_model", "rerank_calls"}
     summary = run.model_dump(include=fields, exclude_none=True)
     # The agent can follow these IDs when it needs the evidence behind the answer.

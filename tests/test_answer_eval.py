@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -14,7 +15,9 @@ from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, read_
 
 class AnswerEvaluationTests(unittest.TestCase):
     def test_all_split_has_unique_cases_and_preserves_split_labels(self):
-        with TemporaryDirectory() as tmp, patch("sys.argv", ["collect", "--split", "all", "--run-dir", tmp]):
+        # main() pins the date, the escalation model and the scope check for its process; keep them out of later tests.
+        with TemporaryDirectory() as tmp, patch("sys.argv", ["collect", "--split", "all", "--run-dir", tmp]), \
+                patch.dict(os.environ):
             with patch.object(collect, "collect_cases") as run:
                 collect.main()
             cases = run.call_args.args[0]
@@ -142,6 +145,16 @@ class AnswerEvaluationTests(unittest.TestCase):
         for cmd in commands[:2]:
             self.assertIn("--checkpoint", cmd)
             self.assertEqual(cmd[cmd.index("--concurrency")+1], "3")
+
+    def test_runner_passes_the_pinned_date_to_collection_only(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(pipeline, "RUN_DIR", root))
+        run = self.enterContext(patch.object(pipeline.subprocess, "run", return_value=SimpleNamespace(returncode=0)))
+        with patch("sys.argv", ["eval", "--split", "development", "--as-of", "2026-03-09"]):
+            pipeline.main()
+        collect_step, *others = [c.args[0] for c in run.call_args_list]
+        self.assertEqual(collect_step[collect_step.index("--as-of") + 1], "2026-03-09")
+        self.assertTrue(all("--as-of" not in cmd for cmd in others))
 
     def test_report_accepts_legacy_scores_and_escapes_evidence(self):
         row = dict(id="one", question="Compare the releases", expected_answer="lower",

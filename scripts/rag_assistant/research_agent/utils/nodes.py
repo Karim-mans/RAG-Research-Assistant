@@ -11,8 +11,8 @@ from scripts.security_patterns import evidence_for_model, has_instruction_overri
 
 from . import question_checks, tools
 from .citations import render, screened
-from .models import llm
-from .prompts import INSTRUCTIONS
+from .models import as_of_date, llm
+from .prompts import instructions
 from .states import AgentContext, State
 
 
@@ -66,7 +66,8 @@ def decide(state: State, runtime: Runtime[AgentContext]):
             run.escalated = run.escalated or "citation_repair"
     try:
         with run.usage.measure_call(requested):
-            response = model.invoke([SystemMessage(content=INSTRUCTIONS), *messages], model=requested)
+            system = SystemMessage(content=instructions(as_of_date(runtime.context.as_of)))
+            response = model.invoke([system, *messages], model=requested)
         # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
         if usage := response.usage_metadata:
             run.usage.record_tokens(usage["input_tokens"], usage["output_tokens"],
@@ -182,7 +183,8 @@ def finish(state: State, runtime: Runtime[AgentContext]):
     run = runtime.context.run
     call = state["messages"][-1].tool_calls[0]
     try:
-        draft, cited = invoke_tool(tools.finish_answer, call, state, runtime.context)
+        # A citation may move to a table passage no search returned; it joins the evidence, so the run saves it.
+        draft, cited, moved = invoke_tool(tools.finish_answer, call, state, runtime.context)
         cited = screened(cited)
         answer = render(cited)
         if has_instruction_override(answer):
@@ -195,7 +197,7 @@ def finish(state: State, runtime: Runtime[AgentContext]):
                             "outcome": "cited_answer" if draft.claims else "insufficient_evidence"}
             scope = ", ".join(sorted({s.get("source_id") or "the requested editions" for s in run.searches.values()}))
             return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
-                    "trace": ["Asked for one search without filters before finishing."]}
+                    "trace": ["Asked for one search without filters before finishing."], "evidence": moved}
         run.outcome = "cited_answer" if draft.claims else "insufficient_evidence"
     except ValueError as error:
         if not run.citation_repairs:
@@ -209,4 +211,5 @@ def finish(state: State, runtime: Runtime[AgentContext]):
         run.outcome = "citation_failure"
         answer, cited = "The model could not produce verifiable citations for this answer.", None
     # Graph state holds the cited answer as a plain dict, as runs save it.
-    return {"answer": answer, "cited": cited and cited.to_dict(), "trace": ["Finish answer."]}
+    return {"answer": answer, "cited": cited and cited.to_dict(), "trace": ["Finish answer."],
+            "evidence": moved if cited else {}}
