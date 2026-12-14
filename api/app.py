@@ -177,6 +177,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             run_id = getattr(error, "run_id", None)
             logger.error("Run %s (saved run %s) failed: %s", ask_id, run_id, traceback_without_message(error))
             kind = failure_kind(error)
+            if kind:
+                # The provider, not the question, failed: the visitor did not get an answer, so it is handed back,
+                # before the failure shows, so a visitor who asks again at once finds it already returned.
+                give_back(visitor, day)
             # The stored error starts with the kind, which picks the visitor's message (failed_message).
             store.fail(ask_id, f"{kind + ': ' if kind else ''}{type(error).__name__}: {error}", run_id)
             if kind == "gateway_budget":
@@ -184,9 +188,6 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                 event_store.record_capped(visitor, question, kind)
             else:
                 event_store.record_error(visitor, ask_id, question, error, kind, clarifying)
-            if kind:
-                # The provider, not the question, failed: the visitor did not get an answer, so it is handed back.
-                give_back(visitor, day)
         finally:
             # The store holds the outcome before the channel closes, so a stream that sees it closed finds the end.
             channel.close()
