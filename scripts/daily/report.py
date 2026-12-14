@@ -1,7 +1,8 @@
-"""After each daily run: email Karim if it did not succeed, and record it for the dashboard.
+"""After each daily run: send an alert email if it did not succeed, and record it for the dashboard.
 
-Any status other than succeeded alerts: failed, capped, busy (another run held the archive, so this one did not
-happen) and any status added later, such as a blocked run. The email names the step that stopped the run, the reason
+Any status other than succeeded alerts, read from the run's record rather than the exit status: failed, capped,
+busy (another run held the archive, so this one did not happen), interrupted (it crashed or was killed outside a
+step) and any status added later, such as blocked. The email names the step that stopped the run, the reason
 and when the run started.
 
 The email channel is spec 3's (AWS), which does not exist yet. A sender is anything with send(subject, body);
@@ -58,7 +59,7 @@ def stopped(record):
             return step["step"], step.get("error") or step["outcome"]
     if record["status"] == "succeeded":
         return None, None
-    return record.get("step"), record.get("error") or record["status"]
+    return None, record.get("error") or record["status"]
 
 
 def alert(record):
@@ -76,8 +77,8 @@ def alert(record):
              f"Started: {record.get('started_at')}",
              f"Ended: {record.get('ended_at')}"]
     if "dollars" in spend:
-        lines.append(f"Spent: ${spend['dollars']:.4f} (earlier today ${spend['spent_earlier_today']:.4f}, "
-                     f"cap ${spend['cap']:.2f})")
+        lines.append(f"Spent: ${spend['dollars']:.4f} (earlier today ${spend.get('spent_earlier_today', 0):.4f}, "
+                     f"cap ${spend.get('cap', 0):.2f})")
     lines.append("The previous index is still served.")
     return subject, "\n".join(lines)
 
@@ -123,7 +124,7 @@ class IngestionRuns:
         return rows
 
 
-def report(record, sender, event_store):
+def report(record, sender: Sender, event_store):
     """Record the run for the dashboard and, unless it succeeded, send one alert. Never raises."""
     try:
         IngestionRuns(event_store).add(record)

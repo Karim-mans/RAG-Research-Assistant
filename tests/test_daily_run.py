@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from chromadb.api.types import EmbeddingFunction
 
-from scripts.daily import cli, run as daily
+from scripts.daily import cli, report, run as daily
 from scripts.deploy import bundle
 from scripts.ingestion.collectors import bls, eia_news, fed, ons
 from scripts.ingestion.common import document
@@ -149,6 +149,10 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(saved, record)
         backups = list(self.paths.backups.glob("*-before-daily.sqlite3"))
         self.assertEqual(len(backups), 1)
+        # The dashboard row reads the real record's shape, not only the report tests' fixtures.
+        row = report.row(record)
+        self.assertEqual(row["documents_added"], 1)
+        self.assertGreater(row["passages_embedded"], 0)
 
     def test_the_next_day_picks_up_from_the_checkpoint_and_collects_nothing_twice(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
@@ -410,7 +414,7 @@ class DailyCommandTest(unittest.TestCase):
             cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)],
                      sender=SimpleNamespace(send=lambda subject, body: None))
         self.assertEqual(exit.exception.code, 3)
-        self.assertIn("stopped at embed", errors.getvalue())
+        self.assertIn("capped at embed", errors.getvalue())
         self.assertEqual(cli.Steps.call_args.kwargs["spend_cap"], 0.20)
         started.assert_called_once()
 

@@ -161,6 +161,29 @@ class DailyCommandReportTest(unittest.TestCase):
         [row] = report.IngestionRuns(self.store).runs()
         self.assertEqual((row["status"], row["reason"]), ("busy", "Another run is writing eia.sqlite3."))
 
+    def test_a_run_that_crashes_outside_its_steps_is_reported_as_interrupted(self):
+        cli.Steps.return_value.version = "daily-20261214T030000Z"
+        self.enterContext(patch.object(cli, "run", side_effect=KeyboardInterrupt()))
+        with redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            self.main()
+        [(subject, _)] = self.sender.sent
+        self.assertIn("interrupted", subject)
+        [row] = report.IngestionRuns(self.store).runs()
+        self.assertEqual((row["status"], row["version"]), ("interrupted", "daily-20261214T030000Z"))
+
+    def test_a_status_the_command_does_not_know_does_not_exit_as_a_success(self):
+        self.enterContext(patch.object(cli, "run", return_value=BLOCKED))
+        with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as exit:
+            self.main()
+        self.assertEqual(exit.exception.code, 1)
+        self.assertIn("blocked at check", errors.getvalue())
+        self.assertEqual(len(self.sender.sent), 1)
+
+    def test_without_its_own_setting_the_event_store_sits_beside_the_api_run_store(self):
+        runs = self.store.parent / "api-runs" / "runs.sqlite3"
+        with patch.dict("os.environ", {"RAG_API_RUN_STORE": str(runs), cli.EVENT_STORE_SETTING: ""}):
+            self.assertEqual(cli.event_store(), runs.parent / "events.sqlite3")
+
 
 if __name__ == "__main__":
     unittest.main()
