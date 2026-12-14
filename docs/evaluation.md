@@ -139,3 +139,15 @@ Each result also says whether the reference facts reached the model, which separ
 | Missing | Neither |
 
 `failure_kind` is empty when the final answer passes. Otherwise it is `retrieval` when some fact is missing, `check` when none is missing but some are only figures, `answer` when every fact was seen, and `no_reference_facts` for unanswerable or personal questions that have no reference facts. The summary counts each kind. The labelling is in [`facts_seen.py`](../evals/assistant/facts_seen.py).
+
+## Run the quality gate
+
+The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.
+
+```sh
+uv run python -m evals.gate
+uv run python -m evals.gate --case uk-inflation-now --pace 0
+uv run python -m evals.gate --rerun-errors data/gate-runs/<timestamp>
+```
+
+The run folder, `data/gate-runs/<timestamp>/`, holds every saved run (`answers.jsonl`), one row per question (`results.jsonl`: outcome, seconds, each model call and search with its seconds, tokens and estimated cost) and `summary.json`: the question file, index and pace, outcome counts (cited answer, evidence gap, refusal including a declined question, citation failure, error), the median wait against the 30 second target and the questions over it, the median model call and search, total tokens, and the estimated model cost (prices in `PRICES`, unverified; reranks and embeddings are not priced). A question that raised, such as a timeout or a provider failure, or that found no index to answer from, is an error: it is listed apart, left out of wait and cost, and `--rerun-errors` asks only those questions again, on the index the run used. `--index NAME` answers from another named index.
