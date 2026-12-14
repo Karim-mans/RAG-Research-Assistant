@@ -39,11 +39,25 @@ def collect(run):
                 continue
             raw = run.read(url)
             page = parse_html(raw)
-            roots = page.xpath('//*[@id="article"]') or page.xpath("//main") or page.xpath("//body")
             doc = document("fed", url, f"{title} — {meeting_day}", day, kind)
-            extract_body(doc, roots)
+            extract_body(doc, body(page, kind))
             # Cloudflare re-encodes email links with a new key on every request, so keeping them would save
             # an unchanged page as a new revision each time it is collected.
             doc["links"] = [ref for ref in doc["links"] if "/cdn-cgi/l/email-protection" not in ref["url"]]
             doc["meeting_ended_on"] = meeting_day.isoformat()
-            run.save(doc, raw)
+            # Links are not what the Fed revises: the archive's copies still hold the email links dropped above, so
+            # comparing them would save every archived statement again on a backfill.
+            run.save(doc, raw, unrevised=("links",))
+
+
+def body(page, kind):
+    """The part of the page the archive's copies were read from: a statement's text without the release-date and
+    headline lines, and the projections' accessible tables without the site's menus. A page laid out otherwise is
+    read from its article, as a whole."""
+    article = page.xpath('//*[@id="article"]') or page.xpath("//main") or page.xpath("//body")
+    if kind == "policy_statement":
+        return page.xpath('(//*[@id="article"]//p[contains(.,"target range")])[1]/parent::div') or article
+    if kind == "economic_projections":
+        return page.xpath('(//h3[contains(translate(.,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"),'
+                          '"accessible version")])[1]/parent::*') or article
+    return article

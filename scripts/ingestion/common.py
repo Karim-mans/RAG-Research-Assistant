@@ -143,12 +143,13 @@ class Collection:
     def includes(self, day):
         return self.since <= day <= self.until
 
-    def save(self, doc, raw):
+    def save(self, doc, raw, unrevised=()):
+        """Store the page; `unrevised` names fields whose change alone is not a publisher revision (store_article)."""
         if not self.includes(date.fromisoformat(doc["published_on"])):
             raise ValueError(f"Release outside collection window: {doc['url']}")
         if not (doc["paragraphs"] or doc["tables"] or doc["visuals"]):
             raise ValueError(f"No source content at {doc['url']}")
-        self.added += store_article(self.db, doc, raw)
+        self.added += store_article(self.db, doc, raw, unrevised=unrevised)
         self.processed += 1
 
     def asset(self, source, kind, url, raw, directory, filename, **metadata):
