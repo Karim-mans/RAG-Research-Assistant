@@ -74,9 +74,9 @@ jobs:
         run: docker compose up --wait --wait-timeout 240
       - name: Check the page and health check through the proxy, and that only the proxy publishes ports
         run: |
-          curl -fsS http://127.0.0.1:8080/api/health | grep -q '"status":"ok"'
-          curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
-          test -z "$(docker compose ps --format '{{.Publishers}}' api | grep -o '[0-9]*->')"
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/health | grep -q '"status":"ok"'
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          docker compose ps --format json | jq -s -e 'all(.[]; .Service == "proxy" or all(.Publishers[]?; .PublishedPort == 0))'
       - name: Show container logs on failure
         if: failure()
         run: docker compose logs

@@ -115,6 +115,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(opened, ["full", "full"])
         self.assertEqual(assistant.calls[0][1]["collection"], "collection")
 
+    def test_while_the_index_loads_the_health_check_answers_at_once_that_it_is_unavailable(self):
+        loading, release = threading.Event(), threading.Event()
+
+        def open_collection(index):
+            loading.set()
+            release.wait(5)
+            return "collection"
+
+        settings = Settings(run_store=self.folder / "runs.sqlite3")
+        client = self.enterContext(TestClient(create_app(settings, answer=FakeAssistant(),
+                                                         open_collection=open_collection)))
+        first = threading.Thread(target=client.get, args=("/api/health",))
+        first.start()
+        loading.wait(5)
+        started = time.monotonic()
+        self.assertEqual(client.get("/api/health").status_code, 503)
+        self.assertLess(time.monotonic() - started, 1)
+        release.set()
+        first.join(5)
+        self.assertEqual(client.get("/api/health").status_code, 200)
+
     def ask(self, client, question="How did US gas stocks change?"):
         response = client.post("/api/questions", json={"question": question})
         self.assertEqual(response.status_code, 202, response.text)

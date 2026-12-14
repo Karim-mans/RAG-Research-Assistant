@@ -1,4 +1,4 @@
-# SITE_ADDRESS is :80 (plain HTTP) while the site is reached only through Karim's session manager tunnel. Set it to
+# SITE_ADDRESS is :80 (plain HTTP) while the site is reached only through the owner's session manager tunnel. Set it to
 # the domain and Caddy gets and renews a certificate and redirects HTTP to HTTPS; "localhost" uses a local one.
 {$SITE_ADDRESS::80} {
 	encode gzip

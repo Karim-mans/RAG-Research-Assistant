@@ -114,11 +114,16 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def health():
         # Healthy only once the index is loaded, so a deploy is not healthy until it can answer. A failed load is
         # retried on the next check; the error goes to the log, not to the caller.
+        # A probe never waits for a load in progress: it says unavailable at once rather than tie up a thread.
+        if not opening.acquire(blocking=False):
+            return JSONResponse({"status": "unavailable", "index": index.name}, status_code=503)
         try:
-            collection()
+            open_once()
         except Exception:
             logger.exception("The %s index could not be loaded", index.name)
             return JSONResponse({"status": "unavailable", "index": index.name}, status_code=503)
+        finally:
+            opening.release()
         return {"status": "ok", "index": index.name}
 
     return app
