@@ -23,8 +23,11 @@ from scripts.deploy import bundle
 from scripts.ingestion.collectors import bls, eia_news, fed, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
+from scripts.retrieval.index import public_corpus_path
 
 TODAY = date(2026, 12, 14)
+# The fake collectors save EIA news only, so the fixed list's other publishers would find nothing.
+SANITY_SEARCHES = [{"publisher": "eia_news", "query": "Henry Hub prices"}]
 
 
 class FixedVectors(EmbeddingFunction):
@@ -99,8 +102,12 @@ class DailyRunTest(unittest.TestCase):
         for fake in self.collectors.patches():
             self.enterContext(fake)
 
+    def steps(self, day=TODAY):
+        return daily.Steps(self.paths, today=day, embedder=FixedVectors(), summary_client=summary_client(),
+                           sanity_searches=SANITY_SEARCHES)
+
     def run_daily(self, day=TODAY, **overrides):
-        steps = daily.Steps(self.paths, today=day, embedder=FixedVectors(), summary_client=summary_client())
+        steps = self.steps(day)
         for name, replacement in overrides.items():
             setattr(steps, name, replacement)
         with redirect_stdout(io.StringIO()):
@@ -170,6 +177,48 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(list((self.paths.bundle_root / "bundles").iterdir()),
                          [self.paths.bundle_root / "bundles" / first["version"]])
 
+    def test_a_failed_check_leaves_the_previous_index_served_and_names_the_check(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        first = self.run_daily()
+        self.collectors.articles.append(article(date(2026, 12, 15), "2", "Storage fell for a third week."))
+        steps = self.steps(date(2026, 12, 15))
+        build = steps.public_index
+
+        def public_index_with_changed_text():
+            built = build()
+            corpus = public_corpus_path(self.paths.archive)
+            with closing(sqlite3.connect(corpus)) as db, db:
+                db.execute("UPDATE passages SET text = text || ' Revised.' WHERE text LIKE '%Henry Hub%'")
+            return built
+
+        steps.public_index = public_index_with_changed_text
+        with redirect_stdout(io.StringIO()):
+            record = daily.run(steps)
+
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], first["version"])
+        check = next(step for step in record["steps"] if step["step"] == "check")
+        self.assertEqual(check["outcome"], "failed")
+        self.assertEqual(check["failed_check"], "existing_passages")
+        self.assertEqual(record["steps"][-1], {"step": "switch", "outcome": "not run"})
+
+    def test_a_summary_written_a_day_late_does_not_block_the_next_switch(self):
+        # A summary the model gets wrong is skipped and retried the next day, which adds a heading line to passages
+        # already served; their citable text is unchanged, so serving them must go on.
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        steps = self.steps()
+        steps.summary_client = SimpleNamespace(responses=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(output_text="")))
+        with redirect_stdout(io.StringIO()):
+            first = daily.run(steps)
+        second = self.run_daily(date(2026, 12, 15))
+
+        self.assertEqual(first["status"], "succeeded")
+        self.assertEqual(second["status"], "succeeded", second["steps"])
+        with closing(sqlite3.connect(bundle.served(self.paths.bundle_root).corpus)) as db:
+            texts = [row[0] for row in db.execute("SELECT text FROM passages")]
+        self.assertTrue(any("Summary: EIA expects Henry Hub prices" in text for text in texts))
+
     def test_a_collector_failure_stops_the_run_before_the_index_is_rebuilt(self):
         self.collectors.fail = "ons"
         record = self.run_daily()
@@ -191,6 +240,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertIn("document_summaries", record["steps"][2]["error"])
 
     def test_a_coverage_failure_after_the_switch_does_not_mark_the_served_run_failed(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
         with patch.object(daily, "coverage", side_effect=sqlite3.OperationalError("database is locked")):
             record = self.run_daily()
         self.assertEqual(record["status"], "succeeded")
