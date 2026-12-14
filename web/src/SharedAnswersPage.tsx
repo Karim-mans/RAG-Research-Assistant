@@ -1,0 +1,35 @@
+import { useEffect, useState } from "react";
+import { fetchSharedAnswers } from "./api";
+import { sharePath } from "./ShareLink";
+import { SiteFooter } from "./SiteFooter";
+import type { SharedListEntry } from "./types";
+
+/** The answers shared for browsing, newest first, each opening its shared link. Open to every visitor, capped or not. */
+export function SharedAnswersPage() {
+  const [answers, setAnswers] = useState<SharedListEntry[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    fetchSharedAnswers().then(setAnswers, () => setFailed(true));
+  }, []);
+
+  return (
+    <main>
+      <h1>Shared answers</h1>
+      <p className="intro">Questions others have asked, with their verified answers. Every claim cites its source.</p>
+      {failed && <p role="alert" className="notice">The shared answers could not be loaded. Please try again later.</p>}
+      {answers?.length === 0 && <p>No answers have been shared yet.</p>}
+      {answers && answers.length > 0 && (
+        <ul className="shared-answers" aria-label="Shared answers">
+          {answers.map((answer) => (
+            <li key={answer.id}>
+              <a href={sharePath(answer.id)}>{answer.question}</a>
+              <span className="date"> · {answer.answered_at.slice(0, 10)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <SiteFooter />
+    </main>
+  );
+}
