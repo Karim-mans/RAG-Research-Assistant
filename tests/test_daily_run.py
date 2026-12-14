@@ -1,0 +1,242 @@
+"""The daily run: back up, collect each daily source from its checkpoint, rebuild the indexes, switch the served
+public index, and record the result.
+
+Collectors are fakes that save hand-written documents, the embedder returns fixed vectors and the summary model is a
+stub, so nothing leaves the machine. Everything else (export, keyword index, public index, bundle) is the real code.
+"""
+
+from contextlib import closing, redirect_stdout
+from datetime import date
+import io
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from chromadb.api.types import EmbeddingFunction
+
+from scripts.daily import run as daily
+from scripts.deploy import bundle
+from scripts.ingestion.collectors import bls, eia_news, fed, ons
+from scripts.ingestion.common import document
+from scripts.ingestion.storage import prepare_database
+
+TODAY = date(2026, 12, 14)
+
+
+class FixedVectors(EmbeddingFunction):
+    """A stand-in for the OpenAI embedder: a vector from the text's length, so nothing is sent anywhere."""
+
+    def __init__(self):
+        pass
+
+    def __call__(self, input):
+        return [[float(len(text) % 7 + 1), 1.0, float(len(text) % 3)] for text in input]
+
+    @staticmethod
+    def name():
+        return "fixed-vectors"
+
+    def get_config(self):
+        return {}
+
+    @staticmethod
+    def build_from_config(config):
+        return FixedVectors()
+
+
+def summary_client():
+    reply = SimpleNamespace(output_text="EIA expects Henry Hub prices to rise this winter as storage falls.")
+    return SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: reply))
+
+
+def article(day, slug, text):
+    doc = document("eia_news", f"https://www.eia.gov/todayinenergy/detail.php?id={slug}", f"Article {slug}", day,
+                   "news_article")
+    doc["paragraphs"] = [text]
+    return doc
+
+
+class Collectors:
+    """Fake collectors for the four daily sources: each records the window it was asked for; EIA news saves the
+    articles queued for it that fall inside the window."""
+
+    def __init__(self):
+        self.windows = {}
+        self.articles = []
+        self.fail = None
+
+    def patches(self):
+        return [patch.object(module, "collect", self.collector(name))
+                for name, module in {"eia_news": eia_news, "ons": ons, "bls": bls, "fed": fed}.items()]
+
+    def collector(self, source):
+        def collect(run):
+            self.windows.setdefault(source, []).append((run.since, run.until))
+            if self.fail == source:
+                raise OSError("publisher unreachable")
+            if source == "eia_news":
+                for doc in self.articles:
+                    if run.includes(date.fromisoformat(doc["published_on"])):
+                        run.save(doc, b"<html>saved page</html>")
+        return collect
+
+
+class DailyRunTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = root / "data" / "eia.sqlite3"
+        archive.parent.mkdir()
+        with closing(sqlite3.connect(archive)) as db:
+            prepare_database(db)
+            with db:
+                db.execute("INSERT INTO source_refresh_state VALUES ('eia_news', '2026-12-10')")
+        self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served")
+        self.collectors = Collectors()
+        for fake in self.collectors.patches():
+            self.enterContext(fake)
+
+    def run_daily(self, day=TODAY, **overrides):
+        steps = daily.Steps(self.paths, today=day, embedder=FixedVectors(), summary_client=summary_client())
+        for name, replacement in overrides.items():
+            setattr(steps, name, replacement)
+        with redirect_stdout(io.StringIO()):
+            return daily.run(steps)
+
+    def checkpoint(self, source):
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            row = db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
+        return row and row[0]
+
+    def test_a_run_collects_from_the_last_successful_date_and_serves_the_new_public_index(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise."),
+                                    article(date(2026, 12, 1), "0", "Before the checkpoint, so not collected.")]
+        record = self.run_daily()
+
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual(self.collectors.windows["eia_news"], [(date(2026, 12, 10), TODAY)])
+        self.assertEqual(self.checkpoint("eia_news"), TODAY.isoformat())
+        self.assertEqual(record["added"]["eia_news"]["documents"], 1)
+        self.assertEqual([step["step"] for step in record["steps"]], list(daily.STEPS))
+        self.assertTrue(all(step["outcome"] == "ok" for step in record["steps"]))
+        self.assertEqual(record["coverage"]["eia_news"]["latest_release"], "2026-12-12")
+        self.assertEqual(record["coverage"]["eia_news"]["collected_through"], TODAY.isoformat())
+
+        served = bundle.served(self.paths.bundle_root)
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], record["version"])
+        with closing(sqlite3.connect(served.corpus)) as db:
+            texts = [row[0] for row in db.execute("SELECT text FROM passages")]
+        self.assertTrue(any("Henry Hub prices are expected to rise." in text for text in texts))
+
+        saved = json.loads((self.paths.records / f"{record["version"]}.json").read_text())
+        self.assertEqual(saved, record)
+        backups = list(self.paths.backups.glob("*-before-daily.sqlite3"))
+        self.assertEqual(len(backups), 1)
+
+    def test_the_next_day_picks_up_from_the_checkpoint_and_collects_nothing_twice(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        first = self.run_daily()
+        self.collectors.articles.append(article(date(2026, 12, 15), "2", "Storage fell for a third week."))
+        second = self.run_daily(date(2026, 12, 15))
+
+        self.assertEqual(self.collectors.windows["eia_news"][1], (TODAY, date(2026, 12, 15)))
+        self.assertEqual(second["added"]["eia_news"]["documents"], 1)
+        embedded = next(step["detail"] for step in second["steps"] if step["step"] == "embed")
+        self.assertEqual(embedded["embedded"], 1)  # only the new article's passage
+        self.assertEqual(bundle.status(self.paths.bundle_root), {"current": second["version"], "previous": first["version"]})
+
+    def test_a_run_that_fails_midway_leaves_the_served_index_untouched(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
+        first = self.run_daily()
+        served_before = bundle.status(self.paths.bundle_root)
+
+        def embed():
+            raise RuntimeError("embedding service unavailable")
+
+        record = self.run_daily(date(2026, 12, 15), embed=embed)
+
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(bundle.status(self.paths.bundle_root), served_before)
+        self.assertEqual(served_before["current"], first["version"])
+        outcomes = {step["step"]: step["outcome"] for step in record["steps"]}
+        self.assertEqual(outcomes["embed"], "failed")
+        self.assertIn("embedding service unavailable", next(s["error"] for s in record["steps"] if s["step"] == "embed"))
+        self.assertTrue(all(outcomes[step] == "not run" for step in ("public_index", "switch")))
+        self.assertNotIn("coverage", record)
+        self.assertTrue((self.paths.records / f"{record["version"]}.json").is_file())
+        self.assertEqual(list((self.paths.bundle_root / "bundles").iterdir()),
+                         [self.paths.bundle_root / "bundles" / first["version"]])
+
+    def test_a_collector_failure_stops_the_run_before_the_index_is_rebuilt(self):
+        self.collectors.fail = "ons"
+        record = self.run_daily()
+
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(record["steps"][1]["step"], "collect")
+        self.assertEqual(record["steps"][1]["outcome"], "failed")
+        self.assertIn("ons", record["steps"][1]["error"])
+        self.assertNotIn("current", {k for k, v in bundle.status(self.paths.bundle_root).items() if v})
+        self.assertIsNone(self.checkpoint("ons"))
+
+    def test_a_step_that_exits_is_recorded_as_failed(self):
+        def summarize():
+            raise SystemExit("The archive has no document_summaries table.")
+
+        record = self.run_daily(summarize=summarize)
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(record["steps"][2]["outcome"], "failed")
+        self.assertIn("document_summaries", record["steps"][2]["error"])
+
+    def test_a_coverage_failure_after_the_switch_does_not_mark_the_served_run_failed(self):
+        with patch.object(daily, "coverage", side_effect=sqlite3.OperationalError("database is locked")):
+            record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], record["version"])
+        self.assertIn("database is locked", record["coverage"]["error"])
+
+    def test_an_interrupted_run_is_still_recorded(self):
+        def collect():
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_daily(collect=collect)
+        (saved,) = self.paths.records.glob("*.json")
+        self.assertEqual(json.loads(saved.read_text())["status"], "interrupted")
+        self.assertIsNone(bundle.status(self.paths.bundle_root)["current"])
+
+    def test_the_archive_is_backed_up_before_collection_changes_it(self):
+        backups_seen = []
+
+        def collect():
+            backups_seen.extend(self.paths.backups.glob("*-before-daily.sqlite3"))
+            raise OSError("stop here")
+
+        self.run_daily(collect=collect)
+        self.assertEqual(len(backups_seen), 1)
+        with closing(sqlite3.connect(backups_seen[0])) as db:
+            self.assertEqual(db.execute("SELECT through_date FROM source_refresh_state").fetchone()[0], "2026-12-10")
+
+    def test_old_daily_backups_are_pruned(self):
+        self.paths.backups.mkdir(parents=True)
+        for day in range(1, 10):
+            (self.paths.backups / f"eia-daily-202612{day:02d}T000000Z-before-daily.sqlite3").write_bytes(b"")
+        (self.paths.backups / "eia-20261203T203136Z-before-schema-5.sqlite3").write_bytes(b"")
+        self.run_daily(collect=self.stop)
+        kept = sorted(p.name for p in self.paths.backups.iterdir())
+        self.assertEqual(len([name for name in kept if name.endswith("-before-daily.sqlite3")]), daily.KEEP_BACKUPS)
+        self.assertIn("eia-20261203T203136Z-before-schema-5.sqlite3", kept)
+
+    def stop(self):
+        raise OSError("stop after the backup")
+
+    def test_a_second_run_cannot_start_while_one_holds_the_archive(self):
+        with daily.archive_lock(self.paths.archive):
+            with self.assertRaises(daily.Busy):
+                self.run_daily()
+
+
+if __name__ == "__main__":
+    unittest.main()
