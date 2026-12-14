@@ -6,6 +6,8 @@ import os
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
+from scripts.gateway import openai_endpoint
+
 load_dotenv()
 
 ANSWER_MODEL = "gpt-6-luna"
@@ -51,15 +53,23 @@ def as_of_date(day=None):
     return day if isinstance(day, date) else date.fromisoformat(day)
 
 
-llm = ChatOpenAI(
-    model=ANSWER_MODEL,
-    api_key=lambda: os.environ["OPENAI_API_KEY"],
-    base_url="https://api.openai.com/v1",
-    output_version="responses/v1",
-    store=False,
-    cache=False,
-    include=["reasoning.encrypted_content"],
-    # Reasoning counts toward this cap. A first search that lists several parts and months can run past
-    # 1,800. Only the tokens used are billed.
-    max_tokens=4000,
-)
+def chat_model(env=os.environ):
+    """The answer model, called at OpenAI or, with RAG_GATEWAY_URL set, through the gateway (scripts/gateway.py)."""
+    base_url, key_setting = openai_endpoint(env)
+    return ChatOpenAI(
+        model=ANSWER_MODEL,
+        api_key=lambda: env[key_setting],
+        base_url=base_url,
+        output_version="responses/v1",
+        store=False,
+        cache=False,
+        include=["reasoning.encrypted_content"],
+        # Reasoning counts toward this cap. A first search that lists several parts and months can run past
+        # 1,800. Only the tokens used are billed.
+        max_tokens=4000,
+        # Each reply's headers carry the gateway's cost of the call (read in nodes.decide and the scope check).
+        include_response_headers=True,
+    )
+
+
+llm = chat_model()

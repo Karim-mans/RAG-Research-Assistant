@@ -1,6 +1,7 @@
 """The event store, offline: one event per question, read from fixture saved runs, with an anonymised visitor ID."""
 
 import hashlib
+import sqlite3
 import time
 import unittest
 
@@ -11,6 +12,11 @@ from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, refusal_run
 
 KEY = "test-visitor-key"
+# The events table as dashboard 01 created it, before costs by model (2026-12-14).
+SCHEMA_BEFORE_COSTS = """CREATE TABLE events (id INTEGER PRIMARY KEY, event TEXT NOT NULL, at TEXT NOT NULL,
+    visitor TEXT NOT NULL, ask_id TEXT, run_id TEXT, question TEXT, outcome TEXT NOT NULL, refusal_kind TEXT,
+    error TEXT, seconds REAL, steps TEXT, input_tokens INTEGER, cached_tokens INTEGER, output_tokens INTEGER,
+    cost_usd REAL, models TEXT, escalated TEXT)"""
 
 
 class VisitorIdTests(unittest.TestCase):
@@ -129,8 +135,34 @@ class QuestionEventTests(EventCase):
         self.ask(client)
         [event] = self.events()
         self.assertEqual((event["escalated"], event["models"]), ("citation_repair", ["gpt-6-luna", "gpt-6-sol"]))
-        # gpt-6-sol has no price yet, so the cost is unknown rather than understated.
-        self.assertIsNone(event["cost_usd"])
+        # gpt-6-sol has no price and no gateway cost: the event keeps what is known and counts the call it could not price.
+        self.assertAlmostEqual(event["cost_usd"], 0.00096)
+        self.assertEqual(event["unpriced_calls"], 1)
+
+    def test_the_events_cost_is_the_sum_of_its_calls_costs_by_model(self):
+        run = timed_run()
+        run.model_call_log[0]["cost_usd"] = 0.002  # reported by the gateway; the second call is estimated: $0.00025
+        run.service_call_log = [
+            {"kind": "embedding", "model": "text-embedding-3-small", "cost_usd": 0.000001, "cost_source": "estimate"},
+            {"kind": "rerank", "model": "rerank-v5.0-pro", "cost_usd": 0.0004, "cost_source": "gateway"},
+            {"kind": "rerank", "model": "rerank-v5.0-pro", "cost_usd": 0.0003, "cost_source": "gateway"}]
+        client = self.client(FakeAssistant(run))
+        self.ask(client)
+        [event] = self.events()
+        self.assertEqual(event["cost_by_model"], {"gpt-6-luna": 0.00225, "text-embedding-3-small": 0.000001,
+                                                  "rerank-v5.0-pro": 0.0007})
+        self.assertAlmostEqual(event["cost_usd"], 0.002951)
+        self.assertEqual(event["unpriced_calls"], 0)
+
+    def test_a_store_from_before_costs_by_model_gains_the_new_columns_and_keeps_its_rows(self):
+        path = self.folder / "events.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.execute(SCHEMA_BEFORE_COSTS)
+            db.execute("INSERT INTO events (event, at, visitor, outcome) VALUES ('question', '2026-12-13', 'A', 'refusal')")
+        store = EventStore(path)
+        store.record_capped("B", "q", "visitor_limit")
+        self.assertEqual([(e["visitor"], e["cost_by_model"], e["unpriced_calls"]) for e in store.events()],
+                         [("A", None, None), ("B", None, None)])
 
     def test_the_event_store_holds_no_address(self):
         client = self.client(FakeAssistant(timed_run()))

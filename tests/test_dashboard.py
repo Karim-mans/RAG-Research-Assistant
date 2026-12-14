@@ -1,6 +1,8 @@
 """The dashboard's API, offline: figures computed from a fixture event store, and refusal without the password."""
 
+import json
 import sqlite3
+from unittest.mock import patch
 
 from api.config import from_environment
 from api.dashboard import PASSWORD_HEADER
@@ -19,12 +21,13 @@ class DashboardCase(ApiCase):
         return super().client(FakeAssistant(), event_store=self.store,
                               **{"dashboard_password": PASSWORD, **settings})
 
-    def add(self, at, visitor, outcome="cited_answer", event="question"):
+    def add(self, at, visitor, outcome="cited_answer", event="question", cost=None, by_model=None, unpriced=None):
         """One fixture event: the store's own schema, written directly so each row has a chosen time."""
         EventStore(self.store)
         with sqlite3.connect(self.store) as db:
-            db.execute("INSERT INTO events (event, at, visitor, outcome) VALUES (?, ?, ?, ?)",
-                       (event, at, visitor, outcome))
+            db.execute("INSERT INTO events (event, at, visitor, outcome, cost_usd, cost_by_model, unpriced_calls) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (event, at, visitor, outcome, cost, json.dumps(by_model) if by_model else None, unpriced))
 
     def dashboard(self, client, password=PASSWORD):
         response = client.get("/api/dashboard", headers={PASSWORD_HEADER: password})
@@ -86,6 +89,37 @@ class FigureTests(DashboardCase):
         self.assertEqual([d["outcomes"] for d in dashboard["days"]],
                          [{**zero, "cited_answer": 2, "refusal": 1}, {**zero, "evidence_gap": 1, "error": 1},
                           zero, {**zero, "cited_answer": 2, "capped": 1}])
+
+
+class MoneyTests(DashboardCase):
+    def add_fixture_spend(self):
+        # 12 Dec: one answer. 13 Dec: two answers (one call unpriced), a capped question and an error with no run.
+        self.add("2026-12-12T09:00:00+00:00", "A", cost=0.004, by_model={"gpt-6-luna": 0.003, "rerank-v5.0-pro": 0.001},
+                 unpriced=0)
+        self.add("2026-12-13T09:00:00+00:00", "A", cost=0.002, by_model={"gpt-6-luna": 0.002}, unpriced=0)
+        self.add("2026-12-13T10:00:00+00:00", "B", "refusal", cost=0.006,
+                 by_model={"gpt-6-luna": 0.005, "rerank-v5.0-pro": 0.001}, unpriced=1)
+        self.add("2026-12-13T11:00:00+00:00", "C", "capped")
+        self.add("2026-12-13T12:00:00+00:00", "D", "error", event="error")
+
+    def test_spend_cost_per_question_and_spend_by_model_per_day_match_a_hand_count(self):
+        self.add_fixture_spend()
+        days = self.dashboard(self.client())["days"]
+        self.assertEqual([(d["day"], d["spend_usd"], d["questions_costed"], d["cost_per_question_usd"],
+                           d["spend_by_model"], d["unpriced_calls"]) for d in days],
+                         [("2026-12-12", 0.004, 1, 0.004, {"gpt-6-luna": 0.003, "rerank-v5.0-pro": 0.001}, 0),
+                          # A capped question and a run that raised cost nothing and are not averaged in.
+                          ("2026-12-13", 0.008, 2, 0.004, {"gpt-6-luna": 0.007, "rerank-v5.0-pro": 0.001}, 1)])
+
+    def test_today_is_the_current_utc_day_even_before_its_first_question(self):
+        self.add_fixture_spend()
+        client = self.client()
+        with patch("api.dashboard.utc_today", return_value="2026-12-13"):
+            self.assertEqual(self.dashboard(client)["today"]["spend_usd"], 0.008)
+        with patch("api.dashboard.utc_today", return_value="2026-12-14"):
+            today = self.dashboard(client)["today"]
+        self.assertEqual((today["day"], today["spend_usd"], today["cost_per_question_usd"], today["spend_by_model"]),
+                         ("2026-12-14", 0, None, {}))
 
 
 class ReadOnlyTests(DashboardCase):

@@ -71,7 +71,17 @@ export type Source = {
 };
 
 // One day of the dashboard (api/dashboard.py): use, and the count of each outcome kind.
-export type DashboardDay = {
+// What a day's questions cost, in dollars; a capped question or a run that raised costs nothing and is not averaged in.
+export type Money = {
+  spend_usd: number;
+  questions_costed: number;
+  cost_per_question_usd: number | null;
+  spend_by_model: Record<string, number>;
+  // Calls neither the gateway nor a price list could cost, left out of spend_usd.
+  unpriced_calls: number;
+};
+
+export type DashboardDay = Money & {
   day: string;
   questions: number;
   visitors: number;
@@ -79,4 +89,4 @@ export type DashboardDay = {
   outcomes: Record<string, number>;
 };
 
-export type Dashboard = { outcome_kinds: string[]; days: DashboardDay[] };
+export type Dashboard = { outcome_kinds: string[]; days: DashboardDay[]; today: Money & { day: string } };
