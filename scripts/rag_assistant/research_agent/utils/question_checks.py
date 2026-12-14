@@ -8,6 +8,7 @@ search. Each refusal is a named outcome on the saved run, so refusals can be cou
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as Pending
 from dataclasses import dataclass
+import logging
 from time import perf_counter
 from typing import Literal
 
@@ -70,6 +71,8 @@ OUT_OF_SCOPE = ("Sorry, that request is outside what this assistant does: it ans
 # How long the run waits for the verdict once its first search is done (by then the check has usually answered).
 SCOPE_WAIT_SECONDS = 10
 
+logger = logging.getLogger(__name__)
+
 
 class ScopeVerdict(BaseModel):
     verdict: Literal["in_scope", "out_of_scope"]
@@ -107,6 +110,7 @@ def scope_verdict(pending: Future, wait: float) -> dict:
     except Pending:
         return {"verdict": "timed_out"}
     except Exception as error:  # noqa: BLE001 - any failure of the check lets the run go on
+        logger.warning("Scope check failed (%s); the run goes on", type(error).__name__)
         return {"verdict": "failed", "error": type(error).__name__}
     if result.get("verdict") not in ("in_scope", "out_of_scope"):
         return {"verdict": "failed", "error": "unknown verdict"}
