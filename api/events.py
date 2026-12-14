@@ -10,7 +10,7 @@ Writing an event never fails the visitor's question: an error is logged, without
 """
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import logging
 from pathlib import Path
@@ -143,6 +143,15 @@ class EventStore:
         except Exception as error:
             # The type only: the message of a failed insert can quote the row, question included.
             logger.error("Could not record a %s event: %s", event.get("outcome"), type(error).__name__)
+
+    def spent(self, day: date) -> float:
+        """The dollars the questions ended on a UTC day cost: the spend cap's measure when there is no gateway
+        (api/spend.py). Feedback's investigations and retries are not in the events, so they are not counted."""
+        start, end = day.isoformat(), (day + timedelta(days=1)).isoformat()
+        with self._connect() as db:
+            # `at` is an ISO time in UTC (_now), so it sorts with the bare dates.
+            return db.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM events WHERE at >= ? AND at < ?",
+                              (start, end)).fetchone()[0]
 
     def events(self) -> list[dict]:
         """Every event, oldest first, with the JSON columns read back."""
