@@ -132,10 +132,10 @@ export async function fetchSources(): Promise<Source[]> {
   return (await response.json()).sources;
 }
 
-/** The dashboard's figures, or null if the password is refused. The password goes in a header, never in the URL. */
 /** Thrown while the dashboard is locked after too many wrong passwords; its message is the API's. */
 export class DashboardLocked extends Error {}
 
+/** The dashboard's figures, or null if the password is refused. The password goes in a header, never in the URL. */
 export async function fetchDashboard(password: string): Promise<Dashboard | null> {
   const response = await fetch("/api/dashboard", { headers: { "X-Dashboard-Password": password } });
   if (response.status === 401) return null;

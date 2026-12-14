@@ -29,9 +29,10 @@ logger = logging.getLogger(__name__)
 
 PASSWORD_HEADER = "X-Dashboard-Password"
 REFUSED = "The dashboard needs its password."
-LOCKED = "Too many wrong passwords. The dashboard is locked for ten minutes."
+LOCKED = "Too many wrong passwords. The dashboard is locked for a few minutes; try again later."
 WRONG_PASSWORDS = 5  # within GUESS_WINDOW_SECONDS lock the dashboard (Karim's default, 2026-12-14)
-GUESS_WINDOW_SECONDS = LOCKOUT_SECONDS = 10 * 60
+GUESS_WINDOW_SECONDS = 10 * 60
+LOCKOUT_SECONDS = 10 * 60
 
 
 def allowed(request: Request, password: str | None) -> bool:
