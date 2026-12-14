@@ -42,11 +42,16 @@ const example = {
   message: null,
 };
 
+const NOTICE =
+  "Questions and feedback are stored for 90 days to improve the service, with no account and no IP address kept.";
+
 test("the first page shows the question box, a worked example, how it works and what is stored", async () => {
   stubApi(vi.fn(), example);
   render(<App />);
   expect(screen.getByLabelText(/your question/i)).toBeInTheDocument();
-  expect(screen.getByText(/kept for 90 days/i)).toBeInTheDocument();
+  // The one-line notice sits right under the question box.
+  const notice = screen.getByText(NOTICE);
+  expect(screen.getByLabelText(/your question/i).closest("form")?.nextElementSibling).toBe(notice);
   expect(screen.getByRole("heading", { name: /how it works/i })).toBeInTheDocument();
   expect(await screen.findByText(example.question)).toBeInTheDocument();
   expect(screen.getByText("Working gas in storage fell by 300 Bcf.")).toBeInTheDocument();
