@@ -1,5 +1,5 @@
 """The public site's API: ask a question, follow its progress and answer as a stream, fetch it by ID, read a
-shared answer or the first page's worked example, list the sources, and a health check.
+shared answer or the first page's worked example, list the shared answers, list the sources, and a health check.
 
 A question runs through `run_question` alone, the answering step: no judge review and no automatic
 investigation or retry (those follow a visitor's feedback). Runs are answered on threads of this one process,
@@ -25,7 +25,7 @@ from scripts.deploy.bundle import served_index
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
 from scripts.retrieval.index import named_index
 
-from .answer import answer_view
+from .answer import answer_view, shared_view
 from .config import Settings, from_environment
 from .events import EventStore
 from .progress import Channel, Progress
@@ -39,6 +39,14 @@ BUSY = "The assistant is busy answering other questions. Please try again shortl
 FAILED = "Something went wrong while answering this question. Please try again later."
 NO_SHARED_ANSWER = "No shared answer has this ID."
 NO_EXAMPLE = "No example answer is set."
+CAPPED = ("You have used today's questions. You can still browse the answers others have shared, "
+          "and ask again tomorrow.")
+
+
+def capped_reply() -> JSONResponse:
+    """The reply to a question (or feedback) refused by a daily limit; the page shows it with a link to the shared
+    answers. The limits that send it are spec 4's."""
+    return JSONResponse({"status": "capped", "message": CAPPED}, status_code=429)
 
 
 class Question(BaseModel):
@@ -183,11 +191,16 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         Only a cited answer is shared: a refusal, a declined question, a citation failure, or a run still working
         or failed reads as not found, like an unknown ID.
         """
-        entry = store.get(ask_id)
-        view = answer_view(entry.run) if entry and entry.status == "finished" else None
-        if view is None or view["kind"] != "answer":
+        view = shared_view(store.get(ask_id))
+        if view is None:
             return JSONResponse({"status": "not_found", "message": NO_SHARED_ANSWER}, status_code=404)
         return {"id": ask_id, **view}
+
+    @app.get("/api/answers")
+    def shared_list():
+        """The answers marked for browsing (python -m api.shared), newest first: open to every visitor, capped or not."""
+        return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
+                            for entry in store.shared() if shared_view(entry)]}
 
     @app.get("/api/sources")
     def list_sources():
