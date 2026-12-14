@@ -12,6 +12,7 @@ RAG_API_BUNDLE_ROOT, on the server, serves the public index from the bundle inst
 than from data/; RAG_API_ARCHIVE is then the full archive on the private disk, which lookups by reference read.
 RAG_API_DASHBOARD_PASSWORD is the dashboard's password (api/dashboard.py), held in the server's secrets; unset, the
 dashboard refuses every request.
+RAG_API_SPEND_CAP_USD is the global daily spend cap in dollars (api/spend.py), $2 by default.
 RAG_API_EXAMPLE_ANSWER is the share ID of the cited answer the first page shows as its worked example; unset, it shows none.
 """
 
@@ -20,6 +21,8 @@ import os
 from pathlib import Path
 
 from scripts.ingestion.storage import ROOT
+
+from .spend import DAILY_SPEND_CAP_USD
 from scripts.retrieval.index import INDEXES
 from scripts.retrieval.keyword import ARCHIVE
 
@@ -38,6 +41,7 @@ class Settings:
     archive: Path = ARCHIVE
     example_answer: str | None = None
     dashboard_password: str | None = field(default=None, repr=False)
+    spend_cap_usd: float = DAILY_SPEND_CAP_USD
 
     def __post_init__(self):
         if self.event_store is None:
@@ -45,6 +49,8 @@ class Settings:
         # Checked here so a wrong setting stops the API at start-up rather than at the first question.
         if self.index not in INDEXES:
             raise ValueError(f"RAG_API_INDEX must be one of: {', '.join(INDEXES)}; got {self.index!r}.")
+        if not self.spend_cap_usd > 0:
+            raise ValueError("RAG_API_SPEND_CAP_USD must be a number of dollars above 0.")
         if self.max_runs < 1:
             raise ValueError("RAG_API_MAX_RUNS must be at least 1.")
         # The public site counts returning visitors and limits each one per day, so its IDs must outlive a restart.
@@ -60,11 +66,14 @@ def from_environment(env=os.environ) -> Settings:
              "max_runs": env.get("RAG_API_MAX_RUNS"), "event_store": env.get("RAG_API_EVENT_STORE"),
              "visitor_key": env.get("RAG_API_VISITOR_KEY"), "bundle_root": env.get("RAG_API_BUNDLE_ROOT"),
              "archive": env.get("RAG_API_ARCHIVE"), "example_answer": env.get("RAG_API_EXAMPLE_ANSWER"),
-             "dashboard_password": env.get("RAG_API_DASHBOARD_PASSWORD")}
+             "dashboard_password": env.get("RAG_API_DASHBOARD_PASSWORD"),
+             "spend_cap_usd": env.get("RAG_API_SPEND_CAP_USD")}
     given = {key: value for key, value in given.items() if value}
     for path in ("run_store", "event_store", "bundle_root", "archive"):
         if path in given:
             given[path] = Path(given[path]).expanduser()
     if "max_runs" in given:
         given["max_runs"] = int(given["max_runs"])
+    if "spend_cap_usd" in given:
+        given["spend_cap_usd"] = float(given["spend_cap_usd"])
     return Settings(**given)

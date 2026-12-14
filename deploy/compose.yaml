@@ -21,6 +21,8 @@ services:
       RAG_API_ARCHIVE: /srv/rag/archive/eia.sqlite3
       RAG_API_RUN_STORE: /srv/rag/runs/runs.sqlite3
       RAG_API_MAX_RUNS: ${RAG_API_MAX_RUNS:-2}
+      # The global daily spend cap in dollars (api/spend.py).
+      RAG_API_SPEND_CAP_USD: ${RAG_API_SPEND_CAP_USD:-2}
       # The key that anonymises visitors' addresses: required, passed through, never given a value in a file.
       RAG_API_VISITOR_KEY: ${RAG_API_VISITOR_KEY:?Set RAG_API_VISITOR_KEY (a long random secret) before starting.}
       # The dashboard's password: passed through, never given a value in a file; unset, the dashboard refuses all.
