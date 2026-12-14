@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { sharedAnswerId } from "./ShareLink";
 import { SharedAnswerPage } from "./SharedAnswerPage";
 import { SourcesPage } from "./SourcesPage";
 import "./styles.css";
@@ -8,9 +9,8 @@ import "./styles.css";
 function Page() {
   const path = window.location.pathname;
   if (path === "/sources") return <SourcesPage />;
-  // A shared answer's link (ShareLink.sharePath).
-  const shared = path.match(/^\/answers\/([^/]+)\/?$/);
-  if (shared) return <SharedAnswerPage id={decodeURIComponent(shared[1])} />;
+  const shared = sharedAnswerId(path);
+  if (shared) return <SharedAnswerPage id={shared} />;
   return <App />;
 }
 

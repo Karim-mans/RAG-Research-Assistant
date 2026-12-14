@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { sharePath, sharedAnswerId } from "./ShareLink";
 import { SharedAnswerPage } from "./SharedAnswerPage";
 
 function reply(status: number, body: unknown) {
@@ -56,4 +57,12 @@ test("the shared answer has a copy-link control that copies its own link", async
   await user.click(await screen.findByRole("button", { name: /copy link/i }));
   expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/answers/ask-1`);
   expect(screen.getByRole("status")).toHaveTextContent(/link copied/i);
+});
+
+test("a share link's path reads back as its ID, and other paths as none", () => {
+  expect(sharedAnswerId(sharePath("ask-1"))).toBe("ask-1");
+  expect(sharedAnswerId("/answers/ask-1/")).toBe("ask-1");
+  expect(sharedAnswerId("/sources")).toBeNull();
+  expect(sharedAnswerId("/answers/")).toBeNull();
+  expect(sharedAnswerId("/answers/%E0")).toBe("%E0");
 });

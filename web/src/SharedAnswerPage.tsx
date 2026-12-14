@@ -3,9 +3,9 @@ import { fetchSharedAnswer } from "./api";
 import { AnswerView } from "./AnswerView";
 import { ShareLink } from "./ShareLink";
 import { SiteFooter } from "./SiteFooter";
-import type { Answer } from "./types";
+import type { SharedAnswer } from "./types";
 
-type Loaded = { status: "loading" } | { status: "found"; answer: Answer } | { status: "not_found" } | { status: "failed" };
+type Loaded = { status: "loading" } | { status: "found"; answer: SharedAnswer } | { status: "not_found" } | { status: "failed" };
 
 /** A shared answer, read by its ID: the question and its verified answer, with nothing run again. */
 export function SharedAnswerPage({ id }: { id: string }) {
