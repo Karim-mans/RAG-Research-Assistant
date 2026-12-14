@@ -12,7 +12,7 @@ export default defineConfig({
   use: { baseURL: "http://127.0.0.1:4173", channel: "chrome", trace: "off" },
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
-    { name: "phone", use: { ...devices["Pixel 7"], channel: "chrome" } },
+    { name: "phone", use: { ...devices["Pixel 7"] } },
   ],
   webServer: [
     {

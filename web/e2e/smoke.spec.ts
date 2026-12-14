@@ -4,17 +4,18 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 const SOURCE = "https://www.eia.gov/todayinenergy/detail.php?id=1";
+// The API's daily limit per visitor (DAILY_QUESTIONS in api/limits.py).
 const DAILY_QUESTIONS = 20;
 
-// Each test is its own visitor, so the daily limit one test uses up never reaches another. The local proxy forwards
-// this header and the fake API trusts it from there, as the real one does behind Caddy.
-function visitorAddress(info: TestInfo) {
-  const test = [...info.title].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 250, 0);
-  return `10.0.${info.project.name === "phone" ? 2 : 1}.${test + 1}`;
+// Each test is its own visitor (its own address per test and width), so the daily limit one test uses up never
+// reaches another. The local proxy forwards this header and the fake API trusts it from there, as the real one does
+// behind Caddy.
+function visitorAddress(info: TestInfo, visitor: number) {
+  return `10.0.${info.project.name === "phone" ? 2 : 1}.${visitor}`;
 }
 
-async function asVisitor(page: Page, info: TestInfo) {
-  await page.setExtraHTTPHeaders({ "X-Forwarded-For": visitorAddress(info) });
+async function asVisitor(page: Page, info: TestInfo, visitor: number) {
+  await page.setExtraHTTPHeaders({ "X-Forwarded-For": visitorAddress(info, visitor) });
   // Offline: the citation's source answers with a stand-in page, and anything else off this machine is refused.
   await page.context().route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) =>
     route.request().url() === SOURCE
@@ -29,13 +30,15 @@ async function ask(page: Page, question: string) {
 }
 
 test("a visitor asks, follows the answer's sources, shares it and gives feedback", async ({ page, context }, info) => {
-  await asVisitor(page, info);
+  await asVisitor(page, info, 1);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
 
   await ask(page, "How did US gas stocks change?");
   await expect(page.getByRole("list", { name: "Progress" })).toContainText("Reading the question");
+  // Nothing of the answer shows until its quotes have been checked.
   const answer = page.getByRole("article", { name: "Answer" });
+  await expect(answer).toHaveCount(0);
   await expect(answer).toContainText("Stocks rose 5%.");
   await expect(answer).toContainText("“rose 5 percent”");
   await expect(answer.getByText("No figure for March.")).toBeVisible();
@@ -68,7 +71,7 @@ test("a visitor asks, follows the answer's sources, shares it and gives feedback
 });
 
 test("a question missing its place is asked about once, then answered with the reply", async ({ page }, info) => {
-  await asVisitor(page, info);
+  await asVisitor(page, info, 2);
   await page.goto("/");
   await ask(page, "Why are food prices still going up?");
   const reply = page.getByLabel(/Which country or region/);
@@ -82,7 +85,7 @@ test("a question missing its place is asked about once, then answered with the r
 });
 
 test("a question outside the archive gets the out-of-scope message, with no link or feedback", async ({ page }, info) => {
-  await asVisitor(page, info);
+  await asVisitor(page, info, 3);
   await page.goto("/");
   await ask(page, "What will the weather be tomorrow?");
   const answer = page.getByRole("article", { name: "Answer" });
@@ -93,10 +96,10 @@ test("a question outside the archive gets the out-of-scope message, with no link
 });
 
 test("a visitor who has used today's questions is capped and can still browse shared answers", async ({ page, playwright }, info) => {
-  await asVisitor(page, info);
+  await asVisitor(page, info, 4);
   const api = await playwright.request.newContext({
     baseURL: "http://127.0.0.1:4173",
-    extraHTTPHeaders: { "X-Forwarded-For": visitorAddress(info) },
+    extraHTTPHeaders: { "X-Forwarded-For": visitorAddress(info, 4) },
   });
   for (let i = 0; i < DAILY_QUESTIONS; i++) {
     expect((await api.post("/api/questions", { data: { question: `Gas storage, question ${i}?` } })).status()).toBe(202);
