@@ -1,0 +1,122 @@
+"""Each daily collector parses pages saved from the live publisher on 2026-12-14 (tests/fixtures/collectors/)."""
+
+from contextlib import closing
+from datetime import date
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from scripts.ingestion.collectors import bls, eia_news, fed, ons
+from scripts.ingestion.common import Collection
+from scripts.ingestion.storage import asset_path, prepare_database
+
+
+SAMPLES = Path(__file__).parent / "fixtures" / "collectors"
+
+
+def saved_pages(source, pages):
+    """A reader that serves saved files by URL and refuses anything else, so no test reaches the network."""
+    def read(url):
+        if url not in pages:
+            raise AssertionError(f"No saved sample page for {url}")
+        return (SAMPLES / source / pages[url]).read_bytes()
+    return read
+
+
+class CollectorSampleTest(unittest.TestCase):
+    def test_fed_december_meeting_is_saved_once_although_email_links_change_per_request(self):
+        calendar = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+        statement = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm"
+        projections = "https://www.federalreserve.gov/monetarypolicy/fomcprojtabl20261209.htm"
+        pages = {calendar: "fomccalendars.htm", statement: "monetary20261209a.htm",
+                 projections: "fomcprojtabl20261209.htm"}
+        day = date(2026, 12, 9)
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            run = Collection(db, Path(tmp), day, day, saved_pages("fed", pages))
+            fed.collect(run)
+            # The site obfuscates email links with a key that changes on every request.
+            pages[statement] = "monetary20261209a.second.htm"
+            fed.collect(run)
+            self.assertEqual((run.processed, run.added), (4, 2))
+            saved = dict(db.execute("""SELECT document_json->>'$.metadata.document_type',
+                                              document_json->>'$.meeting_ended_on' FROM snapshots""").fetchall())
+            self.assertEqual(saved, {"policy_statement": "2026-12-09", "economic_projections": "2026-12-09"})
+            text = " ".join(db.execute("SELECT document_json->>'$.paragraphs' FROM snapshots "
+                                       "WHERE document_json->>'$.metadata.document_type'='policy_statement'").fetchone())
+            self.assertIn("Federal Open Market Committee", text)
+
+    def test_eia_news_archive_entry_is_read_as_a_dated_article(self):
+        archive = "https://www.eia.gov/todayinenergy/archive.php?my=2026"
+        article = "https://www.eia.gov/todayinenergy/detail.php?id=68584"
+        pages = {archive: "archive-2026.htm", article: "detail-68584.htm"}
+        day = date(2026, 12, 7)
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            run = Collection(db, Path(tmp), day, day, saved_pages("eia_news", pages))
+            eia_news.collect(run)
+            self.assertEqual((run.processed, run.added), (1, 1))
+            doc_id, title, published, paragraphs = db.execute(
+                """SELECT document_json->>'$.metadata.document_id', document_json->>'$.title',
+                          document_json->>'$.published_on', json_array_length(document_json, '$.paragraphs')
+                   FROM snapshots""").fetchone()
+            self.assertEqual((doc_id, published), ("eia_news:68584", "2026-12-07"))
+            self.assertTrue(title.startswith("Pacific Northwest refineries"))
+            self.assertGreater(paragraphs, 3)
+
+    def test_eia_news_feed_items_take_their_article_id_from_the_archive(self):
+        feed, archive = "https://www.eia.gov/rss/todayinenergy.xml", "https://www.eia.gov/todayinenergy/archive.php"
+        read = saved_pages("eia_news", {feed: "todayinenergy.xml", f"{archive}?my=2026": "archive-2026.htm"})
+        items = {stamp.date().isoformat(): url for stamp, _, url in eia_news.feed_articles(read, feed, archive)}
+        self.assertEqual(len(items), 18)
+        # The saved feed links the 25 November item to the 24 November article, and gives the 19 November item no ID.
+        self.assertEqual(items["2026-11-25"], f"{eia_news.ARTICLE}?id=68524")
+        self.assertEqual(items["2026-11-24"], f"{eia_news.ARTICLE}?id=68504")
+        self.assertTrue(items["2026-11-19"].removeprefix(f"{eia_news.ARTICLE}?id=").isdigit())
+
+    def test_bls_series_are_saved_from_the_api_responses(self):
+        api = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+        series = ("CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E")
+        pages = {f"{api}{code}?startyear=2025&endyear=2026": f"{code}.json" for code in series}
+        day = date(2026, 12, 10)
+        # bls.gov refuses this client and FRASER's catalogue does not answer it, so the release list is a stub
+        # whose one release falls outside the window; only the API responses are saved pages.
+        listing = b'<a href="/news.release/archives/cpi_11102026.htm">CPI for October 2026</a>'
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            saved = saved_pages("bls", pages)
+            read = lambda url: listing if url == "https://www.bls.gov/bls/news-release/cpi.htm" else saved(url)  # noqa: E731
+            run = Collection(db, Path(tmp), day, day, read)
+            bls.collect(run)
+            self.assertEqual((run.processed, run.files), (0, 3))
+            rows = db.execute("""SELECT metadata_json->>'$.series_id', local_path FROM source_assets
+                                 WHERE source_id='bls' ORDER BY 1""").fetchall()
+            self.assertEqual([code for code, _ in rows], list(series))
+            latest = json.loads(asset_path(rows[0][1], Path(tmp)).read_bytes())["Results"]["series"][0]["data"][0]
+            self.assertEqual((latest["year"], latest["periodName"]), ("2026", "November"))
+
+    def test_ons_listing_leads_to_the_october_bulletin_and_both_series(self):
+        base = "https://www.ons.gov.uk/economy/inflationandpriceindices"
+        pages = {f"{base}/bulletins/consumerpriceinflation/previousreleases": "previousreleases.htm",
+                 f"{base}/bulletins/consumerpriceinflation/october2026": "october2026.htm",
+                 f"{base}/timeseries/d7g7/mm23/data": "d7g7.json",
+                 f"{base}/timeseries/l55o/mm23/data": "l55o.json"}
+        day = date(2026, 11, 18)
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            run = Collection(db, Path(tmp), day, day, saved_pages("ons", pages))
+            ons.collect(run)
+            self.assertEqual((run.processed, run.added, run.files), (1, 1, 2))
+            doc_id, title, published, tables = db.execute(
+                """SELECT document_json->>'$.metadata.document_id', document_json->>'$.title',
+                          document_json->>'$.published_on', json_array_length(document_json, '$.tables')
+                   FROM snapshots""").fetchone()
+            self.assertEqual((doc_id, published), ("ons:october2026", "2026-11-18"))
+            self.assertIn("October 2026", title)
+            self.assertGreater(tables, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

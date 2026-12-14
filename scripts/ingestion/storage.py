@@ -77,14 +77,12 @@ def store_article(db, document, raw, *, retrieved_at=None):
         if latest:
             row_id, previous_hash, previous_json, previous_day = latest
             previous = json.loads(previous_json)
-            # Removing derived fields from a collector does not create a publisher revision.
+            # Removing derived fields from a collector does not create a publisher revision. The raw page is not
+            # compared: ONS and Fed pages carry a new script token on every request.
             if previous_hash != digest and metadata == previous:
-                same_raw = db.execute("SELECT document_json FROM snapshots WHERE id=? AND raw_html=?",
-                                      (row_id, raw)).fetchone()
-                if same_raw:
-                    saved = json.loads(same_raw[0])
-                    if all(k in saved and v == saved[k] for k, v in evidence.items()):
-                        return False
+                saved = json.loads(db.execute("SELECT document_json FROM snapshots WHERE id=?", (row_id,)).fetchone()[0])
+                if all(k in saved and v == saved[k] for k, v in evidence.items()):
+                    return False
             if previous_day == document["published_on"] and previous["published_at"]:
                 if not metadata["published_at"] or (metadata["published_at_source"] == "rss"
                                                     and previous["published_at_source"] == "article"):
