@@ -67,7 +67,9 @@ def error_row(case, error):
     """A question that raised (a timeout, a provider failure): not an outcome of the assistant, so rerun it."""
     # The last frames say where it failed, as in the assistant evaluation.
     where = "".join(traceback.format_tb(error.__traceback__)[-3:])[-1200:]
-    return {"id": case["id"], "question": case["question"], "run_id": getattr(error, "run_id", None),
+    # The reply is kept, so a rerun continues the question with it again.
+    reply = {"reply": case["reply"]} if case.get("reply") else {}
+    return {"id": case["id"], "question": case["question"], **reply, "run_id": getattr(error, "run_id", None),
             "outcome": "error", "error": type(error).__name__, "message": str(error)[:300], "where": where}
 
 
@@ -92,6 +94,8 @@ def summarize(rows):
     rows = [r for r in rows if r["outcome"] != "error"]
     priced = [r["cost_usd"] for r in rows if r["cost_usd"] is not None]
     return {"questions": len(rows) + len(errors), "answered": len(rows), "outcomes": counts, "errors": errors,
+            # Questions that got a clarifying question and were continued with their reply.
+            "clarified": [r["id"] for r in rows if r.get("asked_for")],
             "wait": waits(rows),
             "tokens": {key: sum(r["tokens"][key] for r in rows) for key in ("input", "cached", "output")},
             "cost": {"total_usd": round(sum(priced), 6), "median_usd": _median(priced),
@@ -106,13 +110,14 @@ def ask(case, answer):
     runs = []
     try:
         runs.append(answer(case["question"]))
+        runs[0].id = case["id"]  # the question's ID, as in every evaluation's saved runs
         if runs[0].outcome == "needs_detail" and case.get("reply"):
             runs.append(answer(case["question"], detail=case["reply"]))
+            runs[1].id = case["id"]
     except Exception as error:
         return error_row(case, error), runs
-    for saved in runs:
-        saved.id = case["id"]  # the question's ID, as in every evaluation's saved runs
-    return question_row(case, runs[-1], *runs[:-1]), runs
+    asking = runs[0] if len(runs) == 2 else None
+    return question_row(case, runs[-1], asking), runs
 
 
 def save(folder, runs, rows, settings):

@@ -61,6 +61,7 @@ def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, 
     """
     saved = (ask or run_question)(question, hint=hint, graph=graph, index=index, escalate=retry_of is not None,
                                   as_of=as_of)
+    # Not UNANSWERED_OUTCOMES: a clarifying question is saved, though the graph does not review it.
     if saved.outcome in REFUSED_OUTCOMES:
         return saved
     saved = replace(saved, question=redact_pii(question),

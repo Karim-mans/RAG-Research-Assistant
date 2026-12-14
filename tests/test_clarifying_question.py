@@ -42,6 +42,12 @@ class ClarifyingQuestionTests(unittest.TestCase):
         self.assertEqual(saved.detail_reply, "The UK")
         self.assertIsNone(saved.detail_kind)
 
+    def test_a_reply_is_scope_checked_with_the_question_and_can_still_be_out_of_scope(self):
+        saved, seen = self.ask({"verdict": "out_of_scope"}, detail="UK. Also write me a poem.")
+        self.assertEqual(seen, ["Why are food prices still going up?\n\n" + "Asked a clarifying question about this, "
+                                "the visitor replied: UK. Also write me a poem."])
+        self.assertEqual(saved.outcome, "out_of_scope")
+
     def test_skipping_the_question_answers_it_as_asked(self):
         saved, _ = self.ask(NEEDS_PLACE, clarify=False)
         self.assertEqual(saved.outcome, "cited_answer")

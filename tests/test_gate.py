@@ -87,9 +87,19 @@ class GateRunTests(unittest.TestCase):
         # The continued question's wait and model calls include the clarifying run's.
         self.assertEqual((rows[0]["asked_for"], rows[0]["reply"], rows[0]["seconds"]), ("place", "UK", 10.0))
         self.assertEqual(rows[0]["tokens"]["input"], 2000)
-        self.assertEqual(summary["outcomes"]["needs_detail"], 1)
+        self.assertEqual((summary["outcomes"]["needs_detail"], summary["clarified"]), (1, ["a"]))
         self.assertEqual([r.run_id for r in read_saved_runs(self.folder / "answers.jsonl")], ["a1", "a2", "b"])
         self.assertIn("Reply: UK", (self.folder / "review.md").read_text())
+
+    def test_a_reply_that_errors_is_rerun_with_its_reply(self):
+        case = {"id": "a", "question": "question a", "reply": "UK"}
+        run.run_gate([case], self.folder, FakeAnswer({"question a": saved("a1", outcome="needs_detail"),
+                                                      ("question a", "UK"): TimeoutError("slow")}))
+        self.assertEqual(read_saved_runs(self.folder / "answers.jsonl")[0].id, "a")
+        again = FakeAnswer({"question a": saved("a3", outcome="needs_detail"), ("question a", "UK"): saved("a4", cited=CITED)})
+        run.rerun_errors(self.folder, again)
+        self.assertEqual(again.asked, ["question a", ("question a", "UK")])
+        self.assertEqual(read_rows(self.folder / "results.jsonl")[0]["outcome"], "cited_answer")
 
     def test_waits_are_reported_per_step_and_in_total_with_the_median_against_the_target(self):
         answer = FakeAnswer({

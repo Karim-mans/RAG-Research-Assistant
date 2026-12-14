@@ -75,8 +75,10 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     fixed clarifying question, outcome needs_detail. `detail` is the visitor's reply to it: the original question
     is answered with the reply in the prompt and is never asked about again. The reply passes the same checks as a
     question and is redacted the same way. `clarify=False` answers the question as asked (the visitor skipped the
-    question). Either way, and on a retry, the default scope check is skipped: the question already passed one.
+    question): it already passed the scope check, so the default check is skipped, as on a retry. A reply is checked
+    again, with the question, since it adds words of the visitor's to the prompt.
     """
+    check_scope_by_default = not hint and (clarify or detail is not None)
     clarify = clarify and detail is None and not hint
     as_of = as_of_date(as_of)
     escalation = escalation_model()
@@ -89,17 +91,19 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         run.escalated = "retry" if retrying else None
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
-                             [seen, *callbacks], scope_check or (default_scope_check(client) if clarify else None), as_of, detail,
+                             [seen, *callbacks], scope_check or (default_scope_check(client) if check_scope_by_default else None), as_of, detail,
                              clarify)
         except Exception as error:
             error.run_id = run.run_id
             raise
+    asked_for = run.scope_check["detail"] if run.outcome == "needs_detail" else None
     # A cited passage no model call saw (a citation moved to a table row) is saved too, marked as not shown.
     seen.cited_unshown(answer.get("cited_evidence", {}))
     return SavedRun(
         run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
         outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check,
-        detail_reply=saved_question(detail) if detail else None, detail_kind=(run.scope_check or {}).get("detail") if run.outcome == "needs_detail" else None, cited=answer["cited"], trace=answer["trace"], tool_calls=answer["tool_calls"],
+        detail_kind=asked_for, detail_reply=saved_question(detail) if detail else None, cited=answer["cited"],
+        trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
@@ -139,7 +143,8 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     keywords = index.keywords if index.archive.is_file() and index.keywords.is_file() else None
 
     # Started before the graph, so the check overlaps the first decision and search instead of delaying them.
-    scope = start_scope_check(scope_check, redact_pii(question)) if scope_check else None
+    # The check reads the visitor's words (the question and any reply), without a retry's hint.
+    scope = start_scope_check(scope_check, redact_pii(retry_prompt(question, detail=detail))) if scope_check else None
     context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
                            scope, as_of, clarify)
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
