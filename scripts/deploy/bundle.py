@@ -4,10 +4,11 @@ A bundle is one tar file holding everything the app reads to answer from an inde
 citation viewer also reads), the current keyword index generation and one Chroma collection. Its manifest records
 the passage count, a digest of the passage IDs and the publishers, plus the tar file's size and digest. Where the
 app runs, bundles are unpacked under <root>/bundles/<version>; <root>/current points at the one being served and
-<root>/previous at the one before, kept for rollback. Older bundles are deleted after each switch.
+<root>/previous at the one before, kept for rollback. A switch deletes nothing, because a running process keeps
+the bundle it opened until it restarts; prune() deletes the others once the app has restarted.
 
 Nothing is served until it has been checked against its manifest. activate() is that step, so the daily index
-update (spec 6) can reuse it for an index it built in place.
+update can reuse it for an index it built in place.
 """
 
 from contextlib import closing
@@ -68,6 +69,7 @@ class Manifest:
     collection: str
     passage_count: int
     passage_ids_sha256: str  # of the sorted passage IDs, one per line
+    passage_text_sha256: str  # of "ID sha256(text)" for each passage, sorted by ID, one per line
     publishers: tuple
     bundle_bytes: int | None = None
     bundle_sha256: str | None = None
@@ -128,8 +130,8 @@ def _check_version(version):
         raise BundleError(f"Use letters, digits, '.', '_' and '-' in a version name, not {version!r}.")
 
 
-def _digest(ids):
-    return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()
+def _digest(lines):
+    return hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest()
 
 
 def _file_sha256(path):
@@ -140,37 +142,64 @@ def _file_sha256(path):
     return digest.hexdigest()
 
 
+@dataclass(frozen=True)
+class _Contents:
+    """What a part of an index holds: its passage IDs, and a digest of each passage's text by ID."""
+
+    texts: dict  # passage ID → sha256 of its text
+
+    @property
+    def count(self):
+        return len(self.texts)
+
+    @property
+    def ids_sha256(self):
+        return _digest(self.texts)
+
+    @property
+    def text_sha256(self):
+        return _digest(f"{key} {self.texts[key]}" for key in self.texts)
+
+
+def _contents(rows):
+    return _Contents({key: hashlib.sha256(text.encode()).hexdigest() for key, text in rows})
+
+
 def _corpus_contents(db):
-    ids = [row[0] for row in db.execute("SELECT id FROM passages")]
-    publishers = {row[0] for row in db.execute(
-        "SELECT DISTINCT r.source_id FROM passages JOIN releases r USING(snapshot_id)")}
-    return len(ids), _digest(ids), publishers
+    return _contents(db.execute("SELECT id, text FROM passages"))
 
 
-def _collection_ids(collection):
-    ids = []
-    while batch := collection.get(include=[], limit=BATCH, offset=len(ids))["ids"]:
-        ids.extend(batch)
-    return ids
+def _corpus_publishers(db):
+    return {row[0] for row in db.execute("SELECT DISTINCT r.source_id FROM passages JOIN releases r USING(snapshot_id)")}
+
+
+def _collection_contents(collection):
+    texts = {}
+    while (batch := collection.get(include=["documents"], limit=BATCH, offset=len(texts)))["ids"]:
+        texts.update(_contents(zip(batch["ids"], batch["documents"], strict=True)).texts)
+    return _Contents(texts)
 
 
 def describe(index, version):
     """The manifest of an index, after checking that its corpus, keyword index and collection hold the same passages."""
     with closing(open_corpus(index.corpus)) as db:
-        count, digest, publishers = _corpus_contents(db)
+        corpus, publishers = _corpus_contents(db), _corpus_publishers(db)
     with open_keyword_index(index.keywords) as (model, catalog):
-        keyword_count, keyword_digest, _ = _corpus_contents(catalog)
+        keywords = _corpus_contents(catalog)
         model_count = model.scores["num_docs"] if model is not None else 0
     collection = index.open_collection()
-    collection_ids = _collection_ids(collection)
-    for part, (n, d) in {"keyword index": (keyword_count, keyword_digest),
-                         "Chroma collection": (len(collection_ids), _digest(collection_ids))}.items():
-        if (n, d) != (count, digest):
-            raise BundleError(f"The {part} holds {n:,} passages and the corpus {count:,}, or their IDs differ.")
-    if model_count != count:
-        raise BundleError(f"The keyword model scores {model_count:,} passages and the corpus holds {count:,}.")
-    _check_vectors(collection, collection_ids)
-    return Manifest(version, index.collection, count, digest, tuple(sorted(publishers)))
+    vectors = _collection_contents(collection)
+    for part, contents in {"keyword index": keywords, "Chroma collection": vectors}.items():
+        if contents.ids_sha256 != corpus.ids_sha256:
+            raise BundleError(f"The {part} holds {contents.count:,} passages and the corpus {corpus.count:,}, "
+                              f"or their IDs differ.")
+        if contents.text_sha256 != corpus.text_sha256:
+            raise BundleError(f"The {part} and the corpus hold different text for the same passage IDs.")
+    if model_count != corpus.count:
+        raise BundleError(f"The keyword model scores {model_count:,} passages and the corpus holds {corpus.count:,}.")
+    _check_vectors(collection, list(vectors.texts))
+    return Manifest(version, index.collection, corpus.count, corpus.ids_sha256, corpus.text_sha256,
+                    tuple(sorted(publishers)))
 
 
 def _check_vectors(collection, ids):
@@ -230,6 +259,9 @@ def verify(directory, manifest, *, registry=REGISTRY):
         raise
     except Exception as error:  # a missing or unreadable part: the bundle is incomplete
         raise BundleError(f"Bundle {manifest.version} is incomplete or unreadable: {error!r}") from error
+    if found.passage_text_sha256 != manifest.passage_text_sha256 and \
+            found.passage_ids_sha256 == manifest.passage_ids_sha256:
+        raise BundleError(f"Bundle {manifest.version} holds the manifest's passage IDs, but their text differs.")
     expected = (manifest.passage_count, manifest.passage_ids_sha256, tuple(manifest.publishers))
     if (found.passage_count, found.passage_ids_sha256, found.publishers) != expected:
         raise BundleError(f"Bundle {manifest.version} holds {found.passage_count:,} passages of "
@@ -319,7 +351,7 @@ def _target(root, name):
 
 
 def switch(root, version):
-    """Serve an installed bundle; the one serving until now becomes the previous one. Older bundles are deleted."""
+    """Serve an installed bundle; the one serving until now becomes the previous one. Nothing is deleted."""
     _check_version(version)
     root = Path(root)
     if not (root / "bundles" / version / MANIFEST).is_file():
@@ -330,10 +362,21 @@ def switch(root, version):
     if current:
         _link(root, "previous", current)
     _link(root, "current", version)
-    keep = {version, current}
-    for old in (root / "bundles").iterdir():
+
+
+def prune(root):
+    """Delete the bundles that are neither current nor previous, and return their versions.
+
+    A process keeps the bundle it opened until it restarts, so run this once the app has restarted on the current
+    bundle, never as part of a switch.
+    """
+    keep = set(status(root).values())
+    removed = []
+    for old in sorted((Path(root) / "bundles").iterdir()):
         if old.name not in keep and old.is_dir():
-            shutil.rmtree(old, ignore_errors=True)  # the switch is done; a leftover only costs disk
+            shutil.rmtree(old)
+            removed.append(old.name)
+    return removed
 
 
 def rollback(root):

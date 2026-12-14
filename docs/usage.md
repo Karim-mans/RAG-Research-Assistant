@@ -95,7 +95,7 @@ Pushing a `vMAJOR.MINOR.PATCH` tag runs CI on the tagged commit. Once the checks
 
 ## Public index bundles
 
-The deployed site answers from the public index, shipped as a versioned bundle: the passage corpus, the current keyword index generation and one Chroma collection, with a manifest of the passage count, a digest of the passage IDs, the publishers and the bundle file's size and digest. Packing refuses any publisher the source registry (`sources.json`) does not mark `"public_index": true`, and it unpacks and checks the bundle before putting it in the store. Where the app runs, a bundle is served only after it matches its manifest; the previous one is kept for rollback, older ones are deleted. The store is a folder for now. No paid API is called, but Chroma reads `OPENAI_API_KEY` to rebuild the collection's embedding function.
+The deployed site answers from the public index, shipped as a versioned bundle: the passage corpus, the current keyword index generation and one Chroma collection, with a manifest of the passage count, digests of the passage IDs and of their text, the publishers and the bundle file's size and digest. Packing checks that the corpus, keyword index and Chroma collection hold the same passages with the same text, refuses any publisher the source registry (`sources.json`) does not mark `"public_index": true`, and it unpacks and checks the bundle before putting it in the store. Where the app runs, a bundle is served only after it matches its manifest, which records the passage IDs and a digest of each passage's text; the previous one is kept for rollback. A switch deletes nothing. The store is a folder for now. No paid API is called, but Chroma reads `OPENAI_API_KEY` to rebuild the collection's embedding function.
 
 ```sh
 # On the Mac
@@ -105,7 +105,7 @@ uv run python -m scripts.deploy install VERSION --store STORE --root INDEX_ROOT
 uv run python -m scripts.deploy rollback --root INDEX_ROOT   # or: switch VERSION, status
 ```
 
-The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts.
+The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts, so once the app has restarted on the current bundle, `prune --root INDEX_ROOT` deletes every bundle other than the current and previous ones.
 
 ## Security and tracing
 

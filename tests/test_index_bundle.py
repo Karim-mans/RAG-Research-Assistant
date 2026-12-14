@@ -8,6 +8,7 @@ from contextlib import closing, redirect_stdout
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -88,6 +89,14 @@ class PackTests(BundleTest):
         self.assertEqual(copied["metadatas"], original["metadatas"])
         self.assertEqual(copied["embeddings"].tolist(), original["embeddings"].tolist())
 
+    def test_an_index_whose_vectors_were_embedded_from_other_text_cannot_be_packed(self):
+        index = fixture_index(self.root / "mac", {"ons": PASSAGES["ons"]})
+        key = passage_ids(index)[0]
+        index.open_collection().update(ids=[key], documents=["Text from before a re-export."],
+                                        embeddings=[[1.0, 1.0, 0.5]])
+        with self.assertRaisesRegex(bundle.BundleError, "different text"):
+            bundle.pack(index, self.store, "v1", registry=self.registry)
+
 
 class InstallTests(BundleTest):
     def setUp(self):
@@ -130,11 +139,15 @@ class InstallTests(BundleTest):
         bundle.rollback(self.server)
         self.assert_serving(self.v2)
 
-    def test_only_the_current_and_previous_bundles_are_kept(self):
+    def test_a_bundle_a_running_process_opened_stays_until_pruned(self):
+        opened = bundle.served(self.server)  # v1, held by a process that has not restarted
         bundle.install(self.store, "v2", self.server, registry=self.registry)
         v3 = fixture_index(self.root / "mac3", {"eia_news": PASSAGES["eia_news"]})
         bundle.pack(v3, self.store, "v3", registry=self.registry)
         bundle.install(self.store, "v3", self.server, registry=self.registry)
+        self.assertEqual(passage_ids(opened), passage_ids(self.v1))
+
+        self.assertEqual(bundle.prune(self.server), ["v1"])
         self.assertEqual(sorted(p.name for p in (self.server / "bundles").iterdir()), ["v2", "v3"])
         bundle.rollback(self.server)
         self.assert_serving(self.v2)
@@ -170,6 +183,15 @@ class ActivateTests(BundleTest):
             bundle.activate(self.server, directory, self.manifest, registry=self.registry)
         self.assertEqual(passage_ids(bundle.served(self.server)), passage_ids(self.v1))
 
+    def test_an_update_whose_passage_text_changed_is_not_served(self):
+        directory = self.server / "building"
+        staged = bundle.stage(self.update, directory)
+        with closing(sqlite3.connect(staged.corpus)) as db, db:
+            db.execute("UPDATE passages SET text = text || ' Revised.' WHERE position = 0")
+        with self.assertRaisesRegex(bundle.BundleError, "text"):
+            bundle.activate(self.server, directory, self.manifest, registry=self.registry)
+        self.assertEqual(passage_ids(bundle.served(self.server)), passage_ids(self.v1))
+
 
 class CommandTests(BundleTest):
     def test_pack_install_and_roll_back_from_the_command_line(self):
@@ -184,6 +206,7 @@ class CommandTests(BundleTest):
             main(["install", "v1", "--store", store, "--root", root, *registry])
             main(["install", "v2", "--store", store, "--root", root, *registry])
             main(["rollback", "--root", root])
+            main(["prune", "--root", root])
         self.assertEqual(bundle.status(self.server), {"current": "v1", "previous": "v2"})
 
     def test_switching_takes_only_an_installed_version_name(self):

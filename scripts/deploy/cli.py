@@ -1,8 +1,9 @@
 """Pack the public index into a versioned bundle, install a bundle where the app runs, switch or roll back.
 
 On the Mac: pack --archive data/public.sqlite3 --collection NAME --store DIR. Where the app runs:
-install VERSION --store DIR --root DIR; rollback --root DIR; switch VERSION --root DIR; status --root DIR.
-The store is a folder for now (ticket 03 points it at the private S3 bucket). Nothing here calls a paid API, but
+install VERSION --store DIR --root DIR; rollback --root DIR; switch VERSION --root DIR; status --root DIR;
+prune --root DIR, once the app has restarted on the current bundle, deletes all but current and previous.
+The store is a folder for now; the private S3 bucket comes later. Nothing here calls a paid API, but
 Chroma rebuilds the collection's embedding function from its saved settings, which reads OPENAI_API_KEY.
 """
 
@@ -42,7 +43,8 @@ def main(argv=None):
     switch.add_argument("version")
     rollback = actions.add_parser("rollback", help="Serve the previous bundle again")
     status = actions.add_parser("status", help="Show the current and previous bundles")
-    for action in (install, switch, rollback, status):
+    prune = actions.add_parser("prune", help="Delete bundles other than current and previous (after the app restarts)")
+    for action in (install, switch, rollback, status, prune):
         action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
     args = parser.parse_args(argv)
 
@@ -66,6 +68,9 @@ def main(argv=None):
         elif args.action == "rollback":
             bundle.rollback(args.root)
             print(f"Rolled back; serving {bundle.status(args.root)['current']}.")
+        elif args.action == "prune":
+            removed = bundle.prune(args.root)
+            print(f"Deleted {', '.join(removed)}." if removed else "Nothing to delete.")
         else:
             print("\n".join(f"{name}: {version or 'none'}" for name, version in bundle.status(args.root).items()))
     except bundle.BundleError as error:
