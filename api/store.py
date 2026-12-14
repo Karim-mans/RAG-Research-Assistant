@@ -92,10 +92,11 @@ class RunStore:
                        (_now(), run_id, redact_pii(error), ask_id))
 
     def abandon_running(self) -> None:
-        """Mark runs left running by an earlier process as failed: no thread of this one will finish them."""
+        """Mark runs and feedback left running by an earlier process as failed: no thread of this one will finish them."""
         with self._connect() as db:
-            db.execute("UPDATE runs SET status = 'failed', finished_at = ?, error = 'The API restarted mid-run.' "
-                       "WHERE status = 'running'", (_now(),))
+            for table in ("runs", "feedback"):
+                db.execute(f"UPDATE {table} SET status = 'failed', finished_at = ?, "
+                           "error = 'The API restarted mid-run.' WHERE status = 'running'", (_now(),))
 
     def get(self, ask_id: str) -> Entry | None:
         with self._connect() as db:
@@ -108,7 +109,9 @@ class RunStore:
     # The run location the graph's steps are given: has, load, save and folder, by the saved run's own run_id.
 
     def has(self, run_id: str) -> bool:
-        return self.load(run_id) is not None
+        with self._connect() as db:
+            return db.execute("SELECT 1 FROM runs WHERE run_id = ? AND saved_run IS NOT NULL",
+                              (run_id,)).fetchone() is not None
 
     def load(self, run_id: str) -> SavedRun | None:
         with self._connect() as db:
@@ -133,7 +136,10 @@ class RunStore:
         # live_folder checks the ID is a safe folder name; only its last part is used here.
         folder = self.path.parent / "investigations" / live_folder(run_id).name
         if not (folder / "answers.jsonl").is_file():
-            write_saved_runs(folder / "answers.jsonl", [self.load(run_id)])
+            run = self.load(run_id)
+            if run is None:
+                raise KeyError(f"Run {run_id!r} is not in the run store.")
+            write_saved_runs(folder / "answers.jsonl", [run])
         return folder
 
     def start_feedback(self, feedback_id: str, ask_id: str, reason: str) -> None:

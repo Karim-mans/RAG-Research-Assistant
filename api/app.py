@@ -144,9 +144,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             yield _sse("end", {"status": "failed", "message": FAILED})
             return
         view = answer_view(entry.run)
-        yield _sse("answer", {**view, "claims": []})
-        for claim in view["claims"]:
-            yield _sse("claim", claim)
+        yield from _answer_events(view)
         yield _sse("end", {"status": "finished", "kind": view["kind"]})
 
     @app.get("/api/answers/{ask_id}")
@@ -191,7 +189,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         channel = feedback_channels[feedback_id] = Channel()
         channel.add({"step": "start"})
         try:
-            threading.Thread(target=look_again, args=(feedback_id, entry.run.run_id, body.reason, channel),
+            threading.Thread(target=run_feedback, args=(feedback_id, entry.run.run_id, body.reason, channel),
                              daemon=True).start()
         except BaseException:
             feedback_channels.pop(feedback_id, None)
@@ -199,17 +197,23 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             raise
         return {"id": feedback_id}
 
-    def look_again(feedback_id, run_id, reason, channel):
+    def run_feedback(feedback_id, run_id, reason, channel):
         try:
             # The graph's investigate and retry steps, reading and saving runs in this store. No judge grades the
-            # retry (empty limits): the page shows the retry's verified answer as it is.
-            ask = partial(answer, collection=collection(), callbacks=[Progress(channel)])
+            # retry (empty limits): the page shows the retry's verified answer as it is. One progress handler
+            # serves both graphs: the retry's research graph also inherits the outer one, and LangChain only
+            # leaves out a handler it already has when it is the same object.
+            progress = Progress(channel)
+            ask = partial(answer, collection=collection(), callbacks=[progress])
             workflow = pipeline(research_graph, investigator, index, runs=store, limits={}, ask=ask)
             # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
             with tracing_context(enabled=False, parent=False):
-                result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": [Progress(channel)]})
+                result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": [progress]})
             outcome, retry_run_id = feedback_outcome(result)
             retry_id = store.ask_id(retry_run_id) if retry_run_id else None
+            if outcome == "retried" and retry_id is None:
+                # A declined retry is not saved (as in the CLI), so there is no second answer to show.
+                outcome = "kept_first"
             # A retry consumes the investigation; the graph keeps it with the first attempt.
             investigation = result.get("investigation") or (result.get("first_attempt") or {}).get("investigation")
             store.finish_feedback(feedback_id, outcome, investigation, retry_id)
@@ -243,10 +247,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         yield _sse("diagnosis", {"stage": diagnosis.get("stage"), "outcome": entry["outcome"]})
         retry = store.get(entry["retry_id"]) if entry["outcome"] == "retried" else None
         if retry:
-            view = answer_view(retry.run)
-            yield _sse("answer", {**view, "id": retry.id, "claims": []})
-            for claim in view["claims"]:
-                yield _sse("claim", claim)
+            yield from _answer_events({**answer_view(retry.run), "id": retry.id})
         yield _sse("end", {"status": "finished", "outcome": entry["outcome"]})
 
     @app.get("/api/sources")
@@ -269,6 +270,13 @@ def feedback_outcome(result):
     if result.get("first_attempt"):
         return "retried", result["run_id"]
     return "no_retry", None
+
+
+def _answer_events(view):
+    """A verified answer without its claims, then one event per claim."""
+    yield _sse("answer", {**view, "claims": []})
+    for claim in view["claims"]:
+        yield _sse("claim", claim)
 
 
 def _sse(name, data):
