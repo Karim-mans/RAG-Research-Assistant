@@ -7,6 +7,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from scripts.retrieval import refs
+from scripts.retrieval.index import serves
 from scripts.retrieval.search import SearchRequest, shown_passages
 
 from . import evidence
@@ -80,11 +81,20 @@ def search_archive(config, request):
     return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", shown.passages, message=message)
 
 
+def served_source(config, ref):
+    """The search result a read starts from, refused if the index does not serve its publisher."""
+    ctx = config["configurable"]["research_context"]
+    source = config["configurable"]["research_state"]["evidence"][ref]
+    if not serves(ctx.publishers, source.get("source_id")):
+        # Searches never return these, but the archive behind the public index still holds them.
+        raise ValueError(f"This index does not serve {source.get('source_id') or 'this'} documents.")
+    return ctx, source
+
+
 @tool(args_schema=Read)
 def read_context(ref: str, config: RunnableConfig) -> EvidenceResult:
     """Read the original paragraphs around a search result ref, or every row of the table a table passage is from."""
-    ctx = config["configurable"]["research_context"]
-    source = config["configurable"]["research_state"]["evidence"][ref]
+    ctx, source = served_source(config, ref)
     found = {}
     parsed = refs.parse(ref)
     if (parsed and parsed.expansion) or source.get("evidence_type") == "workbook_cells":
@@ -99,8 +109,7 @@ def read_context(ref: str, config: RunnableConfig) -> EvidenceResult:
 @tool(args_schema=WorkbookCells)
 def read_workbook_cells(ref: str, sheet: str, ranges: list[str], config: RunnableConfig) -> EvidenceResult:
     """Read up to four A1 ranges on one sheet of the retrieved workbook. Include supporting labels, units, and dates."""
-    ctx = config["configurable"]["research_context"]
-    source = config["configurable"]["research_state"]["evidence"][ref]
+    ctx, source = served_source(config, ref)
     cells = evidence.load_workbook_range_values(ctx.db_path, source, sheet, ranges)
     return EvidenceResult(f"read_workbook_cells for {ref}", {refs.expansion_ref(ref, refs.CELLS, ctx.run.retrievals - 1): cells})
 

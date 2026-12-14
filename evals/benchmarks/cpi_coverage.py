@@ -121,7 +121,9 @@ def main():
         outcome, cited = None, None
         if args.live:
             from scripts.rag_assistant.research_agent.runner import run_question
+            from scripts.rag_assistant.research_agent.utils.models import set_escalation_model
 
+            set_escalation_model(None)
             saved = run_question(case.question, callbacks=[seen])
             cited, outcome = saved.cited_answer(), saved.outcome
         with open_keyword_index(keywords) as (_, db):
