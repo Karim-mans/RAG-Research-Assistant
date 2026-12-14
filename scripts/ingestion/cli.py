@@ -19,7 +19,7 @@ from .pdf_tables import prepare_tables
 from .storage import ROOT, SCHEMA_VERSION, prepare_database
 
 
-SOURCES = ("eia_news", "eia_steo", "ons", "boe", "fed", "ofgem", "bls", "clew")
+SOURCES = ("eia_news", "eia_steo", "ons", "boe", "boe_database", "fed", "ofgem", "bls", "clew")
 
 
 def report(source, run):

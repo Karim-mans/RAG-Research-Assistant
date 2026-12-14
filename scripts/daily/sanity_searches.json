@@ -4,6 +4,7 @@
   {"publisher": "bls", "query": "consumer price index all items"},
   {"publisher": "ons", "query": "consumer prices inflation CPIH"},
   {"publisher": "fed", "query": "federal funds rate target range"},
+  {"publisher": "boe_database", "query": "Official Bank Rate"},
   {"publisher": "ofgem", "query": "energy price cap"},
   {"publisher": "clew", "query": "Germany energy transition"}
 ]

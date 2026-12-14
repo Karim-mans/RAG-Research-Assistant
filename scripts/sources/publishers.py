@@ -7,6 +7,7 @@ PUBLISHERS = {
     "ons": "UK Office for National Statistics (ONS)",
     "fed": "Federal Reserve, Federal Open Market Committee (FOMC)",
     "boe": "Bank of England, Monetary Policy Committee",
+    "boe_database": "Bank of England Database, interest rate statistics",
     "ofgem": "Ofgem, Great Britain energy regulator",
     "clew": "Clean Energy Wire",
 }
@@ -20,6 +21,7 @@ DESCRIPTIONS = {
     "ons": "UK consumer price inflation bulletins",
     "fed": "FOMC policy statements, minutes and economic projection tables",
     "boe": "Monetary Policy Committee summaries and minutes with the Bank Rate decision",
+    "boe_database": "UK interest rate series: Bank Rate change dates, SONIA, 10-year gilt yield and mortgage rates",
     "ofgem": "GB energy price cap announcements, summaries of changes, cap levels and rate models",
     "clew": "Clean Energy Wire news and in-brief digests on Germany and Europe",
 }
