@@ -21,6 +21,9 @@ export type Answer = {
   message: string | null;
 };
 
+// A finished answer read by its share link (/api/answers/{id}).
+export type SharedAnswer = Answer & { id: string };
+
 // A run's progress: step names and safe labels only (api/progress.py).
 export type Search = { publisher: string | null; months: string[] };
 
