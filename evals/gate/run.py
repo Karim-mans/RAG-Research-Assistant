@@ -7,7 +7,8 @@ reference; the answers are read by hand. A run is paid (OpenAI and Cohere): ask 
 A run folder, data/gate-runs/<timestamp>/, holds answers.jsonl (every saved run), results.jsonl (one row per
 question: outcome, seconds, each model call and search, tokens, estimated cost) and summary.json. A question that
 raised (a timeout, a provider failure) is an error, listed apart and left out of wait and cost; rerun the errors
-alone with --rerun-errors FOLDER.
+alone with --rerun-errors FOLDER. The run also writes review.md, the sheet to mark by hand; --verdict FOLDER
+reads the filled sheet and saves verdict.json, pass or fail against the bar (see review.py).
 """
 
 import argparse
@@ -17,6 +18,7 @@ from pathlib import Path
 from statistics import median
 import traceback
 
+from evals.gate import review
 from evals.pacing import TRIAL_PACE, Pacer
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils.saved_run import read_rows, read_saved_runs, write_rows, write_saved_runs
@@ -124,10 +126,11 @@ def ask(case, answer):
 
 
 def save(folder, runs, rows, settings):
-    """Write the saved runs, the rows and the summary; called after every question, so an interruption keeps the rest."""
+    """Write the saved runs, the rows, the review sheet and the summary; called after every question, so an interruption keeps the rest."""
     if runs:  # a saved-runs file is never empty: its reader refuses one
         write_saved_runs(folder / "answers.jsonl", runs)
     write_rows(folder / "results.jsonl", rows)
+    review.write_sheet(folder / review.SHEET, rows, runs)
     summary = {**summarize(rows), **settings}
     (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
@@ -155,6 +158,8 @@ def run_gate(cases, folder, answer, settings=None):
 def rerun_errors(folder, answer):
     """Ask again only the questions that errored, replacing their rows; every other row and saved run is kept."""
     rows = read_rows(folder / "results.jsonl")
+    if (folder / review.SHEET).is_file():  # a mark the sheet does not know stops the rerun before anything is paid
+        review.read_sheet(folder / review.SHEET)
     runs = read_saved_runs(folder / "answers.jsonl") if (folder / "answers.jsonl").is_file() else []
     summary = read_summary(folder)
     settings = {key: summary[key] for key in SETTINGS if key in summary}
@@ -199,11 +204,21 @@ def main():
                         help=f"Minimum seconds between questions (default: {TRIAL_PACE:g}, for a Cohere trial key)")
     parser.add_argument("--rerun-errors", type=Path, metavar="FOLDER",
                         help="Ask again only the questions that errored in this run folder")
+    parser.add_argument("--verdict", type=Path, metavar="FOLDER",
+                        help="Read the filled review sheet in this run folder and save the verdict (no API calls)")
     args = parser.parse_args()
-    if args.rerun_errors:
+    if args.verdict:
+        try:
+            summary = review.save_verdict(args.verdict)
+        except (OSError, ValueError) as error:  # no run or sheet there, or a mark or cause the sheet does not know
+            parser.error(str(error))
+    elif args.rerun_errors:
         # The errors are answered from the index the run used, whatever --index says.
         index = read_summary(args.rerun_errors).get("index", args.index)
-        summary = rerun_errors(args.rerun_errors, answerer(parser, index, args.pace))
+        try:
+            summary = rerun_errors(args.rerun_errors, answerer(parser, index, args.pace))
+        except ValueError as error:  # a mark or cause the sheet does not know: fix it, then rerun
+            parser.error(str(error))
     else:
         cases = json.loads(args.questions.read_text())
         if args.case:
