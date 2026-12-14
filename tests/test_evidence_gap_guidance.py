@@ -5,11 +5,17 @@ Both must say the same thing, and neither may name a publisher (the prompt descr
 """
 
 from datetime import date
+import re
 import unittest
 
 from scripts.rag_assistant.research_agent.utils.prompts import instructions
 from scripts.rag_assistant.research_agent.utils.tools import finish_answer
-from scripts.sources.publishers import PUBLISHERS
+from scripts.sources.publishers import SOURCE_IDS
+
+# Publisher IDs and the names and acronyms a prompt could use for them.
+NAMES = (*SOURCE_IDS, "EIA", "Today in Energy", "Short-Term Energy Outlook", "STEO", "BLS", "Bureau of Labor Statistics",
+         "ONS", "Office for National Statistics", "Federal Reserve", "FOMC", "Bank of England", "BoE", "Ofgem",
+         "Clean Energy Wire", "CLEW", "House of Commons")
 
 
 def limitation_guidance():
@@ -35,12 +41,17 @@ class EvidenceGapGuidanceTest(unittest.TestCase):
                 self.assertIn("assum", lowered)             # a place or period the visitor did not state
                 self.assertIn("what is missing and why", lowered)
 
-    def test_the_field_description_names_no_publisher(self):
-        field = limitation_guidance()["field"]
-        for source_id, name in PUBLISHERS.items():
-            acronym = name.split("(")[-1].rstrip(")") if "(" in name else name.split(",")[0]
-            with self.subTest(source_id):
-                self.assertNotIn(acronym, field)
+    def test_a_stated_gap_stays_even_when_a_claim_mentions_it(self):
+        # "If you mean the UK" in a claim does not replace the gap line for an assumed place.
+        for where, text in limitation_guidance().items():
+            with self.subTest(where):
+                self.assertIn("even when a claim already mentions it", " ".join(text.split()))
+
+    def test_neither_names_a_publisher(self):
+        for where, text in limitation_guidance().items():
+            for name in NAMES:
+                with self.subTest(where=where, name=name):
+                    self.assertIsNone(re.search(rf"\b{re.escape(name)}\b", text))
 
 
 if __name__ == "__main__":

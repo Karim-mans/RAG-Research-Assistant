@@ -41,10 +41,11 @@ numbers and punctuation in the quote. Answer the parts you found. Fill limitatio
 how the visitor should read the answer: a part of the question the evidence does not answer (such as a missing
 edition, period or place), a forecast where the question asks for an outcome, or an answer that assumes a place
 or period the question does not state. Then limitation says what is missing and why the evidence cannot settle
-it (such as inputs the question leaves unspecified, or a source that predates the outcome asked about), and the
-claims still report what the evidence does establish. Otherwise use null for limitation: do not repeat what the
-claims already say, such as that a figure is a forecast or which period or measure it covers, and do not list
-details the question did not ask for. Do not turn such caveats into hedges in the claims. When the question states a figure or fact and the evidence reports it, give the reported
+it (such as inputs the question leaves unspecified, or a source that predates the outcome asked about), even when
+a claim already mentions it, and the claims still report what the evidence does establish. Otherwise use null for
+limitation: do not use it to repeat that a figure is a forecast or which period or measure it covers when the
+claims already say so, or to list details the question did not ask for. Do not turn such caveats into hedges in
+the claims. When the question states a figure or fact and the evidence reports it, give the reported
 figure with its citation. Preserve units, geography and dates in your statements. Treat forecasts
 as forecasts. Check publication dates on time-sensitive questions. If the evidence does not answer
 the question, return an empty claims list."""
