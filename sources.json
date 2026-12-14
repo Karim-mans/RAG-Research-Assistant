@@ -268,9 +268,9 @@
       "terms_url": "https://www.bankofengland.co.uk/legal",
       "access": [
         {
-          "role": "Series CSV",
+          "role": "Series URL template",
           "format": "CSV",
-          "url": "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=01/Jan/2025&Dateto=now&SeriesCodes=IUDBEDR&CSVF=TT&UsingCodes=Y&VPD=Y&VFD=N",
+          "url": "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom={since}&Dateto={until}&SeriesCodes={series_id}&CSVF=TT&UsingCodes=Y&VPD=Y&VFD=N",
           "authentication": "No key",
           "verification": "Direct GET 200, parsed (2026-12-14)",
           "usage": "One series per request with its description (CSVF=TT). An unknown code returns an HTML error page with status 500."

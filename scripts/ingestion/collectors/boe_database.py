@@ -8,21 +8,25 @@ islands' regulators. The minutes and summaries are a separate source (`boe`) and
 Only the series listed below are collected. Exchange rate series and Crown Dependency data are refused: by code
 before downloading, and by the Bank's own series description after.
 
-Each series is saved as one document per calendar year whose table holds its observations, so every row becomes a
+Each run downloads from the start of the year 90 days before the window opens (never before the registry's
+coverage start), so monthly values published weeks after their month, and revisions to them, are caught after New
+Year. Each series is saved as one document per calendar year whose table holds its observations, so every row becomes a
 table passage headed by the series name, which keyword and dense search match. Bank Rate is published for every
 business day; it is saved as the dates it changed, so the document changes only when the rate does. A document is
-saved again only when its rows change, dated the day the collector found the new values.
+saved again only when its rows change, dated the day the collector found the new values (the window's end, if that
+is earlier). Like a new workbook edition, a changed year is a new snapshot; the earlier ones stay in the archive.
 """
 
 import csv
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import StringIO
 import json
 import re
 
-from ..common import document
+from ..common import document, endpoints
+from ..storage import ROOT
 
-# Code: why it is collected. Approved list in the ticket (.scratch/daily-ingestion/issues/09-...).
+# Code: why it is collected. Every code is a Bank-compiled interest rate under the OGL.
 SERIES = {
     "IUDBEDR": "Official Bank Rate, the MPC's policy rate; saved as the dates it changed.",
     "IUMASOIA": "Monthly average SONIA, the overnight market rate that follows Bank Rate.",
@@ -35,9 +39,10 @@ SERIES = {
 # Saved as the dates the value changed instead of every business day.
 CHANGES_ONLY = {"IUDBEDR"}
 
-DOWNLOAD = "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp"
+# Late monthly values and revisions to last year are re-read for this long after New Year.
+LOOKBACK = timedelta(days=90)
 # The Database's exchange rate series all have codes starting XU (spot rates and effective exchange rate indices).
-EXCHANGE_RATE_CODE = re.compile(r"XU", re.IGNORECASE)
+EXCHANGE_RATE_PREFIX = "XU"
 THIRD_PARTY_WORDS = re.compile(r"exchange rate|spot rate|isle of man|guernsey|jersey|crown dependenc", re.IGNORECASE)
 
 # Seconds between requests to the Bank's website.
@@ -50,12 +55,12 @@ class ThirdPartySeries(ValueError):
 
 def series_url(code, since, until):
     """The CSV download of one series with its description, for an inclusive date range."""
-    return (f"{DOWNLOAD}?csv.x=yes&Datefrom={since:%d/%b/%Y}&Dateto={until:%d/%b/%Y}&SeriesCodes={code}"
-            "&CSVF=TT&UsingCodes=Y&VPD=Y&VFD=N")
+    return endpoints("boe_database")["Series URL template"].format(
+        series_id=code, since=f"{since:%d/%b/%Y}", until=f"{until:%d/%b/%Y}")
 
 
 def refuse_third_party(code, description=""):
-    if EXCHANGE_RATE_CODE.match(code) or THIRD_PARTY_WORDS.search(description):
+    if code.upper().startswith(EXCHANGE_RATE_PREFIX) or THIRD_PARTY_WORDS.search(description):
         raise ThirdPartySeries(f"{code} ({description or 'exchange rate series'}) is third-party data that the Bank "
                                "excludes from the Open Government Licence; it is not collected.")
 
@@ -97,7 +102,7 @@ def cell(text, element="td"):
     return {"text": text, "element": element, "rowspan": "1", "colspan": "1"}
 
 
-def year_document(code, description, year, observations, day):
+def year_document(code, description, year, observations, day, download_url):
     """One year of a series as a document with a two-column table: date and value in per cent."""
     rows = changes(observations) if code in CHANGES_ONLY else observations
     name = re.sub(r"\s*\(in percent\)", "", description)
@@ -112,7 +117,8 @@ def year_document(code, description, year, observations, day):
                       "rows": [[cell("Date", "th"), cell("Per cent", "th")],
                                *([cell(f"{obs_day:%d %b %Y}"), cell(value)] for obs_day, value in rows)]}]
     doc["metadata"].update(document_id=f"boe_database:{code}:{year}", series_id=code, language="en-gb",
-                           publisher_document_type="Database series", raw_media_type="text/csv")
+                           publisher_document_type="Database series", raw_media_type="text/csv",
+                           download_url=download_url)
     return doc
 
 
@@ -127,13 +133,16 @@ def unchanged(db, doc):
 
 
 def collect(run):
-    """Save each series year from the window's first year through its end that is new or has changed."""
+    """Save each series year, from shortly before the window through its end, that is new or has changed."""
     # The Database does not date its revisions, so a new or changed year is dated the day it was found.
     found = min(run.until, date.today())
+    coverage = date.fromisoformat(json.loads((ROOT / "sources.json").read_text())["coverage_start"])
+    start = max(date((run.since - LOOKBACK).year, 1, 1), coverage)
     for code in SERIES:
-        description, observations, raw = download(run.read, code, date(run.since.year, 1, 1), run.until)
+        description, observations, raw = download(run.read, code, start, run.until)
         for year in sorted({obs_day.year for obs_day, _ in observations}):
-            doc = year_document(code, description, year, [obs for obs in observations if obs[0].year == year], found)
+            doc = year_document(code, description, year, [obs for obs in observations if obs[0].year == year], found,
+                                series_url(code, start, run.until))
             if unchanged(run.db, doc):
                 run.processed += 1
                 continue

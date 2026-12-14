@@ -37,9 +37,9 @@ def saved_downloads(requested=None):
     return read
 
 
-def collected(db, read=None):
+def collected(db, read=None, since=SINCE):
     with tempfile.TemporaryDirectory() as tmp:
-        run = Collection(db, Path(tmp), SINCE, UNTIL, read or saved_downloads())
+        run = Collection(db, Path(tmp), since, UNTIL, read or saved_downloads())
         boe_database.collect(run)
     return run
 
@@ -76,6 +76,18 @@ class BankOfEnglandDatabaseTests(unittest.TestCase):
             later = collected(db)
             self.assertEqual(later.added, 0)
             self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0], 14)
+
+    def test_a_run_early_in_the_year_reads_last_year_again_for_late_monthly_values(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            collected(db, since=date(2026, 2, 1))
+            years = {row[0] for row in db.execute("SELECT document_json->>'$.metadata.document_id' FROM snapshots")}
+        self.assertIn("boe_database:IUMBV34:2025", years)
+        requested = []
+        with closing(sqlite3.connect(":memory:")) as db, self.assertRaises(AssertionError):
+            prepare_database(db)
+            collected(db, saved_downloads(requested), since=date(2026, 6, 1))
+        self.assertIn("Datefrom=01/Jan/2026&", requested[0])
 
     def test_exchange_rates_and_crown_dependency_data_are_refused(self):
         requested = []
