@@ -1,4 +1,4 @@
-# The proxy in front of the API: it serves the built page as static files and passes /api/ to the API.
+# The proxy in front of the API: it serves the built page as static files and passes /api/ and /mcp to the API.
 FROM node:24-slim AS page
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./

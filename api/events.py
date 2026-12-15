@@ -7,6 +7,7 @@ redacted. Timings, tokens, models and costs are read from the saved run: each ca
 gateway reported (scripts/gateway.py), else an estimate from its tokens (run_figures.run_cost).
 
 Each piece of feedback leaves one row in its own table, feedback, once its investigation (and any retry) has ended.
+Each call to the MCP server (api/mcp.py) leaves one row in mcp_calls, apart from the questions: no query is kept.
 
 Writing an event never fails the visitor's question: an error is logged, without the question, and dropped.
 """
@@ -74,11 +75,34 @@ CREATE TABLE IF NOT EXISTS health_checks (
     ok INTEGER NOT NULL           -- 1 when the index was loaded and the API could answer
 )
 """
+# One row per MCP call (api/mcp.py). The query is not kept: a caller's search text is not the site's to keep.
+MCP_SCHEMA = """
+CREATE TABLE IF NOT EXISTS mcp_calls (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,             -- when the call ended, UTC
+    caller TEXT NOT NULL,         -- the anonymised caller ID, as a visitor's
+    kind TEXT NOT NULL,           -- see MCP_KINDS
+    outcome TEXT NOT NULL,        -- see MCP_OUTCOMES
+    seconds REAL,
+    cost_usd REAL                 -- the embedding and rerank calls' dollars; None when none was priced
+)
+"""
+# The tools, and what came of a call: served (results or a note such as an unknown publisher), screened (refused by
+# the length cap or the instruction screen), capped (a caller's limit or the spend cap) or error.
+MCP_KINDS = ("search", "publishers", "expansion")
+MCP_OUTCOMES = ("served", "screened", "capped", "error")
 # A day's dashboard figures, kept once its rows are older than 90 days and deleted (api/retention.py).
 DAY_TOTALS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS day_totals (
     day TEXT PRIMARY KEY,         -- UTC
     figures TEXT NOT NULL         -- JSON: the day as the dashboard showed it (api/dashboard.py by_day)
+)
+"""
+# An MCP day's dashboard figures, kept once its calls are older than 90 days and deleted (api/retention.py).
+MCP_DAY_TOTALS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS mcp_day_totals (
+    day TEXT PRIMARY KEY,         -- UTC
+    figures TEXT NOT NULL         -- JSON: the day as the dashboard showed it (api/dashboard.py mcp_by_day)
 )
 """
 # Columns added after the table was first created, with their types; a store made earlier gains them on opening.
@@ -162,6 +186,14 @@ def feedback_event(visitor: str, ask_id: str, run: SavedRun, reason: str, invest
             "reason": saved_question(reason), "stage": stage, "retry": retry, "retry_run_id": retry_run_id}
 
 
+def mcp_event(caller: str, kind: str, outcome: str, seconds: float | None = None, calls=()) -> dict:
+    """An MCP call's event; `calls` are the embedding and rerank calls it charged (scripts/gateway.py)."""
+    priced = [call["cost_usd"] for call in calls if call["cost_usd"] is not None]
+    return {"caller": caller, "kind": kind, "outcome": outcome,
+            "seconds": None if seconds is None else round(seconds, 3),
+            "cost_usd": round(sum(priced), 6) if priced else None}
+
+
 def health_event(ok: bool) -> dict:
     """A health check's result: only whether it passed."""
     return {"ok": int(ok)}
@@ -176,6 +208,8 @@ class EventStore:
             db.execute(FEEDBACK_SCHEMA)
             db.execute(HEALTH_SCHEMA)
             db.execute(DAY_TOTALS_SCHEMA)
+            db.execute(MCP_SCHEMA)
+            db.execute(MCP_DAY_TOTALS_SCHEMA)
             present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
             for column, kind in ADDED_COLUMNS.items():
                 if column not in present:
@@ -209,6 +243,9 @@ class EventStore:
         self._record(feedback_event, visitor, ask_id, run, reason, investigation, retry, retry_run_id,
                      table="feedback")
 
+    def record_mcp_call(self, caller: str, kind: str, outcome: str, seconds: float | None = None, calls=()) -> None:
+        self._record(mcp_event, caller, kind, outcome, seconds, calls, table="mcp_calls")
+
     def record_health(self, ok: bool) -> None:
         # A probe waits at most a second for a busy store: a slow health check would read as an outage.
         self._record(health_event, ok, table="health_checks", timeout=1)
@@ -233,13 +270,13 @@ class EventStore:
             logger.error("Could not record a %s event: %s", event.get("outcome") or table, type(error).__name__)
 
     def spent(self, day: date) -> float:
-        """The dollars the questions ended on a UTC day cost: the spend cap's measure when there is no gateway
-        (api/spend.py). Feedback's investigations and retries are not in the events, so they are not counted."""
+        """The dollars the questions and MCP calls ended on a UTC day cost: the spend cap's measure when there is no
+        gateway (api/spend.py). Feedback's investigations and retries are not in the events, so they are not counted."""
         start, end = day.isoformat(), (day + timedelta(days=1)).isoformat()
         with self._connect() as db:
             # `at` is an ISO time in UTC (_now), so it sorts with the bare dates.
-            return db.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM events WHERE at >= ? AND at < ?",
-                              (start, end)).fetchone()[0]
+            return sum(db.execute(f"SELECT COALESCE(SUM(cost_usd), 0) FROM {table} WHERE at >= ? AND at < ?",
+                                  (start, end)).fetchone()[0] for table in ("events", "mcp_calls"))
 
     def events(self) -> list[dict]:
         """Every event, oldest first, with the JSON columns read back."""
@@ -327,14 +364,31 @@ def read_only_ingestion(path: Path) -> list[dict]:
     return rows
 
 
-def read_only_day_totals(path: Path) -> dict[str, dict]:
-    """The figures of each day already reduced to counts, by day; the store is opened read-only."""
+def read_only_day_totals(path: Path, table: str = "day_totals") -> dict[str, dict]:
+    """The figures of each day already reduced to counts, by day: the site's, or with table="mcp_day_totals" the MCP
+    server's. The store is opened read-only; `table` is one of those two names, never caller input."""
     if not Path(path).is_file():
         return {}
     db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
     try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'day_totals'").fetchone():
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
             return {}
-        return {day: json.loads(figures) for day, figures in db.execute("SELECT day, figures FROM day_totals")}
+        return {day: json.loads(figures) for day, figures in db.execute(f"SELECT day, figures FROM {table}")}
+    finally:
+        db.close()
+
+
+def read_only_mcp_calls(path: Path) -> list[dict]:
+    """Every MCP call, oldest first, with its UTC day, for the dashboard's MCP line; the store is opened read-only."""
+    if not Path(path).is_file():
+        return []
+    db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        # A store the API has not opened since MCP calls were recorded has no table for them yet.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mcp_calls'").fetchone():
+            return []
+        return [dict(row) for row in db.execute("SELECT at, substr(at, 1, 10) AS day, caller, kind, outcome, seconds, "
+                                                "cost_usd FROM mcp_calls ORDER BY id")]
     finally:
         db.close()

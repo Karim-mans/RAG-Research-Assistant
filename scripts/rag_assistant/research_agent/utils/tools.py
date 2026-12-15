@@ -99,15 +99,7 @@ def shown_source(config, ref):
 def read_context(ref: str, config: RunnableConfig) -> EvidenceResult:
     """Read the original paragraphs around a search result ref, or every row of the table a table passage is from."""
     reader, source = shown_source(config, ref)
-    found = {}
-    parsed = refs.parse(ref)
-    if (parsed and parsed.expansion) or source.get("evidence_type") == "workbook_cells":
-        pass
-    elif source.get("evidence_type") == "pdf_table":
-        found[refs.expansion_ref(ref, refs.TABLE)] = reader.table(ref)
-    else:
-        found[refs.expansion_ref(ref, refs.CONTEXT)] = reader.context(ref)
-    return EvidenceResult(f"read_context for {ref}", found)
+    return EvidenceResult(f"read_context for {ref}", reader.expand(ref, source))
 
 
 @tool(args_schema=WorkbookCells)

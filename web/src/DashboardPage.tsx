@@ -241,6 +241,27 @@ export function DashboardPage() {
               </tbody>
             </table>
           )}
+          <h2>MCP server</h2>
+          {figures.mcp.days.length === 0 ? <p>No MCP calls recorded yet.</p> : (
+            <table aria-label="MCP calls per day">
+              <thead>
+                <tr>
+                  <th>Day (UTC)</th><th>Calls</th><th>Callers</th>
+                  {figures.mcp.kinds.map((kind) => <th key={kind}>{label(kind)}</th>)}
+                  <th>Refusals</th><th>Errors</th><th>Spend</th>
+                </tr>
+              </thead>
+              <tbody>
+                {figures.mcp.days.map((day) => (
+                  <tr key={day.day}>
+                    <td>{day.day}</td><td>{day.calls}</td><td>{day.callers}</td>
+                    {figures.mcp.kinds.map((kind) => <td key={kind}>{day.by_kind[kind] ?? 0}</td>)}
+                    <td>{day.refusals}</td><td>{day.outcomes.error ?? 0}</td><td>{dollars(day.spend_usd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           <h2>Feedback</h2>
           <button type="button" onClick={() => download(password).catch(() =>
             setProblem("The feedback could not be exported. Please try again later."))}>Export feedback</button>

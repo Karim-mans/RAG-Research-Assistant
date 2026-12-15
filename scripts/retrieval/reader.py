@@ -63,6 +63,20 @@ class Reader:
         with self._passages() as db:
             return self._find(db, ref)
 
+    def expand(self, ref, source=None):
+        """The expansion a reading around a passage gives, as {expansion ref: record}: a table passage's whole table,
+        any other passage's neighbouring paragraphs. Nothing for a ref that already is an expansion, or for workbook
+        cells, which are read with `cells`. `source` is the passage's record when the caller holds it (the search
+        result the agent was shown); otherwise it is read by its ref.
+        """
+        parsed = refs.parse(ref)
+        source = source if source is not None else self.passage(ref)
+        if (parsed and parsed.expansion) or source.get("evidence_type") == "workbook_cells":
+            return {}
+        if source.get("evidence_type") == "pdf_table":
+            return {refs.expansion_ref(ref, refs.TABLE): self.table(ref)}
+        return {refs.expansion_ref(ref, refs.CONTEXT): self.context(ref)}
+
     def section(self, ref):
         """Every passage of the section a ref's passage is in, in reading order, as (passage ID, record) pairs: the
         passage and its neighbours."""
