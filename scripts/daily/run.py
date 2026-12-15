@@ -55,6 +55,9 @@ from scripts.sources.registry import REGISTRY
 # A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does: for the
 # Bank of England Database that is one download per series, for the Commons Library a few feed pages.
 DAILY_SOURCES = ("eia_news", "ons", "bls", "fed", "boe_database", "commons_library")
+# Left out of the nightly run until its collector is fixed (Karim, 2026-12-15): bls.gov refuses scripts and FRASER's
+# list of CPI releases stopped answering, so every run would fail at collect. `--sources bls` still tries it by hand.
+PAUSED_SOURCES = ("bls",)
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "switch")
 KEEP_BACKUPS = 7

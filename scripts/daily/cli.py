@@ -27,7 +27,7 @@ from scripts.ingestion.storage import ROOT
 
 from .checkout import Busy, StaleCheckout
 from .report import AlertChannelNotSetUp, AlertFile, report, stopped
-from .run import DAILY_SOURCES, Paths, Steps, run
+from .run import DAILY_SOURCES, PAUSED_SOURCES, Paths, Steps, run
 from .spend import parse_cap
 
 CAP_SETTING = "INGESTION_DAILY_CAP_USD"
@@ -62,8 +62,9 @@ def main(argv=None, sender=None):
                         help="Folder the app serves its index from (bundles/, current, previous)")
     parser.add_argument("--db", type=Path, default=ROOT / "data/eia.sqlite3", help="The archive")
     parser.add_argument("--chroma-dir", type=Path, default=ROOT / "data/chroma")
-    parser.add_argument("--sources", nargs="+", choices=DAILY_SOURCES, default=DAILY_SOURCES,
-                        help="Daily sources to collect (default: all of them)")
+    parser.add_argument("--sources", nargs="+", choices=DAILY_SOURCES,
+                        default=[source for source in DAILY_SOURCES if source not in PAUSED_SOURCES],
+                        help=f"Daily sources to collect (default: all but the paused {', '.join(PAUSED_SOURCES)})")
     args = parser.parse_args(argv)
     if not args.db.is_file():
         parser.error(f"Archive does not exist: {args.db}")
