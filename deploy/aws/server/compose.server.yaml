@@ -1,0 +1,10 @@
+# On the AWS server, laid over deploy/compose.yaml: the images come from the private registry (start.sh sets
+# RAG_API_IMAGE and RAG_PROXY_IMAGE to a commit's tag), so nothing is built there.
+services:
+  api:
+    build: !reset null
+  proxy:
+    build: !reset null
+    # Only the Session Manager tunnel reaches it (the security group lets nothing in), so HTTP on port 80 alone.
+    ports: !override
+      - "80:80"
