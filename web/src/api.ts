@@ -1,6 +1,6 @@
 // The page's calls: ask a question, follow its run's stream of events until it ends, give feedback and follow it the same way,
-// read a shared answer or the worked example, list the shared answers, list the sources, and read the dashboard.
-import type { Dashboard, FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, Source } from "./types";
+// read a shared answer or the worked example, open a cited passage, list the shared answers, list the sources, and read the dashboard.
+import type { CitedPassage, Dashboard, FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, Source } from "./types";
 
 // Capped: the visitor has used today's questions (the API's capped reply), but can still browse shared answers.
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "capped" | "failed"; message: string };
@@ -117,6 +117,14 @@ async function readShared(path: string): Promise<SharedAnswer | null> {
   const response = await fetch(path);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Shared answer request failed with ${response.status}`);
+  return response.json();
+}
+
+/** A passage the answer `askId` cited by `ref`, or null if it cannot be shown (not cited, refused by the screen, or gone). */
+export async function fetchCitation(askId: string, ref: string): Promise<CitedPassage | null> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(askId)}/citations/${encodeURIComponent(ref)}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Citation request failed with ${response.status}`);
   return response.json();
 }
 

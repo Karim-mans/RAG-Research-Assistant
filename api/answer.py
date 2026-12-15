@@ -7,7 +7,8 @@ from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.question_checks import OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.retrieval import refs
-from scripts.security_patterns import was_redacted
+from scripts.retrieval.index import serves
+from scripts.security_patterns import evidence_for_model, was_redacted
 from scripts.sources.publishers import PUBLISHERS
 
 
@@ -62,6 +63,28 @@ def _citation(citation, source, publishers):
     publisher = publishers.get(ref) or (publishers.get(parsed.passage_ref) if parsed else None)
     return {"ref": ref, "quote": citation["quote"], "title": source.get("title"), "date": source.get("date"),
             "url": source.get("url"), "publisher": publisher}
+
+
+def cited_passage(entry, ref: str, publishers: frozenset[str] | None) -> dict | None:
+    """What the citation viewer shows of a passage the answer cited: the text the run saved for that ref (a
+    `-context` or `-cells` reading as it was read), screened like model evidence, with its source. None when the entry
+    is not a finished cited answer citing the ref, the run did not save the ref's text, or the passage's publisher is
+    not one of the index's `publishers` (None: all)."""
+    cited = entry.run.cited_answer() if entry and entry.status == "finished" else None
+    if not cited or not any(c["ref"] == ref for claim in cited.claims for c in claim["citations"]):
+        return None
+    passage = entry.run.passages().get(ref)
+    if passage is None or not serves(publishers, passage.get("source_id")):
+        return None
+    # The same screen as evidence sent to a model: personal details masked, an instruction-like paragraph left out,
+    # and a passage that is nothing but one refused.
+    screened = evidence_for_model(passage)
+    if screened is None:
+        return None
+    source = cited.sources.get(ref, {})
+    # An expansion takes its own saved record's publisher, which it copies from the passage it was read from.
+    return {"text": screened["text"], "title": source.get("title"), "date": source.get("date"),
+            "url": source.get("url"), "publisher": PUBLISHERS.get(passage.get("source_id"), passage.get("source_id"))}
 
 
 def shared_view(entry) -> dict | None:

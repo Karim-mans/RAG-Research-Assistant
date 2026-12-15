@@ -101,7 +101,7 @@ export function Feedback({ askId, retryMs }: { askId: string; retryMs?: number }
       {retry && (
         <>
           <h2>Second attempt</h2>
-          <AnswerView answer={retry} />
+          <AnswerView askId={retry.id} answer={retry} />
           {retryDone && retry.kind === "answer" && <ShareLink id={retry.id} />}
         </>
       )}
