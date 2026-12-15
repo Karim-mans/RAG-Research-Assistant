@@ -8,7 +8,6 @@ import yaml
 
 from scripts import gateway
 from scripts.retrieval import rerank
-
 from scripts.retrieval.rerank import RerankError, rerank_passages
 
 
@@ -38,6 +37,12 @@ class CohereRerankerTests(unittest.TestCase):
         billed = SimpleNamespace(billed_units=SimpleNamespace(search_units=1))
         (call,) = self.rerank_charges(billed, {"RAG_RERANK_USD_PER_SEARCH": "0.002"})
         self.assertEqual(call["cost_usd"], 0.002)
+
+    def test_a_bad_price_setting_stops_the_search_before_cohere_is_called(self):
+        def never(**request):
+            raise AssertionError("Cohere was called")
+        with patch.dict(os.environ, {"RAG_RERANK_USD_PER_SEARCH": "$0.0025"}), self.assertRaisesRegex(ValueError, "RAG_RERANK"):
+            rerank_passages("q", {"A": "a"}, SimpleNamespace(rerank=never), top_n=1)
 
     def test_a_rerank_without_reported_units_stays_unpriced(self):
         (call,) = self.rerank_charges(None)

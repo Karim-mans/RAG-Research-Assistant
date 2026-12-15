@@ -1,5 +1,6 @@
 """Rerank candidate passages for a query with Cohere."""
 
+import math
 import os
 from functools import lru_cache
 
@@ -15,10 +16,8 @@ RERANK_CANDIDATES = 40
 # Seconds per request. The client already retries 408, 409, 429 and 5xx responses twice with backoff,
 # but its default timeout of 300 seconds lets one stalled request hold up a search for five minutes.
 RERANK_TIMEOUT = 30
-# Without the gateway Cohere reports search units, not dollars, so each unit is priced here for the spend cap and the
-# dashboard. $2.50 per 1,000 searches is Rerank 4 Pro's rate in a third-party guide (June 2026); Cohere's pricing page
-# gives no Rerank 5 price, and third parties list Rerank 5 by tokens instead. Unconfirmed (2026-12-15) and chosen high so
-# the cap errs on the safe side: set the real rate from the Cohere billing page in this setting.
+# Without the gateway Cohere bills search units, not dollars, so each unit is priced here. The default is unconfirmed
+# and set high so the spend cap errs on the safe side (docs/gateway.md); set the real rate in this setting.
 PRICE_SETTING = "RAG_RERANK_USD_PER_SEARCH"
 DEFAULT_USD_PER_SEARCH = 0.0025
 
@@ -59,6 +58,7 @@ def rerank_passages(query, passages, client=None, *, top_n):
     limit = min(top_n, len(refs))
     request = {"model": RERANK_MODEL, "query": query, "documents": list(passages.values()), "top_n": limit}
     client = client or cohere_client()
+    price = usd_per_search()  # read first, so a bad setting stops the search before Cohere bills it
     if gateway.gateway_url():
         # The raw response carries the gateway's cost header. Without a gateway there is none to read, so the plain
         # call is kept (and the fake clients of the offline tests need only .rerank).
@@ -71,7 +71,7 @@ def rerank_passages(query, passages, client=None, *, top_n):
     if cost is not None:
         gateway.charge("rerank", RERANK_MODEL, cost, "gateway")
     elif units is not None:
-        gateway.charge("rerank", RERANK_MODEL, round(units * usd_per_search(), 6), "estimate")
+        gateway.charge("rerank", RERANK_MODEL, round(units * price, 6), "estimate")
     else:
         gateway.charge("rerank", RERANK_MODEL, None, None)
     positions = [row.index for row in response.results]
@@ -82,4 +82,11 @@ def rerank_passages(query, passages, client=None, *, top_n):
 
 def usd_per_search():
     """Dollars per Cohere search unit: the setting, else the default above."""
-    return float(os.getenv(PRICE_SETTING) or DEFAULT_USD_PER_SEARCH)
+    given = os.getenv(PRICE_SETTING) or DEFAULT_USD_PER_SEARCH
+    try:
+        price = float(given)
+    except ValueError:
+        price = math.nan
+    if not math.isfinite(price) or price < 0:
+        raise ValueError(f"Set {PRICE_SETTING} to dollars per search unit, 0 or more; it is {given!r}.")
+    return price
