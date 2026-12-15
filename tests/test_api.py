@@ -960,6 +960,18 @@ class ServerLoggingTests(unittest.TestCase):
             self.assertIn(f"{field} delete", caddyfile)
 
 
+class ProxyRouteTests(unittest.TestCase):
+    def test_the_proxy_sends_the_api_and_the_mcp_server_to_the_api_with_the_callers_address(self):
+        caddyfile = (ROOT / "deploy" / "Caddyfile").read_text()
+        # One route for both, so an MCP caller's limits are keyed by their own address, as a visitor's are, and not
+        # by the proxy's; /mcp-server, the page about it, stays with the site.
+        self.assertIn("@api path /api/* /mcp\n", caddyfile)
+        route = caddyfile[caddyfile.index("handle @api {"):]
+        route = route[:route.index("\n\t}")]
+        self.assertIn("reverse_proxy api:8000 {", route)
+        self.assertIn("header_up X-Forwarded-For {remote_host}", route)
+
+
 def retry_run(outcome="cited_answer"):
     """The retry's run: a new run ID and a cited answer, or a refusal when it found nothing."""
     if outcome != "cited_answer":
