@@ -15,6 +15,10 @@ cp "$here"/rag-*.service "$here"/rag-*.timer /etc/systemd/system/
 systemctl daemon-reload
 for timer in "$here"/rag-*.timer; do systemctl enable --now "$(basename "$timer")"; done
 
+# No SSH: the server is reached through Session Manager, so a login port would only be shut by the firewall.
+# Masked rather than disabled, so a system update cannot start it again.
+systemctl mask --now sshd.service
+
 parameter() {  # The value of one parameter under the prefix; SecureStrings are decrypted.
   aws ssm get-parameter --name "$RAG_PARAMETERS/$1" --with-decryption --query Parameter.Value --output text
 }
