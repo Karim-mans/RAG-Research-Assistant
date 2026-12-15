@@ -150,6 +150,12 @@ class ServerFileTests(unittest.TestCase):
         for timer in (DEPLOY / "server").glob("rag-*.timer"):
             self.assertTrue((DEPLOY / "server" / f"{timer.stem}.service").exists())
 
+    def test_ssh_is_switched_off_before_the_start_script_can_wait_on_anything(self):
+        # The server is reached through Session Manager; sshd would be a login only the firewall keeps shut.
+        script = (DEPLOY / "server" / "start.sh").read_text()
+        self.assertIn("systemctl mask --now sshd.service", script)
+        self.assertLess(script.index("systemctl mask --now sshd.service"), script.index("parameter image-tag"))
+
     def test_the_server_publishes_only_port_80_and_builds_nothing(self):
         text = (DEPLOY / "server" / "compose.server.yaml").read_text()
         self.assertIn('ports: !override\n      - "80:80"\n', text)
