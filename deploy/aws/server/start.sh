@@ -30,10 +30,9 @@ COHERE_API_KEY=$(parameter cohere-api-key)
 RAG_API_VISITOR_KEY=$(parameter visitor-key)
 export OPENAI_API_KEY COHERE_API_KEY RAG_API_VISITOR_KEY
 # The dashboard's password (site.sh secrets), optional: without it the site still starts and the dashboard refuses
-# every request. get-parameters answers a missing name with no value instead of an error.
+# every request. get-parameters answers a missing name with no value instead of an error, read here as empty.
 RAG_API_DASHBOARD_PASSWORD=$(aws ssm get-parameters --names "$RAG_PARAMETERS/dashboard-password" --with-decryption \
-  --query 'Parameters[0].Value' --output text)
-[ "$RAG_API_DASHBOARD_PASSWORD" != None ] || RAG_API_DASHBOARD_PASSWORD=
+  --query "Parameters[0].Value || ''" --output text)
 export RAG_API_DASHBOARD_PASSWORD
 export RAG_DATA=$data
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag"
