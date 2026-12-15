@@ -124,6 +124,13 @@ class ApiCase(unittest.TestCase):
                          today=today, spend=spend)
         return self.enterContext(TestClient(app))
 
+    def public(self):
+        """Settings for the public index, which is served only from a bundle: the fixture's, installed here."""
+        # Chroma needs a key to record the OpenAI embedding function; nothing is embedded.
+        with redirect_stdout(io.StringIO()), patch.dict(os.environ, {"OPENAI_API_KEY": "not-a-key"}):
+            fixture.main([str(self.folder)])
+        return {"index": "public", "bundle_root": self.folder / "index", "archive": self.folder / "archive" / "eia.sqlite3"}
+
     def ask(self, client, question="How did US gas stocks change?"):
         response = client.post("/api/questions", json={"question": question})
         self.assertEqual(response.status_code, 202, response.text)
@@ -146,7 +153,7 @@ class ApiCase(unittest.TestCase):
 
 class ApiTests(ApiCase):
     def test_the_health_check_answers_with_the_configured_index(self):
-        response = self.client(FakeAssistant(), index="public").get("/api/health")
+        response = self.client(FakeAssistant(), **self.public()).get("/api/health")
         self.assertEqual((response.status_code, response.json()), (200, {"status": "ok", "index": "public"}))
 
     def test_the_health_check_fails_until_the_index_loads_and_the_first_question_reuses_it(self):
@@ -188,8 +195,7 @@ class ApiTests(ApiCase):
         self.assertEqual(client.get("/api/health").status_code, 200)
 
     def test_the_sources_list_comes_from_the_registry_and_leaves_out_publishers_the_index_does_not_serve(self):
-        public = self.client(FakeAssistant(), index="public").get("/api/sources").json()["sources"]
-        # The coverage date depends on the index on this machine; its own test below uses a temporary index.
+        public = self.client(FakeAssistant(), **self.public()).get("/api/sources").json()["sources"]
         public = [{key: value for key, value in entry.items() if key != "latest_release"} for entry in public]
         self.assertIn({"id": "ons", "publisher": "Office for National Statistics",
                        "licence": "Open Government Licence v3.0",
@@ -1243,6 +1249,7 @@ class SettingsTests(unittest.TestCase):
     def test_the_index_store_and_cap_come_from_the_environment(self):
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_RUN_STORE": "/tmp/x/runs.sqlite3",
                                      "RAG_API_MAX_RUNS": "3", "RAG_API_VISITOR_KEY": "k",
+                                     "RAG_API_BUNDLE_ROOT": "/srv/rag/index",
                                      "RAG_API_EXAMPLE_ANSWER": "ask-1"})
         self.assertEqual((settings.index, settings.run_store, settings.max_runs),
                          ("public", Path("/tmp/x/runs.sqlite3"), 3))
@@ -1257,6 +1264,11 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "RAG_API_VISITOR_KEY"):
             from_environment({"RAG_API_INDEX": "public"})
         self.assertIsNone(from_environment({"RAG_API_INDEX": "full"}).visitor_key)
+
+    def test_the_public_index_is_served_only_from_an_activated_bundle_never_from_data(self):
+        # The daily run rebuilds the public index under data/ before its checks: only a switch may change what is served.
+        with self.assertRaisesRegex(ValueError, "RAG_API_BUNDLE_ROOT"):
+            from_environment({"RAG_API_INDEX": "public", "RAG_API_VISITOR_KEY": "k"})
 
     def test_on_the_server_the_index_is_the_active_bundle_and_lookups_read_the_private_archive(self):
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": "/srv/rag/index",
