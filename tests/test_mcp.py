@@ -198,8 +198,9 @@ class McpOnTheApiTests(ApiCase):
         self.assertFalse(listed.get("isError"))
         self.assertEqual(listed["structuredContent"], {"publishers": [], "notes": [
             "This caller has used today's 2 calls, the most allowed. The limit resets at midnight UTC."]})
-        # The site's daily questions are counted apart.
-        self.ask(client)
+        # The site's daily questions are counted apart. Reading the run's stream to its end waits until the run and
+        # its event are written, so the test's folder is not removed under them.
+        self.stream(client, self.ask(client))
 
     def test_a_capped_service_says_so_without_an_error_and_does_not_use_up_the_callers_calls(self):
         spend = FakeSpend({date(2026, 12, 15): 2.5})
