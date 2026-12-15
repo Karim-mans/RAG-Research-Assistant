@@ -39,7 +39,7 @@ from scripts.rag_assistant.research_agent.runner import local_collection, run_qu
 from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
 from scripts.retrieval.index import named_index
 
-from .answer import answer_view, listable, shared_view
+from .answer import answer_view, cited_passage, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
@@ -57,6 +57,7 @@ BUSY = "The assistant is busy answering other questions. Please try again shortl
 FAILED = "Something went wrong while answering this question. Please try again later."
 NO_SHARED_ANSWER = "No shared answer has this ID."
 NO_EXAMPLE = "No example answer is set."
+NO_PASSAGE = "This passage cannot be shown."
 FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
@@ -335,6 +336,14 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         if view is None:
             return JSONResponse({"status": "not_found", "message": NO_SHARED_ANSWER}, status_code=404)
         return {"id": ask_id, **view}
+
+    @app.get("/api/runs/{ask_id}/citations/{ref}")
+    def citation(ask_id: str, ref: str):
+        """A passage the answer cited, for the citation viewer; the ref is only the request key."""
+        passage = cited_passage(store.get(ask_id), ref, index.publishers)
+        if passage is None:
+            return JSONResponse({"status": "not_found", "message": NO_PASSAGE}, status_code=404)
+        return passage
 
     @app.post("/api/runs/{ask_id}/feedback", status_code=202)
     def give_feedback(ask_id: str, body: Reason, request: Request):

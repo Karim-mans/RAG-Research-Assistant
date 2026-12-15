@@ -115,7 +115,7 @@ export function App({ retryMs }: { retryMs?: number }) {
       {answer && answer.kind !== "clarify" && (
         <div className="answers">
           <div>
-            <AnswerView answer={answer} />
+            <AnswerView askId={currentId!} answer={answer} />
             {shareId && <ShareLink id={shareId} />}
           </div>
           {feedbackId && <Feedback key={feedbackId} askId={feedbackId} retryMs={retryMs} />}

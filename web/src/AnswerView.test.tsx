@@ -26,7 +26,7 @@ const cited: Answer = {
 };
 
 test("shows each claim with its citations' publisher and a link to the original", () => {
-  render(<AnswerView answer={cited} />);
+  render(<AnswerView askId="ask-1" answer={cited} />);
   const claim = screen.getByText("Stocks rose 5%.").closest("li")!;
   expect(within(claim).getByText(/Today in Energy/)).toBeInTheDocument();
   expect(within(claim).getByText(/rose 5 percent/)).toBeInTheDocument();
@@ -35,7 +35,7 @@ test("shows each claim with its citations' publisher and a link to the original"
 });
 
 test("shows the evidence gap on its own line", () => {
-  render(<AnswerView answer={cited} />);
+  render(<AnswerView askId="ask-1" answer={cited} />);
   expect(screen.getByText("Evidence gap")).toBeInTheDocument();
   expect(screen.getByText("No figure for March.")).toBeInTheDocument();
 });
@@ -43,6 +43,7 @@ test("shows the evidence gap on its own line", () => {
 test("a refusal says no answer could be verified and why", () => {
   render(
     <AnswerView
+      askId="ask-1"
       answer={{ ...cited, kind: "refusal", claims: [], gap: "No winter 2027 outlook.", message: "I couldn’t verify an answer." }}
     />,
   );
@@ -54,6 +55,7 @@ test("a refusal says no answer could be verified and why", () => {
 test("a citation failure says its quotes could not be checked and shows no claims", () => {
   render(
     <AnswerView
+      askId="ask-1"
       answer={{ ...cited, kind: "citation_failure", claims: [], gap: null, message: "The model could not produce verifiable citations for this answer." }}
     />,
   );

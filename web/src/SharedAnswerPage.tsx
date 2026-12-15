@@ -24,7 +24,7 @@ export function SharedAnswerPage({ id }: { id: string }) {
         <>
           <p className="intro">A question answered by the energy and economics research assistant. Every claim cites its source.</p>
           <h1>{loaded.answer.question}</h1>
-          <AnswerView answer={loaded.answer} />
+          <AnswerView askId={id} answer={loaded.answer} />
           <ShareLink id={id} />
         </>
       )}

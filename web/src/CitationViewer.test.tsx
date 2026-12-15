@@ -1,0 +1,88 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { AnswerView } from "./AnswerView";
+import type { Answer, Citation } from "./types";
+
+function reply(status: number, body: unknown) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+}
+
+const citation: Citation = {
+  ref: "P1.1",
+  quote: "rose 5 percent",
+  title: "Storage report",
+  date: "2026-02-01",
+  url: "https://www.eia.gov/todayinenergy/detail.php?id=1",
+  publisher: "EIA, Today in Energy",
+};
+
+function answerCiting(quote: string): Answer {
+  return {
+    run_id: "run-cited",
+    question: "How did US gas stocks change?",
+    kind: "answer",
+    claims: [{ statement: "Stocks rose 5%.", citations: [{ ...citation, quote }] }],
+    gap: null,
+    message: null,
+  };
+}
+
+function passage(text: string) {
+  return { text, quotes: [citation.quote], title: citation.title, date: citation.date, url: citation.url,
+           publisher: citation.publisher };
+}
+
+/** Open the answer's one citation, its passage answering with `text`; the viewer dialog. */
+async function open(quote: string, text: string) {
+  const fetch = vi.fn().mockReturnValue(reply(200, passage(text)));
+  vi.stubGlobal("fetch", fetch);
+  render(<AnswerView askId="ask-1" answer={answerCiting(quote)} />);
+  await userEvent.click(screen.getByRole("button", { name: "Show in passage" }));
+  return { fetch, viewer: await screen.findByRole("dialog", { name: "Cited passage" }) };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("clicking a citation shows its passage with the quote highlighted, and where it comes from", async () => {
+  const { fetch, viewer } = await open("rose 5 percent", "Stocks were low in January. Stocks rose 5 percent in February.");
+  expect(fetch).toHaveBeenCalledWith("/api/runs/ask-1/citations/P1.1");
+  expect(within(viewer).getByText("rose 5 percent", { selector: "mark" })).toBeInTheDocument();
+  expect(viewer).toHaveTextContent("Stocks were low in January. Stocks rose 5 percent in February.");
+  expect(viewer).toHaveTextContent("EIA, Today in Energy");
+  expect(within(viewer).getByRole("link", { name: /Storage report/ })).toHaveAttribute("href", citation.url);
+});
+
+test("the highlight finds a quote across line breaks, extra spaces and typographic quotes and dashes", async () => {
+  // The model quotes plain text; the saved passage keeps the page's layout and typography.
+  const text = "The Administration , declined.\nIt said “prices\n  rose”—sharply, in the five\x02year average.";
+  const { viewer } = await open('Administration, declined. It said "prices rose"-sharply, in the five-year', text);
+  const mark = viewer.querySelector("mark")!;
+  expect(mark.textContent).toBe("Administration , declined.\nIt said “prices\n  rose”—sharply, in the five\x02year");
+  expect(viewer.querySelector(".passage")!.textContent).toBe(text);
+});
+
+test("a quote that is not found shows the passage unhighlighted", async () => {
+  const { viewer } = await open("fell 9 percent", "Stocks rose 5 percent in February.");
+  expect(viewer).toHaveTextContent("Stocks rose 5 percent in February.");
+  expect(viewer.querySelector("mark")).toBeNull();
+});
+
+test("a passage that cannot be shown says so and keeps the link to the original", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(404, { status: "not_found", message: "This passage cannot be shown." })));
+  render(<AnswerView askId="ask-1" answer={answerCiting("rose 5 percent")} />);
+  await userEvent.click(screen.getByRole("button", { name: "Show in passage" }));
+  const viewer = await screen.findByRole("dialog", { name: "Cited passage" });
+  expect(await within(viewer).findByText(/cannot be shown here/)).toBeInTheDocument();
+  expect(within(viewer).getByRole("link", { name: /Storage report/ })).toHaveAttribute("href", citation.url);
+});
+
+test("the viewer closes with its button and with Escape, and shows no passage ref", async () => {
+  const { viewer } = await open("rose 5 percent", "Stocks rose 5 percent.");
+  expect(viewer).not.toHaveTextContent("P1.1");
+  await userEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Show in passage" }));
+  await screen.findByRole("dialog", { name: "Cited passage" });
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

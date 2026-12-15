@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { CitationViewer } from "./CitationViewer";
 import type { Answer, Citation } from "./types";
 
 // Headings for the runs that end without claims, so a visitor can tell a refusal from a failed check.
@@ -9,7 +11,8 @@ const NO_ANSWER: Record<Exclude<Answer["kind"], "answer">, string> = {
   clarify: "One more detail is needed",
 };
 
-export function AnswerView({ answer }: { answer: Answer }) {
+/** `askId` is the run-store ID the answer is read by, which its citations are opened with. */
+export function AnswerView({ askId, answer }: { askId: string; answer: Answer }) {
   return (
     <article className="answer" aria-label="Answer">
       {/* A question answered after a clarifying question shows the visitor's reply above the answer. */}
@@ -21,7 +24,7 @@ export function AnswerView({ answer }: { answer: Answer }) {
               <p>{claim.statement}</p>
               <ul className="citations">
                 {claim.citations.map((citation, j) => (
-                  <CitationLine key={j} citation={citation} />
+                  <CitationLine key={j} askId={askId} citation={citation} />
                 ))}
               </ul>
             </li>
@@ -43,8 +46,10 @@ export function AnswerView({ answer }: { answer: Answer }) {
   );
 }
 
-function CitationLine({ citation }: { citation: Citation }) {
-  const title = citation.title ?? citation.ref;
+function CitationLine({ askId, citation }: { askId: string; citation: Citation }) {
+  const [open, setOpen] = useState(false);
+  // A visitor never sees a passage ref, even for a source saved without a title.
+  const title = citation.title ?? "Original document";
   return (
     <li>
       <span className="publisher">{citation.publisher ?? "Unknown publisher"}</span>
@@ -58,6 +63,8 @@ function CitationLine({ citation }: { citation: Citation }) {
       )}
       {citation.date && <span className="date"> · {citation.date}</span>}
       <blockquote>“{citation.quote}”</blockquote>
+      <button type="button" className="show-passage" onClick={() => setOpen(true)}>Show in passage</button>
+      {open && <CitationViewer askId={askId} citation={citation} onClose={() => setOpen(false)} />}
     </li>
   );
 }
