@@ -20,12 +20,20 @@ export function CitationViewer({ askId, citation, onClose }: { askId: string; ci
     );
   }, [askId, citation.ref]);
 
+  // Read through a ref so a parent's re-render does not re-run the effect and pull focus back to Close.
+  const closing = useRef(onClose);
+  closing.current = onClose;
   useEffect(() => {
+    // Focus moves into the dialog on opening and back to what opened it (the citation's button) on closing.
+    const opener = document.activeElement as HTMLElement | null;
     close.current?.focus();
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && closing.current();
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      opener?.focus();
+    };
+  }, []);
 
   // The answer already carries where the passage comes from, so it shows even when the passage cannot.
   const source = loaded.status === "found" ? loaded.passage : citation;

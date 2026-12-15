@@ -1,7 +1,8 @@
 // Where a cited quote sits in its passage, compared as the citation check compares them (`comparable` and `quoted` in
 // scripts/rag_assistant/research_agent/utils/citations.py): whitespace collapsed, no space before closing punctuation
-// or after an opening bracket, typographic quotes and dashes read as plain ones, and the PDF extractor's U+0002 read
-// as a hyphen or, between letters, as nothing. So any quote that passed the check is found.
+// or after an opening bracket, typographic quotes and dashes read as plain ones, the PDF extractor's U+0002 read as a
+// hyphen or, between letters, as nothing, the sentence punctuation a model adds at a quote's end left out, and whole
+// words and numbers only. A table quote that skips cells of a row (`in_one_row`) is not matched here.
 
 const PDF_HYPHEN = "\x02";
 const TYPOGRAPHY: Record<string, string> = {
@@ -12,6 +13,9 @@ const CLOSING = ",.;:!?%)]";
 const OPENING = "([";
 const LETTER = /\p{L}/u;
 const WORD = /[\p{L}\p{N}_]/u;
+// A number's decimal or thousands mark before a quote, or after it a number's or an abbreviation's continuation.
+const NUMBER_BEFORE = /\p{Nd}[.,]$/u;
+const NUMBER_OR_ABBREVIATION_AFTER = /^(?:[.,]\p{Nd}|\.[\p{L}\p{N}_])/u;
 
 /** The text as compared, with the index in the original text of each character it keeps. */
 function comparable(text: string, joinSplitWords: boolean) {
@@ -44,17 +48,25 @@ function comparable(text: string, joinSplitWords: boolean) {
 
 /** The quote's [start, end) in the text, matched as whole words and numbers, or null when it is not there. */
 export function findQuote(text: string, quote: string): [number, number] | null {
-  const wanted = comparable(quote, false).chars.trim();
+  // As `compared_quote`: a model ends a quote with a full stop where the passage's sentence goes on.
+  const wanted = comparable(quote, false).chars.replace(/[.;:! ]+$/, "").trim();
   if (!wanted) return null;
   for (const join of [false, true]) {
     const { chars, at } = comparable(text, join);
     for (let k = chars.indexOf(wanted); k >= 0; k = chars.indexOf(wanted, k + 1)) {
       const end = k + wanted.length;
-      // "rose 5" must not light up part of "rose 50", as the check would not have accepted it there.
-      const cutsWord = (WORD.test(wanted[0]) && WORD.test(chars[k - 1] ?? "")) ||
-                       (WORD.test(wanted.at(-1)!) && WORD.test(chars[end] ?? ""));
-      if (!cutsWord) return [at[k], at[end - 1] + 1];
+      if (!cutsWord(chars, k, end, wanted)) return [at[k], at[end - 1] + 1];
     }
   }
   return null;
+}
+
+/** As `contains`: a quote starting or ending with a letter or digit may not continue a word or a number ("rose 2" in
+ * "rose 2.5", "5%" in "0.5%"), nor end inside an abbreviation ("the U" in "the U.S."). */
+function cutsWord(chars: string, start: number, end: number, quote: string) {
+  const before = chars.slice(Math.max(0, start - 2), start);
+  const after = chars.slice(end, end + 2);
+  const startCuts = WORD.test(quote[0]) && (WORD.test(before.at(-1) ?? "") || NUMBER_BEFORE.test(before));
+  const endCuts = WORD.test(quote.at(-1)!) && (WORD.test(after[0] ?? "") || NUMBER_OR_ABBREVIATION_AFTER.test(after));
+  return startCuts || endCuts;
 }

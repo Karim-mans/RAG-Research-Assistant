@@ -28,7 +28,7 @@ function answerCiting(quote: string): Answer {
 }
 
 function passage(text: string) {
-  return { text, quotes: [citation.quote], title: citation.title, date: citation.date, url: citation.url,
+  return { text, title: citation.title, date: citation.date, url: citation.url,
            publisher: citation.publisher };
 }
 
@@ -85,4 +85,27 @@ test("the viewer closes with its button and with Escape, and shows no passage re
   await screen.findByRole("dialog", { name: "Cited passage" });
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the highlight leaves out a full stop the model added where the passage's sentence goes on", async () => {
+  const { viewer } = await open("rose 2.5%.", "Prices rose 2.5% in March.");
+  expect(viewer.querySelector("mark")!.textContent).toBe("rose 2.5%");
+});
+
+test("the highlight never ends inside a number or an abbreviation, as the check would not", async () => {
+  // "rose 2" first appears inside "rose 2.5", "5%" inside "0.5%" and "the U" inside "the U.S.": each is matched later.
+  const { viewer } = await open("rose 2", "Gas rose 2.5% and oil rose 2 points.");
+  expect(viewer.querySelector("mark")!.parentElement!.textContent).toBe("Gas rose 2.5% and oil rose 2 points.");
+  expect(viewer.querySelector("mark")!.previousSibling!.textContent).toBe("Gas rose 2.5% and oil ");
+});
+
+test("a quote matched only inside a number or an abbreviation shows the passage unhighlighted", async () => {
+  const { viewer } = await open("5% in March", "Prices rose 0.5% in March.");
+  expect(viewer.querySelector("mark")).toBeNull();
+});
+
+test("closing the viewer returns focus to the citation's button", async () => {
+  await open("rose 5 percent", "Stocks rose 5 percent.");
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Show in passage" })).toHaveFocus();
 });

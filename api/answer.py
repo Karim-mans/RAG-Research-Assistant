@@ -67,25 +67,24 @@ def _citation(citation, source, publishers):
 
 def cited_passage(entry, ref: str, publishers: frozenset[str] | None) -> dict | None:
     """What the citation viewer shows of a passage the answer cited: the text the run saved for that ref (a
-    `-context` or `-cells` reading as it was read), screened like model evidence, with its source and the quotes the
-    answer took from it. None when the entry has no shared answer, that answer does not cite the ref, or the passage's
-    publisher is not one of the index's `publishers` (None: all)."""
-    view = shared_view(entry)
-    cited = entry.run.cited_answer() if view else None
-    quotes = [c["quote"] for claim in (cited.claims if cited else []) for c in claim["citations"] if c["ref"] == ref]
-    if not quotes:
+    `-context` or `-cells` reading as it was read), screened like model evidence, with its source. None when the entry
+    is not a finished cited answer citing the ref, the run did not save the ref's text, or the passage's publisher is
+    not one of the index's `publishers` (None: all)."""
+    cited = entry.run.cited_answer() if entry and entry.status == "finished" else None
+    if not cited or not any(c["ref"] == ref for claim in cited.claims for c in claim["citations"]):
+        return None
+    passage = entry.run.passages().get(ref)
+    if passage is None or not serves(publishers, passage.get("source_id")):
         return None
     # The same screen as evidence sent to a model: personal details masked, an instruction-like paragraph left out,
     # and a passage that is nothing but one refused.
-    passage = entry.run.passages()[ref]
-    if not serves(publishers, passage.get("source_id")):
-        return None
     screened = evidence_for_model(passage)
     if screened is None:
         return None
-    citation = _citation({"ref": ref, "quote": quotes[0]}, cited.sources.get(ref, {}), _publishers(entry.run))
-    return {"text": screened["text"], "quotes": quotes,
-            **{key: citation[key] for key in ("title", "date", "url", "publisher")}}
+    source = cited.sources.get(ref, {})
+    # An expansion takes its own saved record's publisher, which it copies from the passage it was read from.
+    return {"text": screened["text"], "title": source.get("title"), "date": source.get("date"),
+            "url": source.get("url"), "publisher": PUBLISHERS.get(passage.get("source_id"), passage.get("source_id"))}
 
 
 def shared_view(entry) -> dict | None:

@@ -153,10 +153,9 @@ export type Dashboard = {
 };
 
 // A passage the answer cited, for the citation viewer (/api/runs/{id}/citations/{ref}): the text the run saved for it,
-// screened, the quotes the answer took from it and where it comes from.
+// screened, and where it comes from. The page highlights the clicked citation's own quote.
 export type CitedPassage = {
   text: string;
-  quotes: string[];
   title: string | null;
   date: string | null;
   url: string | null;

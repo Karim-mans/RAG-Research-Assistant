@@ -13,12 +13,12 @@ class CitationTests(ApiCase):
         store.start(ask_id, run.question)
         store.finish(ask_id, run)
 
-    def test_a_cited_passage_is_returned_with_its_source_and_quote(self):
+    def test_a_cited_passage_is_returned_with_its_source(self):
         self.saved(cited_run())
         response = self.client(FakeAssistant()).get("/api/runs/ask-1/citations/P1.1")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {
-            "text": "Stocks rose 5 percent.", "quotes": ["rose 5 percent"], "title": "Storage report",
+            "text": "Stocks rose 5 percent.", "title": "Storage report",
             "date": "2026-02-01", "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
             "publisher": "U.S. Energy Information Administration (EIA), Today in Energy"})
 
@@ -73,3 +73,8 @@ class CitationTests(ApiCase):
         response = self.client(FakeAssistant(), **self.public()).get("/api/runs/ask-1/citations/P1.1")
         self.assertEqual(response.status_code, 404)
         self.assertNotIn("Bank Rate", response.text)
+
+    def test_a_cited_ref_the_run_did_not_save_is_refused(self):
+        self.saved(replace(cited_run(), context=[]))
+        response = self.client(FakeAssistant()).get("/api/runs/ask-1/citations/P1.1")
+        self.assertEqual((response.status_code, response.json()["status"]), (404, "not_found"))
