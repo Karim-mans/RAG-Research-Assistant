@@ -78,6 +78,15 @@ class ReaderTest(unittest.TestCase):
         self.assertIn("Paragraph 1 of the report.", passage["text"])
         self.assertNotIn("Stocks fell", self.reader.context(self.ref("Paragraph 1"))["text"])
 
+    def test_a_reading_carries_its_editions_reference_month_as_search_does(self):
+        ref = self.ref("Paragraph 1")
+        self.assertNotIn("reference_period", self.reader.context(ref))
+        directory = keyword_index_path(self.archive).parent / keyword_index_path(self.archive).read_text().strip()
+        with closing(sqlite3.connect(directory / "passages.sqlite3")) as db:
+            db.execute("UPDATE releases SET reference_period = '2026-10' WHERE snapshot_id = ?", (refs.parse(ref).snapshot_id,))
+            db.commit()
+        self.assertEqual(self.reader.context(ref)["reference_period"], "2026-10")
+
     def test_workbook_cells_are_read_from_the_saved_workbook(self):
         cells = self.reader.cells(self.ref("Henry Hub"), "Prices", ["A1:B2"])
         self.assertEqual(cells["text"], "A1 = Month\nB1 = Henry Hub\nA2 = January\nB2 = 3.52")

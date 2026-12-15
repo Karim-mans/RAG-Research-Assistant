@@ -40,9 +40,14 @@ class Reader:
             raise ValueError("This index has no passage catalog to read refs from.")
         with open_catalog(self.keywords) as (_, db):
             found = refs.find_passage(db, ref)
+            period = found and db.execute("SELECT reference_period FROM releases WHERE snapshot_id = ?",
+                                          (found.metadata["snapshot_id"],)).fetchone()
         if found is None:
             raise ValueError(f"No passage at {ref} in this index.")
+        # Search adds an edition's reference month to its passages (hybrid_search); a reading carries it the same way.
         passage = evidence_record(found)
+        if period and period[0]:
+            passage = {**passage, "reference_period": period[0]}
         if not serves(self.publishers, passage.get("source_id")):
             # The public index reads the full archive, which still holds publishers it leaves out.
             raise ValueError(f"This index does not serve {passage.get('source_id') or 'this'} documents.")
