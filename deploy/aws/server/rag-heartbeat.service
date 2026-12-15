@@ -1,0 +1,7 @@
+[Unit]
+Description=Report one healthy minute of the site to CloudWatch (deploy/aws/server/heartbeat.sh)
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/rag/site.env
+ExecStart=/bin/bash /opt/rag/server/heartbeat.sh

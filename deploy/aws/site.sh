@@ -140,8 +140,10 @@ server_files() {  # What the server's start-up service fetches before each start
   local bucket ref=${1:-HEAD}
   bucket=$(output BucketName)
   git show "$ref:deploy/compose.yaml" | aws s3 cp - "s3://$bucket/server/compose.yaml"
-  git show "$ref:deploy/aws/server/compose.server.yaml" | aws s3 cp - "s3://$bucket/server/compose.server.yaml"
-  git show "$ref:deploy/aws/server/start.sh" | aws s3 cp - "s3://$bucket/server/start.sh"
+  local file
+  for file in $(git ls-tree --name-only "$ref" deploy/aws/server/); do
+    git show "$ref:$file" | aws s3 cp - "s3://$bucket/server/${file##*/}"
+  done
 }
 
 restart() {

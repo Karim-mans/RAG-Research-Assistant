@@ -58,8 +58,8 @@ class DeployTests(unittest.TestCase):
         for name, text in (("aws", FAKE_AWS), ("docker", FAKE_DOCKER)):
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
-        for path in ("deploy/aws/site.sh", "deploy/compose.yaml", "deploy/aws/server/compose.server.yaml",
-                     "deploy/aws/server/start.sh"):
+        server = [str(p.relative_to(ROOT)) for p in (ROOT / "deploy" / "aws" / "server").iterdir()]
+        for path in ("deploy/aws/site.sh", "deploy/compose.yaml", *server):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / path, self.repo / path)
         (self.repo / "api").mkdir()
@@ -128,6 +128,13 @@ class DeployTests(unittest.TestCase):
         self.assertNotEqual(self.site("deploy").returncode, 0)
         self.assertEqual((self.fake / "server-start.sh").read_text(), self.git("show", f"{old}:deploy/aws/server/start.sh") + "\n")
 
+    def test_a_deploy_uploads_every_server_file(self):
+        self.change_the_app()
+        self.assertEqual(self.site("deploy").returncode, 0)
+        uploaded = sorted(p.name.removeprefix("server-") for p in self.fake.glob("server-*"))
+        expected = sorted(["compose.yaml", *(p.name for p in (ROOT / "deploy" / "aws" / "server").iterdir())])
+        self.assertEqual(uploaded, expected)
+
     def test_an_older_commit_whose_tests_finish_late_does_not_replace_a_newer_one(self):
         older = self.change_the_app()
         (self.repo / "api" / "app.py").write_text("third\n")
@@ -170,6 +177,30 @@ class SiteFilesTests(unittest.TestCase):
         uncovered = [source for source in copied
                      if not any(source.rstrip("/") == f or source.startswith(f.rstrip("/") + "/") for f in site_files)]
         self.assertEqual(uncovered, [])
+
+
+class HeartbeatTests(unittest.TestCase):
+    """deploy/aws/server/heartbeat.sh against a fake `curl` and `aws`: a healthy minute is counted, a failed health
+    check sends nothing, so the alarm sees missing data."""
+
+    def beat(self, healthy):
+        fake = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (fake / "curl").write_text(f"#!/bin/bash\nexit {0 if healthy else 22}\n")
+        (fake / "aws").write_text('#!/bin/bash\necho "$*" >> "$(dirname "$0")/calls"\n')
+        for name in ("curl", "aws"):
+            (fake / name).chmod(0o755)
+        result = subprocess.run(["bash", str(ROOT / "deploy" / "aws" / "server" / "heartbeat.sh")],
+                                env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"}, capture_output=True)
+        self.assertEqual(result.returncode, 0)
+        calls = fake / "calls"
+        return calls.read_text().splitlines() if calls.exists() else []
+
+    def test_a_healthy_site_counts_one_minute(self):
+        (call,) = self.beat(healthy=True)
+        self.assertTrue(call.startswith("cloudwatch put-metric-data --namespace RAGAssistant --metric-name Healthy"))
+
+    def test_an_unhealthy_site_sends_nothing(self):
+        self.assertEqual(self.beat(healthy=False), [])
 
 
 if __name__ == "__main__":

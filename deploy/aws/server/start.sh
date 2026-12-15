@@ -9,6 +9,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 data=/data
 
+# The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so the health
+# alarm hears from the server only once the site answers, however far this script gets.
+cp "$here"/rag-*.service "$here"/rag-*.timer /etc/systemd/system/
+systemctl daemon-reload
+for timer in "$here"/rag-*.timer; do systemctl enable --now "$(basename "$timer")"; done
+
 parameter() {  # The value of one parameter under the prefix; SecureStrings are decrypted.
   aws ssm get-parameter --name "$RAG_PARAMETERS/$1" --with-decryption --query Parameter.Value --output text
 }

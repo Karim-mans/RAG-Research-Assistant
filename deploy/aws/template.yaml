@@ -28,6 +28,13 @@ Parameters:
     Default: /rag-assistant
     AllowedPattern: "^/[a-z0-9-]+$"
     Description: Parameter Store folder holding the keys, the image tag and the bundle version.
+  AlertEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[^@\\s]+@[^@\\s]+$"
+    Description: >-
+      Where the alarms email (site down, server failing). AWS first sends a confirmation email whose link must be
+      clicked once. Empty sends no email; the alarms still show in the CloudWatch console.
   GitHubRepository:
     Type: String
     Default: Karim-mans/RAG-Research-Assistant
@@ -49,6 +56,7 @@ Mappings:
     c7i-flex.large: {Chip: intel, Burstable: "no"}
 
 Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
   IsArm: !Equals [!FindInMap [Sizes, !Ref InstanceType, Chip], arm]
   IsBurstable: !Equals [!FindInMap [Sizes, !Ref InstanceType, Burstable], "yes"]
 
@@ -210,6 +218,11 @@ Resources:
               - Effect: Allow
                 Action: [ssm:GetParameter, ssm:GetParameters]
                 Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/*"
+              - Effect: Allow
+                # The heartbeat (deploy/aws/server/heartbeat.sh); metrics take no resource, so the namespace is the limit.
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition: {StringEquals: {cloudwatch:namespace: RAGAssistant}}
   # GitHub's sign-in: AWS accepts the short-lived token GitHub gives each workflow run, so no AWS key is stored
   # in GitHub. One per AWS account; free.
   GitHubSignIn:
@@ -413,6 +426,57 @@ Resources:
       InstanceId: !Ref Server
       VolumeId: !Ref DataVolume
       Device: /dev/sdf
+
+  # Alarms, free within AWS's always-free allowance (10 alarms, 10 custom metrics, 1,000 emails a month).
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: RAG assistant
+      Subscription: !If
+        - HasAlertEmail
+        - [{Protocol: email, Endpoint: !Ref AlertEmail}]
+        - !Ref AWS::NoValue
+  SiteDown:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The server counts one healthy minute while the site answers its health check through the proxy
+          (deploy/aws/server/heartbeat.sh). No count, from a stopped container or a dead server alike, is an outage.
+        must: Missing data is an outage. Ten minutes, so a deploy or restart (the index loads for a few minutes) does
+          not email.
+    Properties:
+      AlarmDescription: >-
+        The site has not answered its health check for 10 minutes (container, proxy or server down). Look with
+        deploy/aws/site.sh status; docs/aws.md, "When the site is down".
+      Namespace: RAGAssistant
+      MetricName: Healthy
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 10
+      DatapointsToAlarm: 10
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
+  ServerFailing:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        AWS's own checks of the server have failed for 10 minutes (hung or unreachable machine, or failing hardware).
+        Stopping and starting the server moves it to healthy hardware.
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions: [{Name: InstanceId, Value: !Ref Server}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      # A stopped server reports nothing; SiteDown covers that.
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
 
 Outputs:
   ServerId:
