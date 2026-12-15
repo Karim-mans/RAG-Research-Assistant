@@ -10,7 +10,7 @@ set -euo pipefail
 
 : "${RAG_BUCKET:?} ${RAG_PARAMETERS:?} ${RAG_API_REPOSITORY:?} ${RAG_PROXY_REPOSITORY:?}"
 here=$(cd "$(dirname "$0")" && pwd)
-data=/data
+data=${RAG_DAILY_DATA:-/data}  # the data disk; elsewhere only in tests (tests/test_aws_daily.py)
 # Ingestion's own daily spend cap in dollars (Karim, 2026-12-14); the first backfill is run by hand with more.
 cap=${INGESTION_DAILY_CAP_USD:-0.20}
 
@@ -29,7 +29,7 @@ email() {  # email SUBJECT FILE: SNS subjects are at most 100 characters.
 }
 
 # One run at a time: a nightly run could otherwise start while a backfill started by hand is still going.
-exec 9>/run/rag-daily.lock
+exec 9>"${RAG_DAILY_LOCK:-/run/rag-daily.lock}"
 flock -n 9 || { echo "Another daily run is still going." >&2; exit 2; }
 # Nor while a deploy or restart is starting the site: both would need the memory. Emailed, since a nightly run
 # skipped this way would otherwise pass unnoticed.
@@ -95,19 +95,6 @@ docker compose run --rm --no-deps -e INGESTION_DAILY_CAP_USD="$cap" \
   python -m scripts.daily --bundle-root /srv/rag/index --db /srv/rag/archive/eia.sqlite3 \
   --chroma-dir /srv/rag/chroma || status=$?
 
-# Off the server: the archive copy this run took before collecting (its backup step), to the bucket's backups/DAY/,
-# which the bucket keeps for 7 days (Karim, 2026-12-15). The server's archive is the only full one from the first
-# run on. A run that stopped before its backup step leaves no new copy, and nothing is uploaded.
-night_copy=$(find "$data/archive/backups" -maxdepth 1 -name '*-before-daily.sqlite3' -newer "$pid_file" 2>/dev/null \
-  | sort | tail -n 1)
-if [ -n "$night_copy" ] && ! aws s3 cp --only-show-errors "$night_copy" "s3://$RAG_BUCKET/backups/$(date -u +%F)/eia.sqlite3"; then
-  body=$(mktemp)
-  printf 'Tonight'"'"'s archive copy %s could not be uploaded to the bucket, so the newest off-server copy is older.\n' \
-    "$(basename "$night_copy")" > "$body"
-  email "Daily ingestion: the archive backup was not uploaded" "$body"
-  rm -f "$body"
-fi
-
 if [ -s "$alert" ]; then
   body=$(mktemp)
   tail -n +2 "$alert" > "$body"
@@ -118,6 +105,20 @@ elif [ "$status" -ne 0 ]; then
   printf 'The daily run stopped with exit status %s before it could report why (137 means it ran out of memory).\nIts log: journalctl -u daily-run on the server.\n' \
     "$status" > "$body"
   email "Daily ingestion stopped without a report" "$body"
+  rm -f "$body"
+fi
+
+# Off the server: the archive copy this run took before collecting (its backup step), to the bucket's backups/DAY/,
+# which the bucket keeps for 7 days (Karim, 2026-12-15). The server's archive is the only full one from the first
+# run on. A run that stopped before its backup step leaves no new copy (before the first run, not even the folder),
+# and nothing is uploaded. After the run's own email, so nothing here can keep that one from going out.
+night_copy=$(find "$data/archive/backups" -maxdepth 1 -name '*-before-daily.sqlite3' -newer "$pid_file" 2>/dev/null \
+  | sort | tail -n 1 || true)
+if [ -n "$night_copy" ] && ! aws s3 cp --only-show-errors "$night_copy" "s3://$RAG_BUCKET/backups/$(date -u +%F)/eia.sqlite3"; then
+  body=$(mktemp)
+  printf 'Tonight'"'"'s archive copy %s could not be uploaded to the bucket, so the newest off-server copy is older.\n' \
+    "$(basename "$night_copy")" > "$body"
+  email "Daily ingestion: the archive backup was not uploaded" "$body"
   rm -f "$body"
 fi
 exit "$status"

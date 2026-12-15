@@ -1,0 +1,83 @@
+"""The server's daily run script (deploy/aws/server/daily.sh) against a fake `aws`, `docker`, `systemctl` and swap
+tools: whatever the run did, the failure email goes out and the site is restarted, and the archive copy the run
+took goes to the bucket. Nothing reaches AWS or starts a container."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SERVER = Path(__file__).resolve().parents[1] / "deploy" / "aws" / "server"
+LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
+# Parameters answer "value"; every call is logged.
+FAKE_AWS = LOGGER + '[ "$1 $2" = "ssm get-parameter" ] && echo value\nexit 0\n'
+# `docker compose run` is the run itself: it exits with $FAKE/run-status and, if $FAKE/takes-backup exists, leaves
+# the archive copy its backup step makes.
+FAKE_DOCKER = LOGGER + r'''
+if [ "$2" = run ]; then
+  if [ -e "$FAKE/takes-backup" ]; then
+    mkdir -p "$RAG_DATA/archive/backups"
+    touch "$RAG_DATA/archive/backups/daily-20261216T033000Z-before-daily.sqlite3"
+  fi
+  exit "$(cat "$FAKE/run-status")"
+fi
+exit 0
+'''
+
+
+class DailyScriptTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fake = self.root / "fake"
+        self.data = self.root / "data"
+        (self.fake / "bin").mkdir(parents=True)
+        (self.data / "chroma").mkdir(parents=True)
+        (self.data / "archive").mkdir()
+        tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER}
+        for name in ("systemctl", "flock", "swapon", "swapoff", "fallocate", "mkswap"):
+            tools[name] = LOGGER
+        for name, text in tools.items():
+            (self.fake / "bin" / name).write_text(text)
+            (self.fake / "bin" / name).chmod(0o755)
+
+    def run_daily(self, status):
+        (self.fake / "run-status").write_text(str(status))
+        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
+               "RAG_BUCKET": "site-bucket", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
+               "RAG_PROXY_REPOSITORY": "r/proxy", "RAG_DAILY_DATA": str(self.data),
+               "RAG_DAILY_PID_FILE": str(self.root / "daily.pid"), "RAG_DAILY_LOCK": str(self.root / "daily.lock")}
+        return subprocess.run(["bash", str(SERVER / "daily.sh")], env=env, capture_output=True, text=True, timeout=60,
+                              check=False)
+
+    def log(self):
+        return (self.fake / "log").read_text().splitlines()
+
+    def emails(self):
+        return [line for line in self.log() if line.startswith("aws sns publish")]
+
+    def test_a_run_that_stops_before_its_backup_still_emails_and_brings_the_site_back(self):
+        result = self.run_daily(2)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        (email,) = self.emails()
+        self.assertIn("Daily ingestion stopped without a report", email)
+        self.assertEqual(self.log()[-1], "systemctl restart rag-assistant")
+
+    def test_the_archive_copy_the_run_took_goes_to_the_bucket(self):
+        (self.fake / "takes-backup").touch()
+        result = self.run_daily(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (upload,) = [line for line in self.log() if line.startswith("aws s3 cp")]
+        self.assertIn("daily-20261216T033000Z-before-daily.sqlite3 s3://site-bucket/backups/", upload)
+        self.assertTrue(upload.endswith("/eia.sqlite3"))
+        self.assertEqual(self.emails(), [])
+
+    def test_a_failed_run_that_took_its_backup_emails_and_still_uploads_the_copy(self):
+        (self.fake / "takes-backup").touch()
+        self.assertEqual(self.run_daily(1).returncode, 1)
+        self.assertEqual(len(self.emails()), 1)
+        self.assertEqual(len([line for line in self.log() if line.startswith("aws s3 cp")]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
