@@ -18,6 +18,9 @@ The template `deploy/aws/template.yaml` describes every AWS piece, and CloudForm
 | Keys | Systems Manager Parameter Store | The OpenAI, Cohere and visitor keys, stored encrypted under `/rag-assistant/`. You enter them with `deploy/aws/site.sh secrets`, not through the template, because CloudFormation cannot create encrypted parameters and anything in a template is readable by anyone who can see the stack. The server reads them at start. They are never in the repo, the template, the images or the logs. |
 | Server permissions | IAM role | The server may read its own bucket folders, its own images and its own parameters, and nothing else. |
 | Image registries | ECR, two repositories | The built API and proxy images, tagged with the commit they came from. Only the last 10 are kept. |
+| GitHub sign-in | IAM OIDC provider | Lets AWS accept the short-lived token GitHub hands each workflow run, so no AWS key is stored in GitHub. |
+| Deploy permissions | IAM role `DeployRole` | What a deploy from GitHub may do: only runs on `main` of this repository may take it, and it can push images, upload the server's start-up files, set which images run and restart the site. It cannot read the keys, the bundles or the archive. |
+| Restart command | Systems Manager document `RestartSite` | The one command a deploy may send the server: restart the site's service. Without it, a deploy could run any command on the server. |
 | Bucket | S3 | Private files: index bundles (`bundles/VERSION/`), the archive (`archive/`) and the server's start-up files (`server/`). It is encrypted, versioned and accepts HTTPS only. |
 
 **How the server starts.** On its first boot the server installs Docker, formats and mounts the data disk, and installs a service called `rag-assistant`. At every boot that service fetches `server/` from the bucket and runs `deploy/aws/server/start.sh`. The script reads which image tag and which index bundle to serve from Parameter Store, fetches anything missing, installs the bundle (which is checked against its manifest first), and starts the containers. Until the start-up files, the images, the bundle and the keys are all published, it fails and the service retries every two minutes, so the server comes up on its own once the last of the steps below is done.
@@ -33,7 +36,7 @@ Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the
 | Public IPv4 address, $0.005 an hour | 3.65 |
 | Bucket (about 8 GB: two bundles and the archive) | about 0.20 |
 | Image registries (about 2 GB) | about 0.20 |
-| Parameter Store (standard parameters), Session Manager, CloudFormation | 0 |
+| Parameter Store (standard parameters), Session Manager, CloudFormation, the GitHub sign-in and deploy role | 0 |
 | **AWS total** | **about 20** |
 
 The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. On the Free plan nothing is billed: AWS charges are taken from the $100 credit, which lasts about five months at this rate. The Free plan ends after six months (June 2027) or when the credit is used up, whichever comes first; AWS then suspends the account, and the site with it, until you upgrade to the paid plan, which keeps any credit left. Data sent out to the internet is free up to 100 GB a month.
@@ -96,11 +99,25 @@ If Docker's push fails with `EOF` or an upload with `socket is closed`, the Mac'
 
 `deploy/aws/site.sh status` shows the published image and bundle, whether each key is stored (never its value), and whether the server is running.
 
+## Automatic deploys from GitHub
+
+After each merge to `main`, once the offline tests have passed, the `Deploy` workflow (`.github/workflows/deploy.yml`) runs `deploy/aws/site.sh deploy` on a GitHub ARM machine (free for a public repository): it builds both images, pushes them, uploads the server's start-up files, and asks the server through Session Manager's run command to restart onto them. A merge that changes nothing the site runs (only evals, docs or tests; the list is `SITE_FILES` in `site.sh`) is not deployed. Release tags are not deployed.
+
+The server has room for only one copy of the API, so a deploy stops the running containers and starts the new ones: **the site is down while the new API loads its index** (about a minute measured on the Mac). If the new containers never pass their health check (the start script waits up to 20 minutes), the server is restarted onto the images and start-up files that were running and the workflow fails, so a failed deploy shows as a red run on GitHub. If GitHub's run is cut off before it can do that, the server keeps retrying the new images every two minutes; run `rollback` then. A commit older than the one being served is never deployed (tests for two merges can finish out of order).
+
+To roll back, open the `Deploy` workflow on GitHub, choose **Run workflow** and pick `rollback`: the server goes back to the images that ran before the last deploy. Running rollback again undoes it. From the Mac, `deploy/aws/site.sh rollback` does the same, and `deploy/aws/site.sh deploy` deploys the checked-out commit.
+
+Your steps, once:
+
+1. Update the stack with the new template (CloudFormation console, the stack, **Update**, replace the template with `deploy/aws/template.yaml`, keep every parameter). It adds the GitHub sign-in, the deploy role and the restart command, which are free, and changes nothing on the server. From then on `deploy/aws/site.sh restart` uses that restart command too.
+2. Copy the stack's `DeployRole` output. On GitHub, open the repository's **Settings, Secrets and variables, Actions, Variables** and add a repository variable `AWS_DEPLOY_ROLE` with that value. It is a name, not a key: it is useless without a run on `main` of this repository.
+
 ## Checks after the first deploy
 
 - The page opens through the tunnel and a question is answered end to end.
 - Nothing answers from the internet: the security group has no inbound rule (`aws ec2 describe-security-groups`), so the server's public address answers on no port.
 - Keys are absent from the repo, the images (`docker history`, `docker inspect`) and the container logs (`docker compose logs` on the server, through `aws ssm start-session`).
+- A merge to `main` that changes the site is live without manual steps; a deliberately broken image fails the `Deploy` run and the previous version is serving afterwards; `rollback` is tried once.
 - The served index is the bundle (`python -m scripts.deploy status --root /srv/rag/index` in the API container), with no Bank of England passages; the archive sits on the private disk and is only read by lookups that refuse non-public publishers.
 
 ## Stopping and deleting
