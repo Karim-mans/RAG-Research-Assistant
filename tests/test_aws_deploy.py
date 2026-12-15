@@ -209,7 +209,7 @@ class BundleTests(SiteTest):
             (self.store / version / name).write_text(version)
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_POLL_SECONDS": "0", "GITHUB_ACTIONS": "true", "RAG_BUNDLE_STORE": str(self.store)}
-        return subprocess.run(["bash", "deploy/aws/site.sh", "bundle", version], cwd=self.repo, env=env,
+        return subprocess.run(check=False, args=["bash", "deploy/aws/site.sh", "bundle", version], cwd=self.repo, env=env,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
     def test_a_new_bundle_is_uploaded_manifest_last_and_served(self):
@@ -261,7 +261,7 @@ class HeartbeatTests(unittest.TestCase):
         (fake / "aws").write_text('#!/bin/bash\necho "$*" >> "$(dirname "$0")/calls"\n')
         for name in ("curl", "aws"):
             (fake / name).chmod(0o755)
-        result = subprocess.run(["bash", str(ROOT / "deploy" / "aws" / "server" / "heartbeat.sh")],
+        result = subprocess.run(check=False, args=["bash", str(ROOT / "deploy" / "aws" / "server" / "heartbeat.sh")],
                                 env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"}, capture_output=True)
         self.assertEqual(result.returncode, 0)
         calls = fake / "calls"

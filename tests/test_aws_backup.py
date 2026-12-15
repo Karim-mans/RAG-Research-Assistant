@@ -43,7 +43,7 @@ class BackupTests(unittest.TestCase):
     def run_script(self, script, *args, data, check=True):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_BUCKET": "site-bucket", "RAG_DATA": str(data)}
-        result = subprocess.run(["bash", str(SERVER / script), *args], env=env, capture_output=True, text=True,
+        result = subprocess.run(check=False, args=["bash", str(SERVER / script), *args], env=env, capture_output=True, text=True,
                                 timeout=60)
         if check:
             self.assertEqual(result.returncode, 0, result.stderr)
