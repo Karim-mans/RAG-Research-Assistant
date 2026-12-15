@@ -6,7 +6,7 @@ import unittest
 
 from mcp import Client
 
-from api.mcp import SearchResults, archive_search, mcp_server
+from api.mcp import SearchResults, archive_search, mcp_server, publisher_list
 from scripts.indexing.summaries import SUMMARY_PREFIX
 from scripts.monitoring import AgentRun
 from scripts.retrieval.index import PUBLIC, SearchIndex
@@ -31,15 +31,18 @@ class McpSearchTests(unittest.IsolatedAsyncioTestCase):
                                  frozenset({"eia_news", "ofgem", "bls"}))
         self.search = archive_search(self.index, self.collection, reranker=PretendReranker(ORDER))
 
-    async def call(self, **arguments):
-        async with Client(mcp_server(self.search)) as client:
-            return await client.call_tool("search_archive", arguments)
+    def server(self):
+        return mcp_server(self.search, lambda: publisher_list(self.index))
+
+    async def call(self, tool="search_archive", **arguments):
+        async with Client(self.server()) as client:
+            return await client.call_tool(tool, arguments)
 
     async def test_the_server_lists_exactly_the_intended_tools(self):
-        async with Client(mcp_server(self.search)) as client:
+        async with Client(self.server()) as client:
             listed = await client.list_tools()
         # Adding or removing a tool means updating this list on purpose.
-        self.assertEqual([tool.name for tool in listed.tools], ["search_archive"])
+        self.assertEqual([tool.name for tool in listed.tools], ["search_archive", "list_publishers"])
 
     async def test_a_search_returns_the_passages_the_search_module_shows(self):
         result = await self.call(query="natural gas storage")
@@ -87,11 +90,24 @@ class McpSearchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "no licence and credit line for eia_news"):
             search("natural gas storage", "eia_news")
 
-    async def test_a_publisher_the_index_does_not_serve_is_refused(self):
-        result = await self.call(query="bank rate decision", source_id="boe")
-        self.assertTrue(result.is_error)
-        self.assertIn("This archive does not serve 'boe'. Valid source_id values: bls, eia_news, ofgem.",
-                      result.content[0].text)
+    async def test_a_search_for_a_publisher_outside_the_index_replies_with_the_valid_ones(self):
+        for publisher in ("boe", "not_a_publisher"):
+            result = await self.call(query="bank rate decision", source_id=publisher)
+            self.assertFalse(result.is_error)
+            self.assertEqual(result.structured_content, {"passages": [], "notes": [
+                f"This archive has no publisher {publisher!r}. Valid source_id values: eia_news, bls, ofgem."]})
+
+    async def test_the_publisher_list_shows_what_each_publisher_in_the_index_covers_and_how_to_credit_it(self):
+        result = await self.call("list_publishers")
+        publishers = result.structured_content["publishers"]
+        # Registry order, only the index's publishers.
+        self.assertEqual([p["source_id"] for p in publishers], ["eia_news", "bls", "ofgem"])
+        self.assertEqual(publishers[2], {
+            "source_id": "ofgem", "publisher": "Ofgem",
+            "coverage": "Great Britain default tariff cap, electricity and gas unit rates and daily standing charges.",
+            "licence": "Open Government Licence v3.0 except where stated", "credit": publishers[2]["credit"],
+            "latest_release": "2025-03-01"})
+        self.assertIn("Ofgem", publishers[2]["credit"])
 
 
 class McpOnTheApiTests(ApiCase):
@@ -110,7 +126,8 @@ class McpOnTheApiTests(ApiCase):
 
         # A local API answers from the full index; its MCP server still searches the public one.
         client = self.client(FakeAssistant(), mcp_search=search_over)
-        self.assertEqual([tool["name"] for tool in self.rpc(client, "tools/list")["tools"]], ["search_archive"])
+        self.assertEqual([tool["name"] for tool in self.rpc(client, "tools/list")["tools"]],
+                         ["search_archive", "list_publishers"])
         result = self.rpc(client, "tools/call", {"name": "search_archive", "arguments": {"query": "gas storage"}})
         self.assertEqual(result["structuredContent"], {"passages": [], "notes": ["searched gas storage"]})
         self.assertEqual(opened, [("public", "collection of public")])

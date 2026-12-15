@@ -20,6 +20,8 @@ from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.security_patterns import evidence_for_model
 from scripts.sources.registry import REGISTRY, missing_licence_fields, sources
 
+from .sources import source_list
+
 SEARCH_DESCRIPTION = (
     "Search an archive of official energy and economic releases from 2025 on: EIA's Today in Energy articles and "
     "Short-Term Energy Outlook, US (BLS) and UK (ONS) consumer price releases, Federal Reserve FOMC statements, "
@@ -28,7 +30,13 @@ SEARCH_DESCRIPTION = (
     "a quotation from a publisher's release, with its ref, publisher, title, publication date, reference month where "
     "tagged, source link, licence and credit line. Quote the text as written, cite the source link, and credit the "
     "publisher with the credit line given. Narrow a search to one publisher with source_id, and to the editions "
-    "reporting on given months with reference_months (YYYY-MM, at most six). Search again with another query for more.")
+    "reporting on given months with reference_months (YYYY-MM, at most six); list_publishers gives the source_id "
+    "values. Search again with another query for more.")
+PUBLISHERS_DESCRIPTION = (
+    "List the publishers in this archive of official energy and economic releases, with each one's source_id, what "
+    "it covers, the latest publication date held, and the licence and credit line its passages carry. Use it to "
+    "choose a source_id for search_archive. Passages are quotations from these publishers' releases; credit the "
+    "publisher with its credit line.")
 
 
 class Passage(BaseModel):
@@ -49,17 +57,41 @@ class SearchResults(BaseModel):
     notes: list[str]
 
 
+class Publisher(BaseModel):
+    source_id: str
+    publisher: str
+    coverage: str | None
+    licence: str
+    credit: str
+    latest_release: str | None  # the latest publication date the index holds
+
+
+class Publishers(BaseModel):
+    publishers: list[Publisher]
+
+
+def publisher_list(index, registry=REGISTRY) -> Publishers:
+    """The publishers the index serves, as the Sources page lists them (api/sources.py), with what each covers."""
+    coverage = {entry["id"]: entry.get("coverage") for entry in sources(registry)}
+    return Publishers(publishers=[
+        Publisher(source_id=entry["id"], publisher=entry["publisher"], coverage=coverage[entry["id"]],
+                  licence=entry["licence"], credit=entry["credit"], latest_release=entry["latest_release"])
+        for entry in source_list(index, registry)])
+
+
 def archive_search(index, collection, *, reranker=rerank_passages, registry=REGISTRY):
     """A search over one index and its loaded collection: a request in, its shown passages out, through the search
-    module alone, with the reranker the agent uses. A request for a publisher the index does not show is refused.
+    module alone, with the reranker the agent uses. A request for a publisher the index does not show is answered
+    with a note naming the valid ones, in registry order as list_publishers gives them.
     """
     keywords, publishers = index.keywords, index.publishers
     entries = {entry["id"]: entry for entry in sources(registry)}
 
     def search(query: str, source_id: str | None = None, reference_months=()) -> SearchResults:
         if source_id and not serves(publishers, source_id):
-            raise ToolError(f"This archive does not serve {source_id!r}. "
-                            f"Valid source_id values: {', '.join(sorted(publishers))}.")
+            # A reply the caller's assistant can act on, rather than an error it may retry unchanged.
+            return SearchResults(passages=[], notes=[f"This archive has no publisher {source_id!r}. "
+                                                     f"Valid source_id values: {', '.join(i for i in entries if serves(publishers, i))}."])
         # A caller sends a search, not its question, so each search is ranked on its own query.
         shown = shown_passages(collection, SearchRequest(query, source_id, tuple(reference_months)), keywords,
                                question="", multi_part=False, reranker=reranker, run=AgentRun("none"))
@@ -89,14 +121,18 @@ def result(ref, source, entries):
                    licence=entry["licence"], credit=entry["credit"])
 
 
-def mcp_server(search) -> MCPServer:
-    """The MCP server around one search function (archive_search's)."""
+def mcp_server(search, publisher_info) -> MCPServer:
+    """The MCP server around one search function (archive_search's) and one publisher list (publisher_list's)."""
     server = MCPServer("Energy and economic releases")
 
     @server.tool(description=SEARCH_DESCRIPTION)
     def search_archive(query: str, source_id: str | None = None,
                        reference_months: list[str] | None = None) -> SearchResults:
         return search(query, source_id, tuple(reference_months or ()))
+
+    @server.tool(description=PUBLISHERS_DESCRIPTION)
+    def list_publishers() -> Publishers:
+        return publisher_info()
 
     return server
 
@@ -112,8 +148,8 @@ class McpEndpoint:
     keyless and read-only behind the HTTPS proxy, whose host name would otherwise have to be listed here.
     """
 
-    def __init__(self, search):
-        self.server, self.app = mcp_server(search), None
+    def __init__(self, search, publisher_info):
+        self.server, self.app = mcp_server(search, publisher_info), None
 
     @asynccontextmanager
     async def running(self):

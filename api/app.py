@@ -47,7 +47,7 @@ from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
 from .limits import DailyLimit, utc_today
-from .mcp import McpEndpoint, archive_search
+from .mcp import McpEndpoint, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
 from .sources import source_list
@@ -138,7 +138,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     channels, feedback_channels = {}, {}
     # The MCP server searches only the public index: the one the API serves on the server, opened apart locally.
     mcp_index = index if index.name == PUBLIC.name else PUBLIC
-    mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request))
+    mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index))
 
     @asynccontextmanager
     async def lifespan(app):
