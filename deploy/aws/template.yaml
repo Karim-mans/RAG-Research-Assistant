@@ -453,7 +453,6 @@ Resources:
       Statistic: Sum
       Period: 60
       EvaluationPeriods: 10
-      DatapointsToAlarm: 10
       Threshold: 1
       ComparisonOperator: LessThanThreshold
       TreatMissingData: breaching

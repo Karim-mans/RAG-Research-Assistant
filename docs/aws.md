@@ -118,11 +118,11 @@ Your steps, once:
 
 ## Alerts when the site is down
 
-The server reports one healthy minute to CloudWatch for each minute the site answers its health check. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a deploy or restart, which takes the site down while the index loads, does not email you. A dead server sends nothing, so it raises the same alarm. The heartbeat starts with the site's service at boot, so it needs no step of its own on the server.
+The server reports one healthy minute to CloudWatch for each minute the site answers its health check. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the site down while the index loads, does not email you; a restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
 
 Your steps, once:
 
-1. Update the stack (CloudFormation console, the stack, **Update**, replace the template with `deploy/aws/template.yaml`) and set the parameter `AlertEmail` to your address; keep every other parameter. It adds the two alarms and the email topic, which are free.
+1. Update the stack (CloudFormation console, the stack, **Update**, replace the template with `deploy/aws/template.yaml`) and set the parameter `AlertEmail` to your address (left empty, the alarms still go off in the CloudWatch console but email nobody); keep every other parameter. It adds the two alarms and the email topic, which are free.
 2. AWS emails you "AWS Notification - Subscription Confirmation". Click its link once, or no alert reaches you.
 3. Deploy once (merge to `main`, or `deploy/aws/site.sh deploy`), so the server gets the heartbeat. Until then `SiteDown` is in alarm, because nothing reports. It clears within a minute or two of the first healthy report.
 

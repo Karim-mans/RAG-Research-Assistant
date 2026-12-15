@@ -49,6 +49,12 @@ exit 0
 '''
 
 
+def _server_files():
+    """The server's files as git tracks them, as site.sh uploads them."""
+    out = subprocess.run(["git", "ls-files", "deploy/aws/server/"], cwd=ROOT, check=True, capture_output=True, text=True)
+    return out.stdout.split()
+
+
 class DeployTests(unittest.TestCase):
     def setUp(self):
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -58,7 +64,7 @@ class DeployTests(unittest.TestCase):
         for name, text in (("aws", FAKE_AWS), ("docker", FAKE_DOCKER)):
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
-        server = [str(p.relative_to(ROOT)) for p in (ROOT / "deploy" / "aws" / "server").iterdir()]
+        server = _server_files()
         for path in ("deploy/aws/site.sh", "deploy/compose.yaml", *server):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / path, self.repo / path)
@@ -132,7 +138,7 @@ class DeployTests(unittest.TestCase):
         self.change_the_app()
         self.assertEqual(self.site("deploy").returncode, 0)
         uploaded = sorted(p.name.removeprefix("server-") for p in self.fake.glob("server-*"))
-        expected = sorted(["compose.yaml", *(p.name for p in (ROOT / "deploy" / "aws" / "server").iterdir())])
+        expected = sorted(["compose.yaml", *(Path(p).name for p in _server_files())])
         self.assertEqual(uploaded, expected)
 
     def test_an_older_commit_whose_tests_finish_late_does_not_replace_a_newer_one(self):
@@ -185,7 +191,7 @@ class HeartbeatTests(unittest.TestCase):
 
     def beat(self, healthy):
         fake = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (fake / "curl").write_text(f"#!/bin/bash\nexit {0 if healthy else 22}\n")
+        (fake / "curl").write_text(f"#!/bin/bash\nprintf {healthy}\n")
         (fake / "aws").write_text('#!/bin/bash\necho "$*" >> "$(dirname "$0")/calls"\n')
         for name in ("curl", "aws"):
             (fake / name).chmod(0o755)
@@ -196,11 +202,15 @@ class HeartbeatTests(unittest.TestCase):
         return calls.read_text().splitlines() if calls.exists() else []
 
     def test_a_healthy_site_counts_one_minute(self):
-        (call,) = self.beat(healthy=True)
+        (call,) = self.beat(healthy=200)
         self.assertTrue(call.startswith("cloudwatch put-metric-data --namespace RAGAssistant --metric-name Healthy"))
 
     def test_an_unhealthy_site_sends_nothing(self):
-        self.assertEqual(self.beat(healthy=False), [])
+        self.assertEqual(self.beat(healthy=503), [])
+        self.assertEqual(self.beat(healthy="000"), [])  # Nothing answered.
+
+    def test_a_redirect_is_not_healthy(self):
+        self.assertEqual(self.beat(healthy=308), [])
 
 
 if __name__ == "__main__":

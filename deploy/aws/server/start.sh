@@ -9,8 +9,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 data=/data
 
-# The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so the health
-# alarm hears from the server only once the site answers, however far this script gets.
+# The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so they run
+# however far this script gets; the heartbeat reports only while the site answers its health check.
 cp "$here"/rag-*.service "$here"/rag-*.timer /etc/systemd/system/
 systemctl daemon-reload
 for timer in "$here"/rag-*.timer; do systemctl enable --now "$(basename "$timer")"; done
