@@ -84,7 +84,7 @@ export RAG_DATA_DIR=~/RAG_project/data
    ```bash
    deploy/aws/site.sh archive
    ```
-4. **Publish the public index bundle.** This packs and checks the bundle on the Mac (about 35 minutes and 3.8 GB in `~/rag-bundles`), uploads it and marks it as the one to serve. `deploy/aws/site.sh bundle VERSION` publishes a bundle already packed in `~/rag-bundles` without packing again.
+4. **Publish the public index bundle.** This packs and checks the bundle on the Mac (about 35 minutes and 3.8 GB in `~/rag-bundles`), uploads it and marks it as the one to serve (it is served once the images are published). `deploy/aws/site.sh bundle VERSION` publishes a bundle already packed in `~/rag-bundles` without packing again.
    ```bash
    deploy/aws/site.sh bundle
    ```
@@ -117,6 +117,24 @@ Your steps, once:
 
 1. Update the stack with the new template (CloudFormation console, the stack, **Update**, replace the template with `deploy/aws/template.yaml`, keep every parameter). It adds the GitHub sign-in, the deploy role and the restart command, which are free, and changes nothing on the server. From then on `deploy/aws/site.sh restart` uses that restart command too.
 2. Copy the stack's `DeployRole` output. On GitHub, open the repository's **Settings, Secrets and variables, Actions, Variables** and add a repository variable `AWS_DEPLOY_ROLE` with that value. It is a name, not a key: it is useless without a run on `main` of this repository.
+
+## Switching the live index
+
+The index the site searches is a *bundle*: the public passages, keyword index and vectors, packed on the Mac with a manifest of every file's checksum. Changing the index never rebuilds the app. To put a new one live, run on the Mac:
+
+```bash
+deploy/aws/site.sh bundle
+```
+
+It packs the current public index into a new version named after the time (about 35 minutes), uploads it, marks it as the one to serve, and restarts the site onto it. The server downloads it, checks every file against the manifest, and switches only if all of them match. The site is down for a few minutes while the API loads the new index, as in a deploy. If the site does not come up healthy on the new bundle, the command puts back the bundle that was serving and fails. The manifest is uploaded last and the switch is made only after both uploads succeed, so a broken or half-finished upload is never served.
+
+To go back to the bundle that was serving before:
+
+```bash
+deploy/aws/site.sh rollback-bundle
+```
+
+The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back needs no download. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
 
 ## Alerts when the site is down
 
@@ -153,6 +171,7 @@ It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (no
 - Keys are absent from the repo, the images (`docker history`, `docker inspect`) and the container logs (`docker compose logs` on the server, through `aws ssm start-session`).
 - A merge to `main` that changes the site is live without manual steps; a deliberately broken image fails the `Deploy` run and the previous version is serving afterwards; `rollback` is tried once.
 - A backup appears in the bucket's `backups/` folder, and `restore.sh` of that day brings back saved runs and feedback.
+- `site.sh bundle` puts a new bundle live and `rollback-bundle` goes back to the previous one, each tried once, with no down email.
 - Stopping the API container emails you within about 10 minutes, and starting it again sends the "OK" email.
 - The served index is the bundle (`python -m scripts.deploy status --root /srv/rag/index` in the API container), with no Bank of England passages; the archive sits on the private disk and is only read by lookups that refuse non-public publishers.
 

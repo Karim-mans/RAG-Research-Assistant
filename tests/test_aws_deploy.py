@@ -30,14 +30,19 @@ case "$1 $2" in
   "ssm send-command")
     [ "$(arg --document-name "$@")" = site-restart ] || { echo "not the restart document" >&2; exit 1; }
     tag=$(cat "$FAKE/parameters/image-tag")
-    echo "restart $tag" >> "$FAKE/log"; echo "$tag" > "$FAKE/starting"; echo command-1 ;;
+    bundle=$(cat "$FAKE/parameters/bundle-version" 2>/dev/null || true)
+    echo "restart $tag" >> "$FAKE/log"
+    [ -z "$bundle" ] || echo "serve $bundle" >> "$FAKE/log"
+    printf '%s\n%s\n' "$tag" "$bundle" > "$FAKE/starting"; echo command-1 ;;
   "ssm get-command-invocation")
     if [[ "$args" == *StandardErrorContent* ]]; then echo "health check failed"; exit 0; fi
-    grep -qx "$(cat "$FAKE/starting")" "$FAKE/unhealthy" 2>/dev/null && echo Failed || echo Success ;;
+    grep -qxFf "$FAKE/starting" "$FAKE/unhealthy" 2>/dev/null && echo Failed || echo Success ;;
   "ecr describe-images") exit 1 ;;
   "ecr get-login-password") echo token ;;
   "s3 cp")
-    if [ "$3" = - ]; then cat > "$FAKE/server-${4##*/}"; fi ;;
+    if [ "$3" = - ]; then cat > "$FAKE/server-${4##*/}"
+    elif [ -e "$FAKE/fail-upload" ]; then echo "upload failed" >&2; exit 1
+    else echo "upload ${4#s3://*/}" >> "$FAKE/log"; fi ;;
   *) echo "unexpected aws call: $args" >&2; exit 1 ;;
 esac
 '''
@@ -55,7 +60,9 @@ def _server_files():
     return out.stdout.split()
 
 
-class DeployTests(unittest.TestCase):
+class SiteTest(unittest.TestCase):
+    """A throwaway repository with site.sh and a fake `aws` and `docker`."""
+
     def setUp(self):
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.fake = self.repo / ".fake"
@@ -106,6 +113,8 @@ class DeployTests(unittest.TestCase):
         log = self.fake / "log"
         return log.read_text().splitlines() if log.exists() else []
 
+
+class DeployTests(SiteTest):
     def test_a_healthy_deploy_serves_the_new_images_and_remembers_the_old_ones(self):
         old = self.parameter("image-tag")
         new = self.change_the_app()
@@ -183,6 +192,59 @@ class SiteFilesTests(unittest.TestCase):
         uncovered = [source for source in copied
                      if not any(source.rstrip("/") == f or source.startswith(f.rstrip("/") + "/") for f in site_files)]
         self.assertEqual(uncovered, [])
+
+
+class BundleTests(SiteTest):
+    """`site.sh bundle VERSION` (already packed) and `rollback-bundle`: a new index is uploaded and served, a bundle
+    the site cannot come up on, or one whose upload failed, is never left serving."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = self.repo / ".fake" / "bundles"
+        self.parameter("bundle-version", "v1")
+
+    def bundle(self, version):
+        (self.store / version).mkdir(parents=True)
+        for name in ("bundle.tar", "manifest.json"):
+            (self.store / version / name).write_text(version)
+        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
+               "RAG_POLL_SECONDS": "0", "GITHUB_ACTIONS": "true", "RAG_BUNDLE_STORE": str(self.store)}
+        return subprocess.run(["bash", "deploy/aws/site.sh", "bundle", version], cwd=self.repo, env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def test_a_new_bundle_is_uploaded_manifest_last_and_served(self):
+        result = self.bundle("v2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v2", "v1"))
+        self.assertEqual([line for line in self.log() if line.startswith(("upload", "serve"))],
+                         ["upload bundles/v2/bundle.tar", "upload bundles/v2/manifest.json", "serve v2"])
+
+    def test_an_incomplete_upload_is_never_served(self):
+        (self.fake / "fail-upload").touch()
+        self.assertNotEqual(self.bundle("v2").returncode, 0)
+        self.assertEqual(self.parameter("bundle-version"), "v1")
+        self.assertEqual([line for line in self.log() if line.startswith("restart")], [])
+
+    def test_a_bundle_the_site_cannot_come_up_on_is_replaced_by_the_running_one(self):
+        (self.fake / "unhealthy").write_text("v2\n")
+        self.assertNotEqual(self.bundle("v2").returncode, 0)
+        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", None))
+        self.assertEqual([line for line in self.log() if line.startswith("serve")], ["serve v2", "serve v1"])
+
+    def test_before_any_images_a_bundle_is_published_without_a_restart(self):
+        (self.fake / "parameters" / "image-tag").unlink()
+        result = self.bundle("v2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parameter("bundle-version"), "v2")
+        self.assertEqual([line for line in self.log() if line.startswith("restart")], [])
+
+    def test_rolling_the_bundle_back_twice_returns_to_where_it_started(self):
+        self.assertEqual(self.bundle("v2").returncode, 0)
+        self.assertEqual(self.site("rollback-bundle").returncode, 0)
+        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", "v2"))
+        self.assertEqual(self.site("rollback-bundle").returncode, 0)
+        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v2", "v1"))
+        self.assertEqual(self.parameter("image-tag"), self.head())
 
 
 class HeartbeatTests(unittest.TestCase):
