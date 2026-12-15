@@ -16,12 +16,16 @@ The template `deploy/aws/template.yaml` describes every AWS piece, and CloudForm
 | Public address | Public IPv4 | The server's address for connecting out. Nothing can come in through it, because of the firewall. |
 | Tunnel | Systems Manager Session Manager | `deploy/aws/site.sh tunnel` forwards `localhost:8080` on your Mac to the server over AWS's own connection. This is also how the server is administered, so there are no SSH keys to lose. |
 | Keys | Systems Manager Parameter Store | The OpenAI, Cohere and visitor keys, stored encrypted under `/rag-assistant/`. You enter them with `deploy/aws/site.sh secrets`, not through the template, because CloudFormation cannot create encrypted parameters and anything in a template is readable by anyone who can see the stack. The server reads them at start. They are never in the repo, the template, the images or the logs. |
-| Server permissions | IAM role | The server may read its own bucket folders, its own images and its own parameters, and nothing else. |
+| Server permissions | IAM role | The server may read its own bucket folders, its own images and its own parameters, write its daily backups into the bucket's `backups/` folder, and report its health and backups to CloudWatch, and nothing else. |
 | Image registries | ECR, two repositories | The built API and proxy images, tagged with the commit they came from. Only the last 10 are kept. |
 | GitHub sign-in | IAM OIDC provider | Lets AWS accept the short-lived token GitHub hands each workflow run, so no AWS key is stored in GitHub. |
 | Deploy permissions | IAM role `DeployRole` | What a deploy from GitHub may do: only runs on `main` of this repository may take it, and it can push images, upload the server's start-up files, set which images run and restart the site. It cannot read the keys, the bundles or the archive. |
 | Restart command | Systems Manager document `RestartSite` | The one command a deploy may send the server: restart the site's service. Without it, a deploy could run any command on the server. |
-| Bucket | S3 | Private files: index bundles (`bundles/VERSION/`), the archive (`archive/`) and the server's start-up files (`server/`). It is encrypted, versioned and accepts HTTPS only. |
+| Heartbeat | systemd timer on the server | Every minute it calls the site's health check through the proxy and, if the site answers, counts one healthy minute in CloudWatch (`deploy/aws/server/heartbeat.sh`). |
+| Daily backup | systemd timer on the server | At 03:00 UTC it copies visitors' saved runs and feedback, and the question log, into the bucket as `backups/DAY/runs.tar.gz` (`deploy/aws/server/backup.sh`). The bucket deletes them after 7 days: each already holds up to 90 days of questions, so nothing outlives the 90-day retention rule by more than a week. |
+| Alarms | CloudWatch alarms `SiteDown`, `BackupMissing` and `ServerFailing` | `SiteDown` goes off when no healthy minute has arrived for 10 minutes: a stopped container, a stopped proxy and a dead server all look the same, because each sends nothing. `BackupMissing` goes off when no backup has arrived for 26 hours. `ServerFailing` goes off when AWS's own checks of the machine fail (a hung server or failing hardware). |
+| Alert email | SNS topic `Alerts` | Emails you when an alarm goes off and again when it clears. |
+| Bucket | S3 | Private files: index bundles (`bundles/VERSION/`), the archive (`archive/`), the server's start-up files (`server/`) and the daily backups (`backups/`). It is encrypted, versioned and accepts HTTPS only. |
 
 **How the server starts.** On its first boot the server installs Docker, formats and mounts the data disk, and installs a service called `rag-assistant`. At every boot that service fetches `server/` from the bucket and runs `deploy/aws/server/start.sh`. The script reads which image tag and which index bundle to serve from Parameter Store, fetches anything missing, installs the bundle (which is checked against its manifest first), and starts the containers. Until the start-up files, the images, the bundle and the keys are all published, it fails and the service retries every two minutes, so the server comes up on its own once the last of the steps below is done.
 
@@ -37,6 +41,8 @@ Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the
 | Bucket (about 8 GB: two bundles and the archive) | about 0.20 |
 | Image registries (about 2 GB) | about 0.20 |
 | Parameter Store (standard parameters), Session Manager, CloudFormation, the GitHub sign-in and deploy role | 0 |
+| Three alarms, two custom metrics, the alert emails and about 44,000 metric reports a month (inside the always-free 10 alarms, 10 metrics, 1,000 emails and 1 million requests) | 0 |
+| Backups, a few MB a day kept 7 days | under 0.01 |
 | **AWS total** | **about 20** |
 
 The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. On the Free plan nothing is billed: AWS charges are taken from the $100 credit, which lasts about five months at this rate. The Free plan ends after six months (June 2027) or when the credit is used up, whichever comes first; AWS then suspends the account, and the site with it, until you upgrade to the paid plan, which keeps any credit left. Data sent out to the internet is free up to 100 GB a month.
@@ -78,7 +84,7 @@ export RAG_DATA_DIR=~/RAG_project/data
    ```bash
    deploy/aws/site.sh archive
    ```
-4. **Publish the public index bundle.** This packs and checks the bundle on the Mac (about 35 minutes and 3.8 GB in `~/rag-bundles`), uploads it and marks it as the one to serve. `deploy/aws/site.sh bundle VERSION` publishes a bundle already packed in `~/rag-bundles` without packing again.
+4. **Publish the public index bundle.** This packs and checks the bundle on the Mac (about 35 minutes and 3.8 GB in `~/rag-bundles`), uploads it and marks it as the one to serve (it is served once the images are published). `deploy/aws/site.sh bundle VERSION` publishes a bundle already packed in `~/rag-bundles` without packing again.
    ```bash
    deploy/aws/site.sh bundle
    ```
@@ -112,12 +118,61 @@ Your steps, once:
 1. Update the stack with the new template (CloudFormation console, the stack, **Update**, replace the template with `deploy/aws/template.yaml`, keep every parameter). It adds the GitHub sign-in, the deploy role and the restart command, which are free, and changes nothing on the server. From then on `deploy/aws/site.sh restart` uses that restart command too.
 2. Copy the stack's `DeployRole` output. On GitHub, open the repository's **Settings, Secrets and variables, Actions, Variables** and add a repository variable `AWS_DEPLOY_ROLE` with that value. It is a name, not a key: it is useless without a run on `main` of this repository.
 
+## Switching the live index
+
+The index the site searches is a *bundle*: the public passages, keyword index and vectors, packed on the Mac with a manifest of every file's checksum. Changing the index never rebuilds the app. To put a new one live, run on the Mac:
+
+```bash
+deploy/aws/site.sh bundle
+```
+
+It packs the current public index into a new version named after the time (about 35 minutes), uploads it, marks it as the one to serve, and restarts the site onto it. The server downloads it, checks every file against the manifest, and switches only if all of them match. The site is down for a few minutes while the API loads the new index, as in a deploy. If the site does not come up healthy on the new bundle, the command puts back the bundle that was serving and fails. The manifest is uploaded last and the switch is made only after both uploads succeed, so a broken or half-finished upload is never served.
+
+To go back to the bundle that was serving before:
+
+```bash
+deploy/aws/site.sh rollback-bundle
+```
+
+The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back usually needs no download. After a failed `bundle`, the previous one recorded is still the last good one before it, which the server may have removed; it is then downloaded again from the bucket. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
+
+## Alerts when the site is down
+
+The server reports one healthy minute to CloudWatch for each minute the site answers its health check. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the site down while the index loads, does not email you; a restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
+
+Your steps, once:
+
+1. Update the stack (CloudFormation console, the stack, **Update**, replace the template with `deploy/aws/template.yaml`) and set the parameter `AlertEmail` to your address (left empty, the alarms still go off in the CloudWatch console but email nobody); keep every other parameter. It adds the two alarms and the email topic, which are free.
+2. AWS emails you "AWS Notification - Subscription Confirmation". Click its link once, or no alert reaches you.
+3. Deploy once (merge to `main`, or `deploy/aws/site.sh deploy`), so the server gets the heartbeat. Until then `SiteDown` is in alarm, because nothing reports. It clears within a minute or two of the first healthy report.
+
+To try it: stop the API on the server (`aws ssm start-session --target SERVER_ID`, then `sudo docker stop $(sudo docker ps -qf name=api)`), wait for the email (about 10 minutes), and then `sudo systemctl restart rag-assistant` and wait for the "OK" email. The alarm's history is in the CloudWatch console under **Alarms**.
+
+**When the site is down:** `deploy/aws/site.sh status` shows whether the server is running and what it is meant to serve. On the server, `sudo journalctl -u rag-assistant -n 50` shows the start script's last output, and `sudo docker compose ls` and `sudo docker ps` show the containers. `deploy/aws/site.sh restart` restarts the site; `rollback` serves the images that ran before the last deploy. If `ServerFailing` went off, stop and start the server in the EC2 console, which moves it to healthy hardware (the data disk is kept).
+
+## Daily backup
+
+Visitors' saved runs and feedback, and the question log, exist only on the data disk, so once a day the server copies them into the bucket. It uses SQLite's own backup, which copies a consistent state while the site keeps running, zips the copies and uploads them (it fails, and so reports nothing, until the site has made its run store) as `backups/2026-12-15/runs.tar.gz`. It also runs ten minutes after the server boots and after the timer is first installed, so the first one does not wait for 03:00. The bucket deletes backups after 7 days. A backup that fails, or does not run, sends no report, and after 26 hours the `BackupMissing` alarm emails you.
+
+The stack update in "Alerts when the site is down" also adds this backup's permission, its 7-day rule and its alarm. A deploy then brings the backup timer to the server, and the first backup follows ten minutes later.
+
+**To restore** (onto a new data disk, or to undo damage), pick a day from the bucket's `backups/` folder in the S3 console and run on the server:
+
+```bash
+sudo bash /opt/rag/server/restore.sh 2026-12-15
+```
+
+It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (nothing is deleted), puts the backup's files in place, and restarts the site. Runs saved after that backup are lost, unless you take them back from the `replaced-` folder.
+
 ## Checks after the first deploy
 
 - The page opens through the tunnel and a question is answered end to end.
 - Nothing answers from the internet: the security group has no inbound rule (`aws ec2 describe-security-groups`), so the server's public address answers on no port.
 - Keys are absent from the repo, the images (`docker history`, `docker inspect`) and the container logs (`docker compose logs` on the server, through `aws ssm start-session`).
 - A merge to `main` that changes the site is live without manual steps; a deliberately broken image fails the `Deploy` run and the previous version is serving afterwards; `rollback` is tried once.
+- A backup appears in the bucket's `backups/` folder, and `restore.sh` of that day brings back saved runs and feedback.
+- `site.sh bundle` puts a new bundle live and `rollback-bundle` goes back to the previous one, each tried once; the health check fails only while the API reloads, and `rollback-bundle` sends no down email.
+- Stopping the API container emails you within about 10 minutes, and starting it again sends the "OK" email.
 - The served index is the bundle (`python -m scripts.deploy status --root /srv/rag/index` in the API container), with no Bank of England passages; the archive sits on the private disk and is only read by lookups that refuse non-public publishers.
 
 ## Stopping and deleting

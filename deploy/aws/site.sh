@@ -3,7 +3,9 @@
 #
 #   deploy/aws/site.sh secrets         store the OpenAI and Cohere keys (from .env, or asked for) in Parameter Store
 #   deploy/aws/site.sh archive         upload the full archive (kept on the server's private disk, never served)
-#   deploy/aws/site.sh bundle [VER]    pack the public index on the Mac (or reuse packed VER), upload it, serve it
+#   deploy/aws/site.sh bundle [VER]    pack the public index on the Mac (or reuse packed VER), upload it, serve it,
+#                                      back to the running bundle if the site does not come up healthy on it
+#   deploy/aws/site.sh rollback-bundle serve the bundle that ran before the last one (run again to undo)
 #   deploy/aws/site.sh images          build both images for the server, push them and make them the ones to run
 #   deploy/aws/site.sh restart         make the server fetch and start what was published, and wait for it
 #   deploy/aws/site.sh deploy          images and restart, back to the running images if the new ones are unhealthy
@@ -98,11 +100,45 @@ bundle() {  # bundle [VERSION]: publish a bundle already packed into the store, 
       --archive "$data/eia-public.sqlite3" --chroma-dir "$data/chroma" \
       --collection article-passages-openai-3-small-v2-public --store "$store" --version "$version"
   fi
-  # The bundle first and the manifest last: the server downloads both, and installs only what matches.
+  # The bundle first and the manifest last: the server downloads both, and installs only what matches. A failed
+  # upload stops here (set -e), before the server is told to serve it.
   aws s3 cp "$store/$version/bundle.tar" "s3://$(output BucketName)/bundles/$version/bundle.tar"
   aws s3 cp "$store/$version/manifest.json" "s3://$(output BucketName)/bundles/$version/manifest.json"
+  serve_bundle "$version"
+}
+
+# Like a deploy: the API restarts onto the new bundle (the site is down while it loads), and if it never passes its
+# health check the bundle that was running, still installed on the server, is served again.
+serve_bundle() {
+  local version=$1 running
+  running=$(get_parameter bundle-version)
   printf %s "$version" | put_parameter bundle-version String
-  echo "Published bundle $version; run: deploy/aws/site.sh restart"
+  if [ -z "$(get_parameter image-tag)" ]; then  # The first deploy: the server starts once the images are published.
+    echo "Published bundle $version; it is served once the images are published."
+    return
+  fi
+  if restart; then
+    [ -z "$running" ] || [ "$running" = "$version" ] || printf %s "$running" | put_parameter previous-bundle-version String
+    echo "Serving bundle $version."
+    return
+  fi
+  if [ -n "$running" ] && [ "$running" != "$version" ]; then
+    echo "The site never became healthy on bundle $version; going back to $running." >&2
+    printf %s "$running" | put_parameter bundle-version String
+    restart || echo "The previous bundle did not start either; the site is down." >&2
+  fi
+  return 1
+}
+
+rollback_bundle() {  # Swap the served and previous bundles, so a second rollback undoes the first.
+  local running previous
+  running=$(get_parameter bundle-version)
+  previous=$(get_parameter previous-bundle-version)
+  [ -n "$previous" ] || { echo "No previous bundle is recorded." >&2; return 1; }
+  echo "Rolling the index back from $running to $previous."
+  printf %s "$previous" | put_parameter bundle-version String
+  printf %s "$running" | put_parameter previous-bundle-version String
+  restart
 }
 
 push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless the tag is already there.
@@ -140,8 +176,10 @@ server_files() {  # What the server's start-up service fetches before each start
   local bucket ref=${1:-HEAD}
   bucket=$(output BucketName)
   git show "$ref:deploy/compose.yaml" | aws s3 cp - "s3://$bucket/server/compose.yaml"
-  git show "$ref:deploy/aws/server/compose.server.yaml" | aws s3 cp - "s3://$bucket/server/compose.server.yaml"
-  git show "$ref:deploy/aws/server/start.sh" | aws s3 cp - "s3://$bucket/server/start.sh"
+  local file
+  for file in $(git ls-tree --name-only "$ref" deploy/aws/server/); do
+    git show "$ref:$file" | aws s3 cp - "s3://$bucket/server/${file##*/}"
+  done
 }
 
 restart() {
@@ -219,7 +257,7 @@ tunnel() {
 status() {
   local prefix
   prefix=$(output ParameterPrefix)
-  for name in image-tag previous-image-tag bundle-version; do
+  for name in image-tag previous-image-tag bundle-version previous-bundle-version; do
     printf '%s: %s\n' "$name" "$(aws ssm get-parameter --name "$prefix/$name" --query Parameter.Value \
       --output text 2>/dev/null || echo 'not published')"
   done
@@ -232,5 +270,6 @@ status() {
 
 case "${1:-}" in
   secrets|archive|bundle|images|restart|deploy|rollback|tunnel|status) load_outputs; "$@" ;;
+  rollback-bundle) load_outputs; rollback_bundle ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac
