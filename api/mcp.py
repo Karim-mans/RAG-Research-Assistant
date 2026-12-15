@@ -20,7 +20,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from scripts.monitoring import AgentRun
 from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, over_length
+from scripts.retrieval import refs
 from scripts.retrieval.index import serves
+from scripts.retrieval.reader import NoPassage, NotServed, Reader
 from scripts.retrieval.rerank import rerank_passages
 from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
@@ -44,6 +46,12 @@ PUBLISHERS_DESCRIPTION = (
     "it covers, the latest publication date held, and the licence and credit line its passages carry. Use it to "
     "choose a source_id for search_archive. Passages are quotations from these publishers' releases; credit the "
     "publisher with its credit line. It counts against the same per-caller limits as search_archive.")
+READ_DESCRIPTION = (
+    "Read around a passage that search_archive returned, by its ref (such as P2164.page-1.3): the original paragraphs "
+    "around it, or every row of the table a table passage comes from. Returns the reading with its own ref (the "
+    "passage ref with -context or -table added), the same publisher, source link, licence and credit line as the "
+    "passage, and the reference month where tagged. Quote it as written and credit the publisher. It counts against "
+    "the same per-caller limits as search_archive.")
 # The site's question cap: a search query is shorter than a question, so this only stops padded ones.
 OVER_LENGTH = f"Please shorten the query to under {MAX_QUESTION_CHARS:,} characters and search again."
 DECLINED = "This query was declined. Search with words about the releases you are looking for."
@@ -121,6 +129,38 @@ def archive_search(index, collection, *, reranker=rerank_passages, registry=REGI
     return search
 
 
+def archive_reading(index, registry=REGISTRY):
+    """Reading around a passage of one index, by its ref, with the agent's own expansion (Reader.expand). Any passage
+    the index serves can be read: the server keeps no record of what a caller was shown. The reader refuses a
+    publisher the index leaves out, so a Bank of England minute is no more readable than a ref that names nothing.
+    """
+    reader = Reader(index.archive, index.keywords, index.publishers)
+    entries = {entry["id"]: entry for entry in sources(registry)}
+
+    def read(ref: str) -> SearchResults:
+        ref = ref.strip()
+        parsed = refs.parse(ref)
+        if parsed is None:
+            # Free text in place of a ref (a question, an instruction) is screened as a padded query would be.
+            raise Refused("screened", f"{ref[:40]!r} is not a passage ref. Use the ref of a passage search_archive "
+                                      "returned, such as P2164.page-1.3.")
+        if parsed.expansion:
+            return SearchResults(passages=[], notes=[f"{ref} is already a reading around a passage. Read around the "
+                                                     f"passage it expands, {parsed.passage_ref}, instead."])
+        try:
+            found = reader.expand(ref)
+        except (NoPassage, NotServed):
+            return SearchResults(passages=[], notes=[f"This archive has no passage {ref}. Use the ref of a passage "
+                                                     "search_archive returned."])
+        except ValueError as error:
+            # Too long to read whole, or the archive no longer holds the passage's snapshot: the passage stands alone.
+            return SearchResults(passages=[], notes=[f"{error} Quote the passage {ref} as search_archive returned it."])
+        readings = [result(key, record, entries) for key, record in found.items()]
+        return SearchResults(passages=[r for r in readings if r], notes=[])
+
+    return read
+
+
 def result(ref, source, entries):
     """A shown passage as the answer model reads it (screened, without the model-written summary), with its credit.
 
@@ -151,8 +191,9 @@ def run_now(request, kind, work):
     return work()
 
 
-def mcp_server(search, publisher_info, call=run_now) -> MCPServer:
-    """The MCP server around one search function (archive_search's) and one publisher list (publisher_list's).
+def mcp_server(search, publisher_info, read, call=run_now) -> MCPServer:
+    """The MCP server around one search function (archive_search's), one publisher list (publisher_list's) and one
+    reader (archive_reading's).
 
     Each tool's work runs through `call(request, kind, work)`, given the HTTP request (None in memory) and the tool's
     kind: the API's limits and event log (api/app.py). A call it or the work refuses (Refused) gets the message as an
@@ -176,6 +217,10 @@ def mcp_server(search, publisher_info, call=run_now) -> MCPServer:
     def list_publishers(ctx: Context) -> Publishers:
         return answer(ctx, "publishers", publisher_info, lambda note: Publishers(publishers=[], notes=[note]))
 
+    @server.tool(description=READ_DESCRIPTION)
+    def read_around_passage(ref: str, ctx: Context) -> SearchResults:
+        return answer(ctx, "expansion", lambda: read(ref), lambda note: SearchResults(passages=[], notes=[note]))
+
     return server
 
 
@@ -190,8 +235,8 @@ class McpEndpoint:
     keyless and read-only behind the HTTPS proxy, whose host name would otherwise have to be listed here.
     """
 
-    def __init__(self, search, publisher_info, call=run_now):
-        self.server, self.app = mcp_server(search, publisher_info, call), None
+    def __init__(self, search, publisher_info, read, call=run_now):
+        self.server, self.app = mcp_server(search, publisher_info, read, call), None
 
     @asynccontextmanager
     async def running(self):

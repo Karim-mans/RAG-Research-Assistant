@@ -1,3 +1,4 @@
+from contextlib import closing
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -11,15 +12,18 @@ from mcp import Client
 
 from api.events import EventStore, read_only_mcp_calls
 from api.limits import utc_today
-from api.mcp import Refused, SearchResults, archive_search, mcp_server, publisher_list
+from api.mcp import Refused, SearchResults, archive_reading, archive_search, mcp_server, publisher_list
 from api.visitors import visitor_id
 from scripts import gateway
 from scripts.indexing.summaries import SUMMARY_PREFIX
 from scripts.monitoring import AgentRun
+from scripts.retrieval import refs
 from scripts.retrieval.index import PUBLIC, SearchIndex
+from scripts.retrieval.keyword import keyword_index_path
 from scripts.sources.registry import missing_licence_fields, sources
 from scripts.retrieval.search import SearchRequest, shown_passages
 from tests.test_api import ApiCase, FakeAssistant, FakeSpend
+from tests.test_reader import archive_with_a_table
 from tests.offline_search import PretendReranker, WordCounts, passage, tiny_index
 
 ORDER = ["P10.3", "P10.1", "P10.2", "P11.1", "P12.1", "P12.2"]
@@ -39,7 +43,7 @@ class McpSearchTests(unittest.IsolatedAsyncioTestCase):
         self.search = archive_search(self.index, self.collection, reranker=PretendReranker(ORDER))
 
     def server(self):
-        return mcp_server(self.search, lambda: publisher_list(self.index))
+        return mcp_server(self.search, lambda: publisher_list(self.index), lambda ref: None)
 
     async def call(self, tool="search_archive", **arguments):
         async with Client(self.server()) as client:
@@ -49,7 +53,7 @@ class McpSearchTests(unittest.IsolatedAsyncioTestCase):
         async with Client(self.server()) as client:
             listed = await client.list_tools()
         # Adding or removing a tool means updating this list on purpose.
-        self.assertEqual([tool.name for tool in listed.tools], ["search_archive", "list_publishers"])
+        self.assertEqual([tool.name for tool in listed.tools], ["search_archive", "list_publishers", "read_around_passage"])
 
     async def test_a_search_returns_the_passages_the_search_module_shows(self):
         result = await self.call(query="natural gas storage")
@@ -165,7 +169,7 @@ class McpOnTheApiTests(ApiCase):
         # A local API answers from the full index; its MCP server still searches the public one.
         client = self.client(FakeAssistant(), mcp_search=search_over)
         self.assertEqual([tool["name"] for tool in self.rpc(client, "tools/list")["tools"]],
-                         ["search_archive", "list_publishers"])
+                         ["search_archive", "list_publishers", "read_around_passage"])
         result = self.rpc(client, "tools/call", {"name": "search_archive", "arguments": {"query": "gas storage"}})
         self.assertEqual(result["structuredContent"], {"passages": [], "notes": ["searched gas storage"]})
         self.assertEqual(opened, [("public", "collection of public")])
@@ -259,9 +263,87 @@ class McpEventTests(ApiCase):
                          [("search", "screened"), ("search", "error"), ("publishers", "served"),
                           ("publishers", "served"), ("publishers", "capped")])
 
+    def test_a_reading_is_limited_and_logged_like_a_search(self):
+        client = self.client(FakeAssistant(), mcp_search=self.searching(), mcp_per_minute=2)
+        self.rpc(client, "search_archive", {"query": "gas storage"})
+        read = self.rpc(client, "read_around_passage", {"ref": "not a ref"})
+        capped = self.rpc(client, "read_around_passage", {"ref": "not a ref"})
+        self.assertIn("is not a passage ref", read["structuredContent"]["notes"][0])
+        self.assertFalse(capped.get("isError"))
+        self.assertIn("calls in the last minute", capped["structuredContent"]["notes"][0])
+        self.assertEqual([(call["kind"], call["outcome"]) for call in self.calls()],
+                         [("search", "served"), ("expansion", "screened"), ("expansion", "capped")])
+
     def test_without_the_gateway_the_spend_cap_counts_what_mcp_calls_cost(self):
         client = self.client(FakeAssistant(), mcp_search=self.searching(), spend_cap_usd=0.004)
         for _ in range(3):
             self.rpc(client, "search_archive", {"query": "gas storage"})
         self.assertEqual([call["outcome"] for call in self.calls()], ["served", "served", "capped"])
         self.assertAlmostEqual(EventStore(self.folder / "events.sqlite3").spent(utc_today()), 0.0044)
+
+
+class McpExpansionTests(unittest.IsolatedAsyncioTestCase):
+    """Reading around a passage, on a small archive exported and indexed as the indexing step does: a three-paragraph
+    EIA article and a PDF page with a two-row table."""
+
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive, self.records = archive_with_a_table(folder)
+        self.index = SearchIndex("public", self.archive, keyword_index_path(self.archive), "passages", folder / "chroma",
+                                 frozenset({"eia_news", "eia_steo"}))
+
+    def ref(self, text):
+        return refs.passage_ref(next(r.id for r in self.records if text in r.text))
+
+    async def call(self, ref, index=None):
+        server = mcp_server(lambda *request: None, lambda: None, read=archive_reading(index or self.index))
+        async with Client(server) as client:
+            return await client.call_tool("read_around_passage", {"ref": ref})
+
+    async def test_a_text_passage_reads_as_its_neighbouring_paragraphs_with_its_credit(self):
+        ref = self.ref("Paragraph 1")
+        result = await self.call(ref)
+        self.assertFalse(result.is_error)
+        [reading] = result.structured_content["passages"]
+        self.assertEqual(reading["ref"], f"{ref}-context")
+        self.assertEqual(reading["text"], "\n\n".join(f"Paragraph {n} of the report." for n in range(1, 4)))
+        self.assertEqual({key: reading[key] for key in ("source_id", "publisher", "url")},
+                         {"source_id": "eia_news", "publisher": "EIA · Today in Energy",
+                          "url": "https://example.org/news"})
+        self.assertIn("EIA", reading["credit"])
+        self.assertTrue(reading["licence"])
+
+    async def test_a_reading_carries_its_editions_reference_month(self):
+        ref = self.ref("January / 3.52")
+        folder = keyword_index_path(self.archive).parent / keyword_index_path(self.archive).read_text().strip()
+        with closing(sqlite3.connect(folder / "passages.sqlite3")) as db:
+            db.execute("UPDATE releases SET reference_period = '2026-10' WHERE snapshot_id = ?",
+                       (refs.parse(ref).snapshot_id,))
+            db.commit()
+        [reading] = (await self.call(ref)).structured_content["passages"]
+        self.assertEqual(reading["reference_month"], "2026-10")
+
+    async def test_a_table_passage_reads_as_its_whole_table(self):
+        ref = self.ref("January / 3.52")
+        [reading] = (await self.call(ref)).structured_content["passages"]
+        self.assertEqual(reading["ref"], f"{ref}-table")
+        self.assertEqual(reading["text"], "Month / Price\nJanuary / 3.52")
+        self.assertEqual(reading["source_id"], "eia_steo")
+
+    async def test_a_ref_that_does_not_parse_is_rejected_with_a_clear_message(self):
+        for ref, note in (("paragraph 3 of the storage report", "is not a passage ref"),
+                          (self.ref("Paragraph 1") + "-context", "is already a reading around a passage"),
+                          ("P99999.1", "This archive has no passage P99999.1")):
+            with self.subTest(ref):
+                result = await self.call(ref)
+                self.assertFalse(result.is_error)
+                self.assertEqual(result.structured_content["passages"], [])
+                self.assertIn(note, result.structured_content["notes"][0])
+
+    async def test_a_passage_from_a_publisher_the_index_leaves_out_is_rejected_like_one_that_does_not_exist(self):
+        # As the public index leaves out the Bank of England's minutes, though the archive it reads holds them.
+        ref = self.ref("Paragraph 1")
+        result = await self.call(ref, replace(self.index, publishers=frozenset({"eia_steo"})))
+        self.assertEqual(result.structured_content, {"passages": [], "notes": [
+            f"This archive has no passage {ref}. Use the ref of a passage search_archive returned."]})
+        self.assertNotIn("Paragraph", json.dumps(result.structured_content))

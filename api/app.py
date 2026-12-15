@@ -49,7 +49,7 @@ from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
 from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
-from .mcp import McpEndpoint, Refused, archive_search, publisher_list
+from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
 from .sources import source_list
@@ -145,7 +145,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     mcp_minute = MinuteLimit(settings.mcp_per_minute)
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
-                               lambda *call: mcp_call(*call))
+                               archive_reading(mcp_index), lambda *call: mcp_call(*call))
 
     @asynccontextmanager
     async def lifespan(app):
