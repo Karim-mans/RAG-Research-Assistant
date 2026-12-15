@@ -12,8 +12,8 @@ The template `deploy/aws/template.yaml` describes every AWS piece, and CloudForm
 | System disk | EBS volume, 16 GB | Linux, Docker, the app images and a 2 GB swap file (memory overflow on disk). It can be thrown away and rebuilt. |
 | Data disk | EBS volume, 20 GB | The index bundles, the full archive (needed for lookups and later for daily ingestion, never served whole), and visitors' saved runs and feedback. It is separate so that the server can be replaced without losing them. |
 | Network | VPC, subnet, internet gateway | A private network for the server, with a route out to the internet. |
-| Firewall | Security group | It lets **nothing in**: no web port and no SSH port. The server can still connect out to OpenAI, Cohere and AWS. |
-| Public address | Public IPv4 | The server's address for connecting out. Nothing can come in through it, because of the firewall. |
+| Firewall | Security group | While the site is private it lets **nothing in**: no web port and no SSH port. The server can still connect out to OpenAI, Cohere and AWS. Only setting a domain (see "Going public") opens the two web ports, 80 and 443; SSH is never opened. |
+| Public address | Public IPv4 | The server's address for connecting out. Nothing can come in through it, because of the firewall. It changes each time the server is stopped and started; with a domain it is replaced by a fixed one (an *Elastic IP*), so the domain keeps pointing at the server. |
 | Tunnel | Systems Manager Session Manager | `deploy/aws/site.sh tunnel` forwards `localhost:8080` on your Mac to the server over AWS's own connection. This is also how the server is administered, so there are no SSH keys to lose; the start script switches the server's SSH service off. |
 | Keys | Systems Manager Parameter Store | The OpenAI, Cohere and visitor keys, stored encrypted under `/rag-assistant/`. You enter them with `deploy/aws/site.sh secrets`, not through the template, because CloudFormation cannot create encrypted parameters and anything in a template is readable by anyone who can see the stack. The server reads them at start. They are never in the repo, the template, the images or the logs. |
 | Server permissions | IAM role | The server may read its own bucket folders, its own images and its own parameters, write its daily backups into the bucket's `backups/` folder, and report its health and backups to CloudWatch, and nothing else. |
@@ -43,6 +43,7 @@ Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the
 | Parameter Store (standard parameters), Session Manager, CloudFormation, the GitHub sign-in and deploy role | 0 |
 | Three alarms, two custom metrics, the alert emails and about 44,000 metric reports a month (inside the always-free 10 alarms, 10 metrics, 1,000 emails and 1 million requests) | 0 |
 | Backups, a few MB a day kept 7 days | under 0.01 |
+| Once public: the fixed address replaces the changing one at the same price while the server runs (about $3.65 a month while it is stopped); the two web ports and the certificate are free | 0 more while the server runs |
 | **AWS total** | **about 20** |
 
 The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. On the Free plan nothing is billed: AWS charges are taken from the $100 credit, which lasts about five months at this rate. The Free plan ends after six months (June 2027) or when the credit is used up, whichever comes first; AWS then suspends the account, and the site with it, until you upgrade to the paid plan, which keeps any credit left. Data sent out to the internet is free up to 100 GB a month.
@@ -164,18 +165,47 @@ sudo bash /opt/rag/server/restore.sh 2026-12-15
 
 It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (nothing is deleted), puts the backup's files in place, and restarts the site. Runs saved after that backup are lost, unless you take them back from the `replaced-` folder.
 
+## Going public
+
+Until you choose to, the site stays private: the template's `SiteDomain` parameter is empty, no port is open, and only the tunnel reaches it. Everything for going public is already in the template and on the server, so it is one stack update plus one DNS record.
+
+**The pieces, in plain words.**
+
+- **Domain**: the name visitors type, such as `askenergy.example`. You buy it from a *registrar* (a domain shop) for about $10 to $15 a year; it is not an AWS charge.
+- **DNS record**: the internet's address book entry that says "this name is at this address". You add one *A record* at your registrar (its DNS is free), pointing the name at the server's fixed address.
+- **Fixed address (Elastic IP)**: today the server's public address changes when it is stopped and started, which would break the A record. With a domain, the stack gives it an address that stays. It costs the same $0.005 an hour as the address it replaces while the server runs; unlike that one, it is also charged (about $3.65 a month) while the server is stopped, until the stack is deleted.
+- **Open ports**: port 443 is HTTPS, the site itself. Port 80 is plain HTTP: Caddy answers it only with a redirect to HTTPS, and the certificate authority uses it to check that you control the name. Both open together with the domain; SSH stays closed and you keep using Session Manager.
+- **Certificate**: what lets browsers show the padlock. Caddy, the proxy in front of the API, gets one free from Let's Encrypt on its first start under the name and renews it by itself about every two months. Nothing to buy or renew.
+
+**Your steps**, when you decide. Do 2 to 4 in one sitting: from step 2 until the restart in step 4, the ports are open while the proxy still serves the site on plain HTTP at the bare address (visitor limits and the daily spend cap apply as always).
+
+1. Buy the domain at a registrar.
+2. Update the stack with the template and set the parameter `SiteDomain` to the name (lowercase, no `https://`), keeping every other parameter. Preview the change set first: it should add only `WebIn`, `SecureWebIn`, `PublicAddress` and `SiteDomainName`, and change nothing else.
+3. Copy the stack's new `PublicAddress` output. At the registrar, add an A record for the name (host `@`) with that address. A new record usually works within minutes.
+4. Restart the site so the proxy and the heartbeat learn the name. Caddy then gets the certificate, which needs the A record from step 3 to be in place (it keeps retrying if not, more slowly each time).
+   ```bash
+   deploy/aws/site.sh restart
+   ```
+   The heartbeat now checks `https://NAME/api/health` on the server itself, certificate included, so until the certificate arrives it counts nothing and `SiteDown` may email you; it clears once it does.
+5. Open `https://NAME` from a phone and a laptop, and check that `http://NAME` takes you there.
+
+Once public, the tunnel no longer shows the site: the proxy answers only to the domain's name. Use `https://NAME`.
+
+**Going private again**: set `SiteDomain` back to empty and update the stack. The ports close and the fixed address is released, which leaves the running server without any public address, so it can no longer reach the model APIs or AWS. Stop and start the server in the EC2 console (the data disk is kept): it comes back with a new changing address, and the site starts on plain HTTP behind the tunnel, as before. Delete the A record at the registrar. A later domain gets a different fixed address.
+
 ## Checks after the first deploy
 
 - The page opens through the tunnel and a question is answered end to end.
-- Nothing answers from the internet: the security group has no inbound rule (`aws ec2 describe-security-groups`), so the server's public address answers on no port.
+- While `SiteDomain` is empty, nothing answers from the internet: the security group has no inbound rule (`aws ec2 describe-security-groups`), so the server's public address answers on no port.
 - Keys are absent from the repo, the images (`docker history`, `docker inspect`) and the container logs (`docker compose logs` on the server, through `aws ssm start-session`).
 - A merge to `main` that changes the site is live without manual steps; a deliberately broken image fails the `Deploy` run and the previous version is serving afterwards; `rollback` is tried once.
 - A backup appears in the bucket's `backups/` folder, and `restore.sh` of that day brings back saved runs and feedback.
 - `site.sh bundle` puts a new bundle live and `rollback-bundle` goes back to the previous one, each tried once; the health check fails only while the API reloads, and `rollback-bundle` sends no down email.
 - Stopping the API container emails you within about 16 minutes, and starting it again sends the "OK" email.
+- Once public: `https://NAME` loads from a phone and a laptop, `http://NAME` redirects to it, the certificate is Let's Encrypt's, and stopping the API sends the `SiteDown` email as before.
 - The served index is the bundle (`python -m scripts.deploy status --root /srv/rag/index` in the API container), with no Bank of England passages; the archive sits on the private disk and is only read by lookups that refuse non-public publishers.
 
 ## Stopping and deleting
 
-- To pause the server bill, stop the instance in the EC2 console. You still pay for the disks while it is stopped (about $4 a month). The address is given back on stop and a new one is assigned on start, which does not matter here because nothing connects to it.
+- To pause the server bill, stop the instance in the EC2 console. You still pay for the disks while it is stopped (about $4 a month). While private, the address is given back on stop and a new one is assigned on start, which does not matter because nothing connects to it. Once public, the fixed address stays and costs about $3.65 a month while the server is stopped.
 - Deleting the stack removes everything except the data disk and the bucket, which are kept because the disk holds the only copy of visitors' runs and feedback. Delete those two by hand only when you are sure you no longer need them.

@@ -4,7 +4,17 @@
 # container, a stopped proxy and a dead server all raise it, and nothing is sent when the site is down.
 set -euo pipefail
 
-# Only a 200 counts: once the site has a domain, the proxy answers plain HTTP with a redirect even when the API is down.
-status=$(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' http://127.0.0.1/api/health || true)
+# The site's domain, written by start.sh; empty while the site is private (reached only through the tunnel).
+domain=$(tr -d '[:space:]' < "${RAG_SITE_DOMAIN_FILE:-/opt/rag/site-domain}" 2>/dev/null || true)
+if [ -n "$domain" ]; then
+  # Through the proxy on this machine, under the domain's name: the certificate must be valid for it, so an expired
+  # or missing certificate counts as down. Plain HTTP would only get the redirect to HTTPS.
+  target=(--resolve "$domain:443:127.0.0.1" "https://$domain/api/health")
+else
+  target=(http://127.0.0.1/api/health)
+fi
+
+# Only a 200 counts: a redirect is not the API answering.
+status=$(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "${target[@]}" || true)
 [ "$status" = 200 ] || exit 0
 aws cloudwatch put-metric-data --namespace RAGAssistant --metric-name Healthy --value 1 --unit Count

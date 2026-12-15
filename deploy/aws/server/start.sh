@@ -34,6 +34,14 @@ export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag"
 export RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
 
+# The site's domain, if the stack has one (template parameter SiteDomain); none keeps it private on plain HTTP.
+# The proxy gets and renews a certificate for it, and the heartbeat checks the site under that name.
+# get-parameters (plural) answers a missing name with no value instead of an error, so a failed call still stops here.
+domain=$(aws ssm get-parameters --names "$RAG_PARAMETERS/site-domain" --query 'Parameters[0].Value' --output text)
+[ "$domain" != None ] || domain=
+printf '%s\n' "$domain" > /opt/rag/site-domain
+export SITE_ADDRESS=${domain:-:80}
+
 # The data disk's folders belong to the app's user (uid 1000 in the API image).
 install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store"
 

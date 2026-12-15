@@ -5,6 +5,8 @@ services:
     build: !reset null
   proxy:
     build: !reset null
-    # Only the Session Manager tunnel reaches it (the security group lets nothing in), so HTTP on port 80 alone.
+    # With no domain only the Session Manager tunnel reaches it (the security group lets nothing in) and the proxy
+    # serves plain HTTP on 80. With a domain the security group opens both ports and the proxy serves HTTPS on 443.
     ports: !override
       - "80:80"
+      - "443:443"

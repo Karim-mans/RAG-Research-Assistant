@@ -35,6 +35,15 @@ Parameters:
     Description: >-
       Where the alarms email (site down, server failing). AWS first sends a confirmation email whose link must be
       clicked once. Empty sends no email; the alarms still show in the CloudWatch console.
+  SiteDomain:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$"
+    Description: >-
+      The site's domain name, such as askenergy.example. Empty (the default) keeps the site private: no port open,
+      reached only through the tunnel. Setting it is the one step that makes the site public: it opens ports 80 and
+      443, gives the server a fixed address (the PublicAddress output, for the domain's DNS record) and has the proxy
+      get a free, self-renewing certificate for the name. Steps: docs/aws.md, "Going public".
   GitHubRepository:
     Type: String
     # GitHub's token names the repository as owner@owner-id/name@repository-id, so a deleted and re-created
@@ -60,6 +69,7 @@ Mappings:
 
 Conditions:
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+  HasSiteDomain: !Not [!Equals [!Ref SiteDomain, ""]]
   IsArm: !Equals [!FindInMap [Sizes, !Ref InstanceType, Chip], arm]
   IsBurstable: !Equals [!FindInMap [Sizes, !Ref InstanceType, Burstable], "yes"]
 
@@ -110,7 +120,7 @@ Resources:
     Metadata:
       com.aws.cloudformation.Context:
         why: The site is private until there is a domain; Karim reaches it through a Session Manager tunnel.
-        must: No ingress rule. Web ports open only with the domain step; never SSH.
+        must: No ingress rule here. Web ports open only with a domain (WebIn, SecureWebIn); never SSH.
     Properties:
       GroupDescription: No inbound traffic; the server may connect out.
       VpcId: !Ref Network
@@ -118,6 +128,37 @@ Resources:
         - IpProtocol: "-1"
           CidrIp: 0.0.0.0/0
           Description: Out to the model APIs, AWS and package mirrors
+
+  # Only with a domain (SiteDomain). Port 80 serves the certificate authority's check and redirects visitors to
+  # HTTPS on 443. Free.
+  WebIn:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasSiteDomain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Going public (SiteDomain). The proxy answers port 80 only with a redirect to HTTPS and the certificate check.
+        must: Only with a domain. TCP 80 and 443 only; never SSH.
+    Properties:
+      GroupId: !Ref ServerFirewall
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      CidrIp: 0.0.0.0/0
+      Description: HTTP, redirected to HTTPS; the certificate check
+  SecureWebIn:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasSiteDomain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Going public (SiteDomain). The site over HTTPS, with the certificate the proxy gets for the domain.
+        must: Only with a domain.
+    Properties:
+      GroupId: !Ref ServerFirewall
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      CidrIp: 0.0.0.0/0
+      Description: The site over HTTPS
 
   Bucket:
     Type: AWS::S3::Bucket
@@ -435,6 +476,33 @@ Resources:
               - cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
             VolumeSerial: !Join ["", !Split ["-", !Ref DataVolume]]
 
+  # Only with a domain: an address that survives stopping the server, for the domain's DNS record. It replaces the
+  # server's changing public address, at the same price while the server runs ($0.005 an hour); unlike that one, it
+  # is also charged while the server is stopped.
+  PublicAddress:
+    Type: AWS::EC2::EIP
+    Condition: HasSiteDomain
+    DependsOn: GatewayAttachment
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The domain's DNS A record points here, so the address must survive stopping the server.
+        must: Only with a domain. Removing it leaves the running server without a public address until it is stopped
+          and started (docs/aws.md, "Going private again").
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Server
+      Tags: [{Key: Name, Value: !Ref AWS::StackName}]
+  # Tells the server its name (start.sh): the proxy asks for a certificate for it and the heartbeat checks it.
+  # A plain parameter, not a secret; with no domain there is none, and the site stays on plain HTTP behind the tunnel.
+  SiteDomainName:
+    Type: AWS::SSM::Parameter
+    Condition: HasSiteDomain
+    Properties:
+      Name: !Sub "${ParameterPrefix}/site-domain"
+      Type: String
+      Value: !Ref SiteDomain
+      Description: The site's public domain name (template parameter SiteDomain)
+
   DataVolumeAttachment:
     Type: AWS::EC2::VolumeAttachment
     Properties:
@@ -531,6 +599,13 @@ Outputs:
   DeployRole:
     Description: The role GitHub deploys with (the repository variable AWS_DEPLOY_ROLE)
     Value: !GetAtt DeployRole.Arn
+  PublicAddress:
+    Condition: HasSiteDomain
+    Description: The fixed address to point the domain's DNS A record at (docs/aws.md, "Going public")
+    Value: !Ref PublicAddress
+  SiteUrl:
+    Condition: HasSiteDomain
+    Value: !Sub "https://${SiteDomain}"
   Architecture:
     Description: The CPU the images must be built for
     Value: !If [IsArm, linux/arm64, linux/amd64]

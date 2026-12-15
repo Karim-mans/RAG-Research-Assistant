@@ -42,10 +42,30 @@ def _actions(statement):
 
 
 class TemplateTests(unittest.TestCase):
-    def test_nothing_is_let_in(self):
+    def test_nothing_is_let_in_until_the_site_has_a_domain(self):
+        template = _template()
+        self.assertEqual(template["Parameters"]["SiteDomain"]["Default"], "")
+        self.assertEqual(template["Conditions"]["HasSiteDomain"], [["SiteDomain", ""]])
         for group in _resources("AWS::EC2::SecurityGroup"):
             self.assertNotIn("SecurityGroupIngress", group["Properties"])
-        self.assertEqual(_resources("AWS::EC2::SecurityGroupIngress"), [])
+        rules = _resources("AWS::EC2::SecurityGroupIngress")
+        # Web ports only, and only with a domain: 80 for the certificate check and the redirect, 443 for the site.
+        self.assertEqual(sorted((r["Properties"]["FromPort"], r["Properties"]["ToPort"]) for r in rules),
+                         [(80, 80), (443, 443)])
+        for rule in rules:
+            self.assertEqual(rule["Condition"], "HasSiteDomain")
+            self.assertEqual(rule["Properties"]["IpProtocol"], "tcp")
+
+    def test_a_domain_gives_the_server_a_fixed_address_and_tells_it_its_name(self):
+        (address,) = _resources("AWS::EC2::EIP")
+        self.assertEqual(address["Condition"], "HasSiteDomain")
+        self.assertEqual(address["Properties"]["InstanceId"], "Server")
+        (name,) = _resources("AWS::SSM::Parameter")
+        self.assertEqual(name["Condition"], "HasSiteDomain")
+        self.assertEqual(name["Properties"]["Name"], "${ParameterPrefix}/site-domain")
+        self.assertEqual(name["Properties"]["Value"], "SiteDomain")
+        start = (DEPLOY / "server" / "start.sh").read_text()
+        self.assertIn('"$RAG_PARAMETERS/site-domain"', start)
 
     def test_the_server_role_only_reads(self):
         role = _template()["Resources"]["ServerRole"]
@@ -150,15 +170,23 @@ class ServerFileTests(unittest.TestCase):
         for timer in (DEPLOY / "server").glob("rag-*.timer"):
             self.assertTrue((DEPLOY / "server" / f"{timer.stem}.service").exists())
 
+    def test_the_start_script_tells_the_proxy_and_the_heartbeat_the_domain(self):
+        start = (DEPLOY / "server" / "start.sh").read_text()
+        heartbeat = (DEPLOY / "server" / "heartbeat.sh").read_text()
+        self.assertIn("/opt/rag/site-domain", start)
+        self.assertIn("${RAG_SITE_DOMAIN_FILE:-/opt/rag/site-domain}", heartbeat)
+        self.assertIn("export SITE_ADDRESS", start)
+        self.assertLess(start.index("export SITE_ADDRESS"), start.index("docker compose up"))
+
     def test_ssh_is_switched_off_before_the_start_script_can_wait_on_anything(self):
         # The server is reached through Session Manager; sshd would be a login only the firewall keeps shut.
         script = (DEPLOY / "server" / "start.sh").read_text()
         self.assertIn("systemctl mask --now sshd.service", script)
         self.assertLess(script.index("systemctl mask --now sshd.service"), script.index("parameter image-tag"))
 
-    def test_the_server_publishes_only_port_80_and_builds_nothing(self):
+    def test_the_server_publishes_only_the_web_ports_and_builds_nothing(self):
         text = (DEPLOY / "server" / "compose.server.yaml").read_text()
-        self.assertIn('ports: !override\n      - "80:80"\n', text)
+        self.assertIn('ports: !override\n      - "80:80"\n      - "443:443"\n', text)
         self.assertEqual(text.count("build: !reset null"), 2)
 
 

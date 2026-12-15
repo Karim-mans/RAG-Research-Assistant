@@ -257,7 +257,7 @@ tunnel() {
 status() {
   local prefix
   prefix=$(output ParameterPrefix)
-  for name in image-tag previous-image-tag bundle-version previous-bundle-version; do
+  for name in image-tag previous-image-tag bundle-version previous-bundle-version site-domain; do
     printf '%s: %s\n' "$name" "$(aws ssm get-parameter --name "$prefix/$name" --query Parameter.Value \
       --output text 2>/dev/null || echo 'not published')"
   done
