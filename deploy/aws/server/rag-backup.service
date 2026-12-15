@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up saved runs, feedback and the question log to the bucket (deploy/aws/server/backup.sh)
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+# The API's user (uid 1000 in its image), which owns the data disk's runs/ folder.
+User=1000
+EnvironmentFile=/opt/rag/site.env
+ExecStart=/bin/bash /opt/rag/server/backup.sh

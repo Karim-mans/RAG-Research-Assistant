@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up saved runs and feedback once a day
+
+[Timer]
+# 03:00 UTC daily, a missed day is caught up at the next boot, and one backup ten minutes after the timer is first
+# installed or the server boots, so the backup alarm does not wait a day for its first report.
+OnCalendar=*-*-* 03:00:00 UTC
+Persistent=true
+OnActiveSec=10min
+
+[Install]
+WantedBy=timers.target
