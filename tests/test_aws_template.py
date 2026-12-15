@@ -98,6 +98,8 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(conditions["token.actions.githubusercontent.com:sub"],
                          "repo:${GitHubRepository}:ref:refs/heads/main")
         self.assertNotIn("StringLike", statement["Condition"])
+        # GitHub's token names the repository with its owner's and its own ID, not by name alone.
+        self.assertRegex(_template()["Parameters"]["GitHubRepository"]["Default"], r"^[^/@]+@[0-9]+/[^/@]+@[0-9]+$")
 
     def test_the_deploy_role_cannot_read_keys_or_data(self):
         statements = _statements(_template()["Resources"]["DeployRole"])

@@ -37,8 +37,11 @@ Parameters:
       clicked once. Empty sends no email; the alarms still show in the CloudWatch console.
   GitHubRepository:
     Type: String
-    Default: Karim-mans/RAG-Research-Assistant
-    Description: The repository whose main branch deploys (.github/workflows/deploy.yml).
+    # GitHub's token names the repository as owner@owner-id/name@repository-id, so a deleted and re-created
+    # repository of the same name cannot take the deploy role.
+    Default: Karim-mans@285519384/RAG-Research-Assistant@1464433424
+    Description: The repository whose main branch deploys (.github/workflows/deploy.yml), as owner@ID/name@ID.
+    AllowedPattern: "^[^/@]+@[0-9]+/[^/@]+@[0-9]+$"
   ArmImage:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
