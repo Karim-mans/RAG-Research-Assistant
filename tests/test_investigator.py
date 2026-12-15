@@ -9,6 +9,7 @@ from langsmith import tracing_context
 
 from scripts.rag_assistant.investigator_agent.utils import tools
 from scripts.retrieval.index import SearchIndex
+from scripts.retrieval.reader import Reader
 
 
 class DiagnosticToolsTest(unittest.TestCase):
@@ -225,12 +226,94 @@ class RefLookupTest(unittest.TestCase):
         self.assertNotIn("snapshot:section:paragraph", tools.inspect_chunk.description)
 
 
+class RebuiltReadingTest(unittest.TestCase):
+    """A cited -context or -table ref returns the reading rebuilt as the research agent read it."""
+
+    def setUp(self):
+        from contextlib import closing
+        from datetime import date
+        import sqlite3
+        import tiktoken
+        from scripts.indexing.embeddings import MODEL
+        from scripts.indexing.export import passages
+        from scripts.ingestion import pdf, pdf_tables
+        from scripts.ingestion.common import document
+        from scripts.ingestion.evidence import prepare_files
+        from scripts.ingestion.storage import prepare_database, store_article, store_asset
+        from scripts.retrieval.corpus import corpus_path, save_corpus
+        from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        self.archive = folder / "eia.sqlite3"
+        with closing(sqlite3.connect(self.archive)) as db:
+            db.row_factory = sqlite3.Row
+            prepare_database(db)
+            article = document("eia_news", "https://example.org/news", "Storage report", date(2026, 11, 2), "news")
+            article["paragraphs"] = [f"Paragraph {n} of the report." for n in range(1, 4)]
+            store_article(db, article, b"<html></html>")
+            store_asset(db, folder, "eia_steo", "release", "https://example.org/steo.pdf", b"%PDF-test", Path("."),
+                        "steo.pdf", {})
+            pages = [{"text": "Henry Hub outlook", "method": "native"}]
+            with patch.object(pdf, "parse_download", return_value=(pages, folder / "pages.json")):
+                prepare_files(db, folder)
+            digest = json.loads(db.execute("SELECT document_json FROM snapshots WHERE url LIKE '%pdf'").fetchone()[0])
+            rows = [{"table": 1, "row": 1, "text": "Month / Price"}, {"table": 1, "row": 2, "text": "January / 3.52"}]
+            pdf_tables.save_pages(db, digest["metadata"]["source_sha256"], {1: {"rows": rows, "notes": []}})
+            self.records = list(passages(db, tiktoken.encoding_for_model(MODEL)))
+        save_corpus(corpus_path(self.archive), self.records)
+        # The agent reads through its index's keyword catalog; the investigator reads the archive's corpus.
+        build_keyword_index(keyword_index_path(self.archive), corpus_path(self.archive))
+        self.agent = Reader(self.archive, keyword_index_path(self.archive))
+
+    def ref(self, text):
+        from scripts.retrieval import refs
+
+        return refs.passage_ref(next(r.id for r in self.records if text in r.text))
+
+    def lookup(self, location):
+        from scripts.rag_assistant.investigator_agent.utils import archive_chunk
+
+        return archive_chunk.lookup(location, self.archive)
+
+    def test_a_cited_context_is_the_agents_reading(self):
+        from scripts.security_patterns import evidence_for_model
+
+        ref = self.ref("Paragraph 2")
+        found = self.lookup(ref + "-context")
+        self.assertEqual(found["cited_reading"], {"ref": ref + "-context", **evidence_for_model(self.agent.context(ref))})
+        self.assertIn("Paragraph 3 of the report.", found["cited_reading"]["text"])
+
+    def test_a_cited_table_is_the_agents_reading(self):
+        from scripts.security_patterns import evidence_for_model
+
+        ref = self.ref("January / 3.52")
+        found = self.lookup(ref + "-table")
+        self.assertEqual(found["cited_reading"], {"ref": ref + "-table", **evidence_for_model(self.agent.table(ref))})
+        self.assertEqual(found["cited_reading"]["text"], "Month / Price\nJanuary / 3.52")
+
+    def test_a_passage_ref_or_a_cells_ref_has_no_rebuilt_reading(self):
+        ref = self.ref("Paragraph 2")
+        self.assertNotIn("cited_reading", self.lookup(ref))
+        self.assertNotIn("cited_reading", self.lookup(ref + "-cells0"))
+
+    def test_a_reading_that_cannot_be_rebuilt_says_why(self):
+        import sqlite3
+
+        with sqlite3.connect(self.archive) as db:
+            db.execute("UPDATE snapshots SET content_hash = 'changed'")
+        ref = self.ref("Paragraph 2")
+        found = self.lookup(ref + "-context")
+        self.assertEqual(found["status"], "archive_lookup")
+        self.assertEqual(found["cited_reading"], {"ref": ref + "-context",
+                                                  "detail": "The indexed passage does not match a saved snapshot."})
+
+
 class ArchivedTableTest(unittest.TestCase):
     """The investigator re-reads a cited table with the rules its collector used to save it."""
 
     def excerpt(self, source, raw, rows):
         from scripts.ingestion.sections import evidence_sections
-        from scripts.rag_assistant.investigator_agent.utils.archive_chunk import original_excerpt
+        from scripts.retrieval.reader import original_excerpt
 
         document = {"source": source, "tables": [{"ordinal": 1, "caption": None, "rows": rows}]}
         _, paragraphs, locations = next(s for s in evidence_sections(document) if s[0] == "table-1")

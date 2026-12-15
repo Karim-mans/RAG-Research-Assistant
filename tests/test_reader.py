@@ -120,3 +120,46 @@ class ReaderTest(unittest.TestCase):
     def test_an_index_without_a_keyword_index_cannot_read_refs(self):
         with self.assertRaisesRegex(ValueError, "no passage catalog"):
             Reader(self.archive, None).passage(self.ref("Paragraph 1"))
+
+
+class OriginalExcerptTest(unittest.TestCase):
+    """The parsed and original excerpts around a passage, and its neighbours, read through the archive's corpus."""
+
+    def setUp(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        self.archive = folder / "eia.sqlite3"
+        raw = b"<html><body><p>Stocks fell.</p><p>Prices rose.</p><p>Demand held.</p></body></html>"
+        with closing(sqlite3.connect(self.archive)) as db:
+            db.row_factory = sqlite3.Row
+            prepare_database(db)
+            article = document("eia_news", "https://example.org/news", "Storage report", date(2026, 11, 2), "news")
+            article["paragraphs"] = ["Stocks fell.", "Prices rose.", "Demand held."]
+            store_article(db, article, raw)
+            db.commit()
+            self.records = list(passages(db, tiktoken.encoding_for_model(MODEL)))
+        save_corpus(corpus_path(self.archive), self.records)
+        # No keyword index: the investigator reads refs from the archive's corpus.
+        self.reader = Reader(self.archive, None, corpus=corpus_path(self.archive))
+        self.ref = refs.passage_ref(self.records[0].id)
+
+    def test_the_original_html_is_aligned_to_the_parsed_paragraphs(self):
+        excerpt = self.reader.excerpt(self.ref)
+        self.assertEqual([p["text"] for p in excerpt["paragraphs"]], ["Stocks fell.", "Prices rose.", "Demand held."])
+        self.assertEqual(excerpt["original"], {"location": "archived HTML",
+                                               "text": "Stocks fell.\n\nPrices rose.\n\nDemand held."})
+
+    def test_a_section_lists_the_passage_among_its_neighbours(self):
+        section = self.reader.section(self.ref)
+        self.assertEqual([refs.passage_ref(key) for key, _ in section], [self.ref])
+        self.assertEqual(section[0][1], self.reader.passage(self.ref))
+
+    def test_a_publisher_without_a_collector_of_its_own_uses_the_common_table_rules(self):
+        from scripts.ingestion.collectors import eia_news, ons
+        from scripts.ingestion.common import table_rows
+        from scripts.retrieval.reader import table_rules
+
+        self.assertIs(table_rules("eia_news"), eia_news.saved_table_rows)
+        self.assertIs(table_rules("ons"), ons.saved_table_rows)
+        for source in ("bls", "guardian", "no.such", None):
+            with self.subTest(source):
+                self.assertIs(table_rules(source), table_rows)
