@@ -83,6 +83,22 @@ def table_rows(table, text=clean_text):
             for row in table.xpath("./thead/tr|./tbody/tr|./tfoot/tr|./tr")]
 
 
+def table_titles(raw):
+    """The rows and label of each outermost table the page labels with aria-labelledby: the text of the elements it
+    names, in order ("Figure 1. Medians of projections · PCE inflation · Percent").
+
+    Read from the saved page rather than the parsed snapshot, so adding a label changes no snapshot's content hash.
+    """
+    page = parse_html(raw)
+    found = []
+    for table in page.xpath("//table[not(ancestor::table)][@aria-labelledby]"):
+        labels = [clean_text(node) for key in table.get("aria-labelledby").split()
+                  for node in page.xpath("//*[@id=$key]", key=key)[:1]]
+        if title := " · ".join(label for label in labels if label):
+            found.append((table_rows(table), title))
+    return found
+
+
 def links(node, url):
     return [{"label": clean_text(a), "url": urljoin(url, a.get("href"))}
             for a in node.xpath(".//a[@href]")
