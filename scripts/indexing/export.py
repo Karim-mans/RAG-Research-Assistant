@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 
+from scripts.ingestion.common import table_titles
 from scripts.ingestion.evidence import unprepared_files
 from scripts.ingestion.pdf_tables import saved_rows
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
@@ -65,6 +66,26 @@ def with_context(text, metadata):
     return f"{heading}\n{context_line(metadata)}\n\n{body}"
 
 
+def with_table_title(text, ordinal, title):
+    """Add the table's label to the heading block, so a bare "Median" row says which variable it is the median of."""
+    heading, _, body = text.partition("\n\n")
+    return f"{heading}\nTable {ordinal} · {title}\n\n{body}"
+
+
+def labelled_tables(doc, raw):
+    """The page's label of each of the document's tables, by ordinal. A table is matched by its rows, so a table the
+    collector left out of the snapshot cannot shift a label onto the wrong one; tables with the same rows but
+    different labels stay unlabelled, since there is no telling which is which."""
+    raw = raw.encode() if isinstance(raw, str) else raw
+    if not raw or b"aria-labelledby" not in raw:
+        return {}
+    labels = {}
+    for rows, title in table_titles(raw):
+        labels.setdefault(json.dumps(rows, sort_keys=True), set()).add(title)
+    return {n: next(iter(found)) for n, table in enumerate(doc.get("tables", []), 1)
+            if len(found := labels.get(json.dumps(table["rows"], sort_keys=True), ())) == 1}
+
+
 def passages(db, encoding):
     """Yield every snapshot's passages in snapshot order, with the metadata needed to cite each one.
 
@@ -78,12 +99,14 @@ def passages(db, encoding):
     summaries = current_summaries(db)
     rows = db.execute("""
         SELECT m.document_id, m.source_id, m.snapshot_id, m.content_hash, m.title,
-               m.canonical_url, m.published_on, m.retrieved_at, m.byline, s.document_json
+               m.canonical_url, m.published_on, m.retrieved_at, m.byline, s.document_json,
+               CASE WHEN json_array_length(s.document_json, '$.tables') > 0 THEN s.raw_html END AS raw_html
         FROM document_metadata AS m JOIN snapshots AS s ON s.id = m.snapshot_id
         ORDER BY m.snapshot_id""")
     for row in rows:
         metadata = dict(row)
         doc = json.loads(metadata.pop("document_json"))
+        titles = labelled_tables(doc, metadata.pop("raw_html"))
         metadata.update(monthly_metadata(doc))
         if month := editions.get(doc["metadata"].get("source_sha256")):
             metadata.setdefault("reference_period", month)
@@ -106,12 +129,16 @@ def passages(db, encoding):
                     detail.update(pdf_page=page, evidence_type="pdf_text")
                 elif section.startswith("table-"):
                     detail["evidence_type"] = "html_table"
+                    if title := titles.get(int(section.removeprefix("table-"))):
+                        detail["table_title"] = title
                 elif is_workbook(doc["metadata"].get("document_type"), row["canonical_url"]):
                     detail["evidence_type"] = "workbook"
                 if locations:
                     detail["locator"] = source_location(locations, chunk.paragraph_start, chunk.paragraph_end)
                 # Workbook rows are searched by edition month and are two thirds of the corpus: they keep the plain heading.
                 text = chunk.text if detail.get("evidence_type") == "workbook" else with_context(chunk.text, metadata)
+                if "table_title" in detail:
+                    text = with_table_title(text, section.removeprefix("table-"), detail["table_title"])
                 summary = summaries.get(row["snapshot_id"])
                 if summary and detail.get("evidence_type") != "workbook":
                     text = with_summary(text, summary)

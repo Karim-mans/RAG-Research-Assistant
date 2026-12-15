@@ -35,7 +35,7 @@ _IPV4 = re.compile(r"(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?!\w|\.[0-9])")
 # Only these fields are shown to the model. Source URLs and hashes stay local
 # for snapshot lookups and citations.
 EVIDENCE_FIELDS = ("title", "source_id", "release_family", "reference_period", "published_on", "retrieved_at", "paragraph_start",
-                   "paragraph_end", "locator", "evidence_type")
+                   "paragraph_end", "locator", "evidence_type", "table_title")
 
 
 def has_instruction_override(text: str) -> bool:

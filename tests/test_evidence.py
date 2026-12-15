@@ -149,3 +149,59 @@ class SourceEvidenceTests(unittest.TestCase):
                        limitation=None)
         with self.assertRaises(ValueError):
             cited_answer(draft, {"P": source})
+
+
+class HtmlTableTests(unittest.TestCase):
+    def test_a_full_width_label_row_keeps_the_column_headings(self):
+        from scripts.ingestion.evidence import html_table_blocks
+
+        th = lambda text, **span: {"text": text, "element": "th", **span}
+        td = lambda text: {"text": text, "element": "td"}
+        table = {"rows": [
+            [th("Variable", rowspan="2"), th("Median", colspan="2")],
+            [th("2026"), th("2027")],
+            [th("PCE inflation"), td("3.7"), td("2.3")],
+            [th("Memo: Projected appropriate policy path", colspan="3")],
+            [th("Federal funds rate"), td("4.1"), td("3.9")],
+        ]}
+        rows = dict(html_table_blocks([table]))
+        self.assertEqual(rows["Table 1, row 4"], "Memo: Projected appropriate policy path")
+        self.assertEqual(rows["Table 1, row 5"],
+                         "Variable / Federal funds rate | Median / 2026 / 4.1 | Median / 2027 / 3.9")
+
+    def test_a_table_passage_names_the_table_its_page_labels_it_with(self):
+        """The page's own label (aria-labelledby) says which variable a bare "Median" row belongs to."""
+        page = (b'<html><body><main><h4 id="f1">Figure 1. Medians of projections</h4>'
+                b'<h5 id="v">PCE inflation</h5><p id="u">Percent</p>'
+                b'<table aria-labelledby="f1 v u"><tr><td></td><th>2026</th></tr>'
+                b'<tr><th>Median</th><td>3.7</td></tr></table>'
+                b'<table><tr><th>Unlabelled</th></tr><tr><td>1</td></tr></table></main></body></html>')
+        rows = [[{"text": "", "element": "td", "rowspan": "1", "colspan": "1"},
+                 {"text": "2026", "element": "th", "rowspan": "1", "colspan": "1"}],
+                [{"text": "Median", "element": "th", "rowspan": "1", "colspan": "1"},
+                 {"text": "3.7", "element": "td", "rowspan": "1", "colspan": "1"}]]
+        other = [[{"text": "Unlabelled", "element": "th", "rowspan": "1", "colspan": "1"}],
+                 [{"text": "1", "element": "td", "rowspan": "1", "colspan": "1"}]]
+        exported = {}
+        for raw in (page, b"<html></html>"):
+            with TemporaryDirectory() as tmp, closing(sqlite3.connect(Path(tmp) / "test.db")) as db:
+                db.row_factory = sqlite3.Row
+                prepare_database(db)
+                doc = document("fed", "https://example.org/projections.htm", "Projections", date(2026, 9, 16), "report")
+                doc["tables"] = [{"ordinal": 1, "caption": None, "rows": rows},
+                                 {"ordinal": 2, "caption": None, "rows": other}]
+                store_article(db, doc, raw)
+                records = list(passages(db, tiktoken.encoding_for_model(MODEL)))
+                exported[raw] = records
+                if raw == page:
+                    median = next(r for r in records if "Median" in r.text)
+                    self.assertIn("\nTable 1 · Figure 1. Medians of projections · PCE inflation · Percent\n\n",
+                                  median.text)
+                    self.assertEqual(median.metadata["table_title"],
+                                     "Figure 1. Medians of projections · PCE inflation · Percent")
+                    unlabelled = next(r for r in records if "Unlabelled" in r.text)
+                    self.assertNotIn("table_title", unlabelled.metadata)
+                    self.assertEqual(read_context(Path(tmp) / "test.db", median)["table_title"],
+                                     "Figure 1. Medians of projections · PCE inflation · Percent")
+        # The title is added after the chunks are cut: every passage keeps its ID.
+        self.assertEqual([r.id for r in exported[page]], [r.id for r in exported[b"<html></html>"]])
