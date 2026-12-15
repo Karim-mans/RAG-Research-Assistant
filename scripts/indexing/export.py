@@ -74,12 +74,16 @@ def with_table_title(text, ordinal, title):
 
 def labelled_tables(doc, raw):
     """The page's label of each of the document's tables, by ordinal. A table is matched by its rows, so a table the
-    collector left out of the snapshot cannot shift a label onto the wrong one."""
-    if not raw or b"aria-labelledby" not in (raw if isinstance(raw, bytes) else raw.encode()):
+    collector left out of the snapshot cannot shift a label onto the wrong one; tables with the same rows but
+    different labels stay unlabelled, since there is no telling which is which."""
+    raw = raw.encode() if isinstance(raw, str) else raw
+    if not raw or b"aria-labelledby" not in raw:
         return {}
-    titles = table_titles(raw)
-    return {n: title for n, table in enumerate(doc.get("tables", []), 1)
-            for rows, title in titles if rows == table["rows"]}
+    labels = {}
+    for rows, title in table_titles(raw):
+        labels.setdefault(json.dumps(rows, sort_keys=True), set()).add(title)
+    return {n: next(iter(found)) for n, table in enumerate(doc.get("tables", []), 1)
+            if len(found := labels.get(json.dumps(table["rows"], sort_keys=True), ())) == 1}
 
 
 def passages(db, encoding):
@@ -125,7 +129,7 @@ def passages(db, encoding):
                     detail.update(pdf_page=page, evidence_type="pdf_text")
                 elif section.startswith("table-"):
                     detail["evidence_type"] = "html_table"
-                    if title := titles.get(int(section[6:])):
+                    if title := titles.get(int(section.removeprefix("table-"))):
                         detail["table_title"] = title
                 elif is_workbook(doc["metadata"].get("document_type"), row["canonical_url"]):
                     detail["evidence_type"] = "workbook"
@@ -134,7 +138,7 @@ def passages(db, encoding):
                 # Workbook rows are searched by edition month and are two thirds of the corpus: they keep the plain heading.
                 text = chunk.text if detail.get("evidence_type") == "workbook" else with_context(chunk.text, metadata)
                 if "table_title" in detail:
-                    text = with_table_title(text, int(section[6:]), detail["table_title"])
+                    text = with_table_title(text, section.removeprefix("table-"), detail["table_title"])
                 summary = summaries.get(row["snapshot_id"])
                 if summary and detail.get("evidence_type") != "workbook":
                     text = with_summary(text, summary)

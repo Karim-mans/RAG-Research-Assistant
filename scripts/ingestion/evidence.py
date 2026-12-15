@@ -16,14 +16,14 @@ def html_table_blocks(tables):
         headings = {}
         occupied = {}
         previous_header = False
-        width = 0
+        table_width = 0
         for r, row in enumerate(table.get("rows", []), 1):
             col = 0
             nonempty = [c for c in row if c["text"].strip()]
             header_row = bool(nonempty) and all(c.get("element") == "th" for c in nonempty)
             # One heading across the whole table ("Memo: Projected appropriate policy path") labels the rows below
             # it; it is not a new set of column headings, so the years and statistics above stay attached.
-            if header_row and len(row) == 1 and width > 1 and int(row[0].get("colspan") or 1) >= width:
+            if header_row and len(row) == 1 and table_width > 1 and int(row[0].get("colspan") or 1) >= table_width:
                 yield f"Table {table.get('ordinal', n)}, row {r}", " | ".join(filter(None, [table.get("caption"), row[0]["text"].strip()]))
                 continue
             if header_row and not previous_header:
@@ -42,7 +42,7 @@ def html_table_blocks(tables):
                 if value:
                     parts.append(" / ".join([*(() if header_row else headings.get(col, [])), value]))
                 col += span
-            width = max(width, col)
+            table_width = max(table_width, col)
             if parts:
                 yield f"Table {table.get('ordinal', n)}, row {r}", " | ".join(filter(None, [table.get("caption"), *parts]))
 

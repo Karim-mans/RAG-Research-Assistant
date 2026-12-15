@@ -85,7 +85,7 @@ def table_rows(table, text=clean_text):
 
 def table_titles(raw):
     """The rows and label of each outermost table the page labels with aria-labelledby: the text of the elements it
-    names, in order ("Figure 1. Medians of projections · PCE inflation · Percent").
+    names, in order ("Chart title · Series · Unit").
 
     Read from the saved page rather than the parsed snapshot, so adding a label changes no snapshot's content hash.
     """
