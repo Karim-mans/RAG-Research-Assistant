@@ -1,5 +1,5 @@
 // The whole visitor path on the built page, against the API with a fake run_question (tests/fake_site.py): ask, watch
-// progress, read the cited answer, open a citation, copy the link and open it, give feedback, answer a clarifying
+// progress, read the cited answer, open a citation's source and its highlighted passage, copy the link and open it, give feedback, answer a clarifying
 // question, and the out-of-scope and capped states. Runs at desktop and phone widths (playwright.config.ts).
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
@@ -48,6 +48,19 @@ test("a visitor asks, follows the answer's sources, shares it and gives feedback
   const [source] = await Promise.all([context.waitForEvent("page"), answer.getByRole("link", { name: "Storage report" }).click()]);
   await expect(source).toHaveURL(SOURCE);
   await source.close();
+
+  // The citation opens its passage with the quoted words highlighted, then closes again.
+  await answer.getByRole("button", { name: "Show in passage" }).click();
+  const viewer = page.getByRole("dialog", { name: "Cited passage" });
+  await expect(viewer.locator("mark")).toHaveText("rose 5 percent");
+  await expect(viewer).toContainText("Stocks rose 5 percent.");
+  await expect(viewer).not.toContainText("P1.1");
+  // On a phone the viewer fills the screen; on a desktop it sits inside it. Either way nothing spills sideways.
+  const box = (await viewer.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await viewer.getByRole("button", { name: "Close" }).click();
+  await expect(viewer).toHaveCount(0);
 
   // The copied link opens the same answer on its own page.
   await page.getByRole("button", { name: "Copy link" }).click();
