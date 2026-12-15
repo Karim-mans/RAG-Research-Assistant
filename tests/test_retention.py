@@ -4,6 +4,7 @@ dashboard shows are unchanged, a second run changes nothing, and shared answers 
 from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 import io
 import json
 import os
@@ -230,7 +231,9 @@ class DailyTests(RetentionCase):
         RunStore(self.runs)
         environment = {"RAG_API_EVENT_STORE": str(self.events), "RAG_API_RUN_STORE": str(self.runs)}
         output = io.StringIO()
-        with patch.dict(os.environ, environment), redirect_stdout(output):
+        # The command reads the clock: pinned to NOW, OLD is past the cutoff but on its day, so not yet rolled up.
+        with patch.dict(os.environ, environment), redirect_stdout(output), \
+                patch("api.retention.reduce_old_records", partial(reduce_old_records, now=NOW)):
             main([])
         self.assertEqual(json.loads(output.getvalue())["questions"], 1)
         self.assertEqual(self.questions(), [(OLD, None)])
