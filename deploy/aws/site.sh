@@ -14,7 +14,8 @@
 #   deploy/aws/site.sh chroma          copy the Mac's vector store to the server's data disk once, for the daily run
 #   deploy/aws/site.sh daily-run [CAP] run the daily ingestion now, with a spend cap in dollars (default 0.20); the
 #                                      site is down while it runs
-#   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on (daily-off stops that)
+#   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on
+#   deploy/aws/site.sh daily-off       stop the nightly run
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
 #   deploy/aws/site.sh status          what is published, and the server's state
 #
@@ -313,6 +314,7 @@ chroma() {  # The Mac's data/chroma, through the bucket (which deletes it after 
 }
 
 daily_run() {  # daily_run [CAP]: one run now (the first backfill may need more than the nightly $0.20).
+  [[ "${1:-0.20}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "The cap is a number of dollars, such as 1.00." >&2; exit 2; }
   on_server "Daily run" "INGESTION_DAILY_CAP_USD=${1:-0.20} bash /opt/rag/server/daily.sh"
 }
 

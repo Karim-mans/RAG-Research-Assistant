@@ -28,6 +28,10 @@ email() {  # email SUBJECT FILE: SNS subjects are at most 100 characters.
     || echo "Could not email the alert: $1" >&2
 }
 
+# One run at a time: a nightly run could otherwise start while a backfill started by hand is still going.
+exec 9>/run/rag-daily.lock
+flock -n 9 || { echo "Another daily run is still going." >&2; exit 2; }
+
 if [ ! -d "$data/chroma" ]; then
   echo "No vector store at $data/chroma: upload it first with deploy/aws/site.sh chroma." >&2
   exit 2
@@ -51,14 +55,15 @@ swapon --show=NAME --noheadings | grep -qx "$swap" || swapon "$swap"
 alert=$data/archive/.daily-alert.txt  # /srv/rag/archive/.daily-alert.txt in the container
 rm -f "$alert"
 restore() {  # Whatever happened, the site comes back, started as at every boot (start.sh, with its real keys).
-  swapoff "$swap" || true
+  set +e  # a failed step here must not stop the restart at the end
+  swapoff "$swap"
   # start.sh serves the bundle the parameter names, so a bundle the run switched to is recorded there first.
   local served named
-  served=$(basename "$(readlink "$data/index/current")")
+  served=$(basename "$(readlink "$data/index/current" || echo none)")
   named=$(parameter bundle-version)
-  if [ "$served" != "$named" ]; then
-    put_parameter previous-bundle-version "$named"
-    put_parameter bundle-version "$served"
+  if [ -n "$named" ] && [ "$served" != none ] && [ "$served" != "$named" ]; then
+    put_parameter previous-bundle-version "$named" && put_parameter bundle-version "$served" \
+      || echo "Could not record bundle $served as served: the next start would switch back to $named." >&2
   fi
   systemctl restart rag-assistant
 }

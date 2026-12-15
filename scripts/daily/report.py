@@ -46,10 +46,10 @@ class Sender(Protocol):
 
 
 class AlertChannelNotSetUp:
-    """Stand-in until spec 3's email channel exists: the alert goes to standard error, which the scheduler logs."""
+    """Off the server: the alert goes to standard error, which the scheduler logs."""
 
     def send(self, subject, body):
-        print(f"ALERT (no email channel set up yet, spec 3): {subject}\n{body}", file=sys.stderr, flush=True)
+        print(f"ALERT (no email channel here): {subject}\n{body}", file=sys.stderr, flush=True)
 
 
 class AlertFile:
