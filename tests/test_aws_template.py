@@ -52,7 +52,41 @@ class TemplateTests(unittest.TestCase):
         actions = [action for statement in _statements(role) for action in _actions(statement)]
         reads = ("s3:Get", "s3:List", "ecr:Get", "ecr:BatchGet", "ecr:BatchCheck", "ssm:Get")
         self.assertTrue(actions)
-        self.assertEqual([a for a in actions if not a.startswith(reads)], [])
+        self.assertEqual(sorted(a for a in actions if not a.startswith(reads)),
+                         ["cloudwatch:PutMetricData", "s3:PutObject"])
+
+    def test_the_server_writes_only_its_backups(self):
+        (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"]) if "s3:PutObject" in _actions(s)]
+        self.assertEqual(statement["Resource"], "${Bucket.Arn}/backups/*")
+        backup = (DEPLOY / "server" / "backup.sh").read_text()
+        self.assertIn('"s3://$RAG_BUCKET/backups/$day/runs.tar.gz"', backup)
+
+    def test_backups_are_kept_a_week_and_a_missed_one_raises_an_alarm(self):
+        resources = _template()["Resources"]
+        rules = resources["Bucket"]["Properties"]["LifecycleConfiguration"]["Rules"]
+        (rule,) = [r for r in rules if r.get("Prefix") == "backups/"]
+        self.assertEqual(rule["ExpirationInDays"], 7)
+        alarm = resources["BackupMissing"]["Properties"]
+        self.assertIn(f"--namespace {alarm['Namespace']} --metric-name {alarm['MetricName']}",
+                      (DEPLOY / "server" / "backup.sh").read_text())
+        self.assertEqual(alarm["TreatMissingData"], "breaching")
+        self.assertLessEqual(alarm["Period"] * alarm["EvaluationPeriods"], 27 * 3600)
+
+    def test_the_server_reports_metrics_only_in_its_own_namespace(self):
+        (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"])
+                        if "cloudwatch:PutMetricData" in _actions(s)]
+        self.assertEqual(statement["Condition"], {"StringEquals": {"cloudwatch:namespace": "RAGAssistant"}})
+
+    def test_a_silent_server_raises_the_site_alarm_and_its_return_clears_it(self):
+        resources = _template()["Resources"]
+        alarm = resources["SiteDown"]["Properties"]
+        heartbeat = (DEPLOY / "server" / "heartbeat.sh").read_text()
+        self.assertIn(f"--namespace {alarm['Namespace']} --metric-name {alarm['MetricName']}", heartbeat)
+        self.assertEqual(alarm["TreatMissingData"], "breaching")
+        self.assertLessEqual(alarm["Period"] * alarm["EvaluationPeriods"], 15 * 60)
+        for name in ("SiteDown", "BackupMissing", "ServerFailing"):
+            self.assertEqual(resources[name]["Properties"]["AlarmActions"], ["Alerts"])
+            self.assertEqual(resources[name]["Properties"]["OKActions"], ["Alerts"])
 
     def test_only_github_runs_on_main_of_this_repository_may_deploy(self):
         trust = _template()["Resources"]["DeployRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
@@ -107,6 +141,12 @@ class ServerFileTests(unittest.TestCase):
         script = (DEPLOY / "server" / "start.sh").read_text()
         self.assertNotIn("set -x", script)
         self.assertNotRegex(script, r"set -\w*x")
+
+    def test_the_timers_are_installed_before_the_start_script_can_wait_on_anything(self):
+        script = (DEPLOY / "server" / "start.sh").read_text()
+        self.assertLess(script.index('systemctl enable --now'), script.index("parameter image-tag"))
+        for timer in (DEPLOY / "server").glob("rag-*.timer"):
+            self.assertTrue((DEPLOY / "server" / f"{timer.stem}.service").exists())
 
     def test_the_server_publishes_only_port_80_and_builds_nothing(self):
         text = (DEPLOY / "server" / "compose.server.yaml").read_text()
