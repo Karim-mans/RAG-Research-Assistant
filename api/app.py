@@ -15,6 +15,7 @@ at most one retry answers again with its hint. Its stream sends progress, a `dia
 happened), and after a retry that answered, the new answer the same way as a question's.
 """
 
+from contextlib import asynccontextmanager
 from datetime import date
 from functools import cache, partial
 from typing import Annotated
@@ -28,6 +29,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.routing import Route
 from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
@@ -37,7 +39,7 @@ from scripts.rag_assistant.investigator_agent.agent import agent as investigator
 from scripts.rag_assistant.research_agent.agent import graph as research_graph
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
 from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
-from scripts.retrieval.index import named_index
+from scripts.retrieval.index import PUBLIC, named_index
 from scripts.retrieval.reader import Reader
 
 from .answer import answer_view, cited_passage, listable, shared_view
@@ -45,6 +47,7 @@ from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
 from .limits import DailyLimit, utc_today
+from .mcp import McpEndpoint, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
 from .sources import source_list
@@ -111,9 +114,10 @@ def loaded_collection(index):
 
 
 def create_app(settings: Settings | None = None, *, answer=None, open_collection=None, today=None,
-               spend=None) -> FastAPI:
+               spend=None, mcp_search=None) -> FastAPI:
     """Build the API. Tests pass a fake `answer` (in place of run_question), `open_collection`, a fixed `today`
-    (the UTC date the visitor limit and the spend cap count on) and a fake `spend` meter (api/spend.py)."""
+    (the UTC date the visitor limit and the spend cap count on), a fake `spend` meter (api/spend.py) and a fake
+    `mcp_search` (in place of api/mcp.py's archive_search, given the index and its collection)."""
     settings = settings or from_environment()
     answer = answer or run_question
     # A bundle is resolved once: this process keeps answering from it until it restarts, whatever is switched.
@@ -132,7 +136,16 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     slots = threading.BoundedSemaphore(settings.max_runs)
     # The progress of runs and feedback still working, by ID; a channel is dropped once its work has finished.
     channels, feedback_channels = {}, {}
-    app = FastAPI(title="RAG research assistant")
+    # The MCP server searches only the public index: the one the API serves on the server, opened apart locally.
+    mcp_index = index if index.name == PUBLIC.name else PUBLIC
+    mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index))
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with mcp_endpoint.running():
+            yield
+
+    app = FastAPI(title="RAG research assistant", lifespan=lifespan)
 
     @app.middleware("http")
     async def log_failures_privately(request: Request, call_next):
@@ -155,6 +168,18 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         # questions arriving together from each loading the index.
         with opening:
             return open_once()
+
+    mcp_opening = threading.Lock()
+
+    def mcp_search_once():
+        with mcp_opening:
+            return open_mcp_once()
+
+    @cache
+    def open_mcp_once():
+        # Built on the first MCP search, so a local API does not load the public index before it is needed.
+        loaded = collection() if mcp_index is index else (open_collection or loaded_collection)(mcp_index)
+        return (mcp_search or archive_search)(mcp_index, loaded)
 
     def visitor(request: Request) -> str:
         """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
@@ -495,6 +520,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     add_dashboard(app, settings.event_store, settings.dashboard_password, store,
                   spend_against_cap=lambda: spend_cap.against_cap(today()))
+    app.router.routes.append(Route("/mcp", endpoint=mcp_endpoint))
     return app
 
 
