@@ -17,10 +17,23 @@ from scripts.ingestion.common import document
 from scripts.ingestion.evidence import prepare_files
 from scripts.ingestion.storage import prepare_database, store_article, store_asset
 from scripts.rag_assistant.research_agent.utils.citations import cited_answer
-from scripts.rag_assistant.research_agent.utils.evidence import (load_adjacent_paragraphs as read_context,
-                                                   load_whole_table, load_workbook_range_values as read_workbook_cells)
+from scripts.retrieval import refs
+from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
+from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.retrieval.reader import Reader
 from scripts.rag_assistant.research_agent.utils.objects import Claim, Finish
 from scripts.ingestion import pdf, pdf_tables
+
+
+def reader(archive, records):
+    """A reader of the archive whose keyword index holds these passages, as the indexing step builds it."""
+    save_corpus(corpus_path(archive), records)
+    build_keyword_index(keyword_index_path(archive), corpus_path(archive))
+    return Reader(archive, keyword_index_path(archive))
+
+
+def read_context(archive, record):
+    return reader(archive, [record]).context(refs.passage_ref(record.id))
 
 
 class SourceEvidenceTests(unittest.TestCase):
@@ -52,8 +65,9 @@ class SourceEvidenceTests(unittest.TestCase):
             hit = records[0].metadata
             self.assertIn("Station C 17.25", records[0].text)
             self.assertEqual(hit["pdf_page"], 8)
-            self.assertIn("PDF p. 8", read_context(Path(tmp) / "test.db", hit)["text"])
-            old = {**hit, "section": "body", "paragraph_end": 1}
+            self.assertIn("PDF p. 8", read_context(Path(tmp) / "test.db", records[0])["text"])
+            old = Passage(records[0].id.rsplit(":", 1)[0] + ":1", records[0].text,
+                          {**hit, "section": "body", "paragraph_end": 1})
             self.assertEqual(read_context(Path(tmp) / "test.db", old)["text"], "Original citation")
             quiet = {"report": lambda _: None}
             with patch.object(pdf, "parse_pdf", return_value=parsed) as slow:
@@ -72,7 +86,7 @@ class SourceEvidenceTests(unittest.TestCase):
                              ("pdf_table", 8, 1))
             self.assertEqual(table.metadata["locator"], "PDF p. 8, detected table 1, row 2")
             self.assertTrue(table.metadata["source_link"].endswith("#page=8"))
-            whole = load_whole_table(Path(tmp) / "test.db", table.metadata)
+            whole = reader(Path(tmp) / "test.db", [text, table]).table(refs.passage_ref(table.id))
             self.assertEqual(whole["text"], "Location / Station C | Rainfall (mm) / 17.25")
             draft = Finish(claims=[Claim(statement="Station C had 17.25 mm.", ref="P", quote="17.25", table_value=True)],
                            limitation=None)
@@ -107,14 +121,15 @@ class SourceEvidenceTests(unittest.TestCase):
             for target in ["B=0", "Appendix!A1:B1", "=1+2", "series=\"A\"", "value=null", "Height / 12 m"]:
                 with self.subTest(target=target):
                     record = next(r for r in records if target in r.text)
-                    self.assertIn(target, read_context(Path(tmp) / "test.db", record.metadata)["text"])
-            book_hit = next(r.metadata for r in records if "B=0" in r.text)
-            evidence = read_workbook_cells(Path(tmp) / "test.db", book_hit, "New measurements", ["A1:B2"])
+                    self.assertIn(target, read_context(Path(tmp) / "test.db", record)["text"])
+            book = refs.passage_ref(next(r.id for r in records if "B=0" in r.text))
+            cells = reader(Path(tmp) / "test.db", records)
+            evidence = cells.cells(book, "New measurements", ["A1:B2"])
             self.assertIn("A2 = Alpha", evidence["text"])
             self.assertIn("B2 = 0", evidence["text"])
             self.assertEqual(evidence["locator"], "New measurements!A1:B2")
             with self.assertRaises(ValueError):
-                read_workbook_cells(Path(tmp) / "test.db", book_hit, "New measurements", ["A1:XFD100"])
+                cells.cells(book, "New measurements", ["A1:XFD100"])
             ids = [r.id for r in records]
             self.assertEqual(len(ids), len(set(ids)))
             self.assertNotIn("published_on", next(r.metadata for r in records if "B=0" in r.text))

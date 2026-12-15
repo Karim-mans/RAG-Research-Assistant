@@ -21,7 +21,10 @@ from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT, r
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 from scripts.rag_assistant.research_agent.utils.objects import Search
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
-from scripts.rag_assistant.research_agent.utils import evidence, tools
+from scripts.rag_assistant.research_agent.utils import tools
+from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
+from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.retrieval.reader import Reader
 from scripts.retrieval.index import SearchIndex, archive_index
 from scripts.retrieval.rerank import RerankError, rerank_passages
 from scripts.retrieval.search import SearchRequest, Shown
@@ -71,6 +74,11 @@ class AgentTests(unittest.TestCase):
             "ids": [["doc:2:abc:1"]], "documents": [["Working gas stocks increased."]],
             "metadatas": [[self.meta]], "distances": [[0.25]],
         }
+
+    def index_passage(self, path):
+        """A keyword index beside the archive holding the shown passage, so the reader can resolve its ref."""
+        save_corpus(corpus_path(path), [Passage("doc:2:abc:1", "Working gas stocks increased.", {"source_id": "eia_news", **self.meta})])
+        build_keyword_index(keyword_index_path(path), corpus_path(path))
 
     def mock_model(self):
         self.llm = self.enterContext(patch("scripts.rag_assistant.research_agent.utils.nodes.llm"))
@@ -225,6 +233,7 @@ class AgentTests(unittest.TestCase):
                        (self.meta["canonical_url"], json.dumps({"paragraphs": paragraphs})))
             db.commit()
             db.close()
+            self.index_passage(path)
             self.invoke.side_effect = [
                 first_search(query="working gas stocks"),
                 response("read_context", ref="P2.1"),
@@ -236,7 +245,7 @@ class AgentTests(unittest.TestCase):
         self.assertIn("Cohere", result.trace[0])
         self.assertIn("3,810 Bcf.", result.actual_answer)
         self.assertIn("paragraphs 1–3", result.actual_answer)
-        self.assertIn("P2.1 0.7500", result.trace[0])
+        self.assertIn("P2.1 RRF", result.trace[0])  # the reader needs a keyword index, so the search is hybrid
         self.assertIn(self.meta["canonical_url"], result.actual_answer)
         # The executed tool calls come back in order, for the agent evals.
         self.assertEqual([c["name"] for c in result.tool_calls], ["search_articles", "read_context", "finish_answer"])
@@ -255,6 +264,7 @@ class AgentTests(unittest.TestCase):
                 db.execute("CREATE TABLE snapshots(id INTEGER, content_hash TEXT, url TEXT, document_json TEXT)")
                 db.execute("INSERT INTO snapshots VALUES (2, 'abc', ?, ?)",
                            (self.meta["canonical_url"], json.dumps({"paragraphs": paragraphs})))
+            self.index_passage(path)
             for publishers, served in ((None, True), (frozenset({"boe", "bls"}), True), (frozenset({"bls"}), False)):
                 with self.subTest(publishers=publishers):
                     self.mock_model()
@@ -556,7 +566,7 @@ class AgentTests(unittest.TestCase):
         self.invoke.side_effect = [first_search(query="March rainfall"),
                                    response("read_context", ref=ref),
                                    response("finish_answer", claims=claims, limitation=None)]
-        with patch.object(evidence, "load_whole_table", return_value=whole) as table:
+        with patch.object(Reader, "table", return_value=whole) as table:
             answer = run_question("What was March rainfall?", collection=self.collection, index=NO_ARCHIVE).actual_answer
         table.assert_called_once()
         self.assertIn("March rainfall was 17.25 mm. [P2.page-8-table-2.1-table]", answer)
