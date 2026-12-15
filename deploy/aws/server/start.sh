@@ -92,5 +92,13 @@ fi
 # Healthy only once the index has loaded; loading takes minutes, so the wait is long.
 docker compose up --detach --wait --wait-timeout 1200 "${recreate[@]}"
 docker compose exec -T api python -m scripts.deploy prune --root /srv/rag/index
+# Only the running images and the ones a rollback would start stay: each deploy adds about 1.2 GB to a 16 GB disk.
+# The registry keeps the last 10 versions, so an image removed here is pulled again if it is ever needed.
+previous_tag=$(parameter previous-image-tag 2>/dev/null || true)
+for repository in "$RAG_API_REPOSITORY" "$RAG_PROXY_REPOSITORY"; do
+  for tag in $(docker images --format '{{.Tag}}' "$repository"); do
+    [ "$tag" = "$image_tag" ] || [ "$tag" = "$previous_tag" ] || docker rmi "$repository:$tag" >/dev/null || true
+  done
+done
 docker image prune --force >/dev/null
 echo "Serving images $image_tag with index bundle $bundle_version."

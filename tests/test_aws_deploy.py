@@ -24,7 +24,9 @@ case "$1 $2" in
     printf 'ServerId i-1\nBucketName site-bucket\nApiRepository 1.dkr.ecr/api\nProxyRepository 1.dkr.ecr/proxy\n'
     printf 'ParameterPrefix /rag\nArchitecture linux/arm64\nRestartDocument site-restart\n' ;;
   "ssm get-parameter")
-    name=$(arg --name "$@"); cat "$FAKE/parameters/${name##*/}" 2>/dev/null || exit 1 ;;
+    name=$(arg --name "$@")
+    [ ! -e "$FAKE/fail-read" ] || { echo "Could not connect to the endpoint URL" >&2; exit 255; }
+    cat "$FAKE/parameters/${name##*/}" 2>/dev/null || { echo "An error occurred (ParameterNotFound)" >&2; exit 254; } ;;
   "ssm put-parameter")
     name=$(arg --name "$@"); cat > "$FAKE/parameters/${name##*/}" ;;
   "ssm send-command")
@@ -254,6 +256,14 @@ class BundleTests(SiteTest):
         self.assertNotEqual(self.bundle("v2").returncode, 0)
         self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", None))
         self.assertEqual([line for line in self.log() if line.startswith("serve")], ["serve v2", "serve v1"])
+
+    def test_a_parameter_that_cannot_be_read_stops_the_bundle_before_it_is_served(self):
+        # A failed read is not a parameter that was never set: taken as "no images yet", the bundle was marked as
+        # served with no restart and no record of the bundle to go back to (2026-12-15).
+        (self.fake / "fail-read").touch()
+        self.assertNotEqual(self.bundle("v2").returncode, 0)
+        self.assertEqual(self.parameter("bundle-version"), "v1")
+        self.assertEqual([line for line in self.log() if line.startswith(("serve", "restart"))], [])
 
     def test_before_any_images_a_bundle_is_published_without_a_restart(self):
         (self.fake / "parameters" / "image-tag").unlink()
