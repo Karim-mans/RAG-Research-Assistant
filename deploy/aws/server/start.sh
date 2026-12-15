@@ -15,6 +15,10 @@ cp "$here"/rag-*.service "$here"/rag-*.timer /etc/systemd/system/
 systemctl daemon-reload
 for timer in "$here"/rag-*.timer; do systemctl enable --now "$(basename "$timer")"; done
 
+# No SSH: the server is reached through Session Manager, so a login port would only be shut by the firewall.
+# Masked rather than disabled, so a system update cannot start it again.
+systemctl mask --now sshd.service
+
 parameter() {  # The value of one parameter under the prefix; SecureStrings are decrypted.
   aws ssm get-parameter --name "$RAG_PARAMETERS/$1" --with-decryption --query Parameter.Value --output text
 }
@@ -29,6 +33,14 @@ export RAG_DATA=$data
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag"
 export RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
+
+# The site's domain, if the stack has one (template parameter SiteDomain); none keeps it private on plain HTTP.
+# The proxy gets and renews a certificate for it, and the heartbeat checks the site under that name.
+# get-parameters (plural) answers a missing name with no value instead of an error, so a failed call still stops here.
+domain=$(aws ssm get-parameters --names "$RAG_PARAMETERS/site-domain" --query 'Parameters[0].Value' --output text)
+[ "$domain" != None ] || domain=
+printf '%s\n' "$domain" > /opt/rag/site-domain
+export SITE_ADDRESS=${domain:-:80}
 
 # The data disk's folders belong to the app's user (uid 1000 in the API image).
 install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store"

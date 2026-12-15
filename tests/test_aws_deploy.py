@@ -255,15 +255,19 @@ class HeartbeatTests(unittest.TestCase):
     """deploy/aws/server/heartbeat.sh against a fake `curl` and `aws`: a healthy minute is counted, a failed health
     check sends nothing, so the alarm sees missing data."""
 
-    def beat(self, healthy):
+    def beat(self, healthy, domain=None):
         fake = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (fake / "curl").write_text(f"#!/bin/bash\nprintf {healthy}\n")
+        (fake / "curl").write_text(f'#!/bin/bash\necho "$*" >> "$(dirname "$0")/checks"\nprintf {healthy}\n')
         (fake / "aws").write_text('#!/bin/bash\necho "$*" >> "$(dirname "$0")/calls"\n')
         for name in ("curl", "aws"):
             (fake / name).chmod(0o755)
+        # start.sh writes the site's domain here; an empty file means the site is private.
+        (fake / "site-domain").write_text(domain or "")
         result = subprocess.run(check=False, args=["bash", str(ROOT / "deploy" / "aws" / "server" / "heartbeat.sh")],
-                                env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"}, capture_output=True)
+                                env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}",
+                                     "RAG_SITE_DOMAIN_FILE": str(fake / "site-domain")}, capture_output=True)
         self.assertEqual(result.returncode, 0)
+        self.checks = (fake / "checks").read_text().splitlines()
         calls = fake / "calls"
         return calls.read_text().splitlines() if calls.exists() else []
 
@@ -277,6 +281,19 @@ class HeartbeatTests(unittest.TestCase):
 
     def test_a_redirect_is_not_healthy(self):
         self.assertEqual(self.beat(healthy=308), [])
+
+    def test_a_private_site_is_checked_over_plain_http_on_the_server(self):
+        self.beat(healthy=200)
+        (check,) = self.checks
+        self.assertIn("http://127.0.0.1/api/health", check)
+
+    def test_a_site_with_a_domain_is_checked_over_https_at_that_name_on_the_server(self):
+        (call,) = self.beat(healthy=200, domain="askenergy.example\n")
+        self.assertTrue(call.startswith("cloudwatch put-metric-data"))
+        (check,) = self.checks
+        # Through the proxy on this machine, but under the domain's name, so its certificate is checked too.
+        self.assertIn("--resolve askenergy.example:443:127.0.0.1 https://askenergy.example/api/health", check)
+        self.assertNotIn("--insecure", check)
 
 
 if __name__ == "__main__":

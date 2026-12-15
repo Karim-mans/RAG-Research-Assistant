@@ -250,3 +250,28 @@ class ServerTests(unittest.TestCase):
         job, _stop = thread.call_args.kwargs["args"]
         self.assertIs(job.func, reduce_old_records)
         self.assertEqual(job.args, (Path("/srv/rag/runs/events.sqlite3"), Path("/srv/rag/runs/runs.sqlite3")))
+
+
+class McpCallTests(RetentionCase):
+    def add_call(self, at, caller, outcome="served", cost=0.002):
+        with sqlite3.connect(self.events) as db:
+            db.execute("INSERT INTO mcp_calls (at, caller, kind, outcome, seconds, cost_usd) "
+                       "VALUES (?, ?, 'search', ?, 0.5, ?)", (at, caller, outcome, cost))
+
+    def test_mcp_calls_older_than_90_days_are_kept_only_as_the_days_figures(self):
+        self.add_call(ROLLED, "caller-a")
+        self.add_call(ROLLED, "caller-b", "capped", None)
+        self.add_call(RECENT, "caller-a")
+        before = self.dashboard()["mcp"]["days"]
+        self.reduce()
+        with sqlite3.connect(self.events) as db:
+            self.assertEqual(db.execute("SELECT at, caller FROM mcp_calls").fetchall(), [(RECENT, "caller-a")])
+        after = self.dashboard()["mcp"]["days"]
+        self.assertEqual(after, before)
+        self.assertEqual(after[0], {"day": ROLLED[:10], "calls": 2, "callers": 2,
+                                    "by_kind": {"search": 2, "publishers": 0, "expansion": 0},
+                                    "outcomes": {"served": 1, "screened": 0, "capped": 1, "error": 0},
+                                    "refusals": 1, "spend_usd": 0.002})
+        # Running it again changes nothing.
+        self.reduce()
+        self.assertEqual(self.dashboard()["mcp"]["days"], before)

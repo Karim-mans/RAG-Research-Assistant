@@ -22,8 +22,8 @@ from fastapi.responses import JSONResponse, Response
 
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
-from .events import (OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback, read_only_health,
-                     read_only_ingestion)
+from .events import (MCP_KINDS, MCP_OUTCOMES, OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback,
+                     read_only_health, read_only_ingestion, read_only_mcp_calls)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,29 @@ def by_day(events: list[dict], feedback=(), totals=None) -> list[dict]:
         # A kept day is shown as kept; a figure added to the dashboard since reads as zero for it.
         days.append({**figures, **totals[day]} if day in totals else figures)
         seen |= visitors
+    return days
+
+
+def mcp_by_day(calls: list[dict], totals=None) -> list[dict]:
+    """The MCP server's line, apart from the site's questions: for each day from the first call to the last, the calls
+    by kind and outcome, the callers (anonymised IDs), the refusals (screened or capped) and the spend. A day in
+    totals was reduced to counts after 90 days and is shown as it was kept."""
+    grouped, totals = defaultdict(list), totals or {}
+    for call in calls:
+        grouped[call["day"]].append(call)
+    days = []
+    for day in _every_day({**grouped, **totals}):
+        if day in totals:
+            days.append(totals[day])
+            continue
+        day_calls = grouped.get(day, [])
+        by_kind, outcomes = dict.fromkeys(MCP_KINDS, 0), dict.fromkeys(MCP_OUTCOMES, 0)
+        for call in day_calls:
+            by_kind[call["kind"]] = by_kind.get(call["kind"], 0) + 1
+            outcomes[call["outcome"]] = outcomes.get(call["outcome"], 0) + 1
+        days.append({"day": day, "calls": len(day_calls), "callers": len({call["caller"] for call in day_calls}),
+                     "by_kind": by_kind, "outcomes": outcomes, "refusals": outcomes["screened"] + outcomes["capped"],
+                     "spend_usd": round(sum(call["cost_usd"] or 0 for call in day_calls), 6)})
     return days
 
 
@@ -250,7 +273,10 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, s
                 "service": {"throughput": throughput(events), "errors": error_rate(events),
                             "uptime": uptime(read_only_health(event_store))},
                 "routing": routing(events), "ingestion": ingestion(read_only_ingestion(event_store)),
-                "feedback": feedback}
+                "feedback": feedback,
+                "mcp": {"kinds": list(MCP_KINDS), "outcome_kinds": list(MCP_OUTCOMES),
+                        "days": mcp_by_day(read_only_mcp_calls(event_store),
+                                           read_only_day_totals(event_store, "mcp_day_totals"))}}
 
     @app.get("/api/dashboard/feedback/export")
     def export_feedback(request: Request):
