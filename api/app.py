@@ -25,6 +25,7 @@ import secrets
 import sqlite3
 import threading
 import traceback
+from time import perf_counter
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -34,6 +35,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
 from scripts.deploy.bundle import served_index
+from scripts.gateway import metering
 from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.agent import agent as investigator
 from scripts.rag_assistant.research_agent.agent import graph as research_graph
@@ -47,7 +49,7 @@ from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
 from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
-from .mcp import McpEndpoint, archive_search, publisher_list
+from .mcp import McpEndpoint, Refused, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
 from .sources import source_list
@@ -143,7 +145,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     mcp_minute = MinuteLimit(settings.mcp_per_minute)
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
-                               lambda request: admit_mcp(request))
+                               lambda *call: mcp_call(*call))
 
     @asynccontextmanager
     async def lifespan(app):
@@ -190,24 +192,35 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
         return visitor_id(request.client.host if request.client else "unknown", visitor_key)
 
-    def admit_mcp(request):
-        """The limits on one MCP call (api/mcp.py), keyed by the caller's anonymised ID as a visitor's questions are:
-        the refusal it gets, or None."""
-        who = visitor(request)
+    def mcp_call(request, kind, work):
+        """One MCP call (api/mcp.py): its limits, keyed by the caller's anonymised ID as a visitor's questions are,
+        then its work, metered, and one event for it, whatever came of it."""
+        who, started, charged = visitor(request), perf_counter(), []
+        try:
+            admit_mcp(who)
+            with metering(charged):
+                result = work()
+        except Exception as error:
+            outcome = error.outcome if isinstance(error, Refused) else "error"
+            event_store.record_mcp_call(who, kind, outcome, perf_counter() - started, charged)
+            raise
+        event_store.record_mcp_call(who, kind, "served", perf_counter() - started, charged)
+        return result
+
+    def admit_mcp(who):
+        """Refuse an MCP call over the caller's limits or the spend cap."""
         if wait := mcp_minute.take(who):
-            return (f"This caller has made {settings.mcp_per_minute} calls in the last minute, the most allowed. "
-                    f"Try again in {wait} seconds.")
+            raise Refused("capped", f"This caller has made {settings.mcp_per_minute} calls in the last minute, the "
+                                    f"most allowed. Try again in {wait} seconds.")
         day = mcp_daily.take(who)
         if day is None:
-            return (f"This caller has used today's {settings.mcp_per_day} calls, the most allowed. "
-                    "The limit resets at midnight UTC.")
-        # On the server the searches' embeddings and reranks go through the gateway, whose spend log the cap reads,
-        # so they count under the same daily cap as the site's questions. Locally the cap reads the event store,
-        # which holds no MCP calls yet.
+            raise Refused("capped", f"This caller has used today's {settings.mcp_per_day} calls, the most allowed. "
+                                    "The limit resets at midnight UTC.")
+        # The searches' embeddings and reranks count under the same daily cap as the site's questions: on the server
+        # through the gateway's spend log, which the cap reads, and locally through the calls' events.
         if spend_cap.reached(date.fromisoformat(day)):
             mcp_daily.give_back(who, day)
-            return MCP_SPEND_CAPPED
-        return None
+            raise Refused("capped", MCP_SPEND_CAPPED)
 
     def run(ask_id, question, channel, visitor, day=None, clarifying=None, **options):
         """Answer on this thread. `day` is the day the question was counted on, handed back when the provider fails.

@@ -23,7 +23,7 @@ from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUEST
 from scripts.retrieval.index import serves
 from scripts.retrieval.rerank import rerank_passages
 from scripts.retrieval.search import SearchRequest, shown_passages
-from scripts.security_patterns import evidence_for_model, redact_pii
+from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
 from scripts.sources.registry import REGISTRY, missing_licence_fields, sources
 
 from .sources import source_list
@@ -46,6 +46,7 @@ PUBLISHERS_DESCRIPTION = (
     "publisher with its credit line. It counts against the same per-caller limits as search_archive.")
 # The site's question cap: a search query is shorter than a question, so this only stops padded ones.
 OVER_LENGTH = f"Please shorten the query to under {MAX_QUESTION_CHARS:,} characters and search again."
+DECLINED = "This query was declined. Search with words about the releases you are looking for."
 
 
 class Passage(BaseModel):
@@ -100,7 +101,10 @@ def archive_search(index, collection, *, reranker=rerank_passages, registry=REGI
     def search(query: str, source_id: str | None = None, reference_months=()) -> SearchResults:
         # Replies the caller's assistant can act on, rather than errors it may retry unchanged.
         if over_length(query):
-            return SearchResults(passages=[], notes=[OVER_LENGTH])
+            raise Refused("screened", OVER_LENGTH)
+        # The search module declines these too, but as an error; checked here so the call counts as screened.
+        if has_instruction_override(query):
+            raise Refused("screened", DECLINED)
         if source_id and not serves(publishers, source_id):
             return SearchResults(passages=[], notes=[f"This archive has no publisher {source_id!r}. "
                                                      f"Valid source_id values: {', '.join(i for i in entries if serves(publishers, i))}."])
@@ -135,34 +139,42 @@ def result(ref, source, entries):
                    licence=entry["licence"], credit=entry["credit"])
 
 
-def let_through(request):
-    return None
+class Refused(Exception):
+    """A call turned away with a message for the caller's assistant: `outcome` is screened or capped."""
+
+    def __init__(self, outcome: str, message: str):
+        super().__init__(message)
+        self.outcome = outcome
 
 
-def mcp_server(search, publisher_info, admit=let_through) -> MCPServer:
+def run_now(request, kind, work):
+    return work()
+
+
+def mcp_server(search, publisher_info, call=run_now) -> MCPServer:
     """The MCP server around one search function (archive_search's) and one publisher list (publisher_list's).
 
-    Every call first passes `admit`, given the HTTP request (None in memory): the API's limits (api/app.py), which
-    return the reply to a refused call, or None. A refused call gets that reply as an empty result with a note, not an
-    error, which a caller's assistant might retry at once.
+    Each tool's work runs through `call(request, kind, work)`, given the HTTP request (None in memory) and the tool's
+    kind: the API's limits and event log (api/app.py). A call it or the work refuses (Refused) gets the message as an
+    empty result with a note, not an error, which a caller's assistant might retry at once.
     """
     server = MCPServer("Energy and economic releases")
 
-    def refusal(ctx: Context):
-        return admit(ctx.request_context.request)
+    def answer(ctx: Context, kind, work, empty):
+        try:
+            return call(ctx.request_context.request, kind, work)
+        except Refused as refused:
+            return empty(str(refused))
 
     @server.tool(description=SEARCH_DESCRIPTION)
     def search_archive(query: str, ctx: Context, source_id: str | None = None,
                        reference_months: list[str] | None = None) -> SearchResults:
-        if refused := refusal(ctx):
-            return SearchResults(passages=[], notes=[refused])
-        return search(query, source_id, tuple(reference_months or ()))
+        return answer(ctx, "search", lambda: search(query, source_id, tuple(reference_months or ())),
+                      lambda note: SearchResults(passages=[], notes=[note]))
 
     @server.tool(description=PUBLISHERS_DESCRIPTION)
     def list_publishers(ctx: Context) -> Publishers:
-        if refused := refusal(ctx):
-            return Publishers(publishers=[], notes=[refused])
-        return publisher_info()
+        return answer(ctx, "publishers", publisher_info, lambda note: Publishers(publishers=[], notes=[note]))
 
     return server
 
@@ -178,8 +190,8 @@ class McpEndpoint:
     keyless and read-only behind the HTTPS proxy, whose host name would otherwise have to be listed here.
     """
 
-    def __init__(self, search, publisher_info, admit=let_through):
-        self.server, self.app = mcp_server(search, publisher_info, admit), None
+    def __init__(self, search, publisher_info, call=run_now):
+        self.server, self.app = mcp_server(search, publisher_info, call), None
 
     @asynccontextmanager
     async def running(self):

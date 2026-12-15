@@ -6,6 +6,8 @@ figures for it (day_totals) and its rows are deleted, anonymous visitor IDs incl
 dashboard's figures for an old day are unchanged but a visitor back after 90 days counts as new. Shared answer links stay up after 90 days (Karim,
 2026-12-14), so a cited answer's saved run is kept; the API serves the job once a day (api/__main__.py).
 
+MCP calls (api/mcp.py) are rolled up the same way, into their own day figures (mcp_day_totals); they hold no text.
+
 Old health checks are deleted too: they hold no text, but a row per probe would grow without end.
 
 Running it again changes nothing: it only touches text that is still there.
@@ -24,8 +26,8 @@ from dotenv import load_dotenv
 
 from .answer import shared_view
 from .config import from_environment
-from .dashboard import by_day
-from .events import EventStore, read_only_day_totals, read_only_events, read_only_feedback
+from .dashboard import by_day, mcp_by_day
+from .events import EventStore, read_only_day_totals, read_only_events, read_only_feedback, read_only_mcp_calls
 from .store import RunStore
 
 logger = logging.getLogger(__name__)
@@ -43,7 +45,7 @@ def reduce_old_records(event_store: Path, run_store: Path, now: datetime | None 
     """Remove text older than KEEP_DAYS from both stores; how many rows lost text, by kind."""
     now = now or datetime.now(timezone.utc)
     before = cutoff(now)
-    removed = {"questions": 0, "feedback": 0, "health_checks": 0, "days_rolled_up": 0}
+    removed = {"questions": 0, "feedback": 0, "health_checks": 0, "days_rolled_up": 0, "mcp_days_rolled_up": 0}
     if Path(event_store).is_file():
         EventStore(event_store)  # a store from before feedback or day totals gains their tables
         with closing(sqlite3.connect(event_store, timeout=10)) as db, db:
@@ -55,6 +57,7 @@ def reduce_old_records(event_store: Path, run_store: Path, now: datetime | None 
             # Health checks hold no text, but one every few seconds would grow without end; uptime covers 90 days.
             removed["health_checks"] = db.execute("DELETE FROM health_checks WHERE at < ?", (before,)).rowcount
         removed["days_rolled_up"] = roll_up_old_days(Path(event_store), before[:10])
+        removed["mcp_days_rolled_up"] = roll_up_old_mcp_days(Path(event_store), before[:10])
     return {**removed, **reduce_run_store(Path(run_store), before, now)}
 
 
@@ -75,6 +78,22 @@ def roll_up_old_days(path: Path, first_kept: str) -> int:
         # The daily limit's counts are dropped by the API only when someone asks; after a quiet spell, here.
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'visitor_days'").fetchone():
             db.execute("DELETE FROM visitor_days WHERE day < ?", (first_kept,))
+    return len(new)
+
+
+def roll_up_old_mcp_days(path: Path, first_kept: str) -> int:
+    """Keep each whole day of MCP calls before first_kept as the dashboard's figures for it, then delete its calls,
+    caller IDs included."""
+    totals = read_only_day_totals(path, "mcp_day_totals")
+    new = [day for day in mcp_by_day(read_only_mcp_calls(path), totals)
+           if day["day"] < first_kept and day["day"] not in totals and day["calls"]]
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        db.executemany("INSERT OR IGNORE INTO mcp_day_totals (day, figures) VALUES (?, ?)",
+                       [(day["day"], json.dumps(day)) for day in new])
+        db.execute("DELETE FROM mcp_calls WHERE substr(at, 1, 10) < ?", (first_kept,))
+        # The MCP daily limit's counts, like the site's, after a quiet spell.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mcp_caller_days'").fetchone():
+            db.execute("DELETE FROM mcp_caller_days WHERE day < ?", (first_kept,))
     return len(new)
 
 
