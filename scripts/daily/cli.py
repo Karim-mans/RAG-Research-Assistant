@@ -26,12 +26,14 @@ from api.config import DEFAULT_RUN_STORE
 from scripts.ingestion.storage import ROOT
 
 from .checkout import Busy, StaleCheckout
-from .report import AlertChannelNotSetUp, report, stopped
+from .report import AlertChannelNotSetUp, AlertFile, report, stopped
 from .run import DAILY_SOURCES, Paths, Steps, run
 from .spend import parse_cap
 
 CAP_SETTING = "INGESTION_DAILY_CAP_USD"
 EVENT_STORE_SETTING = "RAG_API_EVENT_STORE"
+# Set on the server (deploy/aws/server/daily.sh): the alert goes to this file, which the server emails.
+ALERT_FILE_SETTING = "RAG_DAILY_ALERT_FILE"
 
 
 def event_store():
@@ -51,8 +53,9 @@ def report_unrecorded(status, error, sender, version=None):
 
 
 def main(argv=None, sender=None):
-    """sender: what sends the alert; the stand-in until spec 3's email channel exists (wire the real one here)."""
-    sender = sender or AlertChannelNotSetUp()
+    """sender: what sends the alert; by default the alert file the server emails, else standard error."""
+    alert_file = os.getenv(ALERT_FILE_SETTING)
+    sender = sender or (AlertFile(alert_file) if alert_file else AlertChannelNotSetUp())
     parser = argparse.ArgumentParser(prog="uv run python -m scripts.daily", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bundle-root", type=Path, required=True,

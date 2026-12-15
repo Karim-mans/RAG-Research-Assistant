@@ -165,6 +165,53 @@ sudo bash /opt/rag/server/restore.sh 2026-12-15
 
 It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (nothing is deleted), puts the backup's files in place, and restarts the site. Runs saved after that backup are lost, unless you take them back from the `replaced-` folder.
 
+## Daily ingestion
+
+Each night at 03:30 UTC the server collects the daily sources into its own copy of the archive, rebuilds the indexes and serves the new public index if every check passes (`python -m scripts.daily`, run by `deploy/aws/server/daily.sh`). From the first run on, the server's archive is the one that grows; the Mac keeps refreshing STEO and Ofgem (docs/ingestion.md).
+
+- **The site is down during the run.** The server has 2 GB of memory and the API uses most of it, so the API is stopped for the run, with 2 GB of extra swap on the data disk, and started again afterwards (Karim, 2026-12-15: try 2 GB first, upgrade to t4g.medium if a run fails). Expect 30 to 60 minutes a night.
+- **Spend.** Embeddings and summaries stop at `INGESTION_DAILY_CAP_USD`, $0.20 a day for the nightly run.
+- **A run that does not succeed emails you** through the same alert topic as the site-down alarm, with the step and the reason. A run killed before it could say why (137 is out of memory) still emails its exit status. A failed run leaves the previous index serving.
+- **No down email for the nightly stop.** While the run is going the heartbeat counts the site as healthy, so the `SiteDown` alarm stays quiet; a run that fails sends its own email.
+- **Deploys wait for the run.** A deploy, `bundle`, `restart` or rollback during the run is refused and changes nothing (the server answers with status 75); run it again once the run has ended and the site is back. A run that would start while a deploy is starting the site is skipped and emails you.
+- **New BLS PDF tables are not read on the server.** Table extraction needs a model left out of the server image, so a new CPI release's table rows are not saved there (its page text is collected and served as usual, and each night retries the tables, failing in seconds). Nothing fills them in yet.
+- **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. To bring an archive back (not during a run), put a day's copy in place on the server, then restart the site from the Mac with `deploy/aws/site.sh restart`:
+  ```bash
+  sudo bash -c 'set -a; . /opt/rag/site.env; aws s3 cp s3://$RAG_BUCKET/backups/2026-12-15/eia.sqlite3 /data/archive/.eia.restore && chown 1000:1000 /data/archive/.eia.restore && mv /data/archive/.eia.restore /data/archive/eia.sqlite3'
+  ```
+  The next nightly run rebuilds the corpus and indexes from it.
+- **Disk.** At its peak a run needs about 24 GB on the data disk (vector store about 6 GB, corpus and keyword index about 2.4 GB, 7 archive copies about 3 GB, 2 GB of swap, two installed index bundles and the run's new one), so the disk is 40 GB (Karim, 2026-12-15: about $1.60 a month more than 20 GB).
+- **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before.
+
+**Your steps, once the public index is live:**
+
+1. **Update the stack** so the server may email the alert topic, record its bundle and read the uploaded vector store, and grow the data disk from 20 to 40 GB (about $1.60 a month more). The first deploy's command, with the new size:
+   ```bash
+   aws cloudformation deploy --profile rag-deploy --region eu-north-1 --stack-name rag-assistant --template-file deploy/aws/template.yaml --capabilities CAPABILITY_IAM --parameter-overrides DataVolumeSize=40
+   ```
+   The disk grows while the site runs. A few minutes later, make the file system use the space (it prints the new size, about 40G):
+   ```bash
+   deploy/aws/site.sh grow-disk
+   ```
+2. **Copy the vector store** (about 6 GB; the bucket deletes its copy after a day, so it costs a few cents at most):
+   ```bash
+   deploy/aws/site.sh chroma
+   ```
+3. **Check the failure email** (spends nothing; the site is down for a few minutes while the API restarts). Expect an email titled "Daily ingestion stopped without a report":
+   ```bash
+   deploy/aws/site.sh daily-test-failure
+   ```
+4. **Run once by hand** with a higher cap for the first backfill of the new sources, and check the result (existing passages unchanged, checks passed, index switched):
+   ```bash
+   deploy/aws/site.sh daily-run 1.00
+   ```
+   The run backs up the archive first (`data/archive/backups/` on the server, the last 7 kept) and serves nothing unless every existing passage is still there under the same ID with the same text; its record says which checks passed. The cap counts every run on the same UTC day, so switch the schedule on from the next day.
+5. **Switch on the nightly run** (`deploy/aws/site.sh daily-off` switches it off):
+   ```bash
+   deploy/aws/site.sh daily-on
+   ```
+   A replaced server does not keep this switch: run `daily-on` again on it.
+
 ## Going public
 
 Until you choose to, the site stays private: the template's `SiteDomain` parameter is empty, no port is open, and only the tunnel reaches it. Everything for going public is already in the template and on the server, so it is one stack update plus one DNS record.

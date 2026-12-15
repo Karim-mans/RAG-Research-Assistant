@@ -60,7 +60,7 @@ class TemplateTests(unittest.TestCase):
         (address,) = _resources("AWS::EC2::EIP")
         self.assertEqual(address["Condition"], "HasSiteDomain")
         self.assertEqual(address["Properties"]["InstanceId"], "Server")
-        (name,) = _resources("AWS::SSM::Parameter")
+        name = _template()["Resources"]["SiteDomainName"]
         self.assertEqual(name["Condition"], "HasSiteDomain")
         self.assertEqual(name["Properties"]["Name"], "${ParameterPrefix}/site-domain")
         self.assertEqual(name["Properties"]["Value"], "SiteDomain")
@@ -73,7 +73,26 @@ class TemplateTests(unittest.TestCase):
         reads = ("s3:Get", "s3:List", "ecr:Get", "ecr:BatchGet", "ecr:BatchCheck", "ssm:Get")
         self.assertTrue(actions)
         self.assertEqual(sorted(a for a in actions if not a.startswith(reads)),
-                         ["cloudwatch:PutMetricData", "s3:PutObject"])
+                         ["cloudwatch:PutMetricData", "s3:PutObject", "sns:Publish", "ssm:PutParameter"])
+
+    def test_the_server_emails_only_through_the_site_alerts_and_is_told_where_they_are(self):
+        resources = _template()["Resources"]
+        (statement,) = [s for s in _statements(resources["ServerRole"]) if "sns:Publish" in _actions(s)]
+        self.assertEqual(statement["Resource"], "Alerts")
+        topic = resources["AlertTopicName"]["Properties"]
+        self.assertEqual((topic["Name"], topic["Type"], topic["Value"]), ("${ParameterPrefix}/alert-topic", "String", "Alerts"))
+        self.assertIn('"$RAG_PARAMETERS/alert-topic"', (DEPLOY / "server" / "daily.sh").read_text())
+
+    def test_the_server_records_only_which_bundle_it_serves_after_a_daily_run(self):
+        (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"]) if "ssm:PutParameter" in _actions(s)]
+        prefix = "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}"
+        self.assertEqual(statement["Resource"], [f"{prefix}/bundle-version", f"{prefix}/previous-bundle-version"])
+        # Otherwise the next start (start.sh) would switch back to the bundle the parameter names.
+        self.assertIn("put_parameter bundle-version", (DEPLOY / "server" / "daily.sh").read_text())
+
+    def test_the_server_may_read_the_vector_store_uploaded_for_the_daily_run(self):
+        (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"]) if _actions(s) == ["s3:GetObject"]]
+        self.assertIn("${Bucket.Arn}/chroma/*", statement["Resource"])
 
     def test_the_server_writes_only_its_backups(self):
         (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"]) if "s3:PutObject" in _actions(s)]

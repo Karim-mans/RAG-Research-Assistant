@@ -1,0 +1,13 @@
+# Switched on by hand once a first run has been checked (deploy/aws/site.sh daily-on), so it is not named rag-*:
+# start.sh switches those on at every start. 03:30 UTC, after the 03:00 backup.
+[Unit]
+Description=Run the daily ingestion at 03:30 UTC
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+# A missed run is not caught up after a reboot: it would stop the site in the daytime. The next night's run collects
+# everything since the last checkpoint.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

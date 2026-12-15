@@ -1,0 +1,11 @@
+[Unit]
+Description=The daily ingestion run (deploy/aws/server/daily.sh)
+After=docker.service rag-assistant.service
+Requires=docker.service
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/rag/site.env
+ExecStart=/bin/bash /opt/rag/server/daily.sh
+TimeoutStartSec=4h
