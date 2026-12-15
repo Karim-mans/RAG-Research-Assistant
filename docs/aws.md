@@ -43,7 +43,7 @@ Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the
 | Parameter Store (standard parameters), Session Manager, CloudFormation, the GitHub sign-in and deploy role | 0 |
 | Three alarms, two custom metrics, the alert emails and about 44,000 metric reports a month (inside the always-free 10 alarms, 10 metrics, 1,000 emails and 1 million requests) | 0 |
 | Backups, a few MB a day kept 7 days | under 0.01 |
-| Once public: the fixed address replaces the changing one at the same price, the two web ports and the certificate are free | 0 more while the server runs |
+| Once public: the fixed address replaces the changing one at the same price while the server runs (about $3.65 a month while it is stopped); the two web ports and the certificate are free | 0 more while the server runs |
 | **AWS total** | **about 20** |
 
 The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. On the Free plan nothing is billed: AWS charges are taken from the $100 credit, which lasts about five months at this rate. The Free plan ends after six months (June 2027) or when the credit is used up, whichever comes first; AWS then suspends the account, and the site with it, until you upgrade to the paid plan, which keeps any credit left. Data sent out to the internet is free up to 100 GB a month.
@@ -177,18 +177,21 @@ Until you choose to, the site stays private: the template's `SiteDomain` paramet
 - **Open ports**: port 443 is HTTPS, the site itself. Port 80 is plain HTTP: Caddy answers it only with a redirect to HTTPS, and the certificate authority uses it to check that you control the name. Both open together with the domain; SSH stays closed and you keep using Session Manager.
 - **Certificate**: what lets browsers show the padlock. Caddy, the proxy in front of the API, gets one free from Let's Encrypt on its first start under the name and renews it by itself about every two months. Nothing to buy or renew.
 
-**Your steps**, when you decide:
+**Your steps**, when you decide. Do 2 to 4 in one sitting: from step 2 until the restart in step 4, the ports are open while the proxy still serves the site on plain HTTP at the bare address (visitor limits and the daily spend cap apply as always).
 
 1. Buy the domain at a registrar.
-2. Update the stack with the template and set the parameter `SiteDomain` to the name (lowercase, no `https://`), keeping every other parameter. Preview the change set first: it should add only `WebIn`, `SecureWebIn`, `PublicAddress` and `SiteDomainName`, and change nothing else. From this moment ports 80 and 443 are open.
-3. Straight away, restart the site so the proxy and the heartbeat learn the name. Until it has restarted, the proxy still serves the site on plain HTTP, now reachable at the bare address.
+2. Update the stack with the template and set the parameter `SiteDomain` to the name (lowercase, no `https://`), keeping every other parameter. Preview the change set first: it should add only `WebIn`, `SecureWebIn`, `PublicAddress` and `SiteDomainName`, and change nothing else.
+3. Copy the stack's new `PublicAddress` output. At the registrar, add an A record for the name (host `@`) with that address. A new record usually works within minutes.
+4. Restart the site so the proxy and the heartbeat learn the name. Caddy then gets the certificate, which needs the A record from step 3 to be in place (it keeps retrying if not, more slowly each time).
    ```bash
    deploy/aws/site.sh restart
    ```
-4. Copy the stack's new `PublicAddress` output. At the registrar, add an A record for the name (host `@`) with that address. It usually takes effect within minutes, sometimes up to an hour. Caddy keeps asking for the certificate until the name resolves to the server. Until it has one, the heartbeat (which checks `https://NAME/api/health` on the server itself, certificate included) counts nothing, so `SiteDown` may email you; it clears once the certificate arrives.
-5. Open `https://NAME` from a phone and a laptop. The tunnel now only redirects there, so use the name from here on.
+   The heartbeat now checks `https://NAME/api/health` on the server itself, certificate included, so until the certificate arrives it counts nothing and `SiteDown` may email you; it clears once it does.
+5. Open `https://NAME` from a phone and a laptop, and check that `http://NAME` takes you there.
 
-**Going private again**: set `SiteDomain` back to empty and update the stack, then `deploy/aws/site.sh restart`. The ports close, the fixed address is released, and the site is on plain HTTP behind the tunnel again. A later domain gets a different fixed address.
+Once public, the tunnel no longer shows the site: the proxy answers only to the domain's name. Use `https://NAME`.
+
+**Going private again**: set `SiteDomain` back to empty and update the stack. The ports close and the fixed address is released, which leaves the running server without any public address, so it can no longer reach the model APIs or AWS. Stop and start the server in the EC2 console (the data disk is kept): it comes back with a new changing address, and the site starts on plain HTTP behind the tunnel, as before. Delete the A record at the registrar. A later domain gets a different fixed address.
 
 ## Checks after the first deploy
 

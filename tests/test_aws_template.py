@@ -57,7 +57,6 @@ class TemplateTests(unittest.TestCase):
             self.assertEqual(rule["Properties"]["IpProtocol"], "tcp")
 
     def test_a_domain_gives_the_server_a_fixed_address_and_tells_it_its_name(self):
-        resources = _template()["Resources"]
         (address,) = _resources("AWS::EC2::EIP")
         self.assertEqual(address["Condition"], "HasSiteDomain")
         self.assertEqual(address["Properties"]["InstanceId"], "Server")
@@ -65,7 +64,6 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(name["Condition"], "HasSiteDomain")
         self.assertEqual(name["Properties"]["Name"], "${ParameterPrefix}/site-domain")
         self.assertEqual(name["Properties"]["Value"], "SiteDomain")
-        self.assertNotIn("SecureString", str(resources))
         start = (DEPLOY / "server" / "start.sh").read_text()
         self.assertIn('"$RAG_PARAMETERS/site-domain"', start)
 

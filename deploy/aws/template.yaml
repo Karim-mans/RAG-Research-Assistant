@@ -43,7 +43,7 @@ Parameters:
       The site's domain name, such as askenergy.example. Empty (the default) keeps the site private: no port open,
       reached only through the tunnel. Setting it is the one step that makes the site public: it opens ports 80 and
       443, gives the server a fixed address (the PublicAddress output, for the domain's DNS record) and has the proxy
-      get a free, self-renewing certificate for the name. Then run deploy/aws/site.sh restart (docs/aws.md, "Going public").
+      get a free, self-renewing certificate for the name. Steps: docs/aws.md, "Going public".
   GitHubRepository:
     Type: String
     # GitHub's token names the repository as owner@owner-id/name@repository-id, so a deleted and re-created
@@ -134,6 +134,10 @@ Resources:
   WebIn:
     Type: AWS::EC2::SecurityGroupIngress
     Condition: HasSiteDomain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Going public (SiteDomain). The proxy answers port 80 only with a redirect to HTTPS and the certificate check.
+        must: Only with a domain. TCP 80 and 443 only; never SSH.
     Properties:
       GroupId: !Ref ServerFirewall
       IpProtocol: tcp
@@ -144,6 +148,10 @@ Resources:
   SecureWebIn:
     Type: AWS::EC2::SecurityGroupIngress
     Condition: HasSiteDomain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Going public (SiteDomain). The site over HTTPS, with the certificate the proxy gets for the domain.
+        must: Only with a domain.
     Properties:
       GroupId: !Ref ServerFirewall
       IpProtocol: tcp
@@ -475,6 +483,11 @@ Resources:
     Type: AWS::EC2::EIP
     Condition: HasSiteDomain
     DependsOn: GatewayAttachment
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The domain's DNS A record points here, so the address must survive stopping the server.
+        must: Only with a domain. Removing it leaves the running server without a public address until it is stopped
+          and started (docs/aws.md, "Going private again").
     Properties:
       Domain: vpc
       InstanceId: !Ref Server
