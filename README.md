@@ -149,6 +149,15 @@ The correctness rubric separates what the question asks for from optional detail
 - The research-agent and investigator evaluations need calibrating before they are run on this version: their judged metrics have not been checked against human grades.
 - Eighty self-written questions and an AI judge are enough to catch regressions, but not to make fine-grained claims.
 
+## Use it from your AI assistant
+
+The archive is also a search-only MCP server, so an assistant that supports remote MCP servers (Claude, Claude Code, VS Code with Copilot, ChatGPT and others) can search the same releases and quote them. No model runs on the server: the assistant sends a search, gets back passages quoted from the publishers' releases with their source link, licence and credit line, and writes the answer itself. The site's MCP server page gives the setup steps for Claude, Claude Code and VS Code.
+
+- **Address:** the site's address followed by `/mcp` (Streamable HTTP, no account or key). For Claude Code: `claude mcp add --transport http energy-releases https://<site>/mcp`.
+- **Tools:** `search_archive` (one search, optionally narrowed to a publisher and to the editions reporting on given months), `list_publishers` (each publisher's coverage, latest release and credit line) and `read_around_passage` (the paragraphs around a returned passage, or the whole table a table row comes from).
+- **Limits:** 10 calls a minute and 100 a day per caller, counted apart from the site's questions, and the site's daily spending cap. A refused call returns a note, not an error. Queries are length-capped, screened for instructions and stripped of personal data before they reach the embedding and rerank services; calls are logged without the search text.
+- **Sources:** only the public index is searched, so Bank of England material is never served. Each publisher's licence and terms are on the site's Sources page and in `sources.json`.
+
 ## Tech stack
 
 Python 3.12 · uv · LangGraph and LangChain · OpenAI (answers, judge and embeddings) · Cohere Rerank · ChromaDB · BM25S · Docling (PDF tables) · SQLite · DeepEval · LangSmith (optional tracing) · Docker · GitHub Actions

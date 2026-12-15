@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from mcp import Client
 
+from api.config import MCP_PER_DAY, MCP_PER_MINUTE
 from api.events import EventStore, read_only_mcp_calls
 from api.limits import utc_today
 from api.mcp import Refused, SearchResults, archive_reading, archive_search, mcp_server, publisher_list
@@ -347,3 +348,14 @@ class McpExpansionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.structured_content, {"passages": [], "notes": [
             f"This archive has no passage {ref}. Use the ref of a passage search_archive returned."]})
         self.assertNotIn("Paragraph", json.dumps(result.structured_content))
+
+
+class McpDocsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_docs_name_every_tool_the_server_lists(self):
+        async with Client(mcp_server(lambda *request: None, lambda: None, lambda ref: None)) as client:
+            listed = [tool.name for tool in (await client.list_tools()).tools]
+        root = Path(__file__).resolve().parents[1]
+        for doc in (root / "README.md", root / "web" / "src" / "McpServerPage.tsx"):
+            with self.subTest(doc.name):
+                self.assertEqual([name for name in listed if name not in doc.read_text()], [])
+                self.assertIn(f"{MCP_PER_MINUTE} calls a minute and {MCP_PER_DAY} a day", doc.read_text())
