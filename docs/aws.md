@@ -138,7 +138,7 @@ The server keeps the current and the previous bundle installed (about 3.8 GB eac
 
 ## Alerts when the site is down
 
-The server reports one healthy minute to CloudWatch for each minute the site answers its health check. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the site down while the index loads, does not email you; a restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
+The server reports one healthy minute to CloudWatch for each minute the site answers its health check. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the site down while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
 
 Your steps, once:
 
@@ -146,7 +146,7 @@ Your steps, once:
 2. AWS emails you "AWS Notification - Subscription Confirmation". Click its link once, or no alert reaches you.
 3. Deploy once (merge to `main`, or `deploy/aws/site.sh deploy`), so the server gets the heartbeat. Until then `SiteDown` is in alarm, because nothing reports. It clears within a minute or two of the first healthy report.
 
-To try it: stop the API on the server (`aws ssm start-session --target SERVER_ID`, then `sudo docker stop $(sudo docker ps -qf name=api)`), wait for the email (about 10 minutes), and then `sudo systemctl restart rag-assistant` and wait for the "OK" email. The alarm's history is in the CloudWatch console under **Alarms**.
+To try it: stop the API on the server (`aws ssm start-session --target SERVER_ID`, then `sudo docker stop $(sudo docker ps -qf name=api)`), wait for the email (about 16 minutes), and then `sudo systemctl restart rag-assistant` and wait for the "OK" email. The alarm's history is in the CloudWatch console under **Alarms**.
 
 **When the site is down:** `deploy/aws/site.sh status` shows whether the server is running and what it is meant to serve. On the server, `sudo journalctl -u rag-assistant -n 50` shows the start script's last output, and `sudo docker compose ls` and `sudo docker ps` show the containers. `deploy/aws/site.sh restart` restarts the site; `rollback` serves the images that ran before the last deploy. If `ServerFailing` went off, stop and start the server in the EC2 console, which moves it to healthy hardware (the data disk is kept).
 
@@ -172,7 +172,7 @@ It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (no
 - A merge to `main` that changes the site is live without manual steps; a deliberately broken image fails the `Deploy` run and the previous version is serving afterwards; `rollback` is tried once.
 - A backup appears in the bucket's `backups/` folder, and `restore.sh` of that day brings back saved runs and feedback.
 - `site.sh bundle` puts a new bundle live and `rollback-bundle` goes back to the previous one, each tried once; the health check fails only while the API reloads, and `rollback-bundle` sends no down email.
-- Stopping the API container emails you within about 10 minutes, and starting it again sends the "OK" email.
+- Stopping the API container emails you within about 16 minutes, and starting it again sends the "OK" email.
 - The served index is the bundle (`python -m scripts.deploy status --root /srv/rag/index` in the API container), with no Bank of England passages; the archive sits on the private disk and is only read by lookups that refuse non-public publishers.
 
 ## Stopping and deleting
