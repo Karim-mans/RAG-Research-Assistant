@@ -188,3 +188,32 @@ class SettingTests(DashboardCase):
         settings = from_environment({"RAG_API_DASHBOARD_PASSWORD": PASSWORD})
         self.assertEqual(settings.dashboard_password, PASSWORD)
         self.assertNotIn(PASSWORD, repr(settings))
+
+
+class McpFigureTests(DashboardCase):
+    def add_call(self, at, caller, kind, outcome, cost=None):
+        EventStore(self.store)
+        with sqlite3.connect(self.store) as db:
+            db.execute("INSERT INTO mcp_calls (at, caller, kind, outcome, seconds, cost_usd) VALUES (?, ?, ?, ?, 0.5, ?)",
+                       (at, caller, kind, outcome, cost))
+
+    def test_mcp_calls_are_their_own_line_and_site_figures_do_not_count_them(self):
+        self.add("2026-12-10T09:00:00+00:00", "visitor-a", cost=0.01, by_model={"m": 0.01})
+        self.add_call("2026-12-10T10:00:00+00:00", "caller-a", "search", "served", 0.002)
+        self.add_call("2026-12-10T10:01:00+00:00", "caller-a", "search", "capped")
+        self.add_call("2026-12-10T11:00:00+00:00", "caller-b", "publishers", "served")
+        self.add_call("2026-12-12T08:00:00+00:00", "caller-b", "search", "screened")
+        self.add_call("2026-12-12T08:30:00+00:00", "caller-c", "search", "error", 0.0002)
+        figures = self.dashboard(self.client())
+        zero = {"served": 0, "screened": 0, "capped": 0, "error": 0}
+        self.assertEqual(figures["mcp"], {"kinds": ["search", "publishers", "expansion"],
+                                          "outcome_kinds": ["served", "screened", "capped", "error"], "days": [
+            {"day": "2026-12-10", "calls": 3, "callers": 2, "by_kind": {"search": 2, "publishers": 1, "expansion": 0},
+             "outcomes": {**zero, "served": 2, "capped": 1}, "refusals": 1, "spend_usd": 0.002},
+            {"day": "2026-12-11", "calls": 0, "callers": 0, "by_kind": {"search": 0, "publishers": 0, "expansion": 0},
+             "outcomes": zero, "refusals": 0, "spend_usd": 0.0},
+            {"day": "2026-12-12", "calls": 2, "callers": 2, "by_kind": {"search": 2, "publishers": 0, "expansion": 0},
+             "outcomes": {**zero, "screened": 1, "error": 1}, "refusals": 1, "spend_usd": 0.0002}]})
+        # The site's own figures are the one question.
+        self.assertEqual([(day["day"], day["questions"], day["spend_usd"]) for day in figures["days"]],
+                         [("2026-12-10", 1, 0.01)])

@@ -4,20 +4,26 @@ No model runs here. A caller's assistant sends a search request and gets back th
 be shown for it (scripts/retrieval/search.py, the one search policy), each with what it needs to cite the passage and
 credit its publisher; that assistant reads them and writes the answer. The API mounts the server at /mcp over
 Streamable HTTP (api/app.py), always on the public index.
+
+Every call is screened and limited as a site question is: the query is length capped and its personal data masked
+before the embedding and rerank calls, and the API limits each caller per minute and per day and stops every caller at
+the global spend cap. A refused call gets a note saying why and when to try again, not an error.
 """
 
 from contextlib import asynccontextmanager
 
 from pydantic import BaseModel
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from scripts.monitoring import AgentRun
+from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, over_length
 from scripts.retrieval.index import serves
 from scripts.retrieval.rerank import rerank_passages
 from scripts.retrieval.search import SearchRequest, shown_passages
-from scripts.security_patterns import evidence_for_model
+from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
 from scripts.sources.registry import REGISTRY, missing_licence_fields, sources
 
 from .sources import source_list
@@ -31,12 +37,16 @@ SEARCH_DESCRIPTION = (
     "tagged, source link, licence and credit line. Quote the text as written, cite the source link, and credit the "
     "publisher with the credit line given. Narrow a search to one publisher with source_id, and to the editions "
     "reporting on given months with reference_months (YYYY-MM, at most six); list_publishers gives the source_id "
-    "values. Search again with another query for more.")
+    "values. Search again with another query for more. Calls are limited per caller per minute and per day; a refused "
+    "call returns no passages and a note saying when to try again.")
 PUBLISHERS_DESCRIPTION = (
     "List the publishers in this archive of official energy and economic releases, with each one's source_id, what "
     "it covers, the latest publication date held, and the licence and credit line its passages carry. Use it to "
     "choose a source_id for search_archive. Passages are quotations from these publishers' releases; credit the "
-    "publisher with its credit line.")
+    "publisher with its credit line. It counts against the same per-caller limits as search_archive.")
+# The site's question cap: a search query is shorter than a question, so this only stops padded ones.
+OVER_LENGTH = f"Please shorten the query to under {MAX_QUESTION_CHARS:,} characters and search again."
+DECLINED = "This query was declined. Search with words about the releases you are looking for."
 
 
 class Passage(BaseModel):
@@ -68,6 +78,7 @@ class Publisher(BaseModel):
 
 class Publishers(BaseModel):
     publishers: list[Publisher]
+    notes: list[str] = []
 
 
 def publisher_list(index, registry=REGISTRY) -> Publishers:
@@ -88,12 +99,19 @@ def archive_search(index, collection, *, reranker=rerank_passages, registry=REGI
     entries = {entry["id"]: entry for entry in sources(registry)}
 
     def search(query: str, source_id: str | None = None, reference_months=()) -> SearchResults:
+        # Replies the caller's assistant can act on, rather than errors it may retry unchanged.
+        if over_length(query):
+            raise Refused("screened", OVER_LENGTH)
+        # The search module declines these too, but as an error; checked here so the call counts as screened.
+        if has_instruction_override(query):
+            raise Refused("screened", DECLINED)
         if source_id and not serves(publishers, source_id):
-            # A reply the caller's assistant can act on, rather than an error it may retry unchanged.
             return SearchResults(passages=[], notes=[f"This archive has no publisher {source_id!r}. "
                                                      f"Valid source_id values: {', '.join(i for i in entries if serves(publishers, i))}."])
         # A caller sends a search, not its question, so each search is ranked on its own query.
-        shown = shown_passages(collection, SearchRequest(query, source_id, tuple(reference_months)), keywords,
+        # The agent searches with queries it wrote from a screened question; a caller's query arrives unscreened, so it
+        # is screened here, before the embedding and rerank calls send it out.
+        shown = shown_passages(collection, SearchRequest(redact_pii(query), source_id, tuple(reference_months)), keywords,
                                question="", multi_part=False, reranker=reranker, run=AgentRun("none"))
         if shown.declined:
             raise ToolError(" ".join([shown.declined, *shown.notes]))
@@ -121,18 +139,42 @@ def result(ref, source, entries):
                    licence=entry["licence"], credit=entry["credit"])
 
 
-def mcp_server(search, publisher_info) -> MCPServer:
-    """The MCP server around one search function (archive_search's) and one publisher list (publisher_list's)."""
+class Refused(Exception):
+    """A call turned away with a message for the caller's assistant: `outcome` is screened or capped."""
+
+    def __init__(self, outcome: str, message: str):
+        super().__init__(message)
+        self.outcome = outcome
+
+
+def run_now(request, kind, work):
+    return work()
+
+
+def mcp_server(search, publisher_info, call=run_now) -> MCPServer:
+    """The MCP server around one search function (archive_search's) and one publisher list (publisher_list's).
+
+    Each tool's work runs through `call(request, kind, work)`, given the HTTP request (None in memory) and the tool's
+    kind: the API's limits and event log (api/app.py). A call it or the work refuses (Refused) gets the message as an
+    empty result with a note, not an error, which a caller's assistant might retry at once.
+    """
     server = MCPServer("Energy and economic releases")
 
+    def answer(ctx: Context, kind, work, empty):
+        try:
+            return call(ctx.request_context.request, kind, work)
+        except Refused as refused:
+            return empty(str(refused))
+
     @server.tool(description=SEARCH_DESCRIPTION)
-    def search_archive(query: str, source_id: str | None = None,
+    def search_archive(query: str, ctx: Context, source_id: str | None = None,
                        reference_months: list[str] | None = None) -> SearchResults:
-        return search(query, source_id, tuple(reference_months or ()))
+        return answer(ctx, "search", lambda: search(query, source_id, tuple(reference_months or ())),
+                      lambda note: SearchResults(passages=[], notes=[note]))
 
     @server.tool(description=PUBLISHERS_DESCRIPTION)
-    def list_publishers() -> Publishers:
-        return publisher_info()
+    def list_publishers(ctx: Context) -> Publishers:
+        return answer(ctx, "publishers", publisher_info, lambda note: Publishers(publishers=[], notes=[note]))
 
     return server
 
@@ -148,8 +190,8 @@ class McpEndpoint:
     keyless and read-only behind the HTTPS proxy, whose host name would otherwise have to be listed here.
     """
 
-    def __init__(self, search, publisher_info):
-        self.server, self.app = mcp_server(search, publisher_info), None
+    def __init__(self, search, publisher_info, call=run_now):
+        self.server, self.app = mcp_server(search, publisher_info, call), None
 
     @asynccontextmanager
     async def running(self):

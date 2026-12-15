@@ -150,6 +150,18 @@ export type Dashboard = {
   // Today's spend as the cap counts it (the gateway's when it is on); null when it cannot be read, which caps.
   spend_cap: { day: string; cap_usd: number; spent_usd: number | null; reached: boolean };
   feedback: FeedbackReview[];
+  mcp: { kinds: string[]; outcome_kinds: string[]; days: McpDay[] };
+};
+
+// A day of calls to the MCP server, apart from the site's questions: refusals are screened or capped calls.
+export type McpDay = {
+  day: string;
+  calls: number;
+  callers: number;
+  by_kind: Record<string, number>;
+  outcomes: Record<string, number>;
+  refusals: number;
+  spend_usd: number;
 };
 
 // A passage the answer cited, for the citation viewer (/api/runs/{id}/citations/{ref}): the text the run saved for it,
