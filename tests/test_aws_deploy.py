@@ -99,7 +99,7 @@ class DeployTests(unittest.TestCase):
     def site(self, command):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_POLL_SECONDS": "0", "GITHUB_ACTIONS": "true"}
-        return subprocess.run(["bash", "deploy/aws/site.sh", command], cwd=self.repo, env=env,
+        return subprocess.run(["bash", "deploy/aws/site.sh", command], check=False, cwd=self.repo, env=env,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
     def log(self):
