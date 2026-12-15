@@ -95,6 +95,19 @@ docker compose run --rm --no-deps -e INGESTION_DAILY_CAP_USD="$cap" \
   python -m scripts.daily --bundle-root /srv/rag/index --db /srv/rag/archive/eia.sqlite3 \
   --chroma-dir /srv/rag/chroma || status=$?
 
+# Off the server: the archive copy this run took before collecting (its backup step), to the bucket's backups/DAY/,
+# which the bucket keeps for 7 days (Karim, 2026-12-15). The server's archive is the only full one from the first
+# run on. A run that stopped before its backup step leaves no new copy, and nothing is uploaded.
+night_copy=$(find "$data/archive/backups" -maxdepth 1 -name '*-before-daily.sqlite3' -newer "$pid_file" 2>/dev/null \
+  | sort | tail -n 1)
+if [ -n "$night_copy" ] && ! aws s3 cp --only-show-errors "$night_copy" "s3://$RAG_BUCKET/backups/$(date -u +%F)/eia.sqlite3"; then
+  body=$(mktemp)
+  printf 'Tonight'"'"'s archive copy %s could not be uploaded to the bucket, so the newest off-server copy is older.\n' \
+    "$(basename "$night_copy")" > "$body"
+  email "Daily ingestion: the archive backup was not uploaded" "$body"
+  rm -f "$body"
+fi
+
 if [ -s "$alert" ]; then
   body=$(mktemp)
   tail -n +2 "$alert" > "$body"

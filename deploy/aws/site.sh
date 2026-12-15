@@ -18,6 +18,7 @@
 #                                      site comes back on its index (down for a few minutes); spends nothing
 #   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on
 #   deploy/aws/site.sh daily-off       stop the nightly run
+#   deploy/aws/site.sh grow-disk       after the stack update that enlarged the data disk, make /data use the space
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
 #   deploy/aws/site.sh status          what is published, and the server's state
 #
@@ -369,6 +370,10 @@ daily_test_failure() {
     "(deploy/aws/site.sh status, or the tunnel)."
 }
 
+grow_disk() {  # The disk grows within minutes of the stack update; the file system then grows online, site running.
+  on_server "Grow the data disk's file system" "xfs_growfs /data >/dev/null && df -h /data"
+}
+
 daily_on() {
   on_server "Switch on the nightly run" "cp /opt/rag/server/daily-run.service /opt/rag/server/daily-run.timer \
     /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now daily-run.timer \
@@ -385,6 +390,7 @@ case "${1:-}" in
   chroma) load_outputs; chroma ;;
   daily-run) load_outputs; shift; daily_run "$@" ;;
   daily-test-failure) load_outputs; daily_test_failure ;;
+  grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
