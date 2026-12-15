@@ -15,6 +15,12 @@ RERANK_CANDIDATES = 40
 # Seconds per request. The client already retries 408, 409, 429 and 5xx responses twice with backoff,
 # but its default timeout of 300 seconds lets one stalled request hold up a search for five minutes.
 RERANK_TIMEOUT = 30
+# Without the gateway Cohere reports search units, not dollars, so each unit is priced here for the spend cap and the
+# dashboard. $2.50 per 1,000 searches is Rerank 4 Pro's rate in a third-party guide (June 2026); Cohere's pricing page
+# gives no Rerank 5 price, and third parties list Rerank 5 by tokens instead. Unconfirmed (2026-12-15) and chosen high so
+# the cap errs on the safe side: set the real rate from the Cohere billing page in this setting.
+PRICE_SETTING = "RAG_RERANK_USD_PER_SEARCH"
+DEFAULT_USD_PER_SEARCH = 0.0025
 
 
 class RerankError(RuntimeError):
@@ -43,7 +49,7 @@ def rerank_passages(query, passages, client=None, *, top_n):
     """Rank a mapping of passage IDs to text for the query.
 
     Return the top_n IDs, best first, and the search units Cohere billed (None if it did not report them). The
-    call's cost goes to the run's meter: the gateway's figure through it, else none (Cohere reports units, not dollars).
+    call's cost goes to the run's meter: the gateway's figure through it, else its search units priced (an estimate).
     """
     if top_n < 1 or not query.strip():
         raise ValueError("Enter a question and a positive number of results.")
@@ -60,9 +66,20 @@ def rerank_passages(query, passages, client=None, *, top_n):
         response, cost = raw.data, gateway.reported_cost(raw.headers)
     else:
         response, cost = client.rerank(**request), None
-    gateway.charge("rerank", RERANK_MODEL, cost, "gateway" if cost is not None else None)
+    billing = getattr(getattr(response, "meta", None), "billed_units", None)
+    units = getattr(billing, "search_units", None)
+    if cost is not None:
+        gateway.charge("rerank", RERANK_MODEL, cost, "gateway")
+    elif units is not None:
+        gateway.charge("rerank", RERANK_MODEL, round(units * usd_per_search(), 6), "estimate")
+    else:
+        gateway.charge("rerank", RERANK_MODEL, None, None)
     positions = [row.index for row in response.results]
     if len(positions) != limit or len(set(positions)) != limit or any(not 0 <= i < len(refs) for i in positions):
         raise RerankError("Cohere returned an incomplete or invalid ranking.")
-    billing = getattr(getattr(response, "meta", None), "billed_units", None)
-    return [refs[i] for i in positions], getattr(billing, "search_units", None)
+    return [refs[i] for i in positions], units
+
+
+def usd_per_search():
+    """Dollars per Cohere search unit: the setting, else the default above."""
+    return float(os.getenv(PRICE_SETTING) or DEFAULT_USD_PER_SEARCH)
