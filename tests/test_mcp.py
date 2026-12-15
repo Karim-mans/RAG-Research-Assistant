@@ -1,8 +1,10 @@
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from mcp import Client
 
@@ -12,8 +14,8 @@ from scripts.monitoring import AgentRun
 from scripts.retrieval.index import PUBLIC, SearchIndex
 from scripts.sources.registry import missing_licence_fields, sources
 from scripts.retrieval.search import SearchRequest, shown_passages
-from tests.test_api import ApiCase, FakeAssistant
-from tests.offline_search import PretendReranker, passage, tiny_index
+from tests.test_api import ApiCase, FakeAssistant, FakeSpend
+from tests.offline_search import PretendReranker, WordCounts, passage, tiny_index
 
 ORDER = ["P10.3", "P10.1", "P10.2", "P11.1", "P12.1", "P12.2"]
 
@@ -97,6 +99,27 @@ class McpSearchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.structured_content, {"passages": [], "notes": [
                 f"This archive has no publisher {publisher!r}. Valid source_id values: eia_news, bls, ofgem."]})
 
+    async def test_an_over_long_query_is_refused_with_a_clear_message_before_any_paid_call(self):
+        reranker = PretendReranker(ORDER)
+        self.search = archive_search(self.index, self.collection, reranker=reranker)
+        with patch.object(WordCounts, "__call__", autospec=True, side_effect=WordCounts.__call__) as embedded:
+            result = await self.call(query="gas storage " * 200)
+        self.assertFalse(result.is_error)
+        self.assertEqual(result.structured_content["passages"], [])
+        self.assertIn("under 1,000 characters", result.structured_content["notes"][0])
+        self.assertEqual((embedded.call_count, reranker.calls), (0, []))
+
+    async def test_personal_data_in_a_query_is_screened_before_the_embedding_and_rerank_calls(self):
+        reranker = PretendReranker(ORDER)
+        self.search = archive_search(self.index, self.collection, reranker=reranker)
+        with patch.object(WordCounts, "__call__", autospec=True, side_effect=WordCounts.__call__) as embedded:
+            result = await self.call(query="gas storage, reply to jane.doe@example.com or 202-555-0143")
+        self.assertFalse(result.is_error)
+        sent = [text for call in embedded.call_args_list for text in call.args[1]] + [c["query"] for c in reranker.calls]
+        self.assertTrue(sent)
+        self.assertEqual([t for t in sent if "jane" in t or "555" in t], [])
+        self.assertIn("gas storage, reply to [EMAIL] or [PHONE]", sent)
+
     async def test_the_publisher_list_shows_what_each_publisher_in_the_index_covers_and_how_to_credit_it(self):
         result = await self.call("list_publishers")
         publishers = result.structured_content["publishers"]
@@ -131,3 +154,41 @@ class McpOnTheApiTests(ApiCase):
         result = self.rpc(client, "tools/call", {"name": "search_archive", "arguments": {"query": "gas storage"}})
         self.assertEqual(result["structuredContent"], {"passages": [], "notes": ["searched gas storage"]})
         self.assertEqual(opened, [("public", "collection of public")])
+
+    def search_tool(self, client, query="gas storage"):
+        return self.rpc(client, "tools/call", {"name": "search_archive", "arguments": {"query": query}})
+
+    def test_a_caller_over_the_minute_limit_is_told_to_wait_without_an_error(self):
+        searched = []
+        client = self.client(FakeAssistant(), mcp_search=lambda index, collection: lambda *request: (
+            searched.append(request), SearchResults(passages=[], notes=[]))[1], mcp_per_minute=2)
+        replies = [self.search_tool(client) for _ in range(3)]
+        self.assertEqual(len(searched), 2)
+        self.assertFalse(replies[2].get("isError"))
+        self.assertEqual(replies[2]["structuredContent"]["passages"], [])
+        self.assertRegex(replies[2]["structuredContent"]["notes"][0],
+                         r"^This caller has made 2 calls in the last minute, the most allowed\. Try again in \d+ seconds\.$")
+
+    def test_a_caller_over_the_daily_limit_is_told_when_it_resets_and_can_still_ask_the_site(self):
+        client = self.client(FakeAssistant(), mcp_search=lambda index, collection: lambda *request: SearchResults(
+            passages=[], notes=["searched"]), mcp_per_day=2, mcp_per_minute=10)
+        replies = [self.search_tool(client) for _ in range(2)]
+        listed = self.rpc(client, "tools/call", {"name": "list_publishers", "arguments": {}})
+        self.assertEqual([r["structuredContent"]["notes"] for r in replies], [["searched"], ["searched"]])
+        self.assertFalse(listed.get("isError"))
+        self.assertEqual(listed["structuredContent"], {"publishers": [], "notes": [
+            "This caller has used today's 2 calls, the most allowed. The limit resets at midnight UTC."]})
+        # The site's daily questions are counted apart.
+        self.ask(client)
+
+    def test_a_capped_service_says_so_without_an_error_and_does_not_use_up_the_callers_calls(self):
+        spend = FakeSpend({date(2026, 12, 15): 2.5})
+        client = self.client(FakeAssistant(), today=lambda: date(2026, 12, 15), spend=spend, mcp_per_day=1,
+                             mcp_search=lambda index, collection: lambda *request: SearchResults(passages=[], notes=["searched"]))
+        for _ in range(2):
+            reply = self.search_tool(client)
+            self.assertFalse(reply.get("isError"))
+            self.assertEqual(reply["structuredContent"], {"passages": [], "notes": [
+                "This archive's search has reached today's spending limit for all callers. It resets at midnight UTC."]})
+        spend.by_day.clear()
+        self.assertEqual(self.search_tool(client)["structuredContent"]["notes"], ["searched"])

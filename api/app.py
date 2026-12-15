@@ -46,7 +46,7 @@ from .answer import answer_view, cited_passage, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
-from .limits import DailyLimit, utc_today
+from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
@@ -72,6 +72,8 @@ CAPPED = ("You have used today's questions. You can still browse the answers oth
           "and ask again tomorrow.")
 SPEND_CAPPED = ("The assistant has reached today's spending limit. You can still browse the answers others have "
                 "shared, and ask again tomorrow.")
+MCP_SPEND_CAPPED = ("This archive's search has reached today's spending limit for all callers. "
+                    "It resets at midnight UTC.")
 PROVIDER_DOWN = ("The language model the assistant relies on is not answering right now. Please try again later; "
                  "this question was not counted against today's.")
 # What a visitor reads when a run failed, by the kind of provider failure that stopped it (api/provider.py).
@@ -138,7 +140,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     channels, feedback_channels = {}, {}
     # The MCP server searches only the public index: the one the API serves on the server, opened apart locally.
     mcp_index = index if index.name == PUBLIC.name else PUBLIC
-    mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index))
+    mcp_minute = MinuteLimit(settings.mcp_per_minute)
+    mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
+    mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
+                               lambda request: admit_mcp(request))
 
     @asynccontextmanager
     async def lifespan(app):
@@ -184,6 +189,25 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def visitor(request: Request) -> str:
         """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
         return visitor_id(request.client.host if request.client else "unknown", visitor_key)
+
+    def admit_mcp(request):
+        """The limits on one MCP call (api/mcp.py), keyed by the caller's anonymised ID as a visitor's questions are:
+        the refusal it gets, or None."""
+        who = visitor(request)
+        if wait := mcp_minute.take(who):
+            return (f"This caller has made {settings.mcp_per_minute} calls in the last minute, the most allowed. "
+                    f"Try again in {wait} seconds.")
+        day = mcp_daily.take(who)
+        if day is None:
+            return (f"This caller has used today's {settings.mcp_per_day} calls, the most allowed. "
+                    "The limit resets at midnight UTC.")
+        # On the server the searches' embeddings and reranks go through the gateway, whose spend log the cap reads,
+        # so they count under the same daily cap as the site's questions. Locally the cap reads the event store,
+        # which holds no MCP calls yet.
+        if spend_cap.reached(date.fromisoformat(day)):
+            mcp_daily.give_back(who, day)
+            return MCP_SPEND_CAPPED
+        return None
 
     def run(ask_id, question, channel, visitor, day=None, clarifying=None, **options):
         """Answer on this thread. `day` is the day the question was counted on, handed back when the provider fails.
