@@ -1,7 +1,7 @@
 #!/bin/bash
 # Karim's commands for the AWS site, run on the Mac from the repository root (docs/aws.md walks through them).
 #
-#   deploy/aws/site.sh secrets         ask for the OpenAI and Cohere keys and store them in Parameter Store
+#   deploy/aws/site.sh secrets         store the OpenAI and Cohere keys (from .env, or asked for) in Parameter Store
 #   deploy/aws/site.sh archive         upload the full archive (kept on the server's private disk, never served)
 #   deploy/aws/site.sh bundle [VER]    pack the public index on the Mac (or reuse packed VER), upload it, serve it
 #   deploy/aws/site.sh images          build both images for the server, push them and make them the ones to run
@@ -40,10 +40,22 @@ has_parameter() {
   aws ssm get-parameter --name "$(output ParameterPrefix)/$1" >/dev/null 2>&1
 }
 
-secrets() {
-  local key name
+env_value() {  # env_value NAME: NAME's value in the Mac's .env file (quotes removed), or nothing. Never printed.
+  local file=${RAG_ENV_FILE:-$data/../.env}
+  [ -f "$file" ] || return 0
+  sed -n "s/^$1=//p" "$file" | tail -n 1 | sed -e 's/^["'\'']//' -e 's/["'\'']$//'
+}
+
+secrets() {  # The OpenAI and Cohere keys from the Mac's .env, or pasted if it has none.
+  local key name variable
   for name in openai-api-key cohere-api-key; do
-    read -rsp "Paste the value for $name (hidden; Enter keeps the stored one): " key && echo
+    variable=$(echo "$name" | tr a-z- A-Z_)
+    key=$(env_value "$variable")
+    if [ -n "$key" ]; then
+      echo "Read $variable from .env."
+    else
+      read -rsp "Paste the value for $name (hidden; Enter keeps the stored one): " key && echo
+    fi
     if [ -n "$key" ]; then
       printf %s "$key" | put_parameter "$name" SecureString
       echo "Stored $name."

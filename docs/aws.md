@@ -67,7 +67,7 @@ export RAG_DATA_DIR=~/RAG_project/data
    ```bash
    aws cloudformation deploy --profile rag-deploy --region eu-north-1 --stack-name rag-assistant --template-file deploy/aws/template.yaml --capabilities CAPABILITY_IAM
    ```
-2. **Store the keys.** The script asks for the OpenAI and Cohere keys without showing what you type, and makes the visitor key itself.
+2. **Store the keys.** The script reads the OpenAI and Cohere keys from the main checkout's `.env` (or asks for them, without showing what you type, if it has none), stores them encrypted in Parameter Store, and makes the visitor key itself. Keys are not built into the image: anyone who can pull an image can read every file in it, and an image cannot change its keys without a rebuild.
    ```bash
    deploy/aws/site.sh secrets
    ```
