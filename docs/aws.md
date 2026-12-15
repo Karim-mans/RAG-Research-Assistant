@@ -127,7 +127,7 @@ The index the site searches is a *bundle*: the public passages, keyword index an
 deploy/aws/site.sh bundle
 ```
 
-It packs the current public index into a new version named after the time (about 35 minutes), uploads it, marks it as the one to serve, and restarts the site onto it. The server downloads it, checks every file against the manifest, and switches only if all of them match. The site is down for a few minutes while the API loads the new index, as in a deploy. If the site does not come up healthy on the new bundle, the command puts back the bundle that was serving and fails. The manifest is uploaded last and the switch is made only after both uploads succeed, so a broken or half-finished upload is never served.
+It packs the current public index into a new version named after the time (about 35 minutes), uploads it, marks it as the one to serve, and restarts the site onto it. The server downloads it, checks every file against the manifest, and switches only if all of them match. The site is down while the server unpacks and checks the new bundle and the API loads it, about 10 minutes: the API is stopped before the unpacking, because beside a running API the 2 GB server runs out of memory. If the site does not come up healthy on the new bundle, the command puts back the bundle that was serving and fails. The manifest is uploaded last and the switch is made only after both uploads succeed, so a broken or half-finished upload is never served.
 
 To go back to the bundle that was serving before:
 
