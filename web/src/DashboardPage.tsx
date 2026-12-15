@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { exportFeedback, fetchDashboard } from "./api";
+import { DashboardLocked, exportFeedback, fetchDashboard } from "./api";
 import type { Dashboard } from "./types";
 
 // Dollars to four places: a question costs a fraction of a cent.
@@ -47,9 +47,9 @@ export function DashboardPage() {
       const read = await fetchDashboard(password);
       setFigures(read);
       if (!read) setProblem("The password was not accepted.");
-    } catch {
+    } catch (error) {
       setFigures(null);
-      setProblem("The dashboard could not be loaded. Please try again later.");
+      setProblem(error instanceof DashboardLocked ? error.message : "The dashboard could not be loaded. Please try again later.");
     }
   }
 
