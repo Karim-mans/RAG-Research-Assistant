@@ -27,14 +27,14 @@ function answerCiting(quote: string): Answer {
   };
 }
 
-function passage(text: string) {
+function passage(text: string, table?: string[]) {
   return { text, title: citation.title, date: citation.date, url: citation.url,
-           publisher: citation.publisher };
+           publisher: citation.publisher, ...(table ? { table } : {}) };
 }
 
-/** Open the answer's one citation, its passage answering with `text`; the viewer dialog. */
-async function open(quote: string, text: string) {
-  const fetch = vi.fn().mockReturnValue(reply(200, passage(text)));
+/** Open the answer's one citation, its passage answering with `text` (and its whole `table`); the viewer dialog. */
+async function open(quote: string, text: string, table?: string[]) {
+  const fetch = vi.fn().mockReturnValue(reply(200, passage(text, table)));
   vi.stubGlobal("fetch", fetch);
   render(<AnswerView askId="ask-1" answer={answerCiting(quote)} />);
   await userEvent.click(screen.getByRole("button", { name: "Show in passage" }));
@@ -108,4 +108,31 @@ test("closing the viewer returns focus to the citation's button", async () => {
   await open("rose 5 percent", "Stocks rose 5 percent.");
   await userEvent.keyboard("{Escape}");
   expect(screen.getByRole("button", { name: "Show in passage" })).toHaveFocus();
+});
+
+const TABLE = ["Month / Price | Change", "January / 3.52 | Change / -2%", "February / 3.61 | Change / 3%"];
+
+test("a cited table row is shown inside its whole table with the row marked", async () => {
+  const { viewer } = await open("January / 3.52", "January / 3.52 | Change / -2%", TABLE);
+  const rows = within(viewer).getAllByRole("row");
+  expect(rows.map((row) => row.textContent)).toEqual(TABLE);
+  expect(rows.map((row) => row.getAttribute("aria-current"))).toEqual([null, "true", null]);
+  expect(within(rows[1]).getByText("January / 3.52", { selector: "mark" })).toBeInTheDocument();
+});
+
+test("a table quote that skips cells of its row still marks that row", async () => {
+  const { viewer } = await open("February | 3%", "February / 3.61 | Change / 3%", TABLE);
+  const rows = within(viewer).getAllByRole("row");
+  expect(rows.map((row) => row.getAttribute("aria-current"))).toEqual([null, null, "true"]);
+});
+
+test("a table whose cited row cannot be found is shown with no row marked", async () => {
+  const { viewer } = await open("March / 3.70", "January / 3.52 | Change / -2%", TABLE);
+  expect(within(viewer).getAllByRole("row").map((row) => row.getAttribute("aria-current"))).toEqual([null, null, null]);
+});
+
+test("a quote found in several rows marks the cited passage's own row", async () => {
+  const rows = ["Year / 2025 | Price / 3.52", "Year / 2026 | Price / 3.52"];
+  const { viewer } = await open("3.52", "Year / 2026 | Price / 3.52", rows);
+  expect(within(viewer).getAllByRole("row").map((row) => row.getAttribute("aria-current"))).toEqual([null, "true"]);
 });

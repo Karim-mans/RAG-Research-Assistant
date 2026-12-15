@@ -230,39 +230,11 @@ class RebuiltReadingTest(unittest.TestCase):
     """A cited -context or -table ref returns the reading rebuilt as the research agent read it."""
 
     def setUp(self):
-        from contextlib import closing
-        from datetime import date
-        import sqlite3
-        import tiktoken
-        from scripts.indexing.embeddings import MODEL
-        from scripts.indexing.export import passages
-        from scripts.ingestion import pdf, pdf_tables
-        from scripts.ingestion.common import document
-        from scripts.ingestion.evidence import prepare_files
-        from scripts.ingestion.storage import prepare_database, store_article, store_asset
-        from scripts.retrieval.corpus import corpus_path, save_corpus
-        from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+        from scripts.retrieval.keyword import keyword_index_path
+        from tests.test_reader import archive_with_a_table
 
-        folder = Path(self.enterContext(TemporaryDirectory()))
-        self.archive = folder / "eia.sqlite3"
-        with closing(sqlite3.connect(self.archive)) as db:
-            db.row_factory = sqlite3.Row
-            prepare_database(db)
-            article = document("eia_news", "https://example.org/news", "Storage report", date(2026, 11, 2), "news")
-            article["paragraphs"] = [f"Paragraph {n} of the report." for n in range(1, 4)]
-            store_article(db, article, b"<html></html>")
-            store_asset(db, folder, "eia_steo", "release", "https://example.org/steo.pdf", b"%PDF-test", Path("."),
-                        "steo.pdf", {})
-            pages = [{"text": "Henry Hub outlook", "method": "native"}]
-            with patch.object(pdf, "parse_download", return_value=(pages, folder / "pages.json")):
-                prepare_files(db, folder)
-            digest = json.loads(db.execute("SELECT document_json FROM snapshots WHERE url LIKE '%pdf'").fetchone()[0])
-            rows = [{"table": 1, "row": 1, "text": "Month / Price"}, {"table": 1, "row": 2, "text": "January / 3.52"}]
-            pdf_tables.save_pages(db, digest["metadata"]["source_sha256"], {1: {"rows": rows, "notes": []}})
-            self.records = list(passages(db, tiktoken.encoding_for_model(MODEL)))
-        save_corpus(corpus_path(self.archive), self.records)
+        self.archive, self.records = archive_with_a_table(Path(self.enterContext(TemporaryDirectory())))
         # The agent reads through its index's keyword catalog; the investigator reads the archive's corpus.
-        build_keyword_index(keyword_index_path(self.archive), corpus_path(self.archive))
         self.agent = Reader(self.archive, keyword_index_path(self.archive))
 
     def ref(self, text):

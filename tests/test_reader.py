@@ -34,6 +34,34 @@ def workbook():
     return output.getvalue()
 
 
+def archive_with_a_table(folder):
+    """An archive with a three-paragraph article and a PDF whose page 1 holds a two-row table, exported and indexed
+    as the indexing step does. Returns the archive and its passages."""
+    from unittest.mock import patch
+    import json
+    from scripts.ingestion import pdf, pdf_tables
+
+    archive = folder / "eia.sqlite3"
+    with closing(sqlite3.connect(archive)) as db:
+        db.row_factory = sqlite3.Row
+        prepare_database(db)
+        article = document("eia_news", "https://example.org/news", "Storage report", date(2026, 11, 2), "news")
+        article["paragraphs"] = [f"Paragraph {n} of the report." for n in range(1, 4)]
+        store_article(db, article, b"<html></html>")
+        store_asset(db, folder, "eia_steo", "release", "https://example.org/steo.pdf", b"%PDF-test", Path("."),
+                    "steo.pdf", {})
+        pages = [{"text": "Henry Hub outlook", "method": "native"}]
+        with patch.object(pdf, "parse_download", return_value=(pages, folder / "pages.json")):
+            prepare_files(db, folder)
+        saved = json.loads(db.execute("SELECT document_json FROM snapshots WHERE url LIKE '%pdf'").fetchone()[0])
+        rows = [{"table": 1, "row": 1, "text": "Month / Price"}, {"table": 1, "row": 2, "text": "January / 3.52"}]
+        pdf_tables.save_pages(db, saved["metadata"]["source_sha256"], {1: {"rows": rows, "notes": []}})
+        records = list(passages(db, tiktoken.encoding_for_model(MODEL)))
+    save_corpus(corpus_path(archive), records)
+    build_keyword_index(keyword_index_path(archive), corpus_path(archive))
+    return archive, records
+
+
 class ReaderTest(unittest.TestCase):
     """A small archive with one article and one workbook, exported and indexed as the indexing step does."""
 

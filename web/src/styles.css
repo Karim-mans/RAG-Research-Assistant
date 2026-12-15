@@ -63,6 +63,10 @@ button.link { background: none; border: none; padding: 0; color: #0b5cad; text-d
 /* The saved text keeps its paragraphs and line breaks. */
 .passage { white-space: pre-wrap; line-height: 1.5; }
 .passage mark { background: #ffe58a; padding: 0 1px; }
+/* A cited row's whole table: one line per row, wrapped to the panel so a phone needs no sideways scrolling. */
+.viewer-table table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.viewer-table td { padding: 0.3rem 0.4rem; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; }
+.viewer-table .cited-row td { background: #fff6cc; border-left: 3px solid #d4a000; }
 @media (max-width: 40rem) {
   .viewer-backdrop { padding: 0; }
   .viewer { max-width: none; height: 100%; border-radius: 0; }
