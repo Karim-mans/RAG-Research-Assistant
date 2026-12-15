@@ -193,6 +193,13 @@ Resources:
             Prefix: backups/
             ExpirationInDays: 7
             NoncurrentVersionExpiration: {NoncurrentDays: 1}
+          # The vector store passes through once on its way to the server (deploy/aws/site.sh chroma): about 6 GB,
+          # so it is not kept.
+          - Id: chroma-after-a-day
+            Status: Enabled
+            Prefix: chroma/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration: {NoncurrentDays: 1}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -261,6 +268,8 @@ Resources:
                   - !Sub "${Bucket.Arn}/archive/*"
                   - !Sub "${Bucket.Arn}/server/*"
                   - !Sub "${Bucket.Arn}/backups/*"
+                  # The daily run's vector store, uploaded once from the Mac (deploy/aws/site.sh chroma).
+                  - !Sub "${Bucket.Arn}/chroma/*"
               - Effect: Allow
                 # The daily backup (deploy/aws/server/backup.sh); it cannot overwrite bundles, the archive or its own files.
                 Action: s3:PutObject
@@ -279,6 +288,17 @@ Resources:
                 Action: cloudwatch:PutMetricData
                 Resource: "*"
                 Condition: {StringEquals: {cloudwatch:namespace: RAGAssistant}}
+              - Effect: Allow
+                # After a daily run switched the index, the server records the bundle it now serves, so the next start
+                # (start.sh) keeps it rather than switching back (deploy/aws/server/daily.sh).
+                Action: ssm:PutParameter
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/bundle-version"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/previous-bundle-version"
+              - Effect: Allow
+                # A failed daily run emails its reason (deploy/aws/server/daily.sh), only to the site's own alerts.
+                Action: sns:Publish
+                Resource: !Ref Alerts
   # GitHub's sign-in: AWS accepts the short-lived token GitHub gives each workflow run, so no AWS key is stored
   # in GitHub. One per AWS account; free.
   GitHubSignIn:
@@ -502,6 +522,15 @@ Resources:
       Type: String
       Value: !Ref SiteDomain
       Description: The site's public domain name (template parameter SiteDomain)
+
+  # Tells the server where to send a failed daily run's email (deploy/aws/server/daily.sh). Not a secret.
+  AlertTopicName:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "${ParameterPrefix}/alert-topic"
+      Type: String
+      Value: !Ref Alerts
+      Description: The site's alert topic, for the daily run's failure email
 
   DataVolumeAttachment:
     Type: AWS::EC2::VolumeAttachment

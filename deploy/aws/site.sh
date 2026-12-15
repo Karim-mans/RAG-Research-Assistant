@@ -11,13 +11,17 @@
 #   deploy/aws/site.sh restart         make the server fetch and start what was published, and wait for it
 #   deploy/aws/site.sh deploy          images and restart, back to the running images if the new ones are unhealthy
 #   deploy/aws/site.sh rollback        serve the images that ran before the last deploy (run again to undo)
+#   deploy/aws/site.sh chroma          copy the Mac's vector store to the server's data disk once, for the daily run
+#   deploy/aws/site.sh daily-run [CAP] run the daily ingestion now, with a spend cap in dollars (default 0.20); the
+#                                      site is down while it runs
+#   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on (daily-off stops that)
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
 #   deploy/aws/site.sh status          what is published, and the server's state
 #
 # The stack is RAG_STACK (default rag-assistant), the AWS profile AWS_PROFILE (default rag-deploy) in eu-north-1;
 # the archive and indexes are read from RAG_DATA_DIR (default data/).
 # Keys are read without echo and passed to AWS through a file descriptor, so they appear in no command line, file
-# or log. Nothing here calls a paid model API.
+# or log. Only daily-run calls a paid model API (OpenAI embeddings and summaries, under its spend cap).
 set -euo pipefail
 
 export AWS_REGION=${AWS_REGION:-eu-north-1}
@@ -277,8 +281,57 @@ status() {
     --query 'Reservations[0].Instances[0].[InstanceType, State.Name]' --output text
 }
 
+on_server() {  # on_server DESCRIPTION SCRIPT: run SCRIPT on the server as root with the site's settings, and wait.
+  local server command state
+  server=$(output ServerId)
+  command=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript \
+    --comment "$1" --timeout-seconds 14400 \
+    --parameters "$(python3 -c 'import json, sys; print(json.dumps({"commands": [sys.argv[1]], "executionTimeout": ["14400"]}))' \
+      "set -a; . /opt/rag/site.env; set +a; $2")" \
+    --query Command.CommandId --output text)
+  echo "$1: started on the server."
+  for _ in $(seq 1000); do
+    sleep "${RAG_POLL_SECONDS:-15}"
+    state=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+      --query Status --output text 2>/dev/null || echo Pending)
+    case "$state" in Pending|InProgress|Delayed) continue ;; esac
+    break
+  done
+  aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+    --query '[StandardOutputContent, StandardErrorContent]' --output text
+  echo "$1: $state"
+  [ "$state" = Success ]
+}
+
+chroma() {  # The Mac's data/chroma, through the bucket (which deletes it after a day) to the server's data disk.
+  local bucket
+  bucket=$(output BucketName)
+  aws s3 sync --only-show-errors --delete "$data/chroma" "s3://$bucket/chroma/"
+  on_server "Copy the vector store" "aws s3 sync --only-show-errors --delete s3://\$RAG_BUCKET/chroma/ /data/.chroma.part \
+    && chown -R 1000:1000 /data/.chroma.part && rm -rf /data/chroma && mv /data/.chroma.part /data/chroma && du -sh /data/chroma"
+  aws s3 rm --only-show-errors --recursive "s3://$bucket/chroma/"
+}
+
+daily_run() {  # daily_run [CAP]: one run now (the first backfill may need more than the nightly $0.20).
+  on_server "Daily run" "INGESTION_DAILY_CAP_USD=${1:-0.20} bash /opt/rag/server/daily.sh"
+}
+
+daily_on() {
+  on_server "Switch on the nightly run" "cp /opt/rag/server/daily-run.service /opt/rag/server/daily-run.timer \
+    /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now daily-run.timer \
+    && systemctl list-timers daily-run.timer --no-pager"
+}
+
+daily_off() {
+  on_server "Switch off the nightly run" "systemctl disable --now daily-run.timer"
+}
+
 case "${1:-}" in
   secrets|archive|bundle|images|restart|deploy|rollback|tunnel|status) load_outputs; "$@" ;;
   rollback-bundle) load_outputs; rollback_bundle ;;
+  chroma) load_outputs; chroma ;;
+  daily-run) load_outputs; shift; daily_run "$@" ;;
+  daily-on) load_outputs; daily_on ;;
+  daily-off) load_outputs; daily_off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac

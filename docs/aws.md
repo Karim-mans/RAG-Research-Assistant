@@ -165,6 +165,32 @@ sudo bash /opt/rag/server/restore.sh 2026-12-15
 
 It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (nothing is deleted), puts the backup's files in place, and restarts the site. Runs saved after that backup are lost, unless you take them back from the `replaced-` folder.
 
+## Daily ingestion
+
+Each night at 03:30 UTC the server collects the daily sources into its own copy of the archive, rebuilds the indexes and serves the new public index if every check passes (`python -m scripts.daily`, run by `deploy/aws/server/daily.sh`). From the first run on, the server's archive is the one that grows; the Mac keeps refreshing STEO and Ofgem (docs/ingestion.md).
+
+- **The site is down during the run.** The server has 2 GB of memory and the API uses most of it, so the API is stopped for the run, with 2 GB of extra swap on the data disk, and started again afterwards (Karim, 2026-12-15: try 2 GB first, upgrade to t4g.medium if a run fails). Expect 30 to 60 minutes a night.
+- **Spend.** Embeddings and summaries stop at `INGESTION_DAILY_CAP_USD`, $0.20 a day for the nightly run.
+- **A run that does not succeed emails you** through the same alert topic as the site-down alarm, with the step and the reason. A run killed before it could say why (137 is out of memory) still emails its exit status. A failed run leaves the previous index serving.
+- **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before.
+
+**Your steps, once the public index is live:**
+
+1. **Update the stack** so the server may email the alert topic, record its bundle and read the uploaded vector store (the same command as the first deploy, step 1).
+2. **Copy the vector store** (about 6 GB; the bucket deletes its copy after a day, so it costs a few cents at most):
+   ```bash
+   deploy/aws/site.sh chroma
+   ```
+3. **Run once by hand** with a higher cap for the first backfill of the new sources, and check the result (existing passages unchanged, checks passed, index switched):
+   ```bash
+   deploy/aws/site.sh daily-run 1.00
+   ```
+   The cap counts every run on the same UTC day, so switch the schedule on from the next day.
+4. **Switch on the nightly run** (`deploy/aws/site.sh daily-off` switches it off):
+   ```bash
+   deploy/aws/site.sh daily-on
+   ```
+
 ## Going public
 
 Until you choose to, the site stays private: the template's `SiteDomain` parameter is empty, no port is open, and only the tunnel reaches it. Everything for going public is already in the template and on the server, so it is one stack update plus one DNS record.

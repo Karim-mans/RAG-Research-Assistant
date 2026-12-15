@@ -1,0 +1,86 @@
+#!/bin/bash
+# The daily ingestion run on the server (python -m scripts.daily), from daily-run.timer at 03:30 UTC or by hand
+# (deploy/aws/site.sh daily-run). The server has 2 GB of memory and the API alone uses most of it, so the API is
+# stopped for the run, with extra swap on the data disk, and started again afterwards on whichever index is then
+# current: the new one if the run switched it, else the one it was serving. The site is down meanwhile.
+# A run that does not succeed emails its reason through the site's alert topic. The run's container cannot reach
+# AWS, so it writes the alert to a file and this script sends it; a run killed before it could write one (out of
+# memory, say) is emailed from its exit status. Keys go into the container's environment only, never printed.
+set -euo pipefail
+
+: "${RAG_BUCKET:?} ${RAG_PARAMETERS:?} ${RAG_API_REPOSITORY:?} ${RAG_PROXY_REPOSITORY:?}"
+here=$(cd "$(dirname "$0")" && pwd)
+data=/data
+# Ingestion's own daily spend cap in dollars (Karim, 2026-12-14); the first backfill is run by hand with more.
+cap=${INGESTION_DAILY_CAP_USD:-0.20}
+
+parameter() {  # As in start.sh: one parameter under the prefix, SecureStrings decrypted.
+  aws ssm get-parameter --name "$RAG_PARAMETERS/$1" --with-decryption --query Parameter.Value --output text
+}
+
+put_parameter() {  # put_parameter NAME VALUE, a plain String.
+  aws ssm put-parameter --name "$RAG_PARAMETERS/$1" --type String --overwrite --value "$2" >/dev/null
+}
+
+topic=$(aws ssm get-parameter --name "$RAG_PARAMETERS/alert-topic" --query Parameter.Value --output text)
+email() {  # email SUBJECT FILE: SNS subjects are at most 100 characters.
+  aws sns publish --topic-arn "$topic" --subject "${1:0:99}" --message "file://$2" >/dev/null \
+    || echo "Could not email the alert: $1" >&2
+}
+
+if [ ! -d "$data/chroma" ]; then
+  echo "No vector store at $data/chroma: upload it first with deploy/aws/site.sh chroma." >&2
+  exit 2
+fi
+
+OPENAI_API_KEY=$(parameter openai-api-key)
+image_tag=$(parameter image-tag)
+export OPENAI_API_KEY RAG_DATA=$data
+export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag" RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
+export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
+# The compose file requires the visitor key to start the API; the run's container never uses it.
+export RAG_API_VISITOR_KEY=not-used-by-the-daily-run
+
+# 2 GB more swap on the data disk, on only during the run (the system disk already holds a 2 GB swap file).
+swap=$data/swapfile
+if [ ! -f "$swap" ]; then
+  fallocate -l 2G "$swap" && chmod 600 "$swap" && mkswap "$swap" >/dev/null
+fi
+swapon --show=NAME --noheadings | grep -qx "$swap" || swapon "$swap"
+
+alert=$data/archive/.daily-alert.txt  # /srv/rag/archive/.daily-alert.txt in the container
+rm -f "$alert"
+restore() {  # Whatever happened, the site comes back, started as at every boot (start.sh, with its real keys).
+  swapoff "$swap" || true
+  # start.sh serves the bundle the parameter names, so a bundle the run switched to is recorded there first.
+  local served named
+  served=$(basename "$(readlink "$data/index/current")")
+  named=$(parameter bundle-version)
+  if [ "$served" != "$named" ]; then
+    put_parameter previous-bundle-version "$named"
+    put_parameter bundle-version "$served"
+  fi
+  systemctl restart rag-assistant
+}
+trap restore EXIT
+
+docker compose stop api
+status=0
+docker compose run --rm --no-deps -e INGESTION_DAILY_CAP_USD="$cap" \
+  -e RAG_DAILY_ALERT_FILE=/srv/rag/archive/.daily-alert.txt api \
+  python -m scripts.daily --bundle-root /srv/rag/index --db /srv/rag/archive/eia.sqlite3 \
+  --chroma-dir /srv/rag/chroma || status=$?
+
+if [ -s "$alert" ]; then
+  body=$(mktemp)
+  tail -n +2 "$alert" > "$body"
+  email "$(head -n 1 "$alert")" "$body"
+  rm -f "$body"
+elif [ "$status" -ne 0 ]; then
+  body=$(mktemp)
+  printf 'The daily run stopped with exit status %s before it could report why (137 means it ran out of memory).\nIts log: journalctl -u daily-run on the server.\n' \
+    "$status" > "$body"
+  email "Daily ingestion stopped without a report" "$body"
+  rm -f "$body"
+fi
+exit "$status"
