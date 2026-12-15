@@ -19,14 +19,18 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
 from chromadb.api.types import EmbeddingFunction
+from fastapi.testclient import TestClient
 
+from api.app import create_app
+from api.config import from_environment
+from api.sources import latest_releases
 from scripts.daily import checkout, cli, report, run as daily
 from scripts.deploy import bundle
 from scripts.ingestion import cli as ingestion_cli
 from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_news, fed, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
-from scripts.retrieval.index import public_corpus_path
+from scripts.retrieval.index import public_corpus_path, public_index
 
 TODAY = date(2026, 12, 14)
 # The fake collectors save EIA news only, so the fixed list's other publishers would find nothing.
@@ -116,6 +120,19 @@ class DailyRunTest(unittest.TestCase):
         for fake in self.collectors.patches():
             self.enterContext(fake)
 
+    def api(self):
+        """The site's API as the server starts it (deploy/compose.yaml), with run_question and Chroma faked."""
+        root = self.paths.bundle_root.parent
+        settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": str(self.paths.bundle_root),
+                                     "RAG_API_ARCHIVE": str(self.paths.archive), "RAG_API_VISITOR_KEY": "k",
+                                     "RAG_API_RUN_STORE": str(root / "api" / "runs.sqlite3")})
+        app = create_app(settings, answer=lambda *args, **kwargs: None, open_collection=lambda index: None)
+        return self.enterContext(TestClient(app))
+
+    def source_dates(self, client):
+        return {entry["id"]: entry["latest_release"] for entry in client.get("/api/sources").json()["sources"]
+                if entry["latest_release"]}
+
     def steps(self, day=TODAY, spend_cap=1.0):
         return daily.Steps(self.paths, today=day, embedder=FixedVectors(), summary_client=summary_client(SUMMARY_USAGE),
                            sanity_searches=SANITY_SEARCHES, spend_cap=spend_cap)
@@ -202,6 +219,8 @@ class DailyRunTest(unittest.TestCase):
     def test_a_failed_check_leaves_the_previous_index_served_and_names_the_check(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
         first = self.run_daily()
+        running = self.api()
+        dates_before = self.source_dates(running)
         self.collectors.articles.append(article(date(2026, 12, 15), "2", "Storage fell for a third week."))
         steps = self.steps(date(2026, 12, 15))
         build = steps.public_index
@@ -223,6 +242,12 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(check["outcome"], "failed")
         self.assertEqual(check["failed_check"], "existing_passages")
         self.assertEqual(record["steps"][-1], {"step": "switch", "outcome": "not run"})
+        # The rebuilt public index under data/ holds the new article, but the Sources page shows the served dates,
+        # in the running API and in one started after the failed run.
+        self.assertEqual(latest_releases(public_index(self.paths.archive))["eia_news"], "2026-12-15")
+        self.assertEqual(dates_before["eia_news"], "2026-12-12")
+        self.assertEqual(self.source_dates(running), dates_before)
+        self.assertEqual(self.source_dates(self.api()), dates_before)
 
     def test_a_summary_written_a_day_late_does_not_block_the_next_switch(self):
         # A summary the model gets wrong is skipped and retried the next day, which adds a heading line to passages
