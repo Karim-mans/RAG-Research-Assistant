@@ -1,0 +1,8 @@
+[Unit]
+Description=Back up saved runs, feedback and the question log to the bucket (deploy/aws/server/backup.sh)
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/rag/site.env
+ExecStart=/bin/bash /opt/rag/server/backup.sh

@@ -1,0 +1,102 @@
+"""The server's daily backup and its restore (deploy/aws/server/backup.sh, restore.sh) against a fake `aws`, `docker`,
+`systemctl` and `chown`: a backup of the run store, taken while it is open, restores onto an empty data disk with
+its runs and feedback, and the files a restore replaces are kept aside. Nothing reaches AWS."""
+
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+
+SERVER = Path(__file__).resolve().parents[1] / "deploy" / "aws" / "server"
+
+# s3 cp copies between local paths and $FAKE/bucket/KEY; every other call is logged.
+FAKE_AWS = r'''#!/bin/bash
+set -euo pipefail
+echo "$*" >> "$FAKE/log"
+if [ "$1 $2" = "s3 cp" ]; then
+  from=$4 to=$5
+  [[ "$from" == s3://* ]] && from="$FAKE/bucket/${from#s3://*/}"
+  [[ "$to" == s3://* ]] && { to="$FAKE/bucket/${to#s3://*/}"; mkdir -p "$(dirname "$to")"; }
+  cp "$from" "$to"
+fi
+'''
+FAKE_LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
+
+
+class BackupTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fake = self.root / "fake"
+        (self.fake / "bin").mkdir(parents=True)
+        for name, text in (("aws", FAKE_AWS), ("docker", FAKE_LOGGER), ("systemctl", FAKE_LOGGER),
+                           ("chown", FAKE_LOGGER)):
+            (self.fake / "bin" / name).write_text(text)
+            (self.fake / "bin" / name).chmod(0o755)
+
+    def disk(self, name):
+        runs = self.root / name / "runs"
+        runs.mkdir(parents=True)
+        return runs
+
+    def run_script(self, script, *args, data):
+        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
+               "RAG_BUCKET": "site-bucket", "RAG_DATA": str(data)}
+        result = subprocess.run(["bash", str(SERVER / script), *args], env=env, capture_output=True, text=True,
+                                timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def log(self):
+        return (self.fake / "log").read_text().splitlines()
+
+    def test_a_backup_taken_while_the_store_is_open_restores_onto_an_empty_disk(self):
+        runs = self.disk("old")
+        store = sqlite3.connect(runs / "runs.sqlite3")
+        store.execute("PRAGMA journal_mode=WAL")
+        store.execute("CREATE TABLE feedback (run TEXT, note TEXT)")
+        store.execute("INSERT INTO feedback VALUES ('run-1', 'helpful')")
+        store.commit()  # Left open, as the API leaves it; the row may sit only in the WAL file.
+        sqlite3.connect(runs / "events.sqlite3").execute("CREATE TABLE events (at TEXT)").connection.commit()
+
+        self.run_script("backup.sh", data=runs.parent)
+        (day,) = [p.name for p in (self.fake / "bucket" / "backups").iterdir()]
+        self.assertIn("cloudwatch put-metric-data --namespace RAGAssistant --metric-name BackedUp --value 1 --unit Count",
+                      self.log())
+
+        fresh = self.disk("new")
+        self.run_script("restore.sh", day, data=fresh.parent)
+        restored = sqlite3.connect(fresh / "runs.sqlite3")
+        self.assertEqual(restored.execute("SELECT * FROM feedback").fetchall(), [("run-1", "helpful")])
+        self.assertTrue((fresh / "events.sqlite3").exists())
+        log = self.log()
+        self.assertLess(log.index("docker compose --project-name rag-assistant stop api"),
+                        log.index("systemctl restart rag-assistant"))
+        store.close()
+
+    def test_a_restore_keeps_the_files_it_replaces(self):
+        runs = self.disk("data")
+        sqlite3.connect(runs / "runs.sqlite3").execute("CREATE TABLE old (x)").connection.commit()
+        self.run_script("backup.sh", data=runs.parent)
+        (day,) = [p.name for p in (self.fake / "bucket" / "backups").iterdir()]
+        sqlite3.connect(runs / "runs.sqlite3").execute("CREATE TABLE newer (x)").connection.commit()
+
+        self.run_script("restore.sh", day, data=runs.parent)
+        (aside,) = runs.glob("replaced-*")
+        tables = sqlite3.connect(aside / "runs.sqlite3").execute("SELECT name FROM sqlite_master").fetchall()
+        self.assertIn(("newer",), tables)
+
+    def test_a_failed_upload_reports_no_backup(self):
+        runs = self.disk("data")
+        sqlite3.connect(runs / "runs.sqlite3").close()
+        (self.fake / "bucket").write_text("not a folder, so the upload fails")
+        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
+               "RAG_BUCKET": "site-bucket", "RAG_DATA": str(runs.parent)}
+        result = subprocess.run(["bash", str(SERVER / "backup.sh")], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse([line for line in self.log() if line.startswith("cloudwatch")])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -52,7 +52,25 @@ class TemplateTests(unittest.TestCase):
         actions = [action for statement in _statements(role) for action in _actions(statement)]
         reads = ("s3:Get", "s3:List", "ecr:Get", "ecr:BatchGet", "ecr:BatchCheck", "ssm:Get")
         self.assertTrue(actions)
-        self.assertEqual([a for a in actions if not a.startswith(reads)], ["cloudwatch:PutMetricData"])
+        self.assertEqual(sorted(a for a in actions if not a.startswith(reads)),
+                         ["cloudwatch:PutMetricData", "s3:PutObject"])
+
+    def test_the_server_writes_only_its_backups(self):
+        (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"]) if "s3:PutObject" in _actions(s)]
+        self.assertEqual(statement["Resource"], "${Bucket.Arn}/backups/*")
+        backup = (DEPLOY / "server" / "backup.sh").read_text()
+        self.assertIn('"s3://$RAG_BUCKET/backups/$day/runs.tar.gz"', backup)
+
+    def test_backups_are_kept_90_days_and_a_missed_one_raises_an_alarm(self):
+        resources = _template()["Resources"]
+        rules = resources["Bucket"]["Properties"]["LifecycleConfiguration"]["Rules"]
+        (rule,) = [r for r in rules if r.get("Prefix") == "backups/"]
+        self.assertEqual(rule["ExpirationInDays"], 90)
+        alarm = resources["BackupMissing"]["Properties"]
+        self.assertIn(f"--namespace {alarm['Namespace']} --metric-name {alarm['MetricName']}",
+                      (DEPLOY / "server" / "backup.sh").read_text())
+        self.assertEqual(alarm["TreatMissingData"], "breaching")
+        self.assertLessEqual(alarm["Period"] * alarm["EvaluationPeriods"], 27 * 3600)
 
     def test_the_server_reports_metrics_only_in_its_own_namespace(self):
         (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"])
@@ -66,7 +84,7 @@ class TemplateTests(unittest.TestCase):
         self.assertIn(f"--namespace {alarm['Namespace']} --metric-name {alarm['MetricName']}", heartbeat)
         self.assertEqual(alarm["TreatMissingData"], "breaching")
         self.assertLessEqual(alarm["Period"] * alarm["EvaluationPeriods"], 15 * 60)
-        for name in ("SiteDown", "ServerFailing"):
+        for name in ("SiteDown", "BackupMissing", "ServerFailing"):
             self.assertEqual(resources[name]["Properties"]["AlarmActions"], ["Alerts"])
             self.assertEqual(resources[name]["Properties"]["OKActions"], ["Alerts"])
 

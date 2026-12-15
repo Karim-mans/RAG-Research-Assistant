@@ -122,7 +122,8 @@ Resources:
     UpdateReplacePolicy: Retain
     Metadata:
       com.aws.cloudformation.Context:
-        why: Index bundles (bundles/VERSION/), the full archive (archive/) and the server's start-up files (server/).
+        why: Index bundles (bundles/VERSION/), the full archive (archive/), the server's start-up files (server/) and
+          the daily backups of saved runs and feedback (backups/DAY/).
         must: Private. Kept if the stack is deleted, with the copy of the archive the server was given.
     Properties:
       PublicAccessBlockConfiguration:
@@ -142,6 +143,12 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration: {NoncurrentDays: 30}
             AbortIncompleteMultipartUpload: {DaysAfterInitiation: 2}
+          # Saved runs and feedback are kept 90 days (the retention rule), so their backups are too.
+          - Id: backups-after-90-days
+            Status: Enabled
+            Prefix: backups/
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration: {NoncurrentDays: 1}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -185,7 +192,7 @@ Resources:
     Metadata:
       com.aws.cloudformation.Context:
         why: What the server itself may do. Session Manager needs the managed core policy; the rest is read-only.
-        must: Read-only on its own bucket folders, images and parameters; nothing else.
+        must: Read-only on its own bucket folders, images and parameters. Writes only its backups and its own metrics.
     Properties:
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -209,6 +216,11 @@ Resources:
                   - !Sub "${Bucket.Arn}/bundles/*"
                   - !Sub "${Bucket.Arn}/archive/*"
                   - !Sub "${Bucket.Arn}/server/*"
+                  - !Sub "${Bucket.Arn}/backups/*"
+              - Effect: Allow
+                # The daily backup (deploy/aws/server/backup.sh); it cannot overwrite bundles, the archive or its own files.
+                Action: s3:PutObject
+                Resource: !Sub "${Bucket.Arn}/backups/*"
               - Effect: Allow
                 Action: ecr:GetAuthorizationToken
                 Resource: "*"
@@ -219,7 +231,7 @@ Resources:
                 Action: [ssm:GetParameter, ssm:GetParameters]
                 Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/*"
               - Effect: Allow
-                # The heartbeat (deploy/aws/server/heartbeat.sh); metrics take no resource, so the namespace is the limit.
+                # The heartbeat and the backup report here; metrics take no resource, so the namespace is the limit.
                 Action: cloudwatch:PutMetricData
                 Resource: "*"
                 Condition: {StringEquals: {cloudwatch:namespace: RAGAssistant}}
@@ -453,6 +465,27 @@ Resources:
       Statistic: Sum
       Period: 60
       EvaluationPeriods: 10
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
+  BackupMissing:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The daily backup counts one backup when it has uploaded (deploy/aws/server/backup.sh). None for 26 hours
+          means it failed or did not run.
+        must: Missing data is a missed backup.
+    Properties:
+      AlarmDescription: >-
+        No backup of saved runs and feedback has reached the bucket for 26 hours. On the server:
+        sudo journalctl -u rag-backup -n 50.
+      Namespace: RAGAssistant
+      MetricName: BackedUp
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 26
       Threshold: 1
       ComparisonOperator: LessThanThreshold
       TreatMissingData: breaching
