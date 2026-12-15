@@ -69,12 +69,18 @@ if [ "$current" != "$bundle_version" ]; then
   if [ -d "$data/index/bundles/$bundle_version" ]; then
     docker compose run --rm --no-deps api python -m scripts.deploy switch "$bundle_version" --root /srv/rag/index
   else
+    # What an install stopped part-way left behind, each about the size of a bundle on a 20 GB disk.
+    rm -rf "${data:?}"/index/.incoming-* "${data:?}/store/$bundle_version"
     download="$data/store/.download-$bundle_version"
     rm -rf "$download" && install -d -o 1000 -g 1000 "$download"
     aws s3 cp --only-show-errors "s3://$RAG_BUCKET/bundles/$bundle_version/bundle.tar" "$download/bundle.tar"
     aws s3 cp --only-show-errors "s3://$RAG_BUCKET/bundles/$bundle_version/manifest.json" "$download/manifest.json"
     chown -R 1000:1000 "$download"
-    rm -rf "${data:?}/store/$bundle_version" && mv "$download" "$data/store/$bundle_version"
+    mv "$download" "$data/store/$bundle_version"
+    # Installing unpacks and checks the whole bundle. Beside a running API, which holds its index in memory, a 2 GB
+    # server runs out of memory (seen 2026-12-15), so the API stops first; it was about to restart onto the new
+    # bundle anyway.
+    docker compose stop api
     docker compose run --rm --no-deps api \
       python -m scripts.deploy install "$bundle_version" --store /srv/rag/store --root /srv/rag/index
     rm -rf "${data:?}/store/$bundle_version"
