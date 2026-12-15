@@ -41,7 +41,7 @@ def run_cost(saved):
     """What the whole run cost: its model calls, reranks and query embeddings.
 
     total sums every call that has a cost, by_model splits it by model, and unpriced_calls counts the calls that have
-    none (a rerank without the gateway, or a model with no price), so a total is never mistaken for complete.
+    none (a rerank whose units were not reported, or a model with no price), so a total is never mistaken for complete.
     """
     by_model, unpriced = {}, 0
     calls = [(c["model"], call_cost(c)) for c in saved.model_call_log or []]

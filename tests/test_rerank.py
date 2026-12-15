@@ -1,6 +1,13 @@
+import os
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+import yaml
+
+from scripts import gateway
+from scripts.retrieval import rerank
 from scripts.retrieval.rerank import RerankError, rerank_passages
 
 
@@ -16,6 +23,38 @@ class CohereRerankerTests(unittest.TestCase):
         self.assertEqual(rerank_passages("q", {"A": "a", "B": "b"}, self.client([1, 0], billed), top_n=2), (["B", "A"], 1))
         self.assertEqual(rerank_passages("q", {"A": "a"}, self.client([0]), top_n=1), (["A"], None))
 
+    def rerank_charges(self, meta, env=None):
+        with patch.dict(os.environ, env or {}), gateway.metering([]) as calls:
+            rerank_passages("q", {"A": "a"}, self.client([0], meta), top_n=1)
+        return calls
+
+    def test_without_a_gateway_a_rerank_is_charged_an_estimate_from_its_search_units(self):
+        billed = SimpleNamespace(billed_units=SimpleNamespace(search_units=2))
+        self.assertEqual(self.rerank_charges(billed), [{"kind": "rerank", "model": "rerank-v5.0-pro",
+                                                        "cost_usd": 0.005, "cost_source": "estimate"}])
+
+    def test_the_price_per_search_unit_is_a_setting(self):
+        billed = SimpleNamespace(billed_units=SimpleNamespace(search_units=1))
+        (call,) = self.rerank_charges(billed, {"RAG_RERANK_USD_PER_SEARCH": "0.002"})
+        self.assertEqual(call["cost_usd"], 0.002)
+
+    def test_a_bad_price_setting_stops_the_search_before_cohere_is_called(self):
+        def never(**request):
+            raise AssertionError("Cohere was called")
+        with patch.dict(os.environ, {"RAG_RERANK_USD_PER_SEARCH": "$0.0025"}), self.assertRaisesRegex(ValueError, "RAG_RERANK"):
+            rerank_passages("q", {"A": "a"}, SimpleNamespace(rerank=never), top_n=1)
+
+    def test_a_rerank_without_reported_units_stays_unpriced(self):
+        (call,) = self.rerank_charges(None)
+        self.assertEqual((call["cost_usd"], call["cost_source"]), (None, None))
+
     def test_an_invalid_ranking_is_a_rerank_error(self):
         with self.assertRaisesRegex(RerankError, "incomplete or invalid"):
             rerank_passages("q", {"A": "a", "B": "b"}, self.client([0, 0]), top_n=2)
+
+
+class PriceSettingTests(unittest.TestCase):
+    def test_the_server_default_matches_the_code_default(self):
+        compose = yaml.safe_load((Path(__file__).resolve().parents[1] / "deploy/compose.yaml").read_text())
+        setting = compose["services"]["api"]["environment"][rerank.PRICE_SETTING]
+        self.assertEqual(float(setting.split(":-")[1].rstrip("}")), rerank.DEFAULT_USD_PER_SEARCH)
