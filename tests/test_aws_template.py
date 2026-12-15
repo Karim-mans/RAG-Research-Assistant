@@ -184,6 +184,12 @@ class ServerFileTests(unittest.TestCase):
         self.assertIn("systemctl mask --now sshd.service", script)
         self.assertLess(script.index("systemctl mask --now sshd.service"), script.index("parameter image-tag"))
 
+    def test_the_api_stops_before_a_new_bundle_is_installed(self):
+        # The install unpacks about 4 GB; beside the running API a 2 GB server runs out of memory.
+        script = (DEPLOY / "server" / "start.sh").read_text()
+        self.assertLess(script.index("docker compose stop api"), script.index("scripts.deploy install"))
+        self.assertLess(script.index('rm -rf "${data:?}"/index/.incoming-*'), script.index("bundle.tar"))
+
     def test_the_server_publishes_only_the_web_ports_and_builds_nothing(self):
         text = (DEPLOY / "server" / "compose.server.yaml").read_text()
         self.assertIn('ports: !override\n      - "80:80"\n      - "443:443"\n', text)
