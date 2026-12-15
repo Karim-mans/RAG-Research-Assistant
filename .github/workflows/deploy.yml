@@ -1,0 +1,52 @@
+name: Deploy
+
+# After "Tests and releases" passes on a merge to main, build the images, push them to the private registry and
+# restart the AWS server onto them (deploy/aws/site.sh deploy). If the new containers never pass their health check
+# the server goes back to the images that were running and this run fails. "Run workflow" with rollback serves the
+# images from before the last deploy; running it again undoes that. Release tags are not deployed.
+on:
+  workflow_run:
+    workflows: ["Tests and releases"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: deploy main, or roll back to the images that ran before the last deploy
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+
+# The token GitHub signs in to AWS with (the template's DeployRole); no AWS key is stored in GitHub.
+permissions:
+  contents: read
+  id-token: write
+
+# One deploy at a time, and none cancelled halfway: a later merge waits for the one restarting the server.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    # The server is ARM (t4g), so the images are built on an ARM runner rather than emulated.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit the tests passed on, and its history, to tell whether anything the site runs has changed.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: eu-north-1
+      - name: ${{ inputs.action || 'deploy' }}
+        env:
+          ACTION: ${{ inputs.action || 'deploy' }}
+        run: deploy/aws/site.sh "$ACTION"
