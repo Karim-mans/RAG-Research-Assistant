@@ -1,0 +1,176 @@
+"""`deploy/aws/site.sh deploy` and `rollback`, which GitHub runs after each merge to main, against a fake `aws` and
+`docker`: a deploy whose images never become healthy goes back to the images that were running, and a rollback
+swaps the running and previous images. Nothing reaches AWS or builds an image.
+"""
+
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Answers the few calls site.sh makes, from files under $FAKE: parameters/NAME holds a parameter's value, a tag listed
+# in $FAKE/unhealthy never becomes healthy, and every restart is logged with the image tag it starts.
+FAKE_AWS = r'''#!/bin/bash
+set -euo pipefail
+args="$*"
+arg() { local want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
+case "$1 $2" in
+  "cloudformation describe-stacks")
+    printf 'ServerId i-1\nBucketName site-bucket\nApiRepository 1.dkr.ecr/api\nProxyRepository 1.dkr.ecr/proxy\n'
+    printf 'ParameterPrefix /rag\nArchitecture linux/arm64\nRestartDocument site-restart\n' ;;
+  "ssm get-parameter")
+    name=$(arg --name "$@"); cat "$FAKE/parameters/${name##*/}" 2>/dev/null || exit 1 ;;
+  "ssm put-parameter")
+    name=$(arg --name "$@"); cat > "$FAKE/parameters/${name##*/}" ;;
+  "ssm send-command")
+    [ "$(arg --document-name "$@")" = site-restart ] || { echo "not the restart document" >&2; exit 1; }
+    tag=$(cat "$FAKE/parameters/image-tag")
+    echo "restart $tag" >> "$FAKE/log"; echo "$tag" > "$FAKE/starting"; echo command-1 ;;
+  "ssm get-command-invocation")
+    if [[ "$args" == *StandardErrorContent* ]]; then echo "health check failed"; exit 0; fi
+    grep -qx "$(cat "$FAKE/starting")" "$FAKE/unhealthy" 2>/dev/null && echo Failed || echo Success ;;
+  "ecr describe-images") exit 1 ;;
+  "ecr get-login-password") echo token ;;
+  "s3 cp")
+    if [ "$3" = - ]; then cat > "$FAKE/server-${4##*/}"; fi ;;
+  *) echo "unexpected aws call: $args" >&2; exit 1 ;;
+esac
+'''
+
+FAKE_DOCKER = r'''#!/bin/bash
+[ "$1" = login ] && cat > /dev/null
+[ "$1" = buildx ] && echo "build $*" >> "$FAKE/log"
+exit 0
+'''
+
+
+class DeployTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fake = self.repo / ".fake"
+        (self.fake / "bin").mkdir(parents=True)
+        (self.fake / "parameters").mkdir()
+        for name, text in (("aws", FAKE_AWS), ("docker", FAKE_DOCKER)):
+            (self.fake / "bin" / name).write_text(text)
+            (self.fake / "bin" / name).chmod(0o755)
+        for path in ("deploy/aws/site.sh", "deploy/compose.yaml", "deploy/aws/server/compose.server.yaml",
+                     "deploy/aws/server/start.sh"):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / path, self.repo / path)
+        (self.repo / "api").mkdir()
+        (self.repo / "api" / "app.py").write_text("first\n")
+        (self.repo / ".gitignore").write_text(".fake/\n")
+        self.git("init", "-q")
+        self.commit("first")
+        self.parameter("image-tag", self.head())
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message)
+
+    def head(self):
+        return self.git("rev-parse", "--short=12", "HEAD")
+
+    def parameter(self, name, value=None):
+        path = self.fake / "parameters" / name
+        if value is not None:
+            path.write_text(value)
+        return path.read_text() if path.exists() else None
+
+    def change_the_app(self):
+        (self.repo / "api" / "app.py").write_text("second\n")
+        self.commit("second")
+        return self.head()
+
+    def site(self, command):
+        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
+               "RAG_POLL_SECONDS": "0", "GITHUB_ACTIONS": "true"}
+        return subprocess.run(["bash", "deploy/aws/site.sh", command], cwd=self.repo, env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def log(self):
+        log = self.fake / "log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def test_a_healthy_deploy_serves_the_new_images_and_remembers_the_old_ones(self):
+        old = self.parameter("image-tag")
+        new = self.change_the_app()
+        result = self.site("deploy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (new, old))
+        self.assertEqual([line for line in self.log() if line.startswith("restart")], [f"restart {new}"])
+
+    def test_images_that_never_become_healthy_are_replaced_by_the_ones_that_were_running(self):
+        old = self.parameter("image-tag")
+        new = self.change_the_app()
+        (self.fake / "unhealthy").write_text(new + "\n")
+        result = self.site("deploy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("health check failed", result.stdout + result.stderr)
+        self.assertEqual(self.parameter("image-tag"), old)
+        self.assertEqual([line for line in self.log() if line.startswith("restart")],
+                         [f"restart {new}", f"restart {old}"])
+
+    def test_a_failed_deploy_also_puts_back_the_server_files_that_were_running(self):
+        old = self.parameter("image-tag")
+        start = self.repo / "deploy" / "aws" / "server" / "start.sh"
+        start.write_text(start.read_text() + "\n# a broken change\n")
+        new = self.change_the_app()
+        (self.fake / "unhealthy").write_text(new + "\n")
+        self.assertNotEqual(self.site("deploy").returncode, 0)
+        self.assertEqual((self.fake / "server-start.sh").read_text(), self.git("show", f"{old}:deploy/aws/server/start.sh") + "\n")
+
+    def test_an_older_commit_whose_tests_finish_late_does_not_replace_a_newer_one(self):
+        older = self.change_the_app()
+        (self.repo / "api" / "app.py").write_text("third\n")
+        self.commit("third")
+        newer = self.head()
+        self.parameter("image-tag", newer)
+        self.git("checkout", "-q", older)
+        result = self.site("deploy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.parameter("image-tag"), self.log()), (newer, []))
+
+    def test_rollback_serves_the_previous_images_and_can_be_undone(self):
+        old = self.parameter("image-tag")
+        new = self.change_the_app()
+        self.assertEqual(self.site("deploy").returncode, 0)
+        self.assertEqual(self.site("rollback").returncode, 0)
+        self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (old, new))
+        self.assertEqual(self.log()[-1], f"restart {old}")
+
+    def test_a_merge_that_changes_nothing_the_site_runs_does_not_restart_it(self):
+        served = self.parameter("image-tag")
+        (self.repo / "notes.md").write_text("docs only\n")
+        self.commit("docs")
+        result = self.site("deploy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log(), [])
+        self.assertEqual(self.parameter("image-tag"), served)
+
+
+class SiteFilesTests(unittest.TestCase):
+    def test_everything_the_images_copy_counts_as_a_change_to_the_site(self):
+        # A path copied into an image but missing from SITE_FILES would be changed without a deploy.
+        script = (ROOT / "deploy" / "aws" / "site.sh").read_text()
+        site_files = re.search(r"SITE_FILES=\(([^)]*)\)", script).group(1).split()
+        copied = [source for dockerfile in ("api.Dockerfile", "proxy.Dockerfile")
+                  for line in (ROOT / "deploy" / dockerfile).read_text().splitlines()
+                  if line.startswith("COPY ") and "--from=" not in line
+                  for source in line.split()[1:-1]]
+        self.assertTrue(copied)
+        uncovered = [source for source in copied
+                     if not any(source.rstrip("/") == f or source.startswith(f.rstrip("/") + "/") for f in site_files)]
+        self.assertEqual(uncovered, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

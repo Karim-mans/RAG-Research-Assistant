@@ -6,6 +6,8 @@
 #   deploy/aws/site.sh bundle [VER]    pack the public index on the Mac (or reuse packed VER), upload it, serve it
 #   deploy/aws/site.sh images          build both images for the server, push them and make them the ones to run
 #   deploy/aws/site.sh restart         make the server fetch and start what was published, and wait for it
+#   deploy/aws/site.sh deploy          images and restart, back to the running images if the new ones are unhealthy
+#   deploy/aws/site.sh rollback        serve the images that ran before the last deploy (run again to undo)
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
 #   deploy/aws/site.sh status          what is published, and the server's state
 #
@@ -15,7 +17,9 @@
 # or log. Nothing here calls a paid model API.
 set -euo pipefail
 
-export AWS_PROFILE=${AWS_PROFILE:-rag-deploy} AWS_REGION=${AWS_REGION:-eu-north-1}
+export AWS_REGION=${AWS_REGION:-eu-north-1}
+# GitHub signs in with its own short-lived role (.github/workflows/deploy.yml); the Mac uses its AWS profile.
+[ -n "${GITHUB_ACTIONS:-}" ] || export AWS_PROFILE=${AWS_PROFILE:-rag-deploy}
 stack=${RAG_STACK:-rag-assistant}
 # The archive and indexes live in the main checkout's data/; a worktree has none (RAG_DATA_DIR points at it).
 data=${RAG_DATA_DIR:-data}
@@ -34,6 +38,10 @@ output() {  # One output of the stack, such as BucketName.
 put_parameter() {  # put_parameter NAME TYPE: the value comes on standard input.
   aws ssm put-parameter --name "$(output ParameterPrefix)/$1" --type "$2" --overwrite \
     --value "file:///dev/stdin" >/dev/null
+}
+
+get_parameter() {  # A String parameter's value, or nothing if it was never set.
+  aws ssm get-parameter --name "$(output ParameterPrefix)/$1" --query Parameter.Value --output text 2>/dev/null || true
 }
 
 has_parameter() {
@@ -108,9 +116,14 @@ push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless t
   docker buildx build --platform "$4" -f "$2" -t "$repository:$3" --push .
 }
 
+# What the images are built from (deploy/*.Dockerfile), and the server files: a change anywhere else (evals, docs,
+# tests) leaves the site as it is.
+SITE_FILES=(api scripts web deploy sources.json pyproject.toml uv.lock
+            evals/__init__.py evals/answer_quality/__init__.py evals/answer_quality/files.py)
+
 images() {
   local tag platform
-  if [ -n "$(git status --porcelain -- api scripts web deploy evals sources.json pyproject.toml uv.lock)" ]; then
+  if [ -n "$(git status --porcelain -- "${SITE_FILES[@]}")" ]; then
     echo "Commit the app's changes first: images are tagged with the commit they are built from." >&2
     exit 1
   fi
@@ -123,32 +136,78 @@ images() {
   echo "Published images $tag; run: deploy/aws/site.sh restart"
 }
 
-server_files() {  # What the server's start-up service fetches before each start.
-  local bucket
+server_files() {  # What the server's start-up service fetches before each start, as of commit $1 (default HEAD).
+  local bucket ref=${1:-HEAD}
   bucket=$(output BucketName)
-  aws s3 cp deploy/compose.yaml "s3://$bucket/server/compose.yaml"
-  aws s3 cp deploy/aws/server/compose.server.yaml "s3://$bucket/server/compose.server.yaml"
-  aws s3 cp deploy/aws/server/start.sh "s3://$bucket/server/start.sh"
+  git show "$ref:deploy/compose.yaml" | aws s3 cp - "s3://$bucket/server/compose.yaml"
+  git show "$ref:deploy/aws/server/compose.server.yaml" | aws s3 cp - "s3://$bucket/server/compose.server.yaml"
+  git show "$ref:deploy/aws/server/start.sh" | aws s3 cp - "s3://$bucket/server/start.sh"
 }
 
 restart() {
   local server command state
   server=$(output ServerId)
-  command=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript \
-    --comment "Restart the site" --parameters 'commands=["systemctl restart rag-assistant"]' \
-    --timeout-seconds 1800 --query Command.CommandId --output text)
+  # The stack's own command, which does nothing but restart the site's service (template: RestartSite).
+  command=$(aws ssm send-command --instance-ids "$server" --document-name "$(output RestartDocument)" \
+    --comment "Restart the site" --timeout-seconds 1800 --query Command.CommandId --output text) || return 1
   echo "Restarting; loading the index takes several minutes."
   # Polled here: the CLI's own waiter gives up after about 100 seconds.
-  for _ in $(seq 120); do
-    sleep 15
+  # A little longer than the command's own 30 minutes, so it has always ended by the last poll.
+  for _ in $(seq 130); do
+    sleep "${RAG_POLL_SECONDS:-15}"
     state=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
       --query Status --output text 2>/dev/null || echo Pending)
     case "$state" in Pending|InProgress|Delayed) continue ;; esac
     break
   done
   echo "Restart: $state"
-  [ "$state" = Success ] || aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+  [ "$state" = Success ] && return
+  aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
     --query StandardErrorContent --output text
+  return 1
+}
+
+# The server has room for one copy of the API, so a deploy replaces the running containers: the site is down while
+# the new ones load the index. If they never pass their health check (start.sh waits up to 20 minutes), the images
+# and server files that were running are started again and the deploy fails.
+deploy() {
+  local running
+  running=$(get_parameter image-tag)
+  if [ -n "$running" ] && git cat-file -e "$running^{commit}" 2>/dev/null; then
+    if git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}"; then
+      echo "Nothing the site runs has changed since $running; not deploying."
+      return
+    fi
+    # Tests for two merges can finish out of order: never replace a newer commit with an older one.
+    if git merge-base --is-ancestor HEAD "$running"; then
+      echo "$running is newer than this commit and already served; not deploying."
+      return
+    fi
+  fi
+  images
+  if restart; then
+    [ -z "$running" ] || printf %s "$running" | put_parameter previous-image-tag String
+    return
+  fi
+  if [ -n "$running" ]; then
+    echo "The new images never became healthy; going back to $running." >&2
+    printf %s "$running" | put_parameter image-tag String
+    server_files "$running"
+    restart || echo "The previous images did not start either; the site is down." >&2
+  fi
+  return 1
+}
+
+rollback() {  # Swap the running and previous images, so a second rollback undoes the first.
+  local running previous
+  running=$(get_parameter image-tag)
+  previous=$(get_parameter previous-image-tag)
+  [ -n "$previous" ] || { echo "No previous images are recorded." >&2; return 1; }
+  echo "Rolling back from $running to $previous."
+  printf %s "$previous" | put_parameter image-tag String
+  printf %s "$running" | put_parameter previous-image-tag String
+  server_files "$previous"
+  restart
 }
 
 tunnel() {
@@ -160,7 +219,7 @@ tunnel() {
 status() {
   local prefix
   prefix=$(output ParameterPrefix)
-  for name in image-tag bundle-version; do
+  for name in image-tag previous-image-tag bundle-version; do
     printf '%s: %s\n' "$name" "$(aws ssm get-parameter --name "$prefix/$name" --query Parameter.Value \
       --output text 2>/dev/null || echo 'not published')"
   done
@@ -172,6 +231,6 @@ status() {
 }
 
 case "${1:-}" in
-  secrets|archive|bundle|images|restart|tunnel|status) load_outputs; "$@" ;;
+  secrets|archive|bundle|images|restart|deploy|rollback|tunnel|status) load_outputs; "$@" ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac
