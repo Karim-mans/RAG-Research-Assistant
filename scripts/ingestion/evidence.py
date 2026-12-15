@@ -154,6 +154,9 @@ def prepare_files(db, data_dir):
             continue
         seen.add(document_id)
         path = asset_path(asset.path, data_dir)
+        if prior and not path.exists():
+            # Prepared where the file was downloaded (the Mac); the server's archive has the snapshot, not the file.
+            continue
         raw = path.read_bytes()
         if sha256(raw).hexdigest() != asset.digest:
             raise ValueError(f"Checksum mismatch for {asset.url}")

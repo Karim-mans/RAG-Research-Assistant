@@ -134,6 +134,23 @@ class SourceEvidenceTests(unittest.TestCase):
             self.assertEqual(len(ids), len(set(ids)))
             self.assertNotIn("published_on", next(r.metadata for r in records if "B=0" in r.text))
 
+    def test_files_already_prepared_elsewhere_need_not_be_on_this_machine(self):
+        # The server holds the archive but not the files the Mac downloaded (STEO workbooks, say): what was prepared
+        # from them is in the archive, so their absence must not stop the next collection.
+        book = Workbook()
+        book.active.append(["Instrument", "Reading"])
+        output = BytesIO()
+        book.save(output)
+        book.close()
+        with TemporaryDirectory() as tmp, closing(sqlite3.connect(Path(tmp) / "test.db")) as db:
+            db.row_factory = sqlite3.Row
+            prepare_database(db)
+            path, _, _ = store_asset(db, Path(tmp), "example", "release", "https://example.org/source.xlsx",
+                                     output.getvalue(), Path("."), "source.xlsx", {})
+            self.assertEqual(prepare_files(db, Path(tmp)), 1)
+            path.unlink()
+            self.assertEqual(prepare_files(db, Path(tmp)), 0)
+
     def test_fast_path_detects_broken_text_and_leaves_native_text_alone(self):
         page = Mock()
         page.get_objects.return_value = []
