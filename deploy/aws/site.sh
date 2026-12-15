@@ -3,19 +3,22 @@
 #
 #   deploy/aws/site.sh secrets         ask for the OpenAI and Cohere keys and store them in Parameter Store
 #   deploy/aws/site.sh archive         upload the full archive (kept on the server's private disk, never served)
-#   deploy/aws/site.sh bundle          pack the public index on the Mac, upload it and make it the one to serve
+#   deploy/aws/site.sh bundle [VER]    pack the public index on the Mac (or reuse packed VER), upload it, serve it
 #   deploy/aws/site.sh images          build both images for the server, push them and make them the ones to run
 #   deploy/aws/site.sh restart         make the server fetch and start what was published, and wait for it
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
 #   deploy/aws/site.sh status          what is published, and the server's state
 #
-# The stack is RAG_STACK (default rag-assistant), the AWS profile AWS_PROFILE (default rag-deploy) in eu-north-1.
+# The stack is RAG_STACK (default rag-assistant), the AWS profile AWS_PROFILE (default rag-deploy) in eu-north-1;
+# the archive and indexes are read from RAG_DATA_DIR (default data/).
 # Keys are read without echo and passed to AWS through a file descriptor, so they appear in no command line, file
 # or log. Nothing here calls a paid model API.
 set -euo pipefail
 
 export AWS_PROFILE=${AWS_PROFILE:-rag-deploy} AWS_REGION=${AWS_REGION:-eu-north-1}
 stack=${RAG_STACK:-rag-assistant}
+# The archive and indexes live in the main checkout's data/; a worktree has none (RAG_DATA_DIR points at it).
+data=${RAG_DATA_DIR:-data}
 cd "$(git rev-parse --show-toplevel)"
 
 outputs=""  # The stack's outputs, one "Key Value" per line, read once (load_outputs).
@@ -59,18 +62,22 @@ archive() {
   # A consistent copy even if ingestion is writing, taken outside data/.
   local folder
   folder=$(mktemp -d)
-  sqlite3 data/eia.sqlite3 ".backup '$folder/eia.sqlite3'"
+  sqlite3 "$data/eia.sqlite3" ".backup '$folder/eia.sqlite3'"
   aws s3 cp "$folder/eia.sqlite3" "s3://$(output BucketName)/archive/eia.sqlite3"
   rm -rf "$folder"
 }
 
-bundle() {
+bundle() {  # bundle [VERSION]: publish a bundle already packed into the store, or pack a new one.
   local version store
-  version=$(date -u +%Y%m%dT%H%M%SZ)
+  version=${1:-$(date -u +%Y%m%dT%H%M%SZ)}
   store=${RAG_BUNDLE_STORE:-$HOME/rag-bundles}
-  # The public index is named after data/eia-public.sqlite3 (public_index in scripts/retrieval/index.py).
-  uv run python -m scripts.deploy pack --archive data/eia-public.sqlite3 \
-    --collection article-passages-openai-3-small-v2-public --store "$store" --version "$version"
+  if [ ! -f "$store/$version/manifest.json" ]; then
+    # The public index is named after eia-public.sqlite3 (public_index in scripts/retrieval/index.py). Chroma
+    # needs OPENAI_API_KEY set to open the collection but makes no call, so any value will do.
+    OPENAI_API_KEY=${OPENAI_API_KEY:-not-a-key} uv run python -m scripts.deploy pack \
+      --archive "$data/eia-public.sqlite3" --chroma-dir "$data/chroma" \
+      --collection article-passages-openai-3-small-v2-public --store "$store" --version "$version"
+  fi
   # The bundle first and the manifest last: the server downloads both, and installs only what matches.
   aws s3 cp "$store/$version/bundle.tar" "s3://$(output BucketName)/bundles/$version/bundle.tar"
   aws s3 cp "$store/$version/manifest.json" "s3://$(output BucketName)/bundles/$version/manifest.json"
@@ -143,6 +150,6 @@ status() {
 }
 
 case "${1:-}" in
-  secrets|archive|bundle|images|restart|tunnel|status) load_outputs; "$1" ;;
+  secrets|archive|bundle|images|restart|tunnel|status) load_outputs; "$@" ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac

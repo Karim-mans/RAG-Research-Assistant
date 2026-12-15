@@ -38,7 +38,7 @@ Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the
 
 The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. On the Free plan nothing is billed: AWS charges are taken from the $100 credit, which lasts about five months at this rate. The Free plan ends after six months (June 2027) or when the credit is used up, whichever comes first; AWS then suspends the account, and the site with it, until you upgrade to the paid plan, which keeps any credit left. Data sent out to the internet is free up to 100 GB a month.
 
-Sizes on the Free plan's list in Stockholm: t4g.micro and t3.micro (1 GB, too small), t4g.small (chosen), t3.small (Intel, 2 GB, $0.0216 an hour, $15.77 a month), c7i-flex.large (Intel, 4 GB, $0.0908 an hour, $66.26 a month) and m7i-flex.large (8 GB). The API holds about 1.75 GB once the index is loaded (`docs/usage.md`), so 2 GB is tight; the swap file is the cushion. If it proves too small, change `InstanceType` to c7i-flex.large and update the stack (the data disk is kept).
+Sizes on the Free plan's list in Stockholm: t4g.micro and t3.micro (1 GB, too small), t4g.small (chosen), t3.small (Intel, 2 GB, $0.0216 an hour, $15.77 a month), c7i-flex.large (Intel, 4 GB, $0.0908 an hour, $66.26 a month) and m7i-flex.large (8 GB). The API holds about 1.75 GB once the index is loaded (`docs/usage.md`), so 2 GB is tight; the swap file is the cushion. Measured on the Mac on 2026-12-14 with the real bundle (217,504 passages) in a container capped at 1.4 GB, about what a t4g.small leaves after Linux and Docker: the API loaded and passed its health check in about a minute, using some swap, and 30 vector searches took a median of 37 ms (worst 1.2 s, the first). Memory during paid runs was not measured. If it proves too small, change `InstanceType` to c7i-flex.large and update the stack (the data disk is kept).
 
 ## Your steps before the first deploy
 
@@ -57,7 +57,11 @@ You already have the AWS account (a project in the new AWS experience) and the `
 
 ## First deploy
 
-All commands run from the repository root on the Mac.
+All commands run from the repository root on the Mac. In a worktree (a second checkout of the repo, such as `~/RAG_project-aws03`), point the scripts at the main checkout's data first, because only that checkout has `data/`:
+
+```bash
+export RAG_DATA_DIR=~/RAG_project/data
+```
 
 1. **Create the stack** (about 5 minutes). It needs `CAPABILITY_IAM`, because it creates the server's role. While it runs, open the CloudFormation console in Stockholm, choose the `rag-assistant` stack and its Events tab: each piece appears as it is created, and a failure names the piece and the reason. The Resources tab then lists everything it made, and the Outputs tab the names the scripts below read.
    ```bash
@@ -71,7 +75,7 @@ All commands run from the repository root on the Mac.
    ```bash
    deploy/aws/site.sh archive
    ```
-4. **Publish the public index bundle.** This packs and checks the bundle on the Mac (it takes several minutes and a few GB in `~/rag-bundles`), uploads it and marks it as the one to serve.
+4. **Publish the public index bundle.** This packs and checks the bundle on the Mac (about 35 minutes and 3.8 GB in `~/rag-bundles`), uploads it and marks it as the one to serve. `deploy/aws/site.sh bundle VERSION` publishes a bundle already packed in `~/rag-bundles` without packing again.
    ```bash
    deploy/aws/site.sh bundle
    ```
