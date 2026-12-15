@@ -31,6 +31,20 @@ email() {  # email SUBJECT FILE: SNS subjects are at most 100 characters.
 # One run at a time: a nightly run could otherwise start while a backfill started by hand is still going.
 exec 9>/run/rag-daily.lock
 flock -n 9 || { echo "Another daily run is still going." >&2; exit 2; }
+# Nor while a deploy or restart is starting the site: both would need the memory. Emailed, since a nightly run
+# skipped this way would otherwise pass unnoticed.
+if [ "$(systemctl is-active rag-assistant || true)" = activating ]; then
+  body=$(mktemp)
+  printf 'The site was starting (a deploy or restart) at %s UTC, so the daily run did not start. The next one runs at 03:30 UTC, or start one with deploy/aws/site.sh daily-run.\n' \
+    "$(date -u +%H:%M)" > "$body"
+  email "Daily ingestion skipped: the site was starting" "$body"
+  rm -f "$body"
+  exit 2
+fi
+# From here the run counts as going (daily-running.sh): the heartbeat counts the stopped site healthy and restarts
+# wait for it, until restore() has the site back.
+pid_file=${RAG_DAILY_PID_FILE:-/run/rag-daily.pid}
+echo $$ > "$pid_file"
 
 if [ ! -d "$data/chroma" ]; then
   echo "No vector store at $data/chroma: upload it first with deploy/aws/site.sh chroma." >&2
@@ -65,7 +79,12 @@ restore() {  # Whatever happened, the site comes back, started as at every boot 
     put_parameter previous-bundle-version "$named" && put_parameter bundle-version "$served" \
       || echo "Could not record bundle $served as served: the next start would switch back to $named." >&2
   fi
+  # Still counted healthy while the index loads (minutes), else the nightly restart would raise the down alarm.
+  echo "$$ restarting" > "$pid_file"
   systemctl restart rag-assistant
+  local restarted=$?
+  rm -f "$pid_file"
+  return "$restarted"
 }
 trap restore EXIT
 

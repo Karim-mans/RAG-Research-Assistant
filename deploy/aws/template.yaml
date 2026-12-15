@@ -360,7 +360,8 @@ Resources:
                 Resource: "*"
 
   # The one command a deploy may send the server: restart the site's service, which fetches and starts what is
-  # published. Free.
+  # published. Free. Refused with status 75 while the daily run is going (it restarts the site when it ends), so
+  # site.sh puts back what it published instead of leaving it to start unchecked after the run.
   RestartSite:
     Type: AWS::SSM::Document
     Properties:
@@ -372,7 +373,9 @@ Resources:
           - action: aws:runShellScript
             name: restart
             inputs:
-              runCommand: [systemctl restart rag-assistant]
+              runCommand:
+                - if bash /opt/rag/server/daily-running.sh; then echo "The daily run is going." >&2; exit 75; fi
+                - systemctl restart rag-assistant
               timeoutSeconds: "1800"
 
   ServerProfile:

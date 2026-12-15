@@ -172,6 +172,9 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 - **The site is down during the run.** The server has 2 GB of memory and the API uses most of it, so the API is stopped for the run, with 2 GB of extra swap on the data disk, and started again afterwards (Karim, 2026-12-15: try 2 GB first, upgrade to t4g.medium if a run fails). Expect 30 to 60 minutes a night.
 - **Spend.** Embeddings and summaries stop at `INGESTION_DAILY_CAP_USD`, $0.20 a day for the nightly run.
 - **A run that does not succeed emails you** through the same alert topic as the site-down alarm, with the step and the reason. A run killed before it could say why (137 is out of memory) still emails its exit status. A failed run leaves the previous index serving.
+- **No down email for the nightly stop.** While the run is going the heartbeat counts the site as healthy, so the `SiteDown` alarm stays quiet; a run that fails sends its own email.
+- **Deploys wait for the run.** A deploy, `bundle`, `restart` or rollback during the run is refused and changes nothing (the server answers with status 75); run it again once the run has ended and the site is back. A run that would start while a deploy is starting the site is skipped and emails you.
+- **New BLS PDF tables are not read on the server.** Table extraction needs a model left out of the server image, so a new CPI release's table rows are not saved there (its page text is collected and served as usual, and each night retries the tables, failing in seconds). Nothing fills them in yet.
 - **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before.
 
 **Your steps, once the public index is live:**
@@ -181,15 +184,20 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
    ```bash
    deploy/aws/site.sh chroma
    ```
-3. **Run once by hand** with a higher cap for the first backfill of the new sources, and check the result (existing passages unchanged, checks passed, index switched):
+3. **Check the failure email** (spends nothing; the site is down for a few minutes while the API restarts). Expect an email titled "Daily ingestion stopped without a report":
+   ```bash
+   deploy/aws/site.sh daily-test-failure
+   ```
+4. **Run once by hand** with a higher cap for the first backfill of the new sources, and check the result (existing passages unchanged, checks passed, index switched):
    ```bash
    deploy/aws/site.sh daily-run 1.00
    ```
-   The cap counts every run on the same UTC day, so switch the schedule on from the next day.
-4. **Switch on the nightly run** (`deploy/aws/site.sh daily-off` switches it off):
+   The run backs up the archive first (`data/archive/backups/` on the server, the last 7 kept) and serves nothing unless every existing passage is still there under the same ID with the same text; its record says which checks passed. The cap counts every run on the same UTC day, so switch the schedule on from the next day.
+5. **Switch on the nightly run** (`deploy/aws/site.sh daily-off` switches it off):
    ```bash
    deploy/aws/site.sh daily-on
    ```
+   A replaced server does not keep this switch: run `daily-on` again on it.
 
 ## Going public
 

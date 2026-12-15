@@ -14,6 +14,8 @@
 #   deploy/aws/site.sh chroma          copy the Mac's vector store to the server's data disk once, for the daily run
 #   deploy/aws/site.sh daily-run [CAP] run the daily ingestion now, with a spend cap in dollars (default 0.20); the
 #                                      site is down while it runs
+#   deploy/aws/site.sh daily-test-failure  a run that fails at once, to check the failure email arrives and the
+#                                      site comes back on its index (down for a few minutes); spends nothing
 #   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on
 #   deploy/aws/site.sh daily-off       stop the nightly run
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
@@ -131,10 +133,16 @@ serve_bundle() {
     echo "Published bundle $version; it is served once the images are published."
     return
   fi
-  if restart; then
+  local code=0
+  restart || code=$?
+  if [ "$code" = 0 ]; then
     [ -z "$running" ] || [ "$running" = "$version" ] || printf %s "$running" | put_parameter previous-bundle-version String
     echo "Serving bundle $version."
     return
+  fi
+  if [ "$code" = 75 ]; then  # Refused during the daily run: published, not served; run bundle VERSION again later.
+    [ -z "$running" ] || printf %s "$running" | put_parameter bundle-version String
+    return 1
   fi
   if [ -n "$running" ] && [ "$running" != "$version" ]; then
     echo "The site never became healthy on bundle $version; going back to $running." >&2
@@ -152,7 +160,14 @@ rollback_bundle() {  # Swap the served and previous bundles, so a second rollbac
   echo "Rolling the index back from $running to $previous."
   printf %s "$previous" | put_parameter bundle-version String
   printf %s "$running" | put_parameter previous-bundle-version String
-  restart
+  local code=0
+  restart || code=$?
+  [ "$code" != 0 ] || return 0
+  if [ "$code" = 75 ]; then  # Refused during the daily run: swapped back, as if never asked.
+    printf %s "$running" | put_parameter bundle-version String
+    printf %s "$previous" | put_parameter previous-bundle-version String
+  fi
+  return "$code"
 }
 
 push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless the tag is already there.
@@ -214,6 +229,13 @@ restart() {
   done
   echo "Restart: $state"
   [ "$state" = Success ] && return
+  # 75: the server refused because the daily run is going; it restarts the site itself when the run ends.
+  if [ "$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+      --query ResponseCode --output text 2>/dev/null)" = 75 ]; then
+    echo "The daily run is going on the server, so nothing was restarted or changed. The site is back when the run" \
+      "ends; try again then." >&2
+    return 75
+  fi
   aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
     --query StandardErrorContent --output text
   return 1
@@ -237,9 +259,16 @@ deploy() {
     fi
   fi
   images
-  if restart; then
+  local code=0
+  restart || code=$?
+  if [ "$code" = 0 ]; then
     [ -z "$running" ] || printf %s "$running" | put_parameter previous-image-tag String
     return
+  fi
+  if [ "$code" = 75 ] && [ -n "$running" ]; then  # Refused during the daily run: put back what was published.
+    printf %s "$running" | put_parameter image-tag String
+    server_files "$running"
+    return 1
   fi
   if [ -n "$running" ]; then
     echo "The new images never became healthy; going back to $running." >&2
@@ -259,7 +288,15 @@ rollback() {  # Swap the running and previous images, so a second rollback undoe
   printf %s "$previous" | put_parameter image-tag String
   printf %s "$running" | put_parameter previous-image-tag String
   server_files "$previous"
-  restart
+  local code=0
+  restart || code=$?
+  [ "$code" != 0 ] || return 0
+  if [ "$code" = 75 ]; then  # Refused during the daily run: swapped back, as if never asked.
+    printf %s "$running" | put_parameter image-tag String
+    printf %s "$previous" | put_parameter previous-image-tag String
+    server_files "$running"
+  fi
+  return "$code"
 }
 
 tunnel() {
@@ -318,6 +355,20 @@ daily_run() {  # daily_run [CAP]: one run now (the first backfill may need more 
   on_server "Daily run" "INGESTION_DAILY_CAP_USD=${1:-0.20} bash /opt/rag/server/daily.sh"
 }
 
+# A cap of zero stops the run before it collects or spends anything, with no report of its own, so daily.sh emails
+# its exit status. The API is still stopped and started again, as on a real night.
+daily_test_failure() {
+  local out
+  out=$(on_server "Daily run made to fail" "INGESTION_DAILY_CAP_USD=0 bash /opt/rag/server/daily.sh" 2>&1) || true
+  printf '%s\n' "$out"
+  if ! grep -q "Set INGESTION_DAILY_CAP_USD" <<<"$out"; then
+    echo "The run did not fail the intended way (see above), so this was no test of the email." >&2
+    return 1
+  fi
+  echo "Expected: an email titled 'Daily ingestion stopped without a report', and the site answering again" \
+    "(deploy/aws/site.sh status, or the tunnel)."
+}
+
 daily_on() {
   on_server "Switch on the nightly run" "cp /opt/rag/server/daily-run.service /opt/rag/server/daily-run.timer \
     /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now daily-run.timer \
@@ -333,6 +384,7 @@ case "${1:-}" in
   rollback-bundle) load_outputs; rollback_bundle ;;
   chroma) load_outputs; chroma ;;
   daily-run) load_outputs; shift; daily_run "$@" ;;
+  daily-test-failure) load_outputs; daily_test_failure ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
