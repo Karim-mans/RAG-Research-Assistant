@@ -5,9 +5,9 @@ busy (another run held the archive, so this one did not happen), interrupted (it
 step) and any status added later, such as blocked. The email names the step that stopped the run, the reason
 and when the run started.
 
-The email channel is spec 3's (AWS), which does not exist yet. A sender is anything with send(subject, body);
-until that channel is set up the command uses AlertChannelNotSetUp, which writes the alert to standard error so the
-scheduler's log keeps it. Wire the real sender in `cli.py` once spec 3's channel exists.
+A sender is anything with send(subject, body). On the server the run sits in a container that cannot reach AWS, so it
+writes the alert to a file (AlertFile) and the server's script emails it through the site's alert topic
+(deploy/aws/server/daily.sh); elsewhere AlertChannelNotSetUp writes it to standard error. `cli.py` picks one.
 
 Every run, successful or not, is written to the dashboard's event store (spec 5) as a row of its own table,
 ingestion_runs, beside the question events and never in them; the archive is not touched. Neither the alert nor the
@@ -46,10 +46,20 @@ class Sender(Protocol):
 
 
 class AlertChannelNotSetUp:
-    """Stand-in until spec 3's email channel exists: the alert goes to standard error, which the scheduler logs."""
+    """Off the server: the alert goes to standard error, which the scheduler logs."""
 
     def send(self, subject, body):
-        print(f"ALERT (no email channel set up yet, spec 3): {subject}\n{body}", file=sys.stderr, flush=True)
+        print(f"ALERT (no email channel here): {subject}\n{body}", file=sys.stderr, flush=True)
+
+
+class AlertFile:
+    """The alert written to a file, subject on the first line, for deploy/aws/server/daily.sh to email."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def send(self, subject, body):
+        self.path.write_text(f"{subject}\n{body}\n")
 
 
 def stopped(record):

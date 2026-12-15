@@ -13,10 +13,13 @@ Parameters:
     Description: The server size (see Sizes). t4g is an ARM chip like the Mac's; the others are Intel.
   DataVolumeSize:
     Type: Number
-    Default: 20
+    Default: 40
     MinValue: 15
     MaxValue: 200
-    Description: GB on the data disk (two index bundles, a bundle download, the archive, saved runs and feedback).
+    Description: GB on the data disk (two index bundles, a bundle download or the daily run's new bundle, the archive
+      with its corpus, keyword index and 7 daily copies, the vector store, 2 GB of swap for the daily run, saved
+      runs and feedback; about 24 GB at the daily run's peak). It can only grow; deploy/aws/site.sh grow-disk then
+      grows the file system.
   SystemVolumeSize:
     Type: Number
     Default: 16
@@ -193,6 +196,13 @@ Resources:
             Prefix: backups/
             ExpirationInDays: 7
             NoncurrentVersionExpiration: {NoncurrentDays: 1}
+          # The vector store passes through once on its way to the server (deploy/aws/site.sh chroma): about 6 GB,
+          # so it is not kept.
+          - Id: chroma-after-a-day
+            Status: Enabled
+            Prefix: chroma/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration: {NoncurrentDays: 1}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -261,6 +271,8 @@ Resources:
                   - !Sub "${Bucket.Arn}/archive/*"
                   - !Sub "${Bucket.Arn}/server/*"
                   - !Sub "${Bucket.Arn}/backups/*"
+                  # The daily run's vector store, uploaded once from the Mac (deploy/aws/site.sh chroma).
+                  - !Sub "${Bucket.Arn}/chroma/*"
               - Effect: Allow
                 # The daily backup (deploy/aws/server/backup.sh); it cannot overwrite bundles, the archive or its own files.
                 Action: s3:PutObject
@@ -279,6 +291,17 @@ Resources:
                 Action: cloudwatch:PutMetricData
                 Resource: "*"
                 Condition: {StringEquals: {cloudwatch:namespace: RAGAssistant}}
+              - Effect: Allow
+                # After a daily run switched the index, the server records the bundle it now serves, so the next start
+                # (start.sh) keeps it rather than switching back (deploy/aws/server/daily.sh).
+                Action: ssm:PutParameter
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/bundle-version"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/previous-bundle-version"
+              - Effect: Allow
+                # A failed daily run emails its reason (deploy/aws/server/daily.sh), only to the site's own alerts.
+                Action: sns:Publish
+                Resource: !Ref Alerts
   # GitHub's sign-in: AWS accepts the short-lived token GitHub gives each workflow run, so no AWS key is stored
   # in GitHub. One per AWS account; free.
   GitHubSignIn:
@@ -340,7 +363,8 @@ Resources:
                 Resource: "*"
 
   # The one command a deploy may send the server: restart the site's service, which fetches and starts what is
-  # published. Free.
+  # published. Free. Refused with status 75 while the daily run is going (it restarts the site when it ends), so
+  # site.sh puts back what it published instead of leaving it to start unchecked after the run.
   RestartSite:
     Type: AWS::SSM::Document
     Properties:
@@ -352,7 +376,9 @@ Resources:
           - action: aws:runShellScript
             name: restart
             inputs:
-              runCommand: [systemctl restart rag-assistant]
+              runCommand:
+                - if bash /opt/rag/server/daily-running.sh; then echo "The daily run is going." >&2; exit 75; fi
+                - systemctl restart rag-assistant
               timeoutSeconds: "1800"
 
   ServerProfile:
@@ -502,6 +528,15 @@ Resources:
       Type: String
       Value: !Ref SiteDomain
       Description: The site's public domain name (template parameter SiteDomain)
+
+  # Tells the server where to send a failed daily run's email (deploy/aws/server/daily.sh). Not a secret.
+  AlertTopicName:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "${ParameterPrefix}/alert-topic"
+      Type: String
+      Value: !Ref Alerts
+      Description: The site's alert topic, for the daily run's failure email
 
   DataVolumeAttachment:
     Type: AWS::EC2::VolumeAttachment

@@ -151,6 +151,16 @@ class DailyCommandReportTest(unittest.TestCase):
         self.assertEqual(self.sender.sent, [])
         self.assertEqual([r["status"] for r in report.IngestionRuns(self.store).runs()], ["succeeded"])
 
+    def test_on_the_server_the_alert_is_written_for_the_server_to_email(self):
+        alert = self.archive.parent / "alert.txt"
+        self.enterContext(patch.dict("os.environ", {cli.ALERT_FILE_SETTING: str(alert)}))
+        self.enterContext(patch.object(cli, "run", side_effect=cli.Busy("Another run is writing eia.sqlite3.")))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.main(["--bundle-root", str(self.archive.parent / "served"), "--db", str(self.archive)])
+        subject, _, body = alert.read_text().partition("\n")
+        self.assertIn("busy", subject)
+        self.assertIn("Another run is writing eia.sqlite3.", body)
+
     def test_a_run_that_finds_the_archive_busy_did_not_happen_so_it_alerts(self):
         self.enterContext(patch.object(cli, "run", side_effect=cli.Busy("Another run is writing eia.sqlite3.")))
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit:

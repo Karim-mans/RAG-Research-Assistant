@@ -14,7 +14,10 @@ else
   target=(http://127.0.0.1/api/health)
 fi
 
-# Only a 200 counts: a redirect is not the API answering.
-status=$(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "${target[@]}" || true)
-[ "$status" = 200 ] || exit 0
+# Only a 200 counts: a redirect is not the API answering. While the daily run has stopped the site on purpose, the
+# minute counts as healthy, so the alarm does not email every night; a run that fails emails its own alert.
+if ! bash "$(dirname "$0")/daily-running.sh"; then
+  status=$(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "${target[@]}" || true)
+  [ "$status" = 200 ] || exit 0
+fi
 aws cloudwatch put-metric-data --namespace RAGAssistant --metric-name Healthy --value 1 --unit Count

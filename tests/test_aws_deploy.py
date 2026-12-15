@@ -14,7 +14,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 # Answers the few calls site.sh makes, from files under $FAKE: parameters/NAME holds a parameter's value, a tag listed
-# in $FAKE/unhealthy never becomes healthy, and every restart is logged with the image tag it starts.
+# in $FAKE/unhealthy never becomes healthy, and every restart is logged with the image tag it starts. While
+# $FAKE/daily-running exists the server refuses every restart, as the restart document does during the daily run.
 FAKE_AWS = r'''#!/bin/bash
 set -euo pipefail
 args="$*"
@@ -29,6 +30,7 @@ case "$1 $2" in
     name=$(arg --name "$@"); cat > "$FAKE/parameters/${name##*/}" ;;
   "ssm send-command")
     [ "$(arg --document-name "$@")" = site-restart ] || { echo "not the restart document" >&2; exit 1; }
+    if [ -e "$FAKE/daily-running" ]; then echo refused > "$FAKE/starting"; echo command-1; exit 0; fi
     tag=$(cat "$FAKE/parameters/image-tag")
     bundle=$(cat "$FAKE/parameters/bundle-version" 2>/dev/null || true)
     echo "restart $tag" >> "$FAKE/log"
@@ -36,6 +38,8 @@ case "$1 $2" in
     printf '%s\n%s\n' "$tag" "$bundle" > "$FAKE/starting"; echo command-1 ;;
   "ssm get-command-invocation")
     if [[ "$args" == *StandardErrorContent* ]]; then echo "health check failed"; exit 0; fi
+    if [[ "$args" == *ResponseCode* ]]; then [ -e "$FAKE/daily-running" ] && echo 75 || echo 1; exit 0; fi
+    [ -e "$FAKE/daily-running" ] && { echo Failed; exit 0; }
     grep -qxFf "$FAKE/starting" "$FAKE/unhealthy" 2>/dev/null && echo Failed || echo Success ;;
   "ecr describe-images") exit 1 ;;
   "ecr get-login-password") echo token ;;
@@ -169,6 +173,30 @@ class DeployTests(SiteTest):
         self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (old, new))
         self.assertEqual(self.log()[-1], f"restart {old}")
 
+    def test_a_deploy_during_the_daily_run_changes_nothing_on_the_server(self):
+        # The run restarts the site when it ends, on whatever the parameters then name: unverified new images
+        # would come up with nothing to roll them back.
+        old = self.parameter("image-tag")
+        start = self.repo / "deploy" / "aws" / "server" / "start.sh"
+        start.write_text(start.read_text() + "\n# a change\n")
+        self.change_the_app()
+        (self.fake / "daily-running").touch()
+        result = self.site("deploy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("daily run", result.stderr)
+        self.assertNotIn("site is down", result.stderr)
+        self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (old, None))
+        self.assertEqual((self.fake / "server-start.sh").read_text(), self.git("show", f"{old}:deploy/aws/server/start.sh") + "\n")
+
+    def test_a_rollback_during_the_daily_run_changes_nothing(self):
+        old = self.parameter("image-tag")
+        new = self.change_the_app()
+        self.assertEqual(self.site("deploy").returncode, 0)
+        (self.fake / "daily-running").touch()
+        self.assertNotEqual(self.site("rollback").returncode, 0)
+        self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (new, old))
+        self.assertEqual((self.fake / "server-start.sh").read_text(), self.git("show", f"{new}:deploy/aws/server/start.sh") + "\n")
+
     def test_a_merge_that_changes_nothing_the_site_runs_does_not_restart_it(self):
         served = self.parameter("image-tag")
         (self.repo / "notes.md").write_text("docs only\n")
@@ -254,6 +282,20 @@ class BundleTests(SiteTest):
         self.assertNotEqual(self.bundle("v2").returncode, 0)
         self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", None))
         self.assertEqual([line for line in self.log() if line.startswith("serve")], ["serve v2", "serve v1"])
+
+    def test_a_bundle_published_during_the_daily_run_is_not_served(self):
+        # Otherwise the run, ending, would record the bundle it serves over the one published.
+        (self.fake / "daily-running").touch()
+        result = self.bundle("v2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("daily run", result.stderr)
+        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", None))
+
+    def test_a_bundle_rollback_during_the_daily_run_changes_nothing(self):
+        self.assertEqual(self.bundle("v2").returncode, 0)
+        (self.fake / "daily-running").touch()
+        self.assertNotEqual(self.site("rollback-bundle").returncode, 0)
+        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v2", "v1"))
 
     def test_before_any_images_a_bundle_is_published_without_a_restart(self):
         (self.fake / "parameters" / "image-tag").unlink()

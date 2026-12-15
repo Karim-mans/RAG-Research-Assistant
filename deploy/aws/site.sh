@@ -11,13 +11,21 @@
 #   deploy/aws/site.sh restart         make the server fetch and start what was published, and wait for it
 #   deploy/aws/site.sh deploy          images and restart, back to the running images if the new ones are unhealthy
 #   deploy/aws/site.sh rollback        serve the images that ran before the last deploy (run again to undo)
+#   deploy/aws/site.sh chroma          copy the Mac's vector store to the server's data disk once, for the daily run
+#   deploy/aws/site.sh daily-run [CAP] run the daily ingestion now, with a spend cap in dollars (default 0.20); the
+#                                      site is down while it runs
+#   deploy/aws/site.sh daily-test-failure  a run that fails at once, to check the failure email arrives and the
+#                                      site comes back on its index (down for a few minutes); spends nothing
+#   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on
+#   deploy/aws/site.sh daily-off       stop the nightly run
+#   deploy/aws/site.sh grow-disk       after the stack update that enlarged the data disk, make /data use the space
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
 #   deploy/aws/site.sh status          what is published, and the server's state
 #
 # The stack is RAG_STACK (default rag-assistant), the AWS profile AWS_PROFILE (default rag-deploy) in eu-north-1;
 # the archive and indexes are read from RAG_DATA_DIR (default data/).
 # Keys are read without echo and passed to AWS through a file descriptor, so they appear in no command line, file
-# or log. Nothing here calls a paid model API.
+# or log. Only daily-run calls a paid model API (OpenAI embeddings and summaries, under its spend cap).
 set -euo pipefail
 
 export AWS_REGION=${AWS_REGION:-eu-north-1}
@@ -126,10 +134,16 @@ serve_bundle() {
     echo "Published bundle $version; it is served once the images are published."
     return
   fi
-  if restart; then
+  local code=0
+  restart || code=$?
+  if [ "$code" = 0 ]; then
     [ -z "$running" ] || [ "$running" = "$version" ] || printf %s "$running" | put_parameter previous-bundle-version String
     echo "Serving bundle $version."
     return
+  fi
+  if [ "$code" = 75 ]; then  # Refused during the daily run: published, not served; run bundle VERSION again later.
+    [ -z "$running" ] || printf %s "$running" | put_parameter bundle-version String
+    return 1
   fi
   if [ -n "$running" ] && [ "$running" != "$version" ]; then
     echo "The site never became healthy on bundle $version; going back to $running." >&2
@@ -147,7 +161,14 @@ rollback_bundle() {  # Swap the served and previous bundles, so a second rollbac
   echo "Rolling the index back from $running to $previous."
   printf %s "$previous" | put_parameter bundle-version String
   printf %s "$running" | put_parameter previous-bundle-version String
-  restart
+  local code=0
+  restart || code=$?
+  [ "$code" != 0 ] || return 0
+  if [ "$code" = 75 ]; then  # Refused during the daily run: swapped back, as if never asked.
+    printf %s "$running" | put_parameter bundle-version String
+    printf %s "$previous" | put_parameter previous-bundle-version String
+  fi
+  return "$code"
 }
 
 push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless the tag is already there.
@@ -209,6 +230,13 @@ restart() {
   done
   echo "Restart: $state"
   [ "$state" = Success ] && return
+  # 75: the server refused because the daily run is going; it restarts the site itself when the run ends.
+  if [ "$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+      --query ResponseCode --output text 2>/dev/null)" = 75 ]; then
+    echo "The daily run is going on the server, so nothing was restarted or changed. The site is back when the run" \
+      "ends; try again then." >&2
+    return 75
+  fi
   aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
     --query StandardErrorContent --output text
   return 1
@@ -232,9 +260,16 @@ deploy() {
     fi
   fi
   images
-  if restart; then
+  local code=0
+  restart || code=$?
+  if [ "$code" = 0 ]; then
     [ -z "$running" ] || printf %s "$running" | put_parameter previous-image-tag String
     return
+  fi
+  if [ "$code" = 75 ] && [ -n "$running" ]; then  # Refused during the daily run: put back what was published.
+    printf %s "$running" | put_parameter image-tag String
+    server_files "$running"
+    return 1
   fi
   if [ -n "$running" ]; then
     echo "The new images never became healthy; going back to $running." >&2
@@ -254,7 +289,15 @@ rollback() {  # Swap the running and previous images, so a second rollback undoe
   printf %s "$previous" | put_parameter image-tag String
   printf %s "$running" | put_parameter previous-image-tag String
   server_files "$previous"
-  restart
+  local code=0
+  restart || code=$?
+  [ "$code" != 0 ] || return 0
+  if [ "$code" = 75 ]; then  # Refused during the daily run: swapped back, as if never asked.
+    printf %s "$running" | put_parameter image-tag String
+    printf %s "$previous" | put_parameter previous-image-tag String
+    server_files "$running"
+  fi
+  return "$code"
 }
 
 tunnel() {
@@ -277,8 +320,78 @@ status() {
     --query 'Reservations[0].Instances[0].[InstanceType, State.Name]' --output text
 }
 
+on_server() {  # on_server DESCRIPTION SCRIPT: run SCRIPT on the server as root with the site's settings, and wait.
+  local server command state
+  server=$(output ServerId)
+  command=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript \
+    --comment "$1" --timeout-seconds 14400 \
+    --parameters "$(python3 -c 'import json, sys; print(json.dumps({"commands": [sys.argv[1]], "executionTimeout": ["14400"]}))' \
+      "set -a; . /opt/rag/site.env; set +a; $2")" \
+    --query Command.CommandId --output text)
+  echo "$1: started on the server."
+  for _ in $(seq 1000); do
+    sleep "${RAG_POLL_SECONDS:-15}"
+    state=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+      --query Status --output text 2>/dev/null || echo Pending)
+    case "$state" in Pending|InProgress|Delayed) continue ;; esac
+    break
+  done
+  aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
+    --query '[StandardOutputContent, StandardErrorContent]' --output text
+  echo "$1: $state"
+  [ "$state" = Success ]
+}
+
+chroma() {  # The Mac's data/chroma, through the bucket (which deletes it after a day) to the server's data disk.
+  local bucket
+  bucket=$(output BucketName)
+  aws s3 sync --only-show-errors --delete "$data/chroma" "s3://$bucket/chroma/"
+  on_server "Copy the vector store" "aws s3 sync --only-show-errors --delete s3://\$RAG_BUCKET/chroma/ /data/.chroma.part \
+    && chown -R 1000:1000 /data/.chroma.part && rm -rf /data/chroma && mv /data/.chroma.part /data/chroma && du -sh /data/chroma"
+  aws s3 rm --only-show-errors --recursive "s3://$bucket/chroma/"
+}
+
+daily_run() {  # daily_run [CAP]: one run now (the first backfill may need more than the nightly $0.20).
+  [[ "${1:-0.20}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "The cap is a number of dollars, such as 1.00." >&2; exit 2; }
+  on_server "Daily run" "INGESTION_DAILY_CAP_USD=${1:-0.20} bash /opt/rag/server/daily.sh"
+}
+
+# A cap of zero stops the run before it collects or spends anything, with no report of its own, so daily.sh emails
+# its exit status. The API is still stopped and started again, as on a real night.
+daily_test_failure() {
+  local out
+  out=$(on_server "Daily run made to fail" "INGESTION_DAILY_CAP_USD=0 bash /opt/rag/server/daily.sh" 2>&1) || true
+  printf '%s\n' "$out"
+  if ! grep -q "Set INGESTION_DAILY_CAP_USD" <<<"$out"; then
+    echo "The run did not fail the intended way (see above), so this was no test of the email." >&2
+    return 1
+  fi
+  echo "Expected: an email titled 'Daily ingestion stopped without a report', and the site answering again" \
+    "(deploy/aws/site.sh status, or the tunnel)."
+}
+
+grow_disk() {  # The disk grows within minutes of the stack update; the file system then grows online, site running.
+  on_server "Grow the data disk's file system" "xfs_growfs /data >/dev/null && df -h /data"
+}
+
+daily_on() {
+  on_server "Switch on the nightly run" "cp /opt/rag/server/daily-run.service /opt/rag/server/daily-run.timer \
+    /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now daily-run.timer \
+    && systemctl list-timers daily-run.timer --no-pager"
+}
+
+daily_off() {
+  on_server "Switch off the nightly run" "systemctl disable --now daily-run.timer"
+}
+
 case "${1:-}" in
   secrets|archive|bundle|images|restart|deploy|rollback|tunnel|status) load_outputs; "$@" ;;
   rollback-bundle) load_outputs; rollback_bundle ;;
+  chroma) load_outputs; chroma ;;
+  daily-run) load_outputs; shift; daily_run "$@" ;;
+  daily-test-failure) load_outputs; daily_test_failure ;;
+  grow-disk) load_outputs; grow_disk ;;
+  daily-on) load_outputs; daily_on ;;
+  daily-off) load_outputs; daily_off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac

@@ -9,6 +9,13 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 data=/data
 
+# Not beside the daily run, which stopped the API to have the memory: the service retries this start every two
+# minutes, and the run restarts the site itself when it ends.
+if bash "$here/daily-running.sh" --not-restarting; then
+  echo "The daily run is going; the site starts again when it ends." >&2
+  exit 1
+fi
+
 # The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so they run
 # however far this script gets; the heartbeat reports only while the site answers its health check.
 cp "$here"/rag-*.service "$here"/rag-*.timer /etc/systemd/system/
