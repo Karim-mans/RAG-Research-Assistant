@@ -5,7 +5,7 @@ export function PrivacyPage() {
   return (
     <main>
       <h1>Privacy</h1>
-      <p>To improve the service, the site logs questions, answers, feedback, timings and cost.</p>
+      <p>To improve the service, the site logs questions, answers, feedback, timings and cost. For calls to its MCP server it logs only which tool was called, the outcome, the time taken and the cost, not the search text.</p>
       <p>
         It keeps no account and no IP address. To apply the daily limit on questions, it keeps an anonymous visitor ID
         instead: a keyed hash of the address, not the address itself.

@@ -43,6 +43,11 @@ const figures = {
                  passages_embedded: null, spend_usd: null, added: {} }],
   },
   spend_cap: { day: "2026-12-11", cap_usd: 2, spent_usd: 0.5, reached: false },
+  mcp: {
+    kinds: ["search", "publishers", "expansion"], outcome_kinds: ["served", "screened", "capped", "error"],
+    days: [{ day: "2026-12-11", calls: 4, callers: 2, by_kind: { search: 3, publishers: 1, expansion: 0 },
+             outcomes: { served: 2, screened: 1, capped: 0, error: 1 }, refusals: 1, spend_usd: 0.0042 }],
+  },
   feedback: [],
 };
 
@@ -246,4 +251,22 @@ test("says when today's spend cannot be read, so questions are capped", async ()
   const cap = await screen.findByRole("table", { name: "Spend against the cap" });
   expect(within(cap).getByRole("row").textContent).toBe(
     "Spent today against the cap (2026-12-11, UTC)Could not be read, so new questions are capped (cap $2.00)");
+});
+
+test("shows MCP calls as their own line, apart from the site's questions", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const mcp = await screen.findByRole("table", { name: "MCP calls per day" });
+  expect(within(mcp).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "Day (UTC)CallsCallersSearchPublishersExpansionRefusalsErrorsSpend",
+    "2026-12-114231011$0.0042",
+  ]);
+});
+
+test("says when no MCP calls have been made", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, mcp: { ...figures.mcp, days: [] } })));
+  render(<DashboardPage />);
+  await signIn();
+  expect(await screen.findByText("No MCP calls recorded yet.")).toBeInTheDocument();
 });

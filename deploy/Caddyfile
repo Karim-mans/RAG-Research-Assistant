@@ -20,8 +20,11 @@
 {$SITE_ADDRESS::80} {
 	encode gzip
 
-	handle /api/* {
-		# The visitor's address, replacing any X-Forwarded-For the visitor sent; the API trusts it from here only.
+	# The API, and the MCP server it serves at /mcp (api/mcp.py); the page about that server, /mcp-server, is the site's.
+	@api path /api/* /mcp
+	handle @api {
+		# The visitor's address, replacing any X-Forwarded-For the visitor sent; the API trusts it from here only. MCP
+		# callers' limits are keyed by it too.
 		reverse_proxy api:8000 {
 			header_up X-Forwarded-For {remote_host}
 		}

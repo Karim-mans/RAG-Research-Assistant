@@ -117,11 +117,11 @@ class ApiCase(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
-    def client(self, answer, today=None, spend=None, **settings):
+    def client(self, answer, today=None, spend=None, mcp_search=None, **settings):
         settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2,
                                "visitor_key": "test-visitor-key", **settings})
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}",
-                         today=today, spend=spend)
+                         today=today, spend=spend, mcp_search=mcp_search)
         return self.enterContext(TestClient(app))
 
     def public(self):
@@ -958,6 +958,18 @@ class ServerLoggingTests(unittest.TestCase):
         self.assertIn("log default {", caddyfile)
         for field in ("request>remote_ip", "request>client_ip", "request>headers"):
             self.assertIn(f"{field} delete", caddyfile)
+
+
+class ProxyRouteTests(unittest.TestCase):
+    def test_the_proxy_sends_the_api_and_the_mcp_server_to_the_api_with_the_callers_address(self):
+        caddyfile = (ROOT / "deploy" / "Caddyfile").read_text()
+        # One route for both, so an MCP caller's limits are keyed by their own address, as a visitor's are, and not
+        # by the proxy's; /mcp-server, the page about it, stays with the site.
+        self.assertIn("@api path /api/* /mcp\n", caddyfile)
+        route = caddyfile[caddyfile.index("handle @api {"):]
+        route = route[:route.index("\n\t}")]
+        self.assertIn("reverse_proxy api:8000 {", route)
+        self.assertIn("header_up X-Forwarded-For {remote_host}", route)
 
 
 def retry_run(outcome="cited_answer"):

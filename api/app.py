@@ -15,6 +15,7 @@ at most one retry answers again with its hint. Its stream sends progress, a `dia
 happened), and after a retry that answered, the new answer the same way as a question's.
 """
 
+from contextlib import asynccontextmanager
 from datetime import date
 from functools import cache, partial
 from typing import Annotated
@@ -24,27 +25,31 @@ import secrets
 import sqlite3
 import threading
 import traceback
+from time import perf_counter
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.routing import Route
 from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
 from scripts.deploy.bundle import served_index
+from scripts.gateway import metering
 from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.agent import agent as investigator
 from scripts.rag_assistant.research_agent.agent import graph as research_graph
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
 from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
-from scripts.retrieval.index import named_index
+from scripts.retrieval.index import PUBLIC, named_index
 from scripts.retrieval.reader import Reader
 
 from .answer import answer_view, cited_passage, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore
-from .limits import DailyLimit, utc_today
+from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
+from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
 from .sources import source_list
@@ -69,6 +74,8 @@ CAPPED = ("You have used today's questions. You can still browse the answers oth
           "and ask again tomorrow.")
 SPEND_CAPPED = ("The assistant has reached today's spending limit. You can still browse the answers others have "
                 "shared, and ask again tomorrow.")
+MCP_SPEND_CAPPED = ("This archive's search has reached today's spending limit for all callers. "
+                    "It resets at midnight UTC.")
 PROVIDER_DOWN = ("The language model the assistant relies on is not answering right now. Please try again later; "
                  "this question was not counted against today's.")
 # What a visitor reads when a run failed, by the kind of provider failure that stopped it (api/provider.py).
@@ -111,9 +118,10 @@ def loaded_collection(index):
 
 
 def create_app(settings: Settings | None = None, *, answer=None, open_collection=None, today=None,
-               spend=None) -> FastAPI:
+               spend=None, mcp_search=None) -> FastAPI:
     """Build the API. Tests pass a fake `answer` (in place of run_question), `open_collection`, a fixed `today`
-    (the UTC date the visitor limit and the spend cap count on) and a fake `spend` meter (api/spend.py)."""
+    (the UTC date the visitor limit and the spend cap count on), a fake `spend` meter (api/spend.py) and a fake
+    `mcp_search` (in place of api/mcp.py's archive_search, given the index and its collection)."""
     settings = settings or from_environment()
     answer = answer or run_question
     # A bundle is resolved once: this process keeps answering from it until it restarts, whatever is switched.
@@ -132,7 +140,19 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     slots = threading.BoundedSemaphore(settings.max_runs)
     # The progress of runs and feedback still working, by ID; a channel is dropped once its work has finished.
     channels, feedback_channels = {}, {}
-    app = FastAPI(title="RAG research assistant")
+    # The MCP server searches only the public index: the one the API serves on the server, opened apart locally.
+    mcp_index = index if index.name == PUBLIC.name else PUBLIC
+    mcp_minute = MinuteLimit(settings.mcp_per_minute)
+    mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
+    mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
+                               archive_reading(mcp_index), lambda *call: mcp_call(*call))
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with mcp_endpoint.running():
+            yield
+
+    app = FastAPI(title="RAG research assistant", lifespan=lifespan)
 
     @app.middleware("http")
     async def log_failures_privately(request: Request, call_next):
@@ -156,9 +176,51 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         with opening:
             return open_once()
 
+    mcp_opening = threading.Lock()
+
+    def mcp_search_once():
+        with mcp_opening:
+            return open_mcp_once()
+
+    @cache
+    def open_mcp_once():
+        # Built on the first MCP search, so a local API does not load the public index before it is needed.
+        loaded = collection() if mcp_index is index else (open_collection or loaded_collection)(mcp_index)
+        return (mcp_search or archive_search)(mcp_index, loaded)
+
     def visitor(request: Request) -> str:
         """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
         return visitor_id(request.client.host if request.client else "unknown", visitor_key)
+
+    def mcp_call(request, kind, work):
+        """One MCP call (api/mcp.py): its limits, keyed by the caller's anonymised ID as a visitor's questions are,
+        then its work, metered, and one event for it, whatever came of it."""
+        who, started, charged = visitor(request), perf_counter(), []
+        try:
+            admit_mcp(who)
+            with metering(charged):
+                result = work()
+        except Exception as error:
+            outcome = error.outcome if isinstance(error, Refused) else "error"
+            event_store.record_mcp_call(who, kind, outcome, perf_counter() - started, charged)
+            raise
+        event_store.record_mcp_call(who, kind, "served", perf_counter() - started, charged)
+        return result
+
+    def admit_mcp(who):
+        """Refuse an MCP call over the caller's limits or the spend cap."""
+        if wait := mcp_minute.take(who):
+            raise Refused("capped", f"This caller has made {settings.mcp_per_minute} calls in the last minute, the "
+                                    f"most allowed. Try again in {wait} seconds.")
+        day = mcp_daily.take(who)
+        if day is None:
+            raise Refused("capped", f"This caller has used today's {settings.mcp_per_day} calls, the most allowed. "
+                                    "The limit resets at midnight UTC.")
+        # The searches' embeddings and reranks count under the same daily cap as the site's questions: on the server
+        # through the gateway's spend log, which the cap reads, and locally through the calls' events.
+        if spend_cap.reached(date.fromisoformat(day)):
+            mcp_daily.give_back(who, day)
+            raise Refused("capped", MCP_SPEND_CAPPED)
 
     def run(ask_id, question, channel, visitor, day=None, clarifying=None, **options):
         """Answer on this thread. `day` is the day the question was counted on, handed back when the provider fails.
@@ -495,6 +557,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     add_dashboard(app, settings.event_store, settings.dashboard_password, store,
                   spend_against_cap=lambda: spend_cap.against_cap(today()))
+    app.router.routes.append(Route("/mcp", endpoint=mcp_endpoint))
     return app
 
 
