@@ -10,9 +10,9 @@ from scripts.retrieval import refs
 from scripts.retrieval.corpus import page_table_passages
 from scripts.retrieval.index import serves
 from scripts.retrieval.keyword import open_catalog
+from scripts.retrieval.reader import Reader
 from scripts.retrieval.search import SearchRequest, evidence_record, shown_passages
 
-from . import evidence
 from .citations import cite
 from .objects import Finish, Plan, Read, Search, WorkbookCells
 
@@ -88,37 +88,38 @@ def search_archive(config, request):
     return EvidenceResult(f"Search → Cohere: {scores}" if scores else "Search → no matches", shown.passages, message=message)
 
 
-def served_source(config, ref):
-    """The search result a read starts from, refused if the index does not serve its publisher."""
+def shown_source(config, ref):
+    """The reader of this run's index and the search result a read starts from (only shown refs can be read)."""
     ctx = config["configurable"]["research_context"]
     source = config["configurable"]["research_state"]["evidence"][ref]
-    if not serves(ctx.publishers, source.get("source_id")):
-        # Searches never return these, but the archive behind the public index still holds them.
-        raise ValueError(f"This index does not serve {source.get('source_id') or 'this'} documents.")
-    return ctx, source
+    return Reader(ctx.db_path, ctx.keywords, ctx.publishers), source
 
 
 @tool(args_schema=Read)
 def read_context(ref: str, config: RunnableConfig) -> EvidenceResult:
     """Read the original paragraphs around a search result ref, or every row of the table a table passage is from."""
-    ctx, source = served_source(config, ref)
+    reader, source = shown_source(config, ref)
     found = {}
     parsed = refs.parse(ref)
     if (parsed and parsed.expansion) or source.get("evidence_type") == "workbook_cells":
         pass
     elif source.get("evidence_type") == "pdf_table":
-        found[refs.expansion_ref(ref, refs.TABLE)] = evidence.load_whole_table(ctx.db_path, source)
+        found[refs.expansion_ref(ref, refs.TABLE)] = reader.table(ref)
     else:
-        found[refs.expansion_ref(ref, refs.CONTEXT)] = evidence.load_adjacent_paragraphs(ctx.db_path, source)
+        found[refs.expansion_ref(ref, refs.CONTEXT)] = reader.context(ref)
     return EvidenceResult(f"read_context for {ref}", found)
 
 
 @tool(args_schema=WorkbookCells)
 def read_workbook_cells(ref: str, sheet: str, ranges: list[str], config: RunnableConfig) -> EvidenceResult:
     """Read up to four A1 ranges on one sheet of the retrieved workbook. Include supporting labels, units, and dates."""
-    ctx, source = served_source(config, ref)
-    cells = evidence.load_workbook_range_values(ctx.db_path, source, sheet, ranges)
-    return EvidenceResult(f"read_workbook_cells for {ref}", {refs.expansion_ref(ref, refs.CELLS, ctx.run.retrievals - 1): cells})
+    reader, source = shown_source(config, ref)
+    if source.get("evidence_type") != "workbook":
+        # A cells expansion is itself a reading; its workbook is read through the passage it expands.
+        raise ValueError("Choose a retrieved workbook and one to four cell ranges.")
+    run = config["configurable"]["research_context"].run
+    cells = reader.cells(ref, sheet, ranges)
+    return EvidenceResult(f"read_workbook_cells for {ref}", {refs.expansion_ref(ref, refs.CELLS, run.retrievals - 1): cells})
 
 
 def page_table_lookup(ctx, found):
