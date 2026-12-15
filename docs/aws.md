@@ -92,6 +92,8 @@ export RAG_DATA_DIR=~/RAG_project/data
    deploy/aws/site.sh tunnel
    ```
 
+If Docker's push fails with `EOF` or an upload with `socket is closed`, the Mac's network is dropping IPv6 connections to AWS (seen on 2026-12-15). Turn IPv6 off for Wi-Fi while pushing (`networksetup -setv6off Wi-Fi`, then `networksetup -setv6automatic Wi-Fi`) and run the step again; images already in the registry are skipped.
+
 `deploy/aws/site.sh status` shows the published image and bundle, whether each key is stored (never its value), and whether the server is running.
 
 ## Checks after the first deploy

@@ -104,6 +104,7 @@ push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless t
     echo "${repository#*/}:$3 is already pushed."
     return
   fi
+  aws ecr get-login-password | docker login --username AWS --password-stdin "${repository%%/*}" >/dev/null
   docker buildx build --platform "$4" -f "$2" -t "$repository:$3" --push .
 }
 
@@ -115,7 +116,6 @@ images() {
   fi
   tag=$(git rev-parse --short=12 HEAD)
   platform=$(output Architecture)
-  aws ecr get-login-password | docker login --username AWS --password-stdin "$(output ApiRepository | cut -d/ -f1)"
   push_image ApiRepository deploy/api.Dockerfile "$tag" "$platform"
   push_image ProxyRepository deploy/proxy.Dockerfile "$tag" "$platform"
   server_files
