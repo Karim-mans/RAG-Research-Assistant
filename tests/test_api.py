@@ -332,11 +332,12 @@ class ApiTests(ApiCase):
 
     def test_a_question_asked_the_instant_the_last_answer_shows_is_not_told_busy(self):
         # Recording the finished run's event takes a moment; the slot must already be free when the answer shows.
-        record_run = EventStore.record_run
+        record_run, recorded = EventStore.record_run, []
 
         def slow_record(store, *args):
             time.sleep(0.3)
             record_run(store, *args)
+            recorded.append(True)
 
         self.enterContext(patch.object(EventStore, "record_run", slow_record))
         client = self.client(FakeAssistant(cited_run(), cited_run()), max_runs=1)
@@ -346,6 +347,10 @@ class ApiTests(ApiCase):
         client = self.client(FakeAssistant(cited_run(), cited_run()), max_runs=1)
         self.finished(client, self.ask(client))
         self.ask(client)
+        # The last runs are still writing their events: wait, so the test's folder is not removed under them.
+        deadline = time.monotonic() + 5
+        while len(recorded) < 4 and time.monotonic() < deadline:
+            time.sleep(0.05)
 
     def test_an_empty_question_is_rejected_before_any_run(self):
         assistant = FakeAssistant()
