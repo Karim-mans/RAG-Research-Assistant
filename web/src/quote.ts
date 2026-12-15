@@ -2,7 +2,7 @@
 // scripts/rag_assistant/research_agent/utils/citations.py): whitespace collapsed, no space before closing punctuation
 // or after an opening bracket, typographic quotes and dashes read as plain ones, the PDF extractor's U+0002 read as a
 // hyphen or, between letters, as nothing, the sentence punctuation a model adds at a quote's end left out, and whole
-// words and numbers only. A table quote that skips cells of a row (`in_one_row`) is not matched here.
+// words and numbers only. A table quote that skips cells of a row (`in_one_row`) is matched by `quotedRow`.
 
 const PDF_HYPHEN = "\x02";
 const TYPOGRAPHY: Record<string, string> = {
@@ -69,4 +69,28 @@ function cutsWord(chars: string, start: number, end: number, quote: string) {
   const startCuts = WORD.test(quote[0]) && (WORD.test(before.at(-1) ?? "") || NUMBER_BEFORE.test(before));
   const endCuts = WORD.test(quote.at(-1)!) && (WORD.test(after[0] ?? "") || NUMBER_OR_ABBREVIATION_AFTER.test(after));
   return startCuts || endCuts;
+}
+
+/** The index of the table row a quote cites, read as the citation check reads a table quote: anywhere in the row, or
+ * (`in_one_row`) as cells of one row in order, each inside one of its cells, skipping cells between them. A quote
+ * found in several rows (a label repeated in a later year) cites one of the cited passage's own rows. -1 when no row
+ * holds it. */
+export function quotedRow(rows: string[], quote: string, passage: string): number {
+  const pieces = quote.split("|").map((piece) => piece.trim()).filter(Boolean);
+  const holds = (row: string) => findQuote(row, quote) !== null || (pieces.length > 1 && inOneRow(row, pieces));
+  const own = new Set(passage.split("\n"));
+  const inPassage = rows.findIndex((row) => own.has(row) && holds(row));
+  return inPassage >= 0 ? inPassage : rows.findIndex(holds);
+}
+
+/** A model quoting a wide row keeps the cells it needs and drops the rest; each kept cell must sit in one cell. */
+function inOneRow(row: string, pieces: string[]) {
+  const cells = row.split("|");
+  let at = 0;
+  for (const piece of pieces) {
+    while (at < cells.length && findQuote(cells[at], piece) === null) at++;
+    if (at === cells.length) return false;
+    at++;
+  }
+  return true;
 }

@@ -3,6 +3,8 @@
 Only the verified answer leaves the API. The run's evidence, prompts and model calls stay in the run store.
 """
 
+import sqlite3
+
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.question_checks import OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -65,11 +67,12 @@ def _citation(citation, source, publishers):
             "url": source.get("url"), "publisher": publisher}
 
 
-def cited_passage(entry, ref: str, publishers: frozenset[str] | None) -> dict | None:
+def cited_passage(entry, ref: str, publishers: frozenset[str] | None, reader) -> dict | None:
     """What the citation viewer shows of a passage the answer cited: the text the run saved for that ref (a
     `-context` or `-cells` reading as it was read), screened like model evidence, with its source. None when the entry
     is not a finished cited answer citing the ref, the run did not save the ref's text, or the passage's publisher is
-    not one of the index's `publishers` (None: all)."""
+    not one of the index's `publishers` (None: all). A cited table-row passage also carries its whole table's rows,
+    read through `reader` (a scripts.retrieval.reader.Reader) and screened the same way."""
     cited = entry.run.cited_answer() if entry and entry.status == "finished" else None
     if not cited or not any(c["ref"] == ref for claim in cited.claims for c in claim["citations"]):
         return None
@@ -83,8 +86,25 @@ def cited_passage(entry, ref: str, publishers: frozenset[str] | None) -> dict | 
         return None
     source = cited.sources.get(ref, {})
     # An expansion takes its own saved record's publisher, which it copies from the passage it was read from.
-    return {"text": screened["text"], "title": source.get("title"), "date": source.get("date"),
+    view = {"text": screened["text"], "title": source.get("title"), "date": source.get("date"),
             "url": source.get("url"), "publisher": PUBLISHERS.get(passage.get("source_id"), passage.get("source_id"))}
+    table = whole_table(reader, ref) if passage.get("evidence_type") == "pdf_table" else None
+    return {**view, "table": table} if table else view
+
+
+def whole_table(reader, ref: str) -> list[str] | None:
+    """The screened rows of the table a cited table-row passage belongs to, one string per row; None when it cannot
+    be read (no archive, a changed snapshot) or fails the screen. A cited -table reading already is the whole table."""
+    parsed = refs.parse(ref)
+    if parsed is None or parsed.expansion:
+        return None
+    try:
+        table = reader.table(ref)
+    except (ValueError, OSError, sqlite3.Error):
+        # The table is extra context: the cited row still shows when the archive cannot give its table.
+        return None
+    screened = evidence_for_model({"text": table["text"]})
+    return screened["text"].split("\n") if screened else None
 
 
 def shared_view(entry) -> dict | None:

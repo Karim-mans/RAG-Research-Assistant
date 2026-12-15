@@ -9,6 +9,7 @@ from langsmith import tracing_context
 
 from scripts.rag_assistant.investigator_agent.utils import tools
 from scripts.retrieval.index import SearchIndex
+from scripts.retrieval.reader import Reader
 
 
 class DiagnosticToolsTest(unittest.TestCase):
@@ -225,12 +226,66 @@ class RefLookupTest(unittest.TestCase):
         self.assertNotIn("snapshot:section:paragraph", tools.inspect_chunk.description)
 
 
+class RebuiltReadingTest(unittest.TestCase):
+    """A cited -context or -table ref returns the reading rebuilt as the research agent read it."""
+
+    def setUp(self):
+        from scripts.retrieval.keyword import keyword_index_path
+        from tests.test_reader import archive_with_a_table
+
+        self.archive, self.records = archive_with_a_table(Path(self.enterContext(TemporaryDirectory())))
+        # The agent reads through its index's keyword catalog; the investigator reads the archive's corpus.
+        self.agent = Reader(self.archive, keyword_index_path(self.archive))
+
+    def ref(self, text):
+        from scripts.retrieval import refs
+
+        return refs.passage_ref(next(r.id for r in self.records if text in r.text))
+
+    def lookup(self, location):
+        from scripts.rag_assistant.investigator_agent.utils import archive_chunk
+
+        return archive_chunk.lookup(location, self.archive)
+
+    def test_a_cited_context_is_the_agents_reading(self):
+        from scripts.security_patterns import evidence_for_model
+
+        ref = self.ref("Paragraph 2")
+        found = self.lookup(ref + "-context")
+        self.assertEqual(found["cited_reading"], {"ref": ref + "-context", **evidence_for_model(self.agent.context(ref))})
+        self.assertIn("Paragraph 3 of the report.", found["cited_reading"]["text"])
+
+    def test_a_cited_table_is_the_agents_reading(self):
+        from scripts.security_patterns import evidence_for_model
+
+        ref = self.ref("January / 3.52")
+        found = self.lookup(ref + "-table")
+        self.assertEqual(found["cited_reading"], {"ref": ref + "-table", **evidence_for_model(self.agent.table(ref))})
+        self.assertEqual(found["cited_reading"]["text"], "Month / Price\nJanuary / 3.52")
+
+    def test_a_passage_ref_or_a_cells_ref_has_no_rebuilt_reading(self):
+        ref = self.ref("Paragraph 2")
+        self.assertNotIn("cited_reading", self.lookup(ref))
+        self.assertNotIn("cited_reading", self.lookup(ref + "-cells0"))
+
+    def test_a_reading_that_cannot_be_rebuilt_says_why(self):
+        import sqlite3
+
+        with sqlite3.connect(self.archive) as db:
+            db.execute("UPDATE snapshots SET content_hash = 'changed'")
+        ref = self.ref("Paragraph 2")
+        found = self.lookup(ref + "-context")
+        self.assertEqual(found["status"], "archive_lookup")
+        self.assertEqual(found["cited_reading"], {"ref": ref + "-context",
+                                                  "detail": "The indexed passage does not match a saved snapshot."})
+
+
 class ArchivedTableTest(unittest.TestCase):
     """The investigator re-reads a cited table with the rules its collector used to save it."""
 
     def excerpt(self, source, raw, rows):
         from scripts.ingestion.sections import evidence_sections
-        from scripts.rag_assistant.investigator_agent.utils.archive_chunk import original_excerpt
+        from scripts.retrieval.reader import original_excerpt
 
         document = {"source": source, "tables": [{"ordinal": 1, "caption": None, "rows": rows}]}
         _, paragraphs, locations = next(s for s in evidence_sections(document) if s[0] == "table-1")

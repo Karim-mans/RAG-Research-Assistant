@@ -160,4 +160,6 @@ export type CitedPassage = {
   date: string | null;
   url: string | null;
   publisher: string | null;
+  // A cited table-row passage's whole table, one string per row, screened; absent for any other passage.
+  table?: string[];
 };

@@ -78,3 +78,62 @@ class CitationTests(ApiCase):
         self.saved(replace(cited_run(), context=[]))
         response = self.client(FakeAssistant()).get("/api/runs/ask-1/citations/P1.1")
         self.assertEqual((response.status_code, response.json()["status"]), (404, "not_found"))
+
+
+class CitedTableTest(ApiCase):
+    """A cited table-row passage also brings its whole table, read through the reader from the index's archive."""
+
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from scripts.retrieval import refs
+        from scripts.retrieval.index import archive_index
+        from tests.test_reader import archive_with_a_table
+
+        super().setUp()
+        archive, records = archive_with_a_table(Path(self.enterContext(TemporaryDirectory())))
+        self.full = archive_index(archive)
+        self.enterContext(patch("api.app.named_index", lambda name: self.full))
+        self.row = next(r for r in records if "January / 3.52" in r.text)
+        self.ref = refs.passage_ref(self.row.id)
+
+    def save_table_citation(self, ref, quote, source_id="eia_steo"):
+        store = RunStore(self.folder / "runs.sqlite3")
+        run = CitationTests.cited(self, ref, quote, {"text": self.row.text.partition("\n\n")[2],
+                                                     "source_id": source_id, "evidence_type": "pdf_table"})
+        store.start("ask-1", run.question)
+        store.finish("ask-1", run)
+
+    def test_a_cited_table_row_returns_its_whole_table(self):
+        self.save_table_citation(self.ref, "January / 3.52")
+        response = self.client(FakeAssistant()).get(f"/api/runs/ask-1/citations/{self.ref}")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["table"], ["Month / Price", "January / 3.52"])
+
+    def test_a_table_is_screened_like_the_passage(self):
+        from unittest.mock import patch
+        from scripts.retrieval.reader import Reader
+
+        read = Reader.table
+        def with_email(reader, ref):
+            return {**read(reader, ref), "text": "Month / Contact\nJanuary / press@eia.example.gov"}
+
+        self.save_table_citation(self.ref, "January / 3.52")
+        with patch.object(Reader, "table", with_email):
+            table = self.client(FakeAssistant()).get(f"/api/runs/ask-1/citations/{self.ref}").json()["table"]
+        self.assertEqual(table, ["Month / Contact", "January / [EMAIL]"])
+
+    def test_a_passage_that_is_not_a_table_row_or_whose_table_cannot_be_read_has_no_table(self):
+        self.saved_plain = CitationTests.saved
+        self.saved_plain(self, cited_run())
+        self.assertNotIn("table", self.client(FakeAssistant()).get("/api/runs/ask-1/citations/P1.1").json())
+
+    def test_an_excluded_publishers_table_is_refused(self):
+        from dataclasses import replace as with_publishers
+
+        self.full = with_publishers(self.full, publishers=frozenset({"eia_news"}))
+        self.save_table_citation(self.ref, "January / 3.52")
+        response = self.client(FakeAssistant()).get(f"/api/runs/ask-1/citations/{self.ref}")
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("3.52", response.text)

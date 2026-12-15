@@ -1,7 +1,7 @@
 // The citation viewer: the passage a citation comes from, as the run saved it, with the quoted words highlighted.
 import { useEffect, useRef, useState } from "react";
 import { fetchCitation } from "./api";
-import { findQuote } from "./quote";
+import { findQuote, quotedRow } from "./quote";
 import type { Citation, CitedPassage } from "./types";
 
 type Loaded = { status: "loading" } | { status: "found"; passage: CitedPassage } | { status: "missing" };
@@ -51,21 +51,44 @@ export function CitationViewer({ askId, citation, onClose }: { askId: string; ci
         </h2>
         {loaded.status === "loading" && <p>Loading the passage…</p>}
         {loaded.status === "missing" && <p className="notice">{MISSING}</p>}
-        {loaded.status === "found" && <Highlighted text={loaded.passage.text} quote={citation.quote} />}
+        {loaded.status === "found" && (loaded.passage.table
+          ? <WholeTable rows={loaded.passage.table} quote={citation.quote} passage={loaded.passage.text} />
+          : <Highlighted text={loaded.passage.text} quote={citation.quote} />)}
       </div>
     </div>
   );
 }
 
-function Highlighted({ text, quote }: { text: string; quote: string }) {
+/** The text with the quote highlighted: a paragraph, or `inline` within a table row. */
+function Highlighted({ text, quote, inline = false }: { text: string; quote: string; inline?: boolean }) {
+  const Wrapper = inline ? "span" : "p";
   const found = findQuote(text, quote);
-  if (!found) return <p className="passage">{text}</p>;
+  if (!found) return <Wrapper className="passage">{text}</Wrapper>;
   const [start, end] = found;
   return (
-    <p className="passage">
+    <Wrapper className="passage">
       {text.slice(0, start)}
       <mark>{text.slice(start, end)}</mark>
       {text.slice(end)}
-    </p>
+    </Wrapper>
+  );
+}
+
+/** A cited table row inside its whole table: one line per row, the cited row marked so its headings and units can be
+ * read around it. A quote found in no row leaves the table unmarked. */
+function WholeTable({ rows, quote, passage }: { rows: string[]; quote: string; passage: string }) {
+  const cited = quotedRow(rows, quote, passage);
+  return (
+    <div className="viewer-table">
+      <table>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i} aria-current={i === cited ? "true" : undefined} className={i === cited ? "cited-row" : undefined}>
+              <td>{i === cited ? <Highlighted text={row} quote={quote} inline /> : row}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

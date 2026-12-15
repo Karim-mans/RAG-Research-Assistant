@@ -65,7 +65,8 @@ def get_run_trace(run_id: str) -> dict:
 @tool
 def inspect_chunk(run_id: str, source_location: str) -> dict:
     """Read a passage's archived source and its neighbours by ref (P2164.page-1.3). An expansion ref (-context,
-    -table, -cellsN) opens the passage it expands."""
+    -table, -cellsN) opens the passage it expands; a -context or -table ref also rebuilds the reading the answer
+    cited (cited_reading)."""
     run = _run(run_id, "inspect_chunk")
     if isinstance(run, dict):
         return run

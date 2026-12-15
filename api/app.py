@@ -38,6 +38,7 @@ from scripts.rag_assistant.research_agent.agent import graph as research_graph
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
 from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
 from scripts.retrieval.index import named_index
+from scripts.retrieval.reader import Reader
 
 from .answer import answer_view, cited_passage, listable, shared_view
 from .config import Settings, from_environment
@@ -340,7 +341,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.get("/api/runs/{ask_id}/citations/{ref}")
     def citation(ask_id: str, ref: str):
         """A passage the answer cited, for the citation viewer; the ref is only the request key."""
-        passage = cited_passage(store.get(ask_id), ref, index.publishers)
+        passage = cited_passage(store.get(ask_id), ref, index.publishers,
+                                Reader(index.archive, index.keywords, index.publishers))
         if passage is None:
             return JSONResponse({"status": "not_found", "message": NO_PASSAGE}, status_code=404)
         return passage
