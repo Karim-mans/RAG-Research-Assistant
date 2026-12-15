@@ -1,7 +1,8 @@
 #!/bin/bash
 # Karim's commands for the AWS site, run on the Mac from the repository root (docs/aws.md walks through them).
 #
-#   deploy/aws/site.sh secrets         store the OpenAI and Cohere keys (from .env, or asked for) in Parameter Store
+#   deploy/aws/site.sh secrets         store the OpenAI and Cohere keys (from .env, or asked for) and the dashboard
+#                                      password (typed) in Parameter Store
 #   deploy/aws/site.sh archive         upload the full archive (kept on the server's private disk, never served)
 #   deploy/aws/site.sh bundle [VER]    pack the public index on the Mac (or reuse packed VER), upload it, serve it,
 #                                      back to the running bundle if the site does not come up healthy on it
@@ -56,7 +57,7 @@ env_value() {  # env_value NAME: NAME's value in the Mac's .env file (quotes rem
   sed -n "s/^$1=//p" "$file" | tail -n 1 | sed -e 's/^["'\'']//' -e 's/["'\'']$//'
 }
 
-secrets() {  # The OpenAI and Cohere keys from the Mac's .env, or pasted if it has none.
+secrets() {  # The OpenAI and Cohere keys from the Mac's .env, or pasted if it has none; the dashboard password, typed.
   local key name variable
   for name in openai-api-key cohere-api-key; do
     variable=$(echo "$name" | tr a-z- A-Z_)
@@ -77,6 +78,14 @@ secrets() {  # The OpenAI and Cohere keys from the Mac's .env, or pasted if it h
   if ! has_parameter visitor-key; then
     openssl rand -hex 32 | tr -d '\n' | put_parameter visitor-key SecureString
     echo "Made and stored a visitor key."
+  fi
+  # The dashboard's password, typed by Karim; the dashboard refuses every request until one is stored.
+  read -rsp "Type the dashboard password (hidden; Enter keeps the stored one): " key && echo
+  if [ -n "$key" ]; then
+    printf %s "$key" | put_parameter dashboard-password SecureString
+    echo "Stored dashboard-password."
+  elif ! has_parameter dashboard-password; then
+    echo "dashboard-password is not stored yet: the dashboard stays locked." >&2
   fi
 }
 
@@ -261,7 +270,7 @@ status() {
     printf '%s: %s\n' "$name" "$(aws ssm get-parameter --name "$prefix/$name" --query Parameter.Value \
       --output text 2>/dev/null || echo 'not published')"
   done
-  for name in openai-api-key cohere-api-key visitor-key; do
+  for name in openai-api-key cohere-api-key visitor-key dashboard-password; do
     printf '%s: %s\n' "$name" "$(has_parameter "$name" && echo stored || echo missing)"
   done
   aws ec2 describe-instances --instance-ids "$(output ServerId)" \

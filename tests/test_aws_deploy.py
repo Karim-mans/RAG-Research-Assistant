@@ -179,6 +179,30 @@ class DeployTests(SiteTest):
         self.assertEqual(self.parameter("image-tag"), served)
 
 
+class SecretsTests(SiteTest):
+    """`site.sh secrets`: the provider keys come from .env, the dashboard password is typed (hidden)."""
+
+    def secrets(self, typed):
+        env_file = self.fake / "env"
+        env_file.write_text("OPENAI_API_KEY=sk-openai\nCOHERE_API_KEY=co-key\n")
+        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
+               "GITHUB_ACTIONS": "true", "RAG_ENV_FILE": str(env_file)}
+        return subprocess.run(["bash", "deploy/aws/site.sh", "secrets"], check=False, cwd=self.repo, env=env,
+                              input=typed, capture_output=True, text=True, timeout=60)
+
+    def test_the_typed_dashboard_password_is_stored_and_never_printed(self):
+        result = self.secrets("a-long-password\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parameter("dashboard-password"), "a-long-password")
+        self.assertNotIn("a-long-password", result.stdout + result.stderr)
+
+    def test_pressing_enter_keeps_the_stored_dashboard_password(self):
+        self.parameter("dashboard-password", "the-old-one")
+        result = self.secrets("\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parameter("dashboard-password"), "the-old-one")
+
+
 class SiteFilesTests(unittest.TestCase):
     def test_everything_the_images_copy_counts_as_a_change_to_the_site(self):
         # A path copied into an image but missing from SITE_FILES would be changed without a deploy.
