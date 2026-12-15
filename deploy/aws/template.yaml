@@ -143,11 +143,11 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration: {NoncurrentDays: 30}
             AbortIncompleteMultipartUpload: {DaysAfterInitiation: 2}
-          # Saved runs and feedback are kept 90 days (the retention rule), so their backups are too.
-          - Id: backups-after-90-days
+          # Each backup already holds up to 90 days of questions (the retention rule), so it is kept only a week.
+          - Id: backups-after-7-days
             Status: Enabled
             Prefix: backups/
-            ExpirationInDays: 90
+            ExpirationInDays: 7
             NoncurrentVersionExpiration: {NoncurrentDays: 1}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy

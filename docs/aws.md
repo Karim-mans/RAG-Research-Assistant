@@ -22,7 +22,7 @@ The template `deploy/aws/template.yaml` describes every AWS piece, and CloudForm
 | Deploy permissions | IAM role `DeployRole` | What a deploy from GitHub may do: only runs on `main` of this repository may take it, and it can push images, upload the server's start-up files, set which images run and restart the site. It cannot read the keys, the bundles or the archive. |
 | Restart command | Systems Manager document `RestartSite` | The one command a deploy may send the server: restart the site's service. Without it, a deploy could run any command on the server. |
 | Heartbeat | systemd timer on the server | Every minute it calls the site's health check through the proxy and, if the site answers, counts one healthy minute in CloudWatch (`deploy/aws/server/heartbeat.sh`). |
-| Daily backup | systemd timer on the server | At 03:00 UTC it copies visitors' saved runs and feedback, and the question log, into the bucket as `backups/DAY/runs.tar.gz` (`deploy/aws/server/backup.sh`). The bucket deletes them after 90 days, the same as the retention rule. |
+| Daily backup | systemd timer on the server | At 03:00 UTC it copies visitors' saved runs and feedback, and the question log, into the bucket as `backups/DAY/runs.tar.gz` (`deploy/aws/server/backup.sh`). The bucket deletes them after 7 days: each already holds up to 90 days of questions, so nothing outlives the 90-day retention rule by more than a week. |
 | Alarms | CloudWatch alarms `SiteDown`, `BackupMissing` and `ServerFailing` | `SiteDown` goes off when no healthy minute has arrived for 10 minutes: a stopped container, a stopped proxy and a dead server all look the same, because each sends nothing. `BackupMissing` goes off when no backup has arrived for 26 hours. `ServerFailing` goes off when AWS's own checks of the machine fail (a hung server or failing hardware). |
 | Alert email | SNS topic `Alerts` | Emails you when an alarm goes off and again when it clears. |
 | Bucket | S3 | Private files: index bundles (`bundles/VERSION/`), the archive (`archive/`), the server's start-up files (`server/`) and the daily backups (`backups/`). It is encrypted, versioned and accepts HTTPS only. |
@@ -42,7 +42,7 @@ Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the
 | Image registries (about 2 GB) | about 0.20 |
 | Parameter Store (standard parameters), Session Manager, CloudFormation, the GitHub sign-in and deploy role | 0 |
 | Three alarms, two custom metrics, the alert emails and about 44,000 metric reports a month (inside the always-free 10 alarms, 10 metrics, 1,000 emails and 1 million requests) | 0 |
-| Backups, a few MB a day kept 90 days | under 0.01 |
+| Backups, a few MB a day kept 7 days | under 0.01 |
 | **AWS total** | **about 20** |
 
 The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. On the Free plan nothing is billed: AWS charges are taken from the $100 credit, which lasts about five months at this rate. The Free plan ends after six months (June 2027) or when the credit is used up, whichever comes first; AWS then suspends the account, and the site with it, until you upgrade to the paid plan, which keeps any credit left. Data sent out to the internet is free up to 100 GB a month.
@@ -134,9 +134,9 @@ To try it: stop the API on the server (`aws ssm start-session --target SERVER_ID
 
 ## Daily backup
 
-Visitors' saved runs and feedback, and the question log, exist only on the data disk, so once a day the server copies them into the bucket. It uses SQLite's own backup, which copies a consistent state while the site keeps running, zips the copies and uploads them as `backups/2026-12-15/runs.tar.gz`. It also runs ten minutes after the server boots and after the timer is first installed, so the first one does not wait for 03:00. The bucket deletes backups after 90 days. A backup that fails, or does not run, sends no report, and after 26 hours the `BackupMissing` alarm emails you.
+Visitors' saved runs and feedback, and the question log, exist only on the data disk, so once a day the server copies them into the bucket. It uses SQLite's own backup, which copies a consistent state while the site keeps running, zips the copies and uploads them (it fails, and so reports nothing, until the site has made its run store) as `backups/2026-12-15/runs.tar.gz`. It also runs ten minutes after the server boots and after the timer is first installed, so the first one does not wait for 03:00. The bucket deletes backups after 7 days. A backup that fails, or does not run, sends no report, and after 26 hours the `BackupMissing` alarm emails you.
 
-The stack update in "Alerts when the site is down" also adds this backup's permission, its 90-day rule and its alarm. A deploy then brings the backup timer to the server, and the first backup follows ten minutes later.
+The stack update in "Alerts when the site is down" also adds this backup's permission, its 7-day rule and its alarm. A deploy then brings the backup timer to the server, and the first backup follows ten minutes later.
 
 **To restore** (onto a new data disk, or to undo damage), pick a day from the bucket's `backups/` folder in the S3 console and run on the server:
 

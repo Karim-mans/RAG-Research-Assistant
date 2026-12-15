@@ -40,13 +40,14 @@ class BackupTests(unittest.TestCase):
         runs.mkdir(parents=True)
         return runs
 
-    def run_script(self, script, *args, data):
+    def run_script(self, script, *args, data, check=True):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_BUCKET": "site-bucket", "RAG_DATA": str(data)}
         result = subprocess.run(["bash", str(SERVER / script), *args], env=env, capture_output=True, text=True,
                                 timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
+        if check:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return result
 
     def log(self):
         return (self.fake / "log").read_text().splitlines()
@@ -89,13 +90,28 @@ class BackupTests(unittest.TestCase):
 
     def test_a_failed_upload_reports_no_backup(self):
         runs = self.disk("data")
-        sqlite3.connect(runs / "runs.sqlite3").close()
+        sqlite3.connect(runs / "runs.sqlite3").execute("CREATE TABLE runs (x)").connection.commit()
         (self.fake / "bucket").write_text("not a folder, so the upload fails")
-        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
-               "RAG_BUCKET": "site-bucket", "RAG_DATA": str(runs.parent)}
-        result = subprocess.run(["bash", str(SERVER / "backup.sh")], env=env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(self.run_script("backup.sh", data=runs.parent, check=False).returncode, 0)
         self.assertFalse([line for line in self.log() if line.startswith("cloudwatch")])
+
+    def test_no_run_store_yet_is_a_failed_backup_and_creates_nothing(self):
+        runs = self.disk("data")
+        self.assertNotEqual(self.run_script("backup.sh", data=runs.parent, check=False).returncode, 0)
+        self.assertEqual(list(runs.iterdir()), [])
+        self.assertFalse((self.fake / "log").exists())
+
+    def test_a_backup_without_a_run_store_changes_nothing_on_restore(self):
+        (self.fake / "bucket" / "backups" / "2026-01-01").mkdir(parents=True)
+        empty = self.root / "empty"
+        empty.mkdir()
+        subprocess.run(["tar", "-czf", str(self.fake / "bucket" / "backups" / "2026-01-01" / "runs.tar.gz"), "-C",
+                        str(empty), "."], check=True)
+        runs = self.disk("data")
+        (runs / "runs.sqlite3").write_text("live")
+        self.assertNotEqual(self.run_script("restore.sh", "2026-01-01", data=runs.parent, check=False).returncode, 0)
+        self.assertEqual((runs / "runs.sqlite3").read_text(), "live")
+        self.assertFalse([line for line in self.log() if line.startswith(("docker", "systemctl"))])
 
 
 if __name__ == "__main__":

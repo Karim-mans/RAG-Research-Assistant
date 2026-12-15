@@ -11,6 +11,7 @@ test("says what is logged, what is not kept, why there is a visitor ID, and for 
   expect(page).toHaveTextContent(/daily limit/i);
   expect(page).toHaveTextContent(/90 days/i);
   expect(page).toHaveTextContent(/counts only/i);
+  expect(page).toHaveTextContent(/backups are deleted after a further 7 days/i);
   expect(page).toHaveTextContent(/shared answers stay up after that/i);
 });
 

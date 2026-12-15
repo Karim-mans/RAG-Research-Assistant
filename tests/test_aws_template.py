@@ -61,11 +61,11 @@ class TemplateTests(unittest.TestCase):
         backup = (DEPLOY / "server" / "backup.sh").read_text()
         self.assertIn('"s3://$RAG_BUCKET/backups/$day/runs.tar.gz"', backup)
 
-    def test_backups_are_kept_90_days_and_a_missed_one_raises_an_alarm(self):
+    def test_backups_are_kept_a_week_and_a_missed_one_raises_an_alarm(self):
         resources = _template()["Resources"]
         rules = resources["Bucket"]["Properties"]["LifecycleConfiguration"]["Rules"]
         (rule,) = [r for r in rules if r.get("Prefix") == "backups/"]
-        self.assertEqual(rule["ExpirationInDays"], 90)
+        self.assertEqual(rule["ExpirationInDays"], 7)
         alarm = resources["BackupMissing"]["Properties"]
         self.assertIn(f"--namespace {alarm['Namespace']} --metric-name {alarm['MetricName']}",
                       (DEPLOY / "server" / "backup.sh").read_text())

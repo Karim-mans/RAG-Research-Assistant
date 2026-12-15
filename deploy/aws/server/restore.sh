@@ -14,6 +14,7 @@ trap 'rm -rf "$work"' EXIT
 aws s3 cp --only-show-errors "s3://$RAG_BUCKET/backups/$day/runs.tar.gz" "$work/runs.tar.gz"
 mkdir "$work/runs"
 tar -xzf "$work/runs.tar.gz" -C "$work/runs"
+[ -s "$work/runs/runs.sqlite3" ] || { echo "backups/$day/ holds no run store; nothing changed." >&2; exit 1; }
 
 docker compose --project-name rag-assistant stop api
 aside="$runs/replaced-$(date -u +%Y%m%dT%H%M%SZ)"

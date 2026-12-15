@@ -1,6 +1,8 @@
 #!/bin/bash
 # Once a day (rag-backup.timer): copy visitors' saved runs and feedback, and the question log, off the server, to
-# s3://BUCKET/backups/DAY/runs.tar.gz. The bucket deletes backups after 90 days (template.yaml), the retention rule.
+# s3://BUCKET/backups/DAY/runs.tar.gz. The bucket deletes backups after 7 days (template.yaml), so nothing outlives
+# the 90-day retention rule by more than a week. It runs as the API's user (rag-backup.service), so any file SQLite
+# creates beside the live databases stays writable by the API.
 # Each success counts one backup in CloudWatch; the BackupMissing alarm emails when none has arrived for 26 hours.
 set -euo pipefail
 
@@ -9,11 +11,18 @@ runs=${RAG_DATA:-/data}/runs
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Nothing to back up until the API has made its run store; failing here leaves the alarm to say so.
+[ -s "$runs/runs.sqlite3" ] || { echo "No run store in $runs yet." >&2; exit 1; }
+
 # SQLite's own backup copies a consistent state while the API keeps writing; a plain file copy might not.
 mkdir "$work/runs"
 for database in "$runs"/*.sqlite3; do
-  python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).backup(sqlite3.connect(sys.argv[2]))' \
-    "$database" "$work/runs/$(basename "$database")"
+  python3 - "$database" "$work/runs/$(basename "$database")" <<'PY'
+import sqlite3, sys
+source, copy = sqlite3.connect(sys.argv[1]), sqlite3.connect(sys.argv[2])
+source.backup(copy)
+copy.close(), source.close()
+PY
 done
 tar -czf "$work/runs.tar.gz" -C "$work/runs" .
 
