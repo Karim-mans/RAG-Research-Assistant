@@ -8,8 +8,9 @@ by default events.sqlite3 beside the run store.
 RAG_API_VISITOR_KEY is the secret that keys anonymised visitor IDs (api/visitors.py); it belongs in the server's
 secrets, never in a file in the repo. The public index refuses to start without it; on the full index (local use)
 each process makes its own, so IDs then last only until a restart.
-RAG_API_BUNDLE_ROOT, on the server, serves the public index from the bundle installed there (scripts/deploy) rather
-than from data/; RAG_API_ARCHIVE is then the full archive on the private disk, which lookups by reference read.
+RAG_API_BUNDLE_ROOT serves the public index from the bundle activated there (scripts/deploy), never from data/, and is
+required with the public index; RAG_API_ARCHIVE is then the full archive on the private disk, which lookups by
+reference read.
 RAG_API_DASHBOARD_PASSWORD is the dashboard's password (api/dashboard.py), held in the server's secrets; unset, the
 dashboard refuses every request.
 RAG_API_SPEND_CAP_USD is the global daily spend cap in dollars (api/spend.py), $2 by default.
@@ -56,6 +57,10 @@ class Settings:
         # The public site counts returning visitors and limits each one per day, so its IDs must outlive a restart.
         if self.index == "public" and not self.visitor_key:
             raise ValueError("RAG_API_VISITOR_KEY must be set when serving the public index.")
+        # The daily run rebuilds the public index under data/ before its checks, so serving it from there would show
+        # visitors a run that has not passed them; only an activated bundle changes what is served.
+        if self.index == "public" and not self.bundle_root:
+            raise ValueError("The public index is served only from a bundle: set RAG_API_BUNDLE_ROOT.")
         if self.bundle_root and self.index != "public":
             raise ValueError("A bundle holds the public index: set RAG_API_INDEX=public with RAG_API_BUNDLE_ROOT.")
 

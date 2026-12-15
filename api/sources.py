@@ -25,9 +25,8 @@ def latest_releases(index: SearchIndex) -> dict[str, str]:
     """Each publisher's latest release date in the keyword index being searched, read on every request.
 
     That index is the one visitors search, so the dates match what they can find; the daily run records the same
-    date as `latest_release` in its coverage. Served from a bundle, the index changes only at a run's switch step,
-    so a failed run leaves the dates as they were. (An API pointed at the public index under data/ sees a run's
-    rebuilt keyword index from its public_index step on, before the checks.) Empty until an index is built.
+    date as `latest_release` in its coverage. The public index is served only from a bundle (api/config.py), which
+    changes only at a run's switch step, so a failed run leaves the dates as they were. Empty until an index is built.
     """
     if not index.keywords.is_file():
         return {}
