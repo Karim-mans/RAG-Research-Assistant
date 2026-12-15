@@ -1,0 +1,109 @@
+# Running the site on AWS
+
+This guide takes the site from your Mac to one private server on AWS. Only you can reach it, through a tunnel from your Mac. Each step says whether you do it or the code does. Nothing here calls a paid model API, except that answering questions on the finished site does, like on the Mac.
+
+## What gets built, and why
+
+The template `deploy/aws/template.yaml` describes every AWS piece, and CloudFormation creates them all together as one *stack*. Deleting the stack removes them again, except the data disk and the bucket, which are kept on purpose (see the end).
+
+| Piece | AWS name | What it does |
+| --- | --- | --- |
+| Server | EC2 instance | A rented Linux computer. It runs the same two containers as `deploy/compose.yaml` on the Mac: Caddy serves the page and the API answers. |
+| System disk | EBS volume, 16 GB | Linux, Docker, the app images and a 2 GB swap file (memory overflow on disk). It can be thrown away and rebuilt. |
+| Data disk | EBS volume, 20 GB | The index bundles, the full archive (needed for lookups and later for daily ingestion, never served whole), and visitors' saved runs and feedback. It is separate so that the server can be replaced without losing them. |
+| Network | VPC, subnet, internet gateway | A private network for the server, with a route out to the internet. |
+| Firewall | Security group | It lets **nothing in**: no web port and no SSH port. The server can still connect out to OpenAI, Cohere and AWS. |
+| Public address | Public IPv4 | The server's address for connecting out. Nothing can come in through it, because of the firewall. |
+| Tunnel | Systems Manager Session Manager | `deploy/aws/site.sh tunnel` forwards `localhost:8080` on your Mac to the server over AWS's own connection. This is also how the server is administered, so there are no SSH keys to lose. |
+| Keys | Systems Manager Parameter Store | The OpenAI, Cohere and visitor keys, stored encrypted under `/rag-assistant/`. You enter them with `deploy/aws/site.sh secrets`, not through the template, because CloudFormation cannot create encrypted parameters and anything in a template is readable by anyone who can see the stack. The server reads them at start. They are never in the repo, the template, the images or the logs. |
+| Server permissions | IAM role | The server may read its own bucket folders, its own images and its own parameters, and nothing else. |
+| Image registries | ECR, two repositories | The built API and proxy images, tagged with the commit they came from. Only the last 10 are kept. |
+| Bucket | S3 | Private files: index bundles (`bundles/VERSION/`), the archive (`archive/`) and the server's start-up files (`server/`). It is encrypted, versioned and accepts HTTPS only. |
+
+**How the server starts.** On its first boot the server installs Docker, formats and mounts the data disk, and installs a service called `rag-assistant`. At every boot that service fetches `server/` from the bucket and runs `deploy/aws/server/start.sh`. The script reads which image tag and which index bundle to serve from Parameter Store, fetches anything missing, installs the bundle (which is checked against its manifest first), and starts the containers. Until the start-up files, the images, the bundle and the keys are all published, it fails and the service retries every two minutes, so the server comes up on its own once the last of the steps below is done.
+
+## Cost
+
+Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the AWS Price List on 2026-12-14. A month is 730 hours.
+
+| Piece | Monthly (USD) |
+| --- | --- |
+| Server, t4g.small (2 vCPU, 2 GB, ARM, on the Free plan's list), $0.0172 an hour | 12.56 |
+| Disks, 16 + 20 GB gp3 at $0.0836 per GB | 3.01 |
+| Public IPv4 address, $0.005 an hour | 3.65 |
+| Bucket (about 8 GB: two bundles and the archive) | about 0.20 |
+| Image registries (about 2 GB) | about 0.20 |
+| Parameter Store (standard parameters), Session Manager, CloudFormation | 0 |
+| **AWS total** | **about 20** |
+
+The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. On the Free plan nothing is billed: AWS charges are taken from the $100 credit, which lasts about five months at this rate. The Free plan ends after six months (June 2027) or when the credit is used up, whichever comes first; AWS then suspends the account, and the site with it, until you upgrade to the paid plan, which keeps any credit left. Data sent out to the internet is free up to 100 GB a month.
+
+Sizes on the Free plan's list in Stockholm: t4g.micro and t3.micro (1 GB, too small), t4g.small (chosen), t3.small (Intel, 2 GB, $0.0216 an hour, $15.77 a month), c7i-flex.large (Intel, 4 GB, $0.0908 an hour, $66.26 a month) and m7i-flex.large (8 GB). The API holds about 1.75 GB once the index is loaded (`docs/usage.md`), so 2 GB is tight; the swap file is the cushion. Measured on the Mac on 2026-12-14 with the real bundle (217,504 passages) in a container capped at 1.4 GB, about what a t4g.small leaves after Linux and Docker: the API loaded and passed its health check in about a minute, using some swap, and 30 vector searches took a median of 37 ms (worst 1.2 s, the first). Memory during paid runs was not measured. If it proves too small, change `InstanceType` to c7i-flex.large and update the stack (the data disk is kept).
+
+## Your steps before the first deploy
+
+You already have the AWS account (a project in the new AWS experience) and the `rag-deploy` profile on the Mac. Approving GitHub's access to AWS comes later, with automatic deploys.
+
+1. **Check the Region.** In AWS Settings, open View all projects > Overview > Additional Info > Region. It should say Stockholm (eu-north-1).
+2. **Add a budget alert.** In the AWS Billing and Cost Management console, open Budgets > Create budget and use the monthly cost budget template. Set it to $25 and enter your email. AWS then emails you at 85% and 100% of the amount, and if the forecast goes over. The first two budgets are free.
+3. **Install the Session Manager plugin** for the AWS CLI, which the tunnel needs:
+   ```bash
+   brew install --cask session-manager-plugin
+   ```
+4. **Sign in** if the CLI session has expired:
+   ```bash
+   aws login --profile rag-deploy
+   ```
+
+## First deploy
+
+All commands run from the repository root on the Mac. In a worktree (a second checkout of the repo, such as `~/RAG_project-aws03`), point the scripts at the main checkout's data first, because only that checkout has `data/`:
+
+```bash
+export RAG_DATA_DIR=~/RAG_project/data
+```
+
+1. **Create the stack** (about 5 minutes). It needs `CAPABILITY_IAM`, because it creates the server's role. While it runs, open the CloudFormation console in Stockholm, choose the `rag-assistant` stack and its Events tab: each piece appears as it is created, and a failure names the piece and the reason. The Resources tab then lists everything it made, and the Outputs tab the names the scripts below read.
+   ```bash
+   aws cloudformation deploy --profile rag-deploy --region eu-north-1 --stack-name rag-assistant --template-file deploy/aws/template.yaml --capabilities CAPABILITY_IAM
+   ```
+2. **Store the keys.** The script reads the OpenAI and Cohere keys from the main checkout's `.env` (or asks for them, without showing what you type, if it has none), stores them encrypted in Parameter Store, and makes the visitor key itself. Keys are not built into the image: anyone who can pull an image can read every file in it, and an image cannot change its keys without a rebuild.
+   ```bash
+   deploy/aws/site.sh secrets
+   ```
+3. **Upload the archive** (about 434 MB):
+   ```bash
+   deploy/aws/site.sh archive
+   ```
+4. **Publish the public index bundle.** This packs and checks the bundle on the Mac (about 35 minutes and 3.8 GB in `~/rag-bundles`), uploads it and marks it as the one to serve. `deploy/aws/site.sh bundle VERSION` publishes a bundle already packed in `~/rag-bundles` without packing again.
+   ```bash
+   deploy/aws/site.sh bundle
+   ```
+5. **Publish the images.** This builds both images for the server's chip, pushes them and marks them as the ones to run. Commit first, because the images are tagged with the commit.
+   ```bash
+   deploy/aws/site.sh images
+   ```
+6. **Start it.** The server retries on its own every two minutes, but this starts it now and waits. Loading the index takes about 6 minutes.
+   ```bash
+   deploy/aws/site.sh restart
+   ```
+7. **Open the site.** Keep this running and open http://localhost:8080.
+   ```bash
+   deploy/aws/site.sh tunnel
+   ```
+
+If Docker's push fails with `EOF` or an upload with `socket is closed`, the Mac's network is dropping IPv6 connections to AWS (seen on 2026-12-15). Turn IPv6 off for Wi-Fi while pushing (`networksetup -setv6off Wi-Fi`, then `networksetup -setv6automatic Wi-Fi`) and run the step again; images already in the registry are skipped.
+
+`deploy/aws/site.sh status` shows the published image and bundle, whether each key is stored (never its value), and whether the server is running.
+
+## Checks after the first deploy
+
+- The page opens through the tunnel and a question is answered end to end.
+- Nothing answers from the internet: the security group has no inbound rule (`aws ec2 describe-security-groups`), so the server's public address answers on no port.
+- Keys are absent from the repo, the images (`docker history`, `docker inspect`) and the container logs (`docker compose logs` on the server, through `aws ssm start-session`).
+- The served index is the bundle (`python -m scripts.deploy status --root /srv/rag/index` in the API container), with no Bank of England passages; the archive sits on the private disk and is only read by lookups that refuse non-public publishers.
+
+## Stopping and deleting
+
+- To pause the server bill, stop the instance in the EC2 console. You still pay for the disks while it is stopped (about $4 a month). The address is given back on stop and a new one is assigned on start, which does not matter here because nothing connects to it.
+- Deleting the stack removes everything except the data disk and the bucket, which are kept because the disk holds the only copy of visitors' runs and feedback. Delete those two by hand only when you are sure you no longer need them.

@@ -158,6 +158,8 @@ curl http://127.0.0.1/api/health
 
 **Memory and machine size** (measured 2026-12-14 with the API image and the real public index, 217,504 passages, no paid calls): the API process holds 1.65 GiB once its collection is loaded (peak 1.74 GB while loading, about 6 minutes from a bind mount on the Mac), and its first keyword searches add about 0.1 GiB. Runs in flight were not measured, as they make paid calls. With the proxy, Docker and the operating system that leaves too little headroom on 2 GiB, so the recommended size is the cheapest 4 GiB machine (2 vCPUs, for example t4g.medium if the image is built for ARM, otherwise t3.medium); confirm with a few runs in flight before choosing.
 
+**On AWS.** `deploy/aws/template.yaml` creates the server, its separate data disk, a private bucket and image registries, and a role that can read only those; the firewall lets nothing in and the site is reached through a Session Manager tunnel. `deploy/aws/site.sh` publishes keys, the archive, a bundle and the images from the Mac, and the server's start-up service (`deploy/aws/server/start.sh`) fetches and serves them. [Guide and costs](aws.md)
+
 **Model gateway.** With the `gateway` profile and `RAG_GATEWAY_URL=http://gateway:4000`, every model call goes through a self-hosted LiteLLM gateway that holds the provider keys and costs each call; without them the API calls OpenAI and Cohere itself. See [gateway.md](gateway.md).
 
 CI runs these steps on every push (the `production-image` job), and a tagged release waits for them.
