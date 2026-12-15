@@ -13,13 +13,13 @@ Parameters:
     Description: The server size (see Sizes). t4g is an ARM chip like the Mac's; the others are Intel.
   DataVolumeSize:
     Type: Number
-    Default: 30
+    Default: 20
     MinValue: 15
     MaxValue: 200
     Description: GB on the data disk (two index bundles, a bundle download, the archive, saved runs and feedback).
   SystemVolumeSize:
     Type: Number
-    Default: 20
+    Default: 16
     MinValue: 12
     MaxValue: 100
     Description: GB on the system disk (Linux, Docker and the app images).

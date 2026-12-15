@@ -9,8 +9,8 @@ The template `deploy/aws/template.yaml` describes every AWS piece, and CloudForm
 | Piece | AWS name | What it does |
 | --- | --- | --- |
 | Server | EC2 instance | A rented Linux computer. It runs the same two containers as `deploy/compose.yaml` on the Mac: Caddy serves the page and the API answers. |
-| System disk | EBS volume, 20 GB | Linux, Docker and the app images. It can be thrown away and rebuilt. |
-| Data disk | EBS volume, 30 GB | The index bundles, the full archive (needed for lookups and later for daily ingestion, never served whole), and visitors' saved runs and feedback. It is separate so that the server can be replaced without losing them. |
+| System disk | EBS volume, 16 GB | Linux, Docker, the app images and a 2 GB swap file (memory overflow on disk). It can be thrown away and rebuilt. |
+| Data disk | EBS volume, 20 GB | The index bundles, the full archive (needed for lookups and later for daily ingestion, never served whole), and visitors' saved runs and feedback. It is separate so that the server can be replaced without losing them. |
 | Network | VPC, subnet, internet gateway | A private network for the server, with a route out to the internet. |
 | Firewall | Security group | It lets **nothing in**: no web port and no SSH port. The server can still connect out to OpenAI, Cohere and AWS. |
 | Public address | Public IPv4 | The server's address for connecting out. Nothing can come in through it, because of the firewall. |
@@ -28,24 +28,24 @@ Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the
 
 | Piece | Monthly (USD) |
 | --- | --- |
-| Server, t4g.medium (2 vCPU, 4 GB, ARM), $0.0344 an hour | 25.11 |
-| Disks, 20 + 30 GB gp3 at $0.0836 per GB | 4.18 |
+| Server, t4g.small (2 vCPU, 2 GB, ARM, on the Free plan's list), $0.0172 an hour | 12.56 |
+| Disks, 16 + 20 GB gp3 at $0.0836 per GB | 3.01 |
 | Public IPv4 address, $0.005 an hour | 3.65 |
 | Bucket (about 8 GB: two bundles and the archive) | about 0.20 |
 | Image registries (about 2 GB) | about 0.20 |
 | Parameter Store (standard parameters), Session Manager, CloudFormation | 0 |
-| **AWS total** | **about 33** |
+| **AWS total** | **about 20** |
 
-The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. Your project's $100 Free plan credit pays the AWS part for roughly the first three months. Data sent out to the internet is free up to 100 GB a month.
+The model APIs come on top of this. The site stops answering for the day once visitors' calls reach the daily cap (`RAG_API_SPEND_CAP_USD`, $2), so the API cost is at most about $60 a month and in practice much less. On the Free plan nothing is billed: AWS charges are taken from the $100 credit, which lasts about five months at this rate. The Free plan ends after six months (June 2027) or when the credit is used up, whichever comes first; AWS then suspends the account, and the site with it, until you upgrade to the paid plan, which keeps any credit left. Data sent out to the internet is free up to 100 GB a month.
 
-Other sizes: t3.medium (Intel, 4 GB) costs $0.0432 an hour, $31.54 a month. c7i-flex.large (Intel, 4 GB, on the Free plan's list) costs $0.0908 an hour, $66.26 a month. The app needs about 2 GB of memory (measured, `docs/usage.md`), so 2 GB sizes are too small.
+Sizes on the Free plan's list in Stockholm: t4g.micro and t3.micro (1 GB, too small), t4g.small (chosen), t3.small (Intel, 2 GB, $0.0216 an hour, $15.77 a month), c7i-flex.large (Intel, 4 GB, $0.0908 an hour, $66.26 a month) and m7i-flex.large (8 GB). The API holds about 1.75 GB once the index is loaded (`docs/usage.md`), so 2 GB is tight; the swap file is the cushion. If it proves too small, change `InstanceType` to c7i-flex.large and update the stack (the data disk is kept).
 
 ## Your steps before the first deploy
 
 You already have the AWS account (a project in the new AWS experience) and the `rag-deploy` profile on the Mac. Approving GitHub's access to AWS comes later, with automatic deploys.
 
 1. **Check the Region.** In AWS Settings, open View all projects > Overview > Additional Info > Region. It should say Stockholm (eu-north-1).
-2. **Add a budget alert.** In the AWS Billing and Cost Management console, open Budgets > Create budget and use the monthly cost budget template. Set it to $40 and enter your email. AWS then emails you at 85% and 100% of the amount, and if the forecast goes over. The first two budgets are free.
+2. **Add a budget alert.** In the AWS Billing and Cost Management console, open Budgets > Create budget and use the monthly cost budget template. Set it to $25 and enter your email. AWS then emails you at 85% and 100% of the amount, and if the forecast goes over. The first two budgets are free.
 3. **Install the Session Manager plugin** for the AWS CLI, which the tunnel needs:
    ```bash
    brew install --cask session-manager-plugin
@@ -59,7 +59,7 @@ You already have the AWS account (a project in the new AWS experience) and the `
 
 All commands run from the repository root on the Mac.
 
-1. **Create the stack** (about 5 minutes). It needs `CAPABILITY_IAM`, because it creates the server's role.
+1. **Create the stack** (about 5 minutes). It needs `CAPABILITY_IAM`, because it creates the server's role. While it runs, open the CloudFormation console in Stockholm, choose the `rag-assistant` stack and its Events tab: each piece appears as it is created, and a failure names the piece and the reason. The Resources tab then lists everything it made, and the Outputs tab the names the scripts below read.
    ```bash
    aws cloudformation deploy --profile rag-deploy --region eu-north-1 --stack-name rag-assistant --template-file deploy/aws/template.yaml --capabilities CAPABILITY_IAM
    ```
