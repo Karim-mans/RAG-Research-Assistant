@@ -117,11 +117,11 @@ class ApiCase(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
 
-    def client(self, answer, today=None, spend=None, **settings):
+    def client(self, answer, today=None, spend=None, mcp_search=None, **settings):
         settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2,
                                "visitor_key": "test-visitor-key", **settings})
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}",
-                         today=today, spend=spend)
+                         today=today, spend=spend, mcp_search=mcp_search)
         return self.enterContext(TestClient(app))
 
     def public(self):
