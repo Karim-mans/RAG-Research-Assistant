@@ -97,6 +97,16 @@ bundle() {  # bundle [VERSION]: publish a bundle already packed into the store, 
   echo "Published bundle $version; run: deploy/aws/site.sh restart"
 }
 
+push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless the tag is already there.
+  local repository=$(output "$1")
+  # Tags cannot be overwritten (the registries are immutable), so a commit already pushed is skipped.
+  if aws ecr describe-images --repository-name "${repository#*/}" --image-ids "imageTag=$3" >/dev/null 2>&1; then
+    echo "${repository#*/}:$3 is already pushed."
+    return
+  fi
+  docker buildx build --platform "$4" -f "$2" -t "$repository:$3" --push .
+}
+
 images() {
   local tag platform
   if [ -n "$(git status --porcelain -- api scripts web deploy evals sources.json pyproject.toml uv.lock)" ]; then
@@ -106,8 +116,8 @@ images() {
   tag=$(git rev-parse --short=12 HEAD)
   platform=$(output Architecture)
   aws ecr get-login-password | docker login --username AWS --password-stdin "$(output ApiRepository | cut -d/ -f1)"
-  docker buildx build --platform "$platform" -f deploy/api.Dockerfile -t "$(output ApiRepository):$tag" --push .
-  docker buildx build --platform "$platform" -f deploy/proxy.Dockerfile -t "$(output ProxyRepository):$tag" --push .
+  push_image ApiRepository deploy/api.Dockerfile "$tag" "$platform"
+  push_image ProxyRepository deploy/proxy.Dockerfile "$tag" "$platform"
   server_files
   printf %s "$tag" | put_parameter image-tag String
   echo "Published images $tag; run: deploy/aws/site.sh restart"
