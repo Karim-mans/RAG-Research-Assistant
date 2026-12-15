@@ -122,7 +122,7 @@ serve_bundle() {
     echo "Serving bundle $version."
     return
   fi
-  if [ -n "$running" ]; then
+  if [ -n "$running" ] && [ "$running" != "$version" ]; then
     echo "The site never became healthy on bundle $version; going back to $running." >&2
     printf %s "$running" | put_parameter bundle-version String
     restart || echo "The previous bundle did not start either; the site is down." >&2

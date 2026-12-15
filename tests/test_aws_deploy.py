@@ -238,6 +238,10 @@ class BundleTests(SiteTest):
         self.assertEqual(self.parameter("bundle-version"), "v2")
         self.assertEqual([line for line in self.log() if line.startswith("restart")], [])
 
+    def test_with_no_previous_bundle_rolling_back_changes_nothing(self):
+        self.assertNotEqual(self.site("rollback-bundle").returncode, 0)
+        self.assertEqual((self.parameter("bundle-version"), self.log()), ("v1", []))
+
     def test_rolling_the_bundle_back_twice_returns_to_where_it_started(self):
         self.assertEqual(self.bundle("v2").returncode, 0)
         self.assertEqual(self.site("rollback-bundle").returncode, 0)

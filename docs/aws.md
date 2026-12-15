@@ -134,7 +134,7 @@ To go back to the bundle that was serving before:
 deploy/aws/site.sh rollback-bundle
 ```
 
-The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back needs no download. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
+The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back usually needs no download. After a failed `bundle`, the previous one recorded is still the last good one before it, which the server may have removed; it is then downloaded again from the bucket. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
 
 ## Alerts when the site is down
 
@@ -171,7 +171,7 @@ It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (no
 - Keys are absent from the repo, the images (`docker history`, `docker inspect`) and the container logs (`docker compose logs` on the server, through `aws ssm start-session`).
 - A merge to `main` that changes the site is live without manual steps; a deliberately broken image fails the `Deploy` run and the previous version is serving afterwards; `rollback` is tried once.
 - A backup appears in the bucket's `backups/` folder, and `restore.sh` of that day brings back saved runs and feedback.
-- `site.sh bundle` puts a new bundle live and `rollback-bundle` goes back to the previous one, each tried once, with no down email.
+- `site.sh bundle` puts a new bundle live and `rollback-bundle` goes back to the previous one, each tried once; the health check fails only while the API reloads, and `rollback-bundle` sends no down email.
 - Stopping the API container emails you within about 10 minutes, and starting it again sends the "OK" email.
 - The served index is the bundle (`python -m scripts.deploy status --root /srv/rag/index` in the API container), with no Bank of England passages; the archive sits on the private disk and is only read by lookups that refuse non-public publishers.
 
