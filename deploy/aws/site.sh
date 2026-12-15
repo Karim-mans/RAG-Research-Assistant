@@ -51,8 +51,13 @@ put_parameter() {  # put_parameter NAME TYPE: the value comes on standard input.
     --value "file:///dev/stdin" >/dev/null
 }
 
-get_parameter() {  # A String parameter's value, or nothing if it was never set.
-  aws ssm get-parameter --name "$(output ParameterPrefix)/$1" --query Parameter.Value --output text 2>/dev/null || true
+get_parameter() {  # A String parameter's value, or nothing if it was never set. Any other failure is an error.
+  local errors status=0
+  errors=$(mktemp)
+  aws ssm get-parameter --name "$(output ParameterPrefix)/$1" --query Parameter.Value --output text 2>"$errors" ||
+    grep -q ParameterNotFound "$errors" || { cat "$errors" >&2; status=1; }
+  rm -f "$errors"
+  return "$status"
 }
 
 has_parameter() {
@@ -127,10 +132,11 @@ bundle() {  # bundle [VERSION]: publish a bundle already packed into the store, 
 # Like a deploy: the API restarts onto the new bundle (the site is down while it loads), and if it never passes its
 # health check the bundle that was running, still installed on the server, is served again.
 serve_bundle() {
-  local version=$1 running
+  local version=$1 running images
   running=$(get_parameter bundle-version)
+  images=$(get_parameter image-tag)
   printf %s "$version" | put_parameter bundle-version String
-  if [ -z "$(get_parameter image-tag)" ]; then  # The first deploy: the server starts once the images are published.
+  if [ -z "$images" ]; then  # The first deploy: the server starts once the images are published.
     echo "Published bundle $version; it is served once the images are published."
     return
   fi

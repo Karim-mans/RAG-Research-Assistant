@@ -209,6 +209,13 @@ class ServerFileTests(unittest.TestCase):
         self.assertLess(script.index("docker compose stop api"), script.index("scripts.deploy install"))
         self.assertLess(script.index('rm -rf "${data:?}"/index/.incoming-*'), script.index("bundle.tar"))
 
+    def test_only_the_running_and_the_rollback_images_are_kept(self):
+        # Each deploy pulls about 1.2 GB onto a 16 GB system disk; a dangling-only prune let it fill (2026-12-15).
+        script = (DEPLOY / "server" / "start.sh").read_text()
+        self.assertIn("previous-image-tag", script)
+        self.assertRegex(script, r"docker rmi")
+        self.assertLess(script.index("docker compose up"), script.index("docker rmi"))
+
     def test_the_server_publishes_only_the_web_ports_and_builds_nothing(self):
         text = (DEPLOY / "server" / "compose.server.yaml").read_text()
         self.assertIn('ports: !override\n      - "80:80"\n      - "443:443"\n', text)
