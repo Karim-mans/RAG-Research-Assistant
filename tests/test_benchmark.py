@@ -58,15 +58,16 @@ class SourcePackTest(unittest.TestCase):
     """Drafting picks its sources by ref from a tiny corpus written to a temporary folder."""
 
     def test_sources_are_refs_and_the_drafting_model_sees_no_summary_line(self):
-        from contextlib import closing
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from evals.benchmarks.draft import source_pack
-        from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
+        from scripts.retrieval.corpus import Passage, save_corpus
+        from scripts.retrieval.reader import Reader
 
         def passage(document, snapshot, position, text):
             meta = {"snapshot_id": snapshot, "source_id": document.split(":")[0], "document_id": document,
-                    "title": f"Title {snapshot}", "published_on": "2026-05-01"}
+                    "title": f"Title {snapshot}", "published_on": "2026-05-01",
+                    "canonical_url": f"https://example.org/{snapshot}"}
             return Passage(f"{document}:{snapshot}:hash:{position}", text, meta)
 
         path = Path(self.enterContext(TemporaryDirectory())) / "eia.passages.sqlite3"
@@ -74,15 +75,16 @@ class SourcePackTest(unittest.TestCase):
             passage("eia_news:1", 33, "1", "Stocks\nEIA · 1 May 2026\nSummary: Stocks fell sharply.\n\nStocks fell 2 percent."),
             passage("bls:cpi", 2164, "page-1.3", "CPI\nBLS · 12 May 2026\n\nAll items rose 3.0 percent."),
         ])
-        db = self.enterContext(closing(open_corpus(path)))
+        # Drafting reads through the reader, here resolving refs in the corpus (no keyword index, no snapshots read).
+        reader = Reader(path.with_name("eia.sqlite3"), keywords=None, corpus=path)
 
-        pack = source_pack(db, ["P33.1", "P2164.page-1.3"])
+        pack = source_pack(reader, ["P33.1", "P2164.page-1.3"])
         self.assertEqual({label: s["key"] for label, s in pack.items()},
                          {"S1": "eia_news:1:33:hash:1", "S2": "bls:cpi:2164:hash:page-1.3"})
         self.assertEqual(pack["S1"]["text"], "Stocks EIA · 1 May 2026 Stocks fell 2 percent.")
         self.assertNotIn("Summary", pack["S1"]["original"])
         # The old snapshot:suffix selector is refused with the ref it means.
         with self.assertRaisesRegex(ValueError, r"P33\.1"):
-            source_pack(db, ["33:1", "P2164.page-1.3"])
+            source_pack(reader, ["33:1", "P2164.page-1.3"])
         with self.assertRaisesRegex(ValueError, "No archived passage for P33.2"):
-            source_pack(db, ["P33.2", "P2164.page-1.3"])
+            source_pack(reader, ["P33.2", "P2164.page-1.3"])

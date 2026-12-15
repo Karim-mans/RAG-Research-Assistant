@@ -56,8 +56,12 @@ class Reader:
 
     def passage(self, ref):
         """The citation record of a ref's passage (an expansion ref gives the passage it expands)."""
+        return self.find(ref)[1]
+
+    def find(self, ref):
+        """A ref's passage ID and citation record, for a caller that keeps the passage ID (benchmark evidence)."""
         with self._passages() as db:
-            return self._find(db, ref)[1]
+            return self._find(db, ref)
 
     def section(self, ref):
         """Every passage of the section a ref's passage is in, in reading order, as (passage ID, record) pairs: the
