@@ -28,6 +28,10 @@ Parameters:
     Default: /rag-assistant
     AllowedPattern: "^/[a-z0-9-]+$"
     Description: Parameter Store folder holding the keys, the image tag and the bundle version.
+  GitHubRepository:
+    Type: String
+    Default: Karim-mans/RAG-Research-Assistant
+    Description: The repository whose main branch deploys (.github/workflows/deploy.yml).
   ArmImage:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
@@ -206,6 +210,82 @@ Resources:
               - Effect: Allow
                 Action: [ssm:GetParameter, ssm:GetParameters]
                 Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/*"
+  # GitHub's sign-in: AWS accepts the short-lived token GitHub gives each workflow run, so no AWS key is stored
+  # in GitHub. One per AWS account; free.
+  GitHubSignIn:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+  DeployRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: What a deploy from GitHub may do (deploy/aws/site.sh deploy and rollback).
+        must: Only runs on main of GitHubRepository. Push images, upload the server files, set which images to run
+          and restart the site; never read keys, bundles or the archive.
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Ref GitHubSignIn}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepository}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: push-images-and-restart-the-site
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:InitiateLayerUpload, ecr:UploadLayerPart,
+                         ecr:CompleteLayerUpload, ecr:PutImage, ecr:BatchGetImage, ecr:DescribeImages]
+                Resource: [!GetAtt ApiImages.Arn, !GetAtt ProxyImages.Arn]
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${Bucket.Arn}/server/*"
+              - Effect: Allow
+                Action: [ssm:GetParameter, ssm:PutParameter]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/image-tag"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/previous-image-tag"
+              - Effect: Allow
+                # Only the stack's restart command: a deploy cannot run anything else on the server.
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${RestartSite}"
+              - Effect: Allow
+                # Reading a command's result cannot be limited to one command.
+                Action: ssm:GetCommandInvocation
+                Resource: "*"
+
+  # The one command a deploy may send the server: restart the site's service, which fetches and starts what is
+  # published. Free.
+  RestartSite:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Command
+      Content:
+        schemaVersion: "2.2"
+        description: Restart the site onto the published images and bundle, and wait for it to be healthy.
+        mainSteps:
+          - action: aws:runShellScript
+            name: restart
+            inputs:
+              runCommand: [systemctl restart rag-assistant]
+              timeoutSeconds: "1800"
+
   ServerProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
@@ -346,6 +426,12 @@ Outputs:
     Value: !GetAtt ProxyImages.RepositoryUri
   ParameterPrefix:
     Value: !Ref ParameterPrefix
+  RestartDocument:
+    Description: The command that restarts the site (deploy/aws/site.sh restart)
+    Value: !Ref RestartSite
+  DeployRole:
+    Description: The role GitHub deploys with (the repository variable AWS_DEPLOY_ROLE)
+    Value: !GetAtt DeployRole.Arn
   Architecture:
     Description: The CPU the images must be built for
     Value: !If [IsArm, linux/arm64, linux/amd64]

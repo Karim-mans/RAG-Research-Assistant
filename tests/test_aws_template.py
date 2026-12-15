@@ -32,6 +32,15 @@ def _resources(kind):
     return [r for r in _template()["Resources"].values() if r["Type"] == kind]
 
 
+def _statements(role):
+    return [statement for policy in role["Properties"]["Policies"]
+            for statement in policy["PolicyDocument"]["Statement"]]
+
+
+def _actions(statement):
+    return [statement["Action"]] if isinstance(statement["Action"], str) else statement["Action"]
+
+
 class TemplateTests(unittest.TestCase):
     def test_nothing_is_let_in(self):
         for group in _resources("AWS::EC2::SecurityGroup"):
@@ -39,14 +48,36 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(_resources("AWS::EC2::SecurityGroupIngress"), [])
 
     def test_the_server_role_only_reads(self):
-        (role,) = _resources("AWS::IAM::Role")
-        actions = [action for policy in role["Properties"]["Policies"]
-                   for statement in policy["PolicyDocument"]["Statement"]
-                   for action in ([statement["Action"]] if isinstance(statement["Action"], str)
-                                  else statement["Action"])]
+        role = _template()["Resources"]["ServerRole"]
+        actions = [action for statement in _statements(role) for action in _actions(statement)]
         reads = ("s3:Get", "s3:List", "ecr:Get", "ecr:BatchGet", "ecr:BatchCheck", "ssm:Get")
         self.assertTrue(actions)
         self.assertEqual([a for a in actions if not a.startswith(reads)], [])
+
+    def test_only_github_runs_on_main_of_this_repository_may_deploy(self):
+        trust = _template()["Resources"]["DeployRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+        (statement,) = trust
+        self.assertEqual(statement["Action"], "sts:AssumeRoleWithWebIdentity")
+        conditions = statement["Condition"]["StringEquals"]
+        self.assertEqual(conditions["token.actions.githubusercontent.com:aud"], "sts.amazonaws.com")
+        # Exact match: no wildcard, so a pull request or another branch cannot take the role.
+        self.assertEqual(conditions["token.actions.githubusercontent.com:sub"],
+                         "repo:${GitHubRepository}:ref:refs/heads/main")
+        self.assertNotIn("StringLike", statement["Condition"])
+
+    def test_the_deploy_role_cannot_read_keys_or_data(self):
+        statements = _statements(_template()["Resources"]["DeployRole"])
+        actions = [action for statement in statements for action in _actions(statement)]
+        self.assertFalse([a for a in actions if a.startswith(("s3:Get", "s3:List", "s3:Delete")) or "*" in a])
+        parameters = [statement["Resource"] for statement in statements
+                      if any(a.startswith("ssm:") and "Parameter" in a for a in _actions(statement))]
+        self.assertEqual(len(parameters), 1)
+        self.assertTrue(all(r.endswith(("/image-tag", "/previous-image-tag")) for r in parameters[0]))
+        (commands,) = [statement["Resource"] for statement in statements if "ssm:SendCommand" in _actions(statement)]
+        self.assertFalse([r for r in commands if "AWS-RunShellScript" in r])
+        self.assertTrue(any(r.endswith("document/${RestartSite}") for r in commands))
+        writes = [statement["Resource"] for statement in statements if "s3:PutObject" in _actions(statement)]
+        self.assertEqual(writes, ["${Bucket.Arn}/server/*"])
 
     def test_no_secret_is_a_template_parameter(self):
         names = [name.lower() for name in _template()["Parameters"]]
@@ -56,6 +87,18 @@ class TemplateTests(unittest.TestCase):
         for kind in ("AWS::EC2::Volume", "AWS::S3::Bucket"):
             for resource in _resources(kind):
                 self.assertEqual(resource["DeletionPolicy"], "Retain")
+
+
+class DeployWorkflowTests(unittest.TestCase):
+    def test_github_deploys_main_only_after_its_tests_pass_and_signs_in_without_a_stored_key(self):
+        text = (DEPLOY.parents[1] / ".github" / "workflows" / "deploy.yml").read_text()
+        workflow = yaml.safe_load(text)
+        trigger = workflow[True]["workflow_run"]  # YAML reads the key "on" as True.
+        self.assertEqual((trigger["workflows"], trigger["branches"]), (["Tests and releases"], ["main"]))
+        self.assertIn("conclusion == 'success'", workflow["jobs"]["deploy"]["if"])
+        self.assertEqual(workflow["permissions"]["id-token"], "write")
+        self.assertNotIn("secrets.", text)
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
 
 
 class ServerFileTests(unittest.TestCase):
