@@ -12,14 +12,16 @@ import argparse
 from contextlib import closing
 import json
 from pathlib import Path
-import sqlite3
 import sys
 
+from scripts.forecasts.changes import read_values
+from scripts.forecasts.steo import one_per_edition, steo_workbooks
 from scripts.rag_assistant.research_agent.utils.citations import quoted
+
+from .cases import ROOT, open_catalog
 
 HERE = Path(__file__).resolve().parent
 CASES = HERE / "investigations.json"
-CASE_KINDS = ("revision", "forecast_error")
 # Figures are written to the cent or the tenth as the reports round them; the tables keep more digits.
 TOLERANCE = 0.005
 
@@ -76,31 +78,24 @@ def check_case(case, editions, values, passages):
     problems += _figure_problems(case, editions, values)
     for item in case["evidence"]:
         passage = passages.get(item["passage_id"])
-        if passage is None:
-            problems.append(f"{case['id']}: passage {item['passage_id']} is not in the corpus")
-            continue
-        if passage["published_on"] is None or passage["published_on"] > cutoff:
-            problems.append(f"{case['id']}: evidence {item['passage_id']} is published after the cutoff {cutoff}")
-        if not quoted(passage["text"], item["quote"]):
+        if passage and not quoted(passage["text"], item["quote"]):
             problems.append(f"{case['id']}: {item['passage_id']} does not hold the quote {item['quote']!r}")
     if case["expected"] == "evidence_gap" and case["evidence"]:
         problems.append(f"{case['id']}: an evidence_gap case cites no evidence")
     if case["expected"] == "explained" and not case["evidence"]:
         problems.append(f"{case['id']}: an explained case needs evidence")
-    for item in case.get("misleading", []):
-        passage = passages.get(item["passage_id"])
-        if passage is None:
-            problems.append(f"{case['id']}: passage {item['passage_id']} is not in the corpus")
-        elif passage["published_on"] is None or passage["published_on"] > cutoff:
-            problems.append(f"{case['id']}: misleading passage {item['passage_id']} is published after the cutoff "
-                            f"{cutoff}")
-    for item in case.get("after_cutoff", []):
-        passage = passages.get(item["passage_id"])
-        if passage is None:
-            problems.append(f"{case['id']}: passage {item['passage_id']} is not in the corpus")
-        elif passage["published_on"] is not None and passage["published_on"] <= cutoff:
-            problems.append(f"{case['id']}: after_cutoff passage {item['passage_id']} is published on or before "
-                            f"the cutoff {cutoff}")
+    # What a run may see is dated on or before the cutoff (an undated passage is left out); leakage is what is not.
+    for key, label, before in (("evidence", "evidence", True), ("misleading", "misleading passage", True),
+                               ("after_cutoff", "after_cutoff passage", False)):
+        for item in case.get(key, []):
+            passage = passages.get(item["passage_id"])
+            if passage is None:
+                problems.append(f"{case['id']}: passage {item['passage_id']} is not in the corpus")
+                continue
+            visible = passage["published_on"] is not None and passage["published_on"] <= cutoff
+            if visible != before:
+                problems.append(f"{case['id']}: {label} {item['passage_id']} is published "
+                                + (f"after the cutoff {cutoff}" if before else f"on or before the cutoff {cutoff}"))
     return problems
 
 
@@ -124,9 +119,6 @@ def read_passages(corpus, ids):
 
 def check_all(cases, corpus, archive):
     """Every problem with the cases, read from the passage corpus and an archive holding the forecast values."""
-    from scripts.forecasts.changes import read_values
-    from scripts.forecasts.steo import one_per_edition, steo_workbooks
-
     editions = {w["edition"]: w["released_on"] for w in one_per_edition(steo_workbooks(archive))}
     values = read_values(archive)
     passages = read_passages(corpus, set().union(*(cited_passages(case) for case in cases)))
@@ -134,12 +126,10 @@ def check_all(cases, corpus, archive):
 
 
 def read_only(path):
-    return closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True))
+    return closing(open_catalog(Path(path)))
 
 
 def main(argv=None):
-    from scripts.ingestion.storage import ROOT
-
     parser = argparse.ArgumentParser(description="Check the investigation cases against the corpus and the archive "
                                                  "(read-only, no paid calls).")
     parser.add_argument("--corpus", type=Path, default=ROOT / "data/eia.passages.sqlite3")

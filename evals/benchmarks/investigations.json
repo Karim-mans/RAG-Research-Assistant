@@ -134,6 +134,11 @@
     "quote": "8% less than previously forecast"
    },
    {
+    "fact": "The February and March price forecast rose by almost 40% on average.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-3.3",
+    "quote": "by an average of almost 40% from the January STEO"
+   },
+   {
     "fact": "March is now forecast at $4.12/MMBtu.",
     "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-12.1",
     "quote": "$4.12/MMBtu in March"
@@ -252,6 +257,11 @@
   "explanation": "EIA lowered its Henry Hub forecast for the third quarter of 2025 by 16% to about $3.40 because it expected more natural gas in storage, from slightly more production and less power-sector demand.",
   "evidence": [
    {
+    "fact": "The 3Q25 Henry Hub forecast is about $3.40/MMBtu, 16% below June's.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul25.pdf:b5fc846003b3ae176b6bfb63e7acba7ccd2ec5e8e8fdf141f341e2a290962ae9:2226:b7a8fc6f4a19851b0937b728bbde5abd94157729aceb07687ca12ecf619cf9a9:page-4.1",
+    "quote": "in 3Q25, down 16% from our June forecast"
+   },
+   {
     "fact": "Expecting more gas in storage, EIA reduced its price forecast.",
     "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul25.pdf:b5fc846003b3ae176b6bfb63e7acba7ccd2ec5e8e8fdf141f341e2a290962ae9:2226:b7a8fc6f4a19851b0937b728bbde5abd94157729aceb07687ca12ecf619cf9a9:page-4.1",
     "quote": "we expect more natural gas in storage in the coming months. As a result, we reduced our forecast for natural gas prices"
@@ -281,7 +291,7 @@
   "from_value": 452.14,
   "to_value": 442.2,
   "cutoff": "2025-12-09",
-  "explanation": "EIA reduced its forecast of electricity generation growth in 2026, mainly for ERCOT, based on how much large-load demand such as data centers had actually come online during the year and what that implied for near-term growth.",
+  "explanation": "EIA reduced its forecast of electricity generation growth in 2026, and revised ERCOT's growth rates down, based on how much large-load electricity demand had come online so far that year and what that implied for near-term growth.",
   "evidence": [
    {
     "fact": "2026 generation growth was cut on how much large-load demand had come online.",
@@ -296,7 +306,7 @@
    {
     "fact": "ERCOT's growth rates were revised down from the November STEO.",
     "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/dec25.pdf:244d3d9c54c8f7bb52e3e5e726cdd80adcf366014424d9ad8d6cfffaf8ad124d:2215:fde2120daef6687f7b7ffe16a662defe19123b50b843f2182608f2ef6a33a1b2:page-9.2",
-    "quote": "We have revised our forecast of ERCOT"
+    "quote": "We have revised our forecast of ERCOT's growth rates down from the November STEO"
    }
   ],
   "misleading": [],
