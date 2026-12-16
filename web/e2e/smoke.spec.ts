@@ -127,3 +127,16 @@ test("a visitor who has used today's questions is capped and can still browse sh
   await page.getByRole("link", { name: "How much gas was in US storage in February?" }).click();
   await expect(page.getByRole("article", { name: "Answer" })).toContainText("Stocks rose 5%.");
 });
+
+test("the chart prototype answers taps and the edition timeline", async ({ page }) => {
+  await page.goto("/prototype/chart");
+  const details = page.getByRole("region", { name: "Point details" });
+  await page.getByRole("button", { name: "January 2026: $3.82, forecast" }).click();
+  await expect(details).toContainText("jan26_base.xlsx, sheet 2tab, cell AY26");
+  await page.getByRole("slider", { name: /Edition/ }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(details).toContainText("January 2026: $7.72 per MMBtu");
+  // Nothing spills sideways on a phone.
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});

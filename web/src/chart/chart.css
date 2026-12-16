@@ -1,0 +1,62 @@
+/* The chart and its prototype page, in the tokens of docs/design-system.md. Scoped to .ledger until the shared
+   layout carries the tokens site-wide. */
+.ledger {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --soft: #4f5761; --rule: #c9ced6; --band: #174a7c;
+  --band-soft: #dce7f2; --focus: #2f6fb2; --forecast: #2f6fb2; --earlier: #7590ab; --outcome: #b42318; --observed: #6b4fa1;
+  --gutter: clamp(16px, 4vw, 40px);
+  min-height: 100vh; background: var(--bg); color: var(--ink); font: 16px/1.55 "Public Sans", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  .ledger {
+    --bg: #11161c; --panel: #1a2129; --ink: #e8edf2; --soft: #a7b1bc; --rule: #2e3843; --band: #123a61;
+    --band-soft: #c9d8e8; --focus: #6fa3dc; --forecast: #6fa3dc; --earlier: #5f7b98; --outcome: #ff7b6b; --observed: #b39ddb;
+  }
+}
+.ledger :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.ledger .band { background: var(--band); color: #fff; padding: 32px var(--gutter) 28px; }
+.ledger .band h1 { margin: 0 0 12px; max-width: 24ch; font-size: clamp(30px, 4.2vw, 46px); line-height: 1.06; font-weight: 800; }
+.ledger .band p { margin: 0; max-width: 62ch; color: var(--band-soft); font-size: 17px; }
+.chart-page { max-width: 1240px; margin: 0 auto; padding: 24px var(--gutter) 48px; }
+
+/* Marks */
+.chart svg { display: block; touch-action: pan-y; }
+.chart .grid line { stroke: var(--rule); }
+.chart .grid text, .chart .axis-label { fill: var(--soft); font-size: 13px; }
+.ledger .history { fill: none; stroke: var(--ink); stroke-width: 2; }
+.ledger .forecast { fill: none; stroke: var(--forecast); stroke-width: 2.5; stroke-dasharray: 7 5; }
+.ledger .earlier { fill: none; stroke: var(--earlier); stroke-width: 1.4; }
+.ledger .outcome { fill: none; stroke: var(--outcome); stroke-width: 3; }
+.chart .observed { fill: none; stroke: var(--observed); stroke-width: 2; }
+.chart .edition-marker { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.chart .edition-label { fill: var(--ink); font-size: 13px; font-weight: 600; }
+.chart .hit { fill: transparent; cursor: crosshair; }
+.chart .point { cursor: pointer; stroke-width: 2; }
+.chart .point.history { fill: var(--ink); stroke: var(--ink); }
+.chart .point.forecast { fill: var(--panel); stroke: var(--forecast); }
+.chart .callout line { stroke: var(--ink); }
+.chart .callout text { fill: var(--ink); font-size: 15px; font-weight: 600; }
+.chart .tooltip { pointer-events: none; }
+.chart .tooltip rect { fill: var(--panel); stroke: var(--rule); }
+.chart .tooltip text { fill: var(--ink); font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) { .ledger .outcome { animation: reveal 0.4s ease-out; } }
+@keyframes reveal { from { opacity: 0; } }
+
+/* Key, controls and details */
+.chart-key { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--soft); }
+.chart-key svg { vertical-align: middle; margin-right: 6px; }
+.chart-controls { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; margin: 16px 0; }
+.timeline { flex: 1 1 340px; }
+.timeline label { font-size: 15px; color: var(--soft); }
+.timeline input { width: 100%; height: 44px; margin: 0; accent-color: var(--forecast); }
+.timeline .ticks { display: flex; justify-content: space-between; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--soft); }
+@media (max-width: 480px) { .timeline .ticks li:nth-child(even) { visibility: hidden; } }
+.toggle { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 15px; }
+.toggle input { width: 20px; height: 20px; accent-color: var(--forecast); }
+.point-details { padding: 16px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
+.point-details p { margin: 0; color: var(--soft); }
+.point-details h2 { margin: 0 0 8px; font-size: 17px; }
+.point-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 15px; }
+.point-details dt { color: var(--soft); }
+.point-details dd { margin: 0; overflow-wrap: anywhere; }
+.point-details a { color: var(--ink); }
+.sample-note { margin-top: 24px; font-size: 13px; color: var(--soft); }
