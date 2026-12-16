@@ -1,7 +1,7 @@
 """What actually happened for each series and target period, read from the forecast values table.
 
 The latest outcome is the value in the newest edition that records the period as history (the default), newest
-by publication chronology (release date, then edition month). The first-reported outcome is the value in the
+by publication chronology (release date, then reference month). The first-reported outcome is the value in the
 earliest edition, by edition chronology, that did: a re-issued edition keeps the place of its original, which
 came out first. The archive keeps one workbook per edition, so first reported means the kept copy of that
 earliest edition: after a re-issue it is the re-issue's value, not necessarily what was originally published.
@@ -12,7 +12,8 @@ data API are never read here.
 from .steo import edition_chronology, publication_chronology
 
 
-def ranks(order):
+def positions(order):
+    """Each edition's place in an order of editions, so two editions compare by where they sit in it."""
     return {edition: n for n, edition in enumerate(order)}
 
 
@@ -20,7 +21,7 @@ def outcomes(db):
     """Per series and target period recorded as history in some edition: its latest and first-reported outcome,
     each with the edition, value and cell it comes from. A blank cell has no row in forecast_values, so an edition
     that leaves a month blank is passed over, never read as zero."""
-    published, issued = ranks(publication_chronology(db)), ranks(edition_chronology(db))
+    published, issued = positions(publication_chronology(db)), positions(edition_chronology(db))
     found = {}
     for series_id, edition, period, value, snapshot_id, file_name, sheet, cell in db.execute(
             "SELECT series_id, edition, target_period, value, snapshot_id, file_name, sheet, cell "

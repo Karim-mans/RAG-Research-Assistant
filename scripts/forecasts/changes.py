@@ -42,6 +42,9 @@ def changes(db):
     """Every change between consecutive editions for each series and target period both editions value, with its
     kind, its size (newer minus older) and the cells of both values."""
     values, previous = read_values(db), previous_editions(db)
+    if stray := {edition for _, edition, _ in values} - set(edition_chronology(db)):
+        raise ValueError(f"forecast_values holds the {min(stray)} edition, which has no workbook in the archive: "
+                         "rebuild the table")
     found = []
     for (series, edition, period), new in values.items():
         old = values.get((series, previous.get(edition), period))

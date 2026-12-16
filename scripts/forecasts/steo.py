@@ -39,8 +39,8 @@ def steo_workbooks(db):
                "snapshot_id": snapshots.get(file_id("eia_steo", url, digest))}
 
 
-def publication_order(workbook):
-    """Publication chronology: by release date, then edition month. A re-issued edition sorts where its re-issue
+def publication_key(workbook):
+    """Publication chronology: by release date, then reference month. A re-issued edition sorts where its re-issue
     came out, which can be after the next edition."""
     return workbook["released_on"], workbook["edition"]
 
@@ -51,10 +51,10 @@ def one_per_edition(workbooks):
     on the order rows were saved."""
     latest = {}
     for workbook in workbooks:
-        key = (*publication_order(workbook), workbook["retrieved_at"], workbook["sha256"])
+        key = (*publication_key(workbook), workbook["retrieved_at"], workbook["sha256"])
         if workbook["edition"] not in latest or key > latest[workbook["edition"]][0]:
             latest[workbook["edition"]] = key, workbook
-    return sorted((workbook for _, workbook in latest.values()), key=publication_order)
+    return sorted((workbook for _, workbook in latest.values()), key=publication_key)
 
 
 def edition_chronology(db):

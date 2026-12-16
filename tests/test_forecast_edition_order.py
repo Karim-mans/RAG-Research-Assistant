@@ -36,6 +36,25 @@ class ReissuedEditionTests(unittest.TestCase):
         self.assertEqual((february["first_reported"]["edition"], february["latest"]["edition"]),
                          ("2026-03", "2026-03"))
 
+    def test_first_reported_is_the_kept_copy_of_the_earliest_edition(self):
+        # March came out on 10 March with February at 3.0 and was re-issued after April with 3.5. The archive keeps
+        # only the re-issue, so March still reported February first, but at the re-issue's value.
+        self.save("2026-03", "2026-03-10", fixtures.steo_workbook("2026-03", "2026-02",
+                                                                  values=fixtures.every_series(2.0)))
+        self.save("2026-04", "2026-04-07", fixtures.steo_workbook("2026-04", "2026-03",
+                                                                  values=fixtures.every_series(12.0)))
+        self.save("2026-03", "2026-04-20", fixtures.steo_workbook("2026-03", "2026-02",
+                                                                  values=fixtures.every_series(2.5)),
+                  name="mar26_base.xlsx", retrieved_at="2026-04-21T00:00:00+00:00")
+        build_forecast_values(self.db)
+        found = {o["target_period"]: o for o in outcomes(self.db) if o["series_id"] == "NGHHUUS"}
+        first = found["2026-02"]["first_reported"]
+        self.assertEqual((first["edition"], first["value"]), ("2026-03", 3.5))
+        # January is history in both; the re-issue, published last, gives the latest outcome.
+        self.assertEqual(found["2026-01"]["latest"]["edition"], "2026-03")
+        self.assertEqual([c["from_edition"] for c in changes(self.db) if c["series_id"] == "NGHHUUS"][:1],
+                         ["2026-03"])
+
 
 if __name__ == "__main__":
     unittest.main()
