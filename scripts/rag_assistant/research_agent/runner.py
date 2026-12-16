@@ -1,6 +1,7 @@
 """Run one question through the research graph and return its saved run."""
 
 from datetime import date
+import json
 import os
 from time import perf_counter
 
@@ -15,10 +16,12 @@ from scripts.retrieval.dense import passage_count
 from scripts.retrieval.index import FULL
 from scripts.retrieval.keyword import open_catalog
 from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages
-from scripts.security_patterns import redact_pii
+from scripts.security_patterns import evidence_for_model, redact_pii
 
 from .agent import graph as research_graph
-from .utils.citations import INSUFFICIENT
+from .utils import figures as checked_figures
+from .utils.citations import INSUFFICIENT, render
+from .utils.objects import CitedAnswer
 from .utils.models import ANSWER_MODEL, as_of_date, escalation_model, llm
 from .utils.question_checks import check_scope, refusal, saved_question, settle_scope_check, start_scope_check
 from .utils.saved_run import SavedRun
@@ -59,7 +62,8 @@ def default_scope_check(client):
 
 
 def run_question(question, *, hint=None, index=None, collection=None, client=None, model=None, filters=None,
-                 callbacks=(), graph=None, escalate=False, scope_check=None, as_of=None, detail=None, clarify=True):
+                 callbacks=(), graph=None, escalate=False, scope_check=None, as_of=None, detail=None, clarify=True,
+                 figures=None):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
@@ -82,7 +86,18 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     question and is redacted the same way. `clarify=False` answers the question as asked (the visitor skipped the
     question): it already passed the scope check, so the default check is skipped, as on a retry. A reply is checked
     again, with the question, since it adds words of the visitor's to the prompt.
+
+    `figures` are checked figures (figures.CheckedFigure, or their saved dicts) handed in to an investigation of a
+    forecast change: stated to the model apart from retrieved text, citable as figure-1, figure-2, ... with their
+    cells, and saved with the run (also as shown passages, so the investigator can open them). A figure from an
+    edition released after the cutoff is refused before any model call. With figures, each claim is labelled by what
+    it cites (figures.label_claims).
     """
+    figures = checked_figures.as_figures(figures)
+    cutoff = filters.published_through if filters else None
+    if late := checked_figures.released_after(figures, cutoff):
+        raise ValueError(f"Checked figures from editions released after the cutoff {cutoff}: "
+                         + ", ".join(sorted({f.edition for f in late})))
     check_scope_by_default = not hint and (clarify or detail is not None)
     clarify = clarify and detail is None and not hint
     as_of = as_of_date(as_of)
@@ -97,30 +112,33 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
                              [seen, *callbacks], scope_check or (default_scope_check(client) if check_scope_by_default else None), as_of, detail,
-                             clarify)
+                             clarify, figures)
         except Exception as error:
             error.run_id = run.run_id
             raise
     asked_for = run.scope_check["detail"] if run.outcome == "needs_detail" else None
     # A cited passage no model call saw (a citation moved to a table row) is saved too, marked as not shown.
-    seen.cited_unshown(answer.get("cited_evidence", {}))
+    seen.cited_unshown({ref: source for ref, source in answer.get("cited_evidence", {}).items()
+                        if not checked_figures.is_figure_ref(ref)})
+    shown_figures = [f"[{ref}] {json.dumps(evidence_for_model(record), ensure_ascii=False)}"
+                     for ref, record in checked_figures.evidence(figures).items()]
     return SavedRun(
         run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
         outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check,
         detail_kind=asked_for, detail_reply=saved_question(detail) if detail else None, cited=answer["cited"],
         trace=answer["trace"], tool_calls=answer["tool_calls"],
-        context=list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
+        context=shown_figures + list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
         service_call_log=run.usage.service_calls,
         rerank_model=RERANK_MODEL, rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
         rerank_ms=round(run.rerank_ms, 2), archive=str(index.archive.resolve()) if index else None,
         index=index.name if index else None, as_of=as_of.isoformat(),
-        cutoff=filters.published_through if filters else None, elapsed_seconds=round(perf_counter() - started, 3))
+        figures=checked_figures.saved(figures), cutoff=cutoff, elapsed_seconds=round(perf_counter() - started, 3))
 
 
 def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of, detail,
-            clarify):
+            clarify, figures):
     key_setting = openai_endpoint()[1]
     if client is None and not os.getenv(key_setting):
         run.outcome = "configuration_error"
@@ -154,16 +172,21 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     cutoff = filters and filters.published_through and date.fromisoformat(filters.published_through)
     editions_on = min(as_of, cutoff) if cutoff else as_of
     context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
-                           scope, as_of, clarify, latest_editions(keywords, editions_on, index.publishers))
-    result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
-                                                          context=context)
+                           scope, as_of, clarify, latest_editions(keywords, editions_on, index.publishers),
+                           tuple(figures))
+    # The figures join the evidence so a claim can cite them; the model reads them in the system prompt.
+    start = {"messages": [HumanMessage(content=prompt)], "evidence": checked_figures.evidence(figures)}
+    result = graph.with_config(callbacks=callbacks).invoke(start, context=context)
     if scope is not None and run.scope_check is None:  # the run ended without a first search
         settle_scope_check(run, scope, 0)
     evidence = result.get("evidence") or {}
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]
-    cited = result.get("cited")
-    return {"answer": result["answer"], "trace": result["trace"], "tool_calls": calls, "cited": cited,
+    cited, answer = result.get("cited"), result["answer"]
+    if figures and cited:
+        cited = checked_figures.label_claims(cited, evidence, figures)
+        answer = render(CitedAnswer(**cited))
+    return {"answer": answer, "trace": result["trace"], "tool_calls": calls, "cited": cited,
             "cited_evidence": {ref: evidence[ref] for ref in (cited or {}).get("sources", {}) if ref in evidence}}
 
 
