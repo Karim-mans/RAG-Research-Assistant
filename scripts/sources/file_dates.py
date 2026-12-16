@@ -21,6 +21,18 @@ def file_dates(db):
     """{file digest: YYYY-MM-DD} for registered files that can be dated this way."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='source_assets'").fetchone():
         return {}
+    rows = db.execute("SELECT source_id, kind, url, sha256, retrieved_at, metadata_json FROM source_assets").fetchall()
+    return {**collection_days(rows), **cap_file_dates(db, rows)}
+
+
+def collection_days(rows):
+    """A BLS or ONS series download: the day it was collected."""
+    return {digest: retrieved_at[:10] for _, kind, _, digest, retrieved_at, _ in rows if kind == SERIES}
+
+
+def cap_file_dates(db, rows):
+    """An Ofgem cap file: the date the collector saw on its announcement, or for files registered before it recorded
+    one, the date of the saved announcement of the same cap period; the end of a later upload month wins."""
     # The earliest date of each cap period's announcement, by the period's first day.
     announced = dict(db.execute("""
         SELECT document_json->>'$.effective_from', MIN(document_json->>'$.published_on') FROM snapshots
@@ -28,17 +40,16 @@ def file_dates(db):
           AND document_json->>'$.published_on' IS NOT NULL
         GROUP BY 1"""))
     dates = {}
-    for source, kind, url, digest, retrieved_at, metadata in db.execute(
-            "SELECT source_id, kind, url, sha256, retrieved_at, metadata_json FROM source_assets"):
-        if source == "ofgem" and (day := announced.get(json.loads(metadata).get("effective_from"))):
-            uploaded = uploaded_by(url)
-            dates[digest] = uploaded if uploaded and uploaded[:7] > day[:7] else day
-        elif kind == SERIES:
-            dates[digest] = retrieved_at[:10]
+    for source, _, url, digest, _, metadata in rows:
+        metadata = json.loads(metadata)
+        if source != "ofgem" or not (day := metadata.get("published_on") or announced.get(metadata.get("effective_from"))):
+            continue
+        uploaded = end_of_upload_month(url)
+        dates[digest] = uploaded if uploaded and uploaded[:7] > day[:7] else day
     return dates
 
 
-def uploaded_by(url):
+def end_of_upload_month(url):
     """The last day of the month in an Ofgem file's upload folder (YYYY-MM-DD), or None without one."""
     if match := UPLOAD_MONTH.search(url):
         year, month = int(match[1]), int(match[2])
