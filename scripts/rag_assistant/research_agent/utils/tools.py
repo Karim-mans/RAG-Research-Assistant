@@ -92,7 +92,8 @@ def shown_source(config, ref):
     """The reader of this run's index and the search result a read starts from (only shown refs can be read)."""
     ctx = config["configurable"]["research_context"]
     source = config["configurable"]["research_state"]["evidence"][ref]
-    return Reader(ctx.db_path, ctx.keywords, ctx.publishers), source
+    cutoff = ctx.filters.published_through if ctx.filters else None
+    return Reader(ctx.db_path, ctx.keywords, ctx.publishers, published_through=cutoff), source
 
 
 @tool(args_schema=Read)

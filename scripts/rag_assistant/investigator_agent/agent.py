@@ -36,7 +36,8 @@ def run_investigation(run_id: str, reason: str, *, run_dir: Path | None = None,
                       index: SearchIndex | None = None, graph=None) -> dict:
     """Return the agent's final state: its messages, including tool results, and the Diagnosis.
 
-    index is the one the run answered from (the full index by default); the archive lookups read it.
+    index is the one the run answered from (the full index by default); the archive lookups read it, within the
+    run's saved cutoff when it has one.
     graph is the investigator agent to run; it defaults to the one defined above. The evals read the
     messages to check that a diagnosis mentions only refs and searches the investigator actually saw.
     """
@@ -53,9 +54,10 @@ def run_investigation(run_id: str, reason: str, *, run_dir: Path | None = None,
     message += "\nCheck the saved evidence to determine whether the concern is supported."
 
     # Resolve the selected runs locally before making a model call.
-    for selected_id, path in exports.items():
-        load_trace(path, selected_id)
+    traces = {selected_id: load_trace(path, selected_id) for selected_id, path in exports.items()}
+    # The archive lookups keep to the investigated run's cutoff, so no later document reaches the investigator.
     config = {"recursion_limit": 24, "configurable": {"investigator_exports": exports, "investigator_index": index,
-                                                      "investigator_lookups": {"left": LOOKUPS}}}
+                                                      "investigator_lookups": {"left": LOOKUPS},
+                                                      "investigator_cutoff": traces[run_id].cutoff}}
     with tracing_context(enabled=False, parent=False):
         return (graph or agent).invoke({"messages": [("user", message)]}, config=config)

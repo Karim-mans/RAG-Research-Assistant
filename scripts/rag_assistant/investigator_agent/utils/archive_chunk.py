@@ -20,16 +20,17 @@ EXPANSION_NOTES = {
 }
 
 
-def lookup(location: str, archive=None, publishers=None) -> dict:
+def lookup(location: str, archive=None, publishers=None, cutoff=None) -> dict:
     """Open a cited ref's passage in the local archive. The saved run has no chunk layout.
 
-    publishers: the index's publishers (SearchIndex.publishers); a document from any other is refused.
+    publishers: the index's publishers (SearchIndex.publishers); a document from any other is refused, as is one
+    published after the run's cutoff (YYYY-MM-DD) when it has one.
     """
     ref = refs.parse(location)
     if ref is None:
         return {"status": "unknown", "detail": REF_HELP}
     try:
-        result = inspect(Path(archive).expanduser() if archive else ROOT / "data/eia.sqlite3", ref, publishers)
+        result = inspect(Path(archive).expanduser() if archive else ROOT / "data/eia.sqlite3", ref, publishers, cutoff)
     except Exception:
         # A missing or unreadable archive is optional evidence for the investigation.
         logging.getLogger(__name__).debug("Archive lookup failed for %r", location, exc_info=True)
@@ -40,11 +41,11 @@ def lookup(location: str, archive=None, publishers=None) -> dict:
     return result
 
 
-def inspect(archive: Path, ref: refs.Ref, publishers=None) -> dict:
+def inspect(archive: Path, ref: refs.Ref, publishers=None, cutoff=None) -> dict:
     """The passage, its neighbours, its parsed and original excerpts, and a cited -context or -table reading rebuilt
     as the research agent read it, each screened as model evidence."""
     from scripts.retrieval.corpus import corpus_path
-    from scripts.retrieval.reader import NoPassage, NotServed, Reader
+    from scripts.retrieval.reader import AfterCutoff, NoPassage, NotServed, Reader
     from scripts.security_patterns import evidence_for_model
 
     def excerpt(text):
@@ -53,13 +54,16 @@ def inspect(archive: Path, ref: refs.Ref, publishers=None) -> dict:
         return passage["text"] if passage else "[passage omitted]"
 
     # The archive's own corpus holds every publisher, so a left-out one is refused rather than not found.
-    reader = Reader(archive, keywords=None, publishers=publishers, corpus=corpus_path(archive))
+    reader = Reader(archive, keywords=None, publishers=publishers, corpus=corpus_path(archive), published_through=cutoff)
     try:
         section = reader.section(ref.passage_ref)
     except NoPassage:
         return {"status": "unknown", "detail": "No passage at that location in the local passage export."}
     except NotServed as error:
         return {"status": "not_served", "detail": f"This run's index does not serve {error.publisher} documents."}
+    except AfterCutoff:
+        return {"status": "after_cutoff",
+                "detail": f"This run was limited to documents published on or before {cutoff}; this one is later."}
     position = next(i for i, (key, _) in enumerate(section) if refs.passage_ref(key) == ref.passage_ref)
 
     def chunk_view(i):
