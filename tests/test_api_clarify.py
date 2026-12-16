@@ -101,6 +101,15 @@ class ClarifyTests(Clarifying):
         self.assertEqual((question, options["clarify"]), (QUESTION, False))
         self.assertNotIn("detail", options)
 
+    def test_the_answer_to_a_clarified_question_keeps_its_cutoff(self):
+        clarifying = replace(clarifying_run(), cutoff="2025-06-30")
+        client, ask_id, _ = self.asked(clarifying, replied_run())
+        self.assertEqual(self.reply(client, ask_id).status_code, 202)
+        self.finished(client, ask_id)
+        first, reply = (options for _, options in self.assistant.calls)
+        self.assertNotIn("filters", first)
+        self.assertEqual(reply["filters"].published_through, "2025-06-30")
+
     def test_a_second_reply_a_reply_to_an_answer_and_a_reply_to_an_unknown_id_are_refused(self):
         client, ask_id, _ = self.asked(clarifying_run(), replied_run(), cited_run())
         self.assertEqual(self.reply(client, ask_id).status_code, 202)

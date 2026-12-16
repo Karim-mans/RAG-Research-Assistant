@@ -51,7 +51,7 @@ def get_run_trace(run_id: str) -> dict:
     run = _run(run_id, "get_run_trace")
     if isinstance(run, dict):
         return run
-    fields = {"run_id", "question", "as_of", "actual_answer", "cited", "tool_calls",
+    fields = {"run_id", "question", "as_of", "cutoff", "actual_answer", "cited", "tool_calls",
               "model_call_count", "rerank_model", "rerank_calls"}
     summary = run.model_dump(include=fields, exclude_none=True)
     # The agent can follow these IDs when it needs the evidence behind the answer.
@@ -74,7 +74,7 @@ def inspect_chunk(run_id: str, source_location: str) -> dict:
     index = _index()
     # Runs do not record their chunk layout, and the archive may have been rechunked since.
     return {"source_location": location, "run_chunk_layout": "not_recorded",
-            **archive_chunk.lookup(location, index.archive, index.publishers)}
+            **archive_chunk.lookup(location, index.archive, index.publishers, _cutoff())}
 
 
 def _record(records, field, key):
@@ -173,6 +173,19 @@ def _index():
     return ensure_config()["configurable"].get("investigator_index") or FULL
 
 
+CUTOFF_NOTE = "This run was limited to documents published on or before {cutoff}; lookups keep to that date."
+
+
+def _cutoff():
+    """The investigated run's publication-date cutoff (YYYY-MM-DD), or None: no lookup returns a later document."""
+    return ensure_config()["configurable"].get("investigator_cutoff")
+
+
+def _with_cutoff_note(result):
+    cutoff = _cutoff()
+    return {**result, "cutoff_note": CUTOFF_NOTE.format(cutoff=cutoff)} if cutoff else result
+
+
 def _document(passage_id, meta, **extra):
     """One archived document as the model sees it: screened, with a ref inspect_chunk can open."""
     fields = {"ref": refs.passage_ref(passage_id), "title": meta.get("title"),
@@ -190,14 +203,20 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
     Uses one of a few lookups per investigation."""
     if not (publisher or published_from or published_through or title_contains):
         return {"error": "Give a publisher, a publication date range or title words."}
+    cutoff = _cutoff()
+    # A range that starts after the run's cutoff holds nothing the run could have read.
+    after_cutoff = bool(cutoff and published_from and published_from > cutoff)
+    if cutoff and not after_cutoff:
+        published_through = min(published_through or cutoff, cutoff)
     try:
-        filters = SearchFilters(source_id=publisher, published_from=published_from, published_through=published_through)
+        filters = SearchFilters(source_id=publisher, published_from=published_from,
+                                published_through=None if after_cutoff else published_through)
     except ValueError as error:
         return {"error": str(error)}
     with open_keyword_index(_index().keywords) as (_, db):
         if (wrong := _unknown_publisher(db, publisher)) or (wrong := _lookup()):
             return wrong
-        snapshots = filters.snapshot_ids(db)
+        snapshots = [] if after_cutoff else filters.snapshot_ids(db)
         rows = db.execute("""
             SELECT p.id, p.metadata, r.reference_period FROM releases r
             JOIN passages p ON p.position = (SELECT MIN(position) FROM passages WHERE snapshot_id = r.snapshot_id)
@@ -207,15 +226,15 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
             (None if snapshots is None else 1, json.dumps(snapshots or []), title_contains, title_contains)).fetchall()
     documents = [d for key, meta, period in rows if (d := _document(key, json.loads(meta), edition=period))]
     if not documents:
-        return {"note": LOOKUP_NOTE, "documents": [], "hint": NOTHING_FOUND}
-    return {"note": LOOKUP_NOTE, "documents": documents[:SHOWN], "shown": min(len(documents), SHOWN),
-            "matching": len(documents)}
+        return _with_cutoff_note({"note": LOOKUP_NOTE, "documents": [], "hint": NOTHING_FOUND})
+    return _with_cutoff_note({"note": LOOKUP_NOTE, "documents": documents[:SHOWN], "shown": min(len(documents), SHOWN),
+                              "matching": len(documents)})
 
 
 @tool
 def search_archive(query: str, publisher: str | None = None) -> dict:
-    """Keyword search across the whole archive, ignoring the research agent's edition and title filters, to find
-    where evidence is. Leave publisher empty to search everything. Returns titles, dates and short snippets, not
+    """Keyword search across the whole archive, ignoring the research agent's edition and title filters (though not
+    its publication-date cutoff), to find where evidence is. Leave publisher empty to search everything. Returns titles, dates and short snippets, not
     answers. Uses one of a few lookups."""
     if has_instruction_override(query):
         return {"error": "Search query declined."}
@@ -223,10 +242,11 @@ def search_archive(query: str, publisher: str | None = None) -> dict:
     with open_keyword_index(_index().keywords) as (model, db):
         if (wrong := _unknown_publisher(db, publisher)) or (wrong := _lookup()):
             return wrong
-        snapshots = SearchFilters(source_id=publisher).snapshot_ids(db) if publisher else None
+        snapshots = SearchFilters(source_id=publisher, published_through=_cutoff()).snapshot_ids(db)
         hits = keyword_hits(model, db, tokens, 8, snapshots)
     found = [d for hit in hits if (d := _document(hit.id, hit.metadata, snippet=" ".join(split_summary(hit.text)[0].split())[:300]))]
-    return {"note": LOOKUP_NOTE, "hits": found} if found else {"note": LOOKUP_NOTE, "hits": [], "hint": NOTHING_FOUND}
+    return _with_cutoff_note({"note": LOOKUP_NOTE, "hits": found} if found else
+                             {"note": LOOKUP_NOTE, "hits": [], "hint": NOTHING_FOUND})
 
 
 TOOLS = [get_run_trace, inspect_chunk, get_search_trace, get_model_context, compare_runs, browse_catalog, search_archive]

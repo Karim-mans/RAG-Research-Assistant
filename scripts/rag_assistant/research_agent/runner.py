@@ -1,5 +1,6 @@
 """Run one question through the research graph and return its saved run."""
 
+from datetime import date
 import os
 from time import perf_counter
 
@@ -71,7 +72,9 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     hint) skips the default check: its question already passed one, and an out-of-scope verdict there would replace
     the first attempt's answer. `as_of` (a date or YYYY-MM-DD) is the date the agent is told is today, so "latest"
     and "this winter" are read from it; without one it is the date an evaluation pinned (models.set_as_of), else
-    today. The saved run records it.
+    today. The saved run records it. `filters` limit every search (SearchFilters); their publication-date limit is the
+    run's cutoff, which the saved run records too, so a retry and the investigator keep to it, and the prompt's latest
+    editions are read on it when it comes before `as_of`.
 
     A question that needs a detail the visitor did not give (the scope check's needs_detail verdict) ends with a
     fixed clarifying question, outcome needs_detail. `detail` is the visitor's reply to it: the original question
@@ -113,7 +116,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         rerank_model=RERANK_MODEL, rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
         rerank_ms=round(run.rerank_ms, 2), archive=str(index.archive.resolve()) if index else None,
         index=index.name if index else None, as_of=as_of.isoformat(),
-        elapsed_seconds=round(perf_counter() - started, 3))
+        cutoff=filters.published_through if filters else None, elapsed_seconds=round(perf_counter() - started, 3))
 
 
 def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of, detail,
@@ -147,8 +150,11 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     # Started before the graph, so the check overlaps the first decision and search instead of delaying them.
     # The check reads the visitor's words (the question and any reply), without a retry's hint.
     scope = start_scope_check(scope_check, redact_pii(retry_prompt(question, detail=detail))) if scope_check else None
+    # The latest editions are read on the cutoff when it comes first, so the prompt names no later edition.
+    cutoff = filters and filters.published_through and date.fromisoformat(filters.published_through)
+    editions_on = min(as_of, cutoff) if cutoff else as_of
     context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
-                           scope, as_of, clarify, latest_editions(keywords, as_of, index.publishers))
+                           scope, as_of, clarify, latest_editions(keywords, editions_on, index.publishers))
     result = graph.with_config(callbacks=callbacks).invoke({"messages": [HumanMessage(content=prompt)]},
                                                           context=context)
     if scope is not None and run.scope_check is None:  # the run ended without a first search
