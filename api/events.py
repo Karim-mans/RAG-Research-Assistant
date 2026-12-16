@@ -344,8 +344,8 @@ def read_only_health(path: Path) -> list[dict]:
 
 def read_only_ingestion(path: Path) -> list[dict]:
     """Every daily ingestion run, oldest first, as the daily run's report step wrote it (scripts/daily/report.py) into
-    its own table of this file; the store is opened read-only. Coverage is left out: the sources page shows it. The
-    columns are report.py's SCHEMA, and `added` is one of its JSON_COLUMNS."""
+    its own table of this file; the store is opened read-only. Coverage is left out: the sources API reads it
+    (read_only_freshness). The columns are report.py's SCHEMA, and `added` is one of its JSON_COLUMNS."""
     if not Path(path).is_file():
         return []
     db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
@@ -397,8 +397,10 @@ def read_only_mcp_calls(path: Path) -> list[dict]:
 def read_only_freshness(path: Path) -> tuple[dict | None, dict[str, str]]:
     """The last daily run (its day, finish time and status, nothing of its error) and, per publisher, the date
     collection has reached as the last successful run recorded it, the run whose index is served. A run that gave up
-    because another held the archive (busy) was never a run of its own and is skipped. The store is opened read-only;
-    before the first run there is neither."""
+    because another held the archive (busy) was never a run of its own and is skipped. A successful run whose coverage
+    could not be read (run.py records the error instead) is passed over for the one before: collection dates only
+    move forward, so its dates are a safe lower bound. The store is opened read-only; before the first run there is
+    neither."""
     if not Path(path).is_file():
         return None, {}
     db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
@@ -407,10 +409,12 @@ def read_only_freshness(path: Path) -> tuple[dict | None, dict[str, str]]:
             return None, {}
         last = db.execute("SELECT day, ended_at, status FROM ingestion_runs WHERE status != 'busy' "
                           "ORDER BY id DESC LIMIT 1").fetchone()
-        served = db.execute("SELECT coverage FROM ingestion_runs WHERE status = 'succeeded' "
-                            "ORDER BY id DESC LIMIT 1").fetchone()
+        coverages = [json.loads(text) for (text,) in db.execute(
+            "SELECT coverage FROM ingestion_runs WHERE status = 'succeeded' AND coverage IS NOT NULL "
+            "ORDER BY id DESC")]
     finally:
         db.close()
-    coverage = json.loads(served[0]) if served and served[0] else {}
+    coverage = next((c for c in coverages if isinstance(c, dict) and "error" not in c), {})
     return (dict(zip(("day", "finished_at", "status"), last)) if last else None,
-            {source: dates["collected_through"] for source, dates in coverage.items() if dates.get("collected_through")})
+            {source: dates.get("collected_through") for source, dates in coverage.items()
+             if isinstance(dates, dict) and dates.get("collected_through")})
