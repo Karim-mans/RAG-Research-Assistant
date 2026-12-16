@@ -57,13 +57,14 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(found["2026-02"]["latest"]["snapshot_id"], march)
         self.assertEqual(sorted(found), ["2026-01", "2026-02", "2026-03"])
 
-    def test_the_newest_edition_is_the_last_released(self):
-        # A re-issued March edition released after April's counts as newer than April's.
+    def test_a_reissued_edition_is_the_newest_but_still_reported_first(self):
+        # A re-issued March edition released after April's is the newest for the latest outcome, while March,
+        # whose original came out before April, still reported February first.
         self.save("2026-04", "2026-04-07", steo_workbook("2026-04", "2026-03", values=every_series(13.0)))
         self.save("2026-03", "2026-04-20", steo_workbook("2026-03", "2026-02", values=every_series(3.0)))
         build_forecast_values(self.db)
         found = self.henry_hub()["2026-02"]
-        self.assertEqual((found["latest"]["edition"], found["first_reported"]["edition"]), ("2026-03", "2026-04"))
+        self.assertEqual((found["latest"]["edition"], found["first_reported"]["edition"]), ("2026-03", "2026-03"))
 
 
 if __name__ == "__main__":
