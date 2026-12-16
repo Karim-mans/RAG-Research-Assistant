@@ -1,4 +1,3 @@
-import { SiteFooter } from "./SiteFooter";
 
 // What the site keeps about a visit, in plain words (decisions Q16 and Q55).
 export function PrivacyPage() {
@@ -11,7 +10,6 @@ export function PrivacyPage() {
         instead: a keyed hash of the address, not the address itself.
       </p>
       <p>These records are kept for 90 days, then reduced to counts only; daily backups are deleted after a further 7 days. Shared answers stay up after that.</p>
-      <SiteFooter />
     </main>
   );
 }

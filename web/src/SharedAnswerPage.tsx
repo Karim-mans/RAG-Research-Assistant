@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { fetchSharedAnswer } from "./api";
 import { AnswerView } from "./AnswerView";
 import { ShareLink } from "./ShareLink";
-import { SiteFooter } from "./SiteFooter";
 import type { SharedAnswer } from "./types";
 
 type Loaded = { status: "loading" } | { status: "found"; answer: SharedAnswer } | { status: "not_found" } | { status: "failed" };
@@ -38,7 +37,6 @@ export function SharedAnswerPage({ id }: { id: string }) {
       {loaded.status === "failed" && (
         <p role="alert" className="notice">This answer could not be loaded. Please try again later.</p>
       )}
-      <SiteFooter />
     </main>
   );
 }
