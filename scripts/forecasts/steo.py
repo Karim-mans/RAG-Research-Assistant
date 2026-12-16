@@ -1,0 +1,179 @@
+"""Read the tracked series from every STEO tables workbook in the archive into the forecast values table.
+
+No model is involved: rows are found by series code, months come from the header rows, and whether a month is
+history or forecast comes from the workbook's `Dates` sheet. The table is rebuilt whole, so a build is repeatable.
+"""
+
+from hashlib import sha256
+from io import BytesIO
+import json
+import re
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
+
+from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
+
+from scripts.ingestion.evidence import file_id
+
+from .series import SERIES
+
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+NAMES = "January February March April May June July August September October November December".split()
+
+
+def steo_workbooks(db):
+    """Each saved tables workbook with its edition, release date and snapshot."""
+    snapshots = {row[0]: row[1] for row in db.execute(
+        "SELECT document_json ->> '$.metadata.document_id', max(id) FROM snapshots "
+        "WHERE document_json ->> '$.source' = 'eia_steo' GROUP BY 1")}
+    for url, digest, retrieved_at, meta in db.execute(
+            "SELECT url, sha256, retrieved_at, metadata_json FROM source_assets "
+            "WHERE source_id = 'eia_steo' AND kind = 'workbook'"):
+        name = PurePosixPath(urlsplit(url).path).name
+        if not name.endswith("_base.xlsx"):
+            continue
+        meta = json.loads(meta)
+        yield {"edition": meta["edition"], "released_on": meta["released_on"], "file_name": name,
+               "retrieved_at": retrieved_at, "sha256": digest,
+               "snapshot_id": snapshots.get(file_id("eia_steo", url, digest))}
+
+
+def edition_order(workbook):
+    """The fixed order of editions: by release date, then edition month."""
+    return workbook["released_on"], workbook["edition"]
+
+
+def one_per_edition(workbooks):
+    """Each edition's workbook, oldest edition first. If EIA republished an edition's workbook, the archive holds
+    both and the one released, then collected, last is read; the digest breaks a tie so the choice never depends
+    on the order rows were saved."""
+    latest = {}
+    for workbook in workbooks:
+        key = (*edition_order(workbook), workbook["retrieved_at"], workbook["sha256"])
+        if workbook["edition"] not in latest or key > latest[workbook["edition"]][0]:
+            latest[workbook["edition"]] = key, workbook
+    return sorted((workbook for _, workbook in latest.values()), key=edition_order)
+
+
+def next_month(period):
+    year, month = divmod(int(period[:4]) * 12 + int(period[5:]), 12)
+    return f"{year}-{month + 1:02d}"
+
+
+def month_columns(sheet):
+    """Map each column holding a month to its YYYY-MM, from the year row and the month-name row below it. The
+    months must run one after another, so a misread header cannot shift values to the wrong month."""
+    rows = list(sheet.iter_rows(min_row=1, max_row=10))
+    header = next((i for i, row in enumerate(rows) if sum(c.value in MONTHS for c in row) >= 2), None)
+    if not header:  # none found, or in row 1 with no year row above it
+        raise ValueError(f"No month header under a year row in {sheet.title}")
+    # A year is written once, above its first month. Read-only rows end at their last filled cell and give blank
+    # cells without coordinates, so columns are counted.
+    years = {n: c.value for n, c in enumerate(rows[header - 1], 1) if isinstance(c.value, int)}
+    columns, year = {}, None
+    for n, cell in enumerate(rows[header], 1):
+        year = years.get(n, year)
+        if cell.value in MONTHS:
+            period = f"{year}-{MONTHS.index(cell.value) + 1:02d}"
+            if year is None or (columns and period != next_month(list(columns.values())[-1])):
+                raise ValueError(f"The month in {sheet.title}!{cell.coordinate} does not follow the one before it")
+            columns[get_column_letter(n)] = period
+    return columns
+
+
+def dates_sheet(book):
+    """The edition month and the last historical month, both YYYY-MM, from the workbook's `Dates` sheet."""
+    found = {}
+    for row in book["Dates"].iter_rows(max_row=20):
+        if row and isinstance(row[0].value, str):
+            found[row[0].value.strip()] = next((c.value for c in row[1:] if c.value is not None), None)
+    edition = next((v for k, v in found.items() if k.startswith("Forecast Month")), None)
+    history = next((v for k, v in found.items() if k.startswith("Last Historical Month")), None)
+    if not isinstance(edition, str) or not isinstance(history, int):
+        raise ValueError("The Dates sheet lacks the forecast month or the last historical month")
+    name, year = edition.split()
+    return f"{year}-{NAMES.index(name) + 1:02d}", f"{str(history)[:4]}-{str(history)[4:]}"
+
+
+def stated_unit(text):
+    """The first bracketed text that is not a footnote mark such as (a): 'Spot (dollars per barrel)'."""
+    return next((u for u in re.findall(r"\(([^()]+)\)", text or "") if not re.fullmatch(r"[a-z]", u)), None)
+
+
+def series_row(sheet, code):
+    """The cells of the row whose column A holds `code` and the unit the sheet states for it, or (None, None)
+    when this edition lacks the series. The unit is read from the row label, else the nearest heading above
+    that names one, else the sheet title in B1."""
+    found, units = [], []
+    for row in sheet.iter_rows():
+        label = row[1].value if len(row) > 1 and isinstance(row[1].value, str) else None
+        if not label:
+            continue
+        if row[0].value == code:
+            found.append((row, stated_unit(label) or next(reversed(units), None)))
+        elif (row[0].value is None or row[1].row == 1) and stated_unit(label):
+            units.append(stated_unit(label))
+    if len(found) > 1:
+        raise ValueError(f"{code} appears in {len(found)} rows of {sheet.title}")
+    return found[0] if found else (None, None)
+
+
+def read_workbook(raw, workbook):
+    """The tracked series' monthly values in one workbook as forecast_values rows, and the series it lacks."""
+    book = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+    try:
+        for sheet in book.worksheets:
+            sheet.reset_dimensions()
+        edition, history_through = dates_sheet(book)
+        if edition != workbook["edition"]:
+            raise ValueError(f"{workbook['file_name']} is the {edition} edition, registered as {workbook['edition']}")
+        rows, missing = [], []
+        for series in SERIES:
+            sheet = book[series.sheet] if series.sheet in book.sheetnames else None
+            row, unit = series_row(sheet, series.code) if sheet else (None, None)
+            if row is None:
+                missing.append(series.code)
+                continue
+            if unit != series.unit:
+                raise ValueError(f"{series.code} in {workbook['file_name']} has unit {unit!r}, "
+                                 f"expected {series.unit!r}")
+            columns = month_columns(sheet)
+            if history_through not in columns.values():
+                raise ValueError(f"Last historical month {history_through} is outside the months of {sheet.title}")
+            for cell in row[2:]:
+                if cell.value is None or cell.value == "":
+                    continue
+                if cell.column_letter not in columns:
+                    raise ValueError(f"{series.code} has a value in {sheet.title}!{cell.coordinate}, under no month")
+                if isinstance(cell.value, bool) or not isinstance(cell.value, (int, float)):
+                    raise ValueError(f"{sheet.title}!{cell.coordinate} holds {cell.value!r}, not a number")
+                period = columns[cell.column_letter]
+                kind = "history" if period <= history_through else "forecast"
+                rows.append((series.code, workbook["edition"], period, float(cell.value), kind,
+                             workbook["snapshot_id"], workbook["file_name"], series.sheet, cell.coordinate))
+        return rows, missing
+    finally:
+        book.close()
+
+
+def build_forecast_values(db):
+    """Rebuild forecast_values from every STEO tables workbook in the archive. Nothing changes if a workbook
+    fails a check. Returns the editions read, oldest first, the (edition, series) pairs a workbook lacked and
+    the number of rows written."""
+    rows, missing = [], []
+    workbooks = one_per_edition(steo_workbooks(db))
+    for workbook in workbooks:
+        if workbook["snapshot_id"] is None:
+            raise ValueError(f"{workbook['file_name']} ({workbook['edition']}) has no snapshot yet: prepare the "
+                             "collected files first")
+        raw = db.execute("SELECT raw_html FROM snapshots WHERE id = ?", (workbook["snapshot_id"],)).fetchone()[0]
+        if sha256(raw).hexdigest() != workbook["sha256"]:
+            raise ValueError(f"Checksum mismatch for the snapshot of {workbook['file_name']}")
+        found, lacking = read_workbook(raw, workbook)
+        rows.extend(found)
+        missing.extend((workbook["edition"], code) for code in lacking)
+    with db:
+        db.execute("DELETE FROM forecast_values")
+        db.executemany("INSERT INTO forecast_values VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", sorted(rows))
+    return {"editions": [w["edition"] for w in workbooks], "missing": missing, "rows": len(rows)}
