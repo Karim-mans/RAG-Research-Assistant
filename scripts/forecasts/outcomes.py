@@ -1,7 +1,9 @@
 """What actually happened for each series and target period, read from the forecast values table.
 
-The latest outcome is the value in the newest edition that records the period as history (the default); the
-first-reported outcome is the value in the first edition that did. Only STEO history counts: a period no edition
+The latest outcome is the value in the newest edition that records the period as history (the default), newest
+by the fixed order of release date, then edition month. The first-reported outcome is the value in the earliest
+edition month that did: a re-issued edition keeps the place of its original, which came out first. The archive
+keeps one workbook per edition, so its value is the re-issue's. Only STEO history counts: a period no edition
 has recorded has no outcome, and latest observations from EIA's data API are never read here.
 """
 
@@ -31,6 +33,6 @@ def outcomes(db):
                                                          "latest": recorded, "first_reported": recorded})
         if ranks[edition] > ranks[outcome["latest"]["edition"]]:
             outcome["latest"] = recorded
-        if ranks[edition] < ranks[outcome["first_reported"]["edition"]]:
+        if edition < outcome["first_reported"]["edition"]:  # YYYY-MM, so text order is month order
             outcome["first_reported"] = recorded
     return [found[key] for key in sorted(found)]
