@@ -52,6 +52,8 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
   const x = scaleLinear({ domain: [0, months.length - 1], range: [0, innerWidth] });
   const y = scaleLinear({ domain: [0, top], range: [innerHeight, 0], nice: true });
   const xOf = (month: string) => x(months.indexOf(month));
+  // A daily observation sits at its day within the month, so it is not mistaken for a monthly value.
+  const xOfDay = (date: string) => x(months.indexOf(date.slice(0, 7)) + (Number(date.slice(8, 10)) - 15) / 30);
   const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(p.value) };
   const { history, forecast } = lines(edition);
   const points = edition.points;
@@ -64,6 +66,7 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
     if (moved.current) document.getElementById(`point-${selected}`)?.focus();
     moved.current = false;
   }, [selected]);
+  const clamp = (i: number, length: number) => Math.min(length - 1, Math.max(0, i));
 
   function keys(event: KeyboardEvent, month: string) {
     if (event.key === "Enter" || event.key === " ") {
@@ -74,27 +77,36 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
     const step = { ArrowRight: 1, ArrowLeft: -1, Home: -points.length, End: points.length }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const i = points.findIndex((p) => p.month === month);
+    const next = points[clamp(points.findIndex((p) => p.month === month) + step, points.length)].month;
+    if (next === month) return;
     moved.current = true;
-    onSelect(points[Math.min(points.length - 1, Math.max(0, i + step))].month);
+    onSelect(next);
   }
 
   // A tap or hover anywhere over the plot picks the nearest month, so points need no 44 px targets.
-  function nearest(event: MouseEvent<SVGRectElement>) {
-    const at = localPoint(event);
-    if (!at) return null;
-    const i = Math.round(x.invert(at.x - MARGIN.left));
-    const month = months[Math.min(months.length - 1, Math.max(0, i))];
+  function nearest(event: MouseEvent<SVGElement>) {
+    const pointer = localPoint(event);
+    if (!pointer) return null;
+    const month = months[clamp(Math.round(x.invert(pointer.x - MARGIN.left)), months.length)];
     return points.some((p) => p.month === month) ? month : null;
   }
 
   const tip = current && points.find((p) => p.month === current);
   const yTicks = y.ticks(narrow ? 4 : 5);
+  const peak = outcomes(newest).reduce((a, b) => (b.value > a.value ? b : a));
   const yearStarts = months.filter((m) => m.endsWith("-01") || (!narrow && m.endsWith("-07")));
 
   return (
     <div className="chart" ref={box}>
-      <svg width={width} height={HEIGHT} role="group" aria-label={`${edition.name} edition, ${unit}`}>
+      <svg
+        width={width}
+        height={HEIGHT}
+        role="group"
+        aria-label={`${edition.name} edition, ${unit}`}
+        // Hover is read over the whole plot, the points included, so moving onto a dot keeps its tooltip.
+        onPointerMove={(e) => setHovered(nearest(e))}
+        onPointerLeave={() => setHovered(null)}
+      >
         <Group left={MARGIN.left} top={MARGIN.top}>
           {yTicks.map((v) => (
             <g key={v} className="grid">
@@ -112,14 +124,21 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
               <LinePath key={e.id} className="earlier" data={lines(e).forecast} {...at} />
             ) : null,
           )}
-          {showOutcome && <LinePath className="outcome" data={outcomes(newest)} {...at} />}
+          {showOutcome && (
+            <g className="outcome-line">
+              <LinePath className="outcome" data={outcomes(newest)} {...at} />
+              {outcomes(newest).map((p) => (
+                <circle key={p.month} className="outcome-dot" cx={xOf(p.month)} cy={y(p.value)} r={2.5} />
+              ))}
+            </g>
+          )}
           <LinePath className="history" data={history} {...at} />
           <LinePath className="forecast" data={forecast} {...at} />
           {observations.map((o) => (
             <path
               key={o.date}
               className="observed"
-              d={`M${xOf(o.date.slice(0, 7))},${y(o.value) - 5}l5,5l-5,5l-5,-5z`}
+              d={`M${xOfDay(o.date)},${y(o.value) - 5}l5,5l-5,5l-5,-5z`}
               aria-label={`Latest observation ${o.date}: ${dollars(o.value)}`}
               role="img"
             />
@@ -132,8 +151,6 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
             className="hit"
             width={innerWidth}
             height={innerHeight}
-            onPointerMove={(e) => setHovered(nearest(e))}
-            onPointerLeave={() => setHovered(null)}
             onClick={(e) => {
               const month = nearest(e);
               if (month) onSelect(month);
@@ -157,23 +174,19 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
             ))}
           </g>
           {showOutcome && (
-            <Callout x={xOf(peak(outcomes(newest)).month)} y={y(peak(outcomes(newest)).value)} width={innerWidth}>
-              {`${dollars(peak(outcomes(newest)).value)} in ${monthName(peak(outcomes(newest)).month)}`}
+            <Callout x={xOf(peak.month)} y={y(peak.value)} width={innerWidth}>
+              {`${dollars(peak.value)} in ${monthName(peak.month)}`}
             </Callout>
           )}
           {tip && (
             <Tooltip x={xOf(tip.month)} y={y(tip.value)} width={innerWidth}>
-              {`${monthName(tip.month, "short")}: ${dollars(tip.value)}, ${kind(edition, tip.month)}`}
+              {`${monthName(tip.month, "short")}: ${dollars(tip.value)}, ${kind(edition, tip.month)} in ${monthName(edition.id, "short")} edition`}
             </Tooltip>
           )}
         </Group>
       </svg>
     </div>
   );
-}
-
-function peak<T extends { value: number }>(points: T[]) {
-  return points.reduce((a, b) => (b.value > a.value ? b : a));
 }
 
 // One callout per chart: a leader line to the highest outcome, its label in clear space to the right.

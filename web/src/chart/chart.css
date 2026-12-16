@@ -27,12 +27,14 @@
 .ledger .earlier { fill: none; stroke: var(--earlier); stroke-width: 1.4; }
 .ledger .outcome { fill: none; stroke: var(--outcome); stroke-width: 3; }
 .chart .observed { fill: none; stroke: var(--observed); stroke-width: 2; }
-.chart .edition-marker { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.ledger .edition-marker { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 4; }
 .chart .edition-label { fill: var(--ink); font-size: 13px; font-weight: 600; }
 .chart .hit { fill: transparent; cursor: crosshair; }
 .chart .point { cursor: pointer; stroke-width: 2; }
 .chart .point.history { fill: var(--ink); stroke: var(--ink); }
 .chart .point.forecast { fill: var(--panel); stroke: var(--forecast); }
+.chart .point:focus-visible { r: 7px; outline: none; stroke: var(--focus); stroke-width: 3; }
+.chart .outcome-dot { fill: var(--outcome); }
 .chart .callout line { stroke: var(--ink); }
 .chart .callout text { fill: var(--ink); font-size: 15px; font-weight: 600; }
 .chart .tooltip { pointer-events: none; }

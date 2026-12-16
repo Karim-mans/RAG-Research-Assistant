@@ -7,7 +7,7 @@ import { HENRY_HUB } from "./sample";
 import type { Edition } from "./types";
 import "./chart.css";
 
-const UNIT = "Henry Hub spot price, dollars per million Btu";
+const UNIT = "Henry Hub spot price, dollars per MMBtu";
 
 export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Edition[] }) {
   const [focus, setFocus] = useState(1);
@@ -142,6 +142,7 @@ function Key() {
     ["forecast", "Forecast"],
     ["earlier", "Earlier editions"],
     ["outcome", "What happened"],
+    ["edition-marker", "Edition’s last month of history"],
   ];
   return (
     <ul className="chart-key">
