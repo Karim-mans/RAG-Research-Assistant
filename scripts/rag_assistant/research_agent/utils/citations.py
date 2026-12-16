@@ -222,11 +222,16 @@ def screened(cited):
     return CitedAnswer(claims, redact_pii(cited.gap) if cited.gap else None, sources)
 
 
+def claim_line(claim):
+    """A claim's statement and its refs; a claim of an investigation starts with its label (figures.label_claims)."""
+    label = f"{claim['label']}: " if claim.get("label") else ""
+    refs_text = " ".join(f"[{ref}]" for ref in dict.fromkeys(c["ref"] for c in claim["citations"]))
+    return f"{label}{claim['statement']} {refs_text}"
+
+
 def render_body(cited):
     """The claims, each followed by its refs, and the evidence gap line; no source list."""
-    # A claim of an investigation starts with its label (figures.label_claims); other claims have none.
-    lines = [(f"{claim['label']}: " if claim.get("label") else "") + claim["statement"] + " " + " ".join(f"[{ref}]" for ref in dict.fromkeys(c["ref"] for c in claim["citations"]))
-             for claim in cited.claims] or [INSUFFICIENT]
+    lines = [claim_line(claim) for claim in cited.claims] or [INSUFFICIENT]
     if cited.gap:
         lines.append(EVIDENCE_GAP + cited.gap)
     return "\n".join(lines)

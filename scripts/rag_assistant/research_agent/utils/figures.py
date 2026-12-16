@@ -7,6 +7,8 @@ cited by their own refs (figure-1, figure-2, ...). A claim's quote must still ho
 
 from dataclasses import asdict, dataclass
 
+from scripts.security_patterns import evidence_for_model
+
 # Each claim of a run with checked figures gets one of these, decided only by what the claim cites. Neither says
 # that EIA stated a cause: a claim about the outlook's reasons must quote the outlook.
 THIS_OUTLOOK = "Evidence from this outlook"
@@ -16,8 +18,7 @@ FIGURE_TYPE = "checked_figure"
 FIGURE_REF = "figure-"
 
 NOTE = """Checked figures. The assistant read these values from the outlook's own tables; they are not search results.
-State them as given, cite each by its ref with its value as the quote, and set table_value=true. They show what
-changed, not why: any reason must be cited from retrieved passages.
+State them as given, cite each by its ref with its value as the quote, and set table_value=true.
 {figures}"""
 
 
@@ -70,13 +71,19 @@ def evidence(figures):
 
 
 def note(figures):
-    """The system prompt's block stating the figures."""
-    return NOTE.format(figures="\n".join(f"[{ref}] {record['text']}" for ref, record in evidence(figures).items()))
+    """The system prompt's block stating the figures, screened like any evidence sent to a model (a figure whose text
+    fails the screen is left out)."""
+    shown = {ref: evidence_for_model(record) for ref, record in evidence(figures).items()}
+    return NOTE.format(figures="\n".join(f"[{ref}] {view['text']}" for ref, view in shown.items() if view))
 
 
-def released_after(figures, cutoff):
-    """The figures from an edition released after the cutoff (YYYY-MM-DD): a run must not be given them."""
-    return [f for f in figures if cutoff and f.released_on > cutoff]
+def check_cutoff(figures, cutoff):
+    """Refuse figures a run with this cutoff (YYYY-MM-DD) must not be given: any figure without a cutoff, since an
+    investigation always has one, and figures from an edition released after it."""
+    if figures and not cutoff:
+        raise ValueError("Checked figures need a cutoff: pass filters with published_through.")
+    if late := sorted({f.edition for f in figures if f.released_on > cutoff}):
+        raise ValueError(f"Checked figures from editions released after the cutoff {cutoff}: {', '.join(late)}")
 
 
 def saved(figures):

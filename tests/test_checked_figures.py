@@ -68,7 +68,7 @@ class CheckedFigureRunTests(unittest.TestCase):
         self.model.side_effect = [response("search_articles", parts=[{"query": "Henry Hub price forecast demand"}]),
                                   response("finish_answer", claims=claims, limitation=None)]
         return run_question("Why did the Henry Hub forecast for June 2026 rise?", index=self.index,
-                            collection=self.collection, filters=SearchFilters(published_through=cutoff),
+                            collection=self.collection, filters=SearchFilters(published_through=cutoff) if cutoff else None,
                             as_of="2026-02-10", figures=figures)
 
     def system_prompt(self, call=0):
@@ -118,6 +118,17 @@ class CheckedFigureRunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "2026-02"):
             self.ask([], cutoff="2026-02-09")
         self.model.assert_not_called()
+
+    def test_figures_need_a_cutoff(self):
+        with self.assertRaisesRegex(ValueError, "cutoff"):
+            self.ask([], cutoff=None)
+        self.model.assert_not_called()
+
+    def test_both_figures_are_listed_with_their_cells_even_when_no_claim_cites_them(self):
+        saved = self.ask([{"statement": "Demand rose.", "ref": "P22.1", "quote": "Higher expected demand"}])
+        self.assertEqual(list(saved.cited["sources"]), ["P22.1", "figure-1", "figure-2"])
+        self.assertIn("steo_jan.xlsx, sheet 2tab, cell R12", saved.actual_answer)
+        self.assertIn("steo_feb.xlsx, sheet 2tab, cell R12", saved.actual_answer)
 
     def test_the_saved_run_keeps_the_figures_and_shows_them_as_passages(self):
         saved = self.ask([{"statement": "Demand rose.", "ref": "P22.1", "quote": "Higher expected demand"}])

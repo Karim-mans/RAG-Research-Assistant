@@ -20,7 +20,7 @@ from scripts.security_patterns import evidence_for_model, redact_pii
 
 from .agent import graph as research_graph
 from .utils import figures as checked_figures
-from .utils.citations import INSUFFICIENT, render
+from .utils.citations import INSUFFICIENT, render, source_entry
 from .utils.objects import CitedAnswer
 from .utils.models import ANSWER_MODEL, as_of_date, escalation_model, llm
 from .utils.question_checks import check_scope, refusal, saved_question, settle_scope_check, start_scope_check
@@ -89,15 +89,13 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
 
     `figures` are checked figures (figures.CheckedFigure, or their saved dicts) handed in to an investigation of a
     forecast change: stated to the model apart from retrieved text, citable as figure-1, figure-2, ... with their
-    cells, and saved with the run (also as shown passages, so the investigator can open them). A figure from an
-    edition released after the cutoff is refused before any model call. With figures, each claim is labelled by what
-    it cites (figures.label_claims).
+    cells, and saved with the run (also as shown passages, so the investigator can open them). Figures need a cutoff,
+    and one from an edition released after it is refused, both before any model call. With figures, each claim is
+    labelled by what it cites (figures.label_claims) and every figure is listed with its cell among the sources.
     """
     figures = checked_figures.as_figures(figures)
     cutoff = filters.published_through if filters else None
-    if late := checked_figures.released_after(figures, cutoff):
-        raise ValueError(f"Checked figures from editions released after the cutoff {cutoff}: "
-                         + ", ".join(sorted({f.edition for f in late})))
+    checked_figures.check_cutoff(figures, cutoff)
     check_scope_by_default = not hint and (clarify or detail is not None)
     clarify = clarify and detail is None and not hint
     as_of = as_of_date(as_of)
@@ -184,10 +182,18 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
              for executed in executed_calls(call)]
     cited, answer = result.get("cited"), result["answer"]
     if figures and cited:
-        cited = checked_figures.label_claims(cited, evidence, figures)
+        cited = investigation_answer(cited, evidence, figures)
         answer = render(CitedAnswer(**cited))
     return {"answer": answer, "trace": result["trace"], "tool_calls": calls, "cited": cited,
             "cited_evidence": {ref: evidence[ref] for ref in (cited or {}).get("sources", {}) if ref in evidence}}
+
+
+def investigation_answer(cited, evidence, figures):
+    """A cited answer (a dict) given checked figures: each claim labelled, and every figure among the sources after
+    the cited ones, so the answer shows both values being explained with their cells even when no claim cites one."""
+    cited = checked_figures.label_claims(cited, evidence, figures)
+    listed = {ref: source_entry(record) for ref, record in checked_figures.evidence(figures).items()}
+    return {**cited, "sources": {**cited["sources"], **{ref: s for ref, s in listed.items() if ref not in cited["sources"]}}}
 
 
 def latest_editions(keywords, as_of, publishers):
