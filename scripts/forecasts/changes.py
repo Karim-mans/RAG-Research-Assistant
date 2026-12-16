@@ -15,10 +15,15 @@ KINDS = {("forecast", "forecast"): "revision", ("forecast", "history"): "realisa
 
 
 def editions(db):
-    """The archive's editions in the fixed order (release date, then edition month), oldest first. Consecutive
-    means next to each other in this list, so an edition lacking a series leaves a gap rather than a change
-    across it."""
+    """The archive's editions in the fixed order (release date, then edition month), oldest first."""
     return [w["edition"] for w in one_per_edition(steo_workbooks(db))]
+
+
+def previous_editions(db):
+    """Each edition mapped to the one before it in the fixed order. Consecutive means next to each other here, so
+    an edition lacking a series leaves a gap rather than a change across it."""
+    order = editions(db)
+    return dict(zip(order[1:], order[:-1]))
 
 
 def read_values(db):
@@ -40,17 +45,16 @@ def kind_of_change(old, new):
 def changes(db):
     """Every change between consecutive editions for each series and target period both editions value, with its
     kind, its size (newer minus older) and the cells of both values."""
-    values, order = read_values(db), editions(db)
+    values, previous = read_values(db), previous_editions(db)
     found = []
     for (series, edition, period), new in values.items():
-        at = order.index(edition)
-        old = values.get((series, order[at - 1], period)) if at else None
+        old = values.get((series, previous.get(edition), period))
         if old is None:
             continue
-        found.append({"series_id": series, "target_period": period, "from_edition": order[at - 1],
+        found.append({"series_id": series, "target_period": period, "from_edition": previous[edition],
                       "to_edition": edition, "kind": kind_of_change(old, new), "size": new["value"] - old["value"],
                       "from": old, "to": new})
-    return sorted(found, key=lambda c: (c["series_id"], c["target_period"], order.index(c["to_edition"])))
+    return sorted(found, key=lambda c: (c["series_id"], c["target_period"], c["to_edition"]))
 
 
 def weights(rule, year):
@@ -81,7 +85,7 @@ def table_2_figures(db):
     for series, edition, year, value, unit, locator, digest, url in db.execute(
             "SELECT p.series, p.edition, p.reference_period, p.value, p.unit, p.locator, p.sha256, a.url "
             "FROM steo_prices p JOIN steo_assets a USING (edition, kind, sha256) "
-            "WHERE p.kind = 'report' AND p.frequency = 'annual' ORDER BY a.retrieved_at, p.sha256"):
+            "WHERE p.kind = 'report' AND p.frequency = 'annual' AND p.locator LIKE '%Table 2,%' ORDER BY a.retrieved_at, p.sha256"):
         if series not in TABLE_2_UNITS:
             continue
         if unit != TABLE_2_UNITS[series]:
@@ -92,10 +96,10 @@ def table_2_figures(db):
     return found
 
 
-def exact(figure):
-    """A complete yearly figure recomputed exactly from its cells, which are in the rule's month order."""
-    rule_weights = weights(figure["rule"], figure["year"]).values()
-    return sum(weight * Fraction(cell["value"]) for weight, cell in zip(rule_weights, figure["cells"], strict=True))
+def exact_figure(rule, year, cells):
+    """A complete year's figure in exact arithmetic from its cells, given in the rule's month order."""
+    rule_weights = weights(rule, year).values()
+    return sum(weight * Fraction(cell["value"]) for weight, cell in zip(rule_weights, cells, strict=True))
 
 
 def yearly_figures(db):
@@ -113,7 +117,7 @@ def yearly_figures(db):
         missing = [month for month in needed if (series, edition, month) not in values]
         figures.append({
             "series_id": series, "edition": edition, "year": year, "rule": rule, "complete": not missing,
-            "value": None if missing else float(exact({"rule": rule, "year": year, "cells": cells})),
+            "value": None if missing else float(exact_figure(rule, year, cells)),
             "missing": missing, "history_months": sum(c["kind"] == "history" for c in cells), "cells": cells,
             "reported": reported.get((series, edition, year))})
     return figures
@@ -127,11 +131,10 @@ def yearly_changes(db):
     contributions with both cells as its working."""
     figures = {(f["series_id"], f["edition"], f["year"]): f for f in yearly_figures(db)}
     monthly = {(c["series_id"], c["to_edition"], c["target_period"]): c for c in changes(db)}
-    order = editions(db)
+    previous = previous_editions(db)
     found = []
     for (series, edition, year), new in figures.items():
-        at = order.index(edition)
-        old = figures.get((series, order[at - 1], year)) if at else None
+        old = figures.get((series, previous.get(edition), year))
         if old is None or not (old["complete"] and new["complete"]):
             continue
         parts = dict.fromkeys(("revision", "realisation", "correction"), Fraction(0))
@@ -142,11 +145,11 @@ def yearly_changes(db):
             parts[change["kind"]] += contribution
             working.append({"target_period": month, "kind": change["kind"], "weight": str(weight),
                             "contribution": float(contribution), "from": change["from"], "to": change["to"]})
-        total = exact(new) - exact(old)
+        total = exact_figure(new["rule"], year, new["cells"]) - exact_figure(old["rule"], year, old["cells"])
         if sum(parts.values()) != total:  # cannot happen while every rule is linear; a guard for a new rule
             raise ValueError(f"The parts of the {year} change in {series} do not add up to it")
         found.append({"series_id": series, "year": year, "rule": new["rule"], "from_edition": old["edition"],
                       "to_edition": edition, "from_value": old["value"], "to_value": new["value"],
                       "total": float(total), "parts": {kind: float(part) for kind, part in parts.items()},
                       "months": working})
-    return sorted(found, key=lambda c: (c["series_id"], c["year"], order.index(c["to_edition"])))
+    return sorted(found, key=lambda c: (c["series_id"], c["year"], c["to_edition"]))

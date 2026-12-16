@@ -2,16 +2,15 @@
 
 import unittest
 
-from scripts.forecasts import build_forecast_values
+from scripts.forecasts import SERIES, build_forecast_values
 from scripts.forecasts.changes import changes, yearly_changes, yearly_figures
 import tests.test_forecast_values as fixtures
 
 
 def values(**series):
     """Every tracked series at 1.0 a month, except those given."""
-    codes = ("NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH")
     months = len(next(iter(series.values())))
-    return {code: series.get(code, [1.0] * months) for code in codes}
+    return {s.code: series.get(s.code, [1.0] * months) for s in SERIES}
 
 
 class ForecastChangesTests(unittest.TestCase):
@@ -108,6 +107,19 @@ class ForecastChangesTests(unittest.TestCase):
                     self.assertAlmostEqual(parts[kind], part, places=12)
                 # Reconciliation: the three parts add up to the whole change before rounding.
                 self.assertAlmostEqual(sum(parts.values()), change["total"], places=12)
+
+    def test_an_end_of_year_value_is_realised_then_corrected(self):
+        # December 2026 is forecast in January 2027, recorded in February and restated in March.
+        self.edition("2027-01", "2027-01-13", "2026-11", months=12, NGWGPUS=[3000.0] * 11 + [3100.0])
+        self.edition("2027-02", "2027-02-10", "2026-12", months=12, NGWGPUS=[3000.0] * 11 + [3050.0])
+        self.edition("2027-03", "2027-03-10", "2027-01", months=13, NGWGPUS=[2990.0] * 11 + [3060.0, 2900.0])
+        build_forecast_values(self.db)
+        found = [(c["to_edition"], c["total"], c["parts"]) for c in yearly_changes(self.db)
+                 if c["series_id"] == "NGWGPUS"]
+        # The other months' corrections in March do not count: the year is its December value alone.
+        self.assertEqual(found, [
+            ("2027-02", -50.0, {"revision": 0.0, "realisation": -50.0, "correction": 0.0}),
+            ("2027-03", 10.0, {"revision": 0.0, "realisation": 0.0, "correction": 10.0})])
 
     def test_a_yearly_change_is_split_only_when_both_years_are_complete(self):
         self.edition("2026-03", "2026-03-10", "2026-01", months=12, NGHHUUS=[3.0] * 12)
