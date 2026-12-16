@@ -12,6 +12,7 @@ from scripts.ingestion.pdf_tables import saved_rows
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.sources.cpi import MONTHS, monthly_metadata
+from scripts.sources.file_dates import file_dates
 from scripts.sources.meetings import meeting_metadata
 from scripts.sources.publishers import PUBLISHERS
 
@@ -96,6 +97,7 @@ def passages(db, encoding):
     """
     has_tables = db.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_table_pages'").fetchone()
     editions = asset_editions(db)
+    dates = file_dates(db)
     summaries = current_summaries(db)
     rows = db.execute("""
         SELECT m.document_id, m.source_id, m.snapshot_id, m.content_hash, m.title,
@@ -117,6 +119,9 @@ def passages(db, encoding):
         if not metadata["document_id"]:
             raise ValueError("Document ID missing. Run uv run python -m scripts.ingestion --migrate-metadata.")
         metadata = {key: value for key, value in metadata.items() if value is not None}
+        # An undated file's date is kept out of `metadata` too: in the context line it would change the passage text.
+        day = None if "published_on" in metadata else dates.get(doc["metadata"].get("source_sha256"))
+        dated = {"published_on": day} if day else {}
         prefix = f"{row['document_id']}:{row['snapshot_id']}:{row['content_hash']}"
         for section, texts, locations in evidence_sections(doc):
             page = int(section[5:]) if section.startswith("page-") else None
@@ -143,15 +148,16 @@ def passages(db, encoding):
                 if summary and detail.get("evidence_type") != "workbook":
                     text = with_summary(text, summary)
                 yield Passage(f"{prefix}:{suffix}", text, {
-                    **metadata, **release, **detail, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
+                    **metadata, **dated, **release, **detail, "paragraph_start": chunk.paragraph_start, "paragraph_end": chunk.paragraph_end,
                     "overlap_tokens": len(encoding.encode_ordinary(chunk.overlap)),
                 })
         if has_tables and doc["metadata"].get("pdf_text_version"):
-            yield from table_passages(db, prefix, doc, metadata, encoding)
+            yield from table_passages(db, prefix, doc, metadata, encoding, dated)
 
 
-def table_passages(db, prefix, doc, metadata, encoding):
-    """One passage per detected table, split between rows to stay within the token limit."""
+def table_passages(db, prefix, doc, metadata, encoding, dated=None):
+    """One passage per detected table, split between rows to stay within the token limit. `dated` holds a
+    publication date the export gave an undated file (see passages)."""
     link = doc["metadata"].get("pdf_url") or metadata["canonical_url"]
     for page, rows in saved_rows(db, doc["metadata"]["source_sha256"]):
         for table, entries in groupby(rows, key=lambda r: r["table"]):
@@ -164,7 +170,7 @@ def table_passages(db, prefix, doc, metadata, encoding):
                 start += len(group)
                 rows_label = f"row {first}" if first == last else f"rows {first}\u2013{last}"
                 yield Passage(f"{prefix}:{section}.{ordinal}", with_context("\n".join([heading, "", *group]), metadata), {
-                    **metadata, "section": section, "pdf_page": page, "table": table, "evidence_type": "pdf_table",
+                    **metadata, **(dated or {}), "section": section, "pdf_page": page, "table": table, "evidence_type": "pdf_table",
                     "locator": f"PDF p. {page}, detected table {table}, {rows_label}",
                     "source_link": f"{link}#page={page}", "paragraph_start": page, "paragraph_end": page,
                     "overlap_tokens": 0,
