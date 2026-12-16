@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import struct
 import tarfile
 from tempfile import TemporaryDirectory, mkdtemp
 
@@ -34,6 +35,7 @@ from scripts.sources.registry import REGISTRY, public_publishers
 # Names inside a bundle. The archive itself is not shipped; the corpus and keyword index are named after it.
 ARCHIVE_NAME = "index.sqlite3"
 CHROMA_DIR = "chroma"
+CHROMA_DB = "chroma.sqlite3"  # a Chroma store's database, beside one folder per segment
 MANIFEST = "manifest.json"
 BUNDLE = "bundle.tar"
 # Chroma vectors read and written per call when copying a collection.
@@ -182,11 +184,12 @@ def _corpus_publishers(db):
 
 
 def _collection_contents(collection):
-    rows, offset = [], 0
-    while (batch := collection.get(include=["documents"], limit=BATCH, offset=offset))["ids"]:
-        rows.extend(zip(batch["ids"], batch["documents"], strict=True))
-        offset += len(batch["ids"])
-    return _contents(rows)
+    def rows():  # one batch at a time, so the collection's text is never all in memory at once
+        offset = 0
+        while (batch := collection.get(include=["documents"], limit=BATCH, offset=offset))["ids"]:
+            yield from zip(batch["ids"], batch["documents"], strict=True)
+            offset += len(batch["ids"])
+    return _contents(rows())
 
 
 def describe(index, version):
@@ -196,8 +199,11 @@ def describe(index, version):
     with open_keyword_index(index.keywords) as (model, catalog):
         keywords = _corpus_contents(catalog)
         model_count = model.scores["num_docs"] if model is not None else 0
-    collection = index.open_collection()
-    vectors = _collection_contents(collection)
+    # The client is closed afterwards, so the vector index it loaded is not still held when the next one is read.
+    with closing(chromadb.PersistentClient(path=str(index.chroma_dir))) as client:
+        collection = client.get_collection(index.collection)
+        vectors = _collection_contents(collection)
+        _check_vectors(collection, list(vectors.texts))
     for part, contents in {"keyword index": keywords, "Chroma collection": vectors}.items():
         if contents.ids_sha256 != corpus.ids_sha256:
             raise BundleError(f"The {part} holds {contents.count:,} passages and the corpus {corpus.count:,}, "
@@ -206,7 +212,6 @@ def describe(index, version):
             raise BundleError(f"The {part} and the corpus hold different text for the same passage IDs.")
     if model_count != corpus.count:
         raise BundleError(f"The keyword model scores {model_count:,} passages and the corpus holds {corpus.count:,}.")
-    _check_vectors(collection, list(vectors.texts))
     return Manifest(version, index.collection, corpus.count, corpus.ids_sha256, corpus.text_sha256,
                     tuple(sorted(publishers)))
 
@@ -242,17 +247,64 @@ def stage(index, directory):
         shutil.copytree(index.keywords.parent / generation, target.keywords.parent / generation)
     target.keywords.write_text(generation)
 
-    # A fresh store holds only this collection, written compactly, whatever else shares the source store.
-    source = index.open_collection()
-    client = chromadb.PersistentClient(path=str(target.chroma_dir))
-    copy = client.create_collection(index.collection, configuration=source.configuration)
-    offset = 0
-    while (batch := source.get(include=["embeddings", "documents", "metadatas"], limit=BATCH, offset=offset))["ids"]:
-        copy.add(ids=batch["ids"], embeddings=batch["embeddings"], documents=batch["documents"],
-                 metadatas=batch["metadatas"])
-        offset += len(batch["ids"])
-    client.close()  # everything on disk before the store is packed or moved
+    _copy_store(index.chroma_dir, index.collection, target.chroma_dir)
     return target
+
+
+def _copy_store(source, collection, target):
+    """Copy one collection's Chroma store as files, so no vector index is loaded into memory: the store's database
+    and only this collection's segment folders. The other collections (the full index, Bank of England included)
+    are then deleted from the copied database, which is compacted into the target so none of their text remains.
+    Nothing may write to the source store meanwhile; the daily run holds the archive's writer lock."""
+    with closing(sqlite3.connect((source / CHROMA_DB).as_uri() + "?mode=ro", uri=True)) as db:
+        segments = [row[0] for row in db.execute(
+            "SELECT s.id FROM segments s JOIN collections c ON c.id = s.collection WHERE c.name = ?", (collection,))]
+        if not segments:
+            raise BundleError(f"The Chroma store at {source} has no collection {collection}.")
+        full = target.with_name(target.name + "-full")  # the copy that still holds the other collections
+        full.mkdir()
+        with closing(sqlite3.connect(full / CHROMA_DB)) as copy:
+            db.backup(copy)
+    try:
+        target.mkdir()
+        for segment in segments:
+            if (source / segment).is_dir():  # a small collection may not have written its vector index yet
+                shutil.copytree(source / segment, target / segment)
+                _refuse_deleted(_deleted_vectors(target / segment), collection)
+        with closing(chromadb.PersistentClient(path=str(full))) as client:
+            for other in client.list_collections():
+                if other.name != collection:
+                    client.delete_collection(other.name)
+        # VACUUM INTO writes the compacted copy straight to the target, with no temporary copy of the whole database.
+        with closing(sqlite3.connect(full / CHROMA_DB)) as db:
+            db.execute("VACUUM INTO ?", (str(target / CHROMA_DB),))
+    finally:
+        shutil.rmtree(full)
+    with closing(sqlite3.connect(target / CHROMA_DB)) as db:
+        # Chroma's log keeps the text of passages deleted since it was last purged.
+        logged = db.execute("SELECT count(*) FROM embeddings_queue WHERE id NOT IN "
+                            "(SELECT embedding_id FROM embeddings)").fetchone()[0]
+    _refuse_deleted(logged, collection)
+
+
+def _deleted_vectors(folder):
+    """The vectors a Chroma vector index (hnswlib's files, format 1) keeps marked deleted in its level-0 lists."""
+    version, offset, _, count, size = struct.unpack("<IQQQQ", (folder / "header.bin").read_bytes()[:36])
+    if version != 1:
+        raise BundleError(f"The vector index in {folder} has format {version}, which staging does not know.")
+    deleted = 0
+    with open(folder / "data_level0.bin", "rb") as data:
+        for element in range(count):
+            data.seek(element * size + offset + 2)  # the byte holding the deleted mark
+            deleted += data.read(1)[0] & 1
+    return deleted
+
+
+def _refuse_deleted(count, collection):
+    if count:
+        raise BundleError(f"Collection {collection} still holds {count:,} deleted passages in its files, which a "
+                          "copy would ship. Build it again without them: delete the collection, then run "
+                          "python -m scripts.indexing --build-public.")
 
 
 def bundled(directory, collection):
