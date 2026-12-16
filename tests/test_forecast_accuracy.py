@@ -110,7 +110,7 @@ class AccuracyTests(unittest.TestCase):
         self.assertEqual(found, {"0-3": (4, -1.5, 15.0), "4-6": (3, 5.0, 50.0), "7-12": (6, 9.5, 95.0),
                                  "13+": (1, 13.0, 130.0)})
         self.assertEqual((bands["13+"]["editions"], bands["13+"]["target_periods"]), (1, 1))
-        self.assertEqual(bands["4-6"]["outcome"], "latest")
+        self.assertEqual((bands["4-6"]["outcome"], bands["4-6"]["unit"]), ("latest", "dollars per million Btu"))
 
     def test_a_band_records_every_cell_it_used(self):
         band = self.bands()["13+"]

@@ -1,7 +1,7 @@
 """Forecast errors and accuracy by horizon, read from the forecast values table and its outcomes.
 
 A forecast error is a forecast minus its target period's outcome, so a positive error means the forecast was too
-high. The horizon is the target month minus the edition month. Only STEO outcomes are used: a month no edition has
+high. The horizon is the target month minus the edition's reference month. Only STEO outcomes are used: a month no edition has
 recorded as history has no outcome and so no error, and latest observations from EIA's data API never count.
 Plain arithmetic, no model.
 """
@@ -27,16 +27,17 @@ def months_between(earlier, later):
 
 
 def scored(forecast, outcome):
-    """A forecast's error against one outcome, in the series' unit and as a percentage of the outcome. An outcome
-    of zero has no percentage error rather than an infinite one."""
+    """A forecast's error against one outcome, in the series' unit and as a percentage of the outcome's size (so it
+    has the error's sign). An outcome of zero has no percentage error rather than an infinite one."""
     error = forecast["value"] - outcome["value"]
     return {"outcome": outcome, "error": error,
-            "percentage_error": None if outcome["value"] == 0 else 100 * error / outcome["value"]}
+            "percentage_error": None if outcome["value"] == 0 else 100 * error / abs(outcome["value"])}
 
 
 def forecast_errors(db):
     """Every forecast whose target period has an outcome: its horizon, the cell it came from, and its error against
     the latest outcome and against the first-reported one, each with the outcome's edition and cell."""
+    units = {series.code: series.unit for series in SERIES}
     known = {(o["series_id"], o["target_period"]): o for o in outcomes(db)}
     errors = []
     for series_id, edition, period, value, snapshot_id, file_name, sheet, cell in db.execute(
@@ -45,6 +46,8 @@ def forecast_errors(db):
         outcome = known.get((series_id, period))
         if outcome is None:
             continue
+        if series_id not in units:
+            raise ValueError(f"forecast_values holds {series_id}, which is not a tracked series: rebuild the table")
         horizon = months_between(edition, period)
         if horizon < 0:  # STEO forecasts start at its own month; anything earlier is a misread workbook
             raise ValueError(f"The {edition} edition forecasts {series_id} for {period}, before its own month "
@@ -52,7 +55,7 @@ def forecast_errors(db):
         forecast = {"edition": edition, "value": value, "snapshot_id": snapshot_id, "file_name": file_name,
                     "sheet": sheet, "cell": cell}
         errors.append({"series_id": series_id, "edition": edition, "target_period": period, "horizon": horizon,
-                       "forecast": forecast, "latest": scored(forecast, outcome["latest"]),
+                       "unit": units[series_id], "forecast": forecast, "latest": scored(forecast, outcome["latest"]),
                        "first_reported": scored(forecast, outcome["first_reported"])})
     return errors
 
@@ -62,11 +65,11 @@ def band_of(horizon):
 
 
 def accuracy(db, outcome="latest", min_target_periods=MIN_TARGET_PERIODS):
-    """Per series and horizon band: the mean error (positive when forecasts ran high), the mean absolute
-    percentage error and the number of forecasts, editions and target months they rest on, against the latest
-    outcome by default or the first-reported one. A band covering fewer than `min_target_periods` target months is
-    flagged thin;
-    one with none has no figures rather than zeros. Each band lists the forecast and outcome cells it used."""
+    """Per series and horizon band, in the series' unit: the mean error (positive when forecasts ran high), the mean
+    absolute percentage error and the number of forecasts, editions and target months they rest on, against the
+    latest outcome by default or the first-reported one. A band covering fewer than `min_target_periods` target
+    months is flagged thin; one with none has no figures rather than zeros. Each band lists the forecast and outcome
+    cells it used."""
     if outcome not in ("latest", "first_reported"):
         raise ValueError(f"Unknown outcome {outcome!r}: latest or first_reported")
     grouped = {}
@@ -78,14 +81,14 @@ def accuracy(db, outcome="latest", min_target_periods=MIN_TARGET_PERIODS):
             errors = grouped.get((series.code, band), [])
             scores = [e[outcome] for e in errors]
             percentages = [abs(s["percentage_error"]) for s in scores if s["percentage_error"] is not None]
+            months = len({e["target_period"] for e in errors})
             figures.append({
-                "series_id": series.code, "band": band, "outcome": outcome, "count": len(errors),
+                "series_id": series.code, "unit": series.unit, "band": band, "outcome": outcome, "count": len(errors),
                 "editions": len({e["edition"] for e in errors}),
-                "target_periods": len({e["target_period"] for e in errors}),
+                "target_periods": months,
                 "mean_error": fsum(s["error"] for s in scores) / len(scores) if scores else None,
                 "mean_absolute_percentage_error": fsum(percentages) / len(percentages) if percentages else None,
                 "percentage_count": len(percentages),  # fewer than count only where an outcome is zero
-                "thin": len({e["target_period"] for e in errors}) < min_target_periods,
-                "min_target_periods": min_target_periods,
+                "thin": months < min_target_periods, "min_target_periods": min_target_periods,
                 "cells": [{"forecast": e["forecast"], "outcome": s["outcome"]} for e, s in zip(errors, scores)]})
     return figures
