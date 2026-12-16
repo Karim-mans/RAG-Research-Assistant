@@ -39,8 +39,9 @@ def steo_workbooks(db):
                "snapshot_id": snapshots.get(file_id("eia_steo", url, digest))}
 
 
-def edition_order(workbook):
-    """The fixed order of editions: by release date, then edition month."""
+def publication_order(workbook):
+    """Publication chronology: by release date, then edition month. A re-issued edition sorts where its re-issue
+    came out, which can be after the next edition."""
     return workbook["released_on"], workbook["edition"]
 
 
@@ -50,10 +51,23 @@ def one_per_edition(workbooks):
     on the order rows were saved."""
     latest = {}
     for workbook in workbooks:
-        key = (*edition_order(workbook), workbook["retrieved_at"], workbook["sha256"])
+        key = (*publication_order(workbook), workbook["retrieved_at"], workbook["sha256"])
         if workbook["edition"] not in latest or key > latest[workbook["edition"]][0]:
             latest[workbook["edition"]] = key, workbook
-    return sorted((workbook for _, workbook in latest.values()), key=edition_order)
+    return sorted((workbook for _, workbook in latest.values()), key=publication_order)
+
+
+def edition_chronology(db):
+    """Edition chronology: the archive's editions by reference month, oldest first. This is the order EIA first
+    issued them, so a re-issued edition keeps its original's place. Consecutive editions (and so every change
+    between editions) and the first-reported outcome follow it."""
+    return sorted({workbook["edition"] for workbook in steo_workbooks(db)})
+
+
+def publication_chronology(db):
+    """Publication chronology: the archive's editions by when their kept workbook came out (release date, then
+    reference month), oldest first. The last is the newest edition, whose history gives the latest outcome."""
+    return [workbook["edition"] for workbook in one_per_edition(steo_workbooks(db))]
 
 
 def next_month(period):
