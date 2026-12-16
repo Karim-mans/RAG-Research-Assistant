@@ -173,6 +173,9 @@ class Steps:
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
+        if self._chroma is not None:  # it holds the vector indexes the embed and public index steps loaded
+            self._chroma.close()
+            self._chroma = None
         index = self.built()
         manifest = bundle.describe(index, self.version)
         root = self.paths.bundle_root

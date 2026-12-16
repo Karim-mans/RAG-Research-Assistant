@@ -188,6 +188,41 @@ class ActivateTests(BundleTest):
         bundle.activate(self.server, directory, self.manifest, registry=self.registry)
         self.assertEqual(passage_ids(bundle.served(self.server)), passage_ids(self.update))
 
+    def test_a_large_update_beside_the_full_collection_is_served_with_its_vectors_and_nothing_else(self):
+        # Over Chroma's sync threshold (1,000), so its vector index is written to disk, as in the real store.
+        texts = [f"EIA passage {i}." for i in range(1500)]
+        update = fixture_index(self.root / "large", {"eia_news": texts})
+        full = chromadb.PersistentClient(path=str(update.chroma_dir)).create_collection("full-passages")
+        full.add(ids=[f"boe:9:{i}" for i in range(1500)], documents=[f"Bank of England passage {i}." for i in range(1500)],
+                 embeddings=[[0.2, 0.4, float(i)] for i in range(1500)], metadatas=[{"source_id": "boe"}] * 1500)
+        directory = self.server / "building"
+        bundle.stage(update, directory)
+        bundle.activate(self.server, directory, bundle.describe(update, "daily-3"), registry=self.registry)
+
+        served = bundle.served(self.server)
+        client = chromadb.PersistentClient(path=str(served.chroma_dir))
+        self.assertEqual([c.name for c in client.list_collections()], ["public-passages"])
+        nearest = client.get_collection("public-passages").query(query_embeddings=[[4.0, 1.0, 0.5]], n_results=1)
+        self.assertEqual(nearest["ids"][0], [passage_ids(update)[3]])
+        stored = b"".join(p.read_bytes() for p in served.chroma_dir.rglob("*") if p.is_file())
+        self.assertNotIn(b"Bank of England passage", stored)
+
+    def test_a_collection_that_held_deleted_passages_is_not_staged(self):
+        # Chroma keeps a deleted passage's vector in its files, and its text until its log is purged, so a copy of
+        # the files would ship a publisher just switched off. Few deletions leave both; many leave the vectors.
+        for deleted in (300, 1500):
+            with self.subTest(deleted=deleted):
+                update = fixture_index(self.root / f"deleted-{deleted}", {"eia_news": [f"EIA {i}." for i in range(1200)]})
+                client = chromadb.PersistentClient(path=str(update.chroma_dir))
+                public = client.get_collection(update.collection)
+                ids = [f"boe:9:{i}" for i in range(deleted)]
+                public.add(ids=ids, documents=[f"Bank of England passage {i}." for i in ids],
+                           embeddings=[[0.2, 0.4, float(i)] for i in range(deleted)], metadatas=[{"source_id": "boe"}] * deleted)
+                public.delete(where={"source_id": "boe"})
+                client.close()
+                with self.assertRaisesRegex(bundle.BundleError, "deleted passages"):
+                    bundle.stage(update, self.root / f"building-{deleted}")
+
     def test_an_update_missing_vectors_is_not_served(self):
         directory = self.server / "building"
         staged = bundle.stage(self.update, directory)
