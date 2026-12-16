@@ -41,6 +41,7 @@ from scripts.rag_assistant.investigator_agent.agent import agent as investigator
 from scripts.rag_assistant.research_agent.agent import graph as research_graph
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
 from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
+from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import PUBLIC, named_index
 from scripts.retrieval.reader import Reader
 
@@ -336,8 +337,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             channel = channels[ask_id] = Channel()
             channel.add({"step": "start"})
             # The question was counted when first asked: a provider failure now hands it back to that day.
+            # The answer searches within the clarifying run's cutoff, if it had one.
+            limit = {"filters": SearchFilters(published_through=entry.run.cutoff)} if entry.run.cutoff else {}
             threading.Thread(target=run, args=(ask_id, entry.run.question, channel, who, store.asked_on(ask_id)),
-                             kwargs={"clarifying": entry.run, **options}, daemon=True).start()
+                             kwargs={"clarifying": entry.run, **limit, **options}, daemon=True).start()
         except BaseException:
             channels.pop(ask_id, None)
             slots.release()
