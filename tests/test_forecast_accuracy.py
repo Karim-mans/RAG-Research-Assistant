@@ -112,6 +112,24 @@ class AccuracyTests(unittest.TestCase):
         self.assertEqual((bands["13+"]["editions"], bands["13+"]["target_periods"]), (1, 1))
         self.assertEqual((bands["4-6"]["outcome"], bands["4-6"]["unit"]), ("latest", "dollars per million Btu"))
 
+    def test_each_band_states_the_months_and_editions_it_covers(self):
+        bands = self.bands()
+        self.assertEqual({name: (b["count"], b["target_periods"], b["evaluation_period"]) for name, b in bands.items()},
+                         {"0-3": (4, 4, {"from": "2026-01", "through": "2026-04"}),
+                          "4-6": (3, 3, {"from": "2026-05", "through": "2026-07"}),
+                          "7-12": (6, 6, {"from": "2026-08", "through": "2027-01"}),
+                          "13+": (1, 1, {"from": "2027-02", "through": "2027-02"})})
+        # Each band rests on different months here, so no two are comparable like for like.
+        self.assertTrue(all(b["periods_differ_between_bands"] for b in bands.values()))
+
+    def test_bands_without_forecasts_are_left_out_of_the_comparison(self):
+        # Only January and February stay forecast, both in the 0-3 band, so no other band covers other months.
+        self.db.execute("DELETE FROM forecast_values WHERE series_id = 'NGHHUUS' AND kind = 'forecast' "
+                        "AND target_period > '2026-02'")
+        bands = self.bands()
+        self.assertFalse(bands["0-3"]["periods_differ_between_bands"])
+        self.assertIsNone(bands["13+"]["evaluation_period"])
+
     def test_a_band_records_every_cell_it_used(self):
         band = self.bands()["13+"]
         self.assertEqual(band["cells"], [{

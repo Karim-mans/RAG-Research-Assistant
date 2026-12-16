@@ -14,9 +14,11 @@ from .series import SERIES
 # Horizon bands in months ahead, as (name, first, last); the last band is open-ended.
 BANDS = (("0-3", 0, 3), ("4-6", 4, 6), ("7-12", 7, 12), ("13+", 13, None))
 
-# A band resting on fewer target months than this is flagged thin. The count of forecasts would overstate it:
-# consecutive editions forecast the same months, so their errors move together. The archive starts in January
-# 2025, so the longest horizons cover only the last months it has outcomes for.
+# A band resting on fewer target months than this is flagged thin; its figures are still shown. The count of
+# forecasts would overstate the evidence: consecutive editions forecast the same months, so their errors move
+# together. Twelve is a practical coverage threshold (at least a year of months, so every season once), not a
+# statistical confidence guarantee. The archive starts in January 2025, so the longest horizons cover only its
+# latest months, and each band's evaluation period says which.
 MIN_TARGET_PERIODS = 12
 
 
@@ -68,8 +70,9 @@ def accuracy(db, outcome="latest", min_target_periods=MIN_TARGET_PERIODS):
     """Per series and horizon band, in the series' unit: the mean error (positive when forecasts ran high), the mean
     absolute percentage error and the number of forecasts, editions and target months they rest on, against the
     latest outcome by default or the first-reported one. A band covering fewer than `min_target_periods` target
-    months is flagged thin; one with none has no figures rather than zeros. Each band lists the forecast and outcome
-    cells it used."""
+    months is flagged thin but keeps its figures; one with none has no figures rather than zeros. Each band states
+    its evaluation period (first and last target month) and whether the series' bands cover different periods, so
+    a longer horizon is not read as worse when it was scored on other months. Each band lists the cells it used."""
     if outcome not in ("latest", "first_reported"):
         raise ValueError(f"Unknown outcome {outcome!r}: latest or first_reported")
     grouped = {}
@@ -81,14 +84,24 @@ def accuracy(db, outcome="latest", min_target_periods=MIN_TARGET_PERIODS):
             errors = grouped.get((series.code, band), [])
             scores = [e[outcome] for e in errors]
             percentages = [abs(s["percentage_error"]) for s in scores if s["percentage_error"] is not None]
-            months = len({e["target_period"] for e in errors})
+            periods = sorted({e["target_period"] for e in errors})
+            months = len(periods)
             figures.append({
                 "series_id": series.code, "unit": series.unit, "band": band, "outcome": outcome, "count": len(errors),
                 "editions": len({e["edition"] for e in errors}),
                 "target_periods": months,
+                "evaluation_period": {"from": periods[0], "through": periods[-1]} if periods else None,
                 "mean_error": fsum(s["error"] for s in scores) / len(scores) if scores else None,
                 "mean_absolute_percentage_error": fsum(percentages) / len(percentages) if percentages else None,
                 "percentage_count": len(percentages),  # fewer than count only where an outcome is zero
                 "thin": months < min_target_periods, "min_target_periods": min_target_periods,
                 "cells": [{"forecast": e["forecast"], "outcome": s["outcome"]} for e, s in zip(errors, scores)]})
+        mark_differing_periods(figures[-len(BANDS):])
     return figures
+
+
+def mark_differing_periods(bands):
+    """Mark one series' bands when those with forecasts were scored over different target months."""
+    differ = len({tuple(b["evaluation_period"].values()) for b in bands if b["evaluation_period"]}) > 1
+    for band in bands:
+        band["periods_differ_between_bands"] = differ
