@@ -74,6 +74,9 @@ class SavedRun:
     # The date the run assumed as today (YYYY-MM-DD), stated in the agent's prompt; None in runs saved before
     # 2026-12-14, which assumed nothing and are left without the key.
     as_of: str | None = None
+    # The publication-date cutoff (YYYY-MM-DD) the run searched within (SearchFilters.published_through): a retry
+    # and the investigator keep to it. None, and left out of the row, for a run without one.
+    cutoff: str | None = None
     # Live review only: the reference to grade against, and for a retry the earlier run and the investigator's hint.
     expected_answer: str | None = None
     retry_of: str | None = None
@@ -96,7 +99,7 @@ class SavedRun:
         row = asdict(self)
         # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
         # `escalated` unless they escalated, nor a scope check or a date before they existed; keep their rows as they were.
-        for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check", "as_of", "service_call_log",
+        for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check", "as_of", "cutoff", "service_call_log",
                     "detail_kind", "detail_reply"):
             if row[key] is None:
                 del row[key]
