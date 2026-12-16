@@ -29,6 +29,7 @@ from api.shared import main as shared_command
 from api.sources import source_list
 from api.store import RunStore
 from api.visitors import visitor_id
+from scripts.daily.report import IngestionRuns
 from scripts.deploy import fixture
 from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
@@ -196,7 +197,8 @@ class ApiTests(ApiCase):
 
     def test_the_sources_list_comes_from_the_registry_and_leaves_out_publishers_the_index_does_not_serve(self):
         public = self.client(FakeAssistant(), **self.public()).get("/api/sources").json()["sources"]
-        public = [{key: value for key, value in entry.items() if key != "latest_release"} for entry in public]
+        public = [{key: value for key, value in entry.items() if key not in ("latest_release", "collected_through")}
+                  for entry in public]
         self.assertIn({"id": "ons", "publisher": "Office for National Statistics",
                        "licence": "Open Government Licence v3.0",
                        "credit": "Office for National Statistics. Contains public sector information licensed under "
@@ -236,6 +238,37 @@ class ApiTests(ApiCase):
 
         serve([("eia_news", "2026-12-13"), ("ons", "2026-12-12")])
         self.assertEqual(dates()["ons"], "2026-12-12")
+
+    def test_each_source_says_how_far_collection_has_reached_and_the_last_run_says_how_it_ended(self):
+        def sources():
+            body = self.client(FakeAssistant()).get("/api/sources").json()
+            return body["last_run"], {entry["id"]: entry["collected_through"] for entry in body["sources"]}
+
+        # Before the first nightly run nothing has been collected on the server.
+        last_run, collected = sources()
+        self.assertIsNone(last_run)
+        self.assertEqual(set(collected.values()), {None})
+
+        runs = IngestionRuns(self.folder / "events.sqlite3")
+        runs.add({"version": "daily-20261214T033000Z", "day": "2026-12-14", "status": "succeeded",
+                  "started_at": "2026-12-14T03:30:00+00:00", "ended_at": "2026-12-14T04:10:00+00:00", "steps": [],
+                  "coverage": {"eia_news": {"latest_release": "2026-12-12", "collected_through": "2026-12-14"},
+                               "eia_steo": {"latest_release": "2026-12-09", "collected_through": None}}})
+        runs.add({"version": "daily-20261215T033000Z", "day": "2026-12-15", "status": "failed",
+                  "started_at": "2026-12-15T03:30:00+00:00", "ended_at": "2026-12-15T03:31:00+00:00",
+                  "steps": [{"step": "collect", "outcome": "failed", "error": "RuntimeError: /srv/rag/secret"}]})
+        # A second run started while the first held the archive gave up at once; it was never a run of its own.
+        runs.add({"version": None, "day": "2026-12-15", "status": "busy", "started_at": "2026-12-15T03:32:00+00:00",
+                  "ended_at": "2026-12-15T03:32:00+00:00", "steps": [], "error": "Another daily run held it."})
+        last_run, collected = sources()
+        # The failed run is the last one, shown as failed, with nothing of its error.
+        self.assertEqual(last_run, {"day": "2026-12-15", "finished_at": "2026-12-15T03:31:00+00:00",
+                                    "status": "failed"})
+        # Collection dates come from the last successful run, whose index is the one served.
+        self.assertEqual(collected["eia_news"], "2026-12-14")
+        # STEO is collected from the Mac with no checkpoint yet; ONS was never collected on the server.
+        self.assertIsNone(collected["eia_steo"])
+        self.assertIsNone(collected["ons"])
 
     def test_sources_have_no_dates_when_the_index_has_not_been_built(self):
         archive = self.folder / "missing.sqlite3"

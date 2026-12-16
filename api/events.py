@@ -392,3 +392,25 @@ def read_only_mcp_calls(path: Path) -> list[dict]:
                                                 "cost_usd FROM mcp_calls ORDER BY id")]
     finally:
         db.close()
+
+
+def read_only_freshness(path: Path) -> tuple[dict | None, dict[str, str]]:
+    """The last daily run (its day, finish time and status, nothing of its error) and, per publisher, the date
+    collection has reached as the last successful run recorded it, the run whose index is served. A run that gave up
+    because another held the archive (busy) was never a run of its own and is skipped. The store is opened read-only;
+    before the first run there is neither."""
+    if not Path(path).is_file():
+        return None, {}
+    db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingestion_runs'").fetchone():
+            return None, {}
+        last = db.execute("SELECT day, ended_at, status FROM ingestion_runs WHERE status != 'busy' "
+                          "ORDER BY id DESC LIMIT 1").fetchone()
+        served = db.execute("SELECT coverage FROM ingestion_runs WHERE status = 'succeeded' "
+                            "ORDER BY id DESC LIMIT 1").fetchone()
+    finally:
+        db.close()
+    coverage = json.loads(served[0]) if served and served[0] else {}
+    return (dict(zip(("day", "finished_at", "status"), last)) if last else None,
+            {source: dates["collected_through"] for source, dates in coverage.items() if dates.get("collected_through")})
