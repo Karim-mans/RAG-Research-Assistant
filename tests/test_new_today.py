@@ -63,7 +63,6 @@ class NewTodayTests(unittest.TestCase):
              "documents": [{"title": "Minutes of the FOMC", "published_on": "2026-12-15",
                             "url": "https://example.org/minutes"}]}])
 
-
     def test_nothing_appears_from_a_failed_run(self):
         self.collect("eia_news", "monday", "Monday article", date(2026, 12, 13), "2026-12-14T03:40:00+00:00")
         self.collect("eia_news", "tuesday", "Tuesday article", date(2026, 12, 14), "2026-12-15T03:40:00+00:00")
@@ -86,11 +85,17 @@ class NewTodayTests(unittest.TestCase):
         self.assertEqual([d["title"] for group in cards["publishers"] for d in group["documents"]],
                          ["Wednesday article", "Tuesday article"])
 
+    def test_the_first_successful_run_counts_only_what_it_collected(self):
+        # The archive already held its backfill before the server's first run; that is not new today.
+        self.collect("eia_news", "backfill", "Backfilled article", date(2025, 3, 1), "2026-11-19T10:00:00+00:00")
+        self.collect("eia_news", "gas", "Gas", date(2026, 12, 14), "2026-12-15T03:40:00+00:00")
+        self.record(TUESDAY_RUN)
+        self.assertEqual([d["title"] for group in self.cards()["publishers"] for d in group["documents"]], ["Gas"])
+
     def test_no_cards_before_any_run_has_succeeded(self):
         self.collect("eia_news", "gas", "Gas", date(2026, 12, 14), "2026-12-15T03:40:00+00:00")
         self.record(TUESDAY_RUN, status="capped")
         self.assertEqual(self.cards(), {"run": None, "day": None, "publishers": []})
-
 
     def test_a_revision_of_an_older_document_is_not_new_but_a_document_the_mac_added_is(self):
         self.collect("eia_news", "gas", "Gas", date(2026, 12, 10), "2026-12-11T03:40:00+00:00")
@@ -119,7 +124,6 @@ class NewTodayTests(unittest.TestCase):
         self.record(TUESDAY_RUN)
         documents = [d for group in self.cards()["publishers"] for d in group["documents"]]
         self.assertEqual([sorted(d) for d in documents], [["published_on", "title", "url"]] * 2)
-
 
     def test_the_cards_file_holds_the_cards(self):
         self.collect("eia_news", "gas", "Gas", date(2026, 12, 14), "2026-12-15T03:40:00+00:00")
