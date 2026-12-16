@@ -44,6 +44,11 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   await userEvent.click(menu);
   await userEvent.click(menu);
   expect(menu).toHaveAttribute("aria-expanded", "false");
+
+  // Choosing a tab closes the menu.
+  await userEvent.click(menu);
+  await userEvent.click(within(navigation()).getByRole("link", { name: "MCP" }));
+  expect(menu).toHaveAttribute("aria-expanded", "false");
 });
 
 test("every existing path opens its page inside the layout, with the footer once and the dashboard in no tab", () => {

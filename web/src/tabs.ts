@@ -15,6 +15,6 @@ export const TABS: Tab[] = [
 ];
 
 // The tab a path belongs to: its own, or for a shared answer (/answers/ID) the Shared Research tab.
-export function currentTab(path: string, tabs: Tab[] = TABS) {
-  return tabs.find((tab) => tab.on && (tab.path === path || (tab.path !== "/" && path.startsWith(`${tab.path}/`))));
+export function currentTab(path: string) {
+  return TABS.find((tab) => tab.on && (tab.path === path || (tab.path !== "/" && path.startsWith(`${tab.path}/`))));
 }

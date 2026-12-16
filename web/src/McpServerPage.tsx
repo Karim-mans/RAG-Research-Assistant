@@ -1,4 +1,3 @@
-
 // The search-only MCP server (api/mcp.py), for people who would rather ask their own AI assistant. Setup steps were
 // checked against each assistant's own documentation in December 2026; menu labels change, so each links its source.
 export function McpServerPage() {

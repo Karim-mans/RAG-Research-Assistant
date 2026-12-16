@@ -1,4 +1,3 @@
-
 // What the site keeps about a visit, in plain words (decisions Q16 and Q55).
 export function PrivacyPage() {
   return (
