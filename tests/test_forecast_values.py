@@ -201,5 +201,19 @@ class ForecastValuesTests(unittest.TestCase):
         self.save("2026-02", "2026-04-08", steo_workbook("2026-02", "2026-01", values=every_series(2.0)))
         self.assertEqual(build_forecast_values(self.db)["editions"], ["2026-03", "2026-04", "2026-02"])
 
+    def test_a_row_without_values_is_missing_and_a_series_missing_everywhere_fails(self):
+        values = every_series(3.0)
+        values["ELCOTWH"] = [None] * 4
+        self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=values))
+        self.save("2026-04", "2026-04-07", steo_workbook("2026-04", "2026-03", values=every_series(4.0)))
+        self.assertEqual(build_forecast_values(self.db)["missing"], [("2026-03", "ELCOTWH")])
+
+        # A code no edition has, such as a typo in the registry, would otherwise leave a series silently empty.
+        self.setUp()
+        self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=values))
+        with self.assertRaisesRegex(ValueError, "ELCOTWH.*no edition"):
+            build_forecast_values(self.db)
+        self.assertEqual(self.rows(), [])
+
 if __name__ == "__main__":
     unittest.main()

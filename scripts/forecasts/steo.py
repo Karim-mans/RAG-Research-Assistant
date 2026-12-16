@@ -82,7 +82,7 @@ def month_columns(sheet):
     return columns
 
 
-def dates_sheet(book):
+def read_dates(book):
     """The edition month and the last historical month, both YYYY-MM, from the workbook's `Dates` sheet."""
     found = {}
     for row in book["Dates"].iter_rows(max_row=20):
@@ -125,7 +125,7 @@ def read_workbook(raw, workbook):
     try:
         for sheet in book.worksheets:
             sheet.reset_dimensions()
-        edition, history_through = dates_sheet(book)
+        edition, history_through = read_dates(book)
         if edition != workbook["edition"]:
             raise ValueError(f"{workbook['file_name']} is the {edition} edition, registered as {workbook['edition']}")
         rows, missing = [], []
@@ -138,7 +138,7 @@ def read_workbook(raw, workbook):
             if unit != series.unit:
                 raise ValueError(f"{series.code} in {workbook['file_name']} has unit {unit!r}, "
                                  f"expected {series.unit!r}")
-            columns = month_columns(sheet)
+            columns, values = month_columns(sheet), []
             if history_through not in columns.values():
                 raise ValueError(f"Last historical month {history_through} is outside the months of {sheet.title}")
             for cell in row[2:]:
@@ -150,8 +150,11 @@ def read_workbook(raw, workbook):
                     raise ValueError(f"{sheet.title}!{cell.coordinate} holds {cell.value!r}, not a number")
                 period = columns[cell.column_letter]
                 kind = "history" if period <= history_through else "forecast"
-                rows.append((series.code, workbook["edition"], period, float(cell.value), kind,
-                             workbook["snapshot_id"], workbook["file_name"], series.sheet, cell.coordinate))
+                values.append((series.code, workbook["edition"], period, float(cell.value), kind,
+                               workbook["snapshot_id"], workbook["file_name"], series.sheet, cell.coordinate))
+            if not values:
+                missing.append(series.code)
+            rows.extend(values)
         return rows, missing
     finally:
         book.close()
@@ -159,8 +162,8 @@ def read_workbook(raw, workbook):
 
 def build_forecast_values(db):
     """Rebuild forecast_values from every STEO tables workbook in the archive. Nothing changes if a workbook
-    fails a check. Returns the editions read, oldest first, the (edition, series) pairs a workbook lacked and
-    the number of rows written."""
+    fails a check, or if a tracked series is in no edition. Returns the editions read in the fixed order (the
+    last is the newest), the (edition, series) pairs a workbook lacked and the number of rows written."""
     rows, missing = [], []
     workbooks = one_per_edition(steo_workbooks(db))
     for workbook in workbooks:
@@ -173,6 +176,9 @@ def build_forecast_values(db):
         found, lacking = read_workbook(raw, workbook)
         rows.extend(found)
         missing.extend((workbook["edition"], code) for code in lacking)
+    for series in SERIES:
+        if workbooks and all((w["edition"], series.code) in missing for w in workbooks):
+            raise ValueError(f"{series.code} is in no edition's {series.sheet} sheet: check its code")
     with db:
         db.execute("DELETE FROM forecast_values")
         db.executemany("INSERT INTO forecast_values VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", sorted(rows))

@@ -25,9 +25,8 @@ def main(argv=None):
         if schema_version(db) != SCHEMA_VERSION:
             sys.exit(f"{args.db} is at schema {schema_version(db)}, not {SCHEMA_VERSION}: migrate it first")
         report = build_forecast_values(db)
-    print(f"{report['rows']} values from {len(report['editions'])} editions "
-          f"({report['editions'][0] if report['editions'] else '-'} to "
-          f"{report['editions'][-1] if report['editions'] else '-'})")
+    editions = report["editions"] or ["-"]
+    print(f"{report['rows']} values from {len(report['editions'])} editions ({editions[0]} to {editions[-1]})")
     for edition, code in report["missing"]:
         print(f"Missing: {code} in the {edition} edition")
 
