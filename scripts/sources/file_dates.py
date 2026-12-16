@@ -19,9 +19,10 @@ import re
 from .cpi import MONTHS
 
 # The registry kind of the BLS and ONS whole-series downloads.
-SERIES = "index_series"
-# The date line of an Ofgem letter to market participants, with or without a comma before the year.
-LETTER_DATE = re.compile(rf"\bDate:\s*(\d{{1,2}}) ({'|'.join(MONTHS)}),? (\d{{4}})\b")
+SERIES_KIND = "index_series"
+# The date line of an Ofgem letter to market participants, with or without a comma before the year. It starts a line,
+# so a date in the body ("Effective Date: 1 October 2026") is not taken for the letter's.
+LETTER_DATE = re.compile(rf"^Date:\s*(\d{{1,2}})\s+({'|'.join(MONTHS)}),?\s+(\d{{4}})\b", re.MULTILINE)
 # A row of an Ofgem workbook's version log, as the export reads cells: "B=v1.30 | C=2026-05-27 00:00:00 | D=...".
 VERSION_ROW = re.compile(r"^B=v\d+(?:\.\d+)* \| C=(\d{4}-\d{2}-\d{2})\b")
 
@@ -54,7 +55,7 @@ def file_dates(db):
 
 def collection_days(rows):
     """A BLS or ONS series download: the day it was collected."""
-    return {digest: retrieved_at[:10] for _, kind, digest, retrieved_at, _ in rows if kind == SERIES}
+    return {digest: retrieved_at[:10] for _, kind, digest, retrieved_at, _ in rows if kind == SERIES_KIND}
 
 
 def cap_file_dates(db, rows):
