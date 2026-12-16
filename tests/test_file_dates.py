@@ -35,7 +35,7 @@ def asset(db, source, kind, url, sha256, retrieved_at, **metadata):
                    (source, kind, url, sha256, f"data/{sha256}", retrieved_at, json.dumps(metadata)))
 
 
-LETTER = "To all market participants and interested parties Email: retailpriceregulation@ofgem.gov.uk Date: {}"
+LETTER = "To all market participants and interested parties Email: retailpriceregulation@ofgem.gov.uk\nDate: {}"
 VERSIONS = ["A=Version | B=Date | C=Changes", "B=v1.29 | C=2026-02-25 00:00:00 | D=Cap period 16a.",
             "B=v1.30 | C=2026-05-27 00:00:00 | D=Cap period 16b."]
 
@@ -134,6 +134,10 @@ class StatedDateTests(unittest.TestCase):
         text = ["The cap applies from 1 July 2026, as announced on 27 May 2026."]
         self.assertIsNone(stated_date({"source": "ofgem", "paragraphs": text}))
         self.assertIsNone(stated_date({"source": "eia_news", "paragraphs": [LETTER.format("1 July 2026")]}))
+
+    def test_a_date_label_inside_the_text_is_not_the_letters_date(self):
+        text = ["The new rates apply from the Effective Date: 1 October 2026.", LETTER.format("26 August 2026")]
+        self.assertEqual(stated_date({"source": "ofgem", "paragraphs": text}), "2026-08-26")
 
 
 if __name__ == "__main__":
