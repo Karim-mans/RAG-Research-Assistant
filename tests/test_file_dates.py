@@ -87,6 +87,12 @@ class FileDateExportTests(unittest.TestCase):
         with closing(open_corpus(self.tmp / "dated.sqlite3")) as saved:
             self.assertNotIn(5, SearchFilters(published_through="2026-09-29").snapshot_ids(saved))
 
+    def test_the_date_the_collector_recorded_with_a_file_comes_first(self):
+        asset(self.db, "ofgem", "pdf", f"{OFGEM}/sites/default/files/2026-08/notes.pdf", "unregistered",
+              "2026-11-19T19:45:39+00:00", effective_from="2027-01-01", published_on="2026-08-27")
+        _, dates, _ = self.export("dated.sqlite3")
+        self.assertEqual(dates[4], "2026-08-27")
+
     def test_only_the_dates_change(self):
         rows, _, _ = self.export("dated.sqlite3")
         with patch.object(export, "file_dates", lambda db: {}):

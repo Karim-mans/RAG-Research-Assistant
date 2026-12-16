@@ -119,9 +119,10 @@ def passages(db, encoding):
         if not metadata["document_id"]:
             raise ValueError("Document ID missing. Run uv run python -m scripts.ingestion --migrate-metadata.")
         metadata = {key: value for key, value in metadata.items() if value is not None}
-        # An undated file's date is kept out of `metadata` too: in the context line it would change the passage text.
-        day = None if "published_on" in metadata else dates.get(doc["metadata"].get("source_sha256"))
-        dated = {"published_on": day} if day else {}
+        # An undated file's date is kept apart from `metadata`, which the context line is built from: there it would
+        # change the passage text, which would then need embedding again.
+        file_date = None if "published_on" in metadata else dates.get(doc["metadata"].get("source_sha256"))
+        dated = {"published_on": file_date} if file_date else {}
         prefix = f"{row['document_id']}:{row['snapshot_id']}:{row['content_hash']}"
         for section, texts, locations in evidence_sections(doc):
             page = int(section[5:]) if section.startswith("page-") else None
@@ -155,7 +156,7 @@ def passages(db, encoding):
             yield from table_passages(db, prefix, doc, metadata, encoding, dated)
 
 
-def table_passages(db, prefix, doc, metadata, encoding, dated=None):
+def table_passages(db, prefix, doc, metadata, encoding, dated):
     """One passage per detected table, split between rows to stay within the token limit. `dated` holds a
     publication date the export gave an undated file (see passages)."""
     link = doc["metadata"].get("pdf_url") or metadata["canonical_url"]
@@ -170,7 +171,7 @@ def table_passages(db, prefix, doc, metadata, encoding, dated=None):
                 start += len(group)
                 rows_label = f"row {first}" if first == last else f"rows {first}\u2013{last}"
                 yield Passage(f"{prefix}:{section}.{ordinal}", with_context("\n".join([heading, "", *group]), metadata), {
-                    **metadata, **(dated or {}), "section": section, "pdf_page": page, "table": table, "evidence_type": "pdf_table",
+                    **metadata, **dated, "section": section, "pdf_page": page, "table": table, "evidence_type": "pdf_table",
                     "locator": f"PDF p. {page}, detected table {table}, {rows_label}",
                     "source_link": f"{link}#page={page}", "paragraph_start": page, "paragraph_end": page,
                     "overlap_tokens": 0,
