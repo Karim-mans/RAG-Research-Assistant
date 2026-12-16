@@ -12,7 +12,7 @@ from scripts.ingestion.pdf_tables import saved_rows
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.sources.cpi import MONTHS, monthly_metadata
-from scripts.sources.file_dates import file_dates
+from scripts.sources.file_dates import file_date, file_dates
 from scripts.sources.meetings import meeting_metadata
 from scripts.sources.publishers import PUBLISHERS
 
@@ -121,8 +121,8 @@ def passages(db, encoding):
         metadata = {key: value for key, value in metadata.items() if value is not None}
         # An undated file's date is kept apart from `metadata`, which the context line is built from: there it would
         # change the passage text, which would then need embedding again.
-        file_date = None if "published_on" in metadata else dates.get(doc["metadata"].get("source_sha256"))
-        dated = {"published_on": file_date} if file_date else {}
+        day = None if "published_on" in metadata else file_date(doc, dates)
+        dated = {"published_on": day} if day else {}
         prefix = f"{row['document_id']}:{row['snapshot_id']}:{row['content_hash']}"
         for section, texts, locations in evidence_sections(doc):
             page = int(section[5:]) if section.startswith("page-") else None
