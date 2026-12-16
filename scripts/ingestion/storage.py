@@ -65,17 +65,25 @@ DOCUMENT_SUMMARIES_SQL = """CREATE TABLE IF NOT EXISTS document_summaries (
 # from the archive's snapshots. Months are YYYY-MM. Kind says whether the edition recorded the month as history or
 # forecast it. A month an edition leaves blank has no row: a missing value is never stored as zero. The provenance
 # (snapshot, file, sheet, cell) points to the exact cell.
+# The checks refuse anything else, since a malformed month would sort and join wrongly and SQLite would keep text
+# such as 'n/a' in a REAL column.
 FORECAST_VALUES_SQL = """CREATE TABLE IF NOT EXISTS forecast_values (
-    series_id TEXT NOT NULL, edition TEXT NOT NULL, target_period TEXT NOT NULL, value REAL NOT NULL,
+    series_id TEXT NOT NULL,
+    edition TEXT NOT NULL CHECK (edition GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'),
+    target_period TEXT NOT NULL CHECK (target_period GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'),
+    value REAL NOT NULL CHECK (typeof(value) = 'real'),
     kind TEXT NOT NULL CHECK (kind IN ('history', 'forecast')),
     snapshot_id INTEGER NOT NULL, file_name TEXT NOT NULL, sheet TEXT NOT NULL, cell TEXT NOT NULL,
     PRIMARY KEY(series_id, edition, target_period))"""
 
 # Provisional daily or weekly values from EIA's data API for periods no edition has recorded yet. They are shown as
-# latest observations and never used as outcomes. The request is the API query without its key.
+# latest observations and never used as outcomes. Dates are YYYY-MM-DD. The request is the API query without
+# its key.
 LATEST_OBSERVATIONS_SQL = """CREATE TABLE IF NOT EXISTS latest_observations (
-    series_id TEXT NOT NULL, observed_on TEXT NOT NULL,
-    frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly')), value REAL NOT NULL, request TEXT NOT NULL,
+    series_id TEXT NOT NULL,
+    observed_on TEXT NOT NULL CHECK (observed_on GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'),
+    frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly')),
+    value REAL NOT NULL CHECK (typeof(value) = 'real'), request TEXT NOT NULL,
     PRIMARY KEY(series_id, frequency, observed_on))"""
 
 

@@ -170,16 +170,24 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 1)
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
 
-    def test_forecast_tables_refuse_missing_values_unknown_kinds_and_duplicates(self):
-        value = "INSERT INTO forecast_values VALUES ('NGHHUUS','2026-11','2026-12',?,?,7,'nov26_base.xlsx','2tab','D40')"
-        observation = "INSERT INTO latest_observations VALUES ('RNGWHHD','2026-12-15',?,?,'request')"
+    def test_forecast_tables_refuse_missing_values_unknown_kinds_bad_dates_and_duplicates(self):
+        value = "INSERT INTO forecast_values VALUES ('NGHHUUS',?,?,?,?,7,'nov26_base.xlsx','2tab','D40')"
+        observation = "INSERT INTO latest_observations VALUES ('RNGWHHD',?,?,?,'request')"
         with closing(sqlite3.connect(":memory:")) as db:
             prepare_database(db)
-            db.execute(value, (3.4, "forecast"))
-            db.execute(observation, ("daily", 3.9))
-            for sql, args in [(value, (None, "history")), (value, (3.4, "actual")), (value, (3.5, "history")),
-                              (observation, ("monthly", 3.9)), (observation, ("daily", None)),
-                              (observation, ("daily", 4.0))]:
+            db.execute(value, ("2026-11", "2026-12", 3.4, "forecast"))
+            db.execute(observation, ("2026-12-15", "daily", 3.9))
+            for sql, args in [(value, ("2026-11", "2026-12", None, "history")),
+                              (value, ("2026-11", "2026-12", "n/a", "history")),
+                              (value, ("2026-11", "2026-12", 3.4, "actual")),
+                              (value, ("2026-11", "2026-12", 3.5, "history")),
+                              (value, ("2026-11", "Dec 2026", 3.4, "forecast")),
+                              (value, ("2026-1", "2027-01", 3.4, "forecast")),
+                              (observation, ("2026-12-15", "monthly", 3.9)),
+                              (observation, ("2026-12-16", "daily", None)),
+                              (observation, ("2026-12-16", "daily", "")),
+                              (observation, ("2026-12-15", "daily", 4.0)),
+                              (observation, ("2026-12", "weekly", 3.9))]:
                 with self.subTest(args=args), self.assertRaises(sqlite3.IntegrityError):
                     db.execute(sql, args)
             self.assertEqual(db.execute("SELECT value, kind FROM forecast_values").fetchall(), [(3.4, "forecast")])
