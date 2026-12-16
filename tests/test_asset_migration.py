@@ -112,9 +112,31 @@ class SchemaTests(unittest.TestCase):
             prepare_database(db)
             self.assertEqual(self.objects(db), [
                 ("index", "snapshots_by_document"), ("index", "snapshots_by_url"), ("table", "document_summaries"),
-                ("table", "pdf_table_pages"),
+                ("table", "forecast_values"), ("table", "latest_observations"), ("table", "pdf_table_pages"),
                 ("table", "snapshots"), ("table", "source_assets"), ("table", "source_refresh_state"),
                 ("view", "document_metadata")])
+
+    def test_version_five_archive_gains_only_the_forecast_tables(self):
+        # The live archive is at version 5: the forecast tables arrive empty and nothing already saved changes.
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            with db:
+                db.execute("DROP TABLE forecast_values")
+                db.execute("DROP TABLE latest_observations")
+                db.execute("PRAGMA user_version = 5")
+                db.execute("INSERT INTO snapshots VALUES (1,'url','stamp','hash','{}',x'00')")
+                db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
+                db.execute("INSERT INTO document_summaries VALUES (1,'hash','model','About gas.','stamp')")
+            before = self.objects(db)
+            rows = [db.execute(f"SELECT * FROM {table}").fetchall()
+                    for table in ("snapshots", "source_assets", "document_summaries")]
+            self.assertEqual(prepare_database(db), 0)
+            self.assertEqual(self.objects(db), sorted(before + [("table", "forecast_values"),
+                                                                ("table", "latest_observations")]))
+            self.assertEqual([db.execute(f"SELECT * FROM {table}").fetchall()
+                              for table in ("snapshots", "source_assets", "document_summaries")], rows)
+            self.assertEqual(db.execute("SELECT count(*) FROM forecast_values").fetchone()[0], 0)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
 
     def test_version_four_archive_gains_only_the_summaries_table(self):
         # The live archive is at version 4, so this is the upgrade the maintainer applies before summarizing.
@@ -147,6 +169,28 @@ class SchemaTests(unittest.TestCase):
                                                                 ("table", "source_refresh_state")]))
             self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone()[0], 1)
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+
+    def test_forecast_tables_refuse_missing_values_unknown_kinds_bad_dates_and_duplicates(self):
+        value = "INSERT INTO forecast_values VALUES ('NGHHUUS',?,?,?,?,7,'nov26_base.xlsx','2tab','D40')"
+        observation = "INSERT INTO latest_observations VALUES ('RNGWHHD',?,?,?,'request')"
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            db.execute(value, ("2026-11", "2026-12", 3.4, "forecast"))
+            db.execute(observation, ("2026-12-15", "daily", 3.9))
+            for sql, args in [(value, ("2026-11", "2026-12", None, "history")),
+                              (value, ("2026-11", "2026-12", "n/a", "history")),
+                              (value, ("2026-11", "2026-12", 3.4, "actual")),
+                              (value, ("2026-11", "2026-12", 3.5, "history")),
+                              (value, ("2026-11", "Dec 2026", 3.4, "forecast")),
+                              (value, ("2026-1", "2027-01", 3.4, "forecast")),
+                              (observation, ("2026-12-15", "monthly", 3.9)),
+                              (observation, ("2026-12-16", "daily", None)),
+                              (observation, ("2026-12-16", "daily", "")),
+                              (observation, ("2026-12-15", "daily", 4.0)),
+                              (observation, ("2026-12", "weekly", 3.9))]:
+                with self.subTest(args=args), self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(sql, args)
+            self.assertEqual(db.execute("SELECT value, kind FROM forecast_values").fetchall(), [(3.4, "forecast")])
 
     def test_newer_schema_is_rejected_without_changes(self):
         with closing(sqlite3.connect(":memory:")) as db:
