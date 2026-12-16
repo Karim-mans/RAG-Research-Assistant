@@ -39,16 +39,18 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(found["2026-01"]["first_reported"]["edition"], "2026-02")
         self.assertEqual(found["2026-03"]["first_reported"], found["2026-03"]["latest"])
         self.assertNotIn("2026-04", found)
-        self.assertEqual(len(outcomes(self.db)), 6 * 3)
+        self.assertEqual(len(outcomes(self.db)), 6 * 3)  # six series, January to March each
 
     def test_a_blank_in_the_newest_edition_is_passed_over_and_observations_never_count(self):
         march = self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=every_series(3.0)))
-        # April leaves Henry Hub's February blank and records March; the API has a daily April price.
+        # April leaves Henry Hub's February blank and records March. The API has daily prices for February, which
+        # March records, and for April, which no edition records: neither may become an outcome.
         values = {**every_series(13.0), "NGHHUUS": [13.0, None, 15.0, 16.0]}
         self.save("2026-04", "2026-04-07", steo_workbook("2026-04", "2026-03", values=values))
         build_forecast_values(self.db)
         with self.db:
-            self.db.execute("INSERT INTO latest_observations VALUES ('NGHHUUS', '2026-04-02', 'daily', 2.9, 'q')")
+            self.db.executemany("INSERT INTO latest_observations VALUES ('NGHHUUS', ?, 'daily', 2.9, 'q')",
+                                [("2026-02-16",), ("2026-04-02",)])
         found = self.henry_hub()
         self.assertEqual((found["2026-02"]["latest"]["edition"], found["2026-02"]["latest"]["value"]),
                          ("2026-03", 4.0))
