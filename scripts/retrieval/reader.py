@@ -41,6 +41,10 @@ class NotServed(ValueError):
         self.publisher = publisher
 
 
+class AfterCutoff(ValueError):
+    """The ref's document was published after the reader's cutoff (or has no publication date)."""
+
+
 @dataclass(frozen=True)
 class Reader:
     """Reads refs of one index: its archive (the snapshots), its keyword index (whose catalog resolves refs) and the
@@ -48,11 +52,14 @@ class Reader:
 
     corpus: a passage corpus to resolve refs from when there is no keyword index. The investigator reads the
     archive's own corpus, which holds every publisher, so a left-out publisher is refused rather than not found.
+    published_through: a run's publication-date cutoff (YYYY-MM-DD); a later or undated document is refused, as a
+    search with that limit would not find it.
     """
     archive: Path
     keywords: Path | None
     publishers: frozenset[str] | None = None
     corpus: Path | None = None
+    published_through: str | None = None
 
     def passage(self, ref):
         """The citation record of a ref's passage (an expansion ref gives the passage it expands)."""
@@ -188,6 +195,9 @@ class Reader:
         if not serves(self.publishers, passage.get("source_id")):
             # The public index reads the full archive, which still holds publishers it leaves out.
             raise NotServed(passage.get("source_id"))
+        published = passage.get("published_on")
+        if self.published_through and (published is None or published > self.published_through):
+            raise AfterCutoff(f"This run reads documents published on or before {self.published_through}.")
         return found.id, passage
 
     def _open_archive(self):
