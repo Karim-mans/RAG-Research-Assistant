@@ -33,7 +33,7 @@ class Request(TypedDict, total=False):
     question: str | None
     reference_answer: str | None
     # Limit the question's searches to documents published on or before this date (YYYY-MM-DD). The run saves it,
-    # and its retry and any investigation keep to it. A follow-up about a chart's change carries the change's cutoff.
+    # and its retry and any investigation keep to it.
     cutoff: str | None
     # Feedback on an earlier answer: this thread's last run unless a run_id is given.
     run_id: str

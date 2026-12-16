@@ -173,6 +173,9 @@ def _index():
     return ensure_config()["configurable"].get("investigator_index") or FULL
 
 
+CUTOFF_NOTE = "This run was limited to documents published on or before {cutoff}; lookups keep to that date."
+
+
 def _cutoff():
     """The investigated run's publication-date cutoff (YYYY-MM-DD), or None: no lookup returns a later document."""
     return ensure_config()["configurable"].get("investigator_cutoff")
@@ -181,9 +184,6 @@ def _cutoff():
 def _with_cutoff_note(result):
     cutoff = _cutoff()
     return {**result, "cutoff_note": CUTOFF_NOTE.format(cutoff=cutoff)} if cutoff else result
-
-
-CUTOFF_NOTE = "This run was limited to documents published on or before {cutoff}; lookups keep to that date."
 
 
 def _document(passage_id, meta, **extra):
@@ -203,18 +203,20 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
     Uses one of a few lookups per investigation."""
     if not (publisher or published_from or published_through or title_contains):
         return {"error": "Give a publisher, a publication date range or title words."}
-    if cutoff := _cutoff():
-        if published_from and published_from > cutoff:
-            return _with_cutoff_note({"note": LOOKUP_NOTE, "documents": []})
+    cutoff = _cutoff()
+    # A range that starts after the run's cutoff holds nothing the run could have read.
+    after_cutoff = bool(cutoff and published_from and published_from > cutoff)
+    if cutoff and not after_cutoff:
         published_through = min(published_through or cutoff, cutoff)
     try:
-        filters = SearchFilters(source_id=publisher, published_from=published_from, published_through=published_through)
+        filters = SearchFilters(source_id=publisher, published_from=published_from,
+                                published_through=None if after_cutoff else published_through)
     except ValueError as error:
         return {"error": str(error)}
     with open_keyword_index(_index().keywords) as (_, db):
         if (wrong := _unknown_publisher(db, publisher)) or (wrong := _lookup()):
             return wrong
-        snapshots = filters.snapshot_ids(db)
+        snapshots = [] if after_cutoff else filters.snapshot_ids(db)
         rows = db.execute("""
             SELECT p.id, p.metadata, r.reference_period FROM releases r
             JOIN passages p ON p.position = (SELECT MIN(position) FROM passages WHERE snapshot_id = r.snapshot_id)

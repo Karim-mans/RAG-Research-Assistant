@@ -91,8 +91,6 @@ class ResearchRunTests(unittest.TestCase):
         self.assertNotIn("cutoff", saved.to_row())
 
     def test_the_review_grades_only_what_the_run_saw(self):
-        from scripts.rag_assistant import steps
-
         metric = Mock(score=1.0, reason="Fine.")
         with patch("evals.answer_quality.metrics.make_metrics", return_value={"faithfulness": metric}):
             steps.grade(self.ask(CUTOFF).to_row(), {"faithfulness": 0.5})
@@ -181,6 +179,10 @@ class InvestigatorTests(unittest.TestCase):
                 self.assertEqual(graph.invoke.call_args.kwargs["config"]["configurable"]["investigator_cutoff"],
                                  expected)
 
+    def test_a_working_run_without_the_cutoff_cannot_be_compared(self):
+        with self.assertRaisesRegex(ValueError, "cutoff"):
+            run_investigation("limited", "Compare.", run_dir=self.folder, working_run_id="open", graph=Mock())
+
     def test_the_run_trace_shows_the_cutoff(self):
         trace = tools.get_run_trace.invoke({"run_id": "limited"}, config=self.config())
         self.assertEqual(trace["cutoff"], CUTOFF)
@@ -199,6 +201,7 @@ class InvestigatorTests(unittest.TestCase):
         self.assertEqual(self.titles(found), ["June storage"])
         later = tools.browse_catalog.invoke({"published_from": "2025-09-01"}, config=self.config())
         self.assertEqual(later["documents"], [])
+        self.assertIn("hint", later)
         self.assertIn(CUTOFF, later["cutoff_note"])
 
     def test_a_passage_published_after_the_cutoff_cannot_be_opened(self):

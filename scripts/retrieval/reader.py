@@ -195,7 +195,8 @@ class Reader:
         if not serves(self.publishers, passage.get("source_id")):
             # The public index reads the full archive, which still holds publishers it leaves out.
             raise NotServed(passage.get("source_id"))
-        if self.published_through and not (passage.get("published_on") or "9999") <= self.published_through:
+        published = passage.get("published_on")
+        if self.published_through and (published is None or published > self.published_through):
             raise AfterCutoff(f"This run reads documents published on or before {self.published_through}.")
         return found.id, passage
 

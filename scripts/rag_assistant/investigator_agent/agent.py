@@ -55,9 +55,13 @@ def run_investigation(run_id: str, reason: str, *, run_dir: Path | None = None,
 
     # Resolve the selected runs locally before making a model call.
     traces = {selected_id: load_trace(path, selected_id) for selected_id, path in exports.items()}
+    cutoff = traces[run_id].cutoff
+    if working_run_id and cutoff and not (traces[working_run_id].cutoff or "9999-12-31") <= cutoff:
+        # The working run's evidence is shown too, so it must not reach past the investigated run's cutoff.
+        raise ValueError("Compare a run with a cutoff only with a working run limited to the same date or earlier.")
     # The archive lookups keep to the investigated run's cutoff, so no later document reaches the investigator.
     config = {"recursion_limit": 24, "configurable": {"investigator_exports": exports, "investigator_index": index,
                                                       "investigator_lookups": {"left": LOOKUPS},
-                                                      "investigator_cutoff": traces[run_id].cutoff}}
+                                                      "investigator_cutoff": cutoff}}
     with tracing_context(enabled=False, parent=False):
         return (graph or agent).invoke({"messages": [("user", message)]}, config=config)
