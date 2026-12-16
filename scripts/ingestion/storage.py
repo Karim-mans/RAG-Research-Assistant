@@ -61,6 +61,23 @@ DOCUMENT_SUMMARIES_SQL = """CREATE TABLE IF NOT EXISTS document_summaries (
     snapshot_id INTEGER PRIMARY KEY, content_hash TEXT NOT NULL, model TEXT NOT NULL,
     summary TEXT NOT NULL, created_at TEXT NOT NULL)"""
 
+# One value per tracked series, STEO edition and target period, read from that edition's tables workbook and rebuilt
+# from the archive's snapshots. Months are YYYY-MM. Kind says whether the edition recorded the month as history or
+# forecast it. A month an edition leaves blank has no row: a missing value is never stored as zero. The provenance
+# (snapshot, file, sheet, cell) points to the exact cell.
+FORECAST_VALUES_SQL = """CREATE TABLE IF NOT EXISTS forecast_values (
+    series_id TEXT NOT NULL, edition TEXT NOT NULL, target_period TEXT NOT NULL, value REAL NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('history', 'forecast')),
+    snapshot_id INTEGER NOT NULL, file_name TEXT NOT NULL, sheet TEXT NOT NULL, cell TEXT NOT NULL,
+    PRIMARY KEY(series_id, edition, target_period))"""
+
+# Provisional daily or weekly values from EIA's data API for periods no edition has recorded yet. They are shown as
+# latest observations and never used as outcomes. The request is the API query without its key.
+LATEST_OBSERVATIONS_SQL = """CREATE TABLE IF NOT EXISTS latest_observations (
+    series_id TEXT NOT NULL, observed_on TEXT NOT NULL,
+    frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly')), value REAL NOT NULL, request TEXT NOT NULL,
+    PRIMARY KEY(series_id, frequency, observed_on))"""
+
 
 def store_article(db, document, raw, *, retrieved_at=None, unrevised=()):
     """Save a snapshot unless it matches the latest one of its document; True if saved. Fields in `unrevised` are
@@ -230,7 +247,15 @@ def _add_document_summaries(db):
     return 0
 
 
-MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries)
+def _add_forecast_tables(db):
+    """Version 6: STEO forecast values with their cells, and the latest observations from EIA's data API."""
+    db.execute(FORECAST_VALUES_SQL)
+    db.execute(LATEST_OBSERVATIONS_SQL)
+    return 0
+
+
+MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries,
+              _add_forecast_tables)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
