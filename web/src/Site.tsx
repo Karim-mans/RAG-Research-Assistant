@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { App } from "./App";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
+import { HowItWorksPage } from "./HowItWorksPage";
 import { McpServerPage } from "./McpServerPage";
 import { PrivacyPage } from "./PrivacyPage";
 import { sharedAnswerId } from "./ShareLink";
@@ -26,7 +27,7 @@ const NEW_PAGES: Record<string, ReactNode> = {
   "/home": <Unbuilt title="Home" />,
   "/forecasts": <Unbuilt title="Forecast Explorer" />,
   "/latest": <Unbuilt title="Latest changes" />,
-  "/how-it-works": <Unbuilt title="How It Works" />,
+  "/how-it-works": <HowItWorksPage />,
 };
 
 // The page for a path. Paths with no page, and pages not switched on, show the Research Assistant, as before.

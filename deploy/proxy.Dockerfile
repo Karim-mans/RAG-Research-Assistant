@@ -4,6 +4,7 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+COPY README.md /README.md
 RUN npm run build
 
 FROM caddy:2.11-alpine
