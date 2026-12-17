@@ -112,7 +112,7 @@ class DailyRunTest(unittest.TestCase):
         from tests.test_forecast_files import edition
 
         def workbook(month, day, history, name):
-            raw = edition(month, history, [1., 2., 3., 4., 5.])
+            raw = edition(month, history, [1.] + [2. if month == "2026-01" else 3.] * 12)
             path = self.paths.archive.parent / name
             path.write_bytes(raw)
             with closing(sqlite3.connect(self.paths.archive)) as db, db:
@@ -151,6 +151,8 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(rank.call_count, 2)
         client = self.api()
         url = "/api/forecasts/index.json"
+        cards_url = "/api/forecasts/cards.json"
+        self.assertEqual(client.get(cards_url).json()["cards"], [])
         original = client.get(url)
         self.assertEqual(original.json()["newest_edition"], "2026-01")
         self.assertEqual(client.head(url).status_code, 200)
@@ -165,6 +167,11 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(failed["steps"][-2]["step"], "forecasts")
         self.assertEqual(failed["steps"][-1]["outcome"], "not run")
         self.assertEqual(self.api().get(url).content, original.content)
+        with patch("scripts.daily.forecasts.write_cards", side_effect=OSError("card write failed")):
+            failed_cards = self.run_daily()
+        self.assertEqual(failed_cards["status"], "failed")
+        self.assertEqual(failed_cards["steps"][-1]["outcome"], "not run")
+        self.assertEqual(self.api().get(cards_url).json()["cards"], [])
         stage = bundle.stage
 
         def corrupt(index, staging):
@@ -179,9 +186,15 @@ class DailyRunTest(unittest.TestCase):
         self.assertFalse(list(self.paths.bundle_root.glob(".staging-*")))
         self.assertEqual(self.run_daily()["status"], "succeeded")
         self.assertEqual(self.api().get(url).json()["newest_edition"], "2026-02")
+        card, = self.api().get(cards_url).json()["cards"]
+        self.assertEqual(card["percent"], 50)
+        self.assertTrue(card["new_today"])
+        self.assertEqual(self.api().head(cards_url).status_code, 200)
+        self.assertEqual(client.get(cards_url).json()["cards"], [])
         self.assertEqual(client.get(url).content, original.content)
         self.assertEqual(rank.call_count, 2)  # unchanged report reused across the retry
         bundle.rollback(self.paths.bundle_root)
+        self.assertEqual(self.api().get(cards_url).json()["cards"], [])
         self.assertEqual(self.api().get(url).content, original.content)
 
     def setUp(self):

@@ -58,3 +58,21 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 ## Fixtures
 
 `web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
+
+## Latest changes number cards
+
+The nightly run writes `cards.json` after checking the series files and before hashing the staged directory.
+GET and HEAD use `/api/forecasts/cards.json`. Older releases without cards return 404. A quiet edition has an
+empty `cards` array. A failed write stops the switch. The standalone workbook export does not assign freshness.
+
+The `steo-cards/1` payload carries `built_at`, `newest_edition` and `cards`. The newest published edition is
+compared with its predecessor in edition order for its own year and the next. Each complete yearly change retains
+the series rule, old and new figures and the revision, realisation and correction split. The signed percentage
+uses the absolute previous value as denominator. A zero denominator has no card. The threshold is strictly
+above 2% in magnitude before rounding, calculated from the workbook cells. Ties sort by series ID then year.
+
+Each card includes both monthly lines with workbook links and cell references, a headline, an Explorer path
+and an optional explanation reference. The ID hashes the displayed evidence and metadata before adding the
+badge and explanation. The explanation provider must check its own cutoff, prompt, model and evidence freshness.
+An edition and release date absent from the last active index earn a new_today badge for one successful run.
+The first build without a prior index is unbadged. An unchanged release date on the same edition earns no new badge.

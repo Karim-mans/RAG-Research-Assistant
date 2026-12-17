@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 from scripts.forecasts import SERIES
 
-FILES = {"index.json", *(f"{series.code}.json" for series in SERIES)}
+FILES = {"index.json", "cards.json", *(f"{series.code}.json" for series in SERIES)}
 
 
 def mount_forecasts(app, directory):
