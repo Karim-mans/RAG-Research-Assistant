@@ -78,3 +78,11 @@ test("says so when the forecast files cannot be read", async () => {
   render(<ForecastExplorerPage load={() => Promise.reject(new Error("404"))} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("The forecast data is not available yet.");
 });
+
+test("a tapped point's value goes when the years chosen leave it out", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.click(screen.getByRole("button", { name: "April 2026: $3.62, forecast" }));
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2027");
+  expect(screen.queryByText(/^Apr 2026: \$3.62/)).not.toBeInTheDocument();
+});

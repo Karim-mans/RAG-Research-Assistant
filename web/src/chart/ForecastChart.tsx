@@ -121,7 +121,7 @@ export function ForecastChart({
   }
 
   const tipEdition = current && editions[current.index];
-  const tip = current && tipEdition?.points.find((p) => p.month === current.month);
+  const tip = current && tipEdition && within(tipEdition.points).find((p) => p.month === current.month);
   const yTicks = y.ticks(narrow ? 4 : 5);
   const outcomePoints = within(outcomes(newest));
   const peak = outcomePoints.reduce((a, b) => (b.value > a.value ? b : a), outcomePoints[0]);
