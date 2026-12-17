@@ -24,7 +24,7 @@
 .chart .outcome-dot { fill: var(--outcome); }
 .chart .callout line { stroke: var(--ink); }
 .chart .callout text { fill: var(--ink); font-size: 15px; font-weight: 600; }
-.chart .tooltip { pointer-events: none; }
+.chart .tooltip, .chart .callout { pointer-events: none; }
 .chart .tooltip rect { fill: var(--panel); stroke: var(--rule); }
 .chart .tooltip text { fill: var(--ink); font-size: 13px; }
 @media (prefers-reduced-motion: no-preference) { .ledger .outcome { animation: reveal 0.4s ease-out; } }

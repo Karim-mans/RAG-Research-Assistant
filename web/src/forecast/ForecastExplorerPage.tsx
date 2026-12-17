@@ -1,9 +1,11 @@
-// The Forecast Explorer: one of the six STEO series as the newest edition gives it, history and forecast, with other
+// The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
 // editions' forecasts drawn behind it on request. Everything comes from the ready-made forecast files
 // (docs/forecast-files.md); nothing here calls a model.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
 import { AccuracyPanel } from "./AccuracyPanel";
+import { readView, resolveView, viewAddress } from "./explorerView";
+import { PointDetails } from "./PointDetails";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import type { Edition, Outcome as ChartOutcome } from "../chart/types";
@@ -22,33 +24,22 @@ export async function fetchForecastFile(name: string) {
 
 export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load }) {
   const [index, setIndex] = useState<ForecastIndex | null>(null);
-  const [seriesId, setSeriesId] = useState<string | null>(null);
+  const [requested, setView] = useState(readView);
   const [file, setFile] = useState<ForecastSeriesFile | null>(null);
   const [failed, setFailed] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  // Overlaid editions by their month, so a choice survives a change of series that has the same editions.
-  const [overlays, setOverlays] = useState<string[]>([]);
-  // Outcomes, latest observations and forecast errors stay hidden until the visitor asks to see what happened.
-  const [revealed, setRevealed] = useState(false);
-  // The years chosen for the time range; null is the first or last year the series has.
-  const [years, setYears] = useState<{ from: string | null; to: string | null }>({ from: null, to: null });
-
   useEffect(() => {
+    let current = true;
     load("index.json")
-      .then((data) => {
-        const loaded = data as ForecastIndex;
-        setIndex(loaded);
-        setSeriesId(loaded.series[0]?.id ?? null);
-      })
-      .catch(() => setFailed(true));
+      .then(data => current && setIndex(data as ForecastIndex))
+      .catch(() => current && setFailed(true));
+    return () => { current = false; };
   }, [load]);
 
-  const entry = index?.series.find((s) => s.id === seriesId);
+  const entry = index?.series.find(s => s.id === requested.series) ?? index?.series[0];
   useEffect(() => {
     if (!entry) return;
     let current = true;
     setFile(null);
-    setSelected(null);
     load(entry.file)
       .then((data) => current && setFile(data as ForecastSeriesFile))
       .catch(() => current && setFailed(true));
@@ -57,13 +48,21 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
     };
   }, [entry, load]);
 
+  const resolved = file && entry?.id === file.series.id ? resolveView(requested, file) : null;
+  const available = resolved?.years ?? [];
+  const view = resolved?.view;
+  const address = view && viewAddress(view);
+  useEffect(() => {
+    // Replacing keeps every arrow-key movement out of the visitor's Back history.
+    if (address && location.pathname === "/forecasts" && address !== location.href) {
+      history.replaceState(history.state, "", address);
+    }
+  }, [address]);
+
   const editions = file ? file.editions.map(asChartEdition) : [];
-  const focus = file ? file.editions.findIndex((e) => e.edition === file.updated.edition) : -1;
+  const focus = editions.findIndex(e => e.id === view?.edition);
   const units = file ? unitFormat(file.series.unit) : null;
-  const available = file ? [...new Set(file.editions.flatMap((e) => e.values.map((v) => v.period.slice(0, 4))))].sort() : [];
-  const pick = (year: string | null, fallback: string) => (year && available.includes(year) ? year : fallback);
-  const from = pick(years.from, available[0]);
-  const to = pick(years.to, available[available.length - 1]);
+  const { from, to, overlays, revealed, point: selected } = view ?? requested;
   const range = { from: `${from}-01`, through: `${to}-12` };
   const outcomes = file ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
 
@@ -83,10 +82,10 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
           <p>Loading the forecast data…</p>
         ) : (
           <>
-            <div className="chart-controls">
+            <div className="chart-controls explorer-controls">
               <label className="field">
                 Series
-                <select value={seriesId ?? ""} onChange={(e) => setSeriesId(e.target.value)}>
+                <select value={entry?.id ?? ""} onChange={e => setView({ ...(view ?? requested), series: e.target.value, point: null })}>
                   {index.series.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.label}
@@ -94,14 +93,22 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   ))}
                 </select>
               </label>
-              {file && (
+              {view && file && (
                 <>
-                  <YearPicker label="From" value={from} years={available.filter((y) => y <= to)} onChange={(y) => setYears({ ...years, from: y })} />
-                  <YearPicker label="To" value={to} years={available.filter((y) => y >= from)} onChange={(y) => setYears({ ...years, to: y })} />
+                  <label className="field">
+                    Edition
+                    <select value={view.edition ?? ""} onChange={e => setView({ ...view, edition: e.target.value, revealed: false, first: false })}>
+                      {editions.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+                    </select>
+                  </label>
+                  <YearPicker label="From" value={view.from} years={available.filter(y => y <= view.to)}
+                    onChange={from => setView({ ...view, from })} />
+                  <YearPicker label="To" value={view.to} years={available.filter(y => y >= view.from)}
+                    onChange={to => setView({ ...view, to })} />
                 </>
               )}
             </div>
-            {file && units && focus >= 0 ? (
+            {view && file && units && focus >= 0 ? (
               <>
                 <ForecastChart
                   editions={editions}
@@ -116,7 +123,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   }}
                   unit={`${file.series.label}, ${file.series.unit}`}
                   selected={selected}
-                  onSelect={setSelected}
+                  onSelect={point => setView({ ...view, point })}
                   format={units.format}
                   axis={units.axis}
                   range={range}
@@ -128,25 +135,29 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                     ...(revealed && file.latest_observations.length > 0 ? ["observed" as const] : []), "edition-marker",
                   ]}
                 />
+                {address && <ViewLink key={address} address={address} />}
                 <label className="toggle">
-                  <input type="checkbox" checked={revealed} onChange={(e) => setRevealed(e.target.checked)} />
+                  <input type="checkbox" checked={revealed} onChange={e => setView({ ...view, revealed: e.target.checked, first: false })} />
                   Reveal what happened
                 </label>
                 {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} />}
-                <Overlays
-                  editions={editions.filter((_, i) => i !== focus)}
+                {selected && (
+                  <PointDetails file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
+                )}
+                {focus > 0 && <Overlays
+                  editions={editions.slice(0, focus)}
                   chosen={overlays}
-                  onChange={setOverlays}
-                />
+                  onChange={overlays => setView({ ...view, overlays })}
+                />}
                 {revealed && (
                   <ForecastErrors
                     file={file}
-                    editions={[file.updated.edition, ...overlays].filter((id): id is string => id !== null)}
+                    editions={[editions[focus].id, ...overlays]}
                     range={range}
                     format={units.format}
                   />
                 )}
-                {revealed && <AccuracyPanel file={file} format={units.mean} />}
+                {revealed && <AccuracyPanel file={file} format={units.mean} first={view.first} onChange={first => setView({ ...view, first })} />}
                 <DataStamp index={index} file={file} />
               </>
             ) : (
@@ -181,7 +192,7 @@ function Overlays({ editions, chosen, onChange }: { editions: Edition[]; chosen:
         Compare with other editions{count > 0 && <span className="count">{` (${count} shown)`}</span>}
       </summary>
       <fieldset>
-        <legend>Draw these editions’ forecasts behind the newest</legend>
+        <legend>Draw these editions’ forecasts behind the selected edition</legend>
         {[...editions].reverse().map((e) => (
           <label key={e.id} className="toggle">
             <input
@@ -331,5 +342,27 @@ function DataStamp({ index, file }: { index: ForecastIndex; file: ForecastSeries
     <p className="data-stamp">
       {`Data built ${dayName(index.built_at.slice(0, 10))}, ${index.built_at.slice(11, 16)} UTC,${edition}${released}.`}
     </p>
+  );
+}
+
+function ViewLink({ address }: { address: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <div className="view-link">
+      <button type="button" onClick={copy}>Copy view link</button>
+      {copied !== null && (
+        <span role="status">
+          {copied ? "Link copied." : <>Copy manually using <a href={address}>Link to this view</a>.</>}
+        </span>
+      )}
+    </div>
   );
 }

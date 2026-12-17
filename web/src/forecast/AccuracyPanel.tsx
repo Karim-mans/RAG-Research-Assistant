@@ -1,11 +1,11 @@
-import { useState } from "react";
 import { monthName } from "../chart/model";
 import type { AccuracyBand, ForecastSeriesFile } from "./types";
 
 type Format = (value: number) => string;
 
-export function AccuracyPanel({ file, format }: { file: ForecastSeriesFile; format: Format }) {
-  const [first, setFirst] = useState(false);
+export function AccuracyPanel({ file, format, first, onChange }: {
+  file: ForecastSeriesFile; format: Format; first: boolean; onChange: (first: boolean) => void;
+}) {
   const bands = first ? file.accuracy.first_reported : file.accuracy.latest;
   const limited = bands.find(band => band.thin);
   return (
@@ -14,7 +14,7 @@ export function AccuracyPanel({ file, format }: { file: ForecastSeriesFile; form
         <h2 id="accuracy-heading">Forecast accuracy</h2>
         <div className="field">
           <label htmlFor="accuracy-basis">Score accuracy against</label>
-          <select id="accuracy-basis" value={first ? "first" : "latest"} onChange={e => setFirst(e.target.value === "first")}>
+          <select id="accuracy-basis" value={first ? "first" : "latest"} onChange={e => onChange(e.target.value === "first")}>
             <option value="latest">Latest outcome</option>
             <option value="first">First-reported outcome</option>
           </select>
