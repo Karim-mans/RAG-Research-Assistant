@@ -155,6 +155,8 @@ class Collection:
     processed: int = 0
     added: int = 0
     files: int = 0
+    # Oldest release to check for late attachments on an automatic resume. Explicit windows stay bounded.
+    reconcile_since: date | None = None
 
     def includes(self, day):
         return self.since <= day <= self.until

@@ -138,7 +138,7 @@ def unprepared_files(db):
     return count
 
 
-def prepare_files(db, data_dir):
+def prepare_files(db, data_dir, *, native_only=()):
     """Create a citable snapshot for each registered file revision that does not have a current one."""
     if schema_version(db) < SCHEMA_VERSION:
         raise ValueError("Run uv run python -m scripts.ingestion --migrate-metadata before preparing source files.")
@@ -167,11 +167,11 @@ def prepare_files(db, data_dir):
                     "published_at_source": None, "original_file": str(path),
                     "source_sha256": asset.digest, "publisher_url": meta.get("publisher_url")}
         if raw.startswith(b"%PDF"):
-            pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir)
+            pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir, allow_ocr=asset.source not in native_only)
             page_text = [p["text"] for p in pages]
             page_meta = {"pdf_text_version": pdf.PAGE_TEXT_VERSION, "pdf_url": asset.url,
                          "source_sha256": asset.digest, "page_text_file": str(parsed_path),
-                         "ocr_pages": [i for i, p in enumerate(pages, 1) if p["method"] == "ocr"]}
+                         "ocr_pages": [i for i, p in enumerate(pages, 1) if p["method"] in ("ocr", "deferred")]}
             # Preserve the old body, hash and citation offsets when upgrading an existing snapshot.
             with db:
                 if prior:

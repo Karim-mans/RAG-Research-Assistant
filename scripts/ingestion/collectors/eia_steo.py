@@ -12,6 +12,10 @@ def collect(run):
     archive = endpoints("eia_steo")["Discover and backfill"]
     raw = run.read(archive)
     run.asset("eia_steo", "archive", archive, raw, Path("eia_steo/archive"), "outlook.php")
+    # A workbook and report can be linked on different days under the original release date.
+    saved = set(run.db.execute(
+        "SELECT metadata_json->>'$.edition', url FROM source_assets WHERE source_id='eia_steo' "
+        "AND kind IN ('report','workbook')"))
     found = 0
     for row in parse_html(raw).xpath("//tr[td]"):
         cells = row.xpath("./td")
@@ -23,7 +27,8 @@ def collect(run):
         except ValueError:
             continue
         found += 1
-        if not run.includes(day):
+        earlier = day < run.since
+        if not run.includes(day) and not (earlier and run.reconcile_since and day >= run.reconcile_since):
             continue
         edition_files = 0
         for cell in cells[2:]:
@@ -32,6 +37,8 @@ def collect(run):
                 name = Path(urlsplit(url).path).name
                 ext = Path(name).suffix.lower()
                 kind = {".xlsx": "workbook", ".pdf": "report"}.get(ext, "notice")
+                if earlier and (kind == "notice" or (edition, url) in saved):
+                    continue
                 try:
                     data = run.read(url)
                 except HTTPError as error:
@@ -44,7 +51,7 @@ def collect(run):
                 run.asset("eia_steo", kind, url, data, Path("eia_steo") / edition, name,
                           edition=edition, released_on=str(day))
                 edition_files += 1
-        if not edition_files:
+        if not earlier and not edition_files:
             raise ValueError(f"No files linked for STEO edition {edition}")
         run.processed += edition_files
     if not found:

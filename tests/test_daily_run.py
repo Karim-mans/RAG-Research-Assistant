@@ -27,7 +27,7 @@ from api.sources import latest_releases
 from scripts.daily import checkout, cli, report, run as daily
 from scripts.deploy import bundle
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_news, fed, ons
+from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_news, eia_steo, fed, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
@@ -77,7 +77,7 @@ def article(day, slug, text):
     return doc
 
 
-MODULES = {"eia_news": eia_news, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
+MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
            "commons_library": commons_library}
 
 
@@ -576,6 +576,91 @@ class SavedPages:
         return (SAMPLES / "boe_database" / f"{code}.csv").read_bytes()
 
 
+class SteoDailyTest(unittest.TestCase):
+    api = DailyRunTest.api
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.paths = daily.Paths(root / "data/eia.sqlite3", root / "data/chroma", root / "served")
+        self.paths.archive.parent.mkdir()
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            prepare_database(db)
+
+    def test_steo_publishes_native_text_and_workbooks_then_the_mac_can_add_tables(self):
+        from ctypes import c_ushort
+        from hashlib import sha256
+        import pypdfium2 as pdfium
+        from scripts.ingestion import pdf, pdf_tables
+        from tests.test_forecast_files import edition
+        from tests.test_pdf_tables import document as parsed_tables
+
+        # One page with native text and one blank page that would normally trigger OCR.
+        output = io.BytesIO()
+        with pdfium.PdfDocument.new() as doc:
+            page = doc.new_page(640, 480)
+            obj = pdfium.raw.FPDFPageObj_NewTextObj(doc, b"Helvetica", 12)
+            text = "We expect Henry Hub prices to rise as demand increases."
+            pdfium.raw.FPDFText_SetText(obj, (c_ushort * (len(text) + 1))(*map(ord, text)))
+            pdfium.raw.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 40, 240)
+            pdfium.raw.FPDFPage_InsertObject(page, obj)
+            page.gen_content()
+            page.close()
+            doc.new_page(640, 480).close()
+            doc.save(output)
+        report = output.getvalue()
+        files = {
+            "outlook.php": b"""<table><tr><td>January 2026</td><td>01/13/2026</td>
+                <td><a href="jan26.pdf">Report</a><a href="jan26_base.xlsx">Tables</a></td></tr></table>""",
+            "jan26.pdf": report,
+            "jan26_base.xlsx": edition("2026-01", "2025-12", [1., 2., 3., 4., 5.]),
+        }
+        self.enterContext(patch.object(ingestion_cli, "fetch", lambda url: files[url.split("/")[-1]]))
+        self.enterContext(patch.object(pdf, "_ocr_page", side_effect=AssertionError("server attempted OCR")))
+        rank = self.enterContext(patch("scripts.daily.forecasts.rerank_passages",
+                                       side_effect=lambda q, texts, **kw: (list(texts), 1)))
+        # A failed workbook download can leave the PDF for the next publisher's preparation pass.
+        workbook = files.pop("jan26_base.xlsx")
+        with self.assertRaisesRegex(KeyError, "jan26_base"):
+            ingestion_cli.refresh("eia_steo", None, TODAY, self.paths.archive, server=True)
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            self.assertIsNone(db.execute("SELECT through_date FROM source_refresh_state WHERE source_id='eia_steo'").fetchone())
+            ingestion_cli.prepare(db, self.paths.archive.parent, server=True)
+        files["jan26_base.xlsx"] = workbook
+        self.assertIn("eia_steo", daily.DAILY_SOURCES)
+        steps = daily.Steps(self.paths, sources=("eia_steo",), today=TODAY, embedder=FixedVectors(),
+                            summary_client=summary_client(), spend_cap=0.20,
+                            sanity_searches=[{"publisher": "eia_steo", "query": "Henry Hub"}])
+        with patch.object(ingestion_cli, "extract", side_effect=AssertionError("server attempted tables")):
+            record = daily.run(steps)
+        self.assertEqual(record["status"], "succeeded", [s for s in record["steps"] if s["outcome"] == "failed"])
+        self.assertEqual(record["added"]["eia_steo"]["files"], 3)
+        self.assertEqual(record["coverage"]["eia_steo"]["latest_release"], "2026-01-13")
+        rank.assert_called_once()
+        client = self.api()
+        series = client.get("/api/forecasts/NGHHUUS.json").json()["editions"][0]
+        self.assertEqual(series["values"][0]["value"], 1.)
+        self.assertEqual(series["passages"][0]["locator"], "PDF p. 1")
+        self.assertIn(text, client.get("/api/forecasts/report_2026_01.json").text)
+
+        # Only SQLite travels to the Mac. The checkpoint has moved beyond the report's release date.
+        mac = self.paths.archive.parent.parent / "mac" / "archive.sqlite3"
+        mac.parent.mkdir()
+        with closing(sqlite3.connect(self.paths.archive)) as db, closing(sqlite3.connect(mac)) as copy:
+            db.backup(copy)
+        del files["jan26.pdf"], files["jan26_base.xlsx"]
+        def convert(stream, *, pages, ocr):
+            self.assertEqual(stream.stream.getvalue(), report)
+            return parsed_tables(pages[0])
+
+        with patch.object(pdf, "parse_pdf", side_effect=convert) as extract:
+            ingestion_cli.refresh("eia_steo", None, TODAY, mac)
+            ingestion_cli.refresh("eia_steo", None, TODAY, mac)
+        self.assertEqual([call.kwargs for call in extract.call_args_list],
+                         [{"pages": (1, 1), "ocr": False}, {"pages": (2, 2), "ocr": True}])
+        with closing(sqlite3.connect(mac)) as db:
+            self.assertEqual(pdf_tables.extracted_pages(db, sha256(report).hexdigest()), {1, 2})
+
+
 class NewDailySourcesTest(unittest.TestCase):
     """The Bank of England Database and the Commons Library run with their real collectors on saved pages, through
     the server's licence gate, from no checkpoint and then from the one the first run leaves."""
@@ -587,7 +672,7 @@ class NewDailySourcesTest(unittest.TestCase):
         with closing(sqlite3.connect(archive)) as db:
             prepare_database(db)
         self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served")
-        for fake in Collectors(sources=("eia_news", "ons", "bls", "fed")).patches():
+        for fake in Collectors(sources=("eia_news", "eia_steo", "ons", "bls", "fed")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))
