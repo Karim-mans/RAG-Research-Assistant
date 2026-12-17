@@ -25,7 +25,6 @@ function Unbuilt({ title }: { title: string }) {
 
 const NEW_PAGES: Record<string, ReactNode> = {
   "/home": <Unbuilt title="Home" />,
-  "/forecasts": <ForecastExplorerPage />,
   "/latest": <Unbuilt title="Latest changes" />,
   "/how-it-works": <Unbuilt title="How It Works" />,
 };
@@ -33,6 +32,8 @@ const NEW_PAGES: Record<string, ReactNode> = {
 // The page for a path. Paths with no page, and pages not switched on, show the Research Assistant, as before.
 function pageFor(path: string): ReactNode {
   if (path in NEW_PAGES && TABS.some((tab) => tab.on && tab.path === path)) return NEW_PAGES[path];
+  // Served before its tab is on, so its browser test can open it on fixture files; linked from nowhere until then.
+  if (path === "/forecasts") return <ForecastExplorerPage />;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;
   if (path === "/privacy") return <PrivacyPage />;

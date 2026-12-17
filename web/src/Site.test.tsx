@@ -13,7 +13,6 @@ test("every page has the navigation with the finished pages, in order, and the c
   render(<Site path="/sources" />);
   const tabs = within(navigation()).getAllByRole("link");
   expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("href")])).toEqual([
-    ["Forecast Explorer", "/forecasts"],
     ["Research Assistant", "/"],
     ["Shared Research", "/answers"],
     ["Sources", "/sources"],
@@ -37,7 +36,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   await userEvent.keyboard("{Enter}");
   expect(menu).toHaveAttribute("aria-expanded", "true");
   await userEvent.tab();
-  expect(within(navigation()).getByRole("link", { name: "Forecast Explorer" })).toHaveFocus();
+  expect(within(navigation()).getByRole("link", { name: "Research Assistant" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   expect(menu).toHaveAttribute("aria-expanded", "false");
   expect(menu).toHaveFocus();
@@ -52,7 +51,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   expect(menu).toHaveAttribute("aria-expanded", "false");
 });
 
-test("every existing path opens its page inside the layout, with the footer once and the dashboard and chart prototype in no tab", () => {
+test("every existing path opens its page inside the layout, with the footer once; the dashboard, the chart prototype and the Forecast Explorer in no tab", () => {
   const pages = {
     "/": "Energy and economics research assistant",
     "/answers": "Shared answers",
@@ -69,7 +68,7 @@ test("every existing path opens its page inside the layout, with the footer once
     expect(navigation()).toBeInTheDocument();
     expect(screen.getAllByRole("contentinfo")).toHaveLength(1);
     expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
-    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype/i })).not.toBeInTheDocument();
+    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype|forecast/i })).not.toBeInTheDocument();
     unmount();
   }
   render(<Site path="/answers/abc123" />);
