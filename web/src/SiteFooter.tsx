@@ -1,4 +1,4 @@
-// Shown on every page, so the shared answers, the Sources, MCP server and Privacy pages and the "not financial advice" line are always one click away.
+// Shown on every page (the layout in Site.tsx holds it), so the shared answers, the Sources, MCP server and Privacy pages and the "not financial advice" line are always one click away.
 export function SiteFooter() {
   return (
     <footer className="site-footer">

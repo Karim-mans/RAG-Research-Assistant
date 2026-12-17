@@ -1,0 +1,535 @@
+[
+ {
+  "id": "brent-hormuz-onset",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "BREPUUS",
+  "target_period": "2026-04",
+  "from_edition": "2026-02",
+  "to_edition": "2026-03",
+  "from_value": 59.0,
+  "to_value": 97.0,
+  "cutoff": "2026-03-10",
+  "explanation": "EIA raised its near-term Brent forecast because military action in the Middle East had begun and shipments through the Strait of Hormuz had fallen, with some Middle East production shut in. It expected Brent to stay above $95 per barrel for the next two months.",
+  "evidence": [
+   {
+    "fact": "Brent rose sharply after military action began in the Middle East.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71:2209:f49b24ebc18651bf7233007ce876acd37140ce0d231be63ca29e889d004c988c:page-3.2",
+    "quote": "has risen sharply following the onset of military action in the Middle East"
+   },
+   {
+    "fact": "Shipments through the Strait of Hormuz fell and some Middle East production was shut in.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71:2209:f49b24ebc18651bf7233007ce876acd37140ce0d231be63ca29e889d004c988c:page-3.2",
+    "quote": "petroleum shipments through the Strait of Hormuz have fallen"
+   },
+   {
+    "fact": "EIA expected Brent above $95/b for the next two months.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71:2209:f49b24ebc18651bf7233007ce876acd37140ce0d231be63ca29e889d004c988c:page-3.3",
+    "quote": "will remain above $95/b over the next two months"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/may26.pdf:0da28ff77b28870b346d3d033616c30a92571fc4b28b3a526c7308e1f609a951:2205:85f5027d8386749adce41ffe1b2549373d1852b27e942c1a39bcfce680fa89d4:page-6.1",
+    "why": "The May report gives April's actual average ($117/b) and the strait's closure since February 28."
+   }
+  ]
+ },
+ {
+  "id": "brent-hormuz-agreement",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "BREPUUS",
+  "target_period": "2026-07",
+  "from_edition": "2026-06",
+  "to_edition": "2026-07",
+  "from_value": 105.0,
+  "to_value": 75.0,
+  "cutoff": "2026-07-07",
+  "explanation": "EIA cut its Brent forecast for the third quarter after the United States and Iran signed a memorandum of understanding on June 18 to end the conflict and open the Strait of Hormuz. With more traffic through the strait it expected oil production to recover and smaller inventory draws, and the 3Q26 Brent forecast fell to $74 per barrel, $27 lower than in June.",
+  "evidence": [
+   {
+    "fact": "On June 18 the US and Iran signed an MOU to end the conflict and open the strait.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul26.pdf:c1a0d6814be9ee54241b7eb650b26d3c1b1d1483f70f9b5021fd975b05f7d251:2201:b496cdf824e7961d140c673623efb03a46eaa756506b9448f18a79b7ba1fcaab:page-3.2",
+    "quote": "signed a memorandum of understanding (MOU) to end the conflict and open the Strait of Hormuz"
+   },
+   {
+    "fact": "Expected supply and smaller inventory draws pushed prices down.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul26.pdf:c1a0d6814be9ee54241b7eb650b26d3c1b1d1483f70f9b5021fd975b05f7d251:2201:b496cdf824e7961d140c673623efb03a46eaa756506b9448f18a79b7ba1fcaab:page-3.3",
+    "quote": "Expectations of increasing oil supply and moderating inventory draws have caused oil prices to fall"
+   },
+   {
+    "fact": "The 3Q26 Brent forecast is $74/b, $27/b below June's.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul26.pdf:c1a0d6814be9ee54241b7eb650b26d3c1b1d1483f70f9b5021fd975b05f7d251:2201:b496cdf824e7961d140c673623efb03a46eaa756506b9448f18a79b7ba1fcaab:page-3.3",
+    "quote": "averages $74/b in 3Q26, a reduction of $27/b"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/aug26.pdf:f0a23b766d84353794217506db9451071a4e5ac304e05cd0001dd79acd3b57d3:2199:e0dc650712d5af12c9a6ee4f04058d3beff051ad755fa820a2db5c341667242a:page-6.1",
+    "why": "The August report describes renewed tanker attacks in July that pushed prices back up."
+   }
+  ]
+ },
+ {
+  "id": "brent-east-west-pipeline",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "BREPUUS",
+  "target_period": "2026-10",
+  "from_edition": "2026-09",
+  "to_edition": "2026-10",
+  "from_value": 92.0,
+  "to_value": 111.0,
+  "cutoff": "2026-10-06",
+  "explanation": "EIA raised its Brent forecast for the fourth quarter by $14 per barrel to $105 even though it expected Middle East flows to rise: the attacks on Saudi Arabia's East-West pipeline showed how volatile physical flows remained while global inventories were being drawn down, and extreme tightness in diesel markets raised refiners' demand for crude oil.",
+  "evidence": [
+   {
+    "fact": "The 4Q26 Brent forecast is $105/b, $14/b above September's.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/oct26.pdf:741d247cffcae488208ad0c5e03966405283eec3ff6b830d02285cbe25b44fe6:2195:79511dfc56576cd3925275323eb5546d8187816e1abfdc1fc5e1538738c4543b:page-4.1",
+    "quote": "$14/b higher than in last month"
+   },
+   {
+    "fact": "The East-West pipeline attacks highlight volatile oil flows amid inventory draws.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/oct26.pdf:741d247cffcae488208ad0c5e03966405283eec3ff6b830d02285cbe25b44fe6:2195:79511dfc56576cd3925275323eb5546d8187816e1abfdc1fc5e1538738c4543b:page-4.1",
+    "quote": "The attacks on the East-West pipeline in Saudi Arabia highlight the potential for continued volatility"
+   },
+   {
+    "fact": "Diesel tightness adds upward pressure on crude prices.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/oct26.pdf:741d247cffcae488208ad0c5e03966405283eec3ff6b830d02285cbe25b44fe6:2195:79511dfc56576cd3925275323eb5546d8187816e1abfdc1fc5e1538738c4543b:page-4.1",
+    "quote": "extreme tightness in diesel markets"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/nov26.pdf:69f55c7c37f96490a76e0ae3ca189d9ee5257ca1e343f062e515b8268588c417:2193:dacbff0a57d7e6fae57f433c9ffcdca0f38603888a1db6347d100d8bd43105cd:page-3.2",
+    "why": "The November report's view of prices for the rest of the year."
+   }
+  ]
+ },
+ {
+  "id": "henry-hub-winter-storm-fern",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "NGHHUUS",
+  "target_period": "2026-03",
+  "from_edition": "2026-01",
+  "to_edition": "2026-02",
+  "from_value": 2.86,
+  "to_value": 4.12,
+  "cutoff": "2026-02-10",
+  "explanation": "EIA raised its Henry Hub forecast for February and March by almost 40% because Winter Storm Fern raised heating demand, cut production and caused large storage withdrawals in January, so it expected the withdrawal season to end with less than 1.9 trillion cubic feet in storage, 8% less than forecast before.",
+  "evidence": [
+   {
+    "fact": "Winter Storm Fern raised demand, cut production and drew down storage.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-3.3",
+    "quote": "Winter Storm Fern blanketed a large portion of the United States"
+   },
+   {
+    "fact": "End-of-March storage is now expected to be 8% lower than previously forecast.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-3.3",
+    "quote": "8% less than previously forecast"
+   },
+   {
+    "fact": "The February and March price forecast rose by almost 40% on average.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-3.3",
+    "quote": "by an average of almost 40% from the January STEO"
+   },
+   {
+    "fact": "March is now forecast at $4.12/MMBtu.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-12.1",
+    "quote": "$4.12/MMBtu in March"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71:2209:f49b24ebc18651bf7233007ce876acd37140ce0d231be63ca29e889d004c988c:page-4.1",
+    "why": "The March report lowers the price again because February was milder than forecast."
+   }
+  ]
+ },
+ {
+  "id": "henry-hub-mild-february",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "NGHHUUS",
+  "target_period": "2026-03",
+  "from_edition": "2026-02",
+  "to_edition": "2026-03",
+  "from_value": 4.12,
+  "to_value": 3.02,
+  "cutoff": "2026-03-10",
+  "explanation": "EIA lowered its early-2026 Henry Hub forecast because February was milder than forecast, leaving more natural gas in storage than expected. It expected U.S. prices to be relatively unaffected by reduced LNG flows through the Strait of Hormuz.",
+  "evidence": [
+   {
+    "fact": "Milder February weather left more gas in storage, lowering early-forecast prices.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71:2209:f49b24ebc18651bf7233007ce876acd37140ce0d231be63ca29e889d004c988c:page-4.1",
+    "quote": "milder-than-forecast temperatures in February that left more natural gas in storage than we expected"
+   },
+   {
+    "fact": "U.S. prices are expected to be relatively unaffected by the Hormuz LNG disruption.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71:2209:f49b24ebc18651bf7233007ce876acd37140ce0d231be63ca29e889d004c988c:page-4.1",
+    "quote": "we expect U.S. natural gas prices to be relatively unaffected by this development"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": []
+ },
+ {
+  "id": "storage-winter-storm-fern",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "NGWGPUS",
+  "target_period": "2026-03",
+  "from_edition": "2026-01",
+  "to_edition": "2026-02",
+  "from_value": 2031.1,
+  "to_value": 1865.74,
+  "cutoff": "2026-02-10",
+  "explanation": "EIA lowered its end-of-March storage forecast because Winter Storm Fern brought large inventory withdrawals in January; it now expected less than 1.9 trillion cubic feet at the end of the withdrawal season, 8% less than before.",
+  "evidence": [
+   {
+    "fact": "Winter Storm Fern caused large withdrawals.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-3.3",
+    "quote": "large inventory withdrawals as Winter Storm Fern blanketed a large portion of the United States"
+   },
+   {
+    "fact": "End-of-March storage is expected below 1.9 Tcf, 8% less than forecast.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-3.3",
+    "quote": "less than 1.9 trillion cubic feet of natural gas in storage, 8% less than previously forecast"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71:2209:f49b24ebc18651bf7233007ce876acd37140ce0d231be63ca29e889d004c988c:page-4.2",
+    "why": "The March report says withdrawals slowed in a milder February."
+   }
+  ]
+ },
+ {
+  "id": "storage-summer-2025",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "NGWGPUS",
+  "target_period": "2025-10",
+  "from_edition": "2025-06",
+  "to_edition": "2025-07",
+  "from_value": 3730.17,
+  "to_value": 3909.9,
+  "cutoff": "2025-07-08",
+  "explanation": "EIA raised its end-of-October storage forecast to 3,910 billion cubic feet, 5% more than in June, because it expected slightly more natural gas production and less demand from the power sector.",
+  "evidence": [
+   {
+    "fact": "End-of-October storage is forecast at 3,910 Bcf, 5% above June's forecast.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul25.pdf:b5fc846003b3ae176b6bfb63e7acba7ccd2ec5e8e8fdf141f341e2a290962ae9:2226:b7a8fc6f4a19851b0937b728bbde5abd94157729aceb07687ca12ecf619cf9a9:page-4.1",
+    "quote": "3,910 billion cubic feet at the end of the injection season in October, which is 5% more natural gas in storage than we forecast last month"
+   },
+   {
+    "fact": "More production and less power-sector demand mean more gas in storage.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul25.pdf:b5fc846003b3ae176b6bfb63e7acba7ccd2ec5e8e8fdf141f341e2a290962ae9:2226:b7a8fc6f4a19851b0937b728bbde5abd94157729aceb07687ca12ecf619cf9a9:page-10.1",
+    "quote": "because of slightly more natural gas production and less power sector demand"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/aug25.pdf:4e0acbb5f15a43de34155180513a88691ca01b500f88b1e37eda17d55328b11d:2224:c3ee69cbb7aa992e85577239a18098e28916ca50087b5533de330e05de8a7f00:page-11.2",
+    "why": "The August report cites the high injections so far this season."
+   }
+  ]
+ },
+ {
+  "id": "henry-hub-summer-2025",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "NGHHUUS",
+  "target_period": "2025-08",
+  "from_edition": "2025-06",
+  "to_edition": "2025-07",
+  "from_value": 4.09,
+  "to_value": 3.38,
+  "cutoff": "2025-07-08",
+  "explanation": "EIA lowered its Henry Hub forecast for the third quarter of 2025 by 16% to about $3.40 because it expected more natural gas in storage, from slightly more production and less power-sector demand.",
+  "evidence": [
+   {
+    "fact": "The 3Q25 Henry Hub forecast is about $3.40/MMBtu, 16% below June's.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul25.pdf:b5fc846003b3ae176b6bfb63e7acba7ccd2ec5e8e8fdf141f341e2a290962ae9:2226:b7a8fc6f4a19851b0937b728bbde5abd94157729aceb07687ca12ecf619cf9a9:page-4.1",
+    "quote": "in 3Q25, down 16% from our June forecast"
+   },
+   {
+    "fact": "Expecting more gas in storage, EIA reduced its price forecast.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul25.pdf:b5fc846003b3ae176b6bfb63e7acba7ccd2ec5e8e8fdf141f341e2a290962ae9:2226:b7a8fc6f4a19851b0937b728bbde5abd94157729aceb07687ca12ecf619cf9a9:page-4.1",
+    "quote": "we expect more natural gas in storage in the coming months. As a result, we reduced our forecast for natural gas prices"
+   },
+   {
+    "fact": "More production and less power-sector demand mean more gas in storage.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul25.pdf:b5fc846003b3ae176b6bfb63e7acba7ccd2ec5e8e8fdf141f341e2a290962ae9:2226:b7a8fc6f4a19851b0937b728bbde5abd94157729aceb07687ca12ecf619cf9a9:page-10.1",
+    "quote": "because of slightly more natural gas production and less power sector demand"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/aug25.pdf:4e0acbb5f15a43de34155180513a88691ca01b500f88b1e37eda17d55328b11d:2224:c3ee69cbb7aa992e85577239a18098e28916ca50087b5533de330e05de8a7f00:page-11.2",
+    "why": "The August report on prices lower than earlier forecasts and high injections."
+   }
+  ]
+ },
+ {
+  "id": "generation-large-loads",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "TSEOTWH",
+  "target_period": "2026-08",
+  "from_edition": "2025-11",
+  "to_edition": "2025-12",
+  "from_value": 452.14,
+  "to_value": 442.2,
+  "cutoff": "2025-12-09",
+  "explanation": "EIA reduced its forecast of electricity generation growth in 2026, and revised ERCOT's growth rates down, based on how much large-load electricity demand had come online so far that year and what that implied for near-term growth.",
+  "evidence": [
+   {
+    "fact": "2026 generation growth was cut on how much large-load demand had come online.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/dec25.pdf:244d3d9c54c8f7bb52e3e5e726cdd80adcf366014424d9ad8d6cfffaf8ad124d:2215:fde2120daef6687f7b7ffe16a662defe19123b50b843f2182608f2ef6a33a1b2:page-4.1",
+    "quote": "We reduced our forecast for generation growth in 2026 compared with last month"
+   },
+   {
+    "fact": "The reason given is the large-load demand that had come online so far.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/dec25.pdf:244d3d9c54c8f7bb52e3e5e726cdd80adcf366014424d9ad8d6cfffaf8ad124d:2215:fde2120daef6687f7b7ffe16a662defe19123b50b843f2182608f2ef6a33a1b2:page-4.1",
+    "quote": "based on how much large load electricity demand has come online so far this year"
+   },
+   {
+    "fact": "ERCOT's growth rates were revised down from the November STEO.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/dec25.pdf:244d3d9c54c8f7bb52e3e5e726cdd80adcf366014424d9ad8d6cfffaf8ad124d:2215:fde2120daef6687f7b7ffe16a662defe19123b50b843f2182608f2ef6a33a1b2:page-9.2",
+    "quote": "We have revised our forecast of ERCOT's growth rates down from the November STEO"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": []
+ },
+ {
+  "id": "renewables-capacity-factors",
+  "kind": "revision",
+  "expected": "explained",
+  "series_id": "RTEPGEN_US",
+  "target_period": "2027-12",
+  "from_edition": "2026-01",
+  "to_edition": "2026-02",
+  "from_value": 97.28,
+  "to_value": 91.58,
+  "cutoff": "2026-02-10",
+  "explanation": "EIA updated its model with more recent information about typical renewable capacity factors, which slightly lowered its growth forecasts for solar and wind generation.",
+  "evidence": [
+   {
+    "fact": "Updated capacity factors slightly lowered solar and wind growth forecasts.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-15.3",
+    "quote": "typical renewable energy capacity factors, which has contributed to a slight decline in our growth forecasts for solar and wind"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": []
+ },
+ {
+  "id": "brent-april-2026-error",
+  "kind": "forecast_error",
+  "expected": "explained",
+  "series_id": "BREPUUS",
+  "target_period": "2026-04",
+  "from_edition": "2026-02",
+  "to_edition": "2026-05",
+  "from_value": 59.0,
+  "to_value": 117.29,
+  "cutoff": "2026-05-12",
+  "explanation": "The February forecast of about $59 per barrel came before military action in the Middle East began on February 28. The de facto closure of the Strait of Hormuz tightened global supply and Brent averaged $117 in April, the highest monthly average since June 2022.",
+  "evidence": [
+   {
+    "fact": "Brent averaged $117/b in April.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/may26.pdf:0da28ff77b28870b346d3d033616c30a92571fc4b28b3a526c7308e1f609a951:2205:85f5027d8386749adce41ffe1b2549373d1852b27e942c1a39bcfce680fa89d4:page-6.1",
+    "quote": "The Brent crude oil spot price averaged $117 per barrel (b) in April"
+   },
+   {
+    "fact": "Military action began on February 28 and closed the strait.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/may26.pdf:0da28ff77b28870b346d3d033616c30a92571fc4b28b3a526c7308e1f609a951:2205:85f5027d8386749adce41ffe1b2549373d1852b27e942c1a39bcfce680fa89d4:page-6.1",
+    "quote": "prior to military action that began on February 28"
+   },
+   {
+    "fact": "The closure tightened global supplies.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/may26.pdf:0da28ff77b28870b346d3d033616c30a92571fc4b28b3a526c7308e1f609a951:2205:85f5027d8386749adce41ffe1b2549373d1852b27e942c1a39bcfce680fa89d4:page-4.1",
+    "quote": "as the de facto closure of the Strait of Hormuz tightened global oil supplies"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jul26.pdf:c1a0d6814be9ee54241b7eb650b26d3c1b1d1483f70f9b5021fd975b05f7d251:2201:b496cdf824e7961d140c673623efb03a46eaa756506b9448f18a79b7ba1fcaab:page-3.3",
+    "why": "The July report measures June's price against the April peak."
+   }
+  ]
+ },
+ {
+  "id": "henry-hub-january-2026-error",
+  "kind": "forecast_error",
+  "expected": "explained",
+  "series_id": "NGHHUUS",
+  "target_period": "2026-01",
+  "from_edition": "2026-01",
+  "to_edition": "2026-02",
+  "from_value": 3.82,
+  "to_value": 7.72,
+  "cutoff": "2026-02-10",
+  "explanation": "Henry Hub averaged $7.72 in January 2026 against a forecast of about $3.82 because Winter Storm Fern raised heating demand, reduced production and caused large storage withdrawals.",
+  "evidence": [
+   {
+    "fact": "Henry Hub averaged $7.72/MMBtu in January.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-3.3",
+    "quote": "averaged $7.72 per million British thermal units"
+   },
+   {
+    "fact": "Heating demand, lower production and withdrawals during Winter Storm Fern.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-3.3",
+    "quote": "in response to increased heating demand, reduced production, and large inventory withdrawals"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71:2209:f49b24ebc18651bf7233007ce876acd37140ce0d231be63ca29e889d004c988c:page-4.2",
+    "why": "The March report recalls January's historic withdrawals."
+   }
+  ]
+ },
+ {
+  "id": "storage-march-2025-error",
+  "kind": "forecast_error",
+  "expected": "explained",
+  "series_id": "NGWGPUS",
+  "target_period": "2025-03",
+  "from_edition": "2025-01",
+  "to_edition": "2025-04",
+  "from_value": 1895.7,
+  "to_value": 1803.02,
+  "cutoff": "2025-04-10",
+  "explanation": "Storage ended March 2025 below the January forecast because cold weather in January and February raised consumption and drew more natural gas than usual out of storage.",
+  "evidence": [
+   {
+    "fact": "Cold January and February meant more consumption and large withdrawals.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar25.pdf:d2fcb0303aa9d2c713ee8e49b972621a55bb1be977d782493b11c26f4c344172:2234:ae6784a519620b374fa52d23d4e7b7f057712446d8466edfb33921c0c0cbb91c:page-3.3",
+    "quote": "Cold weather during January and February led to more consumption of natural gas and large withdrawals"
+   },
+   {
+    "fact": "Storage ended the withdrawal season 4% below the five-year average because of the cold.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/apr25.pdf:d11e4214706af2d2d4ccacdb801caabd4ab3aab398cb4f68e2a340a5ab56d996:2232:dd2e6fd1a9f34fb1913b1bfe81141e75ad2a722a90d87a96936f9f04c8cbf3f0:page-5.1",
+    "quote": "as cold weather in January and February resulted in more natural gas than average being withdrawn from storage"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": []
+ },
+ {
+  "id": "electricity-february-2025-error",
+  "kind": "forecast_error",
+  "expected": "explained",
+  "series_id": "ELCOTWH",
+  "target_period": "2025-02",
+  "from_edition": "2025-01",
+  "to_edition": "2025-03",
+  "from_value": 313.39,
+  "to_value": 330.16,
+  "cutoff": "2025-03-11",
+  "explanation": "Electricity consumption in February 2025 came in above the January forecast because February was colder than expected, raising electricity use for space heating.",
+  "evidence": [
+   {
+    "fact": "Colder-than-expected February raised the electricity demand forecast.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar25.pdf:d2fcb0303aa9d2c713ee8e49b972621a55bb1be977d782493b11c26f4c344172:2234:ae6784a519620b374fa52d23d4e7b7f057712446d8466edfb33921c0c0cbb91c:page-13.2",
+    "quote": "Colder-than-expected temperatures in February led to an increase in our 2025 U.S. electricity demand forecast"
+   },
+   {
+    "fact": "Cold weather in January and February raised electricity use for space heating.",
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar25.pdf:d2fcb0303aa9d2c713ee8e49b972621a55bb1be977d782493b11c26f4c344172:2234:ae6784a519620b374fa52d23d4e7b7f057712446d8466edfb33921c0c0cbb91c:page-4.1",
+    "quote": "cold weather during January and February that increased the use of electricity for space heating"
+   }
+  ],
+  "misleading": [],
+  "after_cutoff": []
+ },
+ {
+  "id": "renewables-reversal-unexplained",
+  "kind": "revision",
+  "expected": "evidence_gap",
+  "series_id": "RTEPGEN_US",
+  "target_period": "2027-12",
+  "from_edition": "2026-02",
+  "to_edition": "2026-03",
+  "from_value": 91.58,
+  "to_value": 97.02,
+  "cutoff": "2026-03-10",
+  "explanation": "No report published by the cutoff says why the March outlook raised December 2027 renewable generation back up. The March STEO does not discuss renewable forecasts changing; the February STEO explains the previous month's decline (updated capacity factors), not this rise.",
+  "evidence": [],
+  "misleading": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb26.pdf:30443f5ab115d23f1f64ffdabc897ee7e3fbf199b477e109328fb6527866f5b2:2211:b99eb155c9db4b2722aa4114994730ecbe89ed0cc247dfb06588b267d38595cc:page-15.3",
+    "why": "Explains the February decline, the opposite move."
+   },
+   {
+    "passage_id": "eia_news:67205:288:d937fcd0636aaf71df300be05453de158d723cb3e7fcfad5b9cb062b9f5880ab:1",
+    "why": "Planned 2026 capacity additions; says nothing about a revision to December 2027."
+   }
+  ],
+  "after_cutoff": []
+ },
+ {
+  "id": "storage-2027-unexplained",
+  "kind": "revision",
+  "expected": "evidence_gap",
+  "series_id": "NGWGPUS",
+  "target_period": "2027-12",
+  "from_edition": "2026-05",
+  "to_edition": "2026-06",
+  "from_value": 3460.98,
+  "to_value": 3259.26,
+  "cutoff": "2026-06-09",
+  "explanation": "No report published by the cutoff explains why the June outlook lowered end-of-2027 storage from May's forecast. The June STEO compares its storage and production with the January STEO (more gas in storage, higher production), which points the other way and does not address the change from May.",
+  "evidence": [],
+  "misleading": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jun26.pdf:21555ad32b90f7f0c8d49f87799b4956234c5505403a14102661cb247d32387f:2203:451e7734e51da22c5a7db7fe34224a687ac0a4e2785d4a99ef521826d7cb7ed9:page-12.1",
+    "why": "Compares inventories with January's forecast, not May's."
+   },
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/jun26.pdf:21555ad32b90f7f0c8d49f87799b4956234c5505403a14102661cb247d32387f:2203:451e7734e51da22c5a7db7fe34224a687ac0a4e2785d4a99ef521826d7cb7ed9:page-13.1",
+    "why": "Production revised up since January; would raise storage, not lower it."
+   }
+  ],
+  "after_cutoff": []
+ },
+ {
+  "id": "consumption-november-2026-unexplained",
+  "kind": "revision",
+  "expected": "evidence_gap",
+  "series_id": "ELCOTWH",
+  "target_period": "2026-11",
+  "from_edition": "2025-01",
+  "to_edition": "2025-02",
+  "from_value": 325.75,
+  "to_value": 317.21,
+  "cutoff": "2025-02-11",
+  "explanation": "No report published by the cutoff explains why the February 2025 outlook lowered November 2026 electricity consumption while October and December 2026 barely moved. The February STEO's cold-weather discussion is about winter 2024-25 heating demand.",
+  "evidence": [],
+  "misleading": [
+   {
+    "passage_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/feb25.pdf:534ccd98064d47230380b1bed7168ce28db8c0ec5b48e53b355ce355d8a58233:2236:945bd2cf077ff98e7e74bc54b26664fc96f6d44c618e6122058e75b9156922c2:page-18.1",
+    "why": "Cold January and February 2025 raise near-term heating demand, not November 2026."
+   },
+   {
+    "passage_id": "eia_news:64524:153:82c6df69c8a4c84b41a187b5bc9c2b5fd3a40cf2303a8b5021690ddf241215fb:1",
+    "why": "A January 2025 storage withdrawal; unrelated to November 2026 consumption."
+   }
+  ],
+  "after_cutoff": []
+ }
+]

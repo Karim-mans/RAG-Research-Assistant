@@ -6,7 +6,6 @@ import { Feedback } from "./Feedback";
 import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
-import { SiteFooter } from "./SiteFooter";
 import { HowItWorks, WorkedExample } from "./Explainer";
 
 const UNREACHABLE = "The assistant could not be reached. Please try again.";
@@ -123,7 +122,6 @@ export function App({ retryMs }: { retryMs?: number }) {
       )}
       {!asked && <WorkedExample />}
       <HowItWorks />
-      <SiteFooter />
     </main>
   );
 }
