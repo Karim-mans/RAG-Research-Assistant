@@ -12,6 +12,7 @@ The Forecast Explorer's files are the frontend fixtures (web/src/forecast/fixtur
 import argparse
 from dataclasses import replace
 import os
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -23,6 +24,7 @@ from api.app import create_app
 from api.config import Settings
 from api.forecasts import mount_forecasts
 from api.store import RunStore
+from scripts.forecasts.cards import write_cards
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -64,7 +66,12 @@ def create_fake_app(folder: Path):
     settings = Settings(run_store=folder / "runs.sqlite3", index="full", max_runs=40, visitor_key="smoke-test-key")
     app = create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
 
-    mount_forecasts(app, FORECAST_FIXTURES)
+    fixtures = folder / "forecasts"
+    shutil.copytree(FORECAST_FIXTURES, fixtures)
+    write_cards(fixtures, fixtures)
+    (fixtures / "documents.json").write_text(
+        '{"format":"new-documents/1","collected_on":"2026-04-08","publishers":[]}')
+    mount_forecasts(app, fixtures)
     return app
 
 

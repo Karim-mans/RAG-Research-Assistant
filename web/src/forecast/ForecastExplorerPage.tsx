@@ -340,7 +340,7 @@ function asChartOutcome(outcome: Outcome): ChartOutcome {
 // Prices in dollars and cents; quantities with one decimal and a short unit, so a tooltip fits on a phone.
 const SHORT_UNITS: Record<string, string> = { "billion kilowatthours": "billion kWh", "billion cubic feet": "Bcf" };
 
-function unitFormat(unit: string) {
+export function unitFormat(unit: string) {
   // An average can be smaller than the chart's smallest displayed unit.
   function withMean(format: (v: number) => string, axis: (v: number) => string, step: number) {
     const mean = (v: number) => v > 0 && v < step ? `Less than ${format(step)}` : format(v);

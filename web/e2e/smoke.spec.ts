@@ -254,3 +254,22 @@ test("rewind an edition, check a revision and open its saved evidence", async ({
   await expect(passage).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("a latest change opens its two editions and selected year", async ({ page }, info) => {
+  await asVisitor(page, info, 11);
+  await page.goto("/latest");
+  const move = page.getByRole("article", { name: /Henry Hub.*2027/ });
+  await expect(move).toBeVisible();
+  await expect(page.getByText("No new documents in this run.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  const first = move.getByRole("button", { name: /^January 2027:/ });
+  await first.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(move.getByRole("button", { name: /^February 2027:/ })).toBeFocused();
+  await move.getByRole("link", { name: /Explore both editions/ }).click();
+  await expect(page.getByLabel("Series")).toHaveValue("NGHHUUS");
+  await expect(page.getByLabel("From")).toHaveValue("2027");
+  await expect(page.getByRole("combobox", { name: "To", exact: true })).toHaveValue("2027");
+  await expect(page.getByText(/1 shown/)).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("edition")).toBe("2026-04");
+});

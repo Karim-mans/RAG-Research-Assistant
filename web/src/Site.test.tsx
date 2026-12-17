@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Site } from "./Site";
-import { TABS } from "./tabs";
+
 
 // The pages fetch their data when they open; these tests look only at the layout around them.
 beforeEach(() => vi.stubGlobal("fetch", () => new Promise(() => {})));
@@ -69,6 +69,7 @@ test("every existing path opens its page inside the layout, with the footer once
     "/mcp-server": "Use the archive from your AI assistant",
     "/dashboard": "Dashboard",
     "/forecasts": "Forecast Explorer",
+    "/latest": "Latest changes",
     "/prototype/chart": "How EIA’s Henry Hub forecast moved, edition by edition",
   };
   for (const [path, title] of Object.entries(pages)) {
@@ -85,7 +86,7 @@ test("every existing path opens its page inside the layout, with the footer once
 });
 
 test("an unfinished page has no tab and its path is not served", () => {
-  for (const [label, path] of [["Home", "/home"], ["Latest changes", "/latest"],
+  for (const [label, path] of [["Home", "/home"],
                                ["How It Works", "/how-it-works"]]) {
     const { unmount } = render(<Site path={path} />);
     expect(within(navigation()).queryByRole("link", { name: label })).not.toBeInTheDocument();
@@ -95,14 +96,12 @@ test("an unfinished page has no tab and its path is not served", () => {
   }
 });
 
-test("switching a page on gives it its tab and serves its path", () => {
-  const latest = TABS.find((tab) => tab.label === "Latest changes")!;
-  latest.on = true;
-  try {
-    render(<Site path="/latest" />);
-    expect(within(navigation()).getByRole("link", { name: "Latest changes" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("heading", { level: 1, name: "Latest changes" })).toBeInTheDocument();
-  } finally {
-    latest.on = false;
-  }
+test("documents alone enable Latest changes without enabling an empty Explorer", async () => {
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/documents.json")
+    ? Response.json({format: "new-documents/1", collected_on: "2026-04-08", publishers: []})
+    : new Response(null, { status: 404 }));
+  render(<Site path="/latest" />);
+  expect(await within(navigation()).findByRole("link", { name: "Latest changes" })).toHaveAttribute("aria-current", "page");
+  expect(within(navigation()).queryByRole("link", { name: "Forecast Explorer" })).toBeNull();
+  expect(await screen.findByText(/No new documents/)).toBeVisible();
 });

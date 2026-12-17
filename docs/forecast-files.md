@@ -93,3 +93,19 @@ Eligibility uses the UTC retrieval date in the checked public catalog. A late co
 publication date. Same-day retries retain those documents. On a quiet new day the publisher array is empty.
 Multiple passages produce one card per document, with the highest snapshot ID winning within the day.
 There is no separate generation call. The nightly forecasts step records the count under `detail.documents`.
+
+## Latest changes
+
+The site shows /latest in navigation when a HEAD request for documents.json succeeds.
+The two feeds load independently. Each chart is restricted to the card year. Selecting a point
+changes the Inspect link. Explore both editions keeps the annual comparison.
+
+The optional investigation field is a monthly request containing series_id, from_edition,
+to_edition, kind and target_period. It selects the largest absolute monthly contribution
+(earliest on ties, December for storage). It does not change the card ID. A monthly explanation
+should never be interpreted as the reason for the whole annual move.
+
+For prepared explanations, explanation_ref must be a public shared answer ID. The client reads
+the first claim and links to the full answer. When no usable answer exists it can offer an explicit
+monthly investigation if cards.json carries X-Investigations: available. The server sets that
+header when the POST route is registered. Page loads never start investigations.

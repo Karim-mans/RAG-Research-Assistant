@@ -49,7 +49,17 @@ def ranked_cards(folder, index, explanations):
                     "chart": chart, "explorer": "/forecasts?" + query}
             # Bind the reference to the public figures and provenance, independent of the nightly badge.
             key = sha256(dump(card).encode()).hexdigest()
-            ranked.append((abs(percent), {**card, "id": key, "explanation_ref": explanations.get(key)}))
+            # The investigation API takes one month. Select the largest contributing move,
+            # with the earliest month breaking ties. Storage depends only on December.
+            moves = [m for m in data["changes"] if m["to_edition"] == newest and m["from_edition"] == previous
+                     and m["period"][:4] == year and (rule != "december" or m["period"].endswith("-12"))]
+            move = min(moves, key=lambda m: (-abs(m["size"]), m["period"]), default=None)
+            investigation = None if not move else {
+                "series_id": series["id"], "target_period": move["period"], "kind": move["kind"],
+                "from_edition": previous, "to_edition": newest,
+            }
+            ranked.append((abs(percent), {**card, "id": key, "explanation_ref": explanations.get(key),
+                                          "investigation": investigation}))
     ranked.sort(key=lambda pair: (-pair[0], pair[1]["series_id"], pair[1]["year"]))
     return [card for _, card in ranked]
 
