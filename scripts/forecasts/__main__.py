@@ -1,6 +1,6 @@
-"""Rebuild the forecast values table from the archive's STEO workbooks: uv run python -m scripts.forecasts.
+"""Build the forecast values table and data files from the STEO workbooks: uv run python -m scripts.forecasts.
 
-Reads only the archive, makes no paid calls and replaces every row of forecast_values. The archive must already
+By default it reads only the archive, makes no paid calls and replaces every row of forecast_values. The archive must already
 be at the current schema (the ingestion command migrates it; back it up first). With --files DIR it then writes the
 forecast data files into DIR, a new folder (format in docs/forecast-files.md), listing each edition's report passages
 from the cache --passages names; --check DIR checks such a folder, for example the frontend's fixture files, and
@@ -30,7 +30,7 @@ from .files import write_files
 from .steo import build_forecast_values
 
 
-def find_passages(db, index, cache_path, *, paid):
+def find_report_passages(db, index, cache_path, *, paid):
     """Print what finding the report passages still costs and, when paid, find them and save the cache."""
     editions = [e for (e,) in db.execute("SELECT DISTINCT edition FROM forecast_values ORDER BY edition")]
     with open_keyword_index(index.keywords) as (_, catalog):
@@ -41,9 +41,7 @@ def find_passages(db, index, cache_path, *, paid):
     if not cost["searches"]:
         print("No searches to make: every edition's passages are current")
     else:
-        with_report = len({edition for edition, _ in stale if reports[edition][0]})
-        series = len({one.code for edition, one in stale if reports[edition][0]})
-        print(f"{cost['searches']} searches to make ({with_report} editions with a report, {series} series), "
+        print(f"{cost['searches']} searches to make ({cost['editions']} editions with a report, {cost['series']} series), "
               f"about ${cost['total_usd']:.2f}: rerank ${cost['rerank_usd']:.4f}, "
               f"embedding {cost['embedding_tokens']} tokens ${cost['embedding_usd']:.6f}")
     if not paid:
@@ -85,7 +83,7 @@ def main(argv=None):
         sys.exit(f"No passages cache at {args.passages}: find them first with --find-passages")
     if args.find_passages:
         with closing(open_corpus(args.db)) as db:  # read only: the table is not rebuilt
-            find_passages(db, archive_index(args.index_archive or args.db), args.find_passages, paid=args.paid)
+            find_report_passages(db, archive_index(args.index_archive or args.db), args.find_passages, paid=args.paid)
         return
     with closing(sqlite3.connect(args.db)) as db:
         if schema_version(db) != SCHEMA_VERSION:
@@ -93,8 +91,9 @@ def main(argv=None):
         report = build_forecast_values(db)
         if args.files:
             built_at = args.built_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            found = report_passages.edition_passages(report_passages.read_cache(args.passages)) if args.passages else {}
-            write_files(db, args.files, built_at=built_at, passages=found)
+            cache = report_passages.read_cache(args.passages) if args.passages else {}
+            write_files(db, args.files, built_at=built_at, passages=report_passages.edition_passages(cache),
+                        reports=report_passages.report_links(cache))
     editions = report["editions"] or ["-"]
     print(f"{report['rows']} values from {len(report['editions'])} editions ({editions[0]} to {editions[-1]})")
     for edition, code in report["missing"]:

@@ -54,7 +54,7 @@ class SeriesFileTests(unittest.TestCase):
                                            "yearly_label": "Calculated: mean of the twelve months"})
         self.assertEqual([e["edition"] for e in found["editions"]], ["2026-01", "2026-02", "2026-03"])
         january = found["editions"][0]
-        self.assertEqual({k: v for k, v in january.items() if k not in ("values", "passages")}, {
+        self.assertEqual({k: v for k, v in january.items() if k not in ("values", "passages", "report_url")}, {
             "edition": "2026-01", "released_on": "2026-01-13", "file_name": "jan26_base.xlsx",
             "url": "https://www.eia.gov/outlooks/steo/archives/jan26_base.xlsx", "sheet": "2tab",
             "history_through": "2025-12"})
@@ -207,9 +207,12 @@ class SeriesFileTests(unittest.TestCase):
         self.three_editions()
         found = [{"ref": "P10.page-3.1", "locator": "PDF p. 3",
                   "url": "https://www.eia.gov/outlooks/steo/archives/jan26.pdf"}]
-        write_files(self.db, self.out, built_at=BUILT_AT, passages={("2026-01", "NGHHUUS"): found})
+        write_files(self.db, self.out, built_at=BUILT_AT, passages={("2026-01", "NGHHUUS"): found},
+                    reports={"2026-01": "https://www.eia.gov/outlooks/steo/archives/jan26.pdf", "2026-02": None})
         henry_hub = self.written_again("NGHHUUS.json")
         self.assertEqual([e["passages"] for e in henry_hub["editions"]], [found, [], []])
+        self.assertEqual([e["report_url"] for e in henry_hub["editions"]],
+                         ["https://www.eia.gov/outlooks/steo/archives/jan26.pdf", None, None])
         # Without passages found for it (none searched yet), an edition lists none.
         self.assertEqual({len(e["passages"]) for e in self.written_again("BREPUUS.json")["editions"]}, {0})
 

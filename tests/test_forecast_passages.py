@@ -9,7 +9,8 @@ import unittest
 from unittest import mock
 
 from scripts.forecasts.__main__ import main
-from scripts.forecasts.passages import (edition_passages, edition_reports, estimate, find_passages, query, report_search,
+from scripts.forecasts.passages import (edition_passages, edition_reports, estimate, find_passages, query, report_links,
+                                       report_search,
                                        to_search)
 from scripts.forecasts.series import SERIES
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
@@ -84,6 +85,9 @@ class FinderTests(unittest.TestCase):
             {"ref": "P10.page-3.1", "locator": "PDF p. 3", "url": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf"},
             {"ref": "P10.page-4.1", "locator": "PDF p. 4", "url": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf"}])
         self.assertEqual([p["ref"] for p in found["2026-02", HENRY_HUB.code]], ["P20.page-2.1"])
+        # Each edition also links to its report, whether or not a passage was found in it.
+        self.assertEqual(report_links(cache), {"2026-01": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf",
+                                               "2026-02": "https://www.eia.gov/outlooks/steo/archives/2026-02.pdf"})
 
     def test_a_rerun_with_unchanged_inputs_makes_no_search(self):
         catalog = self.catalog(two_editions())
@@ -126,6 +130,7 @@ class FinderTests(unittest.TestCase):
         search = FakeSearch(catalog)
         cache = find_passages({}, edition_reports(catalog, ["2026-03"]), search, series=[HENRY_HUB])
         self.assertEqual((search.calls, edition_passages(cache)), ([], {("2026-03", HENRY_HUB.code): []}))
+        self.assertEqual(report_links(cache), {"2026-03": None})
         indexed = self.catalog([*two_editions(), page(30, "2026-03", 1, "Henry Hub rose in March.")])
         found = edition_passages(find_passages(cache, edition_reports(indexed, ["2026-03"]), FakeSearch(indexed), series=[HENRY_HUB]))
         self.assertEqual([p["ref"] for p in found["2026-03", HENRY_HUB.code]], ["P30.page-1.1"])
@@ -152,7 +157,7 @@ class FinderTests(unittest.TestCase):
             rerun = estimate(to_search(cache, reports, series=[HENRY_HUB]), reports)
         self.assertEqual((first["searches"], first["rerank_usd"]), (2, 0.005))
         self.assertGreater(first["embedding_tokens"], 0)
-        self.assertEqual(rerun, {"searches": 0, "rerank_usd": 0.0, "embedding_tokens": 0, "embedding_usd": 0.0,
+        self.assertEqual(rerun, {"searches": 0, "editions": 0, "series": 0, "rerank_usd": 0.0, "embedding_tokens": 0, "embedding_usd": 0.0,
                                  "total_usd": 0.0})
 
 

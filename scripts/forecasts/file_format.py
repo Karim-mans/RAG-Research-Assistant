@@ -82,7 +82,7 @@ CELL = matches(r"[A-Z]{1,3}[1-9]\d*", "a cell")
 URL = matches(r"https://\S+", "an https link")
 
 
-def passage_ref(v):
+def own_passage_ref(v):
     """A passage's own ref (P2239.page-3.1), not an expansion of one."""
     parsed = isinstance(v, str) and refs.parse(v)
     if not parsed or parsed.expansion:
@@ -100,8 +100,8 @@ SERIES_FILE = {
     "series": {"id": text, "label": text, "unit": text, "sheet": text, "yearly_rule": text, "yearly_label": text},
     "updated": {"edition": Nullable(PERIOD), "observed_through": Nullable(DATE)},
     "editions": [{**EDITION_ENTRY, "sheet": text, "history_through": Nullable(PERIOD),
-                  "values": [{"period": PERIOD, "value": number, "cell": CELL}],
-                  "passages": [{"ref": passage_ref, "locator": text, "url": URL}]}],
+                  "values": [{"period": PERIOD, "value": number, "cell": CELL}], "report_url": Nullable(URL),
+                  "passages": [{"ref": own_passage_ref, "locator": text, "url": URL}]}],
     "outcomes": [{"period": PERIOD, "latest": OUTCOME_REF, "first_reported": OUTCOME_REF}],
     "latest_observations": [{"date": DATE, "frequency": one_of("daily", "weekly"), "value": number,
                              "request": text}],

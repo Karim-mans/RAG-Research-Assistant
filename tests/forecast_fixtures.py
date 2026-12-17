@@ -101,7 +101,9 @@ def fixture_archive(db):
 def write_fixtures(out):
     with closing(sqlite3.connect(":memory:")) as db:
         fixture_archive(db)
-        write_files(db, out, built_at=BUILT_AT, passages=passages())
+        write_files(db, out, built_at=BUILT_AT, passages=passages(),
+                    reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
+                             for edition, (_, name) in REPORTS.items()})
 
 
 if __name__ == "__main__":

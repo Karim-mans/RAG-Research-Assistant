@@ -46,6 +46,8 @@ export interface SeriesEdition extends EditionEntry {
   sheet: string;
   history_through: string | null;
   values: Value[];
+  /** EIA's link to the edition's report PDF; null until the report has been found in the search index. */
+  report_url: string | null;
   /** Best first; empty until the edition's report has been searched. */
   passages: ReportPassage[];
 }

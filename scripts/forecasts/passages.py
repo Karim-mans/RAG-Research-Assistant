@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import NamedTuple
 
 import chromadb
 
@@ -29,7 +30,8 @@ PUBLISHER = "eia_steo"
 # Bump when how passages are chosen changes in a way the settings below do not show, so every edition is searched again.
 FINDER = "edition-report-search/1"
 CACHE_FORMAT = "steo-edition-passages/1"
-# Passages a search shows that are kept as the edition's words; extracted tables are numbers, so they are left out.
+# Passages a search shows that are kept as the edition's words: the report's page text, and a data notice's text,
+# which the export gives no evidence type. Extracted tables are numbers, so they are left out.
 KEPT_TYPES = ("pdf_text", None)
 
 
@@ -38,7 +40,11 @@ def query(series):
 
 
 def settings_fingerprint(series):
-    """Everything about the search that decides its result, apart from the documents searched."""
+    """Everything about the search that decides its result, apart from the documents searched.
+
+    The keyword index's generation is left out: it changes with every nightly export, and the search is limited to
+    the edition's report, whose passages the documents fingerprint already covers. A change to the search policy in
+    scripts/retrieval/search.py (rank query, selection) shows in none of these, so it bumps FINDER."""
     return digest({"finder": FINDER, "publisher": PUBLISHER, "query": query(series), "collection": COLLECTION,
                    "candidates": CANDIDATES, "rerank_model": RERANK_MODEL, "rerank_candidates": RERANK_CANDIDATES,
                    "results": RESULTS, "max_per_document": MAX_PER_DOCUMENT, "kept_types": KEPT_TYPES})
@@ -46,6 +52,15 @@ def settings_fingerprint(series):
 
 def digest(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+class Report(NamedTuple):
+    """An edition's report in the search index: its snapshots (none until indexed), a fingerprint of their passages,
+    and EIA's link to the report PDF (None until indexed)."""
+
+    snapshots: list
+    documents: str
+    url: str | None
 
 
 def edition_reports(catalog, editions):
@@ -66,7 +81,11 @@ def edition_reports(catalog, editions):
         passages = catalog.execute(
             "SELECT id, text FROM passages WHERE snapshot_id IN (SELECT value FROM json_each(?)) ORDER BY position",
             (json.dumps(snapshots),)).fetchall()
-        reports[edition] = (snapshots, digest(passages))
+        url = catalog.execute(
+            "SELECT json_extract(metadata, '$.canonical_url') FROM passages WHERE snapshot_id IN (SELECT value FROM "
+            "json_each(?)) AND json_extract(metadata, '$.evidence_type') = 'pdf_text' ORDER BY position LIMIT 1",
+            (json.dumps(snapshots),)).fetchone()
+        reports[edition] = Report(snapshots, digest(passages), url and url[0])
     return reports
 
 
@@ -88,7 +107,7 @@ def report_search(keywords, collection, reranker=rerank_passages):
     def search(text, snapshots):
         shown = shown_passages(collection, SearchRequest(text, PUBLISHER), keywords,
                                SearchFilters(snapshots=tuple(snapshots)), question="", multi_part=False,
-                               reranker=reranker, run=AgentRun("forecast-passages"))
+                               reranker=reranker, run=AgentRun("none"))  # a run record for the search's timings
         if shown.declined:
             raise ValueError(" ".join([shown.declined, *shown.notes]))
         return shown.passages
@@ -127,7 +146,7 @@ def to_search(cache, reports, series=SERIES):
     needs no search: it keeps no passages until its report is indexed."""
     entries = cache.get("entries", {})
     stale = []
-    for edition, (snapshots, documents) in reports.items():
+    for edition, (_, documents, _) in reports.items():
         for one in series:
             entry = entries.get(key(edition, one))
             if not (entry and entry["documents"] == documents and entry["settings"] == settings_fingerprint(one)):
@@ -138,10 +157,11 @@ def to_search(cache, reports, series=SERIES):
 def estimate(stale, reports):
     """What searching the stale pairs costs: one rerank search each (forty candidates fit in one search unit) and
     the embedding of its query. A pair whose edition has no report in the index is not searched."""
-    queries = [query(one) for edition, one in stale if reports[edition][0]]
-    tokens = sum(len(tiktoken.encoding_for_model(MODEL).encode(text)) for text in queries)
-    rerank_usd, embedding_usd = round(len(queries) * usd_per_search(), 6), round(price(MODEL, tokens), 6)
-    return {"searches": len(queries), "rerank_usd": rerank_usd, "embedding_tokens": tokens,
+    searched = [(edition, one) for edition, one in stale if reports[edition].snapshots]
+    tokens = sum(len(tiktoken.encoding_for_model(MODEL).encode(query(one))) for _, one in searched)
+    rerank_usd, embedding_usd = round(len(searched) * usd_per_search(), 6), round(price(MODEL, tokens), 6)
+    return {"searches": len(searched), "editions": len({e for e, _ in searched}),
+            "series": len({one.code for _, one in searched}), "rerank_usd": rerank_usd, "embedding_tokens": tokens,
             "embedding_usd": embedding_usd, "total_usd": round(rerank_usd + embedding_usd, 6)}
 
 
@@ -151,10 +171,11 @@ def find_passages(cache, reports, search, series=SERIES, *, save=None):
     `save`, if given, is called with the cache after each search, so a failure part way keeps what was paid for."""
     entries = dict(cache.get("entries", {}))
     for edition, one in to_search(cache, reports, series):
-        snapshots, documents = reports[edition]
+        snapshots, documents, url = reports[edition]
         shown = search(query(one), snapshots) if snapshots else {}
         entries[key(edition, one)] = {"edition": edition, "series": one.code, "documents": documents,
-                                      "settings": settings_fingerprint(one), "passages": kept(edition, snapshots, shown)}
+                                      "settings": settings_fingerprint(one), "report_url": url,
+                                      "passages": kept(edition, snapshots, shown)}
         if save and snapshots:
             save(cached(entries))
     return cached(entries)
@@ -167,3 +188,8 @@ def cached(entries):
 def edition_passages(cache):
     """The cached passages by (edition, series code), as write_files takes them."""
     return {(e["edition"], e["series"]): e["passages"] for e in cache.get("entries", {}).values()}
+
+
+def report_links(cache):
+    """Each searched edition's link to its report PDF, None while its report is not indexed, as write_files takes them."""
+    return {e["edition"]: e["report_url"] for e in cache.get("entries", {}).values()}

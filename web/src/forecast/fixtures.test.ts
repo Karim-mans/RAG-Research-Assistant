@@ -29,6 +29,6 @@ describe("forecast fixture files", () => {
     expect(january.passages[0]).toEqual({
       ref: "P2213.page-5.1", locator: "PDF p. 5", url: "https://www.eia.gov/outlooks/steo/archives/jan26.pdf",
     });
-    expect(new Set(january.passages.map((p) => p.url))).toEqual(new Set([january.passages[0].url]));
+    expect(new Set(january.passages.map((p) => p.url))).toEqual(new Set([january.report_url]));
   });
 });
