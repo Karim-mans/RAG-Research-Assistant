@@ -51,7 +51,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   expect(menu).toHaveAttribute("aria-expanded", "false");
 });
 
-test("every existing path opens its page inside the layout, with the footer once and the dashboard in no tab", () => {
+test("every existing path opens its page inside the layout, with the footer once and the dashboard and chart prototype in no tab", () => {
   const pages = {
     "/": "Energy and economics research assistant",
     "/answers": "Shared answers",
@@ -59,6 +59,7 @@ test("every existing path opens its page inside the layout, with the footer once
     "/privacy": "Privacy",
     "/mcp-server": "Use the archive from your AI assistant",
     "/dashboard": "Dashboard",
+    "/prototype/chart": "How EIA’s Henry Hub forecast moved, edition by edition",
   };
   for (const [path, title] of Object.entries(pages)) {
     const { unmount } = render(<Site path={path} />);
@@ -66,7 +67,7 @@ test("every existing path opens its page inside the layout, with the footer once
     expect(navigation()).toBeInTheDocument();
     expect(screen.getAllByRole("contentinfo")).toHaveLength(1);
     expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
-    expect(within(navigation()).queryByRole("link", { name: /dashboard/i })).not.toBeInTheDocument();
+    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype/i })).not.toBeInTheDocument();
     unmount();
   }
   render(<Site path="/answers/abc123" />);
