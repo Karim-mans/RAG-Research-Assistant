@@ -17,6 +17,26 @@ from scripts.ingestion.storage import asset_path, prepare_database, store_articl
 
 
 class CollectorTest(unittest.TestCase):
+    def test_a_late_steo_workbook_is_picked_up_after_the_release_checkpoint(self):
+        from tests.test_forecast_files import edition
+
+        row = b"<table><tr><td>January 2026</td><td>01/13/2026</td><td><a href='jan26.pdf'>Report</a>"
+        files = {"outlook.php": row + b"</td></tr></table>", "jan26.pdf": b"%PDF-example"}
+        pages = [{"text": "The natural gas price forecast rose.", "method": "native"}]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("scripts.ingestion.cli.fetch", lambda url: files[url.split("/")[-1]]), \
+                patch.object(pdf, "parse_download", return_value=(pages, Path(tmp) / "report.json")):
+            db = Path(tmp) / "archive.sqlite3"
+            refresh("eia_steo", None, date(2026, 1, 14), db, server=True)
+            del files["jan26.pdf"]  # the saved report need not be downloaded again
+            files["outlook.php"] = row + b"<a href='jan26_base.xlsx'>Data</a></td></tr></table>"
+            files["jan26_base.xlsx"] = edition("2026-01", "2025-12", [1., 2., 3.])
+            day = date(2026, 1, 16)
+            self.assertEqual(refresh("eia_steo", day, day, db, server=True).processed, 0)
+            self.assertEqual(refresh("eia_steo", None, day, db, server=True).processed, 1)
+            del files["jan26_base.xlsx"]
+            self.assertEqual(refresh("eia_steo", None, day, db, server=True).processed, 0)
+
     def test_resume_after_failure_revisits_last_completed_day(self):
         starts = []
 

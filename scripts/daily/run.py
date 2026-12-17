@@ -53,10 +53,10 @@ from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 from scripts.sources.registry import REGISTRY
 
-# Mostly web text, so they can run unattended; STEO and Ofgem need PDF table extraction and are refreshed from the Mac.
+# The server saves STEO workbooks and report text. The Mac adds PDF tables and still collects Ofgem.
 # A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does: for the
 # Bank of England Database that is one download per series, for the Commons Library a few feed pages.
-DAILY_SOURCES = ("eia_news", "ons", "bls", "fed", "boe_database", "commons_library")
+DAILY_SOURCES = ("eia_news", "eia_steo", "ons", "bls", "fed", "boe_database", "commons_library")
 # Left out of the nightly run until its collector is fixed (Karim, 2026-12-15): bls.gov refuses scripts and FRASER's
 # list of CPI releases stopped answering, so every run would fail at collect. `--sources bls` still tries it by hand.
 PAUSED_SOURCES = ("bls",)

@@ -124,10 +124,14 @@ def read_pages(raw, page_range=None, force_ocr=False, *, allow_ocr=True):
                     text = textpage.get_text_bounded().replace("\r\n", "\n").strip()
                 finally:
                     textpage.close()
-                use_ocr = force_ocr or (allow_ocr and _needs_ocr(page, text))
+                use_ocr = force_ocr or _needs_ocr(page, text)
             finally:
                 page.close()
             method = "native"
+            if use_ocr and not allow_ocr and not force_ocr:
+                # Keep the page number and tell the Mac which tables need OCR.
+                yield number, {"text": text, "method": "deferred"}
+                continue
             if use_ocr:
                 recognized = _ocr_page(raw, number).strip()
                 if recognized:
@@ -135,13 +139,14 @@ def read_pages(raw, page_range=None, force_ocr=False, *, allow_ocr=True):
             yield number, {"text": text, "method": method if text else "empty"}
 
 
-def parse_download(raw: bytes, url: str, data_dir: Path) -> tuple[list[dict], Path]:
+def parse_download(raw: bytes, url: str, data_dir: Path, *, allow_ocr=True) -> tuple[list[dict], Path]:
     """Read native text in page order. Only pages with inadequate text go through OCR."""
     digest = sha256(raw).hexdigest()
-    target = data_dir / "pdf_pages" / PAGE_TEXT_VERSION / (digest + ".json")
+    mode = PAGE_TEXT_VERSION if allow_ocr else PAGE_TEXT_VERSION + "-no-ocr"
+    target = data_dir / "pdf_pages" / mode / (digest + ".json")
     if target.is_file():
         return json.loads(target.read_text()), target
-    pages = [record for _, record in read_pages(raw)]
+    pages = [record for _, record in read_pages(raw, allow_ocr=allow_ocr)]
     write_json(target, pages)
     return pages, target
 
