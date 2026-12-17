@@ -51,18 +51,21 @@ LIVE = LiveRuns()
 
 
 def answer(graph, question, reference_answer=None, *, hint=None, retry_of=None, index=None, runs=LIVE, ask=None,
-           as_of=None, cutoff=None):
+           as_of=None, cutoff=None, figures=None):
     """Answer with the research graph on an index (the full one by default) and save the run for review.
     A declined question is not saved; one answered with a clarifying question is.
 
     A retry adds the investigator's hint to the agent's prompt and escalates to the stronger model when one is
     set. The saved question stays the user's own, so the judge grades the retry against the same question.
     `as_of` is the date the run assumes as today (None: the pinned date or today; see run_question). `cutoff`
-    (YYYY-MM-DD) limits every search to documents published on or before it; the saved run records it.
+    (YYYY-MM-DD) limits every search to documents published on or before it; the saved run records it. `figures`
+    are checked figures handed in to an investigation of a forecast change (see run_question).
     `ask` answers in place of run_question (the API passes its open collection and progress callbacks).
     """
     # Without a cutoff the call is the one it always was.
     limit = {"filters": SearchFilters(published_through=cutoff)} if cutoff else {}
+    if figures:
+        limit["figures"] = figures
     saved = (ask or run_question)(question, hint=hint, graph=graph, index=index, escalate=retry_of is not None,
                                   as_of=as_of, **limit)
     # Not UNANSWERED_OUTCOMES: a clarifying question is saved, though the graph does not review it.
@@ -190,9 +193,9 @@ def retry_lost_the_answer(outcome, first_attempt, runs=LIVE):
 
 def answer_again(graph, retry, index=None, runs=LIVE, ask=None):
     """Ask the earlier question once more with the hint, on the given index or else the earlier run's own, and on
-    its date and within its cutoff, so "latest" means the same edition in both and no later document is searched.
+    its date, within its cutoff and with its checked figures, so "latest" means the same edition in both and no later document is searched.
     The reference is kept for grading only."""
     earlier = runs.load(retry["retry_of"])
     return answer(graph, earlier.question, earlier.expected_answer, hint=retry["hint"], retry_of=retry["retry_of"],
                   index=index or saved_index(earlier.to_row()), runs=runs, ask=ask, as_of=earlier.as_of,
-                  cutoff=earlier.cutoff)
+                  cutoff=earlier.cutoff, figures=earlier.figures)

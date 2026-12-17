@@ -1,0 +1,106 @@
+"""Checked figures: forecast values read from an outlook's own tables, handed in to a run as facts.
+
+An investigation of a forecast change gives the agent the two values being explained with their cells. They come
+from the forecast values table, not from search, so they are stated to the model apart from retrieved text and
+cited by their own refs (figure-1, figure-2, ...). A claim's quote must still hold the figure's value.
+"""
+
+from dataclasses import asdict, dataclass
+
+from scripts.security_patterns import evidence_for_model
+
+# Each claim of a run with checked figures gets one of these, decided only by what the claim cites. Neither says
+# that EIA stated a cause: a claim about the outlook's reasons must quote the outlook.
+THIS_OUTLOOK = "Evidence from this outlook"
+OTHER_EVIDENCE = "Other supporting evidence"
+
+FIGURE_TYPE = "checked_figure"
+FIGURE_REF = "figure-"
+
+NOTE = """Checked figures. The assistant read these values from the outlook's own tables; they are not search results.
+State them as given, cite each by its ref with its value as the quote, and set table_value=true.
+{figures}"""
+
+
+@dataclass(frozen=True)
+class CheckedFigure:
+    """One value of a forecast values row (scripts.forecasts.steo), with the cell it was read from."""
+    series_id: str
+    name: str
+    unit: str
+    edition: str  # YYYY-MM, the STEO edition
+    released_on: str  # YYYY-MM-DD, the edition's release date
+    target_period: str
+    value: float
+    kind: str  # history or forecast
+    snapshot_id: int
+    file_name: str
+    sheet: str
+    cell: str
+    url: str = ""
+
+    @property
+    def locator(self):
+        return f"{self.file_name}, sheet {self.sheet}, cell {self.cell}"
+
+    def text(self):
+        return (f"{self.name} ({self.series_id}) for {self.target_period}: {self.value} {self.unit}, {self.kind} in "
+                f"the STEO {self.edition} edition released {self.released_on}; {self.locator}")
+
+
+def figure_ref(number):
+    return f"{FIGURE_REF}{number}"
+
+
+def is_figure_ref(ref):
+    return ref.startswith(FIGURE_REF)
+
+
+def as_figures(figures):
+    """CheckedFigures from CheckedFigures or their saved dicts."""
+    return [f if isinstance(f, CheckedFigure) else CheckedFigure(**f) for f in figures or ()]
+
+
+def evidence(figures):
+    """{ref: record} for the citation check, shaped like a passage's record so its source entry shows the cell."""
+    return {figure_ref(n): {"text": f.text(), "evidence_type": FIGURE_TYPE, "source_id": "eia_steo",
+                            "reference_period": f.edition, "title": f"STEO {f.edition} edition: {f.name}",
+                            "published_on": f.released_on, "snapshot_id": f.snapshot_id, "locator": f.locator,
+                            "canonical_url": f.url}
+            for n, f in enumerate(figures, 1)}
+
+
+def note(figures):
+    """The system prompt's block stating the figures, screened like any evidence sent to a model (a figure whose text
+    fails the screen is left out)."""
+    shown = {ref: evidence_for_model(record) for ref, record in evidence(figures).items()}
+    return NOTE.format(figures="\n".join(f"[{ref}] {view['text']}" for ref, view in shown.items() if view))
+
+
+def check_cutoff(figures, cutoff):
+    """Refuse figures a run with this cutoff (YYYY-MM-DD) must not be given: any figure without a cutoff, since an
+    investigation always has one, and figures from an edition released after it."""
+    if figures and not cutoff:
+        raise ValueError("Checked figures need a cutoff: pass filters with published_through.")
+    if late := sorted({f.edition for f in figures if f.released_on > cutoff}):
+        raise ValueError(f"Checked figures from editions released after the cutoff {cutoff}: {', '.join(late)}")
+
+
+def saved(figures):
+    return [asdict(f) for f in figures] or None
+
+
+def from_this_outlook(record, editions):
+    """True for a checked figure or a passage of one of the outlook editions the figures come from."""
+    return record.get("source_id") == "eia_steo" and record.get("reference_period") in editions
+
+
+def label_claims(cited, evidence_by_ref, figures):
+    """The cited answer (a dict) with a label on each claim: THIS_OUTLOOK when any of its citations is a checked figure
+    or a passage of an edition the figures come from, OTHER_EVIDENCE otherwise. Decided by refs alone, never by the
+    model, so the same citations always get the same label."""
+    editions = {f.edition for f in figures}
+    claims = [{**claim, "label": THIS_OUTLOOK if any(from_this_outlook(evidence_by_ref.get(c["ref"], {}), editions)
+                                                     for c in claim["citations"]) else OTHER_EVIDENCE}
+              for claim in cited["claims"]]
+    return {**cited, "claims": claims}

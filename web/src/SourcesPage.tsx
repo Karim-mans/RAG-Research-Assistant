@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { fetchSources } from "./api";
-import { SiteFooter } from "./SiteFooter";
 import type { Source } from "./types";
 
 export function SourcesPage() {
@@ -36,7 +35,6 @@ export function SourcesPage() {
           ))}
         </ul>
       )}
-      <SiteFooter />
     </main>
   );
 }

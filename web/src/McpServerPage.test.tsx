@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { McpServerPage } from "./McpServerPage";
+import { Site } from "./Site";
 
 test("gives the server's address on this site, its tools, its limits and where the licences are", () => {
   render(<McpServerPage />);
@@ -20,6 +21,6 @@ test("has setup steps for Claude, Claude Code and VS Code", () => {
 });
 
 test("is linked from every page's footer", () => {
-  render(<McpServerPage />);
+  render(<Site path="/mcp-server" />);
   expect(screen.getByRole("link", { name: "MCP server" })).toHaveAttribute("href", "/mcp-server");
 });

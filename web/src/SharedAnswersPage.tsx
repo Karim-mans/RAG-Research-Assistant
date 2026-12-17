@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchSharedAnswers } from "./api";
 import { sharePath } from "./ShareLink";
-import { SiteFooter } from "./SiteFooter";
 import type { SharedListEntry } from "./types";
 
 /** The answers shared for browsing, newest first, each opening its shared link. Open to every visitor, capped or not. */
@@ -29,7 +28,6 @@ export function SharedAnswersPage() {
           ))}
         </ul>
       )}
-      <SiteFooter />
     </main>
   );
 }

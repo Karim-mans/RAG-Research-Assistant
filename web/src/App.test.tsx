@@ -1,6 +1,7 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "./App";
+import { Site } from "./Site";
 
 function reply(status: number, body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -44,11 +45,11 @@ const example = {
 
 test("the first page shows the question box, a worked example and how it works, with privacy in the footer", async () => {
   stubApi(vi.fn(), example);
-  render(<App />);
+  render(<Site path="/" />);
   expect(screen.getByLabelText(/your question/i)).toBeInTheDocument();
   // What is stored lives on the Privacy page, not under the question box.
   expect(screen.queryByText(/stored for 90 days/i)).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
+  expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
   expect(screen.getByRole("heading", { name: /how it works/i })).toBeInTheDocument();
   expect(await screen.findByText(example.question)).toBeInTheDocument();
   expect(screen.getByText("Working gas in storage fell by 300 Bcf.")).toBeInTheDocument();

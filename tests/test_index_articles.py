@@ -128,6 +128,13 @@ class PassageTests(unittest.TestCase):
                 self.assertEqual(embeddings.index_passages(collection, changed), (1, 1))
                 self.assertEqual([call.kwargs["input"] for call in api.call_args_list],
                                  [[records[0].text], [records[1].text], [changed[0].text]])
+                # Same text, new metadata (an export that dates a file): stored as given, nothing embedded.
+                dated = [replace(r, metadata={**r.metadata, "published_on": "2025-01-03"}) for r in changed]
+                del dated[1].metadata["document_id"]
+                self.assertEqual(embeddings.index_passages(collection, dated), (0, 2))
+                self.assertEqual(api.call_count, 3)
+                stored = collection.get(ids=[r.id for r in dated], include=["metadatas"])
+                self.assertEqual(dict(zip(stored["ids"], stored["metadatas"])), {r.id: r.metadata for r in dated})
                 hits = collection.query(query_texts=["Gas storage?"], n_results=2)
                 api.assert_called_with(model=embeddings.MODEL, input=["Gas storage?"])
             self.assertEqual({m["snapshot_id"] for m in hits["metadatas"][0]}, {1, 2})
