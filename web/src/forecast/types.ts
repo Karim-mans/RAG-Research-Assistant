@@ -33,11 +33,23 @@ export interface Value {
   cell: string;
 }
 
+/** A passage of an edition's report found for the series: its passage ref, its place in the report and EIA's link
+ *  to the report. Only the edition's own report is searched, never its workbook or another edition. */
+export interface ReportPassage {
+  ref: string;
+  locator: string;
+  url: string;
+}
+
 /** A series in one edition. A value is history when its period is on or before `history_through`, else forecast. */
 export interface SeriesEdition extends EditionEntry {
   sheet: string;
   history_through: string | null;
   values: Value[];
+  /** EIA's link to the edition's report PDF; null until the report has been found in the search index. */
+  report_url: string | null;
+  /** Best first; empty until the edition's report has been searched. */
+  passages: ReportPassage[];
 }
 
 /** Points at a value in the file: the named edition's value for the entry's target period, which holds its cell. */
