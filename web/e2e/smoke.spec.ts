@@ -177,3 +177,17 @@ test("the chart prototype answers taps and the edition timeline", async ({ page 
   await expect(page.getByRole("link", { name: /chart|prototype/i, includeHidden: true })).toHaveCount(0);
   await expect(page.getByRole("contentinfo")).toHaveCount(1);
 });
+
+test("a long shared question wraps and still opens from the list", async ({ page }, info) => {
+  await asVisitor(page, info, 6);
+  const question = "Which release contains this series? " + "X".repeat(140);
+  await page.route("**/api/answers", route => route.fulfill({
+    json: { answers: [{ id: "shared-example", question, answered_at: "2026-12-14T10:00:00Z" }] },
+  }));
+  await page.goto("/answers");
+  const entry = page.getByRole("link", { name: question });
+  await expect(entry).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await entry.click();
+  await expect(page.getByRole("article", { name: "Answer" })).toBeVisible();
+});

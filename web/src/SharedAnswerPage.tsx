@@ -1,3 +1,4 @@
+import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSharedAnswer } from "./api";
 import { AnswerView } from "./AnswerView";
@@ -17,26 +18,34 @@ export function SharedAnswerPage({ id }: { id: string }) {
     );
   }, [id]);
 
+  if (loaded.status === "found") {
+    return (
+      <RecordPage
+        title={loaded.answer.question}
+        intro="A question answered by the energy and economics research assistant. Every claim cites its source."
+      >
+        <AnswerView askId={id} answer={loaded.answer} />
+        <ShareLink id={id} />
+      </RecordPage>
+    );
+  }
+  if (loaded.status === "not_found") {
+    return (
+      <RecordPage
+        title="Answer not found"
+        intro="No shared answer has this link. It may be mistyped, or the question may still be running or have ended without a cited answer."
+      >
+        <p><a href="/">Ask your own question</a></p>
+      </RecordPage>
+    );
+  }
   return (
-    <main>
-      {loaded.status === "found" && (
-        <>
-          <p className="intro">A question answered by the energy and economics research assistant. Every claim cites its source.</p>
-          <h1>{loaded.answer.question}</h1>
-          <AnswerView askId={id} answer={loaded.answer} />
-          <ShareLink id={id} />
-        </>
-      )}
-      {loaded.status === "not_found" && (
-        <>
-          <h1>Answer not found</h1>
-          <p>No shared answer has this link. It may be mistyped, or the question may still be running or have ended without a cited answer.</p>
-          <p><a href="/">Ask your own question</a></p>
-        </>
-      )}
-      {loaded.status === "failed" && (
-        <p role="alert" className="notice">This answer could not be loaded. Please try again later.</p>
-      )}
+    <main className="ledger record">
+      <div className="record-body">
+        {loaded.status === "failed" && (
+          <p role="alert" className="notice">This answer could not be loaded. Please try again later.</p>
+        )}
+      </div>
     </main>
   );
 }

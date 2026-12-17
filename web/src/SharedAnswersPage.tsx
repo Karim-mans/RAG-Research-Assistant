@@ -1,3 +1,4 @@
+import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSharedAnswers } from "./api";
 import { sharePath } from "./ShareLink";
@@ -13,9 +14,10 @@ export function SharedAnswersPage() {
   }, []);
 
   return (
-    <main>
-      <h1>Shared answers</h1>
-      <p className="intro">Questions others have asked, with their verified answers. Every claim cites its source.</p>
+    <RecordPage
+      title="Shared answers"
+      intro="Questions others have asked, with their verified answers. Every claim cites its source."
+    >
       {failed && <p role="alert" className="notice">The shared answers could not be loaded. Please try again later.</p>}
       {answers?.length === 0 && <p>No answers have been shared yet.</p>}
       {answers && answers.length > 0 && (
@@ -23,11 +25,11 @@ export function SharedAnswersPage() {
           {answers.map((answer) => (
             <li key={answer.id}>
               <a href={sharePath(answer.id)}>{answer.question}</a>
-              <span className="date"> · {answer.answered_at.slice(0, 10)}</span>
+              <time dateTime={answer.answered_at}>{answer.answered_at.slice(0, 10)}</time>
             </li>
           ))}
         </ul>
       )}
-    </main>
+    </RecordPage>
   );
 }
