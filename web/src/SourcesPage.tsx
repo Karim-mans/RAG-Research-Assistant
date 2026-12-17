@@ -1,3 +1,4 @@
+import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSources } from "./api";
 import type { Source } from "./types";
@@ -11,12 +12,7 @@ export function SourcesPage() {
   }, []);
 
   return (
-    <main>
-      <h1>Sources</h1>
-      <p>
-        This is an independent project, free to use and not endorsed by any publisher listed here. Answers quote and
-        link to each publisher's own documents; check the original before relying on a figure.
-      </p>
+    <RecordPage title="Sources" intro="This independent project is free to use and not endorsed by any publisher listed here. Check the original release before relying on a figure.">
       {failed && <p role="alert" className="notice">The list of sources could not be loaded. Please try again later.</p>}
       {sources && (
         <ul className="sources">
@@ -35,7 +31,7 @@ export function SourcesPage() {
           ))}
         </ul>
       )}
-    </main>
+    </RecordPage>
   );
 }
 

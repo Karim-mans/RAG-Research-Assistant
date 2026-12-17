@@ -178,6 +178,14 @@ test("the chart prototype answers taps and the edition timeline", async ({ page 
   await expect(page.getByRole("contentinfo")).toHaveCount(1);
 });
 
+test("the MCP setup command is readable without scrolling sideways", async ({ page }, info) => {
+  await asVisitor(page, info, 7);
+  await page.goto("/mcp-server");
+  const command = page.getByText(/claude mcp add/);
+  await expect(command).toContainText(new URL("/mcp", page.url()).href);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
 test("a long shared question wraps and still opens from the list", async ({ page }, info) => {
   await asVisitor(page, info, 6);
   const question = "Which release contains this series? " + "X".repeat(140);
