@@ -255,11 +255,13 @@ class RunStore:
                        (ask_id, *inputs, None if publishers is None else json.dumps(publishers), documents, _now()))
 
     def explanations(self, inputs: tuple) -> list[tuple[str, list[str] | None, str]]:
-        """The finished investigations saved with these inputs, newest first: (ask ID, publishers, documents)."""
+        """The finished investigations saved with these inputs, newest first: (ask ID, publishers, documents). One
+        hidden by hand, or answered again after feedback, is not offered for reuse."""
         with self._connect() as db:
             rows = db.execute("SELECT e.ask_id, e.publishers, e.documents FROM explanations e JOIN runs r "
                               "ON r.id = e.ask_id WHERE r.status = 'finished' AND e.change = ? AND e.cutoff = ? "
-                              "AND e.model = ? AND e.prompt_version = ? ORDER BY e.saved_at DESC, e.rowid DESC",
+                              "AND e.model = ? AND e.prompt_version = ? AND e.ask_id NOT IN (SELECT id FROM hidden) "
+                              "AND e.ask_id NOT IN (SELECT ask_id FROM feedback WHERE outcome = 'retried') ORDER BY e.saved_at DESC, e.rowid DESC",
                               inputs).fetchall()
         return [(ask_id, None if publishers is None else json.loads(publishers), documents)
                 for ask_id, publishers, documents in rows]

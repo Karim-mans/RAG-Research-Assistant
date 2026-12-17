@@ -40,7 +40,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
 from scripts.deploy.bundle import served_index
-from scripts.forecasts.investigation import KINDS, Change, UnknownChange, prepare
+from scripts.forecasts.investigation import KINDS, Change, NotInvestigable, prepare
 from scripts.gateway import metering
 from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.agent import agent as investigator
@@ -55,7 +55,7 @@ from .answer import answer_view, cited_passage, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore, read_only_freshness
-from .investigations import REUSABLE, document_set, prompt_version, answer_model, searched_publishers
+from .investigations import current_inputs, keep_explanation, saved_explanation
 from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
@@ -257,7 +257,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                 slots.release()
             if explanation:
                 # Kept before the run reads as finished, so the same change asked the instant it shows is reused.
-                keep_explanation(ask_id, saved, explanation)
+                keep_explanation(store, index, ask_id, saved, explanation)
             store.finish(ask_id, saved)
             event_store.record_run(visitor, ask_id, saved, clarifying)
         except Exception as error:
@@ -340,40 +340,16 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         question does, so the page follows /api/runs/{id}/events."""
         try:
             investigation = prepare_investigation(Change(**body.model_dump()))
-        except UnknownChange as error:
+        except NotInvestigable as error:
             return JSONResponse({"status": "unknown_change", "message": str(error)}, status_code=404)
         # An explanation saved with the same inputs is the answer: nothing runs, and no question is used.
-        inputs = (investigation.change.key, investigation.cutoff, answer_model(), prompt_version())
-        if reused := saved_explanation(inputs):
+        inputs = current_inputs(investigation)
+        if reused := saved_explanation(store, index, inputs):
             return JSONResponse({"id": reused, "reused": True})
         options = {"filters": SearchFilters(published_through=investigation.cutoff),
                    "as_of": investigation.cutoff, "figures": list(investigation.figures), "explanation": inputs}
         started = start_run(visitor(request), investigation.question, options)
         return {**started, "reused": False} if isinstance(started, dict) else started
-
-    def saved_explanation(inputs):
-        """The ID of the newest saved explanation with these inputs whose documents are still the same, or None."""
-        documents = {}
-        for ask_id, publishers, saved in store.explanations(inputs):
-            key = None if publishers is None else tuple(publishers)
-            if key not in documents:
-                documents[key] = document_set(index, inputs[1], publishers)
-            if documents[key] == saved:
-                return ask_id
-        return None
-
-    def keep_explanation(ask_id, saved, inputs):
-        """Save a finished investigation for reuse, if its answer is worth reusing. A failure here costs only the
-        reuse: the visitor's answer is already stored."""
-        try:
-            if answer_view(saved)["kind"] not in REUSABLE:
-                return
-            publishers = searched_publishers(saved)
-            documents = document_set(index, inputs[1], publishers)
-            if documents:
-                store.save_explanation(ask_id, inputs, publishers, documents)
-        except Exception as error:
-            logger.error("Keeping investigation %s for reuse failed: %s", ask_id, traceback_without_message(error))
 
     def prepare_investigation(change):
         with closing(sqlite3.connect(Path(settings.archive).resolve().as_uri() + "?mode=ro", uri=True)) as db:

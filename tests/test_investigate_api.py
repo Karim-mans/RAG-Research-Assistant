@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from api.app import CAPPED
 from api.events import EventStore
+from api.store import RunStore
 from api.limits import DAILY_QUESTIONS
 from scripts.deploy.bundle import served
 from scripts.forecasts import build_forecast_values
@@ -23,7 +24,7 @@ import tests.test_forecast_values as fixtures
 REVISION = {"series_id": "NGHHUUS", "target_period": "2026-04", "kind": "revision",
             "from_edition": "2026-03", "to_edition": "2026-04"}
 # The March edition forecast March 2026; the May edition is the first (and latest) to record it as history.
-ERROR = {"series_id": "NGHHUUS", "target_period": "2026-03", "kind": "error",
+ERROR = {"series_id": "NGHHUUS", "target_period": "2026-03", "kind": "forecast_error",
          "from_edition": "2026-03", "to_edition": "2026-05"}
 
 
@@ -175,6 +176,16 @@ class InvestigateTests(ApiCase):
         self.assertFalse(again["reused"])
         self.finished(client, again["id"])
         self.assertEqual(len(assistant.calls), 2)
+
+    def test_an_explanation_hidden_by_hand_is_not_reused(self):
+        assistant = FakeAssistant(investigated(cited_run(), "2026-04-07"), investigated(cited_run(), "2026-04-07"))
+        client = self.client(assistant, **self.settings)
+        first = self.investigate(client, REVISION)["id"]
+        self.finished(client, first)
+        RunStore(self.folder / "runs.sqlite3").hide(first)
+        again = self.investigate(client, REVISION)
+        self.assertFalse(again["reused"])
+        self.finished(client, again["id"])
 
     def add_release(self, snapshot, source, published_on):
         """Add a document to the served index's passage catalog, as a later bundle would hold it."""
