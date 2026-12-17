@@ -312,8 +312,23 @@ def bundled(directory, collection):
     return Index(Path(directory) / ARCHIVE_NAME, Path(directory) / CHROMA_DIR, collection)
 
 
-def verify(directory, manifest, *, registry=REGISTRY):
+def forecast_digest(directory):
+    """Bind the optional checked forecast files to a bundle. Older bundles have no such directory."""
+    folder = Path(directory) / "forecasts"
+    if folder.is_symlink():
+        raise BundleError("Forecast directory must be inside the bundle")
+    if not folder.exists():
+        return None
+    files = list(folder.iterdir())
+    if not files or any(path.is_symlink() or not path.is_file() for path in files):
+        raise BundleError("Invalid forecast directory")
+    return _digest(f"{path.name} {_file_sha256(path)}" for path in files)
+
+
+def verify(directory, manifest, *, registry=REGISTRY, forecasts_sha256=None):
     """Raise BundleError unless the index in directory is exactly the one the manifest describes."""
+    if forecast_digest(directory) != forecasts_sha256:
+        raise BundleError("Forecast files differ from the checked build")
     _check_publishers(manifest.publishers, registry)
     try:
         found = describe(bundled(directory, manifest.collection), manifest.version)
@@ -382,7 +397,7 @@ def install(store, version, root, *, registry=REGISTRY):
     return manifest
 
 
-def activate(root, directory, manifest, *, registry=REGISTRY):
+def activate(root, directory, manifest, *, registry=REGISTRY, forecasts_sha256=None):
     """Serve the index in directory (bundle layout) once it matches its manifest; until then nothing changes.
 
     directory must be on the same disk as root, so moving it into place is a rename.
@@ -391,7 +406,7 @@ def activate(root, directory, manifest, *, registry=REGISTRY):
     bundles = Path(root) / "bundles"
     if (bundles / manifest.version).exists():
         raise BundleError(f"Bundle {manifest.version} is already installed; use switch to serve it.")
-    verify(directory, manifest, registry=registry)
+    verify(directory, manifest, registry=registry, forecasts_sha256=forecasts_sha256)
     (Path(directory) / MANIFEST).write_text(manifest.to_json())
     bundles.mkdir(parents=True, exist_ok=True)
     with _lock(root):  # a prune cannot see the new bundle before it is current

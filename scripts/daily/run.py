@@ -10,10 +10,11 @@
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public;
 8. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
    text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`);
-9. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+9. forecasts: build checked Explorer files in the staging directory under the same spend cap;
+10. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest.
 
-Summaries and embeddings are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
+Summaries, embeddings and report searches are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
 The run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
@@ -36,6 +37,7 @@ import traceback
 import chromadb
 import tiktoken
 
+from scripts.daily import forecasts
 from scripts.daily.checks import CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
@@ -59,7 +61,7 @@ DAILY_SOURCES = ("eia_news", "ons", "bls", "fed", "boe_database", "commons_libra
 # list of CPI releases stopped answering, so every run would fail at collect. `--sources bls` still tries it by hand.
 PAUSED_SOURCES = ("bls",)
 SUMMARIZED = ("eia_news",)
-STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "switch")
+STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts", "switch")
 KEEP_BACKUPS = 7
 BACKUP_SUFFIX = "-before-daily.sqlite3"
 WAIT_POLL_SECONDS = 600  # how often a run waiting for the Mac's check-in looks again
@@ -171,19 +173,39 @@ class Steps:
             served = bundle.served(self.paths.bundle_root).corpus
         return check_index(self.built(), served, registry=self.registry, searches=self.sanity_searches)
 
-    def switch(self):
-        """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
-        if self._chroma is not None:  # it holds the vector indexes the embed and public index steps loaded
+    @property
+    def staging(self):
+        return self.paths.bundle_root / f".staging-{self.version}"
+
+    def close_chroma(self):
+        if self._chroma is not None:
             self._chroma.close()
             self._chroma = None
-        index = self.built()
-        manifest = bundle.describe(index, self.version)
-        root = self.paths.bundle_root
-        root.mkdir(parents=True, exist_ok=True)
-        staging = root / f".staging-{self.version}"  # on the served disk, so activating it is a rename
+
+    def forecasts(self):
+        # Release the full and public indexes before opening workbooks on the small server.
+        self.close_chroma()
+        self.staging.mkdir(parents=True)
         try:
+            try:
+                details = forecasts.build(self, self.staging / "forecasts")
+            finally:
+                self.close_chroma()  # a new report may have reopened the public collection
+            self.forecasts_sha256 = bundle.forecast_digest(self.staging)
+            return details
+        except BaseException:
+            shutil.rmtree(self.staging, ignore_errors=True)
+            raise
+
+    def switch(self):
+        """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
+        root, staging = self.paths.bundle_root, self.staging
+        try:
+            index = self.built()
+            manifest = bundle.describe(index, self.version)
             bundle.stage(index, staging)
-            bundle.activate(root, staging, manifest, registry=self.registry)
+            # Image rollback must still be able to parse the original manifest schema.
+            bundle.activate(root, staging, manifest, registry=self.registry, forecasts_sha256=self.forecasts_sha256)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         try:  # the new index is served now, so a failure here must not mark the run failed

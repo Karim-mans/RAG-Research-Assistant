@@ -151,7 +151,7 @@ test("a visitor reaches every finished page through the navigation, on a phone t
       await expect(menu).toBeHidden();
     }
     await navigation.getByRole("link", { name: tab.label }).click();
-    await expect(page).toHaveURL(new URL(tab.path, page.url()).href);
+    await expect.poll(() => new URL(page.url()).pathname).toBe(tab.path);
     await expect(navigation.getByRole("link", { name: tab.label, includeHidden: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByRole("contentinfo")).toContainText("Not financial advice.");

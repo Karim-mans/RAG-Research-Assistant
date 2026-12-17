@@ -13,17 +13,15 @@ import argparse
 from dataclasses import replace
 import os
 from pathlib import Path
-import re
 from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
 
-from fastapi import HTTPException
-from fastapi.responses import FileResponse
 import uvicorn
 
 from api.app import create_app
 from api.config import Settings
+from api.forecasts import mount_forecasts
 from api.store import RunStore
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
@@ -66,13 +64,7 @@ def create_fake_app(folder: Path):
     settings = Settings(run_store=folder / "runs.sqlite3", index="full", max_runs=40, visitor_key="smoke-test-key")
     app = create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
 
-    @app.get("/api/forecasts/{name}")
-    def forecast_file(name: str):
-        path = FORECAST_FIXTURES / name
-        if not re.fullmatch(r"[A-Za-z0-9_]+\.json", name) or not path.is_file():
-            raise HTTPException(404)
-        return FileResponse(path, media_type="application/json")
-
+    mount_forecasts(app, FORECAST_FIXTURES)
     return app
 
 

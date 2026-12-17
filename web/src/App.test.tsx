@@ -26,6 +26,7 @@ afterEach(() => vi.unstubAllGlobals());
 // The first page asks for its worked example when it opens; these tests have none, and `fetch` sees only the question's calls.
 function stubApi(fetch: (url: string, init?: RequestInit) => Promise<Response>, example?: unknown) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/forecasts/index.json" ? reply(404, {}) :
     url === "/api/example" ? reply(example ? 200 : 404, example ?? { status: "not_found" }) : fetch(url, init));
 }
 
