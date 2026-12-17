@@ -44,7 +44,7 @@ def find_report_passages(db, index, cache_path, *, paid):
         print("No searches to make: every edition's passages are current")
     else:
         print(f"{cost['searches']} searches to make ({cost['editions']} editions with a report, {cost['series']} series), "
-              f"about ${cost['total_usd']:.2f}: rerank ${cost['rerank_usd']:.4f}, "
+              f"at most about ${cost['total_usd']:.2f} (estimate): rerank ${cost['rerank_usd']:.4f}, "
               f"embedding {cost['embedding_tokens']} tokens ${cost['embedding_usd']:.6f}")
     if not paid:
         if cost["searches"]:
@@ -57,9 +57,33 @@ def find_report_passages(db, index, cache_path, *, paid):
         cache = report_passages.find_passages(cache, reports, search,
                                               save=lambda done: report_passages.write_cache(cache_path, done))
     report_passages.write_cache(cache_path, cache)
-    spent = [c["cost_usd"] for c in calls]
-    total = "unknown" if None in spent else f"${sum(spent):.4f}"
-    print(f"Passages for {len(cache['entries'])} editions and series saved to {cache_path}; spent {total}")
+    print(f"Passages for {len(cache['entries'])} editions and series saved to {cache_path}")
+    if search:
+        for line in spend(calls, search.usage):
+            print(line)
+
+
+def spend(calls, usage):
+    """What the searches cost, keeping apart what a provider reported from what is priced here.
+
+    The gateway reports dollars. Without it Cohere reports search units and OpenAI tokens, which are priced here
+    (an estimate from reported usage); a call that reported nothing has no cost at all."""
+    lines = [f"{usage['searches']} searches, {usage['reranked']} reranked (the rest had no passage about the series)"]
+    for kind, label in (("rerank", "Rerank"), ("embedding", "Embedding")):
+        made = [c for c in calls if c["kind"] == kind]
+        sources = {source: [c["cost_usd"] for c in made if c["cost_source"] == source]
+                   for source in ("gateway", "estimate", None)}
+        parts = [f"{len(made)} calls"]
+        if sources["gateway"]:
+            parts.append(f"${sum(sources['gateway']):.4f} reported by the gateway")
+        if sources["estimate"]:
+            reported = (f"{usage['search_units']} search units Cohere reported" if kind == "rerank"
+                        else "tokens OpenAI reported")
+            parts.append(f"${sum(sources['estimate']):.6f} priced from {reported}")
+        if sources[None]:
+            parts.append(f"{len(sources[None])} calls reported no usage, so their cost is unknown")
+        lines.append(f"{label}: " + ", ".join(parts))
+    return lines
 
 
 def main(argv=None):

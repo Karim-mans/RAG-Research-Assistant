@@ -8,10 +8,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from scripts.forecasts.__main__ import main
-from scripts.forecasts.passages import (edition_passages, edition_reports, estimate, find_passages, query, report_links,
-                                       report_search,
-                                       to_search)
+from scripts.forecasts.__main__ import main, spend
+from scripts.forecasts.passages import (SELECTION, Selection, edition_passages, edition_reports, estimate, find_passages,
+                                       report_links, ReportSearch, to_search)
 from scripts.forecasts.series import SERIES
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.retrieval.keyword import open_keyword_index
@@ -54,9 +53,10 @@ class FakeSearch:
 
     def __init__(self, catalog, answer=None):
         self.catalog, self.answer, self.calls = catalog, answer, []
+        self.usage = {"searches": 0, "reranked": 0, "search_units": 0, "unreported_units": 0}
 
-    def __call__(self, query, snapshots):
-        self.calls.append((query, tuple(snapshots)))
+    def __call__(self, series, snapshots):
+        self.calls.append((series.code, tuple(snapshots)))
         if self.answer is not None:
             return self.answer
         return {passage_ref(key): {**json.loads(meta), "reference_period": month, "text": text}
@@ -81,9 +81,9 @@ class FinderTests(unittest.TestCase):
         # The search is limited to the edition's report, never its workbook or another edition.
         self.assertEqual([snapshots for _, snapshots in search.calls], [(10,), (20,)])
         found = edition_passages(cache)
+        # Page 4 is about storage, not the Henry Hub price, so it is not kept however the search ranked it.
         self.assertEqual(found["2026-01", HENRY_HUB.code], [
-            {"ref": "P10.page-3.1", "locator": "PDF p. 3", "url": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf"},
-            {"ref": "P10.page-4.1", "locator": "PDF p. 4", "url": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf"}])
+            {"ref": "P10.page-3.1", "locator": "PDF p. 3", "url": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf"}])
         self.assertEqual([p["ref"] for p in found["2026-02", HENRY_HUB.code]], ["P20.page-2.1"])
         # Each edition also links to its report, whether or not a passage was found in it.
         self.assertEqual(report_links(cache), {"2026-01": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf",
@@ -104,7 +104,7 @@ class FinderTests(unittest.TestCase):
         after = self.catalog(changed)
         search = FakeSearch(after)
         find_passages(cache, edition_reports(after, ["2026-01", "2026-02"]), search, series=[HENRY_HUB])
-        self.assertEqual(search.calls, [(query(HENRY_HUB), (20,))])
+        self.assertEqual(search.calls, [(HENRY_HUB.code, (20,))])
 
     def test_changed_search_settings_search_every_edition_again(self):
         catalog = self.catalog(two_editions())
@@ -114,16 +114,29 @@ class FinderTests(unittest.TestCase):
             find_passages(cache, edition_reports(catalog, ["2026-01", "2026-02"]), search, series=[HENRY_HUB])
         self.assertEqual(len(search.calls), 2)
 
+    def test_changing_one_series_selection_searches_that_series_again_and_no_other(self):
+        catalog = self.catalog(two_editions())
+        reports = edition_reports(catalog, ["2026-01", "2026-02"])
+        cache = find_passages({}, reports, FakeSearch(catalog))
+        search = FakeSearch(catalog)
+        sharper = {**SELECTION, HENRY_HUB.code: Selection("Henry Hub spot price outlook", r"henry hub")}
+        with mock.patch("scripts.forecasts.passages.SELECTION", sharper):
+            find_passages(cache, reports, search)
+        self.assertEqual(search.calls, [(HENRY_HUB.code, (10,)), (HENRY_HUB.code, (20,))])
+
+    def test_every_tracked_series_has_a_query_and_the_words_a_passage_about_it_uses(self):
+        self.assertEqual(set(SELECTION), {one.code for one in SERIES})
+
     def test_a_passage_from_another_edition_fails_the_run(self):
         catalog = self.catalog(two_editions())
-        february = FakeSearch(catalog)(query(HENRY_HUB), [20])
+        february = FakeSearch(catalog)(HENRY_HUB, [20])
         with self.assertRaisesRegex(ValueError, "2026-01 edition returned P20.page-2.1"):
             find_passages({}, edition_reports(catalog, ["2026-01"]), FakeSearch(catalog, answer=february), series=[HENRY_HUB])
 
     def test_extracted_tables_are_left_out_as_numbers_rather_than_words(self):
         catalog = self.catalog([*two_editions(), page(10, "2026-01", 9, "Henry Hub 3.9 4.1", kind="pdf_table")])
         found = edition_passages(find_passages({}, edition_reports(catalog, ["2026-01"]), FakeSearch(catalog), series=[HENRY_HUB]))
-        self.assertEqual([p["ref"] for p in found["2026-01", HENRY_HUB.code]], ["P10.page-3.1", "P10.page-4.1"])
+        self.assertEqual([p["ref"] for p in found["2026-01", HENRY_HUB.code]], ["P10.page-3.1"])
 
     def test_an_edition_whose_report_is_not_indexed_keeps_no_passages_until_it_is(self):
         catalog = self.catalog(two_editions())
@@ -139,10 +152,10 @@ class FinderTests(unittest.TestCase):
         catalog = self.catalog(two_editions())
         saved, search = [], FakeSearch(catalog)
 
-        def failing(text, snapshots):
-            if snapshots == [20]:
+        def failing(series, snapshots):
+            if snapshots == [20]:  # February's report
                 raise TimeoutError("rerank timed out")
-            return search(text, snapshots)
+            return search(series, snapshots)
         with self.assertRaises(TimeoutError):
             find_passages({}, edition_reports(catalog, ["2026-01", "2026-02"]), failing, series=[HENRY_HUB],
                           save=saved.append)
@@ -162,7 +175,29 @@ class FinderTests(unittest.TestCase):
 
 
 class ReportSearchTests(unittest.TestCase):
-    """The search the finder runs: the normal hybrid search and reranker, offline on a tiny index."""
+    """The search the finder runs: hybrid candidates and the reranker, offline on a tiny index."""
+
+    def index(self, records):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        return tiny_index(root, records)
+
+    def test_tables_and_passages_not_about_the_series_never_reach_the_reranker(self):
+        keywords, collection = self.index([
+            *two_editions(), page(10, "2026-01", 9, "Henry Hub natural gas spot price 3.9 4.1 4.3", kind="pdf_table"),
+            page(10, "2026-01", 5, "Gasoline prices fall as crude oil prices decline.")])
+        reranker = PretendReranker()
+        shown = ReportSearch(keywords, collection, reranker)(HENRY_HUB, [10])
+        self.assertEqual(list(reranker.calls[0]["passages"]), ["P10.page-3.1"])
+        self.assertEqual(list(shown), ["P10.page-3.1"])
+        self.assertEqual(reranker.calls[0]["query"], SELECTION[HENRY_HUB.code].query)
+
+    def test_with_nothing_about_the_series_it_shows_nothing_and_ranks_nothing(self):
+        keywords, collection = self.index([page(10, "2026-01", 5, "Gasoline prices fall as crude oil prices decline."),
+                                          page(10, "2026-01", 9, "Henry Hub 3.9 4.1", kind="pdf_table")])
+        reranker = PretendReranker()
+        search = ReportSearch(keywords, collection, reranker)
+        self.assertEqual((search(HENRY_HUB, [10]), reranker.calls), ({}, []))
+        self.assertEqual(search.usage, {"searches": 1, "reranked": 0, "search_units": 0, "unreported_units": 0})
 
     def test_the_search_stays_within_the_editions_report(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -173,9 +208,8 @@ class ReportSearchTests(unittest.TestCase):
         keywords, collection = tiny_index(root, records)
         with open_keyword_index(keywords) as (_, catalog):
             reports = edition_reports(catalog, ["2026-01"])
-        cache = find_passages({}, reports, report_search(keywords, collection, PretendReranker()), series=[HENRY_HUB])
-        self.assertEqual([p["ref"] for p in edition_passages(cache)["2026-01", HENRY_HUB.code]],
-                         ["P10.page-3.1", "P10.page-4.1"])
+        cache = find_passages({}, reports, ReportSearch(keywords, collection, PretendReranker()), series=[HENRY_HUB])
+        self.assertEqual([p["ref"] for p in edition_passages(cache)["2026-01", HENRY_HUB.code]], ["P10.page-3.1"])
 
 
 class CommandTests(unittest.TestCase):
@@ -203,7 +237,7 @@ class CommandTests(unittest.TestCase):
     def test_without_paid_it_prints_the_estimate_and_searches_nothing(self):
         with mock.patch("scripts.forecasts.passages.index_search", side_effect=AssertionError("searched")):
             printed = self.command()
-        self.assertIn("12 searches to make (2 editions with a report, 6 series), about $0.03", printed)
+        self.assertIn("12 searches to make (2 editions with a report, 6 series), at most about $0.03 (estimate)", printed)
         self.assertFalse(self.cache.exists())
 
     def test_paid_searches_saves_the_cache_and_a_rerun_searches_nothing(self):
@@ -223,7 +257,18 @@ class CommandTests(unittest.TestCase):
               "--built-at", "2026-12-17T03:30:00Z"])
         editions = json.loads((out / "NGHHUUS.json").read_text())["editions"]
         self.assertEqual([[p["ref"] for p in e["passages"]] for e in editions],
-                         [["P10.page-3.1", "P10.page-4.1"], ["P20.page-2.1"], []])
+                         [["P10.page-3.1"], ["P20.page-2.1"], []])
+
+    def test_the_spend_keeps_provider_reported_usage_apart_from_unknown_costs(self):
+        calls = [{"kind": "rerank", "model": "r", "cost_usd": 0.0025, "cost_source": "estimate"},
+                 {"kind": "rerank", "model": "r", "cost_usd": None, "cost_source": None},
+                 {"kind": "embedding", "model": "e", "cost_usd": 0.0000003, "cost_source": "estimate"}]
+        usage = {"searches": 3, "reranked": 2, "search_units": 1, "unreported_units": 1}
+        self.assertEqual(spend(calls, usage), [
+            "3 searches, 2 reranked (the rest had no passage about the series)",
+            "Rerank: 2 calls, $0.002500 priced from 1 search units Cohere reported, "
+            "1 calls reported no usage, so their cost is unknown",
+            "Embedding: 1 calls, $0.000000 priced from tokens OpenAI reported"])
 
 
 if __name__ == "__main__":

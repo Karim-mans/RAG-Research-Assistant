@@ -1,15 +1,19 @@
 """Report passages for each STEO edition and tracked series: where the edition's report discusses the series.
 
 The time machine shows them beside an edition's numbers, so a visitor reads EIA's assumptions in its own words. They
-are found by the normal search (hybrid candidates, then the reranker), limited to the publisher and to that edition's
-report: its PDF and notices, never its workbook (numbers, not words) or another edition. The search is paid, so its
-results are kept in a cache file and reused until the edition's report passages or the search settings change.
+are found with the archive's hybrid search and reranker, limited to the publisher and to that edition's report: its
+PDF and notices, never its workbook or another edition. The selection is the Explorer's own and leaves the research
+agent's search policy (scripts/retrieval/search.py) alone: table passages and passages that never name the series
+are dropped before ranking, so they cannot fill the shown places, and an edition whose report says nothing about the
+series keeps no passage rather than an unrelated one. The search is paid, so its results are kept in a cache file and
+reused until the edition's report passages or the selection settings change.
 """
 
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from typing import NamedTuple
 
 import chromadb
@@ -18,36 +22,72 @@ import tiktoken
 
 from scripts.daily.spend import price
 from scripts.indexing.embeddings import COLLECTION, MODEL, article_embedder
-from scripts.monitoring import AgentRun
 from scripts.retrieval.corpus import SearchFilters
-from scripts.retrieval.hybrid import CANDIDATES, RESULTS
+from scripts.retrieval.hybrid import RESULTS, hybrid_search
+from scripts.retrieval.refs import passage_ref
 from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL, rerank_passages, usd_per_search
-from scripts.retrieval.search import MAX_PER_DOCUMENT, SearchRequest, shown_passages
+from scripts.retrieval.search import evidence_record, reranker_texts
+from scripts.security_patterns import redact_pii
 
 from .series import SERIES
 
 PUBLISHER = "eia_steo"
 # Bump when how passages are chosen changes in a way the settings below do not show, so every edition is searched again.
-FINDER = "edition-report-search/1"
+FINDER = "edition-report-search/2"
 CACHE_FORMAT = "steo-edition-passages/1"
-# Passages a search shows that are kept as the edition's words: the report's page text, and a data notice's text,
-# which the export gives no evidence type. Extracted tables are numbers, so they are left out.
+# Passages kept as the edition's words: the report's page text, and a data notice's text, which the export gives no
+# evidence type. Extracted tables are numbers, so they are left out.
 KEPT_TYPES = ("pdf_text", None)
+# Candidates each branch of the hybrid search returns from one report (about 1,300 passages, half of them tables), so
+# enough words about the series remain once tables and other topics are dropped; at most RERANK_CANDIDATES are ranked.
+POOL = 200
+KEPT = RESULTS
+
+
+class Selection(NamedTuple):
+    """How the Explorer finds a series in a report: the query it searches and ranks with, and the words (a regular
+    expression, case ignored) a passage must use to be about the series at all."""
+
+    query: str
+    words: str
+
+
+SELECTION = {
+    "NGHHUUS": Selection("Henry Hub natural gas spot price forecast: why we expect natural gas prices to rise or fall",
+                         r"henry hub|natural gas (spot )?prices?"),
+    "BREPUUS": Selection("Brent crude oil price forecast: why we expect crude oil prices to rise or fall",
+                         r"\bbrent\b|crude oil prices?"),
+    "TSEOTWH": Selection("U.S. electricity generation forecast: total generation and the mix of energy sources",
+                         r"\bgenerat(e|es|ed|ion|ing)\b"),
+    "RTEPGEN_US": Selection("Renewable electricity generation forecast: solar, wind and hydropower generation",
+                            r"\bsolar\b|\bwind\b|hydro|renewable"),
+    "NGWGPUS": Selection("Natural gas inventories in storage forecast: injections, withdrawals and storage levels",
+                         r"\binventor(y|ies)\b|\bstorage\b"),
+    "ELCOTWH": Selection("U.S. electricity consumption forecast: retail sales and demand for electricity",
+                         r"electricity (consumption|demand|sales)|(sales|demand|consumption) (of|for) electricity|"
+                         r"retail (electricity )?sales"),
+}
 
 
 def query(series):
-    return f"{series.label}: what the outlook expects and why"
+    return SELECTION[series.code].query
+
+
+def about(series, record):
+    """Whether a passage's own text (below its heading lines) uses the series' words."""
+    body = record["text"].partition("\n\n")[2] or record["text"]
+    return re.search(SELECTION[series.code].words, body, re.IGNORECASE) is not None
 
 
 def settings_fingerprint(series):
-    """Everything about the search that decides its result, apart from the documents searched.
+    """Everything about the selection that decides its result, apart from the documents searched.
 
     The keyword index's generation is left out: it changes with every nightly export, and the search is limited to
-    the edition's report, whose passages the documents fingerprint already covers. A change to the search policy in
-    scripts/retrieval/search.py (rank query, selection) shows in none of these, so it bumps FINDER."""
-    return digest({"finder": FINDER, "publisher": PUBLISHER, "query": query(series), "collection": COLLECTION,
-                   "candidates": CANDIDATES, "rerank_model": RERANK_MODEL, "rerank_candidates": RERANK_CANDIDATES,
-                   "results": RESULTS, "max_per_document": MAX_PER_DOCUMENT, "kept_types": KEPT_TYPES})
+    the edition's report, whose passages the documents fingerprint already covers. A change in how the hybrid search
+    fuses or the reranker reads shows in none of these, so it bumps FINDER."""
+    return digest({"finder": FINDER, "publisher": PUBLISHER, "selection": SELECTION[series.code], "pool": POOL,
+                   "collection": COLLECTION, "rerank_model": RERANK_MODEL, "rerank_candidates": RERANK_CANDIDATES,
+                   "kept": KEPT, "kept_types": KEPT_TYPES})
 
 
 def digest(data):
@@ -89,36 +129,57 @@ def edition_reports(catalog, editions):
     return reports
 
 
-def kept(edition, snapshots, shown):
-    """The shown passages to keep, as the series file holds them. A passage from anywhere but the edition's report
-    fails the run: the search was limited to it, so one from elsewhere means the limit did not hold."""
+def kept(edition, series, snapshots, shown):
+    """The shown passages to keep, as the series file holds them: report text about the series, in ranked order.
+
+    A passage from anywhere but the edition's report fails the run: the search was limited to it, so one from
+    elsewhere means the limit did not hold."""
     found = []
     for ref, record in shown.items():
         if record.get("snapshot_id") not in snapshots or record.get("reference_period") != edition:
             raise ValueError(f"The search for the {edition} edition returned {ref}, which is not from its report")
-        if record.get("evidence_type") in KEPT_TYPES:
+        if record.get("evidence_type") in KEPT_TYPES and about(series, record):
             found.append({"ref": ref, "locator": record["locator"], "url": record["canonical_url"]})
-    return found
+    return found[:KEPT]
 
 
-def report_search(keywords, collection, reranker=rerank_passages):
-    """The finder's search: the agent's search policy (shown_passages) for the publisher, limited to the snapshots
-    given, each query ranked on its own. `keywords` is the index's keyword path, `collection` its Chroma collection."""
-    def search(text, snapshots):
-        shown = shown_passages(collection, SearchRequest(text, PUBLISHER), keywords,
-                               SearchFilters(snapshots=tuple(snapshots)), question="", multi_part=False,
-                               reranker=reranker, run=AgentRun("none"))  # a run record for the search's timings
-        if shown.declined:
-            raise ValueError(" ".join([shown.declined, *shown.notes]))
-        return shown.passages
-    return search
+class ReportSearch:
+    """The Explorer's search of one edition's report for a series: hybrid candidates from the report alone, tables
+    and passages not about the series dropped, the rest (screened, as every search sends them) ranked by the
+    reranker on the series' query, and the best KEPT shown. With nothing about the series it ranks nothing.
+
+    `usage` counts searches, reranker calls and the search units the reranker reported (provider-reported) or
+    did not report."""
+
+    def __init__(self, keywords, collection, reranker=rerank_passages):
+        self.keywords, self.collection, self.reranker = keywords, collection, reranker
+        self.usage = {"searches": 0, "reranked": 0, "search_units": 0, "unreported_units": 0}
+
+    def __call__(self, series, snapshots):
+        self.usage["searches"] += 1
+        text = query(series)
+        candidates = hybrid_search(self.collection, text, self.keywords, candidates=POOL, limit=POOL,
+                                   filters=SearchFilters(PUBLISHER, snapshots=tuple(snapshots)))
+        records = {passage_ref(hit.id): evidence_record(hit) for hit in candidates.fused}
+        words = {ref: r for ref, r in records.items() if r.get("evidence_type") in KEPT_TYPES and about(series, r)}
+        texts = reranker_texts(dict(list(words.items())[:RERANK_CANDIDATES]))
+        if not texts:
+            return {}
+        ranked, units = self.reranker(redact_pii(text), texts, top_n=len(texts))
+        self.usage["reranked"] += 1
+        if units is None:
+            self.usage["unreported_units"] += 1
+        else:
+            self.usage["search_units"] += units
+        return {ref: words[ref] for ref in ranked[:KEPT]}
+
 
 
 def index_search(index):
-    """report_search over a SearchIndex: its keyword index and its Chroma collection, embedding queries as the
+    """The ReportSearch of a SearchIndex: its keyword index and its Chroma collection, embedding queries as the
     agent does. Opening it makes no call; each search embeds its query and reranks (paid)."""
     chroma = chromadb.PersistentClient(path=str(index.chroma))
-    return report_search(index.keywords, chroma.get_collection(index.collection, embedding_function=article_embedder()))
+    return ReportSearch(index.keywords, chroma.get_collection(index.collection, embedding_function=article_embedder()))
 
 
 def read_cache(path):
@@ -155,8 +216,9 @@ def to_search(cache, reports, series=SERIES):
 
 
 def estimate(stale, reports):
-    """What searching the stale pairs costs: one rerank search each (forty candidates fit in one search unit) and
-    the embedding of its query. A pair whose edition has no report in the index is not searched."""
+    """What searching the stale pairs costs at most: one rerank search each (forty candidates fit in one search unit)
+    and the embedding of its query. A pair whose edition has no report in the index is not searched, and one whose
+    report has no passage about the series is embedded but not reranked, so the real cost can be lower."""
     searched = [(edition, one) for edition, one in stale if reports[edition].snapshots]
     tokens = sum(len(tiktoken.encoding_for_model(MODEL).encode(query(one))) for _, one in searched)
     rerank_usd, embedding_usd = round(len(searched) * usd_per_search(), 6), round(price(MODEL, tokens), 6)
@@ -167,15 +229,15 @@ def estimate(stale, reports):
 
 def find_passages(cache, reports, search, series=SERIES, *, save=None):
     """The cache with every edition and series current: cached passages are reused, and the pairs to_search names
-    are searched with `search(query, snapshots)`, which returns the shown passages as citation records by ref.
+    are searched with `search(series, snapshots)`, which returns the shown passages as citation records by ref.
     `save`, if given, is called with the cache after each search, so a failure part way keeps what was paid for."""
     entries = dict(cache.get("entries", {}))
     for edition, one in to_search(cache, reports, series):
         snapshots, documents, url = reports[edition]
-        shown = search(query(one), snapshots) if snapshots else {}
+        shown = search(one, snapshots) if snapshots else {}
         entries[key(edition, one)] = {"edition": edition, "series": one.code, "documents": documents,
                                       "settings": settings_fingerprint(one), "report_url": url,
-                                      "passages": kept(edition, snapshots, shown)}
+                                      "passages": kept(edition, one, snapshots, shown)}
         if save and snapshots:
             save(cached(entries))
     return cached(entries)
