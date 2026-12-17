@@ -119,7 +119,7 @@ class FinderTests(unittest.TestCase):
         reports = edition_reports(catalog, ["2026-01", "2026-02"])
         cache = find_passages({}, reports, FakeSearch(catalog))
         search = FakeSearch(catalog)
-        sharper = {**SELECTION, HENRY_HUB.code: Selection("Henry Hub spot price outlook", r"henry hub")}
+        sharper = {**SELECTION, HENRY_HUB.code: Selection("Henry Hub spot price outlook", (r"henry hub",))}
         with mock.patch("scripts.forecasts.passages.SELECTION", sharper):
             find_passages(cache, reports, search)
         self.assertEqual(search.calls, [(HENRY_HUB.code, (10,)), (HENRY_HUB.code, (20,))])
@@ -190,6 +190,23 @@ class ReportSearchTests(unittest.TestCase):
         self.assertEqual(list(reranker.calls[0]["passages"]), ["P10.page-3.1"])
         self.assertEqual(list(shown), ["P10.page-3.1"])
         self.assertEqual(reranker.calls[0]["query"], SELECTION[HENRY_HUB.code].query)
+
+    def test_chart_text_and_other_inventories_are_not_words_about_gas_storage(self):
+        storage = SERIES[4]
+        keywords, collection = self.index([
+            page(10, "2026-01", 25, "-35\n\n-25\n\n-15\n\n5\n\n15 net storage builds\n\nnet storage withdrawals\n\n"
+                                    "2021 2022 2023 2024 2025"),
+            page(10, "2026-01", 5, "We forecast that global oil inventory builds will average 2.8 million b/d. Oil "
+                                   "inventories rise."),
+            page(10, "2026-01", 12, "We expect natural gas inventories to end the withdrawal season 2% below the "
+                                    "five-year average. Cold weather drew down storage."),
+            # The natural gas section speaks of "U.S. inventories" without repeating whose.
+            page(10, "2026-01", 9, "This October, U.S. inventories ended the month 4% above the five-year average. "
+                                   "Natural gas production grew.")])
+        reranker = PretendReranker()
+        shown = ReportSearch(keywords, collection, reranker)(storage, [10])
+        self.assertEqual(sorted(reranker.calls[0]["passages"]), ["P10.page-12.1", "P10.page-9.1"])
+        self.assertEqual(sorted(shown), ["P10.page-12.1", "P10.page-9.1"])
 
     def test_with_nothing_about_the_series_it_shows_nothing_and_ranks_nothing(self):
         keywords, collection = self.index([page(10, "2026-01", 5, "Gasoline prices fall as crude oil prices decline."),

@@ -33,7 +33,7 @@ from .series import SERIES
 
 PUBLISHER = "eia_steo"
 # Bump when how passages are chosen changes in a way the settings below do not show, so every edition is searched again.
-FINDER = "edition-report-search/2"
+FINDER = "edition-report-search/3"
 CACHE_FORMAT = "steo-edition-passages/1"
 # Passages kept as the edition's words: the report's page text, and a data notice's text, which the export gives no
 # evidence type. Extracted tables are numbers, so they are left out.
@@ -45,38 +45,50 @@ KEPT = RESULTS
 
 
 class Selection(NamedTuple):
-    """How the Explorer finds a series in a report: the query it searches and ranks with, and the words (a regular
-    expression, case ignored) a passage must use to be about the series at all."""
+    """How the Explorer finds a series in a report: the query it searches and ranks with, and the words a passage
+    must use to be about the series at all (regular expressions, case ignored, each of which must match)."""
 
     query: str
-    words: str
+    words: tuple
 
 
 SELECTION = {
     "NGHHUUS": Selection("Henry Hub natural gas spot price forecast: why we expect natural gas prices to rise or fall",
-                         r"henry hub|natural gas (spot )?prices?"),
+                         (r"henry hub|natural gas (spot )?prices?",)),
     "BREPUUS": Selection("Brent crude oil price forecast: why we expect crude oil prices to rise or fall",
-                         r"\bbrent\b|crude oil prices?"),
+                         (r"\bbrent\b|crude oil prices?",)),
     "TSEOTWH": Selection("U.S. electricity generation forecast: total generation and the mix of energy sources",
-                         r"\bgenerat(e|es|ed|ion|ing)\b"),
+                         (r"\bgenerat(e|es|ed|ion|ing)\b",)),
     "RTEPGEN_US": Selection("Renewable electricity generation forecast: solar, wind and hydropower generation",
-                            r"\bsolar\b|\bwind\b|hydro|renewable"),
+                            (r"\bsolar\b|\bwind\b|hydro|renewable",)),
+    # Inventories and storage are as often oil's, so the passage must also be about natural gas; the report's natural
+    # gas section speaks of "U.S. inventories" without repeating whose.
     "NGWGPUS": Selection("Natural gas inventories in storage forecast: injections, withdrawals and storage levels",
-                         r"\binventor(y|ies)\b|\bstorage\b"),
+                         (r"\binventor(y|ies)\b|\bstorage\b", r"natural gas")),
+    # A table's footnote speaks of "sales of electricity to ultimate customers"; the report's text of consumption.
     "ELCOTWH": Selection("U.S. electricity consumption forecast: retail sales and demand for electricity",
-                         r"electricity (consumption|demand|sales)|(sales|demand|consumption) (of|for) electricity|"
-                         r"retail (electricity )?sales"),
+                         (r"electricity (consumption|demand)|(demand|consumption) (of|for) electricity|"
+                          r"retail sales of electricity|retail electricity sales",)),
 }
+# Prose, not a chart's axis labels or a table's dotted rows that the PDF text holds as well: most of a passage's
+# words are words, and it has at least one sentence.
+MIN_WORD_SHARE = 0.7
 
 
 def query(series):
     return SELECTION[series.code].query
 
 
+def prose(body):
+    tokens = body.split()
+    words = sum(bool(re.fullmatch(r"[A-Za-z][A-Za-z'’-]+[.,;:)]?", token)) for token in tokens)
+    return bool(tokens) and words / len(tokens) >= MIN_WORD_SHARE and re.search(r"[a-z)]{2}[.](\s|$)", body) is not None
+
+
 def about(series, record):
-    """Whether a passage's own text (below its heading lines) uses the series' words."""
+    """Whether a passage's own text (below its heading lines) is prose that uses the series' words."""
     body = record["text"].partition("\n\n")[2] or record["text"]
-    return re.search(SELECTION[series.code].words, body, re.IGNORECASE) is not None
+    return prose(body) and all(re.search(words, body, re.IGNORECASE) for words in SELECTION[series.code].words)
 
 
 def settings_fingerprint(series):
@@ -87,7 +99,7 @@ def settings_fingerprint(series):
     fuses or the reranker reads shows in none of these, so it bumps FINDER."""
     return digest({"finder": FINDER, "publisher": PUBLISHER, "selection": SELECTION[series.code], "pool": POOL,
                    "collection": COLLECTION, "rerank_model": RERANK_MODEL, "rerank_candidates": RERANK_CANDIDATES,
-                   "kept": KEPT, "kept_types": KEPT_TYPES})
+                   "kept": KEPT, "kept_types": KEPT_TYPES, "min_word_share": MIN_WORD_SHARE})
 
 
 def digest(data):
