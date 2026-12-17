@@ -193,8 +193,11 @@ class CommandTests(unittest.TestCase):
 
     def command(self, *extra):
         output = io.StringIO()
-        with redirect_stdout(output), mock.patch.dict("os.environ", {"RAG_RERANK_USD_PER_SEARCH": "0.0025"}):
+        # The keys file is never read in tests, so no key reaches a search.
+        with redirect_stdout(output), mock.patch.dict("os.environ", {"RAG_RERANK_USD_PER_SEARCH": "0.0025"}), \
+                mock.patch("scripts.forecasts.__main__.load_dotenv") as load:
             main(["--db", str(self.folder / "archive.sqlite3"), "--find-passages", str(self.cache), *extra])
+        self.assertEqual(load.called, "--paid" in extra)
         return output.getvalue()
 
     def test_without_paid_it_prints_the_estimate_and_searches_nothing(self):

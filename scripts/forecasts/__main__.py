@@ -18,6 +18,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from dotenv import load_dotenv
+
 from scripts import gateway
 from scripts.ingestion.storage import ROOT, SCHEMA_VERSION, schema_version
 from scripts.retrieval.corpus import open_corpus
@@ -48,6 +50,7 @@ def find_report_passages(db, index, cache_path, *, paid):
         if cost["searches"]:
             print("Nothing searched: add --paid to make these searches")
         return
+    load_dotenv(ROOT / ".env")  # the embedding and rerank keys, as the other paid commands read them
     calls = []
     with gateway.metering(calls):
         search = report_passages.index_search(index) if cost["searches"] else None
