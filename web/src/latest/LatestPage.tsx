@@ -1,0 +1,129 @@
+import { useEffect, useState } from "react";
+import { ForecastChart } from "../chart/ForecastChart";
+import { dayName, monthName } from "../chart/model";
+import { unitFormat } from "../forecast/ForecastExplorerPage";
+import type { Value, YearlyChange } from "../forecast/types";
+import { Explanation } from "./Explanation";
+import "./latest.css";
+
+type Line = { edition: string; history_through: string | null; points: Value[] };
+type Investigation = Pick<YearlyChange, "from_edition" | "to_edition"> & {
+  series_id: string; target_period: string; kind: string;
+};
+export type Card = YearlyChange & {
+  id: string; headline: string; released_on: string; unit: string; new_today: boolean;
+  chart: [Line, Line]; explorer: string; explanation_ref: string | null; investigation?: Investigation | null;
+};
+type Cards = { built_at: string; cards: Card[] };
+type Document = { title: string; published_on: string | null; url: string; summary: string | null };
+type Documents = { collected_on: string; publishers: {
+  id: string; publisher: string; credit: string; documents: Document[];
+}[] };
+
+function useFeed<T>(name: string, format: string, list: string, date: string) {
+  const [feed, setFeed] = useState<{ data: T; live: boolean } | "loading" | "missing" | "failed">("loading");
+  useEffect(() => {
+    const controller = new AbortController();
+    async function read() {
+      const response = await fetch("/api/forecasts/" + name, { signal: controller.signal });
+      if (response.status === 404) return setFeed("missing");
+      if (!response.ok) return setFeed("failed");
+      const data = await response.json();
+      if (data?.format !== format || !Array.isArray(data[list]) || typeof data[date] !== "string") return setFeed("failed");
+      setFeed({ data, live: response.headers.get("X-Investigations") === "available" });
+    }
+    read().catch(() => { if (!controller.signal.aborted) setFeed("failed"); });
+    return () => controller.abort();
+  }, [name, format, list, date]);
+  return feed;
+}
+
+function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean }) {
+  const [point, select] = useState<string | null>(null);
+  const inspect = point ?? card.investigation?.target_period;
+  const units = unitFormat(card.unit);
+  const editions = card.chart.map(line => ({
+    id: line.edition, name: monthName(line.edition), lastHistory: line.history_through,
+    points: line.points.map(v => ({ month: v.period, cell: v.cell, value: v.value })),
+  }));
+  const path = card.explorer.startsWith("/forecasts?") ? card.explorer : "/forecasts";
+  return (
+    <article className="move" aria-label={card.headline}>
+      <div className="stamp">{fresh && <strong>New today</strong>}
+        {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</div>
+      <h3>{card.headline}</h3>
+      <div className="change-values">
+        <span>{units.format(card.from_value)}</span> → <b>{units.format(card.to_value)}</b>
+        {card.unit.startsWith("dollars") && <small>{card.unit.slice(8)}</small>}
+      </div>
+      <ForecastChart height={182} editions={editions} focus={1} overlays={[0]} showOutcome={false}
+        range={{ from: card.year + "-01", through: card.year + "-12" }}
+        unit={card.headline + ", " + card.unit} selected={point} onSelect={select} format={units.format} axis={units.axis} />
+      <ul className="chart-key">
+        <li><i />{monthName(card.from_edition, "short")}</li>
+        <li><i className="current-line" />{monthName(card.to_edition, "short")}</li>
+        {editions[1].lastHistory?.startsWith(card.year) && <li><i className="recorded" />History</li>}
+      </ul>
+      <Explanation card={card} live={live} />
+      <div className="card-links">
+        <a href={path}>Explore both editions →</a>
+        {inspect && <a href={path + "&point=" + inspect}>
+          Inspect {monthName(inspect, "short")}</a>}
+      </div>
+    </article>
+  );
+}
+
+function Status({ state, label }: { state: string; label: string }) {
+  if (state === "loading") return <p role="status">Loading {label}…</p>;
+  if (state === "missing") return <p>No {label} are available for this release.</p>;
+  return <p role="alert">Could not load {label}. Please try again later.</p>;
+}
+
+export function LatestPage() {
+  const moves = useFeed<Cards>("cards.json", "steo-cards/1", "cards", "built_at");
+  const docs = useFeed<Documents>("documents.json", "new-documents/1", "publishers", "collected_on");
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <div className="ledger latest">
+      <header className="band">
+        <h1>Latest changes</h1>
+        <p>Compare EIA outlooks and read the releases added to the archive overnight.</p>
+      </header>
+      <main className="chart-page">
+        <div className="jump"><a href="#moves">Forecast changes</a><a href="#documents">New documents</a></div>
+        <section id="moves">
+          <h2>Forecast changes</h2>
+          {typeof moves === "string" ? <Status state={moves} label="forecast changes" /> : <>
+            <p className="stamp">Updated {dayName(moves.data.built_at.slice(0, 10))} · {moves.data.built_at.slice(11, 16)} UTC</p>
+            {!moves.data.cards.length ? <p>No annual changes above 2% in this outlook.</p> :
+              <div className="move-grid">{moves.data.cards.map(card =>
+                <Move key={card.id} card={card} live={moves.live} fresh={card.new_today && moves.data.built_at.startsWith(today)} />
+              )}</div>}
+          </>}
+        </section>
+        <section id="documents">
+          <h2>New documents</h2>
+          {typeof docs === "string" ? <Status state={docs} label="new documents" /> : <>
+            <p className="stamp">{docs.data.publishers.length > 0 && docs.data.collected_on === today && <strong>New today</strong>}
+              Collected {dayName(docs.data.collected_on)}</p>
+            {!docs.data.publishers.length && <p>No new documents in this run.</p>}
+            {docs.data.publishers.map(group => (
+              <section className="publisher" key={group.id}>
+                <h3>{group.publisher}</h3>
+                {group.documents.map((doc, i) => (
+                  <article key={i}>
+                    <div className="stamp">{doc.published_on ? "Published " + dayName(doc.published_on) : "Publication date unknown"}</div>
+                    <a href={doc.url}>{doc.title} ↗</a>
+                    {doc.summary && <p><b>AI summary</b> · {doc.summary}</p>}
+                  </article>
+                ))}
+                <small>{group.credit}</small>
+              </section>
+            ))}
+          </>}
+        </section>
+      </main>
+    </div>
+  );
+}

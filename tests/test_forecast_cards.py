@@ -15,6 +15,25 @@ class CardTests(unittest.TestCase):
     save = fixtures.SeriesFileTests.save
     written = fixtures.SeriesFileTests.written
 
+    def test_only_advertise_investigation_when_the_endpoint_is_registered(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from api.forecasts import mount_forecasts
+
+        self.out.mkdir(exist_ok=True)
+        (self.out / "cards.json").write_text("{}")
+        app = FastAPI()
+        mount_forecasts(app, self.out)
+        with TestClient(app) as client:
+            path = "/api/forecasts/cards.json"
+            self.assertNotIn("X-Investigations", client.get(path).headers)
+
+            @app.post("/api/investigations")
+            def investigate():
+                return {}
+
+            self.assertEqual(client.get(path).headers["X-Investigations"], "available")
+
     def add(self, month, day, **overrides):
         rows = values(NGHHUUS=overrides.pop("NGHHUUS", [100.] * 36), **overrides)
         raw = steo_workbook(month, "2025-12", first="2025-12", months=37,
@@ -34,6 +53,10 @@ class CardTests(unittest.TestCase):
         self.assertEqual([(c["series_id"], c["year"], c["percent"]) for c in cards],
                          [("NGWGPUS", "2026", -10), ("NGHHUUS", "2027", -4), ("ELCOTWH", "2026", 3)])
         self.assertEqual(cards[2]["to_value"], 1236)
+        self.assertEqual(cards[0]["investigation"], {"series_id": "NGWGPUS", "target_period": "2026-12",
+                                                    "from_edition": "2026-01", "to_edition": "2026-02",
+                                                    "kind": "revision"})
+        self.assertEqual(cards[1]["investigation"]["target_period"], "2027-01")
         card = cards[1]
         self.assertEqual(card["released_on"], "2026-02-10")
         self.assertEqual(card["parts"]["revision"], -4)

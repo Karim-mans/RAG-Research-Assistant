@@ -18,4 +18,8 @@ def mount_forecasts(app, directory):
         path = directory / name
         if directory.is_symlink() or path.is_symlink() or not path.is_file():
             raise HTTPException(404)
-        return FileResponse(path, media_type="application/json", headers={"Cache-Control": "no-cache"})
+        headers = {"Cache-Control": "no-cache"}
+        if name == "cards.json" and any(getattr(route, "path", None) == "/api/investigations" and "POST" in getattr(route, "methods", ())
+                                        for route in app.routes):
+            headers["X-Investigations"] = "available"
+        return FileResponse(path, media_type="application/json", headers=headers)

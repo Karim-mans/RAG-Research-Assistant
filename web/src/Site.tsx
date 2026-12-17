@@ -4,6 +4,7 @@ import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
 import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
 import { HowItWorksPage } from "./HowItWorksPage";
+import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
 import { PrivacyPage } from "./PrivacyPage";
 import { sharedAnswerId } from "./ShareLink";
@@ -26,7 +27,7 @@ function Unbuilt({ title }: { title: string }) {
 
 const NEW_PAGES: Record<string, ReactNode> = {
   "/home": <Unbuilt title="Home" />,
-  "/latest": <Unbuilt title="Latest changes" />,
+  "/latest": <LatestPage />,
   "/how-it-works": <HowItWorksPage />,
 };
 
@@ -52,14 +53,18 @@ function pageFor(path: string): ReactNode {
 export function Site({ path }: { path: string }) {
   // Older bundles can still serve the assistant after rollback. Only link to an available Explorer.
   const [forecasts, setForecasts] = useState(false);
+  const [latest, setLatest] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/forecasts/index.json", { method: "HEAD", signal: controller.signal })
       .then(response => setForecasts(response.ok))
       .catch(() => setForecasts(false));
+    fetch("/api/forecasts/documents.json", { method: "HEAD", signal: controller.signal })
+      .then(response => setLatest(response.ok))
+      .catch(() => setLatest(false));
     return () => controller.abort();
   }, []);
-  const tabs = TABS.filter(tab => tab.on && (tab.path !== "/forecasts" || forecasts));
+  const tabs = TABS.filter(tab => tab.on && (tab.path !== "/forecasts" || forecasts) && (tab.path !== "/latest" || latest));
   return (
     <>
       <SiteNav tabs={tabs} current={currentTab(path)} />

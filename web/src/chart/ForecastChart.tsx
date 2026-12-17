@@ -1,7 +1,7 @@
 // The site's forecast chart, drawn as docs/design-system.md sets out: history, forecast, earlier editions, outcome
 // and latest observation each with their own mark, and a dotted marker at the edition's last historical month.
 // The points of the edition in focus are one keyboard stop: arrow keys move between them, Enter picks one.
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useId, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
@@ -10,6 +10,7 @@ import { dayName, dollars, kind, lines, monthName, outcomes } from "./model";
 import type { Edition, Observation, Outcome } from "./types";
 
 interface Props {
+  height?: number;
   editions: Edition[];
   /** Index of the edition in focus. */
   focus: number;
@@ -40,7 +41,7 @@ interface Hover {
   month: string;
 }
 
-const HEIGHT = 380;
+
 const MARGIN = { top: 16, right: 16, bottom: 34, left: 44 };
 
 // Fills its container's width; jsdom has no ResizeObserver, so tests draw at the fallback width.
@@ -59,8 +60,9 @@ function useWidth(fallback = 720) {
 
 export function ForecastChart({
   editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
-  format = dollars, axis = (v) => `$${v}`, range,
+  height = 380, format = dollars, axis = (v) => `$${v}`, range,
 }: Props) {
+  const chartId = useId();
   const [box, width] = useWidth();
   const [hovered, setHovered] = useState<Hover | null>(null);
   const edition = editions[focus];
@@ -70,7 +72,7 @@ export function ForecastChart({
   const months = [...new Set(editions.flatMap((e) => e.points.map((p) => p.month)))].filter(shown).sort();
   const narrow = width < 520;
   const innerWidth = width - MARGIN.left - MARGIN.right;
-  const innerHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
+  const innerHeight = height - MARGIN.top - MARGIN.bottom;
   const overlaid = overlays.filter((i) => i !== focus && editions[i]);
   const drawn = [edition, ...overlaid.map((i) => editions[i])];
   const observed = observations.filter((o) => shown(o.date.slice(0, 7)));
@@ -106,9 +108,9 @@ export function ForecastChart({
   const stop = points.some((p) => p.month === selected) ? selected : points[0]?.month;
   const moved = useRef(false);
   useEffect(() => {
-    if (moved.current) document.getElementById(`point-${selected}`)?.focus();
+    if (moved.current) document.getElementById(`${chartId}-point-${selected}`)?.focus();
     moved.current = false;
-  }, [selected]);
+  }, [chartId, selected]);
   const clamp = (i: number, length: number) => Math.min(length - 1, Math.max(0, i));
 
   function keys(event: KeyboardEvent, month: string) {
@@ -181,7 +183,7 @@ export function ForecastChart({
     <div className={narrow ? "chart narrow" : "chart"} ref={box}>
       <svg
         width={width}
-        height={HEIGHT}
+        height={height}
         role="group"
         aria-label={`${edition.name} edition, ${unit}`}
         // Hover is read over the whole plot, the points included, so moving onto a dot keeps its tooltip.
@@ -249,7 +251,7 @@ export function ForecastChart({
             {points.map((p) => (
               <circle
                 key={p.month}
-                id={`point-${p.month}`}
+                id={`${chartId}-point-${p.month}`}
                 role="button"
                 tabIndex={p.month === stop ? 0 : -1}
                 onKeyDown={(e) => keys(e, p.month)}
