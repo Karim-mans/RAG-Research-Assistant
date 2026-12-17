@@ -273,3 +273,29 @@ test("a latest change opens its two editions and selected year", async ({ page }
   await expect(page.getByText(/1 shown/)).toBeVisible();
   expect(new URL(page.url()).searchParams.get("edition")).toBe("2026-04");
 });
+
+test("a long timeline has intermediate labels and usable report and annual links", async ({ page }, info) => {
+  await asVisitor(page, info, 13);
+  await page.route("**/api/forecasts/index.json", async route => {
+    const response = await route.fetch();
+    if (route.request().method() === "HEAD") return route.fulfill({ response });
+    const index = await response.json();
+    const earlier = Array.from({ length: 19 }, (_, i) => {
+      const edition = new Date(Date.UTC(2024, 5 + i, 1)).toISOString().slice(0, 7);
+      return { ...index.editions[0], edition, released_on: edition + "-01" };
+    });
+    await route.fulfill({ json: { ...index, editions: [...earlier, ...index.editions] } });
+  });
+  await page.goto("/forecasts");
+  await expect(page.getByText("23 of 23")).toBeVisible();
+  const ticks = page.locator(".track-label[aria-hidden] span:visible");
+  expect(await ticks.count()).toBeGreaterThan(2);
+  const boxes = await ticks.evaluateAll(elements => elements.map(el => el.getBoundingClientRect()));
+  boxes.slice(1).forEach((box, i) => expect(box.left).toBeGreaterThanOrEqual(boxes[i].right));
+  const report = page.getByRole("link", { name: "April 2026 report" });
+  expect(await report.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  await page.getByText("Yearly figures").click();
+  await page.getByText("Show 2026 workbook cells").click();
+  await expect(page.getByText(/2tab!O8/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});

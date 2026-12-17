@@ -5,6 +5,9 @@ export function EditionTimeline({ editions, current, onChange }: {
   editions: EditionEntry[]; current: number; onChange: (edition: string) => void;
 }) {
   const stop = editions[current];
+  // Sample at most four intervals. Keep the central tick on a narrow timeline.
+  const last = editions.length - 1;
+  const intervals = Math.min(4, last);
   const label = `${monthName(stop.edition)}, released ${dayName(stop.released_on)}`;
   function move(i: number) {
     if (editions[i] && i !== current) onChange(editions[i].edition);
@@ -31,13 +34,13 @@ export function EditionTimeline({ editions, current, onChange }: {
       </div>
       <div className="track-label" aria-hidden="true">
         <span>{monthName(editions[0].edition, "short")}</span>
-        {editions.slice(1, -1).map((entry, i) => {
-          const stride = Math.ceil((editions.length - 1) / 5);
-          if ((i + 1) % stride || editions.length - 2 - i < stride / 2) return null;
-          return <span className="track-tick" key={entry.edition}
-            style={{ left: ((i + 1) / (editions.length - 1)) * 100 + "%" }}>{monthName(entry.edition, "short")}</span>;
+        {Array.from({ length: Math.max(0, intervals - 1) }, (_, i) => {
+          const index = Math.round(last * (i + 1) / intervals);
+          const middle = i + 1 === Math.ceil(intervals / 2);
+          return <span className={middle ? "track-tick middle" : "track-tick"} key={index}
+            style={{ left: (index / last) * 100 + "%" }}>{monthName(editions[index].edition, "short")}</span>;
         })}
-        <span>{monthName(editions[editions.length - 1].edition, "short")}</span>
+        {last > 0 && <span>{monthName(editions[last].edition, "short")}</span>}
       </div>
     </section>
   );
