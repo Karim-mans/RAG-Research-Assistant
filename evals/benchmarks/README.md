@@ -53,3 +53,16 @@ uv run --group eval python -m evals.answer_quality.summary --run-dir data/answer
 
 3. Read the full sources before accepting a draft. Check geography, dates, units, direction, and whether a figure was forecast or observed. For a comparison, try answering from just one release. If that covers the entire question, revise the question or classify it as a single-document case. Accept equivalent wording or evidence in the agent’s answer.
 4. Verify a proposed gap against the named release, time cutoff, or archive inventory. A failed search alone cannot establish absence. Add the accepted case to the appropriate split file, keeping its family together. Record human sign-off in the case as `reviewed_by` and `reviewed_on`, then rerun the offline audit. Review all release cases before reporting a held-out score.
+
+## Investigation cases
+
+`investigations.json` holds 17 cases for "investigate this change": 10 revisions and 4 forecast errors of the
+tracked STEO series, each with what EIA's reports said caused it, and 3 changes no report explains, where the
+right answer is an evidence gap. Each case names the series, target period, both editions and their values, and
+its cutoff: the newer edition's release date for a revision, the outcome's edition for a forecast error (the first
+edition that recorded the month as history). The explanation is written only from passages published on or
+before the cutoff, quoted in `evidence`. `misleading` lists passages before the cutoff that look relevant but do
+not explain the change; `after_cutoff` lists later passages that would explain it, so using one is leakage.
+
+Check the cases against the corpus and an archive whose forecast values table is built (read-only, no paid calls):
+`uv run python -m evals.benchmarks.investigations --archive PATH`. Running investigations on them is paid.
