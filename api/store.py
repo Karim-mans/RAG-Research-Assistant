@@ -53,6 +53,18 @@ SCHEMA += FEEDBACK_TABLE + """;
 CREATE UNIQUE INDEX IF NOT EXISTS one_feedback_per_answer ON feedback (ask_id) WHERE status != 'failed';
 -- Answers taken off the list of shared answers by hand (python -m api.shared remove). Kept apart so hiding never
 -- edits a run. (Stores made before the shared-list check also hold an unused `shared` table of hand-marked answers.)
+-- Investigations of forecast changes that may be reused (api/investigations.py), by the inputs that decide them.
+CREATE TABLE IF NOT EXISTS explanations (
+    ask_id TEXT PRIMARY KEY REFERENCES runs (id),
+    change TEXT NOT NULL,         -- the change's key (scripts.forecasts.investigation.Change.key)
+    cutoff TEXT NOT NULL,
+    model TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    publishers TEXT,              -- the publishers its searches named, as JSON; NULL when it searched them all
+    documents TEXT NOT NULL,      -- the digest of the documents those publishers had published by the cutoff
+    saved_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS explanations_by_inputs ON explanations (change, cutoff, model, prompt_version);
 CREATE TABLE IF NOT EXISTS hidden (
     id TEXT PRIMARY KEY REFERENCES runs (id),
     hidden_at TEXT NOT NULL
@@ -235,6 +247,22 @@ class RunStore:
                 raise KeyError(f"Run {run_id!r} is not in the run store.")
             write_saved_runs(folder / "answers.jsonl", [run])
         return folder
+
+    def save_explanation(self, ask_id: str, inputs: tuple, publishers: list[str] | None, documents: str) -> None:
+        """Keep a finished investigation for reuse; `inputs` is (change key, cutoff, model, prompt version)."""
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO explanations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (ask_id, *inputs, None if publishers is None else json.dumps(publishers), documents, _now()))
+
+    def explanations(self, inputs: tuple) -> list[tuple[str, list[str] | None, str]]:
+        """The finished investigations saved with these inputs, newest first: (ask ID, publishers, documents)."""
+        with self._connect() as db:
+            rows = db.execute("SELECT e.ask_id, e.publishers, e.documents FROM explanations e JOIN runs r "
+                              "ON r.id = e.ask_id WHERE r.status = 'finished' AND e.change = ? AND e.cutoff = ? "
+                              "AND e.model = ? AND e.prompt_version = ? ORDER BY e.saved_at DESC, e.rowid DESC",
+                              inputs).fetchall()
+        return [(ask_id, None if publishers is None else json.loads(publishers), documents)
+                for ask_id, publishers, documents in rows]
 
     def start_feedback(self, feedback_id: str, ask_id: str, reason: str) -> None:
         with self._connect() as db:
