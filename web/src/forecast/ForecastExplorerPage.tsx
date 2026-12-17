@@ -3,6 +3,7 @@
 // (docs/forecast-files.md); nothing here calls a model.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
+import { AccuracyPanel } from "./AccuracyPanel";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import type { Edition, Outcome as ChartOutcome } from "../chart/types";
@@ -145,6 +146,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                     format={units.format}
                   />
                 )}
+                {revealed && <AccuracyPanel file={file} format={units.mean} />}
                 <DataStamp index={index} file={file} />
               </>
             ) : (
@@ -309,11 +311,16 @@ function asChartOutcome(outcome: Outcome): ChartOutcome {
 const SHORT_UNITS: Record<string, string> = { "billion kilowatthours": "billion kWh", "billion cubic feet": "Bcf" };
 
 function unitFormat(unit: string) {
+  // An average can be smaller than the chart's smallest displayed unit.
+  function withMean(format: (v: number) => string, axis: (v: number) => string, step: number) {
+    const mean = (v: number) => v > 0 && v < step ? `Less than ${format(step)}` : format(v);
+    return { format, axis, mean };
+  }
   if (unit.startsWith("dollars")) {
-    return { format: (v: number) => `$${v.toFixed(2)}`, axis: (v: number) => `$${v}` };
+    return withMean(v => `$${v.toFixed(2)}`, v => `$${v}`, 0.01);
   }
   const number = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 1 });
-  return { format: (v: number) => `${number(v)} ${SHORT_UNITS[unit] ?? unit}`, axis: number };
+  return withMean(v => `${number(v)} ${SHORT_UNITS[unit] ?? unit}`, number, 0.1);
 }
 
 function DataStamp({ index, file }: { index: ForecastIndex; file: ForecastSeriesFile }) {

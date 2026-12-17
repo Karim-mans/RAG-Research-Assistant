@@ -158,3 +158,62 @@ test("a forecast whose first-reported outcome differs shows its error against bo
     ],
   ]);
 });
+
+test("reveal shows archive accuracy with month coverage, even when no drawn forecast has an outcome", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  const reveal = screen.getByRole("checkbox", { name: "Reveal what happened" });
+  const accuracy = () => screen.queryByRole("region", { name: "Forecast accuracy" });
+  expect(accuracy()).toBeNull();
+  await userEvent.click(reveal);
+  const panel = accuracy();
+  expect(panel).toHaveTextContent("0–3 months ahead");
+  expect(panel).toHaveTextContent("$0.06 too high");
+  expect(panel).toHaveTextContent("1.5%");
+  expect(panel).toHaveTextContent("6 forecasts from 3 editions");
+  expect(panel).toHaveTextContent("3 distinct months");
+  expect(panel).toHaveTextContent("Jan 2026 to Mar 2026");
+  expect(panel).toHaveTextContent("Limited coverage");
+  expect(screen.getAllByText("No forecasts scored yet")).toHaveLength(3);
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2027");
+  expect(accuracy()).toHaveTextContent("Jan 2026 to Mar 2026");
+  await userEvent.click(reveal);
+  expect(accuracy()).toBeNull();
+});
+
+test("switching the outcome changes the scores and explains missing percentages and different months", async () => {
+  const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+  const [near, middle] = file.accuracy.first_reported;
+  Object.assign(near, { mean_error: -0.35, mean_absolute_percentage_error: 22, percentage_count: 5,
+    periods_differ_between_bands: true });
+  Object.assign(middle, { count: 1, editions: 1, target_periods: 1, evaluation_period: { from: "2026-04", through: "2026-04" },
+    mean_error: 0, periods_differ_between_bands: true });
+  render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
+  await chart();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Reveal what happened" }));
+  const basis = screen.getByLabelText("Score accuracy against");
+  expect(basis).toHaveDisplayValue("Latest outcome");
+  await userEvent.selectOptions(basis, "First-reported outcome");
+  const panel = screen.getByRole("region", { name: "Forecast accuracy" });
+  expect(panel).toHaveTextContent("$0.35 too low");
+  expect(panel).toHaveTextContent("22.0%");
+  expect(panel).toHaveTextContent("5 of 6 forecasts");
+  expect(panel).toHaveTextContent("Unavailable");
+  expect(panel).toHaveTextContent("1 forecast from 1 edition");
+  expect(panel).toHaveTextContent(/different target months/);
+  expect(panel).toHaveTextContent(/fewer than 12 distinct months/i);
+  await userEvent.selectOptions(basis, "Latest outcome");
+  expect(panel).not.toHaveTextContent(/different target months/);
+  expect(panel).toHaveTextContent("$0.06 too high");
+});
+
+test("small nonzero errors retain their direction without rounding to zero", async () => {
+  const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+  Object.assign(file.accuracy.latest[0], { mean_error: 0.003, mean_absolute_percentage_error: 0.04 });
+  render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
+  await chart();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Reveal what happened" }));
+  const panel = screen.getByRole("region", { name: "Forecast accuracy" });
+  expect(panel).toHaveTextContent("Less than $0.01 too high");
+  expect(panel).toHaveTextContent("Less than 0.1%");
+});
