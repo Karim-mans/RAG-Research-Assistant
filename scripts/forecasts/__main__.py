@@ -2,8 +2,13 @@
 
 Reads only the archive, makes no paid calls and replaces every row of forecast_values. The archive must already
 be at the current schema (the ingestion command migrates it; back it up first). With --files DIR it then writes the
-forecast data files into DIR, a new folder (format in docs/forecast-files.md); --check DIR checks such a folder,
-for example the frontend's fixture files, and changes nothing.
+forecast data files into DIR, a new folder (format in docs/forecast-files.md), listing each edition's report passages
+from the cache --passages names; --check DIR checks such a folder, for example the frontend's fixture files, and
+changes nothing.
+
+--find-passages CACHE finds each edition's report passages for each series instead (passages.py) and changes nothing
+in the archive. Without --paid it only prints what the searches still to make would cost; with --paid it makes them
+(embedding and reranking, paid) and saves the cache, which later runs reuse.
 """
 
 import argparse
@@ -13,19 +18,61 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from scripts import gateway
 from scripts.ingestion.storage import ROOT, SCHEMA_VERSION, schema_version
+from scripts.retrieval.corpus import open_corpus
+from scripts.retrieval.index import archive_index
+from scripts.retrieval.keyword import open_keyword_index
 
+from . import passages as report_passages
 from .file_format import check_files
 from .files import write_files
 from .steo import build_forecast_values
+
+
+def find_passages(db, index, cache_path, *, paid):
+    """Print what finding the report passages still costs and, when paid, find them and save the cache."""
+    editions = [e for (e,) in db.execute("SELECT DISTINCT edition FROM forecast_values ORDER BY edition")]
+    with open_keyword_index(index.keywords) as (_, catalog):
+        reports = report_passages.edition_reports(catalog, editions)
+    cache = report_passages.read_cache(cache_path)
+    stale = report_passages.to_search(cache, reports)
+    cost = report_passages.estimate(stale, reports)
+    if not cost["searches"]:
+        print("No searches to make: every edition's passages are current")
+    else:
+        with_report = len({edition for edition, _ in stale if reports[edition][0]})
+        series = len({one.code for edition, one in stale if reports[edition][0]})
+        print(f"{cost['searches']} searches to make ({with_report} editions with a report, {series} series), "
+              f"about ${cost['total_usd']:.2f}: rerank ${cost['rerank_usd']:.4f}, "
+              f"embedding {cost['embedding_tokens']} tokens ${cost['embedding_usd']:.6f}")
+    if not paid:
+        if cost["searches"]:
+            print("Nothing searched: add --paid to make these searches")
+        return
+    calls = []
+    with gateway.metering(calls):
+        search = report_passages.index_search(index) if cost["searches"] else None
+        cache = report_passages.find_passages(cache, reports, search,
+                                              save=lambda done: report_passages.write_cache(cache_path, done))
+    report_passages.write_cache(cache_path, cache)
+    spent = [c["cost_usd"] for c in calls]
+    total = "unknown" if None in spent else f"${sum(spent):.4f}"
+    print(f"Passages for {len(cache['entries'])} editions and series saved to {cache_path}; spent {total}")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", type=Path, default=ROOT / "data/eia.sqlite3", help="archive to rebuild in")
     parser.add_argument("--files", type=Path, help="also write the forecast data files into this new folder")
+    parser.add_argument("--passages", type=Path, help="cache of report passages the files list (see --find-passages)")
     parser.add_argument("--built-at", help="build time the index states (default: now, UTC)")
     parser.add_argument("--check", type=Path, help="only check a folder of forecast data files")
+    parser.add_argument("--find-passages", type=Path, metavar="CACHE",
+                        help="only find each edition's report passages, reusing and updating this cache")
+    parser.add_argument("--paid", action="store_true", help="with --find-passages: make the paid searches")
+    parser.add_argument("--index-archive", type=Path,
+                        help="with --find-passages: the archive whose search index to use (default: --db's)")
     args = parser.parse_args(argv)
     if args.check:
         if problems := check_files(args.check):
@@ -34,13 +81,20 @@ def main(argv=None):
         return
     if not args.db.is_file():
         sys.exit(f"No archive at {args.db}")
+    if args.passages and not args.passages.is_file():
+        sys.exit(f"No passages cache at {args.passages}: find them first with --find-passages")
+    if args.find_passages:
+        with closing(open_corpus(args.db)) as db:  # read only: the table is not rebuilt
+            find_passages(db, archive_index(args.index_archive or args.db), args.find_passages, paid=args.paid)
+        return
     with closing(sqlite3.connect(args.db)) as db:
         if schema_version(db) != SCHEMA_VERSION:
             sys.exit(f"{args.db} is at schema {schema_version(db)}, not {SCHEMA_VERSION}: migrate it first")
         report = build_forecast_values(db)
         if args.files:
             built_at = args.built_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            write_files(db, args.files, built_at=built_at)
+            found = report_passages.edition_passages(report_passages.read_cache(args.passages)) if args.passages else {}
+            write_files(db, args.files, built_at=built_at, passages=found)
     editions = report["editions"] or ["-"]
     print(f"{report['rows']} values from {len(report['editions'])} editions ({editions[0]} to {editions[-1]})")
     for edition, code in report["missing"]:

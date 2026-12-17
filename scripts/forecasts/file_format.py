@@ -15,6 +15,8 @@ import math
 from pathlib import Path
 import re
 
+from scripts.retrieval import refs
+
 from .accuracy import BANDS, OUTCOMES, months_between
 from .changes import KINDS, TABLE_2_UNITS, weights
 from .series import SERIES
@@ -79,6 +81,13 @@ YEAR = matches(r"\d{4}", "a year")
 CELL = matches(r"[A-Z]{1,3}[1-9]\d*", "a cell")
 URL = matches(r"https://\S+", "an https link")
 
+
+def passage_ref(v):
+    """A passage's own ref (P2239.page-3.1), not an expansion of one."""
+    parsed = isinstance(v, str) and refs.parse(v)
+    if not parsed or parsed.expansion:
+        return f"{v!r} is not a passage ref"
+
 EDITION_ENTRY = {"edition": PERIOD, "released_on": DATE, "file_name": text, "url": URL}
 OUTCOME_REF = {"edition": PERIOD, "value": number}
 SCORED = {"edition": PERIOD, "error": number, "percentage_error": Nullable(number)}
@@ -91,7 +100,8 @@ SERIES_FILE = {
     "series": {"id": text, "label": text, "unit": text, "sheet": text, "yearly_rule": text, "yearly_label": text},
     "updated": {"edition": Nullable(PERIOD), "observed_through": Nullable(DATE)},
     "editions": [{**EDITION_ENTRY, "sheet": text, "history_through": Nullable(PERIOD),
-                  "values": [{"period": PERIOD, "value": number, "cell": CELL}]}],
+                  "values": [{"period": PERIOD, "value": number, "cell": CELL}],
+                  "passages": [{"ref": passage_ref, "locator": text, "url": URL}]}],
     "outcomes": [{"period": PERIOD, "latest": OUTCOME_REF, "first_reported": OUTCOME_REF}],
     "latest_observations": [{"date": DATE, "frequency": one_of("daily", "weekly"), "value": number,
                              "request": text}],

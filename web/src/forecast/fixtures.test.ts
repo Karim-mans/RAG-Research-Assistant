@@ -23,4 +23,12 @@ describe("forecast fixture files", () => {
     expect(value.cell).toMatch(/^[A-Z]+8$/);
     expect(outcome.first_reported.edition).toBe("2026-01"); // March's edition corrected December 2025
   });
+
+  it("list each edition's report passages for the series, from that edition's report", () => {
+    const january = series.editions.find((e) => e.edition === "2026-01")!;
+    expect(january.passages[0]).toEqual({
+      ref: "P2213.page-5.1", locator: "PDF p. 5", url: "https://www.eia.gov/outlooks/steo/archives/jan26.pdf",
+    });
+    expect(new Set(january.passages.map((p) => p.url))).toEqual(new Set([january.passages[0].url]));
+  });
 });

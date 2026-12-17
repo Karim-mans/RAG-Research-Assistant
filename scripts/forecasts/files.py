@@ -49,8 +49,9 @@ def calculations(db):
             "accuracy": {outcome: by_series(accuracy(db, outcome=outcome)) for outcome in OUTCOMES}}
 
 
-def series_editions(db, series, calc):
-    """The series' values in each edition holding it, in edition chronology, with the workbook they come from."""
+def series_editions(db, series, calc, passages):
+    """The series' values in each edition holding it, in edition chronology, with the workbook they come from and
+    the passages of the edition's report found for the series (none until that edition has been searched)."""
     editions = {}
     for edition, period, value, kind, cell in db.execute(
             "SELECT edition, target_period, value, kind, cell FROM forecast_values WHERE series_id = ? "
@@ -58,7 +59,8 @@ def series_editions(db, series, calc):
         workbook = calc["workbooks"][edition]
         entry = editions.setdefault(edition, {
             "edition": edition, "released_on": workbook["released_on"], "file_name": workbook["file_name"],
-            "url": workbook["url"], "sheet": series.sheet, "history_through": None, "values": []})
+            "url": workbook["url"], "sheet": series.sheet, "history_through": None, "values": [],
+            "passages": passages.get((edition, series.code), [])})
         if kind == "history":
             entry["history_through"] = period
         entry["values"].append({"period": period, "value": value, "cell": cell})
@@ -139,10 +141,10 @@ def series_yearly_changes(rows):
             for c in rows if beyond_rounding(c["total"], c["from_value"], c["to_value"])]
 
 
-def series_file(db, series, calc):
+def series_file(db, series, calc, passages):
     known = series_outcomes(calc["outcomes"].get(series.code, []))
     observations = latest_observations(db, series, [o["period"] for o in known])
-    editions = series_editions(db, series, calc)
+    editions = series_editions(db, series, calc, passages)
     by_publication = [w["edition"] for w in calc["workbooks"].values()]
     holding = {e["edition"] for e in editions}
     return {"format": FORMAT,
@@ -171,15 +173,17 @@ def index_file(calc, files, built_at):
                         "updated": file["updated"]} for name, file in files.items()]}
 
 
-def write_files(db, out, *, built_at):
+def write_files(db, out, *, built_at, passages=None):
     """Write the index and every series file into `out`, a folder that must not exist yet. The files are written
     beside it first and moved into place only once all are written, so a failed build leaves nothing at `out`.
-    `built_at` is the build time the index states; the same archive and build time give the same bytes."""
+    `built_at` is the build time the index states; the same archive and build time give the same bytes.
+    `passages` are the report passages found for each (edition, series code), as passages.edition_passages gives
+    them; reading them makes no search."""
     out = Path(out)
     if out.exists():
         raise FileExistsError(f"{out} already exists")
     calc = calculations(db)
-    files = {f"{series.code}.json": series_file(db, series, calc) for series in SERIES}
+    files = {f"{series.code}.json": series_file(db, series, calc, passages or {}) for series in SERIES}
     files["index.json"] = index_file(calc, files, built_at)
     staging = out.with_name(out.name + ".partial")
     shutil.rmtree(staging, ignore_errors=True)

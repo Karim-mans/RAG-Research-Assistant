@@ -1,0 +1,222 @@
+"""Report passages for each outlook edition and series, found by a search limited to that edition's report."""
+
+from contextlib import closing, redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+from scripts.forecasts.__main__ import main
+from scripts.forecasts.passages import (edition_passages, edition_reports, estimate, find_passages, query, report_search,
+                                       to_search)
+from scripts.forecasts.series import SERIES
+from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
+from scripts.retrieval.keyword import open_keyword_index
+from scripts.retrieval.refs import passage_ref
+from tests.offline_search import PretendReranker, tiny_index
+from tests import test_forecast_files
+
+HENRY_HUB = SERIES[0]
+
+
+def page(snapshot, month, page_number, body, *, kind="pdf_text", url=None):
+    """One passage of an outlook document that reports on `month`."""
+    url = url or f"https://www.eia.gov/outlooks/steo/archives/{month}.pdf"
+    section = f"page-{page_number}" if kind == "pdf_text" else f"page-{page_number}-table-1"
+    return Passage(f"file:eia_steo:{url}:{snapshot}:h{snapshot}:{section}.1", f"{url}\n\n{body}",
+                   {"source_id": "eia_steo", "snapshot_id": snapshot, "title": url.rsplit("/", 1)[1],
+                    "canonical_url": url, "published_on": f"{month}-10", "reference_period": month,
+                    "evidence_type": kind, "locator": f"PDF p. {page_number}", "section": f"page-{page_number}"})
+
+
+def workbook_row(snapshot, month, row, body):
+    url = f"https://www.eia.gov/outlooks/steo/archives/{month}_base.xlsx"
+    return Passage(f"file:eia_steo:{url}:{snapshot}:w{snapshot}:{row}", f"{url}\n\n{body}",
+                   {"source_id": "eia_steo", "snapshot_id": snapshot, "title": url.rsplit("/", 1)[1],
+                    "canonical_url": url, "published_on": f"{month}-10", "reference_period": month,
+                    "evidence_type": "workbook", "locator": f"2tab row {row}"})
+
+
+def two_editions():
+    """January's report (two pages) and workbook, and February's report."""
+    return [page(10, "2026-01", 3, "We expect the Henry Hub price to average $4 this winter."),
+            page(10, "2026-01", 4, "Cold weather raised storage withdrawals."),
+            workbook_row(11, "2026-01", 7, "NGHHUUS Henry Hub 3.9 4.1"),
+            page(20, "2026-02", 2, "Henry Hub prices fell as storage stayed high.")]
+
+
+class FakeSearch:
+    """Answers each search with the catalog's passages of the snapshots it is limited to, as citation records, and
+    records the calls. `answer` replaces what a call returns, to test results the finder must refuse."""
+
+    def __init__(self, catalog, answer=None):
+        self.catalog, self.answer, self.calls = catalog, answer, []
+
+    def __call__(self, query, snapshots):
+        self.calls.append((query, tuple(snapshots)))
+        if self.answer is not None:
+            return self.answer
+        return {passage_ref(key): {**json.loads(meta), "reference_period": month, "text": text}
+                for key, text, snapshot, meta, month in self.catalog.execute(
+                    "SELECT id, text, p.snapshot_id, metadata, reference_period FROM passages p "
+                    "JOIN releases USING (snapshot_id) ORDER BY position") if snapshot in snapshots}
+
+
+class FinderTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def catalog(self, passages):
+        path = self.root / f"catalog{len(list(self.root.iterdir()))}.passages.sqlite3"
+        save_corpus(path, passages)
+        return self.enterContext(closing(open_corpus(path)))
+
+    def test_each_edition_and_series_gets_passages_from_that_editions_report_alone(self):
+        catalog = self.catalog(two_editions())
+        search = FakeSearch(catalog)
+        cache = find_passages({}, edition_reports(catalog, ["2026-01", "2026-02"]), search, series=[HENRY_HUB])
+        # The search is limited to the edition's report, never its workbook or another edition.
+        self.assertEqual([snapshots for _, snapshots in search.calls], [(10,), (20,)])
+        found = edition_passages(cache)
+        self.assertEqual(found["2026-01", HENRY_HUB.code], [
+            {"ref": "P10.page-3.1", "locator": "PDF p. 3", "url": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf"},
+            {"ref": "P10.page-4.1", "locator": "PDF p. 4", "url": "https://www.eia.gov/outlooks/steo/archives/2026-01.pdf"}])
+        self.assertEqual([p["ref"] for p in found["2026-02", HENRY_HUB.code]], ["P20.page-2.1"])
+
+    def test_a_rerun_with_unchanged_inputs_makes_no_search(self):
+        catalog = self.catalog(two_editions())
+        cache = find_passages({}, edition_reports(catalog, ["2026-01", "2026-02"]), FakeSearch(catalog))
+        again = FakeSearch(catalog)
+        self.assertEqual(find_passages(cache, edition_reports(catalog, ["2026-01", "2026-02"]), again), cache)
+        self.assertEqual(again.calls, [])
+
+    def test_a_changed_report_searches_that_edition_again_and_no_other(self):
+        before = self.catalog(two_editions())
+        cache = find_passages({}, edition_reports(before, ["2026-01", "2026-02"]), FakeSearch(before), series=[HENRY_HUB])
+        changed = two_editions()
+        changed[3] = page(20, "2026-02", 2, "Henry Hub prices fell as storage stayed well above average.")
+        after = self.catalog(changed)
+        search = FakeSearch(after)
+        find_passages(cache, edition_reports(after, ["2026-01", "2026-02"]), search, series=[HENRY_HUB])
+        self.assertEqual(search.calls, [(query(HENRY_HUB), (20,))])
+
+    def test_changed_search_settings_search_every_edition_again(self):
+        catalog = self.catalog(two_editions())
+        cache = find_passages({}, edition_reports(catalog, ["2026-01", "2026-02"]), FakeSearch(catalog), series=[HENRY_HUB])
+        search = FakeSearch(catalog)
+        with mock.patch("scripts.forecasts.passages.RERANK_CANDIDATES", 60):
+            find_passages(cache, edition_reports(catalog, ["2026-01", "2026-02"]), search, series=[HENRY_HUB])
+        self.assertEqual(len(search.calls), 2)
+
+    def test_a_passage_from_another_edition_fails_the_run(self):
+        catalog = self.catalog(two_editions())
+        february = FakeSearch(catalog)(query(HENRY_HUB), [20])
+        with self.assertRaisesRegex(ValueError, "2026-01 edition returned P20.page-2.1"):
+            find_passages({}, edition_reports(catalog, ["2026-01"]), FakeSearch(catalog, answer=february), series=[HENRY_HUB])
+
+    def test_extracted_tables_are_left_out_as_numbers_rather_than_words(self):
+        catalog = self.catalog([*two_editions(), page(10, "2026-01", 9, "Henry Hub 3.9 4.1", kind="pdf_table")])
+        found = edition_passages(find_passages({}, edition_reports(catalog, ["2026-01"]), FakeSearch(catalog), series=[HENRY_HUB]))
+        self.assertEqual([p["ref"] for p in found["2026-01", HENRY_HUB.code]], ["P10.page-3.1", "P10.page-4.1"])
+
+    def test_an_edition_whose_report_is_not_indexed_keeps_no_passages_until_it_is(self):
+        catalog = self.catalog(two_editions())
+        search = FakeSearch(catalog)
+        cache = find_passages({}, edition_reports(catalog, ["2026-03"]), search, series=[HENRY_HUB])
+        self.assertEqual((search.calls, edition_passages(cache)), ([], {("2026-03", HENRY_HUB.code): []}))
+        indexed = self.catalog([*two_editions(), page(30, "2026-03", 1, "Henry Hub rose in March.")])
+        found = edition_passages(find_passages(cache, edition_reports(indexed, ["2026-03"]), FakeSearch(indexed), series=[HENRY_HUB]))
+        self.assertEqual([p["ref"] for p in found["2026-03", HENRY_HUB.code]], ["P30.page-1.1"])
+
+    def test_a_failed_search_keeps_the_searches_made_before_it(self):
+        catalog = self.catalog(two_editions())
+        saved, search = [], FakeSearch(catalog)
+
+        def failing(text, snapshots):
+            if snapshots == [20]:
+                raise TimeoutError("rerank timed out")
+            return search(text, snapshots)
+        with self.assertRaises(TimeoutError):
+            find_passages({}, edition_reports(catalog, ["2026-01", "2026-02"]), failing, series=[HENRY_HUB],
+                          save=saved.append)
+        self.assertEqual(list(saved[-1]["entries"]), ["2026-01 NGHHUUS"])
+
+    def test_the_estimate_prices_only_the_searches_still_to_make(self):
+        catalog = self.catalog(two_editions())
+        reports = edition_reports(catalog, ["2026-01", "2026-02", "2026-03"])  # March has no report yet
+        with mock.patch.dict("os.environ", {"RAG_RERANK_USD_PER_SEARCH": "0.0025"}):
+            first = estimate(to_search({}, reports, series=[HENRY_HUB]), reports)
+            cache = find_passages({}, reports, FakeSearch(catalog), series=[HENRY_HUB])
+            rerun = estimate(to_search(cache, reports, series=[HENRY_HUB]), reports)
+        self.assertEqual((first["searches"], first["rerank_usd"]), (2, 0.005))
+        self.assertGreater(first["embedding_tokens"], 0)
+        self.assertEqual(rerun, {"searches": 0, "rerank_usd": 0.0, "embedding_tokens": 0, "embedding_usd": 0.0,
+                                 "total_usd": 0.0})
+
+
+class ReportSearchTests(unittest.TestCase):
+    """The search the finder runs: the normal hybrid search and reranker, offline on a tiny index."""
+
+    def test_the_search_stays_within_the_editions_report(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        records = [*two_editions(),
+                   Passage("eia_news:30:h:1", "Henry Hub\n\nHenry Hub natural gas spot price forecast and why",
+                           {"source_id": "eia_news", "snapshot_id": 30, "title": "News",
+                            "canonical_url": "https://www.eia.gov/news/30", "published_on": "2026-01-20"})]
+        keywords, collection = tiny_index(root, records)
+        with open_keyword_index(keywords) as (_, catalog):
+            reports = edition_reports(catalog, ["2026-01"])
+        cache = find_passages({}, reports, report_search(keywords, collection, PretendReranker()), series=[HENRY_HUB])
+        self.assertEqual([p["ref"] for p in edition_passages(cache)["2026-01", HENRY_HUB.code]],
+                         ["P10.page-3.1", "P10.page-4.1"])
+
+
+class CommandTests(unittest.TestCase):
+    """python -m scripts.forecasts --find-passages CACHE: an estimate unless --paid, then the searches."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tests = test_forecast_files.SeriesFileTests("three_editions")  # an archive of the 2026-01 to 2026-03 editions
+        tests.setUp()
+        tests.three_editions()
+        tests.db.execute(f"VACUUM INTO '{self.folder / 'archive.sqlite3'}'")
+        tests.doCleanups()
+        self.keywords, _ = tiny_index(self.folder, two_editions())  # reports for January and February only
+        self.cache = self.folder / "passages.json"
+
+    def command(self, *extra):
+        output = io.StringIO()
+        with redirect_stdout(output), mock.patch.dict("os.environ", {"RAG_RERANK_USD_PER_SEARCH": "0.0025"}):
+            main(["--db", str(self.folder / "archive.sqlite3"), "--find-passages", str(self.cache), *extra])
+        return output.getvalue()
+
+    def test_without_paid_it_prints_the_estimate_and_searches_nothing(self):
+        with mock.patch("scripts.forecasts.passages.index_search", side_effect=AssertionError("searched")):
+            printed = self.command()
+        self.assertIn("12 searches to make (2 editions with a report, 6 series), about $0.03", printed)
+        self.assertFalse(self.cache.exists())
+
+    def test_paid_searches_saves_the_cache_and_a_rerun_searches_nothing(self):
+        with closing(open_corpus(self.folder / "archive.passages.sqlite3")) as catalog:
+            search = FakeSearch(catalog)
+            with mock.patch("scripts.forecasts.passages.index_search", return_value=search):
+                self.command("--paid")
+        self.assertEqual(len(search.calls), 12)
+        cache = json.loads(self.cache.read_text())
+        self.assertEqual(len(cache["entries"]), 18)  # March, without a report in the index, keeps none for now
+        with mock.patch("scripts.forecasts.passages.index_search", side_effect=AssertionError("searched")):
+            printed = self.command("--paid")
+        self.assertIn("No searches to make", printed)
+        # The files then list each edition's passages from the cache, without a search.
+        out = self.folder / "files"
+        main(["--db", str(self.folder / "archive.sqlite3"), "--files", str(out), "--passages", str(self.cache),
+              "--built-at", "2026-12-17T03:30:00Z"])
+        editions = json.loads((out / "NGHHUUS.json").read_text())["editions"]
+        self.assertEqual([[p["ref"] for p in e["passages"]] for e in editions],
+                         [["P10.page-3.1", "P10.page-4.1"], ["P20.page-2.1"], []])
+
+
+if __name__ == "__main__":
+    unittest.main()
