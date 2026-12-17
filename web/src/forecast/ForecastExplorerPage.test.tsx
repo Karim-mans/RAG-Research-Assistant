@@ -217,3 +217,114 @@ test("small nonzero errors retain their direction without rounding to zero", asy
   expect(panel).toHaveTextContent("Less than $0.01 too high");
   expect(panel).toHaveTextContent("Less than 0.1%");
 });
+
+test("a keyboard selection exposes the original workbook precision and cell, without revealing later outcomes", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  screen.getByRole("button", { name: "April 2026: $3.62, forecast" }).focus();
+  await userEvent.keyboard("{Enter}");
+  const details = screen.getByRole("region", { name: "Point details" });
+  expect(details).toHaveTextContent("April 2026");
+  expect(details).toHaveTextContent("3.622 dollars per million Btu");
+  expect(details).toHaveTextContent("2tab!R8");
+  expect(screen.getByRole("link", { name: /apr26_base.xlsx/ })).toHaveAttribute(
+    "href", "https://www.eia.gov/outlooks/steo/archives/apr26_base.xlsx");
+  expect(details).not.toHaveTextContent(/outcome|provisional/i);
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(details).toHaveTextContent("2tab!Q8");
+  expect(details).toHaveTextContent("history");
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2027");
+  expect(screen.queryByRole("region", { name: "Point details" })).toBeNull();
+});
+
+describe("shared Explorer views", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  test("reopening a view restores the edition, comparisons, range, selected cell and outcome basis", async () => {
+    window.history.replaceState(null, "", "/forecasts?ref=home#chart");
+    const first = render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    await userEvent.selectOptions(screen.getByLabelText("Edition"), "2026-03");
+    await userEvent.selectOptions(screen.getByLabelText("From"), "2026");
+    await userEvent.selectOptions(screen.getByLabelText("To"), "2026");
+    await userEvent.click(screen.getByText("Compare with other editions"));
+    await userEvent.click(screen.getByRole("checkbox", { name: "January 2026" }));
+    await userEvent.click(screen.getByRole("button", { name: /^March 2026: .*forecast/ }));
+    expect(screen.getByRole("region", { name: "Point details" })).not.toHaveTextContent("apr26_base.xlsx");
+    await userEvent.click(screen.getByLabelText("Reveal what happened"));
+    await userEvent.selectOptions(screen.getByLabelText("Score accuracy against"), "first");
+    expect(location.search).toContain("ref=home");
+    expect(location.hash).toBe("#chart");
+    first.unmount();
+    render(<ForecastExplorerPage load={fromFixtures} />);
+    expect(await chart()).toHaveAccessibleName(/^March 2026 edition/);
+    expect(screen.getByLabelText("From")).toHaveValue("2026");
+    expect(screen.getByLabelText("To")).toHaveValue("2026");
+    expect(screen.getByLabelText("Score accuracy against")).toHaveValue("first");
+    const panel = screen.getByRole("region", { name: "Point details" });
+    expect(panel).toHaveTextContent("mar26_base.xlsx · 2tab!Q8");
+    expect(panel).toHaveTextContent("jan26_base.xlsx · 2tab!Q8");
+    expect(panel).toHaveTextContent("apr26_base.xlsx · 2tab!Q8");
+    expect(panel).toHaveTextContent("3.856 − 3.87 = -0.014");
+  });
+
+  test("invalid fields fall back to valid data without fetching arbitrary file paths", async () => {
+    window.history.replaceState(null, "", "/forecasts?series=../file&edition=bad&overlays=2026-04,bad&from=2027&to=2025&point=bad&reveal=false");
+    const load = vi.fn(fromFixtures);
+    render(<ForecastExplorerPage load={load} />);
+    expect(await chart()).toHaveAccessibleName(/^April 2026 edition/);
+    expect(load.mock.calls).toEqual([["index.json"], ["NGHHUUS.json"]]);
+    expect(screen.getByLabelText("From")).toHaveValue("2025");
+    expect(screen.getByLabelText("To")).toHaveValue("2027");
+    expect(screen.getByLabelText("Reveal what happened")).not.toBeChecked();
+    expect(screen.queryByRole("region", { name: "Point details" })).toBeNull();
+    expect(location.search).not.toMatch(/bad|file|overlays|point/);
+  });
+});
+
+test("a blocked clipboard leaves a link that can be copied manually", async () => {
+  const user = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+  try {
+    render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    await user.click(screen.getByRole("button", { name: "Copy view link" }));
+    expect(await screen.findByRole("link", { name: "Link to this view" })).toHaveAttribute("href", expect.stringContaining("series=NGHHUUS"));
+  } finally {
+    copy.mockRestore();
+  }
+});
+
+test("an earlier forecast is still selectable and shareable when the focus has a gap", async () => {
+  const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+  const newest = file.editions.at(-1)!;
+  newest.values = newest.values.filter(v => v.period !== "2026-04");
+  const load = (name: string) => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name);
+  window.history.replaceState(null, "", "/forecasts?overlays=2026-01");
+  try {
+    const first = render(<ForecastExplorerPage load={load} />);
+    await chart();
+    await userEvent.click(screen.getByRole("button", { name: /^April 2026: .*January 2026/ }));
+    expect(location.search).toContain("point=2026-04");
+    first.unmount();
+    render(<ForecastExplorerPage load={load} />);
+    await chart();
+    const panel = screen.getByRole("region", { name: "Point details" });
+    expect(panel).toHaveTextContent("jan26_base.xlsx · 2tab!R8");
+    expect(panel).not.toHaveTextContent("apr26_base.xlsx");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+test("point details distinguish provisional observations from workbook outcomes", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.click(screen.getByRole("button", { name: /^April 2026: .*forecast/ }));
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  const panel = screen.getByRole("region", { name: "Point details" });
+  await userEvent.click(screen.getByText(/Provisional observations ·/));
+  expect(panel).toHaveTextContent("2 April 2026 · 3.05 dollars per million Btu");
+  expect(panel).toHaveTextContent("natural-gas/pri/fut/data?frequency=daily");
+  expect(panel).not.toHaveTextContent("Forecast minus outcome");
+});

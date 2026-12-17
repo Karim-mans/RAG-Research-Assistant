@@ -206,3 +206,33 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
+
+test("a shared Explorer link reopens the same workbook cells and hides later evidence on rewind", async ({ page, context }, info) => {
+  await asVisitor(page, info, 8);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/forecasts");
+  await page.getByRole("combobox", { name: "Edition", exact: true }).selectOption("2026-03");
+  await page.getByRole("button", { name: /^March 2026: .*forecast/ }).click();
+  await page.getByLabel("Reveal what happened").check();
+  await page.getByRole("button", { name: "Copy view link" }).click();
+  await expect(page.getByRole("status")).toContainText("Link copied");
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  expect(url).toBe(page.url());
+  await page.goto("about:blank");
+  await page.goto(url);
+  const details = page.getByRole("region", { name: "Point details" });
+  await expect(details).toContainText("mar26_base.xlsx · 2tab!Q8");
+  await expect(details).toContainText("apr26_base.xlsx · 2tab!Q8");
+  await page.getByRole("combobox", { name: "Edition", exact: true }).selectOption("2026-02");
+  await expect(details).toContainText("feb26_base.xlsx");
+  await expect(details).not.toContainText("apr26_base.xlsx");
+  await expect(page.getByLabel("Reveal what happened")).not.toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("the peak label leaves electricity points underneath it selectable", async ({ page }, info) => {
+  await asVisitor(page, info, 9);
+  await page.goto("/forecasts?series=TSEOTWH&edition=2026-03&from=2026&to=2026&reveal=1");
+  await page.getByRole("button", { name: /^March 2026: .*forecast/ }).click();
+  await expect(page.getByRole("region", { name: "Point details" })).toContainText("March 2026");
+});

@@ -86,8 +86,17 @@ export function ForecastChart({
   const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(p.value) };
   const history = within(lines(edition).history);
   const forecast = within(lines(edition).forecast);
-  const points = within(edition.points);
-  const current: Hover | null = selected ? { index: focus, month: selected } : hovered;
+  // One keyboard target per month. The focused edition wins overlaps, but a gap in it
+  // must not make a visible comparison point unreachable.
+  const targets = new Map<string, Edition["points"][number] & { index: number }>();
+  for (const index of [focus, ...overlaid]) {
+    const visible = index === focus ? edition.points : lines(editions[index]).forecast;
+    for (const point of within(visible)) {
+      if (!targets.has(point.month)) targets.set(point.month, { ...point, index });
+    }
+  }
+  const points = [...targets.values()].sort((a, b) => a.month.localeCompare(b.month));
+  const current: Hover | null = selected ? { index: targets.get(selected)?.index ?? focus, month: selected } : hovered;
 
   // Roving focus: one point is in the tab order; arrow keys pick and focus its neighbours.
   const stop = points.some((p) => p.month === selected) ? selected : points[0]?.month;
@@ -120,7 +129,7 @@ export function ForecastChart({
     if (!pointer) return null;
     const month = months[clamp(Math.round(x.invert(pointer.x - MARGIN.left)), months.length)];
     const lineAt = (index: number) =>
-      (index === focus ? points : lines(editions[index]).forecast).find((p) => p.month === month);
+      (index === focus ? edition.points : lines(editions[index]).forecast).find((p) => p.month === month);
     const near = [focus, ...overlaid]
       .filter((index) => lineAt(index))
       .map((index) => ({ index, month, distance: Math.abs(y(lineAt(index)!.value) - (pointer.y - MARGIN.top)) }))
@@ -223,7 +232,7 @@ export function ForecastChart({
             height={innerHeight}
             onClick={(e) => {
               const near = nearest(e);
-              if (near && points.some((p) => p.month === near.month)) onSelect(near.month);
+              if (near && targets.has(near.month)) onSelect(near.month);
             }}
           />
           <g>
@@ -234,8 +243,8 @@ export function ForecastChart({
                 role="button"
                 tabIndex={p.month === stop ? 0 : -1}
                 onKeyDown={(e) => keys(e, p.month)}
-                aria-label={`${monthName(p.month)}: ${format(p.value)}, ${kind(edition, p.month)}`}
-                className={`point ${kind(edition, p.month)}${p.month === selected ? " selected" : ""}`}
+                aria-label={`${monthName(p.month)}: ${format(p.value)}, ${kind(editions[p.index], p.month)}${p.index === focus ? "" : " in " + editions[p.index].name}`}
+                className={`point ${p.index === focus ? kind(edition, p.month) : "earlier"}${p.month === selected ? " selected" : ""}`}
                 cx={xOf(p.month)}
                 cy={y(p.value)}
                 r={p.month === selected ? radius * 2 : radius}
