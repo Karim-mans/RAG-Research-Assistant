@@ -85,7 +85,7 @@ export function ForecastChart({
   const outcomePoints = within(given ?? outcomes(newest).map((p) => ({ month: p.month, value: p.value, edition: newest.id })));
   const revealed = showOutcome ? outcomePoints : [];
   if (!drawn.some(e => e.points.some(p => shown(p.month))) && !revealed.length && !observed.length) {
-    return <p role="status">No values in these years. Choose another year range or edition.</p>;
+    return <div ref={box}><p role="status">No values in these years. Choose another year range or edition.</p></div>;
   }
   const top = Math.ceil(Math.max(
     ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...revealed.map((p) => p.value), ...observed.map((o) => o.value),
