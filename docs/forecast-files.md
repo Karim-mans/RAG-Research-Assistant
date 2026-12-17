@@ -109,7 +109,7 @@ to_edition, kind and target_period. It selects the largest absolute monthly cont
 (earliest on ties, December for storage). It does not change the card ID. A monthly explanation
 should never be interpreted as the reason for the whole annual move.
 
-For prepared explanations, explanation_ref must be a public shared answer ID. The client reads
+For prepared explanations, explanation_ref must identify a public shared answer for the exact monthly investigation on the card. The client reads
 the first claim and links to the full answer. When no usable answer exists it can offer an explicit
 monthly investigation if cards.json carries X-Investigations: available. The server sets that
 header when the POST route is registered. Page loads never start investigations.
