@@ -39,7 +39,7 @@ export function Explanation({ card, live }: { card: Card; live: boolean }) {
 
   const claim = answer?.claims[0];
   if (answer && claim) return <div className="explanation">
-    {answer.id !== card.explanation_ref && card.investigation && <strong>{monthName(card.investigation.target_period)} {card.investigation.kind}</strong>}
+    {card.investigation && <strong>{monthName(card.investigation.target_period)} {card.investigation.kind}</strong>}
     <p>{claim.statement}</p>
     {claim.citations.map((citation, i) => <a key={i} href={citation.url && /^https?:\/\//i.test(citation.url)
       ? citation.url : sharePath(answer.id)}>{citation.title || citation.ref}</a>)}

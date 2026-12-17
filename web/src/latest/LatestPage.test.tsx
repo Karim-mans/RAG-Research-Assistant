@@ -36,6 +36,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("prepared claims show the source and open the shared investigation with no POST", async () => {
   const request = openPage("saved");
   expect(await screen.findByText("Demand rose.")).toBeVisible();
+  expect(screen.getByText("January 2027 revision")).toBeVisible();
   expect(screen.getByRole("link", { name: "April report" })).toHaveAttribute("href", "https://www.eia.gov/report");
   expect(screen.getByRole("link", { name: /full investigation/ })).toHaveAttribute("href", "/answers/saved");
   expect(screen.getByText("New today")).toBeVisible();

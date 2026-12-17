@@ -1,3 +1,4 @@
+import { asChartEdition, unitFormat } from "./display";
 import { YearlyFigures } from "./YearlyFigures";
 import { EditionReport } from "./EditionReport";
 // The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
@@ -12,7 +13,7 @@ import { PointDetails } from "./PointDetails";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import type { Edition, Outcome as ChartOutcome } from "../chart/types";
-import type { ForecastError, ForecastIndex, ForecastSeriesFile, Outcome, Scored, SeriesEdition } from "./types";
+import type { ForecastError, ForecastIndex, ForecastSeriesFile, Outcome, Scored } from "./types";
 import "../chart/chart.css";
 import "./explorer.css";
 
@@ -231,15 +232,6 @@ function Overlays({ editions, chosen, onChange }: { editions: Edition[]; chosen:
   );
 }
 
-function asChartEdition(edition: SeriesEdition): Edition {
-  return {
-    id: edition.edition,
-    name: monthName(edition.edition),
-    lastHistory: edition.history_through,
-    points: edition.values.map((v) => ({ month: v.period, value: v.value, cell: v.cell })),
-  };
-}
-
 // Each forecast of the editions drawn that has an outcome, with its error as the file gives it: against the latest
 // outcome, and against the first-reported one where that differs. Latest observations are never scored.
 function ForecastErrors({ file, editions, range, format }: {
@@ -337,22 +329,6 @@ function asChartOutcome(outcome: Outcome): ChartOutcome {
     edition: latest.edition,
     ...(differs ? { firstReported: { value: first.value, edition: first.edition } } : {}),
   };
-}
-
-// Prices in dollars and cents; quantities with one decimal and a short unit, so a tooltip fits on a phone.
-const SHORT_UNITS: Record<string, string> = { "billion kilowatthours": "billion kWh", "billion cubic feet": "Bcf" };
-
-export function unitFormat(unit: string) {
-  // An average can be smaller than the chart's smallest displayed unit.
-  function withMean(format: (v: number) => string, axis: (v: number) => string, step: number) {
-    const mean = (v: number) => v > 0 && v < step ? `Less than ${format(step)}` : format(v);
-    return { format, axis, mean };
-  }
-  if (unit.startsWith("dollars")) {
-    return withMean(v => `$${v.toFixed(2)}`, v => `$${v}`, 0.01);
-  }
-  const number = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 1 });
-  return withMean(v => `${number(v)} ${SHORT_UNITS[unit] ?? unit}`, number, 0.1);
 }
 
 function DataStamp({ index, file }: { index: ForecastIndex; file: ForecastSeriesFile }) {

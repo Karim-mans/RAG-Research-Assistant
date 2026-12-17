@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
-import { unitFormat } from "../forecast/ForecastExplorerPage";
+import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Value, YearlyChange } from "../forecast/types";
 import { Explanation } from "./Explanation";
 import "./latest.css";
@@ -42,10 +42,7 @@ function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean
   const [point, select] = useState<string | null>(null);
   const inspect = point ?? card.investigation?.target_period;
   const units = unitFormat(card.unit);
-  const editions = card.chart.map(line => ({
-    id: line.edition, name: monthName(line.edition), lastHistory: line.history_through,
-    points: line.points.map(v => ({ month: v.period, cell: v.cell, value: v.value })),
-  }));
+  const editions = card.chart.map(line => asChartEdition({ ...line, values: line.points }));
   const path = card.explorer.startsWith("/forecasts?") ? card.explorer : "/forecasts";
   return (
     <article className="move" aria-label={card.headline}>
@@ -54,7 +51,7 @@ function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean
       <h3>{card.headline}</h3>
       <div className="change-values">
         <span>{units.format(card.from_value)}</span> → <b>{units.format(card.to_value)}</b>
-        {card.unit.startsWith("dollars") && <small>{card.unit.slice(8)}</small>}
+        {units.priceUnit && <small>{units.priceUnit}</small>}
       </div>
       <ForecastChart height={182} editions={editions} focus={1} overlays={[0]} showOutcome={false}
         range={{ from: card.year + "-01", through: card.year + "-12" }}
@@ -109,7 +106,7 @@ export function LatestPage() {
               Collected {dayName(docs.data.collected_on)}</p>
             {!docs.data.publishers.length && <p>No new documents in this run.</p>}
             {docs.data.publishers.map(group => (
-              <section className="publisher" key={group.id}>
+              <section className="document-publisher" key={group.id}>
                 <h3>{group.publisher}</h3>
                 {group.documents.map((doc, i) => (
                   <article key={i}>
