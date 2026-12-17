@@ -16,6 +16,7 @@ test("every page has the navigation with the finished pages, in order, and the c
     ["Research Assistant", "/"],
     ["Shared Research", "/answers"],
     ["Sources", "/sources"],
+    ["How It Works", "/how-it-works"],
     ["MCP", "/mcp-server"],
   ]);
   expect(within(navigation()).getByRole("link", { name: "Sources" })).toHaveAttribute("aria-current", "page");
@@ -56,6 +57,7 @@ test("every existing path opens its page inside the layout, with the footer once
     "/": "Energy and economics research assistant",
     "/answers": "Shared answers",
     "/sources": "Sources",
+    "/how-it-works": "How It Works",
     "/privacy": "Privacy",
     "/mcp-server": "Use the archive from your AI assistant",
     "/dashboard": "Dashboard",
@@ -75,8 +77,7 @@ test("every existing path opens its page inside the layout, with the footer once
 });
 
 test("an unfinished page has no tab and its path is not served", () => {
-  for (const [label, path] of [["Home", "/home"], ["Forecast Explorer", "/forecasts"], ["Latest changes", "/latest"],
-                               ["How It Works", "/how-it-works"]]) {
+  for (const [label, path] of [["Home", "/home"], ["Forecast Explorer", "/forecasts"], ["Latest changes", "/latest"]]) {
     const { unmount } = render(<Site path={path} />);
     expect(within(navigation()).queryByRole("link", { name: label })).not.toBeInTheDocument();
     // Like any unknown path, it shows the Research Assistant.
