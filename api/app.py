@@ -48,7 +48,7 @@ from scripts.retrieval.reader import Reader
 from .answer import answer_view, cited_passage, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
-from .events import EventStore
+from .events import EventStore, read_only_freshness
 from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
@@ -532,7 +532,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @app.get("/api/sources")
     def list_sources():
-        return {"sources": source_list(index)}
+        last_run, collected = read_only_freshness(settings.event_store)
+        return {"sources": source_list(index, collected=collected), "last_run": last_run}
 
     def healthy():
         if not opening.acquire(blocking=False):
