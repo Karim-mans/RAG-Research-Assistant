@@ -1,4 +1,4 @@
-import type { ForecastSeriesFile } from "./types";
+import type { EditionEntry, ForecastSeriesFile } from "./types";
 
 export function readView() {
   const params = new URLSearchParams(location.search);
@@ -17,10 +17,10 @@ export function readView() {
 type View = ReturnType<typeof readView>;
 
 // Resolve saved names only after the series file arrives. A series can skip an edition or a month.
-export function resolveView(view: View, file: ForecastSeriesFile) {
+export function resolveView(view: View, file: ForecastSeriesFile, stops: EditionEntry[]) {
   const years = [...new Set(file.editions.flatMap(e => e.values.map(v => v.period.slice(0, 4))))].sort();
-  const edition = file.editions.find(e => e.edition === view.edition)
-    ?? file.editions.find(e => e.edition === file.updated.edition);
+  const stop = stops.find(e => e.edition === view.edition)?.edition ?? file.updated.edition;
+  const edition = file.editions.find(e => e.edition === stop);
   let from = view.from && years.includes(view.from) ? view.from : years[0];
   let to = view.to && years.includes(view.to) ? view.to : years[years.length - 1];
   if (from > to) [from, to] = [years[0], years[years.length - 1]];
@@ -33,7 +33,7 @@ export function resolveView(view: View, file: ForecastSeriesFile) {
   ) ? month : null;
   return {
     years,
-    view: { ...view, series: file.series.id, edition: edition?.edition ?? null, overlays, from, to, point },
+    view: { ...view, series: file.series.id, edition: stop, overlays, from, to, point },
   };
 }
 

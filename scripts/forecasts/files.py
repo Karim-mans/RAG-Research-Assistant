@@ -6,6 +6,7 @@ checked in file_format.py; files that fail the check are not kept.
 """
 
 from pathlib import Path
+import re
 import shutil
 
 from .accuracy import OUTCOMES, accuracy, forecast_errors
@@ -173,7 +174,7 @@ def index_file(calc, files, built_at):
                         "updated": file["updated"]} for name, file in files.items()]}
 
 
-def write_files(db, out, *, built_at, passages=None, reports=None):
+def write_files(db, out, *, built_at, passages=None, reports=None, texts=None):
     """Write the index and every series file into `out`, a folder that must not exist yet. The files are written
     beside it first and moved into place only once all are written, so a failed build leaves nothing at `out`.
     `built_at` is the build time the index states; the same archive and build time give the same bytes.
@@ -185,6 +186,13 @@ def write_files(db, out, *, built_at, passages=None, reports=None):
     calc = calculations(db)
     files = {f"{series.code}.json": series_file(db, series, calc, passages or {}, reports or {}) for series in SERIES}
     files["index.json"] = index_file(calc, files, built_at)
+    # Use only the validated archive edition keys for filenames. A reader loads one small file on demand.
+    for entry in files["index.json"]["editions"]:
+        edition = entry["edition"]
+        if texts and edition in texts:
+            if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", edition):
+                raise ValueError("Invalid report edition")
+            files["report_" + edition.replace("-", "_") + ".json"] = texts[edition]
     staging = out.with_name(out.name + ".partial")
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)

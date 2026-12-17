@@ -9,16 +9,24 @@ type Loaded = { status: "loading" } | { status: "found"; passage: CitedPassage }
 const MISSING = "This passage cannot be shown here. The title above opens the original.";
 
 /** A dialog over the page showing the cited passage; closed by its button or Escape. */
-export function CitationViewer({ askId, citation, onClose }: { askId: string; citation: Citation; onClose: () => void }) {
+type ViewerProps = { citation: Citation; onClose: () => void } & (
+  | { askId: string; load?: never }
+  | { askId?: never; load: () => Promise<CitedPassage | null> }
+);
+export function CitationViewer({ askId, citation, onClose, load }: ViewerProps) {
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const close = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    fetchCitation(askId, citation.ref).then(
-      (passage) => setLoaded(passage ? { status: "found", passage } : { status: "missing" }),
-      () => setLoaded({ status: "missing" }),
+    let active = true;
+    setLoaded({ status: "loading" });
+    const request = load ? load() : fetchCitation(askId, citation.ref);
+    request.then(
+      (passage) => active && setLoaded(passage ? { status: "found", passage } : { status: "missing" }),
+      () => active && setLoaded({ status: "missing" }),
     );
-  }, [askId, citation.ref]);
+    return () => { active = false; };
+  }, [askId, citation.ref, load]);
 
   // Read through a ref so a parent's re-render does not re-run the effect and pull focus back to Close.
   const closing = useRef(onClose);
@@ -62,7 +70,7 @@ export function CitationViewer({ askId, citation, onClose }: { askId: string; ci
 /** The text with the quote highlighted: a paragraph, or `inline` within a table row. */
 function Highlighted({ text, quote, inline = false }: { text: string; quote: string; inline?: boolean }) {
   const Wrapper = inline ? "span" : "p";
-  const found = findQuote(text, quote);
+  const found = quote && findQuote(text, quote);
   if (!found) return <Wrapper className="passage">{text}</Wrapper>;
   const [start, end] = found;
   return (

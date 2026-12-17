@@ -391,6 +391,7 @@ def check_files(folder):
     found = [f"index.json: {p}" for p in problems_in_index(index)]
     if found:
         return found
+    allowed = {}
     for entry in index["series"]:
         path = folder / entry["file"]
         if not path.is_file():
@@ -400,4 +401,16 @@ def check_files(folder):
         found += [f"{entry['file']}: {p}" for p in problems_in_series_file(data, index)]
         if not found and data["updated"] != entry["updated"]:
             found.append(f"{entry['file']}: updated differs from the index's")
+        if not found:
+            for edition in data["editions"]:
+                name = "report_" + edition["edition"].replace("-", "_") + ".json"
+                allowed.setdefault(name, set()).update(p["ref"] for p in edition["passages"])
+    if found:
+        return found
+    for path in folder.glob("report_*.json"):
+        texts = json.loads(path.read_text(encoding="utf-8"))
+        if (path.name not in allowed or not isinstance(texts, dict) or
+                any(ref not in allowed[path.name] or not isinstance(text, str) or not text.strip()
+                    for ref, text in texts.items())):
+            found.append(f"{path.name}: expected selected refs for this edition and nonempty text")
     return found

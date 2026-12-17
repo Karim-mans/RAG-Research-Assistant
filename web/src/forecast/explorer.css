@@ -66,3 +66,37 @@
   .ledger .explorer-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
   .explorer-controls .field:nth-child(-n+2) { grid-column: 1 / -1; }
 }
+
+.ledger .edition-track, .ledger .edition-report, .ledger .edition-changes {
+  padding: 16px; margin: 16px 0; border: 1px solid var(--rule); background: var(--panel);
+}
+.ledger .track-label, .ledger .change-options button {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.ledger .track-label { font-size: 14px; color: var(--soft); }
+.ledger .track-label strong { color: var(--ink); font-size: 16px; }
+.ledger .track-label span { white-space: nowrap; }
+.ledger .track-input { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 12px; margin: 8px 0; }
+.ledger .track-input input { margin: 0; width: 100%; accent-color: var(--forecast); cursor: pointer; }
+.ledger .edition-report button, .ledger .edition-track button, .ledger .change-options button {
+  min-height: 44px; background: var(--panel); color: var(--ink); border: 1px solid var(--rule);
+  font: inherit; font-size: 14px; padding: 6px 10px; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.ledger .edition-track button { font-size: 20px; }
+.ledger .edition-track button:disabled { opacity: .45; cursor: default; }
+.ledger .change-options {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 6px; max-height: 196px; overflow: auto; padding: 4px;
+}
+.ledger .change-options button[aria-pressed=true], .ledger .change-options button:hover,
+.ledger .edition-report button:hover, .ledger .edition-track button:enabled:hover {
+  background: var(--band); color: white; border-color: var(--forecast);
+}
+.ledger .edition-changes h2, .ledger .edition-report h2 { margin: 0 0 8px; font-size: 19px; }
+.ledger .edition-report button { margin: 4px 8px 4px 0; }
+.ledger .edition-report a { color: var(--forecast); }
+.ledger .edition-report .viewer { color: var(--ink); background: var(--panel); overflow-wrap: anywhere; }
+.ledger .edition-report .viewer-source, .ledger .edition-report .notice { color: var(--soft); }
+.ledger .track-label { position: relative; }
+.ledger .track-tick { position: absolute; transform: translateX(-50%); }
+@media (max-width: 820px) { .ledger .track-tick { display: none; } }
