@@ -95,11 +95,13 @@
 .ledger .edition-changes h2, .ledger .edition-report h2 { margin: 0 0 8px; font-size: 19px; }
 .ledger .edition-report button { margin: 4px 8px 4px 0; }
 .ledger .edition-report a { color: var(--forecast); }
+.ledger .edition-report h2 a { display: inline-flex; align-items: center; min-height: 44px; }
 .ledger .edition-report .viewer { color: var(--ink); background: var(--panel); overflow-wrap: anywhere; }
 .ledger .edition-report .viewer-source, .ledger .edition-report .notice { color: var(--soft); }
 .ledger .track-label { position: relative; }
 .ledger .track-tick { position: absolute; transform: translateX(-50%); }
-@media (max-width: 820px) { .ledger .track-tick { display: none; } }
+@media (max-width: 479px) { .ledger .track-tick:not(.middle) { display: none; } .ledger .track-tick.middle { position: static; transform: none; } }
+@media (max-width: 580px) { .ledger .track-label[aria-hidden] { font-size: 13px; } }
 
 .ledger .annual { margin: 16px 0; padding: 0 16px; border: 1px solid var(--rule); background: var(--panel); overflow-wrap: anywhere; }
 .ledger .annual summary { min-height: 44px; line-height: 1.5; padding: 10px 0; cursor: pointer; }
