@@ -100,3 +100,9 @@
 .ledger .track-label { position: relative; }
 .ledger .track-tick { position: absolute; transform: translateX(-50%); }
 @media (max-width: 820px) { .ledger .track-tick { display: none; } }
+
+.ledger .annual { margin: 16px 0; padding: 0 16px; border: 1px solid var(--rule); background: var(--panel); overflow-wrap: anywhere; }
+.ledger .annual summary { min-height: 44px; line-height: 1.5; padding: 10px 0; cursor: pointer; }
+.ledger .annual section { border-top: 1px solid var(--rule); padding: 12px 0; }
+.ledger .annual strong { display: block; font-variant-numeric: tabular-nums; }
+.ledger .annual a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); }

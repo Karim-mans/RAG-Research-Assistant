@@ -1,3 +1,4 @@
+import { YearlyFigures } from "./YearlyFigures";
 import { EditionReport } from "./EditionReport";
 // The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
 // editions' forecasts drawn behind it on request. Everything comes from the ready-made forecast files
@@ -162,6 +163,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                 {selected && (
                   <PointDetails file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
                 )}
+                <YearlyFigures file={file} edition={file.editions[focus]} range={range} format={units.mean} />
                 <EditionReport key={file.series.id + view.edition} edition={file.editions[focus]} load={load} />
                 {focus > 0 && <Overlays
                   editions={editions.slice(0, focus)}
