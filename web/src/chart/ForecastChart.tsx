@@ -94,10 +94,26 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
   const tip = current && points.find((p) => p.month === current);
   const yTicks = y.ticks(narrow ? 4 : 5);
   const peak = outcomes(newest).reduce((a, b) => (b.value > a.value ? b : a));
+  // In the newest edition the outcome is its own history: drawing both would hide the outcome under the history line.
+  const latest = focus === editions.length - 1;
+  const outcomeLine = showOutcome && (
+    <g className="outcome-line">
+      <LinePath className="outcome" data={outcomes(newest)} {...at} />
+      {outcomes(newest).map((p) => (
+        <circle key={p.month} className="outcome-dot" cx={xOf(p.month)} cy={y(p.value)} r={narrow ? 1.75 : 2.5} />
+      ))}
+    </g>
+  );
+  // Phone-width dots stay smaller than the gap between months, so a run of them reads as points, not a bar.
+  const radius = narrow ? 2 : 3;
+  const calloutText = `${dollars(peak.value)} in ${monthName(peak.month)}`;
+  const callout = calloutBox(xOf(peak.month), y(peak.value), innerWidth, calloutText);
+  const tipText = tip && `${monthName(tip.month, "short")}: ${dollars(tip.value)}, ${kind(edition, tip.month)} in ${monthName(edition.id, "short")} edition`;
+  const tipBox = tip && tipText ? placeTooltip(xOf(tip.month), y(tip.value), innerWidth, innerHeight, tipText, showOutcome ? callout : null) : null;
   const yearStarts = months.filter((m) => m.endsWith("-01") || (!narrow && m.endsWith("-07")));
 
   return (
-    <div className="chart" ref={box}>
+    <div className={narrow ? "chart narrow" : "chart"} ref={box}>
       <svg
         width={width}
         height={HEIGHT}
@@ -124,15 +140,8 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
               <LinePath key={e.id} className="earlier" data={lines(e).forecast} {...at} />
             ) : null,
           )}
-          {showOutcome && (
-            <g className="outcome-line">
-              <LinePath className="outcome" data={outcomes(newest)} {...at} />
-              {outcomes(newest).map((p) => (
-                <circle key={p.month} className="outcome-dot" cx={xOf(p.month)} cy={y(p.value)} r={2.5} />
-              ))}
-            </g>
-          )}
-          <LinePath className="history" data={history} {...at} />
+          {outcomeLine}
+          {!(latest && showOutcome) && <LinePath className="history" data={history} {...at} />}
           <LinePath className="forecast" data={forecast} {...at} />
           {observations.map((o) => (
             <path
@@ -168,20 +177,22 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
                 className={`point ${kind(edition, p.month)}${p.month === selected ? " selected" : ""}`}
                 cx={xOf(p.month)}
                 cy={y(p.value)}
-                r={p.month === selected ? 6 : 3}
+                r={p.month === selected ? radius * 2 : radius}
                 onClick={() => onSelect(p.month)}
               />
             ))}
           </g>
-          {showOutcome && (
-            <Callout x={xOf(peak.month)} y={y(peak.value)} width={innerWidth}>
-              {`${dollars(peak.value)} in ${monthName(peak.month)}`}
-            </Callout>
+          {showOutcome && !(tipBox && overlaps(tipBox, callout)) && (
+            <g className="callout" aria-hidden="true">
+              <line x1={xOf(peak.month) + 5} y1={y(peak.value)} x2={callout.left - 4} y2={y(peak.value) + 14} />
+              <text x={callout.left} y={callout.bottom - 4}>{calloutText}</text>
+            </g>
           )}
-          {tip && (
-            <Tooltip x={xOf(tip.month)} y={y(tip.value)} width={innerWidth}>
-              {`${monthName(tip.month, "short")}: ${dollars(tip.value)}, ${kind(edition, tip.month)} in ${monthName(edition.id, "short")} edition`}
-            </Tooltip>
+          {tipBox && (
+            <g className="tooltip" aria-hidden="true" transform={`translate(${tipBox.left},${tipBox.top})`}>
+              <rect width={tipBox.right - tipBox.left} height={TIP_HEIGHT} rx={2} />
+              <text x={8} y={19}>{tipText}</text>
+            </g>
           )}
         </Group>
       </svg>
@@ -189,25 +200,29 @@ export function ForecastChart({ editions, focus, showEarlier, showOutcome, obser
   );
 }
 
-// One callout per chart: a leader line to the highest outcome, its label in clear space to the right.
-function Callout({ x, y, width, children }: { x: number; y: number; width: number; children: string }) {
-  const tx = Math.min(x + 24, width - 170);
-  return (
-    <g className="callout" aria-hidden="true">
-      <line x1={x + 5} y1={y} x2={tx - 4} y2={y + 14} />
-      <text x={tx} y={y + 20}>{children}</text>
-    </g>
-  );
+interface Box { left: number; top: number; right: number; bottom: number }
+
+const TIP_HEIGHT = 28;
+
+function overlaps(a: Box, b: Box) {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 
-// Beside the point and above it, so a finger on a phone does not cover it.
-function Tooltip({ x, y, width, children }: { x: number; y: number; width: number; children: string }) {
-  const w = children.length * 7.2 + 16;
+// One callout per chart: a leader line from the highest outcome to its label in clear space to the right. Widths are
+// estimated from the font sizes in chart.css (15 px semibold here, 13 px in the tooltip).
+function calloutBox(x: number, y: number, width: number, text: string): Box {
+  const left = Math.min(x + 24, width - 170);
+  return { left, top: y + 5, right: left + text.length * 9, bottom: y + 24 };
+}
+
+// Above the point and beside it, so a finger on a phone does not cover it. Where that covers the callout it goes below
+// the point instead; if both do, the chart drops the callout while the tooltip shows.
+function placeTooltip(x: number, y: number, width: number, height: number, text: string, avoid: Box | null): Box {
+  const w = text.length * 7.2 + 16;
   const left = Math.max(0, Math.min(x - w / 2, width - w));
-  return (
-    <g className="tooltip" aria-hidden="true" transform={`translate(${left},${Math.max(0, y - 44)})`}>
-      <rect width={w} height={28} rx={2} />
-      <text x={8} y={19}>{children}</text>
-    </g>
-  );
+  const at = (top: number) => ({ left, top, right: left + w, bottom: top + TIP_HEIGHT });
+  const above = at(Math.max(0, y - 44));
+  if (!avoid || !overlaps(above, avoid)) return above;
+  const below = at(Math.min(height - TIP_HEIGHT, y + 16));
+  return overlaps(below, avoid) ? above : below;
 }

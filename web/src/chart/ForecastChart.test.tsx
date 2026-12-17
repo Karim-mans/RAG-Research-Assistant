@@ -19,3 +19,62 @@ test("draws a latest observation as its own mark, apart from the outcome line", 
   expect(screen.getByRole("img", { name: "Latest observation 2026-11-20: $4.10" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "November 2026 edition, dollars per million Btu" })).toBeInTheDocument();
 });
+
+// jsdom has no layout: this stand-in reports a phone's chart width (375 px screen less the page's gutters).
+function onPhone() {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private report: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        this.report([{ contentRect: { width: 343 } }]);
+      }
+      disconnect() {}
+    },
+  );
+}
+
+function chart(focus: number, selected: string | null) {
+  return (
+    <ForecastChart
+      editions={HENRY_HUB}
+      focus={focus}
+      showEarlier={false}
+      showOutcome
+      unit="dollars per million Btu"
+      selected={selected}
+      onSelect={() => {}}
+    />
+  );
+}
+
+type Box = { left: number; top: number; right: number; bottom: number };
+const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+test("on a phone the point's tooltip never covers the outcome's label", () => {
+  onPhone();
+  for (const [focus, edition] of HENRY_HUB.entries()) {
+    for (const { month } of edition.points) {
+      const { container, unmount } = render(chart(focus, month));
+      const tip = container.querySelector(".tooltip")!;
+      const [left, top] = tip.getAttribute("transform")!.match(/[-\d.]+/g)!.map(Number);
+      const tipBox = { left, top, right: left + Number(tip.querySelector("rect")!.getAttribute("width")), bottom: top + 28 };
+      const label = container.querySelector(".callout text");
+      if (label) {
+        // 15 px semibold text: about 9 px a character, from the baseline up 15 px and down 4.
+        const x = Number(label.getAttribute("x"));
+        const y = Number(label.getAttribute("y"));
+        const labelBox = { left: x, top: y - 15, right: x + label.textContent!.length * 9, bottom: y + 4 };
+        expect(overlap(tipBox, labelBox), `${edition.name}, ${month}`).toBe(false);
+      }
+      unmount();
+    }
+  }
+  vi.unstubAllGlobals();
+});
+
+test("in the newest edition the outcome line is not hidden under the history it repeats", () => {
+  const { container } = render(chart(HENRY_HUB.length - 1, null));
+  expect(container.querySelector("path.outcome")).toBeInTheDocument();
+  expect(container.querySelector("path.history")).not.toBeInTheDocument();
+});

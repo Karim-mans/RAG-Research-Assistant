@@ -33,6 +33,9 @@
 .chart .point { cursor: pointer; stroke-width: 2; }
 .chart .point.history { fill: var(--ink); stroke: var(--ink); }
 .chart .point.forecast { fill: var(--panel); stroke: var(--forecast); }
+/* On a phone the months sit about 10 px apart: forecast points become small filled beads on the dashed line. */
+.chart.narrow .point { stroke-width: 1; }
+.chart.narrow .point.forecast { fill: var(--forecast); }
 .chart .point:focus-visible { r: 7px; outline: none; stroke: var(--focus); stroke-width: 3; }
 .chart .outcome-dot { fill: var(--outcome); }
 .chart .callout line { stroke: var(--ink); }
