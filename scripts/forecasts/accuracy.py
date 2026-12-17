@@ -11,6 +11,9 @@ from math import fsum
 from .outcomes import outcomes
 from .series import SERIES
 
+# The two outcomes a forecast is scored against; the latest is the default.
+OUTCOMES = ("latest", "first_reported")
+
 # Horizon bands in months ahead, as (name, first, last); the last band is open-ended.
 BANDS = (("0-3", 0, 3), ("4-6", 4, 6), ("7-12", 7, 12), ("13+", 13, None))
 
@@ -72,8 +75,9 @@ def accuracy(db, outcome="latest", min_target_periods=MIN_TARGET_PERIODS):
     latest outcome by default or the first-reported one. A band covering fewer than `min_target_periods` target
     months is flagged thin but keeps its figures; one with none has no figures rather than zeros. Each band states
     its evaluation period (first and last target month) and whether the series' bands cover different periods, so
-    a longer horizon is not read as worse when it was scored on other months. Each band lists the cells it used."""
-    if outcome not in ("latest", "first_reported"):
+    a longer horizon is not read as worse when it was scored on other months. Each band lists the forecasts it used
+    as (edition, target period) and their cells."""
+    if outcome not in OUTCOMES:
         raise ValueError(f"Unknown outcome {outcome!r}: latest or first_reported")
     grouped = {}
     for e in forecast_errors(db):
@@ -95,6 +99,7 @@ def accuracy(db, outcome="latest", min_target_periods=MIN_TARGET_PERIODS):
                 "mean_absolute_percentage_error": fsum(percentages) / len(percentages) if percentages else None,
                 "percentage_count": len(percentages),  # fewer than count only where an outcome is zero
                 "thin": months < min_target_periods, "min_target_periods": min_target_periods,
+                "forecasts": [(e["edition"], e["target_period"]) for e in errors],
                 "cells": [{"forecast": e["forecast"], "outcome": s["outcome"]} for e, s in zip(errors, scores)]})
         mark_differing_periods(figures[-len(BANDS):])
     return figures

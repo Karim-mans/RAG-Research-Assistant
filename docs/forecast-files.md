@@ -1,0 +1,56 @@
+# Forecast data files
+
+The Forecast Explorer reads ready-made JSON files: an index and one file per tracked STEO series. They are written from the archive by plain Python (no model, no paid call) and every number in them leads back to a workbook cell. Terms follow `GLOSSARY.md`: edition, target period, revision, realisation, correction, outcome, first-reported outcome, latest observation, forecast error.
+
+```bash
+uv run python -m scripts.forecasts --db data/eia.sqlite3 --files OUT   # rebuild the table, then write the files into OUT (a new folder)
+uv run python -m scripts.forecasts --check FOLDER                      # check a folder of files; changes nothing
+```
+
+`--built-at` sets the build time the index states (default: now). The same archive and build time give byte-identical files; the series files do not depend on the build time at all. Series files carry no build time, so their bytes change only when the data does; `updated` says which edition and observation they reach. The files are written beside `OUT`, checked, and moved into place only if the check passes, so a failed build leaves nothing at `OUT`. Staging them in the nightly bundle is the nightly build's job.
+
+Format name: `steo-forecast-files/1`, in every file's `format` field. It changes whenever a field is removed or changes meaning. Types for the frontend: `web/src/forecast/types.ts`.
+
+## Conventions
+
+- Months are `YYYY-MM`, days `YYYY-MM-DD`, years `YYYY`. Units are the series' own (`series.unit`), never converted.
+- A missing value is never written as zero. Only the fields marked *or null* below may be null, and each says when.
+- Values read from a cell are written exactly as read. Calculated numbers (changes, errors, yearly figures, accuracy) keep ten significant digits.
+- **Value references.** A value is found by an edition and a target period: `editions[edition].values[period]`, which holds its `cell`; the edition entry holds the workbook's file name, sheet and EIA link. Outcomes, changes, errors and yearly figures point at values this way instead of copying cells, and accuracy bands point at errors by `[edition, period]`. The check refuses any reference that does not resolve, and any calculated number that disagrees with the values it names.
+- A value is **history** in an edition when its period is on or before the edition's `history_through`, otherwise **forecast**.
+
+## index.json
+
+| Field | Meaning |
+|---|---|
+| `built_at` | When the files were built (UTC). |
+| `newest_edition` | The newest edition by publication chronology (release date, then reference month); its history gives the latest outcomes. Null only for an empty archive. |
+| `editions` | Every edition in edition chronology (by reference month): `edition`, `released_on`, `file_name`, `url` (EIA's tables workbook). Changes between consecutive editions follow this order. |
+| `series` | The six tracked series in registry order: `id` (STEO code), `label`, `unit`, `file`, and `updated` as in the series file. |
+
+## One file per series (`NGHHUUS.json`, ...)
+
+| Field | Meaning |
+|---|---|
+| `series` | `id`, `label`, `unit`, `sheet`, `yearly_rule` (`mean` for prices, `sum` for generation and consumption, `december` for storage, the end-of-year value) and `yearly_label`, the label to show beside a calculated yearly figure ("Calculated: mean of the twelve months"). |
+| `updated` | `edition`: the newest edition holding the series; `observed_through`: the last latest observation's day, *or null* when there is none. |
+| `editions` | Each edition holding the series, in edition chronology: the index entry plus `sheet`, `history_through` (*or null* when the edition records no month as history) and `values`: `{period, value, cell}` for every month it gives, in order. A blank cell leaves a gap (that month is absent), never a zero. An edition lacking the series is left out, so no change is made across it. |
+| `outcomes` | Per target period recorded as history somewhere: `latest` and `first_reported`, each `{edition, value}`, a value reference. The latest outcome is the default. |
+| `latest_observations` | EIA data API values for months after the last month any edition records: `{date, frequency (daily or weekly), value, request}`. Never outcomes, never in errors or accuracy. |
+| `changes` | Each change between consecutive editions: `{period, from_edition, to_edition, kind (revision, realisation or correction), size}`, size = newer minus older. A month that stays forecast or stays history unchanged is left out, and so is a difference smaller than one ten-millionth of the value: EIA's workbooks sometimes rewrite an unchanged value with other last digits (351.05317197, then 351.053172). A realisation is always listed, even of size 0. |
+| `yearly` | Each edition's figure per year, calculated from the twelve months by the yearly rule (shown with `series.yearly_label`): `{edition, year, complete, value, missing, history_months, months, reported}`. `months` are the values it used (from the same edition); `value` is *null* exactly when the year is incomplete, with `missing` naming the months lacked. `reported` is EIA's own figure from the report's Table 2 `{value, unit, locator, url}`, *or null* where the archive has none (it has Henry Hub and Brent; Brent's differs from the calculated one by up to $0.39). |
+| `yearly_changes` | Each change in a complete yearly figure between consecutive editions: `{year, from_edition, to_edition, from_value, to_value, total, parts}`, `parts` split into revision, realisation and correction, which add up to `total` before rounding. The months behind it are the two yearly figures' months. A year whose figure changed only by rounding (as above) is left out. |
+| `errors` | Every forecast whose period has an outcome: `{edition, period, horizon, latest, first_reported}`; horizon = target month minus the edition's month; `latest` and `first_reported` are `{edition, error, percentage_error}`: error = forecast minus that outcome (positive: forecast too high); percentage of the outcome's size, *or null* when the outcome is zero. |
+| `accuracy` | `latest` and `first_reported`, each one entry per horizon band (`0-3`, `4-6`, `7-12`, `13+` months ahead): `count`, `editions`, `target_periods`, `evaluation_period {from, through}` (*or null* with no forecasts), `mean_error` and `mean_absolute_percentage_error` (*or null* with no forecasts), `percentage_count`, `thin`, `min_target_periods`, `periods_differ_between_bands`, and `forecasts`: the `[edition, period]` errors it rests on. |
+
+Every accuracy figure must be shown with its forecast count, distinct target months and evaluation period. A band covering fewer than 12 target months is `thin`: shown and flagged, never hidden. Twelve is a practical coverage threshold (a year of months), not a statistical confidence guarantee. When `periods_differ_between_bands`, the bands were scored on different months and are not like for like.
+
+## The check
+
+`scripts/forecasts/file_format.py` holds the format and its check, which every build runs and which `--check` runs on any folder. It refuses a file with a missing or unexpected field, a null where a value is required, a unit, label, sheet or yearly rule other than the registry's, months out of order, a value without a cell, a reference that does not resolve, a calculated number that disagrees with its cells (changes, errors and their percentages, yearly figures and their history months, yearly changes and their parts, and each accuracy band's counts, evaluation period and means), a latest observation for a month with an outcome, or a file over its size budget.
+
+**Size budget.** A series file may be at most 768 KB and 64 KB gzipped (the site serves JSON gzipped); the index 32 KB and 4 KB gzipped. On the archive's 23 editions (January 2025 to November 2026) a series file is 245 to 275 KB, 16 to 27 KB gzipped; each edition adds about 12 KB, so the budget lasts about forty editions.
+
+## Fixtures
+
+`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
