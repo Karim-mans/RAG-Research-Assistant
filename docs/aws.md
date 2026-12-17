@@ -167,7 +167,7 @@ It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (no
 
 ## Daily ingestion
 
-Each night at 03:30 UTC the server collects the daily sources into its own copy of the archive, rebuilds the indexes and serves the new public index if every check passes (`python -m scripts.daily`, run by `deploy/aws/server/daily.sh`). From the first run on, the server's archive is the one that grows; the server collects STEO workbooks and native report text. The Mac adds PDF tables and still collects Ofgem (docs/ingestion.md).
+Each night at 03:30 UTC the server collects the daily sources into its own copy of the archive, rebuilds the indexes and serves the new public index if every check passes (`python -m scripts.daily`, run by `deploy/aws/server/daily.sh`). The server collects STEO and Ofgem workbooks and native PDF text. The Mac adds missing PDF tables from the archived files (docs/ingestion.md).
 
 - **The site is down during the run.** The server has 2 GB of memory and the API uses most of it, so the API is stopped for the run, with 2 GB of extra swap on the data disk, and started again afterwards (Karim, 2026-12-15: try 2 GB first, upgrade to t4g.medium if a run fails). Expect 30 to 60 minutes a night.
 - **Forecast Explorer.** After the public index passes its checks, the forecasts step rebuilds the STEO values from archived workbooks. It writes checked JSON into the staged bundle and checks its digest again before activation. The manifest stays compatible with older API images. The API serves these files at `/api/forecasts/` from the same bundle it opened at startup. Restart the API after a manual rollback. An older bundle without forecasts hides the tab. A missing workbook archive blocks replacement of an existing forecast bundle.

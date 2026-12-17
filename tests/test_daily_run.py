@@ -27,7 +27,7 @@ from api.sources import latest_releases
 from scripts.daily import checkout, cli, report, run as daily
 from scripts.deploy import bundle
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_news, eia_steo, fed, ons
+from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_news, eia_steo, fed, ofgem, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
@@ -78,7 +78,7 @@ def article(day, slug, text):
 
 
 MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
-           "commons_library": commons_library}
+           "commons_library": commons_library, "ofgem": ofgem}
 
 
 class Collectors:
@@ -576,7 +576,26 @@ class SavedPages:
         return (SAMPLES / "boe_database" / f"{code}.csv").read_bytes()
 
 
-class SteoDailyTest(unittest.TestCase):
+def two_page_report(text):
+    from ctypes import c_ushort
+    import pypdfium2 as pdfium
+
+    # One page with native text and one blank page that would normally trigger OCR.
+    output = io.BytesIO()
+    with pdfium.PdfDocument.new() as doc:
+        page = doc.new_page(640, 480)
+        obj = pdfium.raw.FPDFPageObj_NewTextObj(doc, b"Helvetica", 12)
+        pdfium.raw.FPDFText_SetText(obj, (c_ushort * (len(text) + 1))(*map(ord, text)))
+        pdfium.raw.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 40, 240)
+        pdfium.raw.FPDFPage_InsertObject(page, obj)
+        page.gen_content()
+        page.close()
+        doc.new_page(640, 480).close()
+        doc.save(output)
+    return output.getvalue()
+
+
+class AttachmentDailyTest(unittest.TestCase):
     api = DailyRunTest.api
 
     def setUp(self):
@@ -587,27 +606,13 @@ class SteoDailyTest(unittest.TestCase):
             prepare_database(db)
 
     def test_steo_publishes_native_text_and_workbooks_then_the_mac_can_add_tables(self):
-        from ctypes import c_ushort
         from hashlib import sha256
-        import pypdfium2 as pdfium
         from scripts.ingestion import pdf, pdf_tables
         from tests.test_forecast_files import edition
         from tests.test_pdf_tables import document as parsed_tables
 
-        # One page with native text and one blank page that would normally trigger OCR.
-        output = io.BytesIO()
-        with pdfium.PdfDocument.new() as doc:
-            page = doc.new_page(640, 480)
-            obj = pdfium.raw.FPDFPageObj_NewTextObj(doc, b"Helvetica", 12)
-            text = "We expect Henry Hub prices to rise as demand increases."
-            pdfium.raw.FPDFText_SetText(obj, (c_ushort * (len(text) + 1))(*map(ord, text)))
-            pdfium.raw.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 40, 240)
-            pdfium.raw.FPDFPage_InsertObject(page, obj)
-            page.gen_content()
-            page.close()
-            doc.new_page(640, 480).close()
-            doc.save(output)
-        report = output.getvalue()
+        text = "We expect Henry Hub prices to rise as demand increases."
+        report = two_page_report(text)
         files = {
             "outlook.php": b"""<table><tr><td>January 2026</td><td>01/13/2026</td>
                 <td><a href="jan26.pdf">Report</a><a href="jan26_base.xlsx">Tables</a></td></tr></table>""",
@@ -661,6 +666,98 @@ class SteoDailyTest(unittest.TestCase):
             self.assertEqual(pdf_tables.extracted_pages(db, sha256(report).hexdigest()), {1, 2})
 
 
+    def test_ofgem_publishes_an_announcement_press_release_and_rate_files_then_defers_tables(self):
+        from openpyxl import Workbook
+        from scripts.ingestion import pdf
+        from scripts.retrieval.corpus import SearchFilters
+        from tests.test_pdf_tables import document as parsed_tables
+
+        listing = "energy-price-cap-default-tariff-levels"
+        quarter = "changes-energy-price-cap-between-1-january-and-31-march-2027"
+        report = two_page_report("The energy price cap includes electricity standing charges.")
+        book = Workbook()
+        book.active.append(["Standing charge", 42])
+        stream = io.BytesIO()
+        book.save(stream)
+        article = b"""<main><h1>Energy price cap</h1><time datetime="2026-11-25"></time>
+            <div class="c-wysiwyg"><p>New rates apply from January.</p></div></main>"""
+        files = {
+            listing: b"""<section><h2>1 January to 31 March 2027</h2>
+                <a href="/cap.pdf">Cap summary</a><a href="/rates.xlsx">Rate model</a></section>""",
+            quarter: article,
+            "sitemap.xml": b"<urlset><url><loc>https://www.ofgem.gov.uk/press-release/energy-price-cap</loc></url></urlset>",
+            "energy-price-cap": article, "cap.pdf": report, "rates.xlsx": stream.getvalue(),
+        }
+        self.enterContext(patch.object(ingestion_cli, "fetch", lambda url: files[url.split("/")[-1]]))
+        self.enterContext(patch.object(pdf, "_ocr_page", side_effect=AssertionError("server attempted OCR")))
+        self.assertIn("ofgem", daily.DAILY_SOURCES)
+
+        def collect(day=TODAY):
+            steps = daily.Steps(self.paths, sources=("ofgem",), today=day, embedder=FixedVectors(),
+                                summary_client=summary_client(), spend_cap=0.20,
+                                sanity_searches=[{"publisher": "ofgem", "query": "energy price cap"}])
+            with patch.object(ingestion_cli, "extract", side_effect=AssertionError("server attempted tables")):
+                return daily.run(steps)
+
+        first = collect(date(2026, 11, 25))
+        self.assertEqual(first["status"], "succeeded", first["steps"])
+        self.assertEqual(first["added"]["ofgem"]["documents"], 2)
+        self.assertEqual(first["added"]["ofgem"]["files"], 2)
+        self.assertEqual(first["coverage"]["ofgem"]["latest_release"], "2026-11-25")
+        with closing(sqlite3.connect(bundle.served(self.paths.bundle_root).corpus)) as db:
+            text = " ".join(row[0] for row in db.execute("SELECT text FROM passages"))
+            self.assertIn("electricity standing charges", text)
+            self.assertIn("Standing charge", text)
+
+        # A later link under the same announcement must survive a failed download and retry.
+        # The following run revisits the checkpoint date. A new file is not evidence from the previous day.
+        files[listing] = files[listing].replace(b"</section>", b'<a href="/late.xlsx">Breakdown</a></section>')
+        files["late.xlsx"] = stream.getvalue()
+        overlap = collect(date(2026, 11, 26))
+        self.assertEqual(overlap["status"], "succeeded", overlap["steps"])
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            self.assertIsNone(db.execute("SELECT published_on FROM document_metadata "
+                                         "WHERE canonical_url LIKE '%late.xlsx'").fetchone()[0])
+        del files["sitemap.xml"]
+        files[listing] = files[listing].replace(b"</section>", b'<a href="/extra.pdf">Update</a></section>')
+        bounded = ingestion_cli.refresh("ofgem", TODAY, TODAY, self.paths.archive, server=True)
+        self.assertEqual(bounded.files, 0)
+        files["extra.pdf"] = b"invalid"
+        self.assertEqual(collect()["status"], "failed")
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], overlap["version"])
+        files["extra.pdf"] = two_page_report("Updated gas rates for this quarter.")
+        book.active["B1"] = 43
+        updated = io.BytesIO()
+        book.save(updated)
+        files["rates.xlsx"] = updated.getvalue()
+        second = collect()
+        self.assertEqual(second["status"], "succeeded", second["steps"])
+        self.assertEqual(second["added"]["ofgem"]["files"], 2)
+        # Even if the public listing drops its links the Mac still holds each PDF in SQLite.
+        files[listing] = b"<section><h2>1 January to 31 March 2027</h2></section>"
+        del files["extra.pdf"], files["cap.pdf"], files["rates.xlsx"], files["late.xlsx"]
+        mac = self.paths.archive.parent.parent / "mac" / "archive.sqlite3"
+        mac.parent.mkdir()
+        with closing(sqlite3.connect(self.paths.archive)) as db, closing(sqlite3.connect(mac)) as copy:
+            self.assertEqual(db.execute("SELECT count(*) FROM pdf_table_pages").fetchone()[0], 0)
+            versions = db.execute("SELECT published_on FROM document_metadata WHERE canonical_url LIKE '%/rates.xlsx' "
+                                  "ORDER BY snapshot_id").fetchall()
+            self.assertEqual(versions, [("2026-11-25",), (None,)])
+            extra, published = db.execute(
+                "SELECT snapshot_id, published_on FROM document_metadata WHERE canonical_url LIKE '%extra.pdf'").fetchone()
+            self.assertIsNone(published)
+            self.assertEqual(db.execute("SELECT metadata_json->>'$.announced_on' FROM source_assets "
+                                        "WHERE url LIKE '%extra.pdf'").fetchone()[0], "2026-11-25")
+            db.backup(copy)
+        with closing(sqlite3.connect(bundle.served(self.paths.bundle_root).corpus)) as db:
+            self.assertIn(extra, SearchFilters("ofgem").snapshot_ids(db))
+            self.assertNotIn(extra, SearchFilters("ofgem", published_through="2026-11-25").snapshot_ids(db))
+        with patch.object(pdf, "parse_pdf", side_effect=lambda stream, pages, ocr: parsed_tables(pages[0])) as parse:
+            ingestion_cli.refresh("ofgem", None, TODAY, mac)
+            ingestion_cli.refresh("ofgem", None, TODAY, mac)
+        self.assertEqual(parse.call_count, 4)  # one native and one OCR page per report, once each
+
+
 class NewDailySourcesTest(unittest.TestCase):
     """The Bank of England Database and the Commons Library run with their real collectors on saved pages, through
     the server's licence gate, from no checkpoint and then from the one the first run leaves."""
@@ -672,7 +769,7 @@ class NewDailySourcesTest(unittest.TestCase):
         with closing(sqlite3.connect(archive)) as db:
             prepare_database(db)
         self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served")
-        for fake in Collectors(sources=("eia_news", "eia_steo", "ons", "bls", "fed")).patches():
+        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))
