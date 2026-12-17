@@ -4,7 +4,7 @@
   min-height: 44px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel);
   color: var(--ink); font: inherit; font-size: 16px;
 }
-.ledger .field:first-child { flex: 1 1 280px; }
+.ledger .field:first-child { flex: 1 1 280px; min-width: 0; }
 .ledger .overlays { margin: 16px 0; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
 .ledger .overlays summary { display: flex; align-items: center; min-height: 44px; padding: 0 16px; cursor: pointer; font-size: 15px; }
 .ledger .overlays .count { margin-left: 4px; color: var(--soft); }
@@ -32,3 +32,21 @@
   .ledger .forecast-errors td::before { content: attr(data-label); color: var(--soft); }
 }
 .ledger .reveal-note { margin: 0 0 8px; max-width: 70ch; font-size: 15px; color: var(--soft); }
+
+/* One horizon per column at full width, with its sample and dates next to its scores. */
+.ledger .accuracy { margin: 32px 0; padding-top: 24px; border-top: 1px solid var(--rule); }
+.accuracy-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.accuracy-heading h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.accuracy p { margin: 4px 0; color: var(--soft); font-size: 14px; }
+.accuracy > p { margin: 12px 0; max-width: 68ch; font-size: 15px; }
+.accuracy-bands { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.accuracy-band { border: 1px solid var(--rule); border-radius: 2px; padding: 16px; background: var(--panel);
+                 font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.accuracy-band h3 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+.accuracy-band dl { margin: 0 0 12px; border-block: 1px solid var(--rule); }
+.accuracy-band dt { margin-top: 12px; font-size: 14px; color: var(--soft); }
+.accuracy-band dd { margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+.accuracy-band strong { display: inline-block; margin-top: 8px; font-weight: 600; font-size: 14px;
+                        border-left: 3px solid var(--ink); padding-left: 8px; }
+@media (max-width: 1050px) { .accuracy-bands { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .accuracy-bands { grid-template-columns: minmax(0, 1fr); } }

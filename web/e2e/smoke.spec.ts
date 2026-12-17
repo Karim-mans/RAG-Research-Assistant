@@ -179,6 +179,7 @@ test("the chart prototype answers taps and the edition timeline", async ({ page 
 });
 
 test("the Forecast Explorer opens on the newest edition, overlays another, narrows the years and reveals what happened", async ({ page }, info) => {
+  if (info.project.name === "phone") await page.setViewportSize({ width: 375, height: 812 });
   await asVisitor(page, info, 7);
   await page.goto("/forecasts");
   await expect(page.getByRole("group", { name: "April 2026 edition, Henry Hub natural gas spot price, dollars per million Btu" })).toBeVisible();
@@ -198,6 +199,10 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   await expect(page.getByRole("img", { name: /^Outcome for March 2026: .*, as the April 2026 edition records it/ })).toBeAttached();
   await expect(page.getByRole("img", { name: /^Latest observation, .*, provisional$/ })).toBeAttached();
   await expect(page.getByRole("table", { name: "How far off the forecasts were" })).toBeVisible();
+  const accuracy = page.getByRole("region", { name: "Forecast accuracy" });
+  await expect(accuracy).toContainText("44.3 Bcf too high");
+  await accuracy.getByLabel("Score accuracy against").selectOption({ label: "First-reported outcome" });
+  await expect(accuracy).toContainText("3 distinct months");
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
