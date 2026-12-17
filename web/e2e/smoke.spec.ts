@@ -278,3 +278,21 @@ test("the peak label leaves electricity points underneath it selectable", async 
   await page.getByRole("button", { name: /^March 2026: .*forecast/ }).click();
   await expect(page.getByRole("region", { name: "Point details" })).toContainText("March 2026");
 });
+
+test("rewind an edition, check a revision and open its saved evidence", async ({ page }, info) => {
+  await asVisitor(page, info, 10);
+  await page.route("**/api/forecasts/report_2026_03.json", route =>
+    route.fulfill({ json: { "P2209.page-5.1": "Example from March" } }));
+  await page.goto("/forecasts?series=NGHHUUS&from=2026&to=2026&reveal=1");
+  await page.getByRole("slider", { name: "Edition timeline" }).press("ArrowLeft");
+  await expect(page.getByRole("combobox", { name: "Edition", exact: true })).toHaveValue("2026-03");
+  await expect(page.getByLabel("Reveal what happened")).not.toBeChecked();
+  await page.getByRole("button", { name: /Revision · April 2026/ }).click();
+  await expect(page.getByRole("region", { name: "Point details" })).toContainText("feb26_base.xlsx");
+  const passage = page.getByRole("button", { name: "Passage 1 · PDF p. 5" });
+  await passage.click();
+  await expect(page.getByRole("dialog")).toContainText("Example from March");
+  await page.keyboard.press("Escape");
+  await expect(passage).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

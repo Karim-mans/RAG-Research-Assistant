@@ -328,3 +328,72 @@ test("point details distinguish provisional observations from workbook outcomes"
   expect(panel).toHaveTextContent("natural-gas/pri/fut/data?frequency=daily");
   expect(panel).not.toHaveTextContent("Forecast minus outcome");
 });
+
+test("the timeline rewinds without hindsight and shows the next edition's three kinds of change", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  const slider = screen.getByRole("slider", { name: "Edition timeline" });
+  slider.focus();
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{ArrowRight}");
+  expect(slider).toHaveAttribute("aria-valuetext", "March 2026, released 10 March 2026");
+  expect(screen.getByLabelText("Reveal what happened")).not.toBeChecked();
+  expect(screen.queryByRole("region", { name: "Forecast accuracy" })).toBeNull();
+  expect(screen.queryByRole("img", { name: /Outcome for/ })).toBeNull();
+  const changes = screen.getByRole("region", { name: "Changes since February 2026" });
+  expect(changes).toHaveTextContent("Revision");
+  expect(changes).toHaveTextContent("Realisation");
+  expect(changes).toHaveTextContent("Correction");
+  await userEvent.click(screen.getByRole("button", { name: /Revision · April 2026/ }));
+  const panel = screen.getByRole("region", { name: "Point details" });
+  expect(panel).toHaveTextContent("3.571 − 3.686 = -0.115");
+  expect(panel).toHaveTextContent("feb26_base.xlsx · 2tab!R8");
+  expect(panel).not.toHaveTextContent("apr26_base.xlsx");
+});
+
+test("an absent edition stays on the timeline and never compares across the gap", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "RTEPGEN_US");
+  await screen.findByRole("group", { name: /Renewable generation/ });
+  await userEvent.selectOptions(screen.getByLabelText("Edition"), "2026-02");
+  expect(screen.getByRole("status")).toHaveTextContent("does not include");
+  expect(screen.queryByRole("group", { name: /edition,/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
+  expect(screen.getByText(/previous edition lacks/)).toBeVisible();
+});
+
+test("a report opens its own saved passage on demand and closes on rewind", async () => {
+  const load = vi.fn((name: string) => name === "report_2026_03.json"
+    ? Promise.resolve({ "P2209.page-5.1": "Example from March", "P2209.page-5.2": "A different paragraph" })
+    : fromFixtures(name));
+  render(<ForecastExplorerPage load={load} />);
+  await chart();
+  await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("link", { name: /March 2026 report/ })).toHaveAttribute(
+    "href", "https://www.eia.gov/outlooks/steo/archives/mar26.pdf");
+  await userEvent.click(screen.getByRole("button", { name: "Passage 1 · PDF p. 5" }));
+  expect(await screen.findByText("Example from March")).toBeVisible();
+  expect(load).toHaveBeenLastCalledWith("report_2026_03.json");
+  expect(screen.queryByText("A different paragraph")).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+  expect(screen.queryByRole("link", { name: /March 2026 report/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Passage 1 · PDF p. 5" }));
+  expect(await screen.findByText(/cannot be shown/)).toBeVisible();
+});
+
+test("rewinding outside the edition's coverage offers a way back to the chart", async () => {
+  const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+  const march = file.editions.find(e => e.edition === "2026-03")!;
+  march.values = march.values.filter(v => v.period < "2027-01");
+  render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2027");
+  await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+  expect(screen.getByText(/No values in these years/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
+  expect(await chart()).toHaveAccessibleName(/April 2026 edition/);
+});

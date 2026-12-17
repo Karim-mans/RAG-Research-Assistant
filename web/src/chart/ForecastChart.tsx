@@ -13,6 +13,7 @@ interface Props {
   editions: Edition[];
   /** Index of the edition in focus. */
   focus: number;
+  changedMonths?: string[];
   /** Indexes of the other editions whose forecasts are drawn behind it. */
   overlays: number[];
   showOutcome: boolean;
@@ -57,7 +58,7 @@ function useWidth(fallback = 720) {
 }
 
 export function ForecastChart({
-  editions, focus, overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
+  editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
   format = dollars, axis = (v) => `$${v}`, range,
 }: Props) {
   const [box, width] = useWidth();
@@ -75,6 +76,9 @@ export function ForecastChart({
   const observed = observations.filter((o) => shown(o.date.slice(0, 7)));
   const outcomePoints = within(given ?? outcomes(newest).map((p) => ({ month: p.month, value: p.value, edition: newest.id })));
   const revealed = showOutcome ? outcomePoints : [];
+  if (!drawn.some(e => e.points.some(p => shown(p.month))) && !revealed.length && !observed.length) {
+    return <p role="status">No values in these years. Choose another year range or edition.</p>;
+  }
   const top = Math.ceil(Math.max(
     ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...revealed.map((p) => p.value), ...observed.map((o) => o.value),
   ));
@@ -235,6 +239,12 @@ export function ForecastChart({
               if (near && targets.has(near.month)) onSelect(near.month);
             }}
           />
+          <g aria-hidden="true" pointerEvents="none">
+            {points.filter(p => p.index === focus && changedMonths.includes(p.month)).map(p => (
+              <circle key={p.month} cx={xOf(p.month)} cy={y(p.value)} r={narrow ? 4 : 6}
+                fill="none" stroke="var(--ink)" strokeWidth={1} />
+            ))}
+          </g>
           <g>
             {points.map((p) => (
               <circle

@@ -24,7 +24,7 @@ from scripts import gateway
 from scripts.ingestion.storage import ROOT, SCHEMA_VERSION, schema_version
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.index import archive_index
-from scripts.retrieval.keyword import open_keyword_index
+from scripts.retrieval.keyword import open_catalog, open_keyword_index
 
 from . import passages as report_passages
 from .file_format import check_files
@@ -97,7 +97,7 @@ def main(argv=None):
                         help="only find each edition's report passages, reusing and updating this cache")
     parser.add_argument("--paid", action="store_true", help="with --find-passages: make the paid searches")
     parser.add_argument("--index-archive", type=Path,
-                        help="with --find-passages: the archive whose search index to use (default: --db's)")
+                        help="with --find-passages or --passages: the archive whose search index to use (default: --db's)")
     args = parser.parse_args(argv)
     if args.check:
         if problems := check_files(args.check):
@@ -119,8 +119,12 @@ def main(argv=None):
         if args.files:
             built_at = args.built_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             cache = report_passages.read_cache(args.passages) if args.passages else {}
+            texts = {}
+            if cache.get("entries"):
+                with open_catalog(archive_index(args.index_archive or args.db).keywords) as (_, catalog):
+                    texts = report_passages.report_texts(catalog, cache)
             write_files(db, args.files, built_at=built_at, passages=report_passages.edition_passages(cache),
-                        reports=report_passages.report_links(cache))
+                        reports=report_passages.report_links(cache), texts=texts)
     editions = report["editions"] or ["-"]
     print(f"{report['rows']} values from {len(report['editions'])} editions ({editions[0]} to {editions[-1]})")
     for edition, code in report["missing"]:

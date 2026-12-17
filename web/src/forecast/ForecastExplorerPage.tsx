@@ -1,8 +1,10 @@
+import { EditionReport } from "./EditionReport";
 // The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
 // editions' forecasts drawn behind it on request. Everything comes from the ready-made forecast files
 // (docs/forecast-files.md); nothing here calls a model.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
+import { EditionTimeline, EditionChanges } from "./EditionTimeline";
 import { AccuracyPanel } from "./AccuracyPanel";
 import { readView, resolveView, viewAddress } from "./explorerView";
 import { PointDetails } from "./PointDetails";
@@ -48,7 +50,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
     };
   }, [entry, load]);
 
-  const resolved = file && entry?.id === file.series.id ? resolveView(requested, file) : null;
+  const resolved = file && index && entry?.id === file.series.id ? resolveView(requested, file, index.editions) : null;
   const available = resolved?.years ?? [];
   const view = resolved?.view;
   const address = view && viewAddress(view);
@@ -60,11 +62,18 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   }, [address]);
 
   const editions = file ? file.editions.map(asChartEdition) : [];
+  const stop = index?.editions.findIndex(e => e.edition === view?.edition) ?? -1;
+  const previous = index?.editions[stop - 1]?.edition;
   const focus = editions.findIndex(e => e.id === view?.edition);
   const units = file ? unitFormat(file.series.unit) : null;
   const { from, to, overlays, revealed, point: selected } = view ?? requested;
   const range = { from: `${from}-01`, through: `${to}-12` };
-  const outcomes = file ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
+  function move(edition: string) {
+    if (view) setView({ ...view, edition, revealed: false, first: false, overlays: [] });
+  }
+  const changes = file?.changes.filter(c => c.to_edition === view?.edition && c.from_edition === previous &&
+    c.period >= range.from && c.period <= range.through) ?? [];
+  const outcomes = file && revealed ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
 
   return (
     <div className="ledger">
@@ -97,8 +106,8 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                 <>
                   <label className="field">
                     Edition
-                    <select value={view.edition ?? ""} onChange={e => setView({ ...view, edition: e.target.value, revealed: false, first: false })}>
-                      {editions.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+                    <select value={view.edition ?? ""} onChange={e => move(e.target.value)}>
+                      {index.editions.map(e => <option key={e.edition} value={e.edition}>{monthName(e.edition)}</option>)}
                     </select>
                   </label>
                   <YearPicker label="From" value={view.from} years={available.filter(y => y <= view.to)}
@@ -108,10 +117,15 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                 </>
               )}
             </div>
-            {view && file && units && focus >= 0 ? (
+            {view && stop >= 0 && <EditionTimeline editions={index.editions} current={stop} onChange={move} />}
+            {view && stop >= 0 && focus < 0 ? (
+              <p role="status">This edition does not include {entry?.label}. Choose a different edition.</p>
+            ) : view && file && units && focus >= 0 ? (
               <>
                 <ForecastChart
+                  key={"chart-" + file.series.id + view.edition}
                   editions={editions}
+                  changedMonths={changes.map(c => c.period)}
                   focus={focus}
                   overlays={editions.flatMap((e, i) => (overlays.includes(e.id) ? [i] : []))}
                   showOutcome={revealed}
@@ -141,9 +155,14 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   Reveal what happened
                 </label>
                 {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} />}
+                {previous && (file.editions.some(e => e.edition === previous) ? (
+                  <EditionChanges previous={previous} changes={changes} unit={file.series.unit}
+                    selected={selected} onSelect={point => setView({ ...view, point })} />
+                ) : <p>No comparison available. The previous edition lacks this series.</p>)}
                 {selected && (
                   <PointDetails file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
                 )}
+                <EditionReport key={file.series.id + view.edition} edition={file.editions[focus]} load={load} />
                 {focus > 0 && <Overlays
                   editions={editions.slice(0, focus)}
                   chosen={overlays}

@@ -10,6 +10,9 @@ type Props = {
 };
 
 export function PointDetails({ file, month, focus, overlays, revealed }: Props) {
+  const change = file.changes.find(c => c.period === month && c.to_edition === focus.edition);
+  const previous = change && file.editions.find(e => e.edition === change.from_edition);
+  const prior = previous?.values.find(v => v.period === month);
   const comparisons = file.editions.filter(e => overlays.includes(e.edition) &&
     (!e.history_through || month >= e.history_through));
   const observations = revealed ? file.latest_observations.filter(o => o.date.startsWith(month)) : [];
@@ -29,6 +32,12 @@ export function PointDetails({ file, month, focus, overlays, revealed }: Props) 
             <h3>{monthName(edition.edition)} edition · {history ? "history" : "forecast"}</h3>
             <p>{point.value} {file.series.unit} · released {dayName(edition.released_on)}</p>
             <Workbook edition={edition} cell={point.cell} />
+            {edition === focus && change && previous && prior && (
+              <div>
+                <p>Change since {monthName(previous.edition)} · {point.value} − {prior.value} = {change.size} {file.series.unit}</p>
+                <Workbook edition={previous} cell={prior.cell} />
+              </div>
+            )}
             {error && (
               <>
                 <Working label="Latest outcome" file={file} month={month} forecast={point.value} score={error.latest} />
