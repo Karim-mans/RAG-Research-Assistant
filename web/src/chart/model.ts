@@ -33,6 +33,11 @@ export function monthName(month: string, style: "long" | "short" = "long") {
   return new Date(`${month}-15T00:00:00Z`).toLocaleString("en-GB", { month: style, year: "numeric", timeZone: "UTC" });
 }
 
+/** "1 April 2026" from "2026-04-01". */
+export function dayName(day: string) {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
 export function dollars(value: number) {
   return `$${value.toFixed(2)}`;
 }

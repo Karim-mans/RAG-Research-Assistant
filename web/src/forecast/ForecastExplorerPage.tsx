@@ -4,9 +4,9 @@
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
-import { monthName } from "../chart/model";
-import type { Edition } from "../chart/types";
-import type { ForecastIndex, ForecastSeriesFile, SeriesEdition } from "./types";
+import { dayName, monthName } from "../chart/model";
+import type { Edition, Outcome as ChartOutcome } from "../chart/types";
+import type { ForecastIndex, ForecastSeriesFile, Outcome, Scored, SeriesEdition } from "./types";
 import "../chart/chart.css";
 import "./explorer.css";
 
@@ -28,6 +28,8 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   // Overlaid editions by their month, so a choice survives a change of series that has the same editions.
   const [overlays, setOverlays] = useState<string[]>([]);
   // The years chosen for the time range; null is the first or last year the series has.
+  // Outcomes, latest observations and forecast errors stay hidden until the visitor asks to see what happened.
+  const [revealed, setRevealed] = useState(false);
   const [years, setYears] = useState<{ from: string | null; to: string | null }>({ from: null, to: null });
 
   useEffect(() => {
@@ -102,7 +104,13 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   editions={editions}
                   focus={focus}
                   overlays={editions.flatMap((e, i) => (overlays.includes(e.id) ? [i] : []))}
-                  showOutcome={false}
+                  showOutcome={revealed}
+                  outcomes={file.outcomes.map(asChartOutcome)}
+                  observations={revealed ? file.latest_observations : []}
+                  error={(edition, month) => {
+                    const scored = file.errors.find((e) => e.edition === edition && e.period === month);
+                    return scored ? signedError(scored.latest, units.format) : null;
+                  }}
                   unit={`${file.series.label}, ${file.series.unit}`}
                   selected={selected}
                   onSelect={setSelected}
@@ -110,12 +118,30 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   axis={units.axis}
                   range={{ from: `${from}-01`, through: `${to}-12` }}
                 />
-                <ChartKey marks={overlays.length > 0 ? ["history", "forecast", "earlier", "edition-marker"] : ["history", "forecast", "edition-marker"]} />
+                <ChartKey
+                  marks={[
+                    "history", "forecast", ...(overlays.length > 0 ? ["earlier" as const] : []),
+                    ...(revealed ? ["outcome" as const] : []),
+                    ...(revealed && file.latest_observations.length > 0 ? ["observed" as const] : []), "edition-marker",
+                  ]}
+                />
+                <label className="toggle">
+                  <input type="checkbox" checked={revealed} onChange={(e) => setRevealed(e.target.checked)} />
+                  Reveal what happened
+                </label>
                 <Overlays
                   editions={editions.filter((_, i) => i !== focus)}
                   chosen={overlays}
                   onChange={setOverlays}
                 />
+                {revealed && (
+                  <ForecastErrors
+                    file={file}
+                    editions={[file.updated.edition, ...overlays].filter((id): id is string => id !== null)}
+                    range={{ from: `${from}-01`, through: `${to}-12` }}
+                    format={units.format}
+                  />
+                )}
                 <DataStamp index={index} file={file} />
               </>
             ) : (
@@ -177,6 +203,85 @@ function asChartEdition(edition: SeriesEdition): Edition {
   };
 }
 
+// Each forecast of the editions drawn that has an outcome, with its error as the file gives it: against the latest
+// outcome, and against the first-reported one where that differs. Latest observations are never scored.
+function ForecastErrors({ file, editions, range, format }: {
+  file: ForecastSeriesFile;
+  editions: string[];
+  range: { from: string; through: string };
+  format: (value: number) => string;
+}) {
+  const rows = file.errors.filter(
+    (e) => editions.includes(e.edition) && e.period >= range.from && e.period <= range.through,
+  );
+  if (rows.length === 0) {
+    return <p className="no-errors">No forecast drawn has an outcome yet. Compare with earlier editions to see how far off they were.</p>;
+  }
+  const valueOf = (edition: string, period: string) =>
+    file.editions.find((e) => e.edition === edition)!.values.find((v) => v.period === period)!.value;
+  const signed = (scored: Scored) => signedError(scored, format);
+  return (
+    // Focusable so a keyboard can scroll it should it ever be wider than the page.
+    <div className="error-table" tabIndex={0} role="region" aria-label="Forecast errors">
+      <table className="forecast-errors">
+        <caption>How far off the forecasts were</caption>
+        <thead>
+          <tr>
+            <th scope="col">Edition</th>
+            <th scope="col">Target month</th>
+            <th scope="col">Months ahead</th>
+            <th scope="col">Forecast</th>
+            <th scope="col">What happened</th>
+            <th scope="col">Error (forecast minus outcome)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const outcome = asChartOutcome(file.outcomes.find((o) => o.period === row.period)!);
+            const first = outcome.firstReported;
+            return (
+              <tr key={`${row.edition} ${row.period}`}>
+                <th scope="row">{`${monthName(row.edition)} edition`}</th>
+                <td data-label="Target month">{monthName(row.period)}</td>
+                <td data-label="Months ahead">{row.horizon}</td>
+                <td data-label="Forecast">{format(valueOf(row.edition, row.period))}</td>
+                <td data-label="What happened">
+                  {`${format(outcome.value)}, ${monthName(outcome.edition)} edition`}
+                  {first && `; first reported ${format(first.value)}, ${monthName(first.edition)} edition`}
+                </td>
+                <td data-label="Error">
+                  {signed(row.latest)}
+                  {first && `; against first reported ${signed(row.first_reported)}`}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** "+$0.13 (+3.4%)": forecast minus outcome, positive when the forecast was too high. */
+function signedError(scored: Scored, format: (value: number) => string) {
+  const sign = scored.error > 0 ? "+" : scored.error < 0 ? "−" : "";
+  const share = scored.percentage_error === null ? "" : ` (${sign}${Math.abs(scored.percentage_error).toFixed(1)}%)`;
+  return `${sign}${format(Math.abs(scored.error))}${share}`;
+}
+
+// The latest outcome, with the first-reported one where it differs by more than a rewrite of the same value's last
+// digits (the files' own tolerance for an unchanged value, docs/forecast-files.md).
+function asChartOutcome(outcome: Outcome): ChartOutcome {
+  const { latest, first_reported: first } = outcome;
+  const differs = Math.abs(first.value - latest.value) > 1e-7 * Math.abs(latest.value);
+  return {
+    month: outcome.period,
+    value: latest.value,
+    edition: latest.edition,
+    ...(differs ? { firstReported: { value: first.value, edition: first.edition } } : {}),
+  };
+}
+
 // Prices in dollars and cents; quantities with one decimal and a short unit, so a tooltip fits on a phone.
 const SHORT_UNITS: Record<string, string> = { "billion kilowatthours": "billion kWh", "billion cubic feet": "Bcf" };
 
@@ -188,19 +293,13 @@ function unitFormat(unit: string) {
   return { format: (v: number) => `${number(v)} ${SHORT_UNITS[unit] ?? unit}`, axis: number };
 }
 
-function longDate(day: string) {
-  return new Date(`${day.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", {
-    day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
-  });
-}
-
 function DataStamp({ index, file }: { index: ForecastIndex; file: ForecastSeriesFile }) {
   const newest = index.editions.find((e) => e.edition === file.updated.edition);
   const edition = file.updated.edition ? ` from the ${monthName(file.updated.edition)} edition` : "";
-  const released = newest ? ` (released ${longDate(newest.released_on)})` : "";
+  const released = newest ? ` (released ${dayName(newest.released_on)})` : "";
   return (
     <p className="data-stamp">
-      {`Data built ${longDate(index.built_at)}, ${index.built_at.slice(11, 16)} UTC,${edition}${released}.`}
+      {`Data built ${dayName(index.built_at.slice(0, 10))}, ${index.built_at.slice(11, 16)} UTC,${edition}${released}.`}
     </p>
   );
 }

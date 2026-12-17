@@ -6,8 +6,8 @@ import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
-import { dollars, kind, lines, monthName, outcomes } from "./model";
-import type { Edition, Observation } from "./types";
+import { dayName, dollars, kind, lines, monthName, outcomes } from "./model";
+import type { Edition, Observation, Outcome } from "./types";
 
 interface Props {
   editions: Edition[];
@@ -16,6 +16,10 @@ interface Props {
   /** Indexes of the other editions whose forecasts are drawn behind it. */
   overlays: number[];
   showOutcome: boolean;
+  /** What happened; by default the newest edition's history. */
+  outcomes?: Outcome[];
+  /** A forecast's error against its outcome, written out, or null where it has none; shown once revealed. */
+  error?: (edition: string, month: string) => string | null;
   /** Provisional values after the newest edition's history; none in the prototype's sample. */
   observations?: Observation[];
   /** Names the series and its unit, for screen readers. */
@@ -53,7 +57,7 @@ function useWidth(fallback = 720) {
 }
 
 export function ForecastChart({
-  editions, focus, overlays, showOutcome, observations = [], unit, selected, onSelect,
+  editions, focus, overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
   format = dollars, axis = (v) => `$${v}`, range,
 }: Props) {
   const [box, width] = useWidth();
@@ -67,9 +71,13 @@ export function ForecastChart({
   const innerWidth = width - MARGIN.left - MARGIN.right;
   const innerHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
   const overlaid = overlays.filter((i) => i !== focus && editions[i]);
-  const drawn = [edition, ...overlaid.map((i) => editions[i]), ...(showOutcome ? [newest] : [])];
+  const drawn = [edition, ...overlaid.map((i) => editions[i])];
   const observed = observations.filter((o) => shown(o.date.slice(0, 7)));
-  const top = Math.ceil(Math.max(...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...observed.map((o) => o.value)));
+  const outcomePoints = within(given ?? outcomes(newest).map((p) => ({ month: p.month, value: p.value, edition: newest.id })));
+  const revealed = showOutcome ? outcomePoints : [];
+  const top = Math.ceil(Math.max(
+    ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...revealed.map((p) => p.value), ...observed.map((o) => o.value),
+  ));
   const x = scaleLinear({ domain: [0, months.length - 1], range: [0, innerWidth] });
   const y = scaleLinear({ domain: [0, top], range: [innerHeight, 0], nice: true });
   const xOf = (month: string) => x(months.indexOf(month));
@@ -123,7 +131,6 @@ export function ForecastChart({
   const tipEdition = current && editions[current.index];
   const tip = current && tipEdition && within(tipEdition.points).find((p) => p.month === current.month);
   const yTicks = y.ticks(narrow ? 4 : 5);
-  const outcomePoints = within(outcomes(newest));
   const peak = outcomePoints.reduce((a, b) => (b.value > a.value ? b : a), outcomePoints[0]);
   // In the newest edition the outcome is its own history: drawing both would hide the outcome under the history line.
   const latest = focus === editions.length - 1;
@@ -131,7 +138,15 @@ export function ForecastChart({
     <g className="outcome-line">
       <LinePath className="outcome" data={outcomePoints} {...at} />
       {outcomePoints.map((p) => (
-        <circle key={p.month} className="outcome-dot" cx={xOf(p.month)} cy={y(p.value)} r={narrow ? 1.75 : 2.5} />
+        <circle
+          key={p.month}
+          className="outcome-dot"
+          cx={xOf(p.month)}
+          cy={y(p.value)}
+          r={narrow ? 1.75 : 2.5}
+          role="img"
+          aria-label={outcomeLabel(p, format)}
+        />
       ))}
     </g>
   );
@@ -139,9 +154,11 @@ export function ForecastChart({
   const radius = narrow ? 2 : 3;
   const calloutText = peak ? `${format(peak.value)} in ${monthName(peak.month)}` : "";
   const callout = peak ? calloutBox(xOf(peak.month), y(peak.value), innerWidth, calloutText) : null;
+  const tipError = tip && tipEdition && showOutcome ? error?.(tipEdition.id, tip.month) ?? null : null;
   const tipLines = tip && tipEdition ? tooltipLines(
     `${monthName(tip.month, "short")}: ${format(tip.value)}`,
     `${kind(tipEdition, tip.month)} in ${monthName(tipEdition.id, "short")} edition`,
+    tipError && `error ${tipError}`,
     innerWidth,
   ) : null;
   const tipBox = tip && tipLines ? placeTooltip(xOf(tip.month), y(tip.value), innerWidth, innerHeight, tipLines, showOutcome ? callout : null) : null;
@@ -188,7 +205,7 @@ export function ForecastChart({
               key={o.date}
               className="observed"
               d={`M${xOfDay(o.date)},${y(o.value) - 5}l5,5l-5,5l-5,-5z`}
-              aria-label={`Latest observation ${o.date}: ${format(o.value)}`}
+              aria-label={`Latest observation, ${dayName(o.date)}: ${format(o.value)}, provisional`}
               role="img"
             />
           ))}
@@ -246,16 +263,24 @@ export function ForecastChart({
   );
 }
 
+function outcomeLabel(outcome: Outcome, format: (value: number) => string) {
+  const first = outcome.firstReported;
+  const earlier = first ? `; first reported as ${format(first.value)} in the ${monthName(first.edition)} edition` : "";
+  return `Outcome for ${monthName(outcome.month)}: ${format(outcome.value)}, as the ${monthName(outcome.edition)} edition records it${earlier}`;
+}
+
 interface Box { left: number; top: number; right: number; bottom: number }
 
 const TIP_HEIGHT = 28;
 const TIP_LINE = 18;
 const TIP_CHAR = 7.2;
 
-// "Mar 2027: $4.52, forecast in Apr 2026 edition" on one line where it fits, else value and edition on two.
-function tooltipLines(value: string, mark: string, width: number) {
-  const one = `${value}, ${mark}`;
-  return one.length * TIP_CHAR + 16 <= width ? [one] : [value, mark[0].toUpperCase() + mark.slice(1)];
+// "Mar 2027: $4.52, forecast in Apr 2026 edition" (and its error, once revealed) on one line where it fits, else a
+// line for each part.
+function tooltipLines(value: string, mark: string, error: string | null, width: number) {
+  const parts = [value, mark, ...(error ? [error] : [])];
+  const one = parts.join(", ");
+  return one.length * TIP_CHAR + 16 <= width ? [one] : parts.map((part) => part[0].toUpperCase() + part.slice(1));
 }
 
 function overlaps(a: Box, b: Box) {

@@ -16,7 +16,7 @@ test("draws a latest observation as its own mark, apart from the outcome line", 
       onSelect={() => {}}
     />,
   );
-  expect(screen.getByRole("img", { name: "Latest observation 2026-11-20: $4.10" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Latest observation, 20 November 2026: $4.10, provisional" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "November 2026 edition, dollars per million Btu" })).toBeInTheDocument();
 });
 
@@ -79,4 +79,15 @@ test("in the newest edition the outcome line is not hidden under the history it 
   const { container } = render(chart(HENRY_HUB.length - 1, null));
   expect(container.querySelector("path.outcome")).toBeInTheDocument();
   expect(container.querySelector("path.history")).not.toBeInTheDocument();
+});
+
+test("a revealed point's tooltip gives its forecast error, and a point without an outcome gives none", () => {
+  const error = (edition: string, month: string) => (edition === "2026-01" && month === "2026-03" ? "+$0.13 (+3.4%)" : null);
+  const props = { editions: HENRY_HUB, focus: 1, overlays: [], unit: "dollars per million Btu", onSelect: () => {}, error };
+  const { rerender } = render(<ForecastChart {...props} showOutcome selected="2026-03" />);
+  expect(screen.getByText("Mar 2026: $2.87, forecast in Jan 2026 edition, error +$0.13 (+3.4%)")).toBeInTheDocument();
+  rerender(<ForecastChart {...props} showOutcome={false} selected="2026-03" />);
+  expect(screen.getByText("Mar 2026: $2.87, forecast in Jan 2026 edition")).toBeInTheDocument();
+  rerender(<ForecastChart {...props} showOutcome selected="2026-04" />);
+  expect(screen.getByText(/^Apr 2026: \$[\d.]+, forecast in Jan 2026 edition$/)).toBeInTheDocument();
 });

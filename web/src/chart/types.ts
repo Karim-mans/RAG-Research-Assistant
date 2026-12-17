@@ -27,6 +27,16 @@ export interface SampleEdition extends Edition {
   modelled: string;
 }
 
+/** What happened in a target period: the value recorded as history by the edition named, the newest to record it;
+ * where an earlier edition first reported another value, that one too. */
+export interface Outcome {
+  month: string;
+  value: number;
+  /** The recording edition's month, as YYYY-MM. */
+  edition: string;
+  firstReported?: { value: number; edition: string };
+}
+
 /** A provisional value from the publisher's data service for a period no edition has recorded yet. */
 export interface Observation {
   /** The day observed, as YYYY-MM-DD. */

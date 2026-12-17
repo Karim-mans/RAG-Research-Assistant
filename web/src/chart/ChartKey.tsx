@@ -4,6 +4,7 @@ const NAMES = {
   forecast: "Forecast",
   earlier: "Earlier editions",
   outcome: "What happened",
+  observed: "Latest observed (provisional)",
   "edition-marker": "Edition’s last month of history",
 };
 
@@ -15,7 +16,11 @@ export function ChartKey({ marks }: { marks: Mark[] }) {
       {marks.map((mark) => (
         <li key={mark}>
           <svg width="28" height="10" aria-hidden="true">
-            <line className={mark} x1="0" x2="28" y1="5" y2="5" />
+            {mark === "observed" ? (
+              <path className="observed" d="M14,1l4,4l-4,4l-4,-4z" />
+            ) : (
+              <line className={mark} x1="0" x2="28" y1="5" y2="5" />
+            )}
           </svg>
           {NAMES[mark]}
         </li>

@@ -178,7 +178,7 @@ test("the chart prototype answers taps and the edition timeline", async ({ page 
   await expect(page.getByRole("contentinfo")).toHaveCount(1);
 });
 
-test("the Forecast Explorer opens on the newest edition, overlays another and narrows the years", async ({ page }, info) => {
+test("the Forecast Explorer opens on the newest edition, overlays another, narrows the years and reveals what happened", async ({ page }, info) => {
   await asVisitor(page, info, 7);
   await page.goto("/forecasts");
   await expect(page.getByRole("group", { name: "April 2026 edition, Henry Hub natural gas spot price, dollars per million Btu" })).toBeVisible();
@@ -193,6 +193,11 @@ test("the Forecast Explorer opens on the newest edition, overlays another and na
   // A tap shows the value; nothing spills sideways on a phone.
   await page.getByRole("button", { name: "April 2026: 2,917 Bcf, forecast" }).click();
   await expect(page.getByText("Apr 2026: 2,917 Bcf")).toBeVisible();
+  // Revealing what happened draws the outcomes and the latest observation, and the overlaid edition's errors.
+  await page.getByRole("checkbox", { name: "Reveal what happened" }).check();
+  await expect(page.getByRole("img", { name: /^Outcome for March 2026: .*, as the April 2026 edition records it/ })).toBeAttached();
+  await expect(page.getByRole("img", { name: /^Latest observation, .*, provisional$/ })).toBeAttached();
+  await expect(page.getByRole("table", { name: "How far off the forecasts were" })).toBeVisible();
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
