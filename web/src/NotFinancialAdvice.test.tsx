@@ -1,8 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { App } from "./App";
-import { SharedAnswerPage } from "./SharedAnswerPage";
-import { SourcesPage } from "./SourcesPage";
+import { Site } from "./Site";
 
 // Every page that shows an answer, and the Sources page, says the answers are not financial advice.
 
@@ -33,7 +31,7 @@ test("a fresh answer carries the not-financial-advice line", async () => {
   // The first page also asks for its worked example; this test has none.
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     url === "/api/example" ? reply(404, { status: "not_found" }) : ask(url, init));
-  render(<App />);
+  render(<Site path="/" />);
   await userEvent.type(screen.getByLabelText(/your question/i), answer.question);
   await userEvent.click(screen.getByRole("button", { name: /ask/i }));
   expect(await screen.findByText("Stocks rose 5%.")).toBeInTheDocument();
@@ -42,13 +40,13 @@ test("a fresh answer carries the not-financial-advice line", async () => {
 
 test("a shared answer opened from its link carries the not-financial-advice line", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...answer, id: "ask-1" })));
-  render(<SharedAnswerPage id="ask-1" />);
+  render(<Site path="/answers/ask-1" />);
   expect(await screen.findByText("Stocks rose 5%.")).toBeInTheDocument();
   expectAdviceLine();
 });
 
 test("the Sources page carries the not-financial-advice line", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { sources: [] })));
-  render(<SourcesPage />);
+  render(<Site path="/sources" />);
   expectAdviceLine();
 });
