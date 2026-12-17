@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { App } from "./App";
+import { Site } from "./Site";
 import { SourcesPage } from "./SourcesPage";
 
 function reply(status: number, body: unknown) {
@@ -52,6 +52,6 @@ test("says so when the list cannot be loaded", async () => {
 });
 
 test("the question page links to the Sources page", () => {
-  render(<App />);
-  expect(screen.getByRole("link", { name: "Sources" })).toHaveAttribute("href", "/sources");
+  render(<Site path="/" />);
+  for (const link of screen.getAllByRole("link", { name: "Sources" })) expect(link).toHaveAttribute("href", "/sources");
 });

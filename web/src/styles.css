@@ -1,5 +1,9 @@
 /* One narrow column that reads on a phone first. */
 * { box-sizing: border-box; }
+/* Design tokens from docs/design-system.md, light theme. Pages move onto them, and dark values arrive, as each page is
+   restyled; until then only the navigation bar uses them. */
+:root { --panel: #ffffff; --ink: #1b1f24; --rule: #c9ced6; --band: #174a7c; --focus: #2f6fb2;
+        --font: "Public Sans", system-ui, sans-serif; --gutter: clamp(16px, 4vw, 40px); }
 body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1d1d1f; background: #fafafa; }
 main { max-width: 44rem; margin: 0 auto; padding: 1rem; }
 h1 { font-size: 1.4rem; overflow-wrap: anywhere; }
@@ -21,7 +25,8 @@ blockquote { margin: 0.25rem 0 0.5rem; padding-left: 0.75rem; border-left: 3px s
 .sources p { margin: 0.25rem 0; }
 .sources a, .credit { overflow-wrap: anywhere; }
 .share { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.site-footer { margin-top: 2rem; font-size: 0.9rem; color: #555; }
+/* The footer sits below every page, outside its column, so it keeps the column's width itself. */
+.site-footer { max-width: 44rem; margin: 2rem auto 0; padding: 0 1rem 1rem; font-size: 0.9rem; color: #555; }
 .shared-answers { padding-left: 1.25rem; }
 .shared-answers > li { margin-bottom: 0.5rem; }
 .shared-answers a { overflow-wrap: anywhere; }
@@ -70,4 +75,27 @@ button.link { background: none; border: none; padding: 0; color: #0b5cad; text-d
 @media (max-width: 40rem) {
   .viewer-backdrop { padding: 0; }
   .viewer { max-width: none; height: 100%; border-radius: 0; }
+}
+
+/* The navigation bar: the site name on the left, the tabs on the right, the current tab underlined in the band blue.
+   Below 1060 px the tabs sit behind the Menu button and open as a full-width list. */
+.site-nav { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+            padding: 0 var(--gutter); background: var(--panel); border-bottom: 1px solid var(--rule);
+            font-family: var(--font); }
+.site-name { padding: 12px 0; color: var(--ink); font-weight: 800; text-decoration: none; }
+.site-nav ul { display: flex; margin: 0; padding: 0; list-style: none; }
+.site-nav ul a { display: flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--ink);
+                 font-weight: 600; font-size: 15px; text-decoration: none; border-bottom: 3px solid transparent; }
+.site-nav ul a[aria-current="page"] { border-bottom-color: var(--band); }
+.site-nav a:focus-visible, .menu-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.menu-button { display: none; }
+@media (max-width: 1059.98px) {
+  .menu-button { display: block; min-height: 44px; padding: 0 16px; background: none; color: var(--ink);
+                 border: 1px solid var(--rule); border-radius: 2px; font-weight: 600; }
+  .site-nav ul { display: none; }
+  .site-nav ul.open { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; display: block;
+                      padding: 8px var(--gutter); background: var(--panel); border-bottom: 1px solid var(--rule);
+                      box-shadow: 0 8px 16px rgb(0 0 0 / 0.12); }
+  .site-nav ul.open a { border-bottom: none; border-left: 3px solid transparent; }
+  .site-nav ul.open a[aria-current="page"] { border-left-color: var(--band); }
 }

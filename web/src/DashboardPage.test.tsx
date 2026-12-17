@@ -1,9 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { App } from "./App";
 import { DashboardPage } from "./DashboardPage";
-import { SharedAnswersPage } from "./SharedAnswersPage";
-import { SourcesPage } from "./SourcesPage";
+import { Site } from "./Site";
 
 function reply(status: number, body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -112,8 +110,8 @@ test("a refused password shows no figures and says so", async () => {
 
 test("no page of the public site links to the dashboard", () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { sources: [], answers: [] })));
-  for (const page of [<App />, <SourcesPage />, <SharedAnswersPage />]) {
-    const { unmount } = render(page);
+  for (const path of ["/", "/sources", "/answers"]) {
+    const { unmount } = render(<Site path={path} />);
     const links = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
     expect(links.some((href) => href?.includes("dashboard"))).toBe(false);
     unmount();
