@@ -4,14 +4,14 @@ import type { Edition, Point } from "./types";
 export type Kind = "history" | "forecast";
 
 export function kind(edition: Edition, month: string): Kind {
-  return month <= edition.lastHistory ? "history" : "forecast";
+  return edition.lastHistory !== null && month <= edition.lastHistory ? "history" : "forecast";
 }
 
 /** The edition's history and forecast lines; the forecast starts at the last historical month so the two join. */
 export function lines(edition: Edition) {
   return {
-    history: edition.points.filter((p) => p.month <= edition.lastHistory),
-    forecast: edition.points.filter((p) => p.month >= edition.lastHistory),
+    history: edition.points.filter((p) => kind(edition, p.month) === "history"),
+    forecast: edition.points.filter((p) => edition.lastHistory === null || p.month >= edition.lastHistory),
   };
 }
 

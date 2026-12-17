@@ -4,12 +4,12 @@ import { useState } from "react";
 import { ForecastChart } from "./ForecastChart";
 import { dollars, forecastError, kind, monthName, outcomes } from "./model";
 import { HENRY_HUB } from "./sample";
-import type { Edition } from "./types";
+import type { SampleEdition } from "./types";
 import "./chart.css";
 
 const UNIT = "Henry Hub spot price, dollars per MMBtu";
 
-export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Edition[] }) {
+export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: SampleEdition[] }) {
   const [focus, setFocus] = useState(1);
   const [showEarlier, setShowEarlier] = useState(true);
   const [showOutcome, setShowOutcome] = useState(false);
@@ -29,7 +29,7 @@ export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Editio
         <ForecastChart
           editions={editions}
           focus={focus}
-          showEarlier={showEarlier}
+          overlays={showEarlier ? editions.map((_, i) => i).filter((i) => i < focus) : []}
           showOutcome={showOutcome}
           unit={UNIT}
           selected={selected}
@@ -57,7 +57,7 @@ export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Editio
   );
 }
 
-function EditionTimeline({ editions, focus, onChange }: { editions: Edition[]; focus: number; onChange: (i: number) => void }) {
+function EditionTimeline({ editions, focus, onChange }: { editions: SampleEdition[]; focus: number; onChange: (i: number) => void }) {
   return (
     <div className="timeline">
       <label htmlFor="edition">
@@ -90,7 +90,7 @@ function EditionTimeline({ editions, focus, onChange }: { editions: Edition[]; f
   );
 }
 
-function PointDetails({ edition, newest, month }: { edition: Edition; newest: Edition; month: string | null }) {
+function PointDetails({ edition, newest, month }: { edition: SampleEdition; newest: SampleEdition; month: string | null }) {
   const point = edition.points.find((p) => p.month === month);
   const error = month ? forecastError(edition, month, newest) : null;
   const outcome = outcomes(newest).find((p) => p.month === month);

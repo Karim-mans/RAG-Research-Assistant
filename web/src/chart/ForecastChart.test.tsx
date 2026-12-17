@@ -8,7 +8,7 @@ test("draws a latest observation as its own mark, apart from the outcome line", 
     <ForecastChart
       editions={HENRY_HUB}
       focus={5}
-      showEarlier={false}
+      overlays={[]}
       showOutcome
       observations={[{ date: "2026-11-20", value: 4.1 }]}
       unit="dollars per million Btu"
@@ -39,7 +39,7 @@ function chart(focus: number, selected: string | null) {
     <ForecastChart
       editions={HENRY_HUB}
       focus={focus}
-      showEarlier={false}
+      overlays={[]}
       showOutcome
       unit="dollars per million Btu"
       selected={selected}
@@ -58,7 +58,8 @@ test("on a phone the point's tooltip never covers the outcome's label", () => {
       const { container, unmount } = render(chart(focus, month));
       const tip = container.querySelector(".tooltip")!;
       const [left, top] = tip.getAttribute("transform")!.match(/[-\d.]+/g)!.map(Number);
-      const tipBox = { left, top, right: left + Number(tip.querySelector("rect")!.getAttribute("width")), bottom: top + 28 };
+      const rect = tip.querySelector("rect")!;
+      const tipBox = { left, top, right: left + Number(rect.getAttribute("width")), bottom: top + Number(rect.getAttribute("height")) };
       const label = container.querySelector(".callout text");
       if (label) {
         // 15 px semibold text: about 9 px a character, from the baseline up 15 px and down 4.

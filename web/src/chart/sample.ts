@@ -1,9 +1,9 @@
 // Henry Hub spot price (series NGHHUUS, $/MMBtu) as six STEO editions printed it, copied from each
 // edition's tables workbook (sheet 2tab, row 26) for the chart prototype. Not live data: the forecast data files
 // replace it. `lastHistory` is the workbook's Dates sheet "Last Historical Month"; months from July 2025 on.
-import type { Edition } from "./types";
+import type { SampleEdition } from "./types";
 
-export const HENRY_HUB: Edition[] = [
+export const HENRY_HUB: SampleEdition[] = [
   {
     id: "2025-10",
     name: "October 2025",
