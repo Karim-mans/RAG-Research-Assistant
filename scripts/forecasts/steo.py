@@ -34,7 +34,7 @@ def steo_workbooks(db):
         if not name.endswith("_base.xlsx"):
             continue
         meta = json.loads(meta)
-        yield {"edition": meta["edition"], "released_on": meta["released_on"], "file_name": name,
+        yield {"edition": meta["edition"], "released_on": meta["released_on"], "file_name": name, "url": url,
                "retrieved_at": retrieved_at, "sha256": digest,
                "snapshot_id": snapshots.get(file_id("eia_steo", url, digest))}
 
