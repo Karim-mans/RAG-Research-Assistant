@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { ForecastChart } from "./ForecastChart";
 import { HENRY_HUB } from "./sample";
 
@@ -101,4 +101,27 @@ test("a populated chart can move into an empty year and back", () => {
   expect(screen.getByRole("status")).toHaveTextContent("No values");
   rerender(chart("2026"));
   expect(screen.getByRole("group")).toBeVisible();
+});
+
+test("an initially empty chart still responds to resize after values appear", () => {
+  let resize: (width: number) => void = () => {};
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private report: (entries: { contentRect: { width: number } }[]) => void) {}
+    observe(box: Element) {
+      resize = width => {
+        if (box.isConnected) this.report([{ contentRect: { width } }]);
+      };
+    }
+    disconnect() {}
+  });
+  try {
+    const props = { editions: HENRY_HUB, focus: 5, overlays: [], showOutcome: false,
+      unit: "dollars", selected: null, onSelect: () => {} };
+    const { rerender, container } = render(<ForecastChart {...props} range={{ from: "2035-01", through: "2035-12" }} />);
+    rerender(<ForecastChart {...props} />);
+    act(() => resize(343));
+    expect(container.querySelector("svg")).toHaveAttribute("width", "343");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
