@@ -27,7 +27,7 @@ def report(source, run):
 
 
 # All registered files are prepared after each source, including interrupted downloads from other sources.
-NATIVE_ONLY_ON_SERVER = frozenset({"eia_steo"})
+NATIVE_ONLY_ON_SERVER = frozenset({"eia_steo", "ofgem"})
 
 
 def prepare(db, data_dir, *, server=False):
@@ -45,7 +45,7 @@ def extract(db, data_dir, source=None):
 
 
 def refresh(source, since, until, db_path, *, recent=False, server=False, registry=REGISTRY):
-    """Collect and prepare the source. Server STEO runs leave OCR and PDF tables to the Mac.
+    """Collect and prepare the source. Server STEO and Ofgem runs leave OCR and PDF tables to the Mac.
 
     Every collector module exposes collect(run); feeds also expose recent(run). On the server a source must first
     pass the licence gate in the source registry; a local run does not consult it. Returns the collection's counts.
