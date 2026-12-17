@@ -53,7 +53,7 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 ## On the site
 
-The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<file name>`. The API does not serve them yet: the nightly build will stage them in the bundle and serve them from there. Until it does, the page says the forecast data is not available, and its navigation tab stays off (`web/src/tabs.ts`); the page is still served at `/forecasts`, linked from nowhere, so the browser smoke test can open it. The nightly build switches the tab on once it serves real files. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`).
+The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<file name>`. The API does not serve them yet: the nightly build will stage them in the bundle and serve them from there. Until it does, the page says the forecast data is not available, and its navigation tab stays off (`web/src/tabs.ts`); the page is still served at `/forecasts`, linked from nowhere, so the browser smoke test can open it. The nightly build switches the tab on once it serves real files. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
 
 ## Fixtures
 

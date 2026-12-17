@@ -18,7 +18,7 @@
 .ledger .error-table { overflow-x: auto; margin: 16px 0; }
 .ledger .forecast-errors { border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
 .ledger .forecast-errors caption { text-align: left; font-weight: 700; font-size: 17px; margin-bottom: 8px; }
-.ledger .forecast-errors th, .ledger .forecast-errors td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.ledger .forecast-errors th, .ledger .forecast-errors td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
 .ledger .forecast-errors thead th { color: var(--soft); font-weight: 600; }
 .ledger .forecast-errors tbody th { font-weight: 400; }
 .ledger .no-errors { color: var(--soft); }
@@ -31,3 +31,4 @@
   .ledger .forecast-errors tbody th { font-weight: 600; }
   .ledger .forecast-errors td::before { content: attr(data-label); color: var(--soft); }
 }
+.ledger .reveal-note { margin: 0 0 8px; max-width: 70ch; font-size: 15px; color: var(--soft); }

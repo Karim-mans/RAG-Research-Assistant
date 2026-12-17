@@ -94,6 +94,7 @@ test("revealing what happened draws the outcomes, each labelled with its edition
   expect(screen.queryByRole("img", { name: /^Outcome / })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("checkbox", { name: "Reveal what happened" }));
   expect(screen.getByRole("img", { name: "Outcome for March 2026: $3.87, as the April 2026 edition records it" })).toBeInTheDocument();
+  expect(screen.getByText(/What happened is each month as the April 2026 edition records it\./)).toBeInTheDocument();
   // A corrected month shows the first-reported outcome beside the latest.
   expect(
     screen.getByRole("img", {

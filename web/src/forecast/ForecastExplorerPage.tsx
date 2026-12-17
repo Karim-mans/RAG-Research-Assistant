@@ -6,7 +6,7 @@ import { ChartKey } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import type { Edition, Outcome as ChartOutcome } from "../chart/types";
-import type { ForecastIndex, ForecastSeriesFile, Outcome, Scored, SeriesEdition } from "./types";
+import type { ForecastError, ForecastIndex, ForecastSeriesFile, Outcome, Scored, SeriesEdition } from "./types";
 import "../chart/chart.css";
 import "./explorer.css";
 
@@ -27,9 +27,9 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   const [selected, setSelected] = useState<string | null>(null);
   // Overlaid editions by their month, so a choice survives a change of series that has the same editions.
   const [overlays, setOverlays] = useState<string[]>([]);
-  // The years chosen for the time range; null is the first or last year the series has.
   // Outcomes, latest observations and forecast errors stay hidden until the visitor asks to see what happened.
   const [revealed, setRevealed] = useState(false);
+  // The years chosen for the time range; null is the first or last year the series has.
   const [years, setYears] = useState<{ from: string | null; to: string | null }>({ from: null, to: null });
 
   useEffect(() => {
@@ -63,6 +63,8 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   const pick = (year: string | null, fallback: string) => (year && available.includes(year) ? year : fallback);
   const from = pick(years.from, available[0]);
   const to = pick(years.to, available[available.length - 1]);
+  const range = { from: `${from}-01`, through: `${to}-12` };
+  const outcomes = file ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
 
   return (
     <div className="ledger">
@@ -105,18 +107,18 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   focus={focus}
                   overlays={editions.flatMap((e, i) => (overlays.includes(e.id) ? [i] : []))}
                   showOutcome={revealed}
-                  outcomes={file.outcomes.map(asChartOutcome)}
+                  outcomes={outcomes}
                   observations={revealed ? file.latest_observations : []}
                   error={(edition, month) => {
                     const scored = file.errors.find((e) => e.edition === edition && e.period === month);
-                    return scored ? signedError(scored.latest, units.format) : null;
+                    return scored ? errorText(scored, file, units.format) : null;
                   }}
                   unit={`${file.series.label}, ${file.series.unit}`}
                   selected={selected}
                   onSelect={setSelected}
                   format={units.format}
                   axis={units.axis}
-                  range={{ from: `${from}-01`, through: `${to}-12` }}
+                  range={range}
                 />
                 <ChartKey
                   marks={[
@@ -129,6 +131,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   <input type="checkbox" checked={revealed} onChange={(e) => setRevealed(e.target.checked)} />
                   Reveal what happened
                 </label>
+                {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} />}
                 <Overlays
                   editions={editions.filter((_, i) => i !== focus)}
                   chosen={overlays}
@@ -138,7 +141,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   <ForecastErrors
                     file={file}
                     editions={[file.updated.edition, ...overlays].filter((id): id is string => id !== null)}
-                    range={{ from: `${from}-01`, through: `${to}-12` }}
+                    range={range}
                     format={units.format}
                   />
                 )}
@@ -217,9 +220,9 @@ function ForecastErrors({ file, editions, range, format }: {
   if (rows.length === 0) {
     return <p className="no-errors">No forecast drawn has an outcome yet. Compare with earlier editions to see how far off they were.</p>;
   }
+  // The check behind the files guarantees every error's forecast value and outcome are present.
   const valueOf = (edition: string, period: string) =>
     file.editions.find((e) => e.edition === edition)!.values.find((v) => v.period === period)!.value;
-  const signed = (scored: Scored) => signedError(scored, format);
   return (
     // Focusable so a keyboard can scroll it should it ever be wider than the page.
     <div className="error-table" tabIndex={0} role="region" aria-label="Forecast errors">
@@ -249,16 +252,36 @@ function ForecastErrors({ file, editions, range, format }: {
                   {`${format(outcome.value)}, ${monthName(outcome.edition)} edition`}
                   {first && `; first reported ${format(first.value)}, ${monthName(first.edition)} edition`}
                 </td>
-                <td data-label="Error">
-                  {signed(row.latest)}
-                  {first && `; against first reported ${signed(row.first_reported)}`}
-                </td>
+                <td data-label="Error">{errorText(row, file, format)}</td>
               </tr>
             );
           })}
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** The error against the latest outcome, and against the first-reported one where that outcome differs. */
+function errorText(error: ForecastError, file: ForecastSeriesFile, format: (value: number) => string) {
+  const outcome = asChartOutcome(file.outcomes.find((o) => o.period === error.period)!);
+  const latest = signedError(error.latest, format);
+  return outcome.firstReported ? `${latest}; against first reported ${signedError(error.first_reported, format)}` : latest;
+}
+
+// Says in words which edition each shown outcome comes from, so the red line is labelled without hovering.
+function RevealNote({ outcomes, observed }: { outcomes: ChartOutcome[]; observed: boolean }) {
+  const editions = [...new Set(outcomes.map((o) => o.edition))].sort().map((e) => monthName(e));
+  const recorded = editions.length === 1
+    ? `the ${editions[0]} edition records it`
+    : `the newest edition to record it gives it (${editions[0]} to ${editions[editions.length - 1]})`;
+  const corrected = outcomes.filter((o) => o.firstReported).length;
+  return (
+    <p className="reveal-note">
+      {editions.length > 0 && `What happened is each month as ${recorded}.`}
+      {corrected > 0 && ` ${corrected === 1 ? "One month was" : `${corrected} months were`} first reported with another value; a forecast of such a month is scored against both.`}
+      {observed && " Latest observations from EIA’s data API are provisional and are not scored."}
+    </p>
   );
 }
 
