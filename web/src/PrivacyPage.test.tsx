@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { PrivacyPage } from "./PrivacyPage";
+import { Site } from "./Site";
 
 test("says what is logged, what is not kept, why there is a visitor ID, and for how long", () => {
   render(<PrivacyPage />);
@@ -16,7 +17,7 @@ test("says what is logged, what is not kept, why there is a visitor ID, and for 
 });
 
 test("links back to the rest of the site through the footer", () => {
-  render(<PrivacyPage />);
+  render(<Site path="/privacy" />);
   expect(screen.getByRole("link", { name: "Ask a question" })).toHaveAttribute("href", "/");
   expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
 });

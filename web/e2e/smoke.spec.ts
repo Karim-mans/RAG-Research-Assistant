@@ -2,6 +2,7 @@
 // progress, read the cited answer, open a citation's source and its highlighted passage, copy the link and open it, give feedback, answer a clarifying
 // question, and the out-of-scope and capped states. Runs at desktop and phone widths (playwright.config.ts).
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { TABS } from "../src/tabs";
 
 const SOURCE = "https://www.eia.gov/todayinenergy/detail.php?id=1";
 // The API's daily limit per visitor (DAILY_QUESTIONS in api/limits.py).
@@ -128,7 +129,39 @@ test("a visitor who has used today's questions is capped and can still browse sh
   await expect(page.getByRole("article", { name: "Answer" })).toContainText("Stocks rose 5%.");
 });
 
-test("the chart prototype answers taps and the edition timeline", async ({ page }) => {
+test("a visitor reaches every finished page through the navigation, on a phone through the menu", async ({ page }, info) => {
+  await asVisitor(page, info, 5);
+  await page.goto("/");
+  const navigation = page.getByRole("navigation", { name: "Site" });
+  const menu = navigation.getByRole("button", { name: "Menu" });
+  const tabs = TABS.filter((tab) => tab.on);
+  const phone = info.project.name === "phone";
+  if (phone) await menu.click();
+  await expect(navigation.getByRole("link")).toHaveCount(tabs.length);
+  if (phone) {
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeFocused();
+  }
+  for (const tab of tabs) {
+    if (phone) {
+      await expect(navigation.getByRole("link", { name: tab.label })).toBeHidden();
+      await menu.click();
+    } else {
+      await expect(menu).toBeHidden();
+    }
+    await navigation.getByRole("link", { name: tab.label }).click();
+    await expect(page).toHaveURL(new URL(tab.path, page.url()).href);
+    await expect(navigation.getByRole("link", { name: tab.label, includeHidden: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("contentinfo")).toContainText("Not financial advice.");
+  }
+  // The dashboard is in no tab.
+  await expect(navigation.getByRole("link", { name: /dashboard/i })).toHaveCount(0);
+});
+
+test("the chart prototype answers taps and the edition timeline", async ({ page }, info) => {
+  await asVisitor(page, info, 6);
   await page.goto("/prototype/chart");
   const details = page.getByRole("region", { name: "Point details" });
   await page.getByRole("button", { name: "January 2026: $3.82, forecast" }).click();
@@ -139,4 +172,8 @@ test("the chart prototype answers taps and the edition timeline", async ({ page 
   // Nothing spills sideways on a phone.
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  // It sits inside the site's layout, in no tab, with the one footer.
+  await expect(page.getByRole("navigation", { name: "Site" })).toBeAttached();
+  await expect(page.getByRole("link", { name: /chart|prototype/i, includeHidden: true })).toHaveCount(0);
+  await expect(page.getByRole("contentinfo")).toHaveCount(1);
 });

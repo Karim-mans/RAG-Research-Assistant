@@ -8,21 +8,17 @@ correction (history to history). Plain arithmetic, no model.
 from fractions import Fraction
 
 from .series import SERIES
-from .steo import one_per_edition, steo_workbooks
+from .steo import edition_chronology
 
 KINDS = {("forecast", "forecast"): "revision", ("forecast", "history"): "realisation",
          ("history", "history"): "correction"}
 
 
-def editions(db):
-    """The archive's editions in the fixed order (release date, then edition month), oldest first."""
-    return [w["edition"] for w in one_per_edition(steo_workbooks(db))]
-
-
 def previous_editions(db):
-    """Each edition mapped to the one before it in the fixed order. Consecutive means next to each other here, so
+    """Each edition mapped to the one before it in edition chronology, so a re-issued edition published after the
+    next one is still compared with its neighbours by month. Consecutive means next to each other in this order, so
     an edition lacking a series leaves a gap rather than a change across it."""
-    order = editions(db)
+    order = edition_chronology(db)
     return dict(zip(order[1:], order[:-1]))
 
 
@@ -46,6 +42,9 @@ def changes(db):
     """Every change between consecutive editions for each series and target period both editions value, with its
     kind, its size (newer minus older) and the cells of both values."""
     values, previous = read_values(db), previous_editions(db)
+    if stray := {edition for _, edition, _ in values} - set(edition_chronology(db)):
+        raise ValueError(f"forecast_values holds the {min(stray)} edition, which has no workbook in the archive: "
+                         "rebuild the table")
     found = []
     for (series, edition, period), new in values.items():
         old = values.get((series, previous.get(edition), period))
