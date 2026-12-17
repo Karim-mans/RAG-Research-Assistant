@@ -397,3 +397,28 @@ test("rewinding outside the edition's coverage offers a way back to the chart", 
   await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
   expect(await chart()).toHaveAccessibleName(/April 2026 edition/);
 });
+
+test("the annual calculation links its cells and keeps EIA's reported number separate", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.click(screen.getByText("Yearly figures"));
+  expect(await screen.findByText(/Calculated: mean of the twelve months/)).toBeVisible();
+  expect(screen.getByText(/2026 · \$3.68/)).toBeVisible();
+  expect(screen.getByRole("link", { name: /EIA reported 3.71 USD/ })).toHaveAttribute("href",
+    "https://www.eia.gov/outlooks/steo/archives/apr26.pdf");
+  await userEvent.click(await screen.findByText("Show 2026 workbook cells"));
+  expect(screen.getByText(/2tab!O8/)).toBeVisible();
+});
+
+test("storage uses only December and follows the selected year's range", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Working natural gas in storage, end of month");
+  await screen.findByRole("group", { name: /Working natural gas/ });
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2026");
+  await userEvent.click(screen.getByText("Yearly figures"));
+  expect(screen.queryByText("Show 2025 workbook cells")).toBeNull();
+  await userEvent.click(await screen.findByText("Show 2026 workbook cells"));
+  expect(screen.getByText(/December 2026 · 5atab!/)).toBeVisible();
+  expect(screen.queryByText(/November 2026 · 5atab!/)).toBeNull();
+});

@@ -63,6 +63,12 @@ export function ForecastChart({
   height = 380, format = dollars, axis = (v) => `$${v}`, range,
 }: Props) {
   const chartId = useId();
+  const moved = useRef(false);
+  useEffect(() => {
+    if (moved.current) document.getElementById(`${chartId}-point-${selected}`)?.focus();
+    moved.current = false;
+  }, [chartId, selected]);
+
   const [box, width] = useWidth();
   const [hovered, setHovered] = useState<Hover | null>(null);
   const edition = editions[focus];
@@ -106,11 +112,6 @@ export function ForecastChart({
 
   // Roving focus: one point is in the tab order; arrow keys pick and focus its neighbours.
   const stop = points.some((p) => p.month === selected) ? selected : points[0]?.month;
-  const moved = useRef(false);
-  useEffect(() => {
-    if (moved.current) document.getElementById(`${chartId}-point-${selected}`)?.focus();
-    moved.current = false;
-  }, [chartId, selected]);
   const clamp = (i: number, length: number) => Math.min(length - 1, Math.max(0, i));
 
   function keys(event: KeyboardEvent, month: string) {

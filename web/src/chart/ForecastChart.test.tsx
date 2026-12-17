@@ -91,3 +91,14 @@ test("a revealed point's tooltip gives its forecast error, and a point without a
   rerender(<ForecastChart {...props} showOutcome selected="2026-04" />);
   expect(screen.getByText(/^Apr 2026: \$[\d.]+, forecast in Jan 2026 edition$/)).toBeInTheDocument();
 });
+
+test("a populated chart can move into an empty year and back", () => {
+  const chart = (year: string) => <ForecastChart editions={HENRY_HUB} focus={5} overlays={[]}
+    showOutcome={false} unit="dollars" selected={null} onSelect={() => {}}
+    range={{ from: year + "-01", through: year + "-12" }} />;
+  const { rerender } = render(chart("2026"));
+  rerender(chart("2035"));
+  expect(screen.getByRole("status")).toHaveTextContent("No values");
+  rerender(chart("2026"));
+  expect(screen.getByRole("group")).toBeVisible();
+});
