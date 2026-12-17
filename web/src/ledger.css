@@ -46,3 +46,7 @@ main.record { max-width: none; padding: 0; overflow-wrap: anywhere; }
 .sources h2 { margin: 0 0 12px; }
 .sources p { margin: 4px 0; }
 .sources .credit { font-size: 14px; color: var(--soft); }
+
+.source-update { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin-bottom: 20px; }
+.source-update p { margin: 0; color: var(--soft); font-size: 15px; }
+.source-update time { font-variant-numeric: tabular-nums; }

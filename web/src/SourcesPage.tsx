@@ -1,26 +1,29 @@
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSources } from "./api";
-import type { Source } from "./types";
+import type { SourcesResponse } from "./types";
 
 export function SourcesPage() {
-  const [sources, setSources] = useState<Source[] | null>(null);
+  const [report, setReport] = useState<SourcesResponse | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    fetchSources().then(setSources, () => setFailed(true));
+    fetchSources().then(setReport, () => setFailed(true));
   }, []);
 
   return (
     <RecordPage title="Sources" intro="This independent project is free to use and not endorsed by any publisher listed here. Check the original release before relying on a figure.">
       {failed && <p role="alert" className="notice">The list of sources could not be loaded. Please try again later.</p>}
-      {sources && (
+      {!report && !failed && <p role="status">Loading sources…</p>}
+      {report && <Update run={report.last_run} />}
+      {report && (
         <ul className="sources">
-          {sources.map((source) => (
+          {report.sources.map((source) => (
             <li key={source.id} aria-label={source.publisher}>
               <h2>{source.publisher}</h2>
-              <p>Licence: {source.licence ?? "not recorded"}</p>
               <p>Latest release: {source.latest_release ? longDate(source.latest_release) : "none yet"}</p>
+              <p>Checked through: {source.collected_through ? longDate(source.collected_through) : "none yet"}</p>
+              <p>Licence: {source.licence ?? "not recorded"}</p>
               {source.credit && <p className="credit">{source.credit}</p>}
               {source.terms_url && (
                 <a href={source.terms_url} target="_blank" rel="noopener noreferrer">
@@ -43,4 +46,18 @@ function longDate(date: string) {
     year: "numeric",
     timeZone: "UTC",
   });
+}
+
+function Update({ run }: { run: SourcesResponse["last_run"] }) {
+  if (!run) return <p role="status">No nightly update recorded yet.</p>;
+  const finish = new Date(run.finished_at ?? "");
+  const clock = finish.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+  return (
+    <section role="status" className="source-update">
+      <strong>Nightly update {run.status}</strong>
+      {Number.isNaN(finish.getTime()) ? <span>Finish time unavailable</span> :
+        <time dateTime={run.finished_at ?? undefined}>{longDate(finish.toISOString())} at {clock} UTC</time>}
+      <p>“Checked through” shows how far collection reached on a successful update. A publisher may have no newer releases.</p>
+    </section>
+  );
 }

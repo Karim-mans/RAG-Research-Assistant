@@ -55,3 +55,45 @@ test("the question page links to the Sources page", () => {
   render(<Site path="/" />);
   for (const link of screen.getAllByRole("link", { name: "Sources" })) expect(link).toHaveAttribute("href", "/sources");
 });
+
+test("a failed check keeps the previous collection date separate from the release", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, {
+    last_run: { day: "2026-12-15", finished_at: "2026-12-15T00:15:00+02:00", status: "failed" },
+    sources: [{ ...ons, collected_through: "2026-12-14" }],
+  })));
+  render(<SourcesPage />);
+  await screen.findByText("Nightly update failed");
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("Nightly update failed");
+  expect(status).toHaveTextContent("14 December 2026 at 22:15 UTC");
+  const entry = screen.getByRole("listitem");
+  expect(entry).toHaveTextContent("Latest release: 11 December 2026");
+  expect(entry).toHaveTextContent("Checked through: 14 December 2026");
+});
+
+test("no recorded run or collection date is distinct from a successful update", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, {
+    last_run: null, sources: [{ ...ons, collected_through: null }],
+  })));
+  render(<SourcesPage />);
+  expect(await screen.findByText("No nightly update recorded yet.")).toBeVisible();
+  expect(screen.getByRole("listitem")).toHaveTextContent("Checked through: none yet");
+});
+
+test.each(["succeeded", "blocked", "interrupted", "capped"])("reports a %s run without guessing publisher coverage", async status => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, {
+    last_run: { day: "2026-12-15", finished_at: "2026-12-15T04:10:00Z", status },
+    sources: [ons],
+  })));
+  render(<SourcesPage />);
+  expect(await screen.findByText("Nightly update " + status)).toBeVisible();
+  expect(screen.getByRole("listitem")).toHaveTextContent("Checked through: none yet");
+});
+
+test("a missing finish time does not turn into a date in 1970", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, {
+    last_run: { day: "2026-12-15", status: "interrupted", finished_at: null }, sources: [ons],
+  })));
+  render(<SourcesPage />);
+  expect(await screen.findByText("Finish time unavailable")).toBeVisible();
+});

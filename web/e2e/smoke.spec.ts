@@ -199,3 +199,18 @@ test("a long shared question wraps and still opens from the list", async ({ page
   await entry.click();
   await expect(page.getByRole("article", { name: "Answer" })).toBeVisible();
 });
+
+test("Sources keeps the last successful check visible after a failed update", async ({ page }, info) => {
+  await asVisitor(page, info, 12);
+  await page.route("**/api/sources", route => route.fulfill({ json: {
+    last_run: { status: "failed", day: "2026-12-15", finished_at: "2026-12-15T03:31:00Z" },
+    sources: [{ id: "ons", publisher: "Office for National Statistics",
+      latest_release: "2026-12-11", collected_through: "2026-12-14" }],
+  } }));
+  await page.goto("/sources");
+  await expect(page.getByRole("status")).toContainText("Nightly update failed");
+  const publisher = page.getByRole("listitem", { name: "Office for National Statistics" });
+  await expect(publisher).toContainText("Latest release: 11 December 2026");
+  await expect(publisher).toContainText("Checked through: 14 December 2026");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
