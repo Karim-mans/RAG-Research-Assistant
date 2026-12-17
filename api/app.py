@@ -53,6 +53,7 @@ from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
+from .forecasts import mount_forecasts
 from .sources import source_list
 from .spend import SpendCap, spend_meter
 from .store import RunStore
@@ -529,6 +530,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         (python -m api.shared remove): open to every visitor, capped or not."""
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
                             for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
+
+    if settings.bundle_root and "eia_steo" in index.publishers:
+        mount_forecasts(app, index.chroma.parent / "forecasts")
 
     @app.get("/api/sources")
     def list_sources():

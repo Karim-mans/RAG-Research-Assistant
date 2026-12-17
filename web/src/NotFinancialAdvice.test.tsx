@@ -30,6 +30,7 @@ test("a fresh answer carries the not-financial-advice line", async () => {
     .mockReturnValueOnce(Promise.resolve(new Response(events, { status: 200 })));
   // The first page also asks for its worked example; this test has none.
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/forecasts/index.json" ? reply(404, {}) :
     url === "/api/example" ? reply(404, { status: "not_found" }) : ask(url, init));
   render(<Site path="/" />);
   await userEvent.type(screen.getByLabelText(/your question/i), answer.question);

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { App } from "./App";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
@@ -32,7 +32,6 @@ const NEW_PAGES: Record<string, ReactNode> = {
 // The page for a path. Paths with no page, and pages not switched on, show the Research Assistant, as before.
 function pageFor(path: string): ReactNode {
   if (path in NEW_PAGES && TABS.some((tab) => tab.on && tab.path === path)) return NEW_PAGES[path];
-  // Served before its tab is on, so its browser test can open it on fixture files; linked from nowhere until then.
   if (path === "/forecasts") return <ForecastExplorerPage />;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;
@@ -50,9 +49,19 @@ function pageFor(path: string): ReactNode {
 
 // Every page inside one layout: the navigation bar above it and the footer below.
 export function Site({ path }: { path: string }) {
+  // Older bundles can still serve the assistant after rollback. Only link to an available Explorer.
+  const [forecasts, setForecasts] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/forecasts/index.json", { method: "HEAD", signal: controller.signal })
+      .then(response => setForecasts(response.ok))
+      .catch(() => setForecasts(false));
+    return () => controller.abort();
+  }, []);
+  const tabs = TABS.filter(tab => tab.on && (tab.path !== "/forecasts" || forecasts));
   return (
     <>
-      <SiteNav tabs={TABS.filter((tab) => tab.on)} current={currentTab(path)} />
+      <SiteNav tabs={tabs} current={currentTab(path)} />
       {pageFor(path)}
       <SiteFooter />
     </>

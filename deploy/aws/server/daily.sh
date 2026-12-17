@@ -52,8 +52,9 @@ if [ ! -d "$data/chroma" ]; then
 fi
 
 OPENAI_API_KEY=$(parameter openai-api-key)
+COHERE_API_KEY=$(parameter cohere-api-key)
 image_tag=$(parameter image-tag)
-export OPENAI_API_KEY RAG_DATA=$data
+export OPENAI_API_KEY COHERE_API_KEY RAG_DATA=$data
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag" RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
 # The compose file requires the visitor key to start the API; the run's container never uses it.

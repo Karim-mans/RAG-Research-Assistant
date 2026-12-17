@@ -107,6 +107,83 @@ class Collectors:
 
 
 class DailyRunTest(unittest.TestCase):
+    def test_forecasts_switch_with_the_index_and_keep_the_previous_release_on_failure(self):
+        from hashlib import sha256
+        from tests.test_forecast_files import edition
+
+        def workbook(month, day, history, name):
+            raw = edition(month, history, [1., 2., 3., 4., 5.])
+            path = self.paths.archive.parent / name
+            path.write_bytes(raw)
+            with closing(sqlite3.connect(self.paths.archive)) as db, db:
+                db.execute("INSERT INTO source_assets VALUES ('eia_steo','workbook',?,?,?,?,?)",
+                           ("https://www.eia.gov/outlooks/steo/archives/" + name, sha256(raw).hexdigest(),
+                            "data/" + name, day + "T00:00:00+00:00", json.dumps({"edition": month, "released_on": day})))
+
+        self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
+        workbook("2026-01", "2026-01-13", "2025-12", "jan26_base.xlsx")
+        # A report already prepared on the Mac, whose original file is absent on the server.
+        url = "https://www.eia.gov/outlooks/steo/archives/jan26.pdf"
+        report = document("eia_steo", url, "January outlook", date(2026, 1, 13), "source_file")
+        report["paragraphs"] = ["We expect Henry Hub natural gas prices to rise as storage falls."]
+        digest = sha256(b"report").hexdigest()
+        report["metadata"].update(source_sha256=digest, document_id=f"file:eia_steo:{url}:{digest}")
+        stamp = "2026-01-13T00:00:00+00:00"
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','report',?,?,?,?,?)",
+                       (url, digest, "data/jan26.pdf", stamp, json.dumps({"edition": "2026-01"})))
+            db.execute("INSERT INTO snapshots VALUES (NULL,?,?,?,?,?)", (url, stamp, digest, json.dumps(report), b"report"))
+        rank = self.enterContext(patch("scripts.daily.forecasts.rerank_passages",
+                                      side_effect=lambda q, texts, **kw: (list(texts), 1)))
+        capped = self.run_daily(spend_cap=0.002)
+        self.assertEqual(capped["status"], "capped", capped["steps"][-3:])
+        self.assertEqual(capped["steps"][-2]["outcome"], "capped")
+        rank.assert_not_called()
+        first = self.run_daily()
+        self.assertEqual(first["status"], "succeeded", [s for s in first["steps"] if s["outcome"] == "failed"])
+        detail = next(step["detail"] for step in first["steps"] if step["step"] == "forecasts")
+        # The prior image passes the manifest fields straight to its original constructor.
+        manifest = json.loads((self.paths.bundle_root / "current" / "manifest.json").read_text())
+        self.assertEqual(set(manifest), {"version", "collection", "passage_count", "passage_ids_sha256",
+                                         "passage_text_sha256", "publishers", "bundle_bytes", "bundle_sha256"})
+        self.assertEqual(detail["editions"], 1)
+        self.assertEqual(detail["searches"], 6)
+        self.assertEqual(rank.call_count, 2)
+        client = self.api()
+        url = "/api/forecasts/index.json"
+        original = client.get(url)
+        self.assertEqual(original.json()["newest_edition"], "2026-01")
+        self.assertEqual(client.head(url).status_code, 200)
+        self.assertIn("Henry Hub", client.get("/api/forecasts/report_2026_01.json").text)
+        self.assertEqual(client.get("/api/forecasts/NGHHUUS.json").json()["editions"][0]["values"][0]["value"], 1.)
+        self.assertEqual(client.get("/api/forecasts/manifest.json").status_code, 404)
+        self.assertEqual(client.get("/api/forecasts/forecast-passages.json").status_code, 404)
+        workbook("2026-02", "2026-02-10", "2026-01", "feb26_base.xlsx")
+        with patch("scripts.daily.forecasts.write_files", side_effect=ValueError("invalid data")):
+            failed = self.run_daily()
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["steps"][-2]["step"], "forecasts")
+        self.assertEqual(failed["steps"][-1]["outcome"], "not run")
+        self.assertEqual(self.api().get(url).content, original.content)
+        stage = bundle.stage
+
+        def corrupt(index, staging):
+            stage(index, staging)
+            (staging / "forecasts" / "NGHHUUS.json").write_text("{}")
+
+        with patch.object(bundle, "stage", corrupt):
+            tampered = self.run_daily()
+        self.assertEqual(tampered["status"], "failed")
+        self.assertIn("Forecast files differ", tampered["steps"][-1]["error"])
+        self.assertEqual(self.api().get(url).content, original.content)
+        self.assertFalse(list(self.paths.bundle_root.glob(".staging-*")))
+        self.assertEqual(self.run_daily()["status"], "succeeded")
+        self.assertEqual(self.api().get(url).json()["newest_edition"], "2026-02")
+        self.assertEqual(client.get(url).content, original.content)
+        self.assertEqual(rank.call_count, 2)  # unchanged report reused across the retry
+        bundle.rollback(self.paths.bundle_root)
+        self.assertEqual(self.api().get(url).content, original.content)
+
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         archive = root / "data" / "eia.sqlite3"

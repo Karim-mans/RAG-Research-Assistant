@@ -22,6 +22,7 @@ import tiktoken
 
 from scripts.daily.spend import price
 from scripts.indexing.embeddings import COLLECTION, MODEL, article_embedder
+from scripts.ingestion.sections import source_location
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.hybrid import RESULTS, hybrid_search
 from scripts.retrieval.refs import passage_ref
@@ -151,7 +152,8 @@ def kept(edition, series, snapshots, shown):
         if record.get("snapshot_id") not in snapshots or record.get("reference_period") != edition:
             raise ValueError(f"The search for the {edition} edition returned {ref}, which is not from its report")
         if record.get("evidence_type") in KEPT_TYPES and about(series, record):
-            found.append({"ref": ref, "locator": record["locator"], "url": record["canonical_url"]})
+            locator = record.get("locator") or source_location([], record["paragraph_start"], record["paragraph_end"])
+            found.append({"ref": ref, "locator": locator, "url": record["canonical_url"]})
     return found[:KEPT]
 
 

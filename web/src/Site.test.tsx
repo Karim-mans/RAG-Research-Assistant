@@ -23,6 +23,15 @@ test("every page has the navigation with the finished pages, in order, and the c
   expect(screen.getByRole("heading", { level: 1, name: "Sources" })).toBeInTheDocument();
 });
 
+test("the forecast link appears when this bundle has forecast files", async () => {
+  vi.stubGlobal("fetch", (url: string, options?: RequestInit) =>
+    url === "/api/forecasts/index.json" && options?.method === "HEAD"
+      ? Promise.resolve({ ok: true }) : new Promise(() => {}));
+  render(<Site path="/forecasts" />);
+  expect(await within(navigation()).findByRole("link", { name: "Forecast Explorer" }))
+    .toHaveAttribute("aria-current", "page");
+});
+
 test("the phone menu opens and closes from the keyboard, and Escape puts focus back on it", async () => {
   render(<Site path="/" />);
   const menu = within(navigation()).getByRole("button", { name: "Menu" });
@@ -51,7 +60,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   expect(menu).toHaveAttribute("aria-expanded", "false");
 });
 
-test("every existing path opens its page inside the layout, with the footer once; the dashboard, the chart prototype and the Forecast Explorer in no tab", () => {
+test("every existing path opens its page inside the layout, with the footer once; the dashboard, the chart prototype and the unavailable Forecast Explorer in no tab", () => {
   const pages = {
     "/": "Energy and economics research assistant",
     "/answers": "Shared answers",
