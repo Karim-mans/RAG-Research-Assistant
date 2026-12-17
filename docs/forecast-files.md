@@ -76,3 +76,20 @@ and an optional explanation reference. The ID hashes the displayed evidence and 
 badge and explanation. The explanation provider must check its own cutoff, prompt, model and evidence freshness.
 An edition and release date absent from the last active index earn a new_today badge for one successful run.
 The first build without a prior index is unbadged. An unchanged release date on the same edition earns no new badge.
+
+## New documents
+
+The daily build writes `documents.json` in the same staged directory as the number cards, including when
+there are no STEO workbooks. GET and HEAD use `/api/forecasts/documents.json`. An older bundle may return 404.
+The Explorer availability probe still uses `index.json`. Document cards do not enable the Explorer.
+
+The `new-documents/1` payload names the run day in `collected_on` and groups `publishers` in registry order.
+Each group includes `id`, `publisher`, `licence`, `credit` and `documents`. Each document has `title`, `url`,
+nullable `published_on` and nullable `summary`. Label EIA news summaries as AI-generated and render fields as
+plain text. Show the publisher credit. A null publication date means unknown. Use the file date for the badge
+so that an older bundle after a failed switch never claims to be today's news.
+
+Eligibility uses the UTC retrieval date in the checked public catalog. A late collection can have an older
+publication date. Same-day retries retain those documents. On a quiet new day the publisher array is empty.
+Multiple passages produce one card per document, with the highest snapshot ID winning within the day.
+There is no separate generation call. The nightly forecasts step records the count under `detail.documents`.

@@ -6,7 +6,7 @@ stub, so nothing leaves the machine. Everything else (export, keyword index, pub
 """
 
 from contextlib import closing, redirect_stderr, redirect_stdout
-from datetime import date
+from datetime import UTC, date, datetime
 import io
 import json
 from pathlib import Path
@@ -242,6 +242,38 @@ class DailyRunTest(unittest.TestCase):
         with closing(sqlite3.connect(self.paths.archive)) as db:
             row = db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
         return row and row[0]
+
+    def test_document_cards_survive_retry_clear_after_a_quiet_day_and_roll_back_without_steo(self):
+        url = "/api/forecasts/documents.json"
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        with patch("scripts.ingestion.storage.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 14, 3, tzinfo=UTC)
+            with patch("scripts.daily.documents.write_documents", side_effect=OSError("no disk space")):
+                failed = self.run_daily()
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["steps"][-1]["outcome"], "not run")
+        self.assertFalse(list(self.paths.bundle_root.glob(".staging-*")))
+        retry = self.run_daily()
+        self.assertEqual(retry["status"], "succeeded")
+        self.assertEqual(retry["added"]["eia_news"]["documents"], 0)
+        self.assertEqual(retry["steps"][-2]["detail"]["documents"], 1)
+        pinned = self.api()
+        self.assertEqual(pinned.head(url).status_code, 200)
+        self.assertEqual(pinned.get("/api/forecasts/index.json").status_code, 404)
+        first = pinned.get(url).json()
+        self.assertEqual(first["collected_on"], "2026-12-14")
+        card, = first["publishers"][0]["documents"]
+        self.assertEqual(card["published_on"], "2026-12-12")
+        self.assertEqual(card["summary"], "EIA expects Henry Hub prices to rise this winter as storage falls.")
+        tomorrow = date(2026, 12, 15)
+        with patch("scripts.daily.documents.write_documents", side_effect=OSError("write failed")):
+            self.assertEqual(self.run_daily(tomorrow)["status"], "failed")
+        self.assertEqual(self.api().get(url).json(), first)
+        self.assertEqual(self.run_daily(tomorrow)["status"], "succeeded")
+        self.assertEqual(self.api().get(url).json()["publishers"], [])
+        self.assertEqual(pinned.get(url).json(), first)
+        bundle.rollback(self.paths.bundle_root)
+        self.assertEqual(self.api().get(url).json(), first)
 
     def test_a_run_collects_from_the_last_successful_date_and_serves_the_new_public_index(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise."),
