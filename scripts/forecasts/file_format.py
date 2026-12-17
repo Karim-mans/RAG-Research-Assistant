@@ -4,6 +4,8 @@ Each build checks what it wrote and keeps nothing that fails. The checks read on
 requires is present, nothing is null where a value is required, units and periods are the series' own, every value
 names its cell, every reference to a value or an error points at one the file holds, every calculated number agrees
 with the cells it names, and each file is within its size budget. The format is described in docs/forecast-files.md.
+The checks recompute the calculations from the files' own values on purpose, apart from changes.py and accuracy.py,
+so a mistake in those modules is caught rather than repeated.
 """
 
 import gzip
@@ -13,15 +15,17 @@ import math
 from pathlib import Path
 import re
 
-from .accuracy import BANDS, months_between
+from .accuracy import BANDS, OUTCOMES, months_between
 from .changes import KINDS, TABLE_2_UNITS, weights
 from .series import SERIES
-from .steo import next_month
 
 FORMAT = "steo-forecast-files/1"  # changes whenever a field changes meaning or is removed
 
-# What a phone downloads (the site gzips JSON) and what it parses. On the archive's 23 editions a series file is
-# about 290 KB, 16 to 27 KB gzipped; each new edition adds about 12 KB, so the budget lasts some forty editions.
+# How each yearly rule makes a year, as the page labels the calculated figure (EIA's own may differ).
+YEARLY_LABELS = {"mean": "Calculated: mean of the twelve months", "sum": "Calculated: sum of the twelve months",
+                 "december": "Calculated: the December (end-of-year) value"}
+
+# What a phone downloads (the site gzips JSON) and what it parses; see docs/forecast-files.md for the sizes today.
 BUDGETS = {"series": {"bytes": 768_000, "gzipped": 64_000}, "index": {"bytes": 32_000, "gzipped": 4_000}}
 
 # Calculated numbers are written to ten significant digits, so they agree with their cells to about this fraction.
@@ -84,7 +88,7 @@ BAND = {"band": one_of(*(name for name, _, _ in BANDS)), "count": count, "editio
         "min_target_periods": count, "forecasts": [[PERIOD, PERIOD]], "periods_differ_between_bands": flag}
 SERIES_FILE = {
     "format": text,
-    "series": {"id": text, "label": text, "unit": text, "sheet": text, "yearly_rule": text},
+    "series": {"id": text, "label": text, "unit": text, "sheet": text, "yearly_rule": text, "yearly_label": text},
     "updated": {"edition": Nullable(PERIOD), "observed_through": Nullable(DATE)},
     "editions": [{**EDITION_ENTRY, "sheet": text, "history_through": Nullable(PERIOD),
                   "values": [{"period": PERIOD, "value": number, "cell": CELL}]}],
@@ -183,7 +187,8 @@ def problems_in_series_file(data, index):
     stated = data["series"]
     if stated["unit"] != series.unit:
         found.append(f"series: {series.code} is in {stated['unit']!r}, expected {series.unit!r}")
-    for key, expected in (("label", series.label), ("sheet", series.sheet), ("yearly_rule", series.yearly)):
+    for key, expected in (("label", series.label), ("sheet", series.sheet), ("yearly_rule", series.yearly),
+                          ("yearly_label", YEARLY_LABELS[series.yearly])):
         if stated[key] != expected:
             found.append(f"series: {key} {stated[key]!r}, expected {expected!r}")
     values, kinds = {}, {}
@@ -192,7 +197,7 @@ def problems_in_series_file(data, index):
     found += change_problems(data, index, values, kinds)
     errors = {}
     found += error_problems(data, values, kinds, errors)
-    found += yearly_problems(data, series, values)
+    found += yearly_problems(data, series, values, kinds)
     found += accuracy_problems(data, errors)
     if data["updated"]["edition"] not in {e["edition"] for e in data["editions"]} | {None}:
         found.append(f"updated.edition: {data['updated']['edition']} is not among the file's editions")
@@ -220,8 +225,8 @@ def edition_problems(data, series, index, values, kinds):
         if edition["history_through"] is not None and edition["history_through"] not in periods:
             found.append(f"{path}.history_through: {edition['history_through']} has no value")
         for m, value in enumerate(edition["values"]):
-            if m and value["period"] != next_month(periods[m - 1]):
-                found.append(f"{path}.values[{m}]: {value['period']} does not follow {periods[m - 1]}")
+            if m and value["period"] <= periods[m - 1]:  # a blank cell leaves a gap, never a zero
+                found.append(f"{path}.values[{m}]: {value['period']} does not come after {periods[m - 1]}")
             values[name, value["period"]] = value["value"]
             history = edition["history_through"] is not None and value["period"] <= edition["history_through"]
             kinds[name, value["period"]] = "history" if history else "forecast"
@@ -231,7 +236,7 @@ def edition_problems(data, series, index, values, kinds):
 def outcome_problems(data, values, kinds):
     found = []
     for n, outcome in enumerate(data["outcomes"]):
-        for which in ("latest", "first_reported"):
+        for which in OUTCOMES:
             path, ref = f"outcomes[{n}].{which}", (outcome[which]["edition"], outcome["period"])
             if kinds.get(ref) != "history":
                 found.append(f"{path}: no history value for {ref[1]} in the {ref[0]} edition")
@@ -276,7 +281,7 @@ def error_problems(data, values, kinds, errors):
             continue
         if error["horizon"] != months_between(*forecast):
             found.append(f"{path}.horizon: {error['horizon']}, expected {months_between(*forecast)}")
-        for which in ("latest", "first_reported"):
+        for which in OUTCOMES:
             outcome = (error[which]["edition"], error["period"])
             if kinds.get(outcome) != "history":
                 found.append(f"{path}.{which}: no history value for {outcome[1]} in the {outcome[0]} edition")
@@ -291,7 +296,7 @@ def error_problems(data, values, kinds, errors):
     return found
 
 
-def yearly_problems(data, series, values):
+def yearly_problems(data, series, values, kinds):
     found, figures = [], {}
     for n, year in enumerate(data["yearly"]):
         path, edition = f"yearly[{n}]", year["edition"]
@@ -305,6 +310,8 @@ def yearly_problems(data, series, values):
         if unknown := [m for m in year["months"] if (edition, m) not in values]:
             found.append(f"{path}.months: no value for {unknown[0]} in the {edition} edition")
             continue
+        if year["history_months"] != sum(kinds[edition, m] == "history" for m in year["months"]):
+            found.append(f"{path}.history_months: not the number of its months recorded as history")
         if year["complete"] and year["value"] is not None:
             expected = sum(float(rule[m]) * values[edition, m] for m in year["months"])
             if not close(year["value"], expected, expected):
@@ -334,7 +341,7 @@ def accuracy_problems(data, errors):
         if [b["band"] for b in bands] != [name for name, _, _ in BANDS]:
             found.append(f"accuracy.{outcome}: not one entry per horizon band in order")
         for n, band in enumerate(bands):
-            path, used = f"accuracy.{outcome}[{n}]", []
+            path, used, periods = f"accuracy.{outcome}[{n}]", [], sorted({p for _, p in band["forecasts"]})
             for m, (edition, period) in enumerate(band["forecasts"]):
                 if (edition, period) not in errors:
                     found.append(f"{path}.forecasts[{m}]: no error for {period} in the {edition} edition")
@@ -342,8 +349,12 @@ def accuracy_problems(data, errors):
                     used.append(errors[edition, period][outcome])
             if band["count"] != len(band["forecasts"]):
                 found.append(f"{path}.count: {band['count']}, but it lists {len(band['forecasts'])} forecasts")
-            if band["target_periods"] != len({period for _, period in band["forecasts"]}):
+            if band["target_periods"] != len(periods):
                 found.append(f"{path}.target_periods: not the number of months its forecasts cover")
+            if band["editions"] != len({edition for edition, _ in band["forecasts"]}):
+                found.append(f"{path}.editions: not the number of editions its forecasts come from")
+            if band["evaluation_period"] != ({"from": periods[0], "through": periods[-1]} if periods else None):
+                found.append(f"{path}.evaluation_period: not the first and last month of its forecasts")
             if band["thin"] != (band["target_periods"] < band["min_target_periods"]):
                 found.append(f"{path}.thin: does not follow from its target months")
             if (band["mean_error"] is None) != (band["count"] == 0):
@@ -353,6 +364,13 @@ def accuracy_problems(data, errors):
                 scale = max(abs(u["error"]) for u in used)
                 if not close(band["mean_error"], expected, scale):
                     found.append(f"{path}.mean_error: {band['mean_error']}, but its errors give {expected}")
+                percentages = [abs(u["percentage_error"]) for u in used if u["percentage_error"] is not None]
+                mape = math.fsum(percentages) / len(percentages) if percentages else None
+                if band["percentage_count"] != len(percentages) or (mape is None) != (
+                        band["mean_absolute_percentage_error"] is None) or (
+                        mape is not None and not close(band["mean_absolute_percentage_error"], mape, max(percentages))):
+                    found.append(f"{path}.mean_absolute_percentage_error: "
+                                 f"{band['mean_absolute_percentage_error']} does not match its errors")
     return found
 
 

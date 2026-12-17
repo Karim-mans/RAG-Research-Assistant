@@ -8,16 +8,18 @@ checked in file_format.py; files that fail the check are not kept.
 from pathlib import Path
 import shutil
 
-from .accuracy import accuracy, forecast_errors
+from .accuracy import OUTCOMES, accuracy, forecast_errors
 from .changes import changes, weights, yearly_changes, yearly_figures
-from .file_format import FORMAT, check_files, dump
+from .file_format import FORMAT, YEARLY_LABELS, check_files, dump
 from .outcomes import outcomes
 from .series import SERIES
 from .steo import edition_chronology, one_per_edition, steo_workbooks
 
 # EIA's workbooks sometimes write an unchanged value with different last digits from one edition to the next
 # (351.05317197, then 351.053172). A change smaller than this fraction of the value is such a rounding difference
-# and is left out; the smallest real change on the archive is about a million times larger.
+# and is left out of the files' changes and yearly changes (a realisation is kept whatever its size, since the month
+# became history); the smallest real change on the archive is about a million times larger. The calculations in
+# changes.py keep every difference, so the yearly split still adds up exactly.
 MIN_RELATIVE_CHANGE = 1e-7
 
 # Calculated numbers (changes, errors, yearly figures, accuracy) keep this many significant digits, which drops
@@ -39,30 +41,28 @@ def by_series(rows):
 
 def calculations(db):
     """Everything the files hold, calculated once for all series and grouped by series."""
+    # Workbooks in publication chronology (one_per_edition's order), so the last is the newest edition.
     return {"workbooks": {w["edition"]: w for w in one_per_edition(steo_workbooks(db))},
-            "order": edition_chronology(db), "outcomes": by_series(outcomes(db)), "changes": by_series(changes(db)),
+            "edition_chronology": edition_chronology(db), "outcomes": by_series(outcomes(db)), "changes": by_series(changes(db)),
             "yearly": by_series(yearly_figures(db)), "yearly_changes": by_series(yearly_changes(db)),
             "errors": by_series(forecast_errors(db)),
             "accuracy": {outcome: by_series(accuracy(db, outcome=outcome)) for outcome in OUTCOMES}}
 
 
-OUTCOMES = ("latest", "first_reported")
-
-
-def series_editions(db, series, found):
+def series_editions(db, series, calc):
     """The series' values in each edition holding it, in edition chronology, with the workbook they come from."""
     editions = {}
     for edition, period, value, kind, cell in db.execute(
             "SELECT edition, target_period, value, kind, cell FROM forecast_values WHERE series_id = ? "
             "ORDER BY edition, target_period", (series.code,)):
-        workbook = found["workbooks"][edition]
+        workbook = calc["workbooks"][edition]
         entry = editions.setdefault(edition, {
             "edition": edition, "released_on": workbook["released_on"], "file_name": workbook["file_name"],
             "url": workbook["url"], "sheet": series.sheet, "history_through": None, "values": []})
         if kind == "history":
             entry["history_through"] = period
         entry["values"].append({"period": period, "value": value, "cell": cell})
-    return [editions[e] for e in found["order"] if e in editions]
+    return [editions[e] for e in calc["edition_chronology"] if e in editions]
 
 
 def series_outcomes(rows):
@@ -72,13 +72,18 @@ def series_outcomes(rows):
             for o in rows]
 
 
+def beyond_rounding(size, old, new):
+    return abs(size) > MIN_RELATIVE_CHANGE * max(abs(old), abs(new))
+
+
 def counts_as_change(change):
-    size = max(abs(change["from"]["value"]), abs(change["to"]["value"]))
-    return abs(change["size"]) > MIN_RELATIVE_CHANGE * size
+    return change["kind"] == "realisation" or beyond_rounding(change["size"], change["from"]["value"],
+                                                               change["to"]["value"])
 
 
 def series_changes(rows):
-    """Each change between consecutive editions in a target period's value, unchanged months left out."""
+    """Each change between consecutive editions in a target period's value. A month that stays forecast or stays
+    history with the same value (up to rounding) is left out."""
     return [{"period": c["target_period"], "from_edition": c["from_edition"], "to_edition": c["to_edition"],
              "kind": c["kind"], "size": tidy(c["size"])}
             for c in rows if counts_as_change(c)]
@@ -104,12 +109,12 @@ def series_errors(rows):
             for e in rows]
 
 
-def series_accuracy(found, series):
+def series_accuracy(calc, series):
     """Accuracy by horizon band against each outcome. A band lists its forecasts as (edition, target period),
     which are its entries in the errors list, rather than repeating their cells."""
     return {outcome: [{k: tidy(v) if k.startswith("mean_") else v for k, v in band.items()
                        if k not in ("series_id", "unit", "outcome", "cells")}
-                      for band in found["accuracy"][outcome].get(series.code, [])]
+                      for band in calc["accuracy"][outcome].get(series.code, [])]
             for outcome in OUTCOMES}
 
 
@@ -126,41 +131,42 @@ def series_yearly(rows):
 
 def series_yearly_changes(rows):
     """Each change in a complete yearly figure between consecutive editions, split into its revision, realisation
-    and correction parts (which add up to it before rounding). The months behind it are the figures' months."""
+    and correction parts (which add up to it before rounding). The months behind it are the figures' months. A year
+    unchanged up to rounding is left out."""
     return [{"year": c["year"], "from_edition": c["from_edition"], "to_edition": c["to_edition"],
              "from_value": tidy(c["from_value"]), "to_value": tidy(c["to_value"]), "total": tidy(c["total"]),
              "parts": {kind: tidy(part) for kind, part in c["parts"].items()}}
-            for c in rows]
+            for c in rows if beyond_rounding(c["total"], c["from_value"], c["to_value"])]
 
 
-def series_file(db, series, found):
-    known = series_outcomes(found["outcomes"].get(series.code, []))
+def series_file(db, series, calc):
+    known = series_outcomes(calc["outcomes"].get(series.code, []))
     observations = latest_observations(db, series, [o["period"] for o in known])
-    editions = series_editions(db, series, found)
-    published = [w["edition"] for w in found["workbooks"].values()]
+    editions = series_editions(db, series, calc)
+    by_publication = [w["edition"] for w in calc["workbooks"].values()]
     holding = {e["edition"] for e in editions}
     return {"format": FORMAT,
             "series": {"id": series.code, "label": series.label, "unit": series.unit, "sheet": series.sheet,
-                       "yearly_rule": series.yearly},
-            "updated": {"edition": next((e for e in reversed(published) if e in holding), None),
+                       "yearly_rule": series.yearly, "yearly_label": YEARLY_LABELS[series.yearly]},
+            "updated": {"edition": next((e for e in reversed(by_publication) if e in holding), None),
                         "observed_through": observations[-1]["date"] if observations else None},
             "editions": editions,
             "outcomes": known,
             "latest_observations": observations,
-            "changes": series_changes(found["changes"].get(series.code, [])),
-            "yearly": series_yearly(found["yearly"].get(series.code, [])),
-            "yearly_changes": series_yearly_changes(found["yearly_changes"].get(series.code, [])),
-            "errors": series_errors(found["errors"].get(series.code, [])),
-            "accuracy": series_accuracy(found, series)}
+            "changes": series_changes(calc["changes"].get(series.code, [])),
+            "yearly": series_yearly(calc["yearly"].get(series.code, [])),
+            "yearly_changes": series_yearly_changes(calc["yearly_changes"].get(series.code, [])),
+            "errors": series_errors(calc["errors"].get(series.code, [])),
+            "accuracy": series_accuracy(calc, series)}
 
 
-def index_file(found, files, built_at):
+def index_file(calc, files, built_at):
     """The editions in edition chronology with their release dates, the newest edition by publication chronology,
     each series' file and how far it is updated, and when the files were built."""
-    published = list(found["workbooks"])
-    return {"format": FORMAT, "built_at": built_at, "newest_edition": published[-1] if published else None,
-            "editions": [{k: found["workbooks"][e][k] for k in ("edition", "released_on", "file_name", "url")}
-                         for e in found["order"]],
+    by_publication = list(calc["workbooks"])
+    return {"format": FORMAT, "built_at": built_at, "newest_edition": by_publication[-1] if by_publication else None,
+            "editions": [{k: calc["workbooks"][e][k] for k in ("edition", "released_on", "file_name", "url")}
+                         for e in calc["edition_chronology"]],
             "series": [{**{k: file["series"][k] for k in ("id", "label", "unit")}, "file": name,
                         "updated": file["updated"]} for name, file in files.items()]}
 
@@ -172,9 +178,9 @@ def write_files(db, out, *, built_at):
     out = Path(out)
     if out.exists():
         raise FileExistsError(f"{out} already exists")
-    found = calculations(db)
-    files = {f"{series.code}.json": series_file(db, series, found) for series in SERIES}
-    files["index.json"] = index_file(found, files, built_at)
+    calc = calculations(db)
+    files = {f"{series.code}.json": series_file(db, series, calc) for series in SERIES}
+    files["index.json"] = index_file(calc, files, built_at)
     staging = out.with_name(out.name + ".partial")
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)

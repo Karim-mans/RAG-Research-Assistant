@@ -50,7 +50,8 @@ class SeriesFileTests(unittest.TestCase):
         self.three_editions()
         found = self.written()
         self.assertEqual(found["series"], {"id": "NGHHUUS", "label": "Henry Hub natural gas spot price",
-                                           "unit": "dollars per million Btu", "sheet": "2tab", "yearly_rule": "mean"})
+                                           "unit": "dollars per million Btu", "sheet": "2tab", "yearly_rule": "mean",
+                                           "yearly_label": "Calculated: mean of the twelve months"})
         self.assertEqual([e["edition"] for e in found["editions"]], ["2026-01", "2026-02", "2026-03"])
         january = found["editions"][0]
         self.assertEqual({k: v for k, v in january.items() if k != "values"}, {
@@ -85,6 +86,19 @@ class SeriesFileTests(unittest.TestCase):
         self.save("2026-02", "2026-02-10", edition("2026-02", "2026-01", [351.053172, 2.5]))
         build_forecast_values(self.db)
         self.assertEqual([(c["period"], c["size"]) for c in self.written()["changes"]], [("2026-01", 0.5)])
+
+    def test_a_forecast_realised_unchanged_is_still_a_realisation(self):
+        self.save("2026-01", "2026-01-13", edition("2026-01", "2025-12", [1.0, 2.0]))
+        self.save("2026-02", "2026-02-10", edition("2026-02", "2026-01", [1.0, 2.0]))
+        build_forecast_values(self.db)
+        self.assertEqual([(c["period"], c["kind"], c["size"]) for c in self.written()["changes"]],
+                         [("2026-01", "realisation", 0.0)])
+
+    def test_a_blank_month_leaves_a_gap_rather_than_failing_the_build(self):
+        self.save("2026-01", "2026-01-13", edition("2026-01", "2025-12", [1.0, None, 2.0]))
+        build_forecast_values(self.db)
+        values = self.written()["editions"][0]["values"]
+        self.assertEqual([v["period"] for v in values], ["2025-12", "2026-02"])
 
     def test_latest_observations_cover_only_months_no_edition_records(self):
         self.three_editions()
@@ -148,6 +162,18 @@ class SeriesFileTests(unittest.TestCase):
         self.assertEqual(change["parts"]["correction"], 0.0)
         storage = self.written_again("NGWGPUS.json")["yearly"][1]
         self.assertEqual((storage["months"], storage["value"]), (["2026-12"], 100.0))
+
+    def test_a_yearly_change_from_rounding_differences_alone_is_left_out(self):
+        self.save("2026-01", "2026-01-13", edition("2026-01", "2025-12", [2.0] + [351.05317197] * 12))
+        self.save("2026-02", "2026-02-10", edition("2026-02", "2025-12", [2.0] + [351.053172] * 12))
+        build_forecast_values(self.db)
+        self.assertEqual(self.written()["yearly_changes"], [])
+
+    def test_the_series_says_how_its_yearly_figures_are_calculated(self):
+        self.three_editions()
+        self.assertEqual(self.written()["series"]["yearly_label"], "Calculated: mean of the twelve months")
+        self.assertEqual(self.written_again("NGWGPUS.json")["series"]["yearly_label"],
+                         "Calculated: the December (end-of-year) value")
 
     def test_a_year_missing_months_has_no_figure_and_names_them(self):
         self.save("2026-01", "2026-01-13", edition("2026-01", "2025-12", [3.0] * 3, first="2025-12"))
@@ -315,7 +341,18 @@ class FileCheckTests(unittest.TestCase):
         data = self.henry_hub()
         values = data["editions"][0]["values"]
         values[1], values[2] = values[2], values[1]
-        self.assertIn("editions[0].values[2]: 2026-01 does not follow 2026-02", self.problems(data))
+        self.assertIn("editions[0].values[2]: 2026-01 does not come after 2026-02", self.problems(data))
+
+    def test_accuracy_figures_that_disagree_with_their_errors_fail(self):
+        data = self.henry_hub()
+        band = data["accuracy"]["latest"][0]
+        band["mean_absolute_percentage_error"] = 1.0
+        band["evaluation_period"] = {"from": "2025-12", "through": "2026-02"}
+        band["editions"] = 3
+        found = self.problems(data)
+        self.assertIn("accuracy.latest[0].mean_absolute_percentage_error: 1.0 does not match its errors", found)
+        self.assertIn("accuracy.latest[0].evaluation_period: not the first and last month of its forecasts", found)
+        self.assertIn("accuracy.latest[0].editions: not the number of editions its forecasts come from", found)
 
     def test_a_file_over_the_size_budget_fails(self):
         data = self.henry_hub()

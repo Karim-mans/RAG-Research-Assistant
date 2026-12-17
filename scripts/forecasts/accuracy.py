@@ -11,6 +11,9 @@ from math import fsum
 from .outcomes import outcomes
 from .series import SERIES
 
+# The two outcomes a forecast is scored against; the latest is the default.
+OUTCOMES = ("latest", "first_reported")
+
 # Horizon bands in months ahead, as (name, first, last); the last band is open-ended.
 BANDS = (("0-3", 0, 3), ("4-6", 4, 6), ("7-12", 7, 12), ("13+", 13, None))
 
@@ -74,7 +77,7 @@ def accuracy(db, outcome="latest", min_target_periods=MIN_TARGET_PERIODS):
     its evaluation period (first and last target month) and whether the series' bands cover different periods, so
     a longer horizon is not read as worse when it was scored on other months. Each band lists the forecasts it used
     as (edition, target period) and their cells."""
-    if outcome not in ("latest", "first_reported"):
+    if outcome not in OUTCOMES:
         raise ValueError(f"Unknown outcome {outcome!r}: latest or first_reported")
     grouped = {}
     for e in forecast_errors(db):

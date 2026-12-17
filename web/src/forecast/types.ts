@@ -62,7 +62,8 @@ export interface LatestObservation {
 
 export type ChangeKind = "revision" | "realisation" | "correction";
 
-/** A change between consecutive editions; the two values are those editions' values for `period`. */
+/** A change between consecutive editions; the two values are those editions' values for `period`. Unchanged months
+ * are left out, except realisations, which are listed even of size 0. */
 export interface Change {
   period: string;
   from_edition: string;
@@ -133,7 +134,15 @@ export interface AccuracyBand {
 
 export interface ForecastSeriesFile {
   format: "steo-forecast-files/1";
-  series: { id: string; label: string; unit: string; sheet: string; yearly_rule: "mean" | "sum" | "december" };
+  series: {
+    id: string;
+    label: string;
+    unit: string;
+    sheet: string;
+    yearly_rule: "mean" | "sum" | "december";
+    /** The label to show beside a calculated yearly figure. */
+    yearly_label: string;
+  };
   updated: Updated;
   editions: SeriesEdition[];
   outcomes: Outcome[];
