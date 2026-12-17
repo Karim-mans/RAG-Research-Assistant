@@ -1,6 +1,7 @@
 // A page to try the forecast chart before the forecast data exists: Henry Hub as six STEO editions printed it, with
 // the edition timeline, earlier editions, the outcome and point details. Reached only at /prototype/chart.
 import { useState } from "react";
+import { ChartKey } from "./ChartKey";
 import { ForecastChart } from "./ForecastChart";
 import { dollars, forecastError, kind, monthName, outcomes } from "./model";
 import { HENRY_HUB } from "./sample";
@@ -35,7 +36,7 @@ export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Sample
           selected={selected}
           onSelect={setSelected}
         />
-        <Key />
+        <ChartKey marks={["history", "forecast", "earlier", "outcome", "edition-marker"]} />
         <div className="chart-controls">
           <EditionTimeline editions={editions} focus={focus} onChange={setFocus} />
           <label className="toggle">
@@ -133,27 +134,5 @@ function PointDetails({ edition, newest, month }: { edition: SampleEdition; newe
         </>
       )}
     </section>
-  );
-}
-
-function Key() {
-  const marks = [
-    ["history", "History"],
-    ["forecast", "Forecast"],
-    ["earlier", "Earlier editions"],
-    ["outcome", "What happened"],
-    ["edition-marker", "Edition’s last month of history"],
-  ];
-  return (
-    <ul className="chart-key">
-      {marks.map(([mark, label]) => (
-        <li key={mark}>
-          <svg width="28" height="10" aria-hidden="true">
-            <line className={mark} x1="0" x2="28" y1="5" y2="5" />
-          </svg>
-          {label}
-        </li>
-      ))}
-    </ul>
   );
 }

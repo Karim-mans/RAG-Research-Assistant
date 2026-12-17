@@ -13,6 +13,7 @@ test("every page has the navigation with the finished pages, in order, and the c
   render(<Site path="/sources" />);
   const tabs = within(navigation()).getAllByRole("link");
   expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("href")])).toEqual([
+    ["Forecast Explorer", "/forecasts"],
     ["Research Assistant", "/"],
     ["Shared Research", "/answers"],
     ["Sources", "/sources"],
@@ -36,7 +37,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   await userEvent.keyboard("{Enter}");
   expect(menu).toHaveAttribute("aria-expanded", "true");
   await userEvent.tab();
-  expect(within(navigation()).getByRole("link", { name: "Research Assistant" })).toHaveFocus();
+  expect(within(navigation()).getByRole("link", { name: "Forecast Explorer" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   expect(menu).toHaveAttribute("aria-expanded", "false");
   expect(menu).toHaveFocus();
@@ -59,6 +60,7 @@ test("every existing path opens its page inside the layout, with the footer once
     "/privacy": "Privacy",
     "/mcp-server": "Use the archive from your AI assistant",
     "/dashboard": "Dashboard",
+    "/forecasts": "Forecast Explorer",
     "/prototype/chart": "How EIA’s Henry Hub forecast moved, edition by edition",
   };
   for (const [path, title] of Object.entries(pages)) {
@@ -75,7 +77,7 @@ test("every existing path opens its page inside the layout, with the footer once
 });
 
 test("an unfinished page has no tab and its path is not served", () => {
-  for (const [label, path] of [["Home", "/home"], ["Forecast Explorer", "/forecasts"], ["Latest changes", "/latest"],
+  for (const [label, path] of [["Home", "/home"], ["Latest changes", "/latest"],
                                ["How It Works", "/how-it-works"]]) {
     const { unmount } = render(<Site path={path} />);
     expect(within(navigation()).queryByRole("link", { name: label })).not.toBeInTheDocument();
@@ -86,13 +88,13 @@ test("an unfinished page has no tab and its path is not served", () => {
 });
 
 test("switching a page on gives it its tab and serves its path", () => {
-  const explorer = TABS.find((tab) => tab.label === "Forecast Explorer")!;
-  explorer.on = true;
+  const latest = TABS.find((tab) => tab.label === "Latest changes")!;
+  latest.on = true;
   try {
-    render(<Site path="/forecasts" />);
-    expect(within(navigation()).getByRole("link", { name: "Forecast Explorer" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("heading", { level: 1, name: "Forecast Explorer" })).toBeInTheDocument();
+    render(<Site path="/latest" />);
+    expect(within(navigation()).getByRole("link", { name: "Latest changes" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "Latest changes" })).toBeInTheDocument();
   } finally {
-    explorer.on = false;
+    latest.on = false;
   }
 });

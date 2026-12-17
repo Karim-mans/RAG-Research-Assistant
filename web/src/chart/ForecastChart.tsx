@@ -171,7 +171,14 @@ export function ForecastChart({
             </text>
           ))}
           {overlaid.map((i) => (
-            <LinePath key={editions[i].id} className="earlier" data={within(lines(editions[i]).forecast)} {...at} />
+            <LinePath
+              key={editions[i].id}
+              className="earlier"
+              data={within(lines(editions[i]).forecast)}
+              {...at}
+              role="img"
+              aria-label={`Forecast of the ${editions[i].name} edition`}
+            />
           ))}
           {outcomeLine}
           {!(latest && showOutcome) && <LinePath className="history" data={history} {...at} />}

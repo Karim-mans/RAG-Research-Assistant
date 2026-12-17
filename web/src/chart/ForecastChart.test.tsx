@@ -53,9 +53,11 @@ const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.to
 
 test("on a phone the point's tooltip never covers the outcome's label", () => {
   onPhone();
+  // One chart re-drawn for each point: about 180 points, so rendering each afresh is slow under a full test run.
+  const { container, rerender } = render(chart(0, null));
   for (const [focus, edition] of HENRY_HUB.entries()) {
     for (const { month } of edition.points) {
-      const { container, unmount } = render(chart(focus, month));
+      rerender(chart(focus, month));
       const tip = container.querySelector(".tooltip")!;
       const [left, top] = tip.getAttribute("transform")!.match(/[-\d.]+/g)!.map(Number);
       const rect = tip.querySelector("rect")!;
@@ -68,7 +70,6 @@ test("on a phone the point's tooltip never covers the outcome's label", () => {
         const labelBox = { left: x, top: y - 15, right: x + label.textContent!.length * 9, bottom: y + 4 };
         expect(overlap(tipBox, labelBox), `${edition.name}, ${month}`).toBe(false);
       }
-      unmount();
     }
   }
   vi.unstubAllGlobals();

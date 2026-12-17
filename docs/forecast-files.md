@@ -51,6 +51,10 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 **Size budget.** A series file may be at most 768 KB and 64 KB gzipped (the site serves JSON gzipped); the index 32 KB and 4 KB gzipped. On the archive's 23 editions (January 2025 to November 2026) a series file is 245 to 275 KB, 16 to 27 KB gzipped; each edition adds about 12 KB, so the budget lasts about forty editions.
 
+## On the site
+
+The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<file name>`. The API does not serve them yet: the nightly build will stage them in the bundle and serve them from there. Until it does, the page says the forecast data is not available. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`).
+
 ## Fixtures
 
 `web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.

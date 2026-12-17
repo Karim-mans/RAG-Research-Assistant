@@ -6,16 +6,20 @@ answers by the question's wording: a question about weather is out of scope, one
 country or region and is answered with the visitor's reply, and anything else gets a cited answer after a moment, so
 the page has progress to show. Feedback is investigated by a fake investigator whose hint leads to a second answer.
 One cited answer is on the shared list from the start. Runs and events go to a temporary folder, removed on exit.
+The Forecast Explorer's files are the frontend fixtures (web/src/forecast/fixtures), served at /api/forecasts/.
 """
 
 import argparse
 from dataclasses import replace
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
 
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
 import uvicorn
 
 from api.app import create_app
@@ -29,6 +33,7 @@ from tests.test_api import cited_run, retry_run, with_steps
 # Long enough for the page to show its progress steps before the answer replaces them.
 THINKING_SECONDS = 1.5
 SHARED_QUESTION = "How much gas was in US storage in February?"
+FORECAST_FIXTURES = Path(__file__).resolve().parent.parent / "web" / "src" / "forecast" / "fixtures"
 
 
 def answer(question, *, detail=None, hint=None, **options):
@@ -59,7 +64,16 @@ def create_fake_app(folder: Path):
                                            scope_check={"verdict": "in_scope"}))
     # Room for a visitor to use up today's questions at once without being told the site is busy.
     settings = Settings(run_store=folder / "runs.sqlite3", index="full", max_runs=40, visitor_key="smoke-test-key")
-    return create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
+    app = create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
+
+    @app.get("/api/forecasts/{name}")
+    def forecast_file(name: str):
+        path = FORECAST_FIXTURES / name
+        if not re.fullmatch(r"[A-Za-z0-9_]+\.json", name) or not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="application/json")
+
+    return app
 
 
 def main():

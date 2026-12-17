@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { App } from "./App";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
+import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
 import { McpServerPage } from "./McpServerPage";
 import { PrivacyPage } from "./PrivacyPage";
 import { sharedAnswerId } from "./ShareLink";
@@ -24,7 +25,7 @@ function Unbuilt({ title }: { title: string }) {
 
 const NEW_PAGES: Record<string, ReactNode> = {
   "/home": <Unbuilt title="Home" />,
-  "/forecasts": <Unbuilt title="Forecast Explorer" />,
+  "/forecasts": <ForecastExplorerPage />,
   "/latest": <Unbuilt title="Latest changes" />,
   "/how-it-works": <Unbuilt title="How It Works" />,
 };

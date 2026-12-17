@@ -1,0 +1,16 @@
+/* The Forecast Explorer's controls, in the tokens of docs/design-system.md (set on .ledger in chart.css). */
+.ledger .field { display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: var(--soft); }
+.ledger .field select {
+  min-height: 44px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel);
+  color: var(--ink); font: inherit; font-size: 16px;
+}
+.ledger .field:first-child { flex: 1 1 280px; }
+.ledger .overlays { margin: 16px 0; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
+.ledger .overlays summary { display: flex; align-items: center; min-height: 44px; padding: 0 16px; cursor: pointer; font-size: 15px; }
+.ledger .overlays .count { margin-left: 4px; color: var(--soft); }
+.ledger .overlays fieldset {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 16px;
+  margin: 0; padding: 0 16px 8px; border: 0;
+}
+.ledger .overlays legend { padding: 0; font-size: 14px; color: var(--soft); }
+.ledger .data-stamp { margin-top: 16px; font-size: 13px; color: var(--soft); }
