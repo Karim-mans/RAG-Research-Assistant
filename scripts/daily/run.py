@@ -10,7 +10,7 @@
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public;
 8. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
    text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`);
-9. forecasts: build checked Explorer files in the staging directory under the same spend cap;
+9. forecasts: stage the checked Explorer files and the daily public document list under the same spend cap;
 10. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest.
 
@@ -37,7 +37,7 @@ import traceback
 import chromadb
 import tiktoken
 
-from scripts.daily import forecasts
+from scripts.daily import documents, forecasts
 from scripts.daily.checks import CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
@@ -191,6 +191,8 @@ class Steps:
                 details = forecasts.build(self, self.staging / "forecasts")
             finally:
                 self.close_chroma()  # a new report may have reopened the public collection
+            details["documents"] = documents.write_documents(
+                self.built(), self.staging / "forecasts", self.today, self.registry)
             self.forecasts_sha256 = bundle.forecast_digest(self.staging)
             return details
         except BaseException:
