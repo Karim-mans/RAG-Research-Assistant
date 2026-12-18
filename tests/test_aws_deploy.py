@@ -214,7 +214,7 @@ class SecretsTests(SiteTest):
 
     def secrets(self, typed):
         env_file = self.fake / "env"
-        env_file.write_text("OPENAI_API_KEY=sk-openai\nCOHERE_API_KEY=co-key\n")
+        env_file.write_text("OPENAI_API_KEY=sk-openai\nCOHERE_API_KEY=co-key\nEIA_API_KEY=eia-key\n")
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "GITHUB_ACTIONS": "true", "RAG_ENV_FILE": str(env_file)}
         return subprocess.run(["bash", "deploy/aws/site.sh", "secrets"], check=False, cwd=self.repo, env=env,
@@ -225,6 +225,13 @@ class SecretsTests(SiteTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.parameter("dashboard-password"), "a-long-password")
         self.assertNotIn("a-long-password", result.stdout + result.stderr)
+
+    def test_the_provider_and_eia_keys_are_stored_and_never_printed(self):
+        result = self.secrets("\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, key in (("openai-api-key", "sk-openai"), ("cohere-api-key", "co-key"), ("eia-api-key", "eia-key")):
+            self.assertEqual(self.parameter(name), key)
+            self.assertNotIn(key, (result.stdout + result.stderr).replace(name, ""))
 
     def test_pressing_enter_keeps_the_stored_dashboard_password(self):
         self.parameter("dashboard-password", "the-old-one")

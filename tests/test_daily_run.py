@@ -27,7 +27,7 @@ from api.sources import latest_releases
 from scripts.daily import checkout, cli, report, run as daily
 from scripts.deploy import bundle
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_news, eia_steo, fed, ofgem, ons
+from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_api, eia_news, eia_steo, fed, ofgem, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
@@ -78,7 +78,8 @@ def article(day, slug, text):
 
 
 MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
-           "commons_library": commons_library, "ofgem": ofgem}
+           "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api}
+collect_observations = eia_api.collect  # the real collector, for the tests that fake the API instead
 
 
 class Collectors:
@@ -294,6 +295,42 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(pinned.get(url).json(), first)
         bundle.rollback(self.paths.bundle_root)
         self.assertEqual(self.api().get(url).json(), first)
+
+    def test_the_latest_observations_reach_the_site_and_a_missing_key_fails_only_their_source(self):
+        from hashlib import sha256
+        from tests.test_eia_api import KEY, FakeApi
+        from tests.test_forecast_files import edition
+
+        self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
+        raw = edition("2026-12", "2026-11", [1.] * 13)
+        (self.paths.archive.parent / "dec26_base.xlsx").write_bytes(raw)
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','workbook',?,?,?,?,?)",
+                       ("https://www.eia.gov/outlooks/steo/archives/dec26_base.xlsx", sha256(raw).hexdigest(),
+                        "data/dec26_base.xlsx", "2026-12-08T00:00:00+00:00",
+                        json.dumps({"edition": "2026-12", "released_on": "2026-12-08"})))
+        self.enterContext(patch.object(eia_api, "collect", collect_observations))
+        self.enterContext(patch.object(ingestion_cli, "fetch", FakeApi()))
+
+        unset = self.run_daily()  # tests/__init__.py clears the key
+        self.assertEqual(unset["status"], "partial", unset["steps"])
+        self.assertIn("Collecting eia_api failed: ValueError: EIA_API_KEY is not set", unset["steps"][1]["error"])
+        self.assertIsNone(self.checkpoint("eia_api"))
+        self.assertEqual(unset["added"]["eia_news"]["documents"], 1)
+        self.assertEqual(self.api().get("/api/sources").json()["observed_through"], {})
+
+        with patch.dict("os.environ", {"EIA_API_KEY": KEY}):
+            record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded", record["steps"])
+        self.assertEqual(record["added"]["eia_api"],
+                         {"documents": 0, "checked": 8, "files": 0, "observations": 8})
+        self.assertNotIn(KEY, json.dumps(record))
+        site = self.api()
+        shown = site.get("/api/forecasts/NGHHUUS.json").json()["latest_observations"]
+        self.assertEqual([(o["date"], o["value"]) for o in shown],
+                         [("2026-12-10", 4.12), ("2026-12-11", 4.05), ("2026-12-14", 3.98)])
+        self.assertEqual(site.get("/api/sources").json()["observed_through"],
+                         {"NGHHUUS": "2026-12-14", "BREPUUS": "2026-12-11", "NGWGPUS": "2026-12-11"})
 
     def test_documents_of_a_failed_night_are_listed_by_the_next_published_run(self):
         url = "/api/forecasts/documents.json"
@@ -979,7 +1016,7 @@ class NewDailySourcesTest(unittest.TestCase):
         with closing(sqlite3.connect(archive)) as db:
             prepare_database(db)
         self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served")
-        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed")).patches():
+        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))

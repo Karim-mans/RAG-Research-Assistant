@@ -19,11 +19,13 @@ from .pdf_tables import prepare_tables
 from .storage import ROOT, SCHEMA_VERSION, prepare_database
 
 
-SOURCES = ("eia_news", "eia_steo", "ons", "boe", "boe_database", "fed", "ofgem", "bls", "clew", "commons_library")
+SOURCES = ("eia_news", "eia_steo", "ons", "boe", "boe_database", "fed", "ofgem", "bls", "clew", "commons_library",
+           "eia_api")
 
 
 def report(source, run):
-    print(f"{source}: {run.processed} records checked, {run.added} new, {run.files} source files verified.")
+    print(f"{source}: {run.processed} records checked, {run.added} new, {run.files} source files verified."
+          + (f" {run.observations} observations new or revised." if run.observations else ""))
 
 
 # All registered files are prepared after each source, including interrupted downloads from other sources.

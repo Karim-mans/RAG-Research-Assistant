@@ -59,8 +59,10 @@ from scripts.sources.registry import REGISTRY
 
 # The server saves STEO and Ofgem workbooks and report text. The Mac adds PDF tables.
 # A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does: for the
-# Bank of England Database that is one download per series, for the Commons Library a few feed pages.
-DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library")
+# Bank of England Database and EIA's data API that is one download per series, for the Commons Library a few feed pages.
+# EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
+DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
+                 "eia_api")
 # Left out of the nightly run until its collector is fixed (Karim, 2026-12-15): bls.gov refuses scripts and FRASER's
 # list of CPI releases stopped answering, so every run would fail at collect. `--sources bls` still tries it by hand.
 PAUSED_SOURCES = ("bls",)
@@ -155,6 +157,8 @@ class Steps:
                 self.added[source] = {"error": failed[source]}
                 continue
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
+            if run.observations:
+                self.added[source]["observations"] = run.observations
         if not failed:
             return self.added
         reason = "; ".join(f"Collecting {source} failed: {error}" for source, error in failed.items())
