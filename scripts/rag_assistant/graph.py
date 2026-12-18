@@ -35,6 +35,9 @@ class Request(TypedDict, total=False):
     # Limit the question's searches to documents published on or before this date (YYYY-MM-DD). The run saves it,
     # and its retry and any investigation keep to it.
     cutoff: str | None
+    # Checked figures for an investigation of a forecast change (research_agent.utils.figures.CheckedFigure or their
+    # dicts): stated to the agent as facts apart from retrieved text, saved with the run and given to its retry.
+    figures: list | None
     # Feedback on an earlier answer: this thread's last run unless a run_id is given.
     run_id: str
     reason: str | None
@@ -88,13 +91,14 @@ def pipeline(research_graph, investigator_agent, index=None, *, runs=steps.LIVE,
     def research(state: AssistantState):
         retry = state.get("retry")
         # Inputs are consumed, so the next message in a Studio thread can be a question or a reason.
-        consumed = {"question": None, "reference_answer": None, "cutoff": None, "investigation": None, "retry": None}
+        consumed = {"question": None, "reference_answer": None, "cutoff": None, "figures": None, "investigation": None, "retry": None}
         try:
             if retry:
                 saved = steps.answer_again(research_graph, retry, index, runs, ask)
             else:
                 saved = steps.answer(research_graph, state["question"], state.get("reference_answer"), index=index,
-                                     runs=runs, ask=ask, cutoff=state.get("cutoff"))
+                                     runs=runs, ask=ask, cutoff=state.get("cutoff"),
+                                     figures=state.get("figures"))
         except Exception as error:
             if not retry:
                 raise

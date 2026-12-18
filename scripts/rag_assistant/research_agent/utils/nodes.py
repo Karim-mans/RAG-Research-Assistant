@@ -12,6 +12,7 @@ from scripts.security_patterns import evidence_for_model, has_instruction_overri
 
 from . import question_checks, tools
 from .citations import render, screened
+from .figures import is_figure_ref
 from .models import as_of_date, llm
 from .prompts import instructions
 from .states import AgentContext, State
@@ -67,7 +68,8 @@ def decide(state: State, runtime: Runtime[AgentContext]):
             run.escalated = run.escalated or "citation_repair"
     try:
         with run.usage.measure_call(requested):
-            prompt = instructions(as_of_date(runtime.context.as_of), runtime.context.latest_editions)
+            prompt = instructions(as_of_date(runtime.context.as_of), runtime.context.latest_editions,
+                                  runtime.context.figures)
             system = SystemMessage(content=prompt)
             response = model.invoke([system, *messages], model=requested)
         # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
@@ -177,6 +179,8 @@ def read(state: State, runtime: Runtime[AgentContext]):
     name, ref = call["name"], call["args"]["ref"]
     if not state["evidence"].get(ref):
         return evidence_update(call, f"{name} → choose a passage ref returned by search.")
+    if is_figure_ref(ref):
+        return evidence_update(call, f"{name} → {ref} is a checked figure, not a passage: there is nothing more to read.")
     try:
         result = invoke_tool(tools.BY_NAME[name], call, state, ctx)
     except (OSError, ValueError) as error:
