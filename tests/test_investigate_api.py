@@ -339,6 +339,24 @@ class InvestigateTests(ApiCase):
         [(_, options)] = assistant.calls
         self.assertEqual([(f.kind, f.value) for f in options["figures"]], [("forecast", 5.25), ("history", 5.25)])
 
+    def test_an_error_against_an_outcome_a_newer_unpublished_edition_replaced_says_so(self):
+        # The site shows June as March's latest outcome. A night then collects July, which records March again,
+        # but its Explorer build fails, so the page still offers the error against June.
+        with self.archive.open():
+            self.archive.edition("2026-06", "2026-06-09", "2026-04", NGHHUUS=[3.25, 3.0, 3.8, 5.0])
+            build_forecast_values(self.archive.db)
+        self.archive.publish()
+        with self.archive.open():
+            self.archive.edition("2026-07", "2026-07-08", "2026-04", NGHHUUS=[3.25, 3.0, 3.85, 5.0])
+            build_forecast_values(self.archive.db)
+        assistant = FakeAssistant()
+        response = self.client(assistant, **self.settings).post("/api/investigations",
+                                                                json={**ERROR, "to_edition": "2026-06"})
+        self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"))
+        self.assertIn("not yet published on this site", response.json()["message"])
+        self.assertNotIn("does not give the outcome", response.json()["message"])
+        self.assertEqual(assistant.calls, [])
+
     def test_after_a_night_whose_explorer_build_failed_only_the_served_files_changes_are_investigated(self):
         assistant = FakeAssistant(investigated(cited_run(), "2026-04-07"), investigated(cited_run(), "2026-04-07"))
         client = self.client(assistant, **self.settings)

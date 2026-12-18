@@ -270,7 +270,9 @@ test("a shared Explorer link reopens the same workbook cells and hides later evi
   await expect(details).toContainText("feb26_base.xlsx");
   await expect(details).not.toContainText("apr26_base.xlsx");
   await expect(page.getByLabel("Reveal what happened")).not.toBeChecked();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  // The layout settles a moment after the edition changes, so wait for the width rather than measuring once.
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
 test("the peak label leaves electricity points underneath it selectable", async ({ page }, info) => {
