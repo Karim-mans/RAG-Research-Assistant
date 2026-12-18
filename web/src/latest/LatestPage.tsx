@@ -42,21 +42,45 @@ function useFeed<T>(name: string, format: string, list: string, date: string) {
   return feed;
 }
 
+/** The number cards, biggest change first. Home shows the first few of the same feed. */
+export const useCards = () => useFeed<Cards>("cards.json", "steo-cards/1", "cards", "built_at");
+
 // The headline's figure is yearly; the chart's points are months. Say so, or 400 beside 4,525 reads as an error.
 const RULES = { mean: "The yearly average is their mean.", sum: "The yearly total adds them up.",
   december: "The December level is the last month." };
-function caption(card: Card) {
+export function caption(card: Card) {
   return `Monthly values in ${card.unit}, January to December ${card.year}.` +
     (card.yearly_rule ? " " + RULES[card.yearly_rule] : "");
 }
 
-function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean }) {
-  const [point, select] = useState<string | null>(null);
-  const inspect = point ?? card.investigation?.target_period;
+/** The card's year in its two editions, with one of them in focus: by default the newer, the older drawn behind it. */
+export function CardChart({ card, focus = 1, height = 182, point, onSelect }: {
+  card: Card; focus?: 0 | 1; height?: number; point: string | null; onSelect: (month: string) => void;
+}) {
   const units = unitFormat(card.unit);
-  const editions = card.chart.map(line => asChartEdition({ ...line, values: line.points }));
+  return <ForecastChart height={height} editions={card.chart.map(line => asChartEdition({ ...line, values: line.points }))}
+    focus={focus} overlays={focus ? [0] : []} showOutcome={false}
+    range={{ from: card.year + "-01", through: card.year + "-12" }}
+    unit={card.headline + ", " + card.unit} selected={point} onSelect={onSelect} format={units.format} axis={units.axis} />;
+}
+
+/** The way into the Explorer: at the card's comparison, and at one month of it. */
+export function CardLinks({ card, point }: { card: Card; point: string | null }) {
+  const inspect = point ?? card.investigation?.target_period;
   const path = card.explorer.startsWith("/forecasts?") ? card.explorer : "/forecasts";
   const separator = path.includes("?") ? "&" : "?";
+  return (
+    <div className="card-links">
+      <a href={path}>Explore both editions →</a>
+      {inspect && <a href={path + separator + "point=" + inspect}>
+        Inspect {monthName(inspect, "short")}</a>}
+    </div>
+  );
+}
+
+export function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean }) {
+  const [point, select] = useState<string | null>(null);
+  const units = unitFormat(card.unit);
   return (
     <article className="move" aria-label={card.headline}>
       <div className="stamp">{fresh && <strong>New today</strong>}
@@ -66,33 +90,27 @@ function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean
         <span>{units.format(card.from_value)}</span> → <b>{units.format(card.to_value)}</b>
         {units.priceUnit && <small>{units.priceUnit}</small>}
       </div>
-      <ForecastChart height={182} editions={editions} focus={1} overlays={[0]} showOutcome={false}
-        range={{ from: card.year + "-01", through: card.year + "-12" }}
-        unit={card.headline + ", " + card.unit} selected={point} onSelect={select} format={units.format} axis={units.axis} />
+      <CardChart card={card} point={point} onSelect={select} />
       <p className="chart-caption">{caption(card)}</p>
       <ul className="chart-key">
         <li><i />{monthName(card.from_edition, "short")}</li>
         <li><i className="current-line" />{monthName(card.to_edition, "short")}</li>
-        {editions[1].lastHistory?.startsWith(card.year) && <li><i className="recorded" />History</li>}
+        {card.chart[1].history_through?.startsWith(card.year) && <li><i className="recorded" />History</li>}
       </ul>
       <Explanation card={card} live={live} />
-      <div className="card-links">
-        <a href={path}>Explore both editions →</a>
-        {inspect && <a href={path + separator + "point=" + inspect}>
-          Inspect {monthName(inspect, "short")}</a>}
-      </div>
+      <CardLinks card={card} point={point} />
     </article>
   );
 }
 
-function Status({ state, label }: { state: string; label: string }) {
+export function Status({ state, label }: { state: string; label: string }) {
   if (state === "loading") return <p role="status">Loading {label}…</p>;
   if (state === "missing") return <p>No {label} are available for this release.</p>;
   return <p role="alert">Could not load {label}. Please try again later.</p>;
 }
 
 export function LatestPage() {
-  const moves = useFeed<Cards>("cards.json", "steo-cards/1", "cards", "built_at");
+  const moves = useCards();
   const docs = useFeed<Documents>("documents.json", "new-documents/1", "publishers", "collected_on");
   const today = new Date().toISOString().slice(0, 10);
   return (

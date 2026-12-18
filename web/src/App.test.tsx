@@ -1,6 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { App } from "./App";
+import { AskBox } from "./home/AskBox";
 import { Site } from "./Site";
 
 function reply(status: number, body: unknown) {
@@ -23,7 +25,7 @@ async function ask(question: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-// The first page asks for its worked example when it opens; these tests have none, and `fetch` sees only the question's calls.
+// The Research Assistant page asks for its worked example when it opens; these tests have none, and `fetch` sees only the question's calls.
 function stubApi(fetch: (url: string, init?: RequestInit) => Promise<Response>, example?: unknown) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     url.startsWith("/api/forecasts/") ? reply(404, {}) :
@@ -44,9 +46,9 @@ const example = {
   message: null,
 };
 
-test("the first page shows the question box, a worked example and how it works, with privacy in the footer", async () => {
+test("the Research Assistant page shows the question box, a worked example and how it works, with privacy in the footer", async () => {
   stubApi(vi.fn(), example);
-  render(<Site path="/" />);
+  render(<Site path="/ask" />);
   expect(screen.getByLabelText(/your question/i)).toBeInTheDocument();
   // What is stored lives on the Privacy page, not under the question box.
   expect(screen.queryByText(/stored for 90 days/i)).not.toBeInTheDocument();
@@ -58,7 +60,7 @@ test("the first page shows the question box, a worked example and how it works, 
   expect(screen.getByRole("link", { name: /open this example/i })).toHaveAttribute("href", "/answers/ask-example");
 });
 
-test("with no example set, the first page still explains itself", async () => {
+test("with no example set, the Research Assistant page still explains itself", async () => {
   const fetch = vi.fn();
   stubApi(fetch);
   render(<App />);
@@ -242,4 +244,27 @@ test("an out-of-scope question shows the friendly message and no copy-link contr
   expect(screen.getByText(message)).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: /ask/i })).toHaveTextContent("Ask"));
   expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
+});
+
+test("a question asked on Home is asked by the Research Assistant once, without being typed again", async () => {
+  const sent: string[] = [];
+  stubApi((url, init) => {
+    if (url !== "/api/questions") return Promise.resolve(new Response("", { status: 404 }));
+    sent.push(JSON.parse(String(init?.body)).question);
+    return reply(503, { message: "Busy, try again shortly." });
+  });
+  const leave = vi.fn();
+  const home = render(<AskBox leave={leave} />);
+  await ask("How did US gas stocks change?");
+  expect(leave).toHaveBeenCalledWith("/ask");
+  home.unmount();
+
+  const { unmount } = render(<StrictMode><Site path="/ask" /></StrictMode>);
+  expect(await screen.findByText("Busy, try again shortly.")).toBeVisible();
+  expect(screen.getByLabelText(/your question/i)).toHaveValue("How did US gas stocks change?");
+  unmount();
+  // Opening the page again does not spend another question.
+  render(<Site path="/ask" />);
+  expect(screen.getByLabelText(/your question/i)).toHaveValue("");
+  expect(sent).toEqual(["How did US gas stocks change?"]);
 });

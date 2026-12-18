@@ -125,3 +125,15 @@ test("an initially empty chart still responds to resize after values appear", ()
     vi.unstubAllGlobals();
   }
 });
+
+test("the edition's name stays inside the chart when its last history month is near the right edge", () => {
+  onPhone();
+  const { container } = render(
+    <ForecastChart editions={HENRY_HUB} focus={5} overlays={[]} showOutcome={false} unit="dollars" selected={null}
+      onSelect={() => {}} range={{ from: "2026-01", through: "2026-12" }} />,
+  );
+  const label = container.querySelector(".edition-label")!;
+  const marker = Number(container.querySelector(".edition-marker")!.getAttribute("x1"));
+  expect(label).toHaveAttribute("text-anchor", "end");
+  expect(Number(label.getAttribute("x"))).toBeLessThan(marker);
+});

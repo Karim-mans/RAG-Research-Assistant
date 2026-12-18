@@ -33,7 +33,7 @@ async function ask(page: Page, question: string) {
 test("a visitor asks, follows the answer's sources, shares it and gives feedback", async ({ page, context }, info) => {
   await asVisitor(page, info, 1);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
+  await page.goto("/ask");
 
   await ask(page, "How did US gas stocks change?");
   await expect(page.getByRole("list", { name: "Progress" })).toContainText("Reading the question");
@@ -86,7 +86,7 @@ test("a visitor asks, follows the answer's sources, shares it and gives feedback
 
 test("a question missing its place is asked about once, then answered with the reply", async ({ page }, info) => {
   await asVisitor(page, info, 2);
-  await page.goto("/");
+  await page.goto("/ask");
   await ask(page, "Why are food prices still going up?");
   const reply = page.getByLabel(/Which country or region/);
   await expect(reply).toBeVisible();
@@ -100,7 +100,7 @@ test("a question missing its place is asked about once, then answered with the r
 
 test("a question outside the archive gets the out-of-scope message, with no link or feedback", async ({ page }, info) => {
   await asVisitor(page, info, 3);
-  await page.goto("/");
+  await page.goto("/ask");
   await ask(page, "What will the weather be tomorrow?");
   const answer = page.getByRole("article", { name: "Answer" });
   await expect(answer.getByRole("heading", { name: "Outside what this assistant does" })).toBeVisible();
@@ -120,7 +120,7 @@ test("a visitor who has used today's questions is capped and can still browse sh
   }
   await api.dispose();
 
-  await page.goto("/");
+  await page.goto("/ask");
   await ask(page, "How did US gas stocks change?");
   await expect(page.getByRole("status")).toContainText("You have used today's questions.");
   await page.getByRole("link", { name: "Browse shared answers" }).click();
@@ -367,4 +367,31 @@ test("a revision and its follow-up use the same checked cells and cutoff on the 
   await expect(answer.getByRole("link", { name: /2tab!R8/ })).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(answer.getByRole("button", { name: "Show in passage" })).toBeVisible();
+});
+
+test("Home shows the newest outlook's biggest change, opens it in the Explorer and hands a question to the assistant", async ({ page }, info) => {
+  await asVisitor(page, info, 17);
+  const started: string[] = [];
+  page.on("request", request => { if (request.method() === "POST") started.push(new URL(request.url()).pathname); });
+  await page.goto("/");
+  const featured = page.getByRole("region", { name: /natural gas in storage.*2027 December level up/ });
+  await expect(featured).toBeVisible();
+  await expect(page.getByRole("region", { name: "Latest changes" }).getByRole("article").first()).toBeVisible();
+  // Opening the page starts no research.
+  expect(started).toEqual([]);
+  await featured.getByRole("button", { name: /moved most/ }).click();
+  await expect(featured.getByRole("button", { name: /moved most/ })).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await featured.getByRole("link", { name: /^Inspect/ }).click();
+  await expect(page.getByLabel("Series")).toHaveValue("NGWGPUS");
+  const view = new URL(page.url()).searchParams;
+  expect([view.get("edition"), view.get("overlays"), view.get("from"), view.get("point")])
+    .toEqual(["2026-04", "2026-03", "2027", "2027-12"]);
+  await expect(page.getByRole("region", { name: "Point details" })).toContainText("December 2027");
+
+  await page.goto("/");
+  await ask(page, "How did US gas stocks change?");
+  await expect(page).toHaveURL(/\/ask$/);
+  await expect(page.getByRole("article", { name: "Answer" })).toContainText("Stocks rose 5%.");
+  expect(started).toEqual(["/api/questions"]);
 });

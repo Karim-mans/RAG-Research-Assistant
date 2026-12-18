@@ -18,6 +18,6 @@ test("says what is logged, what is not kept, why there is a visitor ID, and for 
 
 test("links back to the rest of the site through the footer", () => {
   render(<Site path="/privacy" />);
-  expect(screen.getByRole("link", { name: "Ask a question" })).toHaveAttribute("href", "/");
+  expect(screen.getByRole("link", { name: "Ask a question" })).toHaveAttribute("href", "/ask");
   expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
 });

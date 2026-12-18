@@ -35,7 +35,7 @@ Every chart colour reaches at least 3:1 against both the page and a panel, the m
 
 - **Public Sans** (Google Fonts, SIL Open Font License) for everything; fallback `system-ui, sans-serif`. One family keeps the record-like plainness.
 - Weights: 400 body, 600 labels and small headings, 800 page titles only.
-- Scale: page title `clamp(30px, 4.2vw, 46px)` with line-height 1.06; section heading 20 px; body 16 px (17 px for long answers) with line-height 1.55; small text 14 px; nothing below 13 px.
+- Scale: page title `clamp(30px, 4.2vw, 46px)` with line-height 1.06; section heading 20 px, except Home's featured change at `clamp(22px, 3vw, 30px)`; body 16 px (17 px for long answers) with line-height 1.55; small text 14 px; nothing below 13 px.
 - Line length under 70 characters for prose; figures in tables use `font-variant-numeric: tabular-nums`.
 - No all-caps labels, no monospace labels, no coloured word inside a headline.
 
@@ -51,7 +51,7 @@ Every chart colour reaches at least 3:1 against both the page and a panel, the m
 - **Navigation bar.** Site name on the left, tabs on the right; the current tab is marked with `aria-current="page"` and a 3 px `--band` underline. Below 1060 px the tabs collapse behind a "Menu" button that opens a full-width list; the button carries `aria-expanded` and `aria-controls`, Escape closes the list and returns focus to the button, and choosing a tab closes it. Tabs for unfinished pages are not shown. The dashboard stays out of the navigation.
 - **Headline band.** Full-width `--band` field holding the page title and one-paragraph lede. One per page, at the top.
 - **Panel.** `--panel` ground, 1 px `--rule` border, 2 px corners, 16 px padding.
-- **Step list.** For a story told in order (the featured change): numbered buttons in a row on desktop, stacked on phones; the active step has a 1 px `--band` border.
+- **Step list.** For a story told in order (the featured change): numbered buttons in a row on desktop, stacked on phones; the active step has a 1 px `--band` border (`--focus` at night).
 - **Edition timeline.** A range slider over the editions in order, named ticks under it (every other tick below 480 px), and the edition's name in its label. Arrow keys move one edition.
 - **Toggles.** Checkbox with its label, 44 px tall row: "Show earlier editions", "Reveal what happened".
 - **Forecast errors.** Once revealed, a table of each drawn forecast that has an outcome: edition, target month, months ahead, forecast, outcome with its edition, and error (forecast minus outcome, with its percentage; also against the first-reported outcome where that differs). On a phone each row becomes a block of labelled lines. The tooltip of such a point gives its error too.
@@ -98,6 +98,6 @@ The site's charts are built with [visx](https://airbnb.io/visx/) (`@visx/scale`,
 
 Tab order: Home, Forecast Explorer, Latest changes, Research Assistant, Shared Research, Sources, How It Works, MCP.
 
-The main page is a **Home page**: a featured change (chart and short story), the three latest changes, suggested investigations and an ask box that hands the question to the Research Assistant.
+The main page, at `/`, is a **Home page**: a featured change (chart and short story), the next three changes and an ask box that hands the question to the Research Assistant at `/ask`. The featured change is the first card of the Latest changes feed, the biggest move in the newest outlook, so it follows each edition by itself; where the feed names a saved explanation it shows at once, and a change without one offers a live investigation.
 
 How It Works, in this order: where the numbers come from; the three kinds of change (revision, realisation, correction) with outcome and latest observation; how an investigation finds its evidence (date cutoff, citations, review); how answers are checked (evaluations); the limits (23 editions, thin accuracy bands that rest on few forecasts, not financial advice); data access through MCP.

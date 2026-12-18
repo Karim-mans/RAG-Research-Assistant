@@ -110,7 +110,7 @@ test("a refused password shows no figures and says so", async () => {
 
 test("no page of the public site links to the dashboard", () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { sources: [], answers: [] })));
-  for (const path of ["/", "/sources", "/answers"]) {
+  for (const path of ["/", "/ask", "/sources", "/answers"]) {
     const { unmount } = render(<Site path={path} />);
     const links = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
     expect(links.some((href) => href?.includes("dashboard"))).toBe(false);

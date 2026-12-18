@@ -13,7 +13,8 @@ test("every page has the navigation with the finished pages, in order, and the c
   render(<Site path="/sources" />);
   const tabs = within(navigation()).getAllByRole("link");
   expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("href")])).toEqual([
-    ["Research Assistant", "/"],
+    ["Home", "/"],
+    ["Research Assistant", "/ask"],
     ["Shared Research", "/answers"],
     ["Sources", "/sources"],
     ["How It Works", "/how-it-works"],
@@ -46,7 +47,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   await userEvent.keyboard("{Enter}");
   expect(menu).toHaveAttribute("aria-expanded", "true");
   await userEvent.tab();
-  expect(within(navigation()).getByRole("link", { name: "Research Assistant" })).toHaveFocus();
+  expect(within(navigation()).getByRole("link", { name: "Home" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   expect(menu).toHaveAttribute("aria-expanded", "false");
   expect(menu).toHaveFocus();
@@ -63,7 +64,8 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
 
 test("every existing path opens its page inside the layout, with the footer once; the dashboard, the chart prototype and the unavailable Forecast Explorer in no tab", () => {
   const pages = {
-    "/": "Energy and economics research assistant",
+    "/": "How energy forecasts change, and why",
+    "/ask": "Energy and economics research assistant",
     "/answers": "Shared answers",
     "/sources": "Sources",
     "/how-it-works": "How It Works",
@@ -87,14 +89,9 @@ test("every existing path opens its page inside the layout, with the footer once
   expect(within(navigation()).getByRole("link", { name: "Shared Research" })).toHaveAttribute("aria-current", "page");
 });
 
-test("an unfinished page has no tab and its path is not served", () => {
-  for (const [label, path] of [["Home", "/home"]]) {
-    const { unmount } = render(<Site path={path} />);
-    expect(within(navigation()).queryByRole("link", { name: label })).not.toBeInTheDocument();
-    // Like any unknown path, it shows the Research Assistant.
-    expect(screen.getByRole("heading", { level: 1, name: "Energy and economics research assistant" })).toBeInTheDocument();
-    unmount();
-  }
+test("a path with no page shows the Research Assistant", () => {
+  render(<Site path="/no-such-page" />);
+  expect(screen.getByRole("heading", { level: 1, name: "Energy and economics research assistant" })).toBeInTheDocument();
 });
 
 test("documents alone enable Latest changes without enabling an empty Explorer", async () => {

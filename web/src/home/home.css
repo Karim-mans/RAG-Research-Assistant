@@ -1,0 +1,31 @@
+/* Home: the featured change, the next three changes and the question box, in the tokens of docs/design-system.md. The
+   first two also carry the Latest changes card styles (latest.css). */
+.home .chart-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; }
+.home .chart-page > p { margin: 0; }
+.home .chart-page > p a { color: var(--focus); }
+.home .featured h2 { margin: 4px 0 16px; max-width: 30ch; font-size: clamp(22px, 3vw, 30px); line-height: 1.2; }
+.home .story { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; padding: 0;
+               list-style: none; counter-reset: step; }
+.home .story li { display: grid; }
+.home .story button { position: relative; padding: 12px 12px 12px 40px; text-align: left; font-weight: 400;
+                      color: var(--ink); background: var(--panel); border: 1px solid var(--rule); }
+.home .story button::before { counter-increment: step; content: counter(step); position: absolute; left: 16px;
+                              color: var(--forecast); font-weight: 600; }
+.home .story button[aria-pressed="true"] { border-color: var(--band); }
+/* As in the navigation bar, the band blue is too dark to mark anything on a dark panel. */
+@media (prefers-color-scheme: dark) { .home .story button[aria-pressed="true"] { border-color: var(--focus); } }
+.home .story b, .home .story span { display: block; }
+.home .story span { color: var(--soft); font-variant-numeric: tabular-nums; }
+.home .featured .explanation { margin-top: 16px; max-width: 68ch; }
+.home .featured .card-links { margin-top: 16px; }
+.home .latest > h2 { margin-bottom: 16px; }
+.home .ask { padding: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 2px; }
+.home .ask h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.home .ask p { margin: 4px 0 12px; color: var(--soft); font-size: 15px; }
+.home .ask label { font-weight: 600; }
+.home .ask textarea { padding: 12px; color: var(--ink); background: var(--bg); border: 1px solid var(--soft);
+                      border-radius: 2px; font-size: 16px; resize: vertical; }
+.home .ask button { min-width: 96px; min-height: 44px; color: #fff; background: var(--band); border: 1px solid var(--band);
+                    border-radius: 2px; font-weight: 600; }
+.home .ask button:disabled { color: var(--soft); background: var(--bg); border-color: var(--rule); cursor: default; }
+@media (max-width: 760px) { .home .story { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
