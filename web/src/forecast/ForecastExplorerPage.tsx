@@ -33,6 +33,8 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   const [requested, setView] = useState(readView);
   const [file, setFile] = useState<ForecastSeriesFile | null>(null);
   const [failed, setFailed] = useState(false);
+  // A series file that cannot be read affects only that series: the controls stay so another can be chosen.
+  const [missing, setMissing] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
     load("index.json")
@@ -46,9 +48,10 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
     if (!entry) return;
     let current = true;
     setFile(null);
+    setMissing(null);
     load(entry.file)
       .then((data) => current && setFile(data as ForecastSeriesFile))
-      .catch(() => current && setFailed(true));
+      .catch(() => current && setMissing(entry.id));
     return () => {
       current = false;
     };
@@ -185,7 +188,9 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                 <DataStamp index={index} file={file} />
               </>
             ) : (
-              <p>Loading {entry?.label}…</p>
+              missing === entry?.id
+                ? <p role="alert">{entry?.label} is not available yet. Please try again later or choose another series.</p>
+                : <p>Loading {entry?.label}…</p>
             )}
           </>
         )}

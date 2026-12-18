@@ -80,6 +80,17 @@ test("says so when the forecast files cannot be read", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("The forecast data is not available yet.");
 });
 
+test("a series whose file cannot be read says so and leaves the other series reachable", async () => {
+  const load = (name: string) => name === "BREPUUS.json" ? Promise.reject(new Error("404")) : fromFixtures(name);
+  render(<ForecastExplorerPage load={load} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Brent crude oil spot price");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Brent crude oil spot price is not available yet.");
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Henry Hub natural gas spot price");
+  expect(await chart()).toHaveAccessibleName(/^April 2026 edition, Henry Hub/);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("a tapped point's value goes when the years chosen leave it out", async () => {
   render(<ForecastExplorerPage load={fromFixtures} />);
   await chart();
