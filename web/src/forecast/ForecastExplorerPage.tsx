@@ -75,8 +75,10 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   const units = file ? unitFormat(file.series.unit) : null;
   const { from, to, overlays, revealed, point: selected } = view ?? requested;
   const range = { from: `${from}-01`, through: `${to}-12` };
+  // A new stop hides the outcomes again, as the time machine shows only what that edition knew. The comparison
+  // editions stay chosen: resolveView draws only those earlier than the stop, and the rest return on stepping forward.
   function move(edition: string) {
-    if (view) setView({ ...view, edition, revealed: false, first: false, overlays: [] });
+    if (view) setView({ ...view, edition, revealed: false, first: false, overlays: requested.overlays });
   }
   const changes = file?.changes.filter(c => c.to_edition === view?.edition && c.from_edition === previous &&
     c.period >= range.from && c.period <= range.through) ?? [];
