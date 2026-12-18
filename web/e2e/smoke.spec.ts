@@ -205,6 +205,7 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   await expect(accuracy).toContainText("3 distinct months");
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
 
 test("the MCP setup command is readable without scrolling sideways", async ({ page }, info) => {
   await asVisitor(page, info, 15);
