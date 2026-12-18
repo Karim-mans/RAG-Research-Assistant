@@ -2,7 +2,8 @@
 
 On the Mac: pack --archive data/public.sqlite3 --collection NAME --store DIR. Where the app runs:
 install VERSION --store DIR --root DIR; rollback --root DIR; switch VERSION --root DIR; status --root DIR;
-prune --root DIR, once the app has restarted on the current bundle, deletes all but current and previous.
+prune --root DIR, once the app has restarted on the current bundle, deletes all but current and previous;
+publish --root DIR --public DIR copies the served bundle's public files to where the web server reads them.
 The store is a folder for now; the private S3 bucket comes later. Nothing here calls a paid API, but
 Chroma rebuilds the collection's embedding function from its saved settings, which reads OPENAI_API_KEY.
 """
@@ -20,6 +21,7 @@ from scripts.ingestion.storage import ROOT
 from scripts.sources.registry import REGISTRY
 
 from . import bundle
+from .publish import publish
 
 
 def main(argv=None):
@@ -37,6 +39,9 @@ def main(argv=None):
     install.add_argument("version")
     for action in (pack, install):
         action.add_argument("--store", type=Path, required=True, help="Bundle store folder")
+    publishing = actions.add_parser("publish", help="Copy the served bundle's public files for the web server")
+    publishing.add_argument("--public", type=Path, required=True, help="Folder the web server hands out")
+    for action in (pack, install, publishing):
         action.add_argument("--registry", type=Path, default=REGISTRY,
                             help="Source registry marking the publishers that may be served (default: sources.json)")
     switch = actions.add_parser("switch", help="Serve an installed bundle")
@@ -44,7 +49,7 @@ def main(argv=None):
     rollback = actions.add_parser("rollback", help="Serve the previous bundle again")
     status = actions.add_parser("status", help="Show the current and previous bundles")
     prune = actions.add_parser("prune", help="Delete bundles other than current and previous (after the app restarts)")
-    for action in (install, switch, rollback, status, prune):
+    for action in (install, switch, rollback, status, prune, publishing):
         action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
     args = parser.parse_args(argv)
 
@@ -68,6 +73,9 @@ def main(argv=None):
         elif args.action == "rollback":
             bundle.rollback(args.root)
             print(f"Rolled back; serving {bundle.status(args.root)['current']}.")
+        elif args.action == "publish":
+            names = publish(args.root, args.public, registry=args.registry)
+            print(f"Published {len(names)} files of {bundle.status(args.root)['current']}.")
         elif args.action == "prune":
             removed = bundle.prune(args.root)
             print(f"Deleted {', '.join(removed)}." if removed else "Nothing to delete.")

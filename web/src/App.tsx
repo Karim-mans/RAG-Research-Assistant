@@ -1,7 +1,7 @@
 import "./research.css";
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState, type FormEvent } from "react";
-import { askQuestion, continueAsk, followRun, type Asked } from "./api";
+import { askQuestion, continueAsk, followRun, Paused, type Asked } from "./api";
 import { AnswerView } from "./AnswerView";
 import { Clarify } from "./Clarify";
 import { Feedback } from "./Feedback";
@@ -95,8 +95,8 @@ export function App({ retryMs }: { retryMs?: number }) {
       if (!(await followRun(asked.id, (event) => show(asked.id, event), retryMs))) {
         setNotice({ role: "alert", message: UNREACHABLE });
       }
-    } catch {
-      setNotice({ role: "alert", message: UNREACHABLE });
+    } catch (error) {
+      setNotice(error instanceof Paused ? { role: "status", message: error.message } : { role: "alert", message: UNREACHABLE });
     } finally {
       setSteps([]);
       setWaiting(false);

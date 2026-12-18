@@ -170,7 +170,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(freshness["observed_through"], {})
         self.assertEqual(original.json()["newest_edition"], "2026-01")
         self.assertEqual(client.head(url).status_code, 200)
-        self.assertEqual(client.head(url).headers.get("X-Investigations"), "follow-up")
+        self.assertEqual(client.get("/api/investigations").json(), {"available": True})
         self.assertIn("Henry Hub", client.get("/api/forecasts/report_2026_01.json").text)
         self.assertEqual(client.get("/api/forecasts/NGHHUUS.json").json()["editions"][0]["values"][0]["value"], 1.)
         self.assertEqual(client.get("/api/forecasts/manifest.json").status_code, 404)

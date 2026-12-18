@@ -15,6 +15,8 @@ if bash "$here/daily-running.sh" --not-restarting; then
   echo "The daily run is going; the site starts again when it ends." >&2
   exit 1
 fi
+# What a nightly run killed outright left behind: the web server would go on calling the site paused (daily.sh).
+bash "$here/daily-running.sh" || rm -f "$data/public/paused"
 
 # The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so they run
 # however far this script gets; the heartbeat reports only while the site answers its health check.
@@ -41,7 +43,7 @@ export OPENAI_API_KEY COHERE_API_KEY RAG_API_VISITOR_KEY
 RAG_API_DASHBOARD_PASSWORD=$(aws ssm get-parameters --names "$RAG_PARAMETERS/dashboard-password" --with-decryption \
   --query "Parameters[0].Value || ''" --output text)
 export RAG_API_DASHBOARD_PASSWORD
-export RAG_DATA=$data
+export RAG_DATA=$data RAG_PUBLIC=$data/public
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag"
 export RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
@@ -55,7 +57,7 @@ printf '%s\n' "$domain" > /opt/rag/site-domain
 export SITE_ADDRESS=${domain:-:80}
 
 # The data disk's folders belong to the app's user (uid 1000 in the API image).
-install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store"
+install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store" "$data/public"
 
 # The full archive, which lookups by reference read and which is never served whole.
 if [ ! -s "$data/archive/eia.sqlite3" ]; then
@@ -95,6 +97,11 @@ if [ "$current" != "$bundle_version" ]; then
   # A running API keeps the bundle it opened, so it restarts onto the new one.
   recreate=(--force-recreate)
 fi
+
+# The pages' files, from the bundle now chosen to where the web server reads them. A copy that fails leaves the
+# earlier files there, so it does not keep the site from starting.
+docker compose run --rm --no-deps api python -m scripts.deploy publish --root /srv/rag/index --public /srv/public \
+  || echo "Could not publish the pages' files of $bundle_version; the earlier ones keep serving." >&2
 
 # Healthy only once the index has loaded; loading takes minutes, so the wait is long.
 docker compose up --detach --wait --wait-timeout 1200 "${recreate[@]}"

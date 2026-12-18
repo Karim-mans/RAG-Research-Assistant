@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchSharedAnswer } from "../api";
 import { monthName } from "../chart/model";
+import type { Investigations } from "../forecast/investigations";
 import { Inquiry, type Target } from "../forecast/Investigate";
 import { sharePath } from "../ShareLink";
 import type { Claim } from "../types";
@@ -16,7 +17,7 @@ function liveTarget(card: Card): Target | null {
     expected_cells: request.expected_cells };
 }
 
-export function Explanation({ card, live }: { card: Card; live: boolean }) {
+export function Explanation({ card, investigations }: { card: Card; investigations: Investigations }) {
   const [answer, setAnswer] = useState<Shown | null>(null);
   const [busy, setBusy] = useState(Boolean(card.explanation_ref));
   useEffect(() => {
@@ -32,9 +33,12 @@ export function Explanation({ card, live }: { card: Card; live: boolean }) {
       ? citation.url : sharePath(answer.id)}>{citation.title || citation.ref}</a>)}
     <a href={sharePath(answer.id)}>Read the full investigation →</a>
   </div>;
-  if (busy) return <p role="status">Loading investigation…</p>;
-  const target = live ? liveTarget(card) : null;
-  if (!target || !card.investigation) return null;
+  const target = liveTarget(card);
+  if (busy || (target && investigations.status === "loading")) return <p role="status">Loading investigation…</p>;
+  // A prepared explanation is read from the same API, so it pauses and fails with the live ones.
+  if ((target || card.explanation_ref) && (investigations.status === "paused" || investigations.status === "failed"))
+    return <p className="explanation" role={investigations.status === "paused" ? "status" : "alert"}>{investigations.message}</p>;
+  if (!target || !card.investigation || investigations.status !== "available") return null;
   // The Explorer's investigation panel: its cost notice, progress steps and the server's own messages. A cited
   // answer is shown here as the card's opening claim; a refusal or a failure is shown as the panel shows it.
   return <div className="explanation">

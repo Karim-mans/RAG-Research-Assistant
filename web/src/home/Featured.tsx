@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
 import { dayName, monthName } from "../chart/model";
 import { unitFormat } from "../forecast/display";
+import type { Investigations } from "../forecast/investigations";
 import { Explanation } from "../latest/Explanation";
 import { caption, CardChart, CardLinks, Split, type Card } from "../latest/LatestPage";
 
@@ -35,7 +36,7 @@ function steps(card: Card): Step[] {
   ];
 }
 
-export function Featured({ card, live }: { card: Card; live: boolean }) {
+export function Featured({ card, investigations }: { card: Card; investigations: Investigations }) {
   // Opens on the newer outlook, so both lines show before anyone presses a step.
   const [current, setCurrent] = useState(1);
   const [point, select] = useState<string | null>(null);
@@ -64,7 +65,7 @@ export function Featured({ card, live }: { card: Card; live: boolean }) {
       <CardChart card={card} focus={focus} height={320} point={point} onSelect={pick} />
       <p className="chart-caption">{caption(card)}</p>
       <ChartKey marks={[...(recorded ? ["history" as const] : []), "forecast", ...(focus ? ["earlier" as const] : [])]} />
-      <Explanation card={card} live={live} />
+      <Explanation card={card} investigations={investigations} />
       <CardLinks card={card} point={point} />
     </section>
   );
