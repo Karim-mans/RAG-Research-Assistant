@@ -1,41 +1,28 @@
 import { useEffect, useState } from "react";
-import { fetchSharedAnswer, followRun } from "../api";
+import { fetchSharedAnswer } from "../api";
 import { monthName } from "../chart/model";
+import { Inquiry, type Target } from "../forecast/Investigate";
 import { sharePath } from "../ShareLink";
-import type { SharedAnswer } from "../types";
+import type { Claim } from "../types";
 import type { Card } from "./LatestPage";
 
+type Shown = { id: string; claims: Claim[] };
+
+/** The card's live investigation, when the card names the figures it shows (older card files do not). */
+function liveTarget(card: Card): Target | null {
+  const request = card.investigation;
+  if (!request?.expected_cutoff || request.expected_cells?.length !== 2) return null;
+  return { ...request, kind: request.kind as Target["kind"], expected_cutoff: request.expected_cutoff,
+    expected_cells: request.expected_cells };
+}
+
 export function Explanation({ card, live }: { card: Card; live: boolean }) {
-  const [answer, setAnswer] = useState<SharedAnswer | null>(null);
+  const [answer, setAnswer] = useState<Shown | null>(null);
   const [busy, setBusy] = useState(Boolean(card.explanation_ref));
-  const [message, setMessage] = useState("");
   useEffect(() => {
     if (!card.explanation_ref) return;
     fetchSharedAnswer(card.explanation_ref).then(setAnswer, () => setAnswer(null)).finally(() => setBusy(false));
   }, [card.explanation_ref]);
-
-  async function investigate() {
-    setBusy(true);
-    setMessage("");
-    try {
-      const response = await fetch("/api/investigations", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card.investigation),
-      });
-      const result = await response.json();
-      if (!response.ok || !result.id) {
-        setMessage(result.message || "This investigation is unavailable.");
-        return;
-      }
-      if (!result.reused && !await followRun(result.id, () => {})) throw new Error();
-      const saved = await fetchSharedAnswer(result.id);
-      if (!saved?.claims.length) setMessage("No cited explanation was available for this month.");
-      setAnswer(saved);
-    } catch {
-      setMessage("Could not load the explanation. You can still explore the figures.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   const claim = answer?.claims[0];
   if (answer && claim) return <div className="explanation">
@@ -46,9 +33,17 @@ export function Explanation({ card, live }: { card: Card; live: boolean }) {
     <a href={sharePath(answer.id)}>Read the full investigation →</a>
   </div>;
   if (busy) return <p role="status">Loading investigation…</p>;
-  if (!live || !card.investigation) return null;
+  const target = live ? liveTarget(card) : null;
+  if (!target || !card.investigation) return null;
+  // The Explorer's investigation panel: its cost notice, progress steps and the server's own messages. A cited
+  // answer is shown here as the card's opening claim; a refusal or a failure is shown as the panel shows it.
   return <div className="explanation">
-    <button onClick={investigate}>Investigate the {monthName(card.investigation.target_period)} {card.investigation.kind}</button>
-    {message && <p role="status">{message}</p>}
+    <Inquiry target={target} followUps={false}
+      action={`Investigate the ${monthName(card.investigation.target_period)} ${card.investigation.kind}`}
+      onAnswer={(id, result) => {
+        if (result.kind !== "answer" || !result.claims.length) return false;
+        setAnswer({ id, claims: result.claims });
+        return true;
+      }} />
   </div>;
 }

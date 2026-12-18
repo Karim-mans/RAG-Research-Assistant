@@ -5,6 +5,7 @@ import unittest
 
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.cards import write_cards
+from scripts.forecasts.investigation import Change, prepare
 from tests import test_forecast_files as fixtures
 from tests.test_forecast_changes import values
 from tests.test_forecast_values import steo_workbook
@@ -53,9 +54,16 @@ class CardTests(unittest.TestCase):
         self.assertEqual([(c["series_id"], c["year"], c["percent"]) for c in cards],
                          [("NGWGPUS", "2026", -10), ("NGHHUUS", "2027", -4), ("ELCOTWH", "2026", 3)])
         self.assertEqual(cards[2]["to_value"], 1236)
-        self.assertEqual(cards[0]["investigation"], {"series_id": "NGWGPUS", "target_period": "2026-12",
-                                                    "from_edition": "2026-01", "to_edition": "2026-02",
-                                                    "kind": "revision"})
+        investigation = dict(cards[0]["investigation"])
+        shown = investigation.pop("expected_cells")
+        self.assertEqual(investigation, {"series_id": "NGWGPUS", "target_period": "2026-12",
+                                         "from_edition": "2026-01", "to_edition": "2026-02",
+                                         "kind": "revision", "expected_cutoff": "2026-02-10"})
+        # The card carries the same two cells the investigation API checks, so a current card is never turned away.
+        checked = prepare(self.db, Change(**{k: v for k, v in investigation.items() if k != "expected_cutoff"}))
+        self.assertEqual(shown, [{k: getattr(f, k) for k in ("released_on", "file_name", "sheet", "cell", "value")}
+                                 for f in checked.figures])
+        self.assertEqual(investigation["expected_cutoff"], checked.cutoff)
         self.assertEqual(cards[1]["investigation"]["target_period"], "2027-01")
         card = cards[1]
         self.assertEqual(card["released_on"], "2026-02-10")

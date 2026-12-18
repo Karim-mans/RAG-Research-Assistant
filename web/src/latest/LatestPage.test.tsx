@@ -3,8 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { LatestPage } from "./LatestPage";
 
 const today = new Date().toISOString().slice(0, 10);
+const cells = [4, 4.2].map((value, i) => ({ released_on: i ? "2026-04-07" : "2026-03-10",
+  file_name: i ? "apr26_base.xlsx" : "mar26_base.xlsx", sheet: "2tab", cell: "B1", value }));
 const investigation = { series_id: "NGHHUUS", target_period: "2027-01", kind: "revision",
-  from_edition: "2026-03", to_edition: "2026-04" };
+  from_edition: "2026-03", to_edition: "2026-04", expected_cutoff: "2026-04-07", expected_cells: cells };
 const card = {
   ...investigation, investigation, year: "2027", id: "a", unit: "dollars per million Btu", new_today: true,
   headline: "Gas price 2027 average up 5%", from_value: 4, to_value: 4.2, released_on: "2026-04-07",
@@ -15,15 +17,21 @@ const card = {
 const answer = { id: "saved", claims: [{ statement: "Demand rose.", citations: [
   { title: "April report", ref: "P1", url: "https://www.eia.gov/report" },
 ] }] };
+const stream = (...events: [string, unknown][]) =>
+  new Response(events.map(([event, data]) => "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n").join(""));
+const cited = () => stream(["progress", { step: "start" }], ["progress", { step: "check" }],
+  ["answer", { kind: "answer", question: "Why?", claims: [] }], ["claim", answer.claims[0]],
+  ["end", { status: "finished", kind: "answer" }]);
 
-function openPage(ref: string | null, result = { id: "saved", reused: true }, status = 200) {
+function openPage(ref: string | null, result: object = { id: "saved", reused: true }, status = 200,
+  events: () => Response = cited, shown: object = card) {
   const request = vi.fn(async (url: string, _options?: RequestInit) => {
     if (url.endsWith("cards.json")) return Response.json({
-      format: "steo-cards/1", built_at: today + "T03:00:00Z", cards: [{ ...card, explanation_ref: ref }],
+      format: "steo-cards/1", built_at: today + "T03:00:00Z", cards: [{ ...shown, explanation_ref: ref }],
     }, { headers: { "X-Investigations": "available" } });
     if (url.endsWith("documents.json")) return new Response(null, { status: 404 });
     if (url === "/api/investigations") return Response.json(result, { status });
-    if (url.endsWith("/events")) return new Response('event: end\ndata: {"status":"finished","kind":"answer"}\n\n');
+    if (url.endsWith("/events")) return events();
     if (url === "/api/answers/saved") return Response.json(answer);
     return new Response(null, { status: 404 });
   });
@@ -31,7 +39,7 @@ function openPage(ref: string | null, result = { id: "saved", reused: true }, st
   render(<LatestPage />);
   return request;
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
 
 test("prepared claims show the source and open the shared investigation with no POST", async () => {
   const request = openPage("saved");
@@ -44,24 +52,73 @@ test("prepared claims show the source and open the shared investigation with no 
   expect(request.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 });
 
-test.each([true, false])("explicit click sends monthly IDs only and follows a run unless reused (%s)", async reused => {
+test.each([true, false])("explicit click says it uses a question, sends the card's figures and shows the claim (%s)", async reused => {
   const request = openPage("missing", { id: "saved", reused }, reused ? 200 : 202);
   const button = await screen.findByRole("button", { name: /Investigate the January 2027 revision/ });
+  expect(screen.getByText(/A new investigation uses one daily question/)).toBeVisible();
+  expect(screen.getByText(/Evidence through 7 April 2026/)).toBeVisible();
   expect(request.mock.calls.some(([url]) => url === "/api/investigations")).toBe(false);
   await userEvent.click(button);
   expect(await screen.findByText("Demand rose.")).toBeVisible();
   expect(screen.getByText("January 2027 revision")).toBeVisible();
+  expect(screen.getByRole("link", { name: /full investigation/ })).toHaveAttribute("href", "/answers/saved");
   const posts = request.mock.calls.filter(([, init]) => init?.method === "POST");
   expect(posts).toHaveLength(1);
+  // The card's own figures go with the request, so the server turns it away if the archive now differs.
   expect(JSON.parse(String(posts[0][1]?.body))).toEqual(investigation);
-  expect(request.mock.calls.some(([url]) => url === "/api/runs/saved/events")).toBe(!reused);
+  expect(screen.queryByLabelText("Follow-up question")).toBeNull();
 });
 
-test("a limit leaves the Explorer available", async () => {
-  openPage(null, { id: "", reused: false }, 429);
+test("a live investigation shows its progress steps", async () => {
+  let finish: (response: Response) => void = () => {};
+  openPage(null, { id: "saved", reused: false }, 202, () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: progress\ndata: {"step":"check"}\n\n'));
+      finish = () => controller.close();
+    },
+  })));
   await userEvent.click(await screen.findByRole("button", { name: /Investigate/ }));
-  expect(await screen.findByText(/investigation is unavailable/)).toBeVisible();
+  expect(await screen.findByText("Checking the quotes against the sources")).toBeVisible();
+  finish(new Response());
+});
+
+test.each([
+  [429, "You have used today's questions."],
+  [409, "This edition has changed. Reload the Explorer."],
+])("a refused request (%s) shows the server's reason and leaves the Explorer available", async (status, message) => {
+  openPage(null, { message }, status);
+  await userEvent.click(await screen.findByRole("button", { name: /Investigate/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(screen.getByRole("link", { name: /Explore both/ })).toHaveAttribute("href", card.explorer);
+});
+
+test("a run that fails says why, not that no explanation exists", async () => {
+  openPage(null, { id: "run", reused: false }, 202, () => stream(
+    ["end", { status: "failed", message: "The language model the assistant relies on is not answering right now." }]));
+  await userEvent.click(await screen.findByRole("button", { name: /Investigate/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("not answering right now");
+  expect(screen.queryByText(/No cited explanation/)).toBeNull();
+});
+
+test("an archive with no explanation shows the refusal and what it lacks", async () => {
+  openPage(null, { id: "run", reused: false }, 202, () => stream(
+    ["answer", { kind: "refusal", question: "Why?", claims: [], message: "No report before 7 April explains it." }],
+    ["end", { status: "finished", kind: "refusal" }]));
+  await userEvent.click(await screen.findByRole("button", { name: /Investigate/ }));
+  expect(await screen.findByText("No verified answer in the archive")).toBeVisible();
+  expect(screen.getByText("No report before 7 April explains it.")).toBeVisible();
+});
+
+test("a card file without the card's figures offers no live investigation", async () => {
+  const { expected_cutoff: _cutoff, expected_cells: _cells, ...older } = investigation;
+  openPage(null, undefined, 200, undefined, { ...card, investigation: older });
+  expect(await screen.findByText("Gas price 2027 average up 5%")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
+});
+
+test("the Inspect link is a valid address whatever the card's Explorer link", async () => {
+  openPage("saved", undefined, 200, undefined, { ...card, explorer: "https://elsewhere.example/" });
+  expect(await screen.findByRole("link", { name: "Inspect Jan 2027" })).toHaveAttribute("href", "/forecasts?point=2027-01");
 });
 
 test("a broken forecast feed leaves dated documents readable without a stale badge", async () => {

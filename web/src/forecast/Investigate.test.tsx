@@ -6,16 +6,18 @@ import series from "./fixtures/NGHHUUS.json";
 
 const claim = { statement: "Demand rose.", label: "Other supporting evidence", citations: [] };
 const answer = { kind: "answer", claims: [], cutoff: "2026-04-07", figures: [] };
-function open(query: string, enabled = true, failed = false) {
+function open(query: string, enabled = true, failed = false, file: unknown = series,
+  followUp: (() => Response) | null = null) {
   history.replaceState(null, "", "/forecasts?" + query);
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     if (url.endsWith("index.json")) return Response.json(index, { headers: enabled ? { "X-Investigations": "follow-up" } : {} });
-    if (url.endsWith("NGHHUUS.json")) return Response.json(series);
-    if (url.endsWith("/follow-up")) return Response.json({ message: "Daily limit reached." }, { status: 429 });
+    if (url.endsWith("NGHHUUS.json")) return Response.json(file);
+    if (url.endsWith("/follow-up")) return followUp ? followUp() : Response.json({ message: "Daily limit reached." }, { status: 429 });
     if (options?.method === "POST") return Response.json({ id: "saved", reused: true });
     if (failed && url.endsWith("/events")) return new Response('event: end\ndata: {"status":"failed","message":"Run stopped."}\n\n');
     if (url.endsWith("/events")) return new Response([
-      ["answer", answer], ["claim", claim], ["end", { status: "finished", kind: "answer" }],
+      ["answer", { ...answer, question: url.includes("/follow") ? "Follow-up asked" : "Investigation asked" }],
+      ["claim", claim], ["end", { status: "finished", kind: "answer" }],
     ].map(([event, data]) => "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n").join(""));
     throw Error(url);
   });
@@ -55,8 +57,11 @@ test("a revision checks both displayed cells, replays its cited result and keeps
   expect(posts()).toHaveLength(2);
 });
 
-test("errors require reveal and first-reported uses its own cutoff", async () => {
-  const request = open("edition=2026-01&point=2026-01");
+test("errors require reveal and first-reported, when its value differs, uses its own cutoff", async () => {
+  // In the fixture the first-reported and latest outcomes of January 2026 differ only by edition.
+  const differing = { ...series, errors: series.errors.map(e => e.edition === "2026-01" && e.period === "2026-01"
+    ? { ...e, first_reported: { ...e.first_reported, error: 0.05 } } : e) };
+  const request = open("edition=2026-01&point=2026-01", true, false, differing);
   await screen.findByRole("region", { name: "Point details" });
   expect(screen.queryByText("Investigate this change")).toBeNull();
   await userEvent.click(screen.getByLabelText("Reveal what happened"));
@@ -65,6 +70,48 @@ test("errors require reveal and first-reported uses its own cutoff", async () =>
   const post = request.mock.calls.find(([, options]) => options?.method === "POST")!;
   expect(JSON.parse(String(post[1]?.body))).toMatchObject({ kind: "forecast_error", from_edition: "2026-01",
     to_edition: "2026-02", expected_cutoff: "2026-02-10" });
+});
+
+test("a first-reported outcome with the latest's value is not offered separately", async () => {
+  open("edition=2026-01&point=2026-01");
+  await screen.findByRole("region", { name: "Point details" });
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  expect(await screen.findByText(/Error vs latest/)).toBeVisible();
+  expect(screen.queryByLabelText("Change to investigate")).toBeNull();
+  expect(screen.queryByText(/Error vs first reported/)).toBeNull();
+});
+
+test("a follow-up is remembered apart, and a remembered investigation is resumed rather than started again", async () => {
+  const request = open("point=2026-04", true, false, series, () => Response.json({ id: "follow", reused: false }, { status: 202 }));
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  expect(await screen.findByText("Investigation asked")).toBeVisible();
+  await userEvent.type(screen.getByLabelText("Follow-up question"), "Did storage matter?");
+  await userEvent.click(screen.getByRole("button", { name: "Ask follow-up" }));
+  expect(await screen.findByText("Follow-up asked")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+  await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
+  // Only Resume is offered, so returning never spends another question by mistake.
+  expect(await screen.findByRole("button", { name: "Resume investigation" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Investigate this change" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Resume investigation" }));
+  expect(await screen.findByText("Investigation asked")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Resume follow-up" }));
+  expect(await screen.findByText("Follow-up asked")).toBeVisible();
+  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(2);
+});
+
+test("checked figures are shown as the Explorer formats them", async () => {
+  const figure = { name: "Henry Hub natural gas spot price", edition: "2026-04", target_period: "2026-04",
+    unit: "dollars per million Btu", value: 5, file_name: "apr26_base.xlsx", sheet: "2tab", cell: "F8",
+    url: "https://www.eia.gov/outlooks/steo/archives/apr26_base.xlsx" };
+  answer.figures = [figure] as never;
+  try {
+    open("point=2026-04");
+    await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+    expect(await screen.findByText(/\$5\.00 per million Btu/)).toBeVisible();
+  } finally {
+    answer.figures = [];
+  }
 });
 
 test("older servers leave point details available without a dead button", async () => {

@@ -7,8 +7,11 @@ import { Explanation } from "./Explanation";
 import "./latest.css";
 
 type Line = { edition: string; history_through: string | null; points: Value[] };
+type ShownCell = { released_on: string; file_name: string; sheet: string; cell: string; value: number };
 type Investigation = Pick<YearlyChange, "from_edition" | "to_edition"> & {
   series_id: string; target_period: string; kind: string;
+  // The figures the card was built from; absent from older card files.
+  expected_cutoff?: string; expected_cells?: ShownCell[];
 };
 export type Card = YearlyChange & {
   id: string; headline: string; released_on: string; unit: string; new_today: boolean;
@@ -44,6 +47,7 @@ function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean
   const units = unitFormat(card.unit);
   const editions = card.chart.map(line => asChartEdition({ ...line, values: line.points }));
   const path = card.explorer.startsWith("/forecasts?") ? card.explorer : "/forecasts";
+  const separator = path.includes("?") ? "&" : "?";
   return (
     <article className="move" aria-label={card.headline}>
       <div className="stamp">{fresh && <strong>New today</strong>}
@@ -64,7 +68,7 @@ function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean
       <Explanation card={card} live={live} />
       <div className="card-links">
         <a href={path}>Explore both editions →</a>
-        {inspect && <a href={path + "&point=" + inspect}>
+        {inspect && <a href={path + separator + "point=" + inspect}>
           Inspect {monthName(inspect, "short")}</a>}
       </div>
     </article>
