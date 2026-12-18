@@ -16,8 +16,9 @@ def public_link(url):
         return False
 
 
-def document_cards(db, day, registry=REGISTRY):
-    """Read one heading per snapshot. A same-day retry keeps arrivals already saved before a failed switch."""
+def document_cards(db, day, registry=REGISTRY, *, since=None):
+    """Read one heading per snapshot collected after `since`, the end of the last run that served its index, so
+    arrivals of a failed night or a Mac check-in still show; before the first such run, those collected on `day`."""
     permitted = public_publishers(registry)
     grouped = defaultdict(dict)
     # by_snapshot indexes snapshot_id in passage order. Don't scan every workbook row or return whole documents.
@@ -26,9 +27,10 @@ def document_cards(db, day, registry=REGISTRY):
         FROM releases r JOIN passages p ON p.position = (
             SELECT min(position) FROM passages WHERE snapshot_id = r.snapshot_id
         )
-        WHERE date(p.metadata ->> '$.retrieved_at') = ?
+        WHERE CASE WHEN :since IS NULL THEN date(p.metadata ->> '$.retrieved_at') = :day
+                   ELSE julianday(p.metadata ->> '$.retrieved_at') > julianday(:since) END
         ORDER BY r.snapshot_id
-    """, (day.isoformat(),))
+    """, {"since": since.isoformat() if since else None, "day": day.isoformat()})
     for source, published, metadata, text in rows:
         if source not in permitted:
             continue
@@ -50,9 +52,9 @@ def document_cards(db, day, registry=REGISTRY):
     return {"format": "new-documents/1", "collected_on": day.isoformat(), "publishers": publishers}
 
 
-def write_documents(index, folder, day, registry):
+def write_documents(index, folder, day, registry, *, since=None):
     with open_catalog(index.keywords) as (_, db):
-        data = document_cards(db, day, registry)
+        data = document_cards(db, day, registry, since=since)
     folder.mkdir(exist_ok=True)
     (folder / "documents.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n",
                                            encoding="utf-8")

@@ -24,7 +24,8 @@ SUMMARIZED = ("eia_news",)
 def successful_runs(records):
     """The successful daily run records in a folder, oldest first."""
     runs = [json.loads(path.read_text()) for path in Path(records).glob("*.json")]
-    return sorted((run for run in runs if run.get("status") == "succeeded"), key=lambda run: run["started_at"])
+    # A partial run served its index too: only a source or the Explorer files failed.
+    return sorted((run for run in runs if run.get("status") in ("succeeded", "partial")), key=lambda run: run["started_at"])
 
 
 def new_documents(db, after, until):
