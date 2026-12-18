@@ -72,24 +72,34 @@ def stopped(record):
     return None, record.get("error") or record["status"]
 
 
+def notices(record):
+    """What a step wants seen though nothing failed, such as an unusually large addition (`growth.py`)."""
+    details = (step.get("detail") for step in record.get("steps", []))
+    return [detail["notice"] for detail in details if isinstance(detail, dict) and detail.get("notice")]
+
+
 def alert(record):
-    """The email for a run, as (subject, body), or None for a run that succeeded."""
-    if record["status"] == "succeeded":
+    """The email for a run, as (subject, body), or None for a run that succeeded with nothing to notice."""
+    noticed = notices(record)
+    if record["status"] == "succeeded" and not noticed:
         return None
     step, reason = stopped(record)
-    at = f" at {step}" if step else ""
+    at = " with a notice" if record["status"] == "succeeded" else f" at {step}" if step else ""
     subject = f"Daily ingestion {record['status']}{at} ({record.get('day')})"
     spend = record.get("spend") or {}
     lines = [f"Run: {record.get('version') or 'not started'}",
              f"Status: {record['status']}",
              f"Step: {step or 'none'}",
-             f"Reason: {reason}",
+             f"Reason: {reason or 'none'}",
+             *(f"Notice: {notice}" for notice in noticed),
              f"Started: {record.get('started_at')}",
              f"Ended: {record.get('ended_at')}"]
     if "dollars" in spend:
         lines.append(f"Spent: ${spend['dollars']:.4f} (earlier today ${spend.get('spent_earlier_today', 0):.4f}, "
                      f"cap ${spend.get('cap', 0):.2f})")
-    if record["status"] == "partial":
+    if record["status"] == "succeeded":
+        lines.append("The new index is served.")
+    elif record["status"] == "partial":
         lines.append("The new index is served; the part named above was not updated and is retried by the next run.")
     else:
         lines.append("The previous index is still served.")

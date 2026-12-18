@@ -25,7 +25,7 @@ Summaries, embeddings and report searches are held under ingestion's own daily s
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
 A run in which a source, the Explorer files or an explanation failed but the new index was served ends as partial, which alerts like
-a failure; so does one whose corpus grew enough to be worth a look. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
+a failure. One whose corpus grew enough to be worth a look succeeds, and emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
 previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
 failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
 outcome, what was added and, for a successful run, each publisher's coverage dates.
@@ -197,9 +197,9 @@ class Steps:
         if not bundle.status(self.paths.bundle_root)["current"]:
             return detail  # nothing to compare with before the first index is served
         served = bundle.served(self.paths.bundle_root).corpus
-        detail["new_passages"], warning = check_growth(
+        detail["new_passages"], notice = check_growth(
             self.paths.archive, self.corpus, served, public_publishers(self.registry), allow=self.allow_growth)
-        return Partial(detail, warning) if warning else detail
+        return {**detail, "notice": notice} if notice else detail
 
     def keywords(self):
         return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus)}
