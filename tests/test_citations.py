@@ -63,6 +63,58 @@ class QuoteCheckTests(unittest.TestCase):
             with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
                 verified_source(Citation(ref="P1.1", quote=quote), "Stocks.", evidence)
 
+    def test_page_markers_inside_an_expanded_passage_do_not_break_a_quote(self):
+        # A reading around a PDF passage starts every printed line with its page.
+        evidence = {"P1.1-context": source(
+            "PDF p. 6 \u00b7 disruptions to oil supply, we\n\nPDF p. 6 \u00b7 forecast that strong growth in global oil "
+            "production will result in high inventory builds over the\n\nPDF p. 6 \u00b7 forecast, causing prices to fall.")}
+        for quote in ("we forecast that strong growth in global oil production",
+                      "high inventory builds over the forecast, causing prices to fall."):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1-context", quote=quote), "Prices.", evidence),
+                              evidence["P1.1-context"])
+        # The words across the line break must still be the passage's, and a page named in a sentence is text.
+        for quote in ("we forecast that weak growth", "over the year, causing prices to fall"):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1-context", quote=quote), "Prices.", evidence)
+        named = {"P1.1": source("The table is on PDF p. 6 \u00b7 and shows prices.")}
+        with self.assertRaisesRegex(ValueError, "exact supporting quote"):
+            verified_source(Citation(ref="P1.1", quote="The table is on and shows prices."), "Prices.", named)
+
+    def test_a_space_beside_a_dash_does_not_change_a_quote(self):
+        evidence = {"P1.1": source("Iraq and the UAE \u2014shut in output (2019- 2024) while demand \u2013 mostly in Asia "
+                                   "\u2013 fell. Rates were 3.0 -1.2 and 4 - 2.5 points, or 5-7 points; "
+                                   "costs were 4 - $2.5 billion, with a gap - $9 billion.")}
+        for quote in ("the UAE\u2014shut in output", "the UAE \u2014 shut in output", "(2019\u20132024)",
+                      "demand\u2014mostly in Asia\u2014fell"):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Output.", evidence), evidence["P1.1"])
+        # A dash is still needed where the passage has one, and a minus sign is neither made nor lost.
+        for quote in ("the UAE shut in output", "2019 2024", "Rates were 3.0-1.2", "Rates were 3.0 - 1.2", "-2.5 points",
+                      "- 7 points", "-$2.5 billion", "gap -$9 billion"):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Output.", evidence)
+
+    def test_the_case_of_a_quote_s_first_letter_does_not_matter(self):
+        evidence = {"P1.1": source("We expect inventories to fall. In June, the US average rose.")}
+        for quote in ("we expect inventories to fall", "The US average rose."):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Stocks.", evidence), evidence["P1.1"])
+        for quote in ("we Expect inventories", "WE expect inventories", "the us average", "e expect inventories"):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Stocks.", evidence)
+
+    def test_a_row_quote_keeps_the_case_of_its_label(self):
+        # The label "Energy" is another row's than "Services less energy", whose end it would otherwise match.
+        table = source("CPI table\n\nServices less energy services | Relative importance / 60.805 | 12-month / 3.0\n"
+                       "Services less energy | Relative importance / 60.805 | 12-month / 3.0", evidence_type="pdf_table")
+        page = source("All items less food and energy.................. 80.075 3.2\nServices less energy 60.805 3.0")
+        for passage, quote in ((table, "Energy | Relative importance / 60.805 | 12-month / 3.0"),
+                               (page, "Energy.................. 80.075 3.2"), (page, "Energy\u2026\u2026 80.075 3.2"),
+                               (page, "Energy 60.805 3.0")):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Energy rose.", {"P1.1": passage})
+
     def test_a_quote_from_the_expanded_passage_cites_that_passage(self):
         evidence = {"P1.2": source("Refinery closures present risk."),
                     "P1.2-context": source("Refinery closures present risk. If realized, the closures are likely to "
