@@ -179,12 +179,12 @@ export function ForecastChart({
     tipError && `error ${tipError}`,
     innerWidth,
   ) : null;
-  // The same month in the other editions drawn, which the tooltip should leave visible to compare.
-  const otherPoints = tip ? drawn.filter((e) => e !== tipEdition).flatMap((e) => within(e.points))
+  // The month's point in every edition drawn, which the tooltip leaves in view to compare.
+  const monthPoints = tip ? [edition.points, ...overlaid.map((i) => lines(editions[i]).forecast)].flatMap(within)
     .filter((p) => p.month === tip.month)
     .map((p) => ({ left: xOf(p.month) - 4, right: xOf(p.month) + 4, top: y(p.value) - 4, bottom: y(p.value) + 4 })) : [];
   const tipBox = tip && tipLines ? placeTooltip(xOf(tip.month), y(tip.value), innerWidth, innerHeight, tipLines,
-    showOutcome ? callout : null, otherPoints) : null;
+    showOutcome ? callout : null, monthPoints) : null;
   const markerX = edition.lastHistory && shown(edition.lastHistory) ? xOf(edition.lastHistory) : null;
   const editionName = narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`;
   // The name stands right of its marker, or left of it where the chart's edge would cut it off (13 px semibold).
@@ -326,19 +326,22 @@ function calloutBox(x: number, y: number, width: number, text: string): Box {
   return { left, top: y + 5, right: left + text.length * 9, bottom: y + 24 };
 }
 
-// Above the point and beside it, so a finger on a phone does not cover it. Where that covers the callout, or the same
-// month's point in another edition, it goes below the point instead; if both places cover the callout, the chart drops
-// the callout while the tooltip shows.
+// Above the point, so a finger on a phone does not cover it. Where that covers the callout or one of the month's points,
+// it goes below, else to the top or bottom of the plot, else beside the point; the place that covers least wins. If
+// every place covers the callout, the chart drops the callout while the tooltip shows.
 function placeTooltip(x: number, y: number, width: number, height: number, lines: string[], callout: Box | null,
   points: Box[]): Box {
   const w = Math.max(...lines.map((line) => line.length)) * TIP_CHAR + 16;
   const h = TIP_HEIGHT + (lines.length - 1) * TIP_LINE;
-  const left = Math.max(0, Math.min(x - w / 2, width - w));
-  const at = (top: number) => ({ left, top, right: left + w, bottom: top + h });
-  const above = at(Math.max(0, y - h - 16));
-  const below = at(Math.min(height - h, y + 16));
+  const at = (left: number, top: number): Box => {
+    const inside = { left: Math.max(0, Math.min(left, width - w)), top: Math.max(0, Math.min(top, height - h)) };
+    return { ...inside, right: inside.left + w, bottom: inside.top + h };
+  };
+  const centred = x - w / 2;
+  const places = [at(centred, y - h - 16), at(centred, y + 16), at(centred, 0), at(centred, height - h),
+    at(x + 16, y - h / 2), at(x - w - 16, y - h / 2)];
   // The callout's words matter more than any one point.
   const covered = (box: Box) => (callout && overlaps(box, callout) ? points.length + 1 : 0) +
     points.filter((point) => overlaps(box, point)).length;
-  return covered(below) < covered(above) ? below : above;
+  return places.reduce((best, place) => (covered(place) < covered(best) ? place : best));
 }

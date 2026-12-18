@@ -374,7 +374,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.post("/api/investigations/saved")
     def saved(body: ChangeRequest, request: Request):
         """The ID of the change's saved explanation, or null: what POST /api/investigations would reuse. Never starts
-        a run, so the Explorer asks it for each point a visitor selects."""
+        a run, so the Explorer asks it for each point a visitor selects and a card without an explanation when it
+        opens."""
         investigation, refused = checked_investigation(body, visitor(request), lookup_minute)
         return refused or {"id": saved_explanation(store, index, current_inputs(investigation))}
 

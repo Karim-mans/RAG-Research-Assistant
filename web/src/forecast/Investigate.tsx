@@ -64,7 +64,7 @@ export function Investigate({ file, month, focus, comparisons, revealed, linkedO
             {choices.map(({ label }, i) => <option key={label} value={i}>{label}</option>)}
           </select>
         </label>}
-      <Inquiry key={choice} target={choices[choice].target} showSaved />
+      <Inquiry key={choice} target={choices[choice].target} />
     </section>
   );
 }
@@ -86,14 +86,13 @@ async function findSaved(target: Target, signal: AbortSignal): Promise<string | 
   return response.ok ? (await response.json()).id : null;
 }
 
-/** One change's investigation: the notice of what it costs, progress, the answer and follow-ups. With `showSaved` a
- * saved explanation shows at once, and the button is offered only without one. Also used by the Latest changes cards,
+/** One change's investigation: the notice of what it costs, progress, the answer and follow-ups. A saved
+ * explanation shows at once, and the button is offered only without one. Also used by the Latest changes cards,
  * which show a cited answer their own way (onAnswer returns true) and offer no follow-up. */
-export function Inquiry({ target, action = "Investigate this change", onAnswer, followUps = true, showSaved = false }: {
+export function Inquiry({ target, action = "Investigate this change", onAnswer, followUps = true }: {
   target: Target; action?: string; onAnswer?: (id: string, answer: Answer) => boolean; followUps?: boolean;
-  showSaved?: boolean;
 }) {
-  const [looking, setLooking] = useState(showSaved);
+  const [looking, setLooking] = useState(true);
   const [result, show] = useState<{ id: string; answer: Answer } | null>(null);
   const [question, edit] = useState("");
   const [busy, setBusy] = useState(false);
@@ -167,7 +166,6 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
     }
   }
   useEffect(() => {
-    if (!showSaved) return;
     const controller = new AbortController();
     // Wait until the visitor rests on a point, so moving along the chart does not use up the looks a minute allows.
     const wait = setTimeout(async () => {
@@ -179,7 +177,7 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
     }, 250);
     return () => { clearTimeout(wait); controller.abort(); };
     // The key names the target; the object itself is new on every render.
-  }, [storageKey, showSaved]);
+  }, [storageKey]);
   const shown = result?.id;
   const canResume = (id: string | null) => id && !busy && id !== shown;
   if (looking) return <p>Looking for a saved explanation…</p>;

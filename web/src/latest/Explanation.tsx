@@ -38,7 +38,7 @@ export function Explanation({ card, live }: { card: Card; live: boolean }) {
   // The Explorer's investigation panel: its cost notice, progress steps and the server's own messages. A cited
   // answer is shown here as the card's opening claim; a refusal or a failure is shown as the panel shows it.
   return <div className="explanation">
-    <Inquiry target={target} followUps={false} showSaved
+    <Inquiry target={target} followUps={false}
       action={`Investigate the ${monthName(card.investigation.target_period)} ${card.investigation.kind}`}
       onAnswer={(id, result) => {
         if (result.kind !== "answer" || !result.claims.length) return false;
