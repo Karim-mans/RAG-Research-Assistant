@@ -61,6 +61,27 @@ test("the highlight finds a quote across line breaks, extra spaces and typograph
   expect(viewer.querySelector(".passage")!.textContent).toBe(text);
 });
 
+test("the highlight finds a quote across page markers, spaces beside a dash and a changed first letter", async () => {
+  const text = "PDF p. 6 · less supply. We\n\nPDF p. 6 · forecast that the UAE —shut in output (2019- 2024) after\n\nPDF p. 6 · June.";
+  const { viewer } = await open("we forecast that the UAE—shut in output (2019–2024) after June.", text);
+  expect(viewer.querySelector("mark")!.textContent)
+    .toBe("We\n\nPDF p. 6 · forecast that the UAE —shut in output (2019- 2024) after\n\nPDF p. 6 · June");
+  expect(viewer.querySelector(".passage")!.textContent).toBe(text);
+});
+
+test.each([
+  ["Rates were 3.0-1.2", "Rates were 3.0 -1.2 in May."],
+  ["-2.5 points", "Rates were 4 - 2.5 points in May."],
+  ["-$2.5 billion", "Costs were 4 - $2.5 billion in May."],
+  ["Energy......... 80.075 3.2", "All items less food and energy......... 80.075 3.2"],
+  ["Energy | 60.805 | 3.0", "Services less energy | 60.805 | 3.0"],
+  ["Energy 60.805 3.0", "Services less energy 60.805 3.0"],
+])(
+  "the highlight never reads a minus sign as a dash, or a row's label as the end of another's: %s", async (quote, text) => {
+    const { viewer } = await open(quote, text);
+    expect(viewer.querySelector("mark")).toBeNull();
+  });
+
 test("a quote that is not found shows the passage unhighlighted", async () => {
   const { viewer } = await open("fell 9 percent", "Stocks rose 5 percent in February.");
   expect(viewer).toHaveTextContent("Stocks rose 5 percent in February.");

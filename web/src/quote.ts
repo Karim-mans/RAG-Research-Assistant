@@ -1,8 +1,10 @@
-// Where a cited quote sits in its passage, compared as the citation check compares them (`comparable` and `quoted` in
-// scripts/rag_assistant/research_agent/utils/citations.py): whitespace collapsed, no space before closing punctuation
-// or after an opening bracket, typographic quotes and dashes read as plain ones, the PDF extractor's U+0002 read as a
-// hyphen or, between letters, as nothing, the sentence punctuation a model adds at a quote's end left out, and whole
-// words and numbers only. A table quote that skips cells of a row (`in_one_row`) is matched by `quotedRow`.
+// Where a cited quote sits in its passage, compared as the citation check compares them (`comparable`, `holds` and
+// `quoted` in scripts/rag_assistant/research_agent/utils/citations.py): whitespace collapsed, no space before closing
+// punctuation or after an opening bracket, typographic quotes and dashes read as plain ones, the PDF extractor's U+0002
+// read as a hyphen or, between letters, as nothing, the sentence punctuation a model adds at a quote's end left out, and
+// whole words and numbers only. The page markers of a reading around a PDF passage, a space beside a dash and, outside a
+// table row, the case of a quote's first letter are read past too. A table quote that skips cells of a row
+// (`in_one_row`) is matched by `quotedRow`.
 
 const PDF_HYPHEN = "\x02";
 const TYPOGRAPHY: Record<string, string> = {
@@ -17,11 +19,25 @@ const WORD = /[\p{L}\p{N}_]/u;
 const NUMBER_BEFORE = /\p{Nd}[.,]$/u;
 const NUMBER_OR_ABBREVIATION_AFTER = /^(?:[.,]\p{Nd}|\.[\p{L}\p{N}_])/u;
 
+// The page a reading around a PDF passage puts before each printed line ("PDF p. 6 · ").
+const PAGE_MARKER = /^PDF p\. \d+ · /gm;
+// A space beside a dash, except one before a minus sign ("3.0 -1.2", "4 -$2.5 billion").
+const DASH_SPACE = / ?- | -(?![$£€]?\.?\p{Nd})/gu;
+const NEGATIVE = /^-[$£€]?\.?\p{Nd}/u;
+// A quoted table row (cells, a dotted leader, or a line ending in figures), whose label keeps its case.
+const ROW = /\||\.{3}|(?: -?\p{Nd}+(?:,\p{Nd}{3})*(?:\.\p{Nd}+)?%?){2,}$/u;
+
 /** The text as compared, with the index in the original text of each character it keeps. */
-function comparable(text: string, joinSplitWords: boolean) {
+function comparable(text: string, joinSplitWords: boolean, dropPageMarkers = false) {
   let chars = "";
   const at: number[] = [];
+  const markers = new Map(dropPageMarkers ? [...text.matchAll(PAGE_MARKER)].map((m) => [m.index, m[0].length]) : []);
   for (let i = 0; i < text.length; i++) {
+    const marker = markers.get(i);
+    if (marker) {
+      i += marker - 1;
+      continue;
+    }
     let char = text[i];
     if (char === PDF_HYPHEN) {
       if (joinSplitWords && LETTER.test(text[i - 1] ?? "") && LETTER.test(text[i + 1] ?? "")) continue;
@@ -46,17 +62,42 @@ function comparable(text: string, joinSplitWords: boolean) {
   return { chars, at };
 }
 
+/** Compared text without the spaces beside its dashes. */
+function closeDashes({ chars, at }: { chars: string; at: number[] }) {
+  const dropped = new Set<number>();
+  for (const match of chars.matchAll(DASH_SPACE)) {
+    for (let k = 0; k < match[0].length; k++) if (match[0][k] === " ") dropped.add(match.index + k);
+  }
+  return { chars: chars.split("").filter((_, k) => !dropped.has(k)).join(""), at: at.filter((_, k) => !dropped.has(k)) };
+}
+
 /** The quote's [start, end) in the text, matched as whole words and numbers, or null when it is not there. */
 export function findQuote(text: string, quote: string): [number, number] | null {
   // As `compared_quote`: a model ends a quote with a full stop where the passage's sentence goes on.
   const wanted = comparable(quote, false).chars.replace(/[.;:! ]+$/, "").trim();
   if (!wanted) return null;
-  for (const join of [false, true]) {
-    const { chars, at } = comparable(text, join);
-    for (let k = chars.indexOf(wanted); k >= 0; k = chars.indexOf(wanted, k + 1)) {
-      const end = k + wanted.length;
-      if (!cutsWord(chars, k, end, wanted)) return [at[k], at[end - 1] + 1];
+  const readings = [false, true].flatMap((drop) => [false, true].map((join) => comparable(text, join, drop)));
+  for (const q of firstLetterCases(wanted)) {
+    for (const reading of readings) {
+      // As `holds`: "4 - 2.5" closed up must not be read as holding "-2.5".
+      const closed = q.replace(DASH_SPACE, "-");
+      const found = locate(reading, q) ?? (NEGATIVE.test(closed) ? null : locate(closeDashes(reading), closed));
+      if (found) return found;
     }
+  }
+  return null;
+}
+
+function firstLetterCases(quote: string) {
+  if (ROW.test(quote)) return [quote];
+  const [first, rest] = [quote[0], quote.slice(1)];
+  return [quote, (first === first.toLowerCase() ? first.toUpperCase() : first.toLowerCase()) + rest];
+}
+
+function locate({ chars, at }: { chars: string; at: number[] }, wanted: string): [number, number] | null {
+  for (let k = chars.indexOf(wanted); k >= 0; k = chars.indexOf(wanted, k + 1)) {
+    const end = k + wanted.length;
+    if (!cutsWord(chars, k, end, wanted)) return [at[k], at[end - 1] + 1];
   }
   return null;
 }
