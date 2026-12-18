@@ -145,6 +145,10 @@ def check_error(db, change, forecast):
     if forecast["kind"] != "forecast":
         raise NotInvestigable(f"The {change.from_edition} edition records {change.target_period} as history.")
     outcome = next(iter(outcomes(db, change.series_id, change.target_period)), None)
-    if outcome is None or change.to_edition not in {outcome["latest"]["edition"],
-                                                     outcome["first_reported"]["edition"]}:
+    if outcome is None:
         raise NotInvestigable(f"The {change.to_edition} edition does not give the outcome for {change.target_period}.")
+    if change.to_edition not in {outcome["latest"]["edition"], outcome["first_reported"]["edition"]}:
+        # Usually a night that collected a newer edition but has not yet published it on the site: the outcome the
+        # page shows is no longer the archive's latest.
+        raise NotInvestigable(f"The outcome for {change.target_period} has been updated by a newer edition whose "
+                              "figures are not yet published on this site. Please try again after the next update.")
