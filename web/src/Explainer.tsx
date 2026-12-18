@@ -18,7 +18,7 @@ export function WorkedExample() {
   return (
     <section className="example" aria-labelledby="example-heading">
       <h2 id="example-heading">An example answer</h2>
-      <p className="example-question">{example.question}</p>
+      <p className="example-question">{example.title}</p>
       <AnswerView askId={example.id} answer={example} />
       <p><a href={sharePath(example.id)}>Open this example on its own page</a></p>
     </section>

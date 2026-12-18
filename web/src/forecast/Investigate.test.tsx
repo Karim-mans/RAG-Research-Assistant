@@ -107,6 +107,25 @@ test("errors require reveal and first-reported, when its value differs, uses its
     to_edition: "2026-02", expected_cutoff: "2026-02-10" });
 });
 
+test.each([
+  ["2026-02", "1", "2026-02"],  // the first-reported outcome the link names
+  ["2026-03", "0", "2026-04"],  // once the latest, replaced since: the error against today's latest
+])("a link to an explained error (outcome %s) offers that error first", async (outcome, choice, edition) => {
+  const differing = { ...series, errors: series.errors.map(e => e.edition === "2026-01" && e.period === "2026-01"
+    ? { ...e, first_reported: { ...e.first_reported, error: 0.05 } } : e) };
+  const request = open("edition=2026-01&point=2026-01&reveal=1&outcome=" + outcome, true, false, differing);
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  expect(screen.getByLabelText("Change to investigate")).toHaveValue(choice);
+  expect(JSON.parse(String(runsAsked(request)[0][1]?.body))).toMatchObject({ kind: "forecast_error", to_edition: edition });
+});
+
+test("a link to an explained error puts it before the edition's own change at that month", async () => {
+  // The February edition also revised its March 2026 forecast.
+  const request = open("edition=2026-02&point=2026-03&reveal=1&outcome=2026-04");
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  expect(JSON.parse(String(runsAsked(request)[0][1]?.body))).toMatchObject({ kind: "forecast_error" });
+});
+
 test("a first-reported outcome with the latest's value is not offered separately", async () => {
   open("edition=2026-01&point=2026-01");
   await screen.findByRole("region", { name: "Point details" });

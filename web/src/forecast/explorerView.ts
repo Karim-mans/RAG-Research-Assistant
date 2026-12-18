@@ -10,6 +10,7 @@ export function readView() {
     to: params.get("to"),
     overlays: params.get("overlays")?.split(",") ?? [],
     point: params.get("point"),
+    outcome: params.get("outcome"),
     revealed: params.get("reveal") === "1",
     first: params.get("basis") === "first",
   };
@@ -38,19 +39,21 @@ export function resolveView(view: View, file: ForecastSeriesFile, stops: Edition
   };
 }
 
-/** The Explorer's address for the change two checked figures show: the newer edition over the older, at their month. A
- * forecast compared with a later outcome opens the forecast's own edition with what happened revealed. */
+/** The Explorer's address for the change two checked figures show: the newer edition over the older, at their month.
+ * A forecast whose month was recorded in a later edition than the next opens its own edition instead, with what
+ * happened revealed and the outcome's edition named, so the page offers that comparison first. */
 export function changePath([older, newer]: Figure[]) {
   const month = older.target_period;
   const year = month.slice(0, 4);
   const view = { from: year, to: year, point: month };
-  return "/forecasts?" + new URLSearchParams(follows(older.edition, newer.edition)
-    ? { series: older.series_id, edition: newer.edition, overlays: older.edition, ...view }
-    : { series: older.series_id, edition: older.edition, ...view, reveal: "1" });
+  return "/forecasts?" + new URLSearchParams(
+    older.kind === "forecast" && newer.kind === "history" && !isNextMonth(older.edition, newer.edition)
+      ? { series: older.series_id, edition: older.edition, ...view, reveal: "1", outcome: newer.edition }
+      : { series: older.series_id, edition: newer.edition, overlays: older.edition, ...view });
 }
 
 const monthNumber = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5));
-const follows = (older: string, newer: string) => monthNumber(newer) - monthNumber(older) === 1;
+const isNextMonth = (older: string, newer: string) => monthNumber(newer) - monthNumber(older) === 1;
 
 export function viewAddress(view: View) {
   const url = new URL(location.href);
@@ -58,6 +61,7 @@ export function viewAddress(view: View) {
     series: view.series, edition: view.edition, overlays: view.overlays.join(","),
     from: view.from, to: view.to, point: view.point,
     reveal: view.revealed ? "1" : null, basis: view.first && view.revealed ? "first" : null,
+    outcome: view.revealed ? view.outcome : null,
   };
   for (const [key, value] of Object.entries(fields)) {
     if (value) url.searchParams.set(key, value);

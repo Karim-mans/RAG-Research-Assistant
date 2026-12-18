@@ -21,8 +21,7 @@ def answer_view(run: SavedRun) -> dict:
     asks for; a run that answered with the visitor's reply carries it as detail_reply."""
     cited = run.cited_answer()
     claims = cited.claims if cited else []
-    title, follow_up_to = run_titles(run)
-    view = {"run_id": run.run_id, "question": run.question, "title": title, "follow_up_to": follow_up_to, "kind": _kind(run, claims),
+    view = {"run_id": run.run_id, "question": run.question, **run_titles(run), "kind": _kind(run, claims),
             "claims": [], "gap": cited.gap if cited else None, "message": None,
             "detail_kind": run.detail_kind, "detail_reply": run.detail_reply,
             # An investigation of a forecast change states its cutoff and the checked figures it explains.
@@ -44,9 +43,10 @@ def answer_view(run: SavedRun) -> dict:
 
 
 def run_titles(run):
-    """(title, follow_up_to): an investigation's prepared question is written for the assistant, so a page shows a
+    """The title and follow_up_to a page shows: an investigation's prepared question is written for the assistant, so a page shows a
     short title instead, and for a follow-up the visitor's words with the change they are about."""
-    return titles(run.question, run.figures, run.cutoff)
+    title, follow_up_to = titles(run.question, run.figures, run.cutoff)
+    return {"title": title, "follow_up_to": follow_up_to}
 
 
 FIGURE_FIELDS = ("series_id", "name", "unit", "edition", "released_on", "target_period", "value", "kind", "file_name", "sheet",

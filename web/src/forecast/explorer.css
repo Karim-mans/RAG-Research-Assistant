@@ -116,7 +116,7 @@
   background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; border: 1px solid var(--rule); }
 .investigate button { min-height: 44px; font: inherit; cursor: pointer; }
 .investigate > button, .investigate > form > button { padding: 8px 14px; color: white; background: var(--band); border: 0; }
-/* The answer's own buttons (its passages, sharing, feedback) look as they do on a shared answer's page. */
+/* The answer's own buttons (its passages, sharing, feedback) are secondary to the panel's filled ones. */
 .investigate :is(.answer, .share, .feedback) button { padding: 8px 16px; border: 1px solid var(--forecast); border-radius: 2px;
   color: var(--forecast); background: var(--panel); font-weight: 600; }
 .investigate :is(.gap, .share, .feedback) { margin-top: 16px; }

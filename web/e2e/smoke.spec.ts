@@ -390,11 +390,12 @@ test("Home shows the newest outlook's biggest change, opens it in the Explorer a
   expect([view.get("edition"), view.get("overlays"), view.get("from"), view.get("point")])
     .toEqual(["2026-04", "2026-03", "2027", "2027-12"]);
   await expect(page.getByRole("region", { name: "Point details" })).toContainText("December 2027");
+  // The Explorer looks for a saved explanation, which starts no run.
+  await expect.poll(() => started).toEqual(["/api/investigations/saved"]);
 
   await page.goto("/");
   await ask(page, "How did US gas stocks change?");
   await expect(page).toHaveURL(/\/ask$/);
   await expect(page.getByRole("article", { name: "Answer" })).toContainText("Stocks rose 5%.");
-  // The Explorer looked for a saved explanation, which starts no run.
   expect(started).toEqual(["/api/investigations/saved", "/api/questions"]);
 });

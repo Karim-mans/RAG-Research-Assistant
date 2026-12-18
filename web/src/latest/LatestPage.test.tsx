@@ -138,7 +138,7 @@ test.each([
   ["Henry Hub's 2026 in November 2026", { revision: -0.1009410833, realisation: -0.01309758333, correction: 0 },
     "Revision −$0.10, months now recorded −$0.01"],
   ["all three kinds", { revision: 0.25, realisation: -0.05, correction: 0.02 },
-    "Revision +$0.25, months now recorded −$0.05, history corrected +$0.02"],
+    "Revision +$0.25, months now recorded −$0.05, correction +$0.02"],
   ["a part too small to show", { revision: 0.1458333333, realisation: 0.001166666667, correction: 0 }, null],
   ["one kind alone", { revision: 0.2, realisation: 0, correction: 0 }, null],
 ])("the card splits its change where more than one kind played a part: %s", async (_, parts, line) => {

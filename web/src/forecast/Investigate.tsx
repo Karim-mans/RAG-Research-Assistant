@@ -19,10 +19,13 @@ export type Target = {
   from_edition: string; to_edition: string; expected_cutoff: string;
 };
 
-export function Investigate({ file, month, focus, comparisons, revealed }: {
+/** Offers each change the page shows at the month. `linkedOutcome` is the edition of the outcome a shared explanation
+ * compared the forecast with: that error is then offered first. */
+export function Investigate({ file, month, focus, comparisons, revealed, linkedOutcome }: {
   file: ForecastSeriesFile; month: string; focus: SeriesEdition; comparisons: SeriesEdition[]; revealed: boolean;
+  linkedOutcome: string | null;
 }) {
-  const [choice, select] = useState(0);
+  const [picked, select] = useState<number | null>(null);
   const choices: { target: Target; label: string }[] = [];
   function add(kind: Target["kind"], from: string, to: string, name: string) {
     const older = file.editions.find(e => e.edition === from);
@@ -49,6 +52,10 @@ export function Investigate({ file, month, focus, comparisons, revealed }: {
       add("forecast_error", edition, error.first_reported.edition, "Error vs first reported");
   }
   if (!choices.length) return null;
+  // Each new edition becomes the latest outcome's, so an older link falls back to the forecast's first error.
+  const errors = choices.filter(({ target }) => target.kind === "forecast_error" && target.from_edition === focus.edition);
+  const linked = linkedOutcome ? errors.find(({ target }) => target.to_edition === linkedOutcome) ?? errors[0] : undefined;
+  const choice = picked ?? (linked ? choices.indexOf(linked) : 0);
   return (
     <section className="investigate" aria-label="Investigation">
       {choices.length === 1 ? <strong>{choices[0].label}</strong> :
@@ -162,18 +169,20 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
   useEffect(() => {
     if (!showSaved) return;
     const controller = new AbortController();
-    // A look that fails leaves the button, which finds the same explanation.
-    findSaved(target, controller.signal).catch(() => null).then(async id => {
+    // Wait until the visitor rests on a point, so moving along the chart does not use up the looks a minute allows.
+    const wait = setTimeout(async () => {
+      // A look that fails leaves the button, which finds the same explanation.
+      const id = await findSaved(target, controller.signal).catch(() => null);
       if (controller.signal.aborted) return;
       if (id) await ask("investigation", undefined, id);
       setLooking(false);
-    });
-    return () => controller.abort();
+    }, 250);
+    return () => { clearTimeout(wait); controller.abort(); };
     // The key names the target; the object itself is new on every render.
   }, [storageKey, showSaved]);
   const shown = result?.id;
   const canResume = (id: string | null) => id && !busy && id !== shown;
-  if (looking) return <p role="status">Looking for a saved explanation…</p>;
+  if (looking) return <p>Looking for a saved explanation…</p>;
   return <>
     {!result && <p>Evidence through {dayName(target.expected_cutoff)}. Saved explanations are free.
       A new investigation uses one daily question.</p>}

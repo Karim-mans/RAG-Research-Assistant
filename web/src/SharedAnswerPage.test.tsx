@@ -59,7 +59,7 @@ test("an explained forecast error opens the forecast's edition with what happene
     figures: [figure("2026-01", "forecast", "2026-03"), figure("2026-11", "history", "2026-03")] })));
   render(<SharedAnswerPage id="ask-1" />);
   expect(await screen.findByRole("link", THIS_CHANGE)).toHaveAttribute("href",
-    "/forecasts?series=NGHHUUS&edition=2026-01&from=2026&to=2026&point=2026-03&reveal=1");
+    "/forecasts?series=NGHHUUS&edition=2026-01&from=2026&to=2026&point=2026-03&reveal=1&outcome=2026-11");
 });
 
 test("an ordinary answer has no link to the Explorer", async () => {

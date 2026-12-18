@@ -36,6 +36,8 @@ const example = {
   id: "ask-example",
   run_id: "run-example",
   question: "How did US natural gas storage change in January 2026?",
+  title: "How did US natural gas storage change in January 2026?",
+  follow_up_to: null,
   kind: "answer",
   claims: [{
     statement: "Working gas in storage fell by 300 Bcf.",

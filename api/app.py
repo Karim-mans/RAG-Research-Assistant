@@ -648,7 +648,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
         (python -m api.shared remove): open to every visitor, capped or not."""
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
-                             **dict(zip(("title", "follow_up_to"), run_titles(entry.run)))}
+                             **run_titles(entry.run)}
                             for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
 
     if forecast_dir is not None:

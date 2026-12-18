@@ -84,7 +84,7 @@ def titles(question, figures, cutoff):
 def change_title(old, new):
     """The question a change raises, in a line. A forecast that came true reads the same for a realisation and a
     forecast error, since both compare a forecast with what was recorded."""
-    subject = f"{month_words(old.target_period)} {SHORT_NAMES[old.series_id]}"
+    subject = f"{month_words(old.target_period)} {SHORT_NAMES.get(old.series_id, old.name)}"
     if old.kind == "forecast" and new.kind == "history":
         verb = "match" if old.value == new.value else "differ from"
         return f"Why did {subject} {verb} the {month_words(old.edition)} forecast?"

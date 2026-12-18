@@ -53,7 +53,7 @@ export function caption(card: Card) {
     (card.yearly_rule ? " " + RULES[card.yearly_rule] : "");
 }
 
-const PARTS = { revision: "revision", realisation: "months now recorded", correction: "history corrected" };
+const PARTS = { revision: "revision", realisation: "months now recorded", correction: "correction" };
 
 /** How a change divides between revised forecasts, months that became history and corrected history; shown only where
  * at least two of them are big enough to show. */
