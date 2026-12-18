@@ -101,14 +101,21 @@ The two feeds load independently. Each chart is restricted to the card year. Sel
 changes the Inspect link. Explore both editions keeps the annual comparison.
 
 The optional investigation field is a monthly request containing series_id, from_edition,
-to_edition, kind and target_period. It selects the largest absolute monthly contribution
+to_edition, kind and target_period, with the expected_cutoff and the two expected_cells the card was built from,
+so the API turns it away (409) if the archive now holds different figures. It selects the largest absolute monthly contribution
 (earliest on ties, December for storage). It does not change the card ID. A monthly explanation
 should never be interpreted as the reason for the whole annual move.
 
 For prepared explanations, explanation_ref must identify a public shared answer for the exact monthly investigation on the card. The client reads
 the first claim and links to the full answer. When no usable answer exists it can offer an explicit
 monthly investigation if cards.json carries X-Investigations: available. The server sets that
-header when the POST route is registered. Page loads never start investigations.
+header when the POST route is registered. Page loads never start investigations. A card's live investigation uses
+the Explorer's investigation panel: the same notice that a new run uses a daily question, progress steps, and the
+server's own message when a request is refused, a run fails or the archive has no explanation.
+
+A visitor may send six investigation or follow-up requests a minute; the seventh is refused (429, with
+Retry-After) before the archive is read. Saved explanations and unknown changes use no daily question, so this
+limit is what bounds them.
 
 ## Forecast dates on Sources
 
@@ -141,5 +148,7 @@ Identifier-only requests from older clients remain supported.
 For a follow-up, post the same context and a trimmed question of 1–500 characters to
 `/api/investigations/follow-up`. Each follow-up uses normal question admission and starts a separate run
 without previous answers. It never replaces the reusable explanation. Answers can appear in the public list.
-The tab remembers the last run ID per displayed pair in session storage when available. Resume reads the
-existing event stream without starting another question. Closing the tab can clear that shortcut.
+The tab remembers the investigation's run ID per displayed pair in session storage when available, and the last
+follow-up's apart, so a follow-up never replaces the investigation it follows. Resume reads the existing event
+stream without starting another question; while an investigation can be resumed, the page offers Resume
+instead of starting a new one. Closing the tab can clear that shortcut.

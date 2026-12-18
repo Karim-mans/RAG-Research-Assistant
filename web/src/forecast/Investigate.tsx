@@ -13,7 +13,7 @@ function displayed({ released_on, file_name, sheet, values }: SeriesEdition, mon
   return point && { released_on, file_name, sheet, cell: point.cell, value: point.value };
 }
 
-type Target = {
+export type Target = {
   expected_cells: NonNullable<ReturnType<typeof displayed>>[];
   series_id: string; target_period: string; kind: ChangeKind | "forecast_error";
   from_edition: string; to_edition: string; expected_cutoff: string;
@@ -44,7 +44,8 @@ export function Investigate({ file, month, focus, comparisons, revealed }: {
     const error = file.errors.find(e => e.edition === edition && e.period === month);
     if (!error) continue;
     add("forecast_error", edition, error.latest.edition, "Error vs latest");
-    if (error.first_reported.edition !== error.latest.edition)
+    // As on the rest of the page: a first-reported outcome is offered only when its value differs from the latest.
+    if (error.first_reported.edition !== error.latest.edition && error.first_reported.error !== error.latest.error)
       add("forecast_error", edition, error.first_reported.edition, "Error vs first reported");
   }
   if (!choices.length) return null;
@@ -61,23 +62,36 @@ export function Investigate({ file, month, focus, comparisons, revealed }: {
   );
 }
 
-function Inquiry({ target }: { target: Target }) {
+/** One change's investigation: the notice of what it costs, progress, the answer and follow-ups. Also used by the
+ * Latest changes cards, which show a cited answer their own way (onAnswer returns true) and offer no follow-up. */
+export function Inquiry({ target, action = "Investigate this change", onAnswer, followUps = true }: {
+  target: Target; action?: string; onAnswer?: (id: string, answer: Answer) => boolean; followUps?: boolean;
+}) {
   const [result, show] = useState<{ id: string; answer: Answer } | null>(null);
   const [question, edit] = useState("");
   const [busy, setBusy] = useState(false);
   const [steps, progress] = useState<Step[]>([]);
   const [notice, warn] = useState("");
+  // The investigation and its latest follow-up are remembered apart, so a follow-up never replaces it.
   const storageKey = "investigation:" + JSON.stringify(target);
-  const [resume, remember] = useState(() => {
-    try { return sessionStorage.getItem(storageKey); } catch { return null; }
-  });
-  async function ask(text?: string, existing?: string) {
+  const keys = { investigation: storageKey, followUp: storageKey + ":follow-up" };
+  const read = (key: string) => { try { return sessionStorage.getItem(key); } catch { return null; } };
+  const [resume, remember] = useState(() => ({ investigation: read(keys.investigation), followUp: read(keys.followUp) }));
+  async function ask(kind: "investigation" | "followUp", text?: string, existing?: string | null) {
     if (busy) return;
+    const key = keys[kind];
+    const keep = (id: string | null) => {
+      remember(previous => ({ ...previous, [kind]: id }));
+      try {
+        if (id) sessionStorage.setItem(key, id);
+        else sessionStorage.removeItem(key);
+      } catch { /* Storage may be blocked. */ }
+    };
     setBusy(true);
     warn("");
     progress([{ step: "start" }]);
     try {
-      let id = existing;
+      let id = existing ?? undefined;
       if (!id) {
         const response = await fetch(text ? "/api/investigations/follow-up" : "/api/investigations", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -89,8 +103,7 @@ function Inquiry({ target }: { target: Target }) {
           return;
         }
         id = String(body.id);
-        remember(id);
-        try { sessionStorage.setItem(storageKey, id); } catch { /* Storage may be blocked. */ }
+        keep(id);
       }
       // A finished run replays its result here too, including refusals that have no public link.
       let answer: Answer | undefined;
@@ -104,22 +117,23 @@ function Inquiry({ target }: { target: Target }) {
         else if (event.event === "end" && event.data.status === "failed") problem = event.data.message;
       });
       if (problem) {
-        remember(null);
-        try {
-          if (sessionStorage.getItem(storageKey) === id) sessionStorage.removeItem(storageKey);
-        } catch { /* Storage may be blocked. */ }
+        if (read(key) === id) keep(null);
+        else remember(previous => ({ ...previous, [kind]: null }));
         return warn(problem);
       }
       if (!ended || !answer) throw new Error();
-      show({ id, answer });
-      remember(null);
-      edit("");
+      if (!onAnswer?.(id, answer)) show({ id, answer });
+      if (kind === "followUp") edit("");
     } catch {
+      // A remembered run that cannot be read back is forgotten, so a new investigation can be started.
+      if (existing) keep(null);
       warn("Could not load the investigation. Your chart is still available.");
     } finally {
       setBusy(false);
     }
   }
+  const shown = result?.id;
+  const canResume = (id: string | null) => id && !busy && id !== shown;
   return <>
     {!result && <p>Evidence through {dayName(target.expected_cutoff)}. Saved explanations are free.
       A new investigation uses one daily question.</p>}
@@ -131,13 +145,17 @@ function Inquiry({ target }: { target: Target }) {
     </div>}
     {busy && <Steps steps={steps} />}
     {notice && <p role="alert">{notice}</p>}
-    {resume && !busy && <button type="button" onClick={() => ask(undefined, resume)}>Resume investigation</button>}
-    {result ? <form onSubmit={event => { event.preventDefault(); if (question.trim()) void ask(question.trim()); }}>
+    {!result && (canResume(resume.investigation)
+      ? <button type="button" onClick={() => ask("investigation", undefined, resume.investigation)}>Resume investigation</button>
+      : <button type="button" disabled={busy} onClick={() => ask("investigation")}>{action}</button>)}
+    {result && followUps && canResume(resume.followUp) &&
+      <button type="button" onClick={() => ask("followUp", undefined, resume.followUp)}>Resume follow-up</button>}
+    {result && followUps && <form onSubmit={event => { event.preventDefault(); if (question.trim()) void ask("followUp", question.trim()); }}>
       <label>Follow-up question
         <textarea maxLength={500} required disabled={busy} value={question} onChange={event => edit(event.target.value)} />
       </label>
       <p>Uses one daily question and the same chart figures and cutoff. Previous answers are not included. Your question and answer may appear in Shared Research. Leave out personal details.</p>
       <button disabled={busy || !question.trim()}>Ask follow-up</button>
-    </form> : <button type="button" disabled={busy} onClick={() => ask()}>Investigate this change</button>}
+    </form>}
   </>;
 }

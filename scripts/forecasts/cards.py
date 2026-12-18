@@ -16,6 +16,12 @@ def chart_line(edition, year):
             "points": [v for v in edition["values"] if v["period"][:4] == year]}
 
 
+def shown_cell(edition, period):
+    point = next(v for v in edition["values"] if v["period"] == period)
+    return {"released_on": edition["released_on"], "file_name": edition["file_name"], "sheet": edition["sheet"],
+            "cell": point["cell"], "value": point["value"]}
+
+
 def ranked_cards(folder, index, explanations):
     newest = index["newest_edition"]
     if not newest:
@@ -57,7 +63,16 @@ def ranked_cards(folder, index, explanations):
             investigation = None if not move else {
                 "series_id": series["id"], "target_period": move["period"], "kind": move["kind"],
                 "from_edition": previous, "to_edition": newest,
+                # The figures this card shows, so the API turns the request away if the archive now differs.
+                "expected_cutoff": editions[newest]["released_on"],
+                "expected_cells": [shown_cell(editions[key], move["period"]) for key in (previous, newest)],
             }
+            # NOTE for the nightly step that will prepare explanations (it passes `explanations` to write_cards):
+            # the card ID covers the whole year's figures, but the investigation explains one month (`move`). Key
+            # each saved explanation by that month's change as well (the investigation's Change.key and both
+            # checked cells, as api/investigations.current_inputs does), and pass a reference here only when it
+            # matches this card's `investigation`. Never reuse an explanation of another month because the annual
+            # card is unchanged.
             ranked.append((abs(percent), {**card, "id": key, "explanation_ref": explanations.get(key),
                                           "investigation": investigation}))
     ranked.sort(key=lambda pair: (-pair[0], pair[1]["series_id"], pair[1]["year"]))
