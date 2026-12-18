@@ -108,6 +108,16 @@ class FileDateExportTests(unittest.TestCase):
         _, dates, _ = self.export("dated.sqlite3")
         self.assertEqual(dates[7], "2026-06-02")
 
+    def test_a_file_found_after_its_announcement_takes_the_day_it_was_collected(self):
+        # The nightly collector records announced_on, not published_on, for a file linked after the announcement or
+        # replaced at its URL: it may not have been public on announcement day, so the announcement cannot date it.
+        asset(self.db, "ofgem", "pdf", f"{OFGEM}/sites/default/files/2026-06/notes.pdf", "unregistered",
+              "2026-11-19T19:45:39+00:00", effective_from="2026-07-01", effective_through="2026-09-30",
+              announced_on="2026-05-27")
+        _, dates, by_june = self.export("dated.sqlite3")
+        self.assertEqual(dates[7], "2026-11-19")
+        self.assertNotIn(7, by_june)
+
     def test_only_the_dates_change(self):
         rows, _, _ = self.export("dated.sqlite3")
         with patch.object(export, "file_date", lambda doc, dates: None):

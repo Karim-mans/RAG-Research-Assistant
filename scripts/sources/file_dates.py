@@ -6,8 +6,10 @@ lets a cutoff see a document published later. So an undated file takes the best 
 1. A date the document states. An Ofgem summary letter is dated ("Date: 1 July 2026"); a republished letter carries
    its own later date. An Ofgem rates workbook's version log dates each version; its latest is the release.
 2. The date the collector recorded with the file: the date of the announcement page it was linked from.
-3. For a file registered before the collector recorded one, the date of the saved announcement of its cap period.
-4. A BLS or ONS series download, rewritten every month and holding values up to the day it was collected: that day.
+3. A file the collector found after its announcement, or a replacement at the same URL (recorded with announced_on
+   instead of published_on): the day it was collected, since it may not have been public on announcement day.
+4. For a file registered before the collector recorded one, the date of the saved announcement of its cap period.
+5. A BLS or ONS series download, rewritten every month and holding values up to the day it was collected: that day.
 
 Otherwise the file stays undated. The upload folder in an Ofgem file's URL (/sites/default/files/2026-06/) is not
 used: a letter dated 27 May and its republication dated 1 July sit in the same June folder.
@@ -46,7 +48,7 @@ def stated_date(doc):
 
 
 def file_dates(db):
-    """{file digest: YYYY-MM-DD} from the file registry: steps 2 to 4 above."""
+    """{file digest: YYYY-MM-DD} from the file registry: steps 2 to 5 above."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='source_assets'").fetchone():
         return {}
     rows = db.execute("SELECT source_id, kind, sha256, retrieved_at, metadata_json FROM source_assets").fetchall()
@@ -59,7 +61,8 @@ def collection_days(rows):
 
 
 def cap_file_dates(db, rows):
-    """An Ofgem cap file: the date the collector recorded, else its cap period's announcement."""
+    """An Ofgem cap file: the date the collector recorded, else the day a late file was collected, else its cap
+    period's announcement."""
     # The earliest date of each cap period's announcement, by the period's first day.
     announced = dict(db.execute("""
         SELECT document_json->>'$.effective_from', MIN(document_json->>'$.published_on') FROM snapshots
@@ -67,8 +70,15 @@ def cap_file_dates(db, rows):
           AND document_json->>'$.published_on' IS NOT NULL
         GROUP BY 1"""))
     dates = {}
-    for source, _, digest, _, metadata in rows:
+    for source, _, digest, retrieved_at, metadata in rows:
         metadata = json.loads(metadata)
-        if source == "ofgem" and (day := metadata.get("published_on") or announced.get(metadata.get("effective_from"))):
+        if source != "ofgem":
+            continue
+        if day := metadata.get("published_on"):
             dates[digest] = day
+        elif metadata.get("announced_on"):
+            # The same bytes registered elsewhere with a recorded date keep that date.
+            dates.setdefault(digest, retrieved_at[:10])
+        elif day := announced.get(metadata.get("effective_from")):
+            dates.setdefault(digest, day)
     return dates
