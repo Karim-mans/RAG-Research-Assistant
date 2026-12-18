@@ -4,7 +4,9 @@ was given, and the forecast values come from tiny workbooks saved in the served 
 from contextlib import closing
 from dataclasses import replace
 from datetime import date
+import json
 import os
+import shutil
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -15,6 +17,10 @@ from api.store import RunStore
 from api.limits import DAILY_QUESTIONS, INVESTIGATIONS_PER_MINUTE
 from scripts.deploy.bundle import served
 from scripts.forecasts import build_forecast_values
+from scripts.forecasts.changes import changes
+from scripts.forecasts.files import series_changes
+from scripts.forecasts.outcomes import outcomes
+from scripts.forecasts.steo import one_per_edition, registered_workbooks
 from scripts.forecasts.investigation import Change, prepare
 from scripts.ingestion.storage import prepare_database
 from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
@@ -30,19 +36,31 @@ ERROR = {"series_id": "NGHHUUS", "target_period": "2026-03", "kind": "forecast_e
 
 
 class Archive:
-    """The served archive with three STEO editions saved and the forecast values table built from them."""
+    """The served archive with three STEO editions saved and the forecast values table built from them, and the
+    bundle's Explorer files written from it, as a successful nightly run serves them."""
 
     save = fixtures.ForecastValuesTests.save
     edition = changes_fixtures.ForecastChangesTests.edition
 
-    def __init__(self, path):
-        self.path, self.snapshots = path, 0
+    def __init__(self, settings):
+        self.path, self.snapshots = settings["archive"], 0
+        self.forecasts = served(settings["bundle_root"]).chroma_dir.parent / "forecasts"
         with self.open():
             prepare_database(self.db)
             self.edition("2026-03", "2026-03-10", "2026-01", NGHHUUS=[3.0, 3.5, 4.0, 4.5])
             self.edition("2026-04", "2026-04-07", "2026-02", NGHHUUS=[3.25, 3.0, 4.0, 5.0])
             self.edition("2026-05", "2026-05-06", "2026-03", NGHHUUS=[3.25, 3.0, 3.75, 5.25])
             build_forecast_values(self.db)
+        self.publish()
+
+    def publish(self):
+        """Write the Explorer files' editions, changes and errors from the archive into the served bundle, as the
+        nightly build would (only the keys an investigation is checked against: these small editions are not
+        complete enough for the full files' accuracy checks)."""
+        shutil.rmtree(self.forecasts, ignore_errors=True)
+        self.forecasts.mkdir(parents=True)
+        with self.open():
+            served_files(self.db, self.forecasts)
 
     def open(self):
         self.db = sqlite3.connect(self.path)
@@ -53,6 +71,28 @@ class Archive:
         with self.open():
             self.edition("2026-03", "2026-04-20", "2026-01", NGHHUUS=[3.0, 3.5, 4.0, 4.75])
             build_forecast_values(self.db)
+        self.publish()
+
+
+def served_files(db, folder):
+    """The index and Henry Hub's series file, with the builder's own change rule (scripts.forecasts.files)."""
+    workbooks = one_per_edition(registered_workbooks(db))
+    values = db.execute("SELECT edition, target_period, value, kind, cell FROM forecast_values "
+                        "WHERE series_id = 'NGHHUUS' ORDER BY edition, target_period").fetchall()
+    known = {(o["target_period"]): o for o in outcomes(db) if o["series_id"] == "NGHHUUS"}
+    data = {
+        "editions": [{"edition": w["edition"], "released_on": w["released_on"], "file_name": w["file_name"],
+                      "sheet": "2tab", "values": [{"period": period, "value": value, "cell": cell}
+                                                  for edition, period, value, _, cell in values
+                                                  if edition == w["edition"]]} for w in workbooks],
+        "changes": series_changes([c for c in changes(db) if c["series_id"] == "NGHHUUS"]),
+        "errors": [{"edition": edition, "period": period,
+                    "latest": {"edition": known[period]["latest"]["edition"]},
+                    "first_reported": {"edition": known[period]["first_reported"]["edition"]}}
+                   for edition, period, _, kind, _ in values if kind == "forecast" and period in known],
+    }
+    (folder / "index.json").write_text(json.dumps({"series": [{"id": "NGHHUUS", "file": "NGHHUUS.json"}]}))
+    (folder / "NGHHUUS.json").write_text(json.dumps(data))
 
 
 def investigated(run, cutoff):
@@ -64,7 +104,7 @@ class InvestigateTests(ApiCase):
     def setUp(self):
         super().setUp()
         self.settings = self.public()
-        self.archive = Archive(self.settings["archive"])
+        self.archive = Archive(self.settings)
 
     def investigate(self, client, change):
         response = client.post("/api/investigations", json=change)
@@ -260,11 +300,83 @@ class InvestigateTests(ApiCase):
         with self.archive.open():
             self.archive.edition("2026-06", "2026-06-09", "2026-01", NGHHUUS=[3.25, 3.0, 3.8, 5.25])
             build_forecast_values(self.archive.db)
+        # The nightly build cannot write files from such an archive, so the served files are the earlier ones.
         client = self.client(FakeAssistant(), **self.settings)
         response = client.post("/api/investigations", json={
             "series_id": "NGHHUUS", "target_period": "2026-03", "kind": "revision",
             "from_edition": "2026-05", "to_edition": "2026-06"})
         self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"))
+
+    def test_unchanged_and_rounding_only_revisions_and_corrections_are_refused_but_a_zero_realisation_is_not(self):
+        # June and July record January to April as history and forecast May. EIA rewrites January with different
+        # last digits, keeps February and March, and rewrites the May forecast with different last digits.
+        # April was forecast at 5.25 in May and is recorded as exactly 5.25 in June: a realisation of size zero.
+        with self.archive.open():
+            self.archive.edition("2026-06", "2026-06-09", "2026-04", months=5,
+                                 NGHHUUS=[3.2500002, 3.0, 3.75, 5.25, 6.0])
+            self.archive.edition("2026-07", "2026-07-08", "2026-04", months=5,
+                                 NGHHUUS=[3.2500002, 3.0, 3.75, 5.25, 6.0000003])
+            build_forecast_values(self.archive.db)
+        self.archive.publish()
+        assistant = FakeAssistant(investigated(cited_run(), "2026-06-09"))
+        client = self.client(assistant, **self.settings)
+
+        def change(kind, period, old, new):
+            return {"series_id": "NGHHUUS", "target_period": period, "kind": kind,
+                    "from_edition": old, "to_edition": new}
+        nothing_to_explain = [change("revision", "2026-03", "2026-03", "2026-04"),    # 4.0 then 4.0
+                              change("correction", "2026-02", "2026-04", "2026-05"),  # 3.0 then 3.0
+                              change("correction", "2026-01", "2026-05", "2026-06"),  # 3.25 then 3.2500002
+                              change("revision", "2026-05", "2026-06", "2026-07")]    # 6.0 then 6.0000003
+        for request in nothing_to_explain:
+            response = client.post("/api/investigations", json=request)
+            self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"), request)
+            self.assertIn("unchanged", response.json()["message"])
+        self.assertEqual(assistant.calls, [])
+        # The zero-size realisation is still a change: the month became history.
+        started = self.investigate(client, change("realisation", "2026-04", "2026-05", "2026-06"))
+        self.finished(client, started["id"])
+        [(_, options)] = assistant.calls
+        self.assertEqual([(f.kind, f.value) for f in options["figures"]], [("forecast", 5.25), ("history", 5.25)])
+
+    def test_after_a_night_whose_explorer_build_failed_only_the_served_files_changes_are_investigated(self):
+        assistant = FakeAssistant(investigated(cited_run(), "2026-04-07"), investigated(cited_run(), "2026-04-07"))
+        client = self.client(assistant, **self.settings)
+        first = self.investigate(client, REVISION)["id"]
+        self.finished(client, first)
+        # The night collects a June edition and EIA's re-issued April workbook (a day later, April now 5.1), rebuilds
+        # the archive's values, but its Explorer build fails: the bundle keeps serving the earlier files.
+        with self.archive.open():
+            self.archive.edition("2026-04", "2026-04-08", "2026-02", NGHHUUS=[3.25, 3.0, 4.0, 5.1])
+            self.archive.edition("2026-06", "2026-06-09", "2026-04", NGHHUUS=[3.25, 3.0, 3.75, 5.0])
+            build_forecast_values(self.archive.db)
+        june = {"series_id": "NGHHUUS", "target_period": "2026-04", "kind": "realisation",
+                "from_edition": "2026-05", "to_edition": "2026-06"}
+        response = client.post("/api/investigations", json=june)  # not on the page yet
+        self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"))
+        for route, body in (("/api/investigations", REVISION),
+                            ("/api/investigations/follow-up", {**REVISION, "question": "Did storage matter?",
+                                                               "expected_cutoff": "2026-04-08",
+                                                               "expected_cells": displayed(self.settings, REVISION)})):
+            # The page shows April at 5.0; the archive now says 5.1. No run, and the saved answer about 5.0 is not
+            # handed out as if it explained the archive's figures.
+            response = client.post(route, json=body)
+            self.assertEqual((response.status_code, response.json()["status"]), (409, "outdated"), route)
+        self.assertEqual(len(assistant.calls), 1)
+        # The next night publishes files from the same archive: the new figures can be investigated.
+        self.archive.publish()
+        again = self.investigate(client, REVISION)
+        self.assertFalse(again["reused"])
+        self.finished(client, again["id"])
+        self.assertEqual([f.value for f in assistant.calls[1][1]["figures"]], [4.5, 5.1])
+
+    def test_without_served_forecast_files_nothing_is_investigated(self):
+        shutil.rmtree(self.archive.forecasts)
+        assistant = FakeAssistant()
+        client = self.client(assistant, **self.settings)
+        response = client.post("/api/investigations", json=REVISION)
+        self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"))
+        self.assertEqual(assistant.calls, [])
 
     def test_a_figure_from_an_edition_released_after_the_cutoff_is_never_handed_in(self):
         # Once re-issued after April, the March figure would come after the April cutoff.
@@ -284,7 +396,7 @@ def displayed(settings, change):
 class FollowUpTests(ApiCase):
     def test_follow_up_has_checked_context_and_cutoff_but_never_reuses_or_replaces_the_explanation(self):
         settings = self.public()
-        Archive(settings["archive"])
+        Archive(settings)
         run = investigated(cited_run(), "2026-04-07")
         assistant = FakeAssistant(run, run)
         # This test sends more requests than one visitor may in a minute.
@@ -320,7 +432,7 @@ class FollowUpTests(ApiCase):
 
     def test_follow_up_counts_as_a_question(self):
         settings = self.public()
-        Archive(settings["archive"])
+        Archive(settings)
         runs = [investigated(cited_run(), "2026-05-06")] + [cited_run() for _ in range(DAILY_QUESTIONS - 1)]
         client = self.client(FakeAssistant(*runs), today=lambda: date(2026, 12, 17), **settings)
         body = {**ERROR, "expected_cells": displayed(settings, ERROR),

@@ -24,7 +24,6 @@ import uvicorn
 
 from api.app import create_app
 from api.config import Settings
-from api.forecasts import mount_forecasts
 from api.store import RunStore
 from scripts.forecasts.cards import write_cards
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
@@ -74,15 +73,13 @@ def create_fake_app(folder: Path):
     with closing(sqlite3.connect(archive)) as db:
         fixture_archive(db)
     settings = Settings(archive=archive, run_store=folder / "runs.sqlite3", index="full", max_runs=40, visitor_key="smoke-test-key")
-    app = create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
-
     fixtures = folder / "forecasts"
     shutil.copytree(FORECAST_FIXTURES, fixtures)
     write_cards(fixtures, fixtures)
     (fixtures / "documents.json").write_text(
         '{"format":"new-documents/1","collected_on":"2026-04-08","publishers":[]}')
-    mount_forecasts(app, fixtures)
-    return app
+    # Served as a bundle serves them; investigations are checked against them.
+    return create_app(settings, answer=answer, open_collection=lambda index: "fake collection", forecasts=fixtures)
 
 
 def main():

@@ -61,6 +61,7 @@ from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publishe
 from .progress import Channel, Progress
 from .provider import failure_kind
 from .forecasts import forecast_freshness, mount_forecasts
+from .served_forecasts import Outdated, ServedForecasts
 from .sources import source_list
 from .spend import SpendCap, spend_meter
 from .store import RunStore
@@ -156,7 +157,7 @@ def loaded_collection(index):
 
 
 def create_app(settings: Settings | None = None, *, answer=None, open_collection=None, today=None,
-               spend=None, mcp_search=None) -> FastAPI:
+               spend=None, mcp_search=None, forecasts: Path | None = None) -> FastAPI:
     """Build the API. Tests pass a fake `answer` (in place of run_question), `open_collection`, a fixed `today`
     (the UTC date the visitor limit and the spend cap count on), a fake `spend` meter (api/spend.py) and a fake
     `mcp_search` (in place of api/mcp.py's archive_search, given the index and its collection)."""
@@ -182,6 +183,12 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     mcp_index = index if index.name == PUBLIC.name else PUBLIC
     mcp_minute = MinuteLimit(settings.mcp_per_minute)
     investigation_minute = MinuteLimit(INVESTIGATIONS_PER_MINUTE)
+    # The Explorer files served beside the index (`forecasts` when a test or the smoke site serves its own), which
+    # every investigation must match (api/served_forecasts.py).
+    forecast_dir = forecasts
+    if forecast_dir is None and settings.bundle_root and "eia_steo" in index.publishers:
+        forecast_dir = index.chroma.parent / "forecasts"
+    served_forecasts = ServedForecasts(forecast_dir)
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
                                archive_reading(mcp_index), lambda *call: mcp_call(*call))
@@ -372,8 +379,13 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         change = Change(body.series_id, body.target_period, body.kind, body.from_edition, body.to_edition)
         try:
             investigation = prepare_investigation(change)
+            # Only a change the served Explorer files list, with the archive's figures: a partial night can leave
+            # the archive ahead of the files the page shows.
+            served_forecasts.check(investigation)
         except NotInvestigable as error:
             return JSONResponse({"status": "unknown_change", "message": str(error)}, status_code=404)
+        except Outdated as error:
+            return JSONResponse({"status": "outdated", "message": str(error)}, status_code=409)
         # The browser may still show an earlier release. Its date can reject a stale request,
         # but it can never choose the search limit or supply a figure.
         cutoff = investigation.cutoff
@@ -621,9 +633,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
                             for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
 
-    forecast_dir = None
-    if settings.bundle_root and "eia_steo" in index.publishers:
-        forecast_dir = index.chroma.parent / "forecasts"
+    if forecast_dir is not None:
         mount_forecasts(app, forecast_dir)
     forecast_dates = forecast_freshness(forecast_dir)
 

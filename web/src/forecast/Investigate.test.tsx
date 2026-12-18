@@ -7,9 +7,11 @@ import series from "./fixtures/NGHHUUS.json";
 const claim = { statement: "Demand rose.", label: "Other supporting evidence", citations: [] };
 const answer = { kind: "answer", claims: [], cutoff: "2026-04-07", figures: [] };
 function open(query: string, enabled = true, failed = false, file: unknown = series,
-  followUp: (() => Response) | null = null) {
+  followUp: (() => Response) | null = null, first?: (url: string) => Response | undefined) {
   history.replaceState(null, "", "/forecasts?" + query);
   const request = vi.fn(async (url: string, options?: RequestInit) => {
+    const answered = first?.(url);
+    if (answered) return answered;
     if (url.endsWith("index.json")) return Response.json(index, { headers: enabled ? { "X-Investigations": "follow-up" } : {} });
     if (url.endsWith("NGHHUUS.json")) return Response.json(file);
     if (url.endsWith("/follow-up")) return followUp ? followUp() : Response.json({ message: "Daily limit reached." }, { status: 429 });
@@ -24,6 +26,15 @@ function open(query: string, enabled = true, failed = false, file: unknown = ser
   vi.stubGlobal("fetch", request);
   render(<ForecastExplorerPage />);
   return request;
+}
+// What the page posts for the April 2026 revision, the key its run ID is remembered under.
+function revisionTarget() {
+  return { series_id: "NGHHUUS", target_period: "2026-04", kind: "revision",
+    from_edition: "2026-03", to_edition: "2026-04", expected_cutoff: "2026-04-07",
+    expected_cells: series.editions.slice(-2).map(({ released_on, file_name, sheet, values }) => {
+      const { cell, value } = values.find(v => v.period === "2026-04")!;
+      return { released_on, file_name, sheet, cell, value };
+    }) };
 }
 afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); history.replaceState(null, "", "/"); });
 
@@ -112,6 +123,49 @@ test("checked figures are shown as the Explorer formats them", async () => {
   } finally {
     answer.figures = [];
   }
+});
+
+test("a realisation of size zero is still offered for investigation", async () => {
+  // March 2026: forecast in the March edition and recorded at exactly the same value in April.
+  const march = series.editions.find(e => e.edition === "2026-03")!.values.find(v => v.period === "2026-03")!.value;
+  const zero = { ...series,
+    editions: series.editions.map(e => e.edition !== "2026-04" ? e : {
+      ...e, values: e.values.map(v => v.period === "2026-03" ? { ...v, value: march } : v) }),
+    changes: series.changes.map(c => c.period === "2026-03" && c.to_edition === "2026-04" ? { ...c, size: 0 } : c) };
+  const request = open("point=2026-03", true, false, zero);
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  const post = request.mock.calls.find(([, options]) => options?.method === "POST")!;
+  const body = JSON.parse(String(post[1]?.body));
+  expect(body).toMatchObject({ kind: "realisation", target_period: "2026-03", from_edition: "2026-03", to_edition: "2026-04" });
+  expect(body.expected_cells.map((c: { value: number }) => c.value)).toEqual([march, march]);
+});
+
+test.each([
+  ["a new investigation", false],
+  ["a resumed investigation", true],
+])("%s keeps its ID through a dropped connection and resumes without another question", async (_, resumed) => {
+  let drops = 1;
+  if (resumed) sessionStorage.setItem("investigation:" + JSON.stringify(revisionTarget()), "saved");
+  const request = open("point=2026-04", true, false, series, null, url => {
+    if (url.endsWith("/events") && drops > 0) { drops--; return new Response(null, { status: 502 }); }
+    if (url === "/api/runs/saved") return Response.json({ id: "saved", status: "running" }, { status: 202 });
+  });
+  await userEvent.click(await screen.findByRole("button", { name: resumed ? "Resume investigation" : "Investigate this change" }));
+  expect(await screen.findByText(/connection was lost/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Resume investigation" }));
+  expect(await screen.findByText(claim.statement)).toBeVisible();
+  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(resumed ? 0 : 1);
+});
+
+test("a remembered run the server no longer knows is forgotten so it can be started again", async () => {
+  sessionStorage.setItem("investigation:" + JSON.stringify(revisionTarget()), "gone");
+  open("point=2026-04", true, false, series, null, url => {
+    if (url.includes("/gone")) return new Response(null, { status: 404 });
+  });
+  await userEvent.click(await screen.findByRole("button", { name: "Resume investigation" }));
+  expect(await screen.findByText(/no longer available/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Investigate this change" })).toBeVisible();
+  expect(sessionStorage.length).toBe(0);
 });
 
 test("older servers leave point details available without a dead button", async () => {
