@@ -267,6 +267,42 @@ class DailyRunTest(unittest.TestCase):
             row = db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
         return row and row[0]
 
+    def test_a_run_pauses_before_embedding_when_the_corpus_grows_more_than_a_release_explains(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        first = self.run_daily(TODAY)
+        self.assertNotIn("new_passages", step(first, "export")["detail"])  # no served index to compare with yet
+        tomorrow = date(2026, 12, 15)
+        self.collectors.articles = [article(tomorrow, str(n), f"Storage fell in week {n}.") for n in (2, 3, 4)]
+        with patch.multiple("scripts.daily.growth", ALERT_PASSAGES=1, PAUSE_PASSAGES=2):
+            paused = self.run_daily(tomorrow)
+            # The paused night is not the next night's baseline, though it left the articles in the archive.
+            self.collectors.articles = []
+            again = self.run_daily(tomorrow)
+            steps = self.steps(tomorrow)
+            steps.allow_growth = True
+            with redirect_stdout(io.StringIO()):
+                allowed = daily.run(steps, sleep=self.no_waiting)
+        for record in (paused, again):
+            self.assertEqual(record["status"], "failed")
+            self.assertIn("gained 3 new or changed passages", step(record, "export")["error"])
+            self.assertIn("eia.gov", step(record, "export")["error"])
+            self.assertEqual(step(record, "embed")["outcome"], "not run")
+            self.assertNotIn("text-embedding-3-small", record["spend"]["by_model"])
+        self.assertEqual(allowed["status"], "partial")
+        self.assertEqual(step(allowed, "export")["detail"]["new_passages"], 3)
+        self.assertEqual(step(allowed, "switch")["outcome"], "ok")
+
+    def test_one_oversized_file_pauses_the_run_and_ordinary_growth_does_not_warn(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        self.run_daily(TODAY)
+        self.collectors.articles = [article(date(2026, 12, 15), "2", "Storage fell.")]
+        tomorrow = date(2026, 12, 15)
+        with patch.multiple("scripts.daily.growth", ALERT_PASSAGES=0, PAUSE_FILE_PASSAGES=0):
+            self.assertIn("GrowthPaused", step(self.run_daily(tomorrow), "export")["error"])
+        usual = self.run_daily(tomorrow)
+        self.assertEqual(usual["status"], "succeeded")
+        self.assertEqual(step(usual, "export")["detail"]["new_passages"], 1)
+
     def test_document_cards_survive_retry_clear_after_a_quiet_day_and_roll_back_without_steo(self):
         url = "/api/forecasts/documents.json"
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]

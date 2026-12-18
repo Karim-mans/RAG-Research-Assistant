@@ -48,6 +48,7 @@ REPLACEMENT_DAYS = 60
 # levelised rates (Annex 9) and the summary of changes. The page also links the workbooks behind the calculation,
 # such as the methodology annexes and the demand and losses workbook, which alone is 245,000 passages a quarter.
 CAP_FILE = re.compile(r"energy price cap levels|levelised cap rates model|summary of changes to energy price cap", re.I)
+CAP_FILES = 4  # every quarter since 2025 links at least these; fewer may mean Ofgem reworded a link
 
 
 def collect(run):
@@ -119,8 +120,9 @@ def collect(run):
                 kind = "pdf"
             run.asset("ofgem", kind, asset_url, data, Path("research_sources/ofgem") / str(start), name, **metadata)
             saved.add(identity)
-        if not cap_files:
-            print(f"Ofgem links no cap levels or summary file for {start} to {end}; check the link texts at {archive}.")
+        if cap_files < CAP_FILES:
+            print(f"Ofgem links {cap_files} of the usual {CAP_FILES} cap files for {start} to {end}; "
+                  f"check the link texts at {archive}.")
     if not sections:
         raise ValueError(f"No cap periods found at {archive}")
     if not published:
