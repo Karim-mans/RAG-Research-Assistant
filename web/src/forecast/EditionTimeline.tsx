@@ -1,4 +1,6 @@
+import type { CSSProperties } from "react";
 import { dayName, monthName } from "../chart/model";
+import { figure } from "./display";
 import type { Change, EditionEntry } from "./types";
 
 export function EditionTimeline({ editions, current, onChange }: {
@@ -32,13 +34,13 @@ export function EditionTimeline({ editions, current, onChange }: {
         <button type="button" aria-label="Next edition" disabled={current === editions.length - 1}
           onClick={() => move(current + 1)}>→</button>
       </div>
-      <div className="track-label" aria-hidden="true">
+      <div className="track-label track-scale" aria-hidden="true">
         <span>{monthName(editions[0].edition, "short")}</span>
         {Array.from({ length: Math.max(0, intervals - 1) }, (_, i) => {
           const index = Math.round(last * (i + 1) / intervals);
           const middle = i + 1 === Math.ceil(intervals / 2);
           return <span className={middle ? "track-tick middle" : "track-tick"} key={index}
-            style={{ left: (index / last) * 100 + "%" }}>{monthName(editions[index].edition, "short")}</span>;
+            style={{ "--at": index / last } as CSSProperties}>{monthName(editions[index].edition, "short")}</span>;
         })}
         {last > 0 && <span>{monthName(editions[last].edition, "short")}</span>}
       </div>
@@ -62,7 +64,7 @@ export function EditionChanges({ previous, changes, unit, selected, onSelect }: 
               <button type="button" key={change.period} aria-pressed={selected === change.period}
                 onClick={() => onSelect(change.period)}>
                 {kinds[change.kind]} · {monthName(change.period)}
-                <strong>{change.size > 0 ? "+" : ""}{change.size}</strong>
+                <strong>{figure(change.size, true)}</strong>
               </button>
             ))}
           </div>

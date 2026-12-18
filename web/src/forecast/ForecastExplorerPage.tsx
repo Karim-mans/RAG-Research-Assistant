@@ -1,4 +1,4 @@
-import { asChartEdition, unitFormat } from "./display";
+import { asChartEdition, outcomeDiffers, unitFormat } from "./display";
 import { YearlyFigures } from "./YearlyFigures";
 import { EditionReport } from "./EditionReport";
 // The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
@@ -169,7 +169,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                     selected={selected} onSelect={point => setView({ ...view, point })} />
                 ) : <p>No comparison available. The previous edition lacks this series.</p>)}
                 {selected && (
-                  <PointDetails canInvestigate={index.canInvestigate} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
+                  <PointDetails canInvestigate={index.canInvestigate} format={units.format} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
                 )}
                 <YearlyFigures file={file} edition={file.editions[focus]} range={range} format={units.mean} />
                 <EditionReport key={file.series.id + view.edition} edition={file.editions[focus]} load={load} />
@@ -327,11 +327,10 @@ function signedError(scored: Scored, format: (value: number) => string) {
   return `${sign}${format(Math.abs(scored.error))}${share}`;
 }
 
-// The latest outcome, with the first-reported one where it differs by more than a rewrite of the same value's last
-// digits (the files' own tolerance for an unchanged value, docs/forecast-files.md).
+// The latest outcome, with the first-reported one where it differs (outcomeDiffers).
 function asChartOutcome(outcome: Outcome): ChartOutcome {
   const { latest, first_reported: first } = outcome;
-  const differs = Math.abs(first.value - latest.value) > 1e-7 * Math.abs(latest.value);
+  const differs = outcomeDiffers(first.value, latest.value);
   return {
     month: outcome.period,
     value: latest.value,

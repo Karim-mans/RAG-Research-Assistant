@@ -99,7 +99,8 @@
 .ledger .edition-report .viewer { color: var(--ink); background: var(--panel); overflow-wrap: anywhere; }
 .ledger .edition-report .viewer-source, .ledger .edition-report .notice { color: var(--soft); }
 .ledger .track-label { position: relative; }
-.ledger .track-tick { position: absolute; transform: translateX(-50%); }
+/* Ticks sit over the slider's own track, which starts and ends 56px in (a 44px arrow button and a 12px gap). */
+.ledger .track-tick { position: absolute; transform: translateX(-50%); left: calc(56px + (100% - 112px) * var(--at)); }
 @media (max-width: 479px) { .ledger .track-tick:not(.middle) { display: none; } .ledger .track-tick.middle { position: static; transform: none; } }
 @media (max-width: 580px) { .ledger .track-label[aria-hidden] { font-size: 13px; } }
 

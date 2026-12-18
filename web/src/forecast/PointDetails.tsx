@@ -1,17 +1,20 @@
 import { dayName, monthName } from "../chart/model";
+import { figure, outcomeDiffers } from "./display";
 import type { ForecastSeriesFile, Scored, SeriesEdition } from "./types";
 import { Investigate } from "./Investigate";
 
 type Props = {
   canInvestigate?: boolean;
   file: ForecastSeriesFile;
+  /** The series' display format, as the chart uses it; workbook cells keep their original precision. */
+  format: (value: number) => string;
   month: string;
   focus: SeriesEdition;
   overlays: string[];
   revealed: boolean;
 };
 
-export function PointDetails({ file, month, focus, overlays, revealed, canInvestigate }: Props) {
+export function PointDetails({ file, format, month, focus, overlays, revealed, canInvestigate }: Props) {
   const change = file.changes.find(c => c.period === month && c.to_edition === focus.edition);
   const previous = change && file.editions.find(e => e.edition === change.from_edition);
   const prior = previous?.values.find(v => v.period === month);
@@ -19,11 +22,13 @@ export function PointDetails({ file, month, focus, overlays, revealed, canInvest
     (!e.history_through || month >= e.history_through));
   const observations = revealed ? file.latest_observations.filter(o => o.date.startsWith(month)) : [];
   const outcome = revealed && file.outcomes.find(o => o.period === month);
+  const firstDiffers = outcome && outcomeDiffers(outcome.first_reported.value, outcome.latest.value);
   const latest = outcome && file.editions.find(e => e.edition === outcome.latest.edition);
   const latestCell = latest && latest.values.find(v => v.period === month);
   return (
-    <section className="point-details explorer-point" aria-label="Point details" aria-live="polite">
-      <h2>{monthName(month)} · {file.series.label}</h2>
+    <section className="point-details explorer-point" aria-label="Point details">
+      {/* Only the heading is announced: the whole panel, links included, is too much to read on every selection. */}
+      <h2 aria-live="polite" aria-atomic="true">{monthName(month)} · {file.series.label}</h2>
       {[focus, ...comparisons].map(edition => {
         const point = edition.values.find(v => v.period === month);
         if (!point) return null;
@@ -32,18 +37,18 @@ export function PointDetails({ file, month, focus, overlays, revealed, canInvest
         return (
           <div key={edition.edition} className="point-source">
             <h3>{monthName(edition.edition)} edition · {history ? "history" : "forecast"}</h3>
-            <p>{point.value} {file.series.unit} · released {dayName(edition.released_on)}</p>
-            <Workbook edition={edition} cell={point.cell} />
+            <p>{format(point.value)} · released {dayName(edition.released_on)}</p>
+            <Workbook edition={edition} cell={point.cell} value={point.value} />
             {edition === focus && change && previous && prior && (
               <div>
-                <p>Change since {monthName(previous.edition)} · {point.value} − {prior.value} = {change.size} {file.series.unit}</p>
-                <Workbook edition={previous} cell={prior.cell} />
+                <p>Change since {monthName(previous.edition)} · {figure(point.value)} − {figure(prior.value)} = {figure(change.size)} {file.series.unit}</p>
+                <Workbook edition={previous} cell={prior.cell} value={prior.value} />
               </div>
             )}
             {error && (
               <>
                 <Working label="Latest outcome" file={file} month={month} forecast={point.value} score={error.latest} />
-                {error.first_reported.edition !== error.latest.edition && (
+                {firstDiffers && (
                   <Working label="First-reported outcome" file={file} month={month} forecast={point.value} score={error.first_reported} />
                 )}
               </>
@@ -54,8 +59,8 @@ export function PointDetails({ file, month, focus, overlays, revealed, canInvest
       {latest && latestCell && latest !== focus && focus.history_through && month <= focus.history_through && (
         <div className="point-source">
           <h3>Latest outcome · {monthName(latest.edition)} edition</h3>
-          <p>{latestCell.value} {file.series.unit}</p>
-          <Workbook edition={latest} cell={latestCell.cell} />
+          <p>{format(latestCell.value)}</p>
+          <Workbook edition={latest} cell={latestCell.cell} value={latestCell.value} />
         </div>
       )}
       {canInvestigate && <Investigate key={[file.series.id, month, focus.edition, revealed, ...overlays].join(":")}
@@ -65,7 +70,7 @@ export function PointDetails({ file, month, focus, overlays, revealed, canInvest
           <summary>Provisional observations · {observations.length} from the EIA data API</summary>
           {observations.map(o => (
             <div key={o.date}>
-              <p>{dayName(o.date)} · {o.value} {file.series.unit}</p>
+              <p>{dayName(o.date)} · {format(o.value)}</p>
               <p>{o.request}</p>
             </div>
           ))}
@@ -75,10 +80,11 @@ export function PointDetails({ file, month, focus, overlays, revealed, canInvest
   );
 }
 
-function Workbook({ edition, cell }: { edition: SeriesEdition; cell: string }) {
+// The link names the cell and the value exactly as the workbook holds it.
+function Workbook({ edition, cell, value }: { edition: SeriesEdition; cell: string; value: number }) {
   return (
     <a href={edition.url} target="_blank" rel="noopener noreferrer">
-      {edition.file_name} · {edition.sheet}!{cell}
+      {edition.file_name} · {edition.sheet}!{cell} · {figure(value)}
     </a>
   );
 }
@@ -92,8 +98,8 @@ function Working({ label, file, month, forecast, score }: {
   return (
     <div>
       <p>{label} · {monthName(score.edition)} edition</p>
-      <Workbook edition={edition} cell={outcome.cell} />
-      <p>Forecast minus outcome · {forecast} − {outcome.value} = {score.error} {file.series.unit}</p>
+      <Workbook edition={edition} cell={outcome.cell} value={outcome.value} />
+      <p>Forecast minus outcome · {figure(forecast)} − {figure(outcome.value)} = {figure(score.error)} {file.series.unit}</p>
     </div>
   );
 }
