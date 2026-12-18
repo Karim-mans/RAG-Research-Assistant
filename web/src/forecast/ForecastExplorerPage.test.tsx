@@ -91,6 +91,25 @@ test("a series whose file cannot be read says so and leaves the other series rea
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("stepping through editions keeps the earlier editions chosen for comparison", async () => {
+  window.history.replaceState(null, "", "/forecasts?overlays=2026-01,2026-03");
+  try {
+    render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    expect(screen.getAllByRole("img", { name: /^Forecast of the / })).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+    expect(await chart()).toHaveAccessibleName(/^March 2026 edition/);
+    // March itself is now in focus, so only January can still be drawn behind it.
+    expect(screen.getAllByRole("img", { name: /^Forecast of the / }).map(line => line.getAttribute("aria-label")))
+      .toEqual(["Forecast of the January 2026 edition"]);
+    await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
+    expect(screen.getAllByRole("img", { name: /^Forecast of the / })).toHaveLength(2);
+    expect(location.search).toContain("overlays=2026-01%2C2026-03");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 test("a tapped point's value goes when the years chosen leave it out", async () => {
   render(<ForecastExplorerPage load={fromFixtures} />);
   await chart();
