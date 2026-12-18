@@ -6,7 +6,7 @@ The series files show only those for months no Short-Term Energy Outlook edition
 
 Each series is read from the last day saved, so its value is checked again, through the end of the window. The first
 run starts at the registry's coverage start, and an explicit --since reads again from that day. A saved value that
-EIA revised is replaced.
+EIA revised is replaced there, and the observation_versions table keeps both with the time each was first seen.
 
 The API needs a free key (https://www.eia.gov/opendata/register.php) in EIA_API_KEY. The key travels in the request's
 address, the only place the API documents for it, so it is kept out of what is saved and out of every error.
@@ -16,7 +16,7 @@ Alaska's working gas (27 billion cubic feet in January 2025, about 1%).
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 import json
 import math
 import os
@@ -93,14 +93,20 @@ def start_day(run, feed):
 
 
 def save(db, feed, observations, request):
-    """Save the values and return how many are new or revised. An unchanged one keeps the request that first read it."""
+    """Save the values and return how many are new or revised. An unchanged one keeps the request that first read it;
+    a new or revised one is also added to the versions."""
     changed = 0
+    now = datetime.now(timezone.utc).isoformat()
     with db:
         for day, value in observations:
-            changed += db.execute(
-                """INSERT INTO latest_observations VALUES (?, ?, ?, ?, ?) ON CONFLICT(series_id, frequency, observed_on)
-                   DO UPDATE SET value = excluded.value, request = excluded.request WHERE value != excluded.value""",
-                (feed.series_id, day.isoformat(), feed.frequency, value, request)).rowcount
+            if db.execute(
+                    """INSERT INTO latest_observations VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT(series_id, frequency, observed_on)
+                       DO UPDATE SET value = excluded.value, request = excluded.request WHERE value != excluded.value""",
+                    (feed.series_id, day.isoformat(), feed.frequency, value, request)).rowcount:
+                db.execute("INSERT INTO observation_versions VALUES (?, ?, ?, ?, ?, ?)",
+                           (feed.series_id, day.isoformat(), feed.frequency, value, request, now))
+                changed += 1
     return changed
 
 
