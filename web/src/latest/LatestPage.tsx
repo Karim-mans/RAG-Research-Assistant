@@ -15,6 +15,7 @@ type Investigation = Pick<YearlyChange, "from_edition" | "to_edition"> & {
 };
 export type Card = YearlyChange & {
   id: string; headline: string; released_on: string; unit: string; new_today: boolean;
+  yearly_rule?: "mean" | "sum" | "december";
   chart: [Line, Line]; explorer: string; explanation_ref: string | null; investigation?: Investigation | null;
 };
 type Cards = { built_at: string; cards: Card[] };
@@ -41,6 +42,14 @@ function useFeed<T>(name: string, format: string, list: string, date: string) {
   return feed;
 }
 
+// The headline's figure is yearly; the chart's points are months. Say so, or 400 beside 4,525 reads as an error.
+const RULES = { mean: "The yearly average is their mean.", sum: "The yearly total adds them up.",
+  december: "The December level is the last month." };
+function caption(card: Card) {
+  return `Monthly values in ${card.unit}, January to December ${card.year}.` +
+    (card.yearly_rule ? " " + RULES[card.yearly_rule] : "");
+}
+
 function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean }) {
   const [point, select] = useState<string | null>(null);
   const inspect = point ?? card.investigation?.target_period;
@@ -60,6 +69,7 @@ function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean
       <ForecastChart height={182} editions={editions} focus={1} overlays={[0]} showOutcome={false}
         range={{ from: card.year + "-01", through: card.year + "-12" }}
         unit={card.headline + ", " + card.unit} selected={point} onSelect={select} format={units.format} axis={units.axis} />
+      <p className="chart-caption">{caption(card)}</p>
       <ul className="chart-key">
         <li><i />{monthName(card.from_edition, "short")}</li>
         <li><i className="current-line" />{monthName(card.to_edition, "short")}</li>
