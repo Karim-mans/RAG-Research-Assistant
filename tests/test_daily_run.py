@@ -154,6 +154,10 @@ class DailyRunTest(unittest.TestCase):
         cards_url = "/api/forecasts/cards.json"
         self.assertEqual(client.get(cards_url).json()["cards"], [])
         original = client.get(url)
+        freshness = client.get("/api/sources").json()
+        self.assertEqual(freshness["newest_edition"], "2026-01")
+        self.assertIsNone(freshness["latest_observation"])
+        self.assertEqual(freshness["observed_through"], {})
         self.assertEqual(original.json()["newest_edition"], "2026-01")
         self.assertEqual(client.head(url).status_code, 200)
         self.assertIn("Henry Hub", client.get("/api/forecasts/report_2026_01.json").text)
@@ -167,6 +171,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(failed["steps"][-2]["step"], "forecasts")
         self.assertEqual(failed["steps"][-1]["outcome"], "not run")
         self.assertEqual(self.api().get(url).content, original.content)
+        self.assertEqual(self.api().get("/api/sources").json()["newest_edition"], "2026-01")
         with patch("scripts.daily.forecasts.write_cards", side_effect=OSError("card write failed")):
             failed_cards = self.run_daily()
         self.assertEqual(failed_cards["status"], "failed")
@@ -186,6 +191,8 @@ class DailyRunTest(unittest.TestCase):
         self.assertFalse(list(self.paths.bundle_root.glob(".staging-*")))
         self.assertEqual(self.run_daily()["status"], "succeeded")
         self.assertEqual(self.api().get(url).json()["newest_edition"], "2026-02")
+        self.assertEqual(self.api().get("/api/sources").json()["newest_edition"], "2026-02")
+        self.assertEqual(client.get("/api/sources").json()["newest_edition"], "2026-01")
         card, = self.api().get(cards_url).json()["cards"]
         self.assertEqual(card["percent"], 50)
         self.assertTrue(card["new_today"])
@@ -194,6 +201,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(client.get(url).content, original.content)
         self.assertEqual(rank.call_count, 2)  # unchanged report reused across the retry
         bundle.rollback(self.paths.bundle_root)
+        self.assertEqual(self.api().get("/api/sources").json()["newest_edition"], "2026-01")
         self.assertEqual(self.api().get(cards_url).json()["cards"], [])
         self.assertEqual(self.api().get(url).content, original.content)
 
@@ -260,6 +268,7 @@ class DailyRunTest(unittest.TestCase):
         pinned = self.api()
         self.assertEqual(pinned.head(url).status_code, 200)
         self.assertEqual(pinned.get("/api/forecasts/index.json").status_code, 404)
+        self.assertIsNone(pinned.get("/api/sources").json()["newest_edition"])
         first = pinned.get(url).json()
         self.assertEqual(first["collected_on"], "2026-12-14")
         card, = first["publishers"][0]["documents"]

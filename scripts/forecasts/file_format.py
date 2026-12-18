@@ -8,6 +8,7 @@ The checks recompute the calculations from the files' own values on purpose, apa
 so a mistake in those modules is caught rather than repeated.
 """
 
+from datetime import date
 import gzip
 from itertools import pairwise
 import json
@@ -20,6 +21,7 @@ from scripts.retrieval import refs
 from .accuracy import BANDS, OUTCOMES, months_between
 from .changes import KINDS, TABLE_2_UNITS, weights
 from .series import SERIES
+from .steo import publication_key
 
 FORMAT = "steo-forecast-files/1"  # changes whenever a field changes meaning or is removed
 
@@ -175,8 +177,14 @@ def problems_in_index(index):
     editions = [e["edition"] for e in index["editions"]]
     if editions != sorted(set(editions)):
         found.append("editions: not one per edition in edition chronology")
-    if index["newest_edition"] not in (editions or [None]):
-        found.append(f"newest_edition: {index['newest_edition']} is not among the editions")
+    for entry in index["editions"]:
+        try:
+            date.fromisoformat(entry["released_on"])
+        except ValueError:
+            found.append(f"editions: invalid release date for {entry['edition']}")
+    newest = max(index["editions"], key=publication_key, default=None)
+    if index["newest_edition"] != (newest["edition"] if newest else None):
+        found.append("newest_edition: does not match publication chronology")
     expected = [(s.code, s.label, s.unit, f"{s.code}.json") for s in SERIES]
     if [(s["id"], s["label"], s["unit"], s["file"]) for s in index["series"]] != expected:
         found.append("series: not the tracked series with their labels, units and files")

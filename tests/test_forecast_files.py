@@ -10,7 +10,7 @@ from unittest import mock
 
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.__main__ import main
-from scripts.forecasts.file_format import BUDGETS, check_files, problems_in_series_file
+from scripts.forecasts.file_format import BUDGETS, check_files, problems_in_index, problems_in_series_file
 from scripts.forecasts.files import write_files
 from scripts.ingestion.storage import prepare_database
 from tests import forecast_fixtures, test_forecast_values as reader
@@ -299,6 +299,21 @@ class FileCheckTests(unittest.TestCase):
 
     def test_a_build_passes_its_own_check(self):
         self.assertEqual(check_files(self.tests.out), [])
+
+    def test_newest_must_follow_publication_order_even_for_a_reissue(self):
+        first, second, last = self.index["editions"]
+        older = {**self.index, "newest_edition": second["edition"]}
+        self.assertTrue(problems_in_index(older))
+        tied = [first, dict(second, released_on=last["released_on"]), last]
+        self.assertEqual(problems_in_index(dict(self.index, editions=tied)), [])
+        self.assertTrue(problems_in_index(dict(older, editions=tied)))
+        reissued = [first, dict(second, released_on="2026-04-10"), last]
+        self.assertEqual(problems_in_index(dict(older, editions=reissued)), [])
+
+    def test_an_impossible_release_date_cannot_make_an_edition_newest(self):
+        entries = self.index["editions"]
+        bad = [dict(entries[0], released_on="2026-02-30"), *entries[1:]]
+        self.assertTrue(problems_in_index(dict(self.index, editions=bad)))
 
     def test_a_value_without_its_cell_fails(self):
         data = self.henry_hub()
