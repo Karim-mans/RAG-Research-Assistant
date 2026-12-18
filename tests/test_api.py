@@ -1340,7 +1340,7 @@ class ChannelTests(unittest.TestCase):
 
 
 class ExampleAnswerTests(ApiCase):
-    """The first page's worked example: the shared answer whose ID the settings name."""
+    """The Research Assistant page's worked example: the shared answer whose ID the settings name."""
 
     def test_the_example_is_the_configured_shared_answer(self):
         store = RunStore(self.folder / "runs.sqlite3")

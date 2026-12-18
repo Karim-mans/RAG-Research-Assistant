@@ -178,6 +178,10 @@ export function ForecastChart({
     innerWidth,
   ) : null;
   const tipBox = tip && tipLines ? placeTooltip(xOf(tip.month), y(tip.value), innerWidth, innerHeight, tipLines, showOutcome ? callout : null) : null;
+  const markerX = edition.lastHistory && shown(edition.lastHistory) ? xOf(edition.lastHistory) : null;
+  const editionName = narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`;
+  // The name stands right of its marker, or left of it where the chart's edge would cut it off (13 px semibold).
+  const nameFits = markerX !== null && markerX + 6 + editionName.length * 7.6 <= innerWidth + MARGIN.right;
   const yearStarts = months.filter((m) => m.endsWith("-01") || (!narrow && m.endsWith("-07")));
 
   return (
@@ -225,16 +229,11 @@ export function ForecastChart({
               role="img"
             />
           ))}
-          {edition.lastHistory && shown(edition.lastHistory) && (
+          {markerX !== null && (
             <>
-              <line className="edition-marker" x1={xOf(edition.lastHistory)} x2={xOf(edition.lastHistory)} y1={0} y2={innerHeight} />
-              {/* To the marker's left when it stands near the right edge, where the name would be cut off. */}
-              <text className="edition-label" y={innerHeight - 8}
-                {...(xOf(edition.lastHistory) > innerWidth - 120
-                  ? { x: xOf(edition.lastHistory) - 6, textAnchor: "end" }
-                  : { x: xOf(edition.lastHistory) + 6 })}>
-                {narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`}
-              </text>
+              <line className="edition-marker" x1={markerX} x2={markerX} y1={0} y2={innerHeight} />
+              <text className="edition-label" y={innerHeight - 8} x={markerX + (nameFits ? 6 : -6)}
+                textAnchor={nameFits ? "start" : "end"}>{editionName}</text>
             </>
           )}
           <rect

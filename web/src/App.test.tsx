@@ -25,7 +25,7 @@ async function ask(question: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-// The first page asks for its worked example when it opens; these tests have none, and `fetch` sees only the question's calls.
+// The Research Assistant page asks for its worked example when it opens; these tests have none, and `fetch` sees only the question's calls.
 function stubApi(fetch: (url: string, init?: RequestInit) => Promise<Response>, example?: unknown) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     url.startsWith("/api/forecasts/") ? reply(404, {}) :
@@ -46,7 +46,7 @@ const example = {
   message: null,
 };
 
-test("the first page shows the question box, a worked example and how it works, with privacy in the footer", async () => {
+test("the Research Assistant page shows the question box, a worked example and how it works, with privacy in the footer", async () => {
   stubApi(vi.fn(), example);
   render(<Site path="/ask" />);
   expect(screen.getByLabelText(/your question/i)).toBeInTheDocument();
@@ -60,7 +60,7 @@ test("the first page shows the question box, a worked example and how it works, 
   expect(screen.getByRole("link", { name: /open this example/i })).toHaveAttribute("href", "/answers/ask-example");
 });
 
-test("with no example set, the first page still explains itself", async () => {
+test("with no example set, the Research Assistant page still explains itself", async () => {
   const fetch = vi.fn();
   stubApi(fetch);
   render(<App />);

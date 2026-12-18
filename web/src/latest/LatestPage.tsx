@@ -53,6 +53,17 @@ export function caption(card: Card) {
     (card.yearly_rule ? " " + RULES[card.yearly_rule] : "");
 }
 
+/** The card's year in its two editions, with one of them in focus: by default the newer, the older drawn behind it. */
+export function CardChart({ card, focus = 1, height = 182, point, onSelect }: {
+  card: Card; focus?: 0 | 1; height?: number; point: string | null; onSelect: (month: string) => void;
+}) {
+  const units = unitFormat(card.unit);
+  return <ForecastChart height={height} editions={card.chart.map(line => asChartEdition({ ...line, values: line.points }))}
+    focus={focus} overlays={focus ? [0] : []} showOutcome={false}
+    range={{ from: card.year + "-01", through: card.year + "-12" }}
+    unit={card.headline + ", " + card.unit} selected={point} onSelect={onSelect} format={units.format} axis={units.axis} />;
+}
+
 /** The way into the Explorer: at the card's comparison, and at one month of it. */
 export function CardLinks({ card, point }: { card: Card; point: string | null }) {
   const inspect = point ?? card.investigation?.target_period;
@@ -70,7 +81,6 @@ export function CardLinks({ card, point }: { card: Card; point: string | null })
 export function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean }) {
   const [point, select] = useState<string | null>(null);
   const units = unitFormat(card.unit);
-  const editions = card.chart.map(line => asChartEdition({ ...line, values: line.points }));
   return (
     <article className="move" aria-label={card.headline}>
       <div className="stamp">{fresh && <strong>New today</strong>}
@@ -80,14 +90,12 @@ export function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: 
         <span>{units.format(card.from_value)}</span> → <b>{units.format(card.to_value)}</b>
         {units.priceUnit && <small>{units.priceUnit}</small>}
       </div>
-      <ForecastChart height={182} editions={editions} focus={1} overlays={[0]} showOutcome={false}
-        range={{ from: card.year + "-01", through: card.year + "-12" }}
-        unit={card.headline + ", " + card.unit} selected={point} onSelect={select} format={units.format} axis={units.axis} />
+      <CardChart card={card} point={point} onSelect={select} />
       <p className="chart-caption">{caption(card)}</p>
       <ul className="chart-key">
         <li><i />{monthName(card.from_edition, "short")}</li>
         <li><i className="current-line" />{monthName(card.to_edition, "short")}</li>
-        {editions[1].lastHistory?.startsWith(card.year) && <li><i className="recorded" />History</li>}
+        {card.chart[1].history_through?.startsWith(card.year) && <li><i className="recorded" />History</li>}
       </ul>
       <Explanation card={card} live={live} />
       <CardLinks card={card} point={point} />

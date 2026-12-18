@@ -57,6 +57,17 @@ test("the featured change is told in steps: the older outlook, the newer one, th
   expect(featured.getByRole("link", { name: "Inspect Jan 2027" })).toHaveAttribute("href", card.explorer + "&point=2027-01");
 });
 
+test("for storage, the month that moved most is found from both lines, though the card is about December", async () => {
+  openHome([{ ...card, yearly_rule: "december", unit: "billion cubic feet",
+    investigation: { ...card.investigation, target_period: "2027-12" } }]);
+  const featured = within(await screen.findByRole("region", { name: card.headline }));
+  const moved = featured.getByRole("button", { name: /January 2027 moved most From 4 Bcf to 5 Bcf/ });
+  await userEvent.click(moved);
+  // Picking another month leaves that step, so the words and the chart never disagree.
+  await userEvent.click(featured.getByRole("button", { name: /^June 2027: / }));
+  expect(moved).toHaveAttribute("aria-pressed", "false");
+});
+
 test("the next three changes follow as cards, without the featured one, and lead to all of them", async () => {
   openHome([card, smaller(1), smaller(2), smaller(3), smaller(4)]);
   const latest = within(await screen.findByRole("region", { name: "Latest changes" }));

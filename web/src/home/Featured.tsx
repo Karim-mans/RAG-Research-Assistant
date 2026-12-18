@@ -2,29 +2,36 @@
 // builder orders them), told in steps beside a larger chart. It follows each new edition by itself.
 import { useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
-import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
-import { asChartEdition, unitFormat } from "../forecast/display";
+import { unitFormat } from "../forecast/display";
 import { Explanation } from "../latest/Explanation";
-import { caption, CardLinks, type Card } from "../latest/LatestPage";
+import { caption, CardChart, CardLinks, type Card } from "../latest/LatestPage";
 
 // What the yearly figure is, by the series' yearly rule.
 const FIGURES = { mean: "on average for", sum: "in total for", december: "at the end of" };
 
 type Step = { title: string; text: string; focus: 0 | 1; point: string | null };
 
-// The older outlook, the newer one, then the month that moved most (the one the card's investigation is about).
+// The month the two outlooks differ on most, the earlier of equals. Read from the chart's lines: a storage card's
+// investigation is always about December, whichever month moved most.
+function biggestMove([older, newer]: Card["chart"]) {
+  return newer.points.flatMap(({ period, value: after }) => {
+    const before = older.points.find((p) => p.period === period)?.value;
+    return before === undefined ? [] : [{ period, before, after }];
+  }).reduce<{ period: string; before: number; after: number } | null>((most, move) =>
+    most && Math.abs(most.after - most.before) >= Math.abs(move.after - move.before) ? most : move, null);
+}
+
+// The older outlook, the newer one, then the month that moved most.
 function steps(card: Card): Step[] {
   const { format } = unitFormat(card.unit);
   const yearly = (value: number) => `${format(value)} ${card.yearly_rule ? FIGURES[card.yearly_rule] : "for"} ${card.year}`;
-  const month = card.investigation?.target_period;
-  const [before, after] = card.chart.map((line) => line.points.find((p) => p.period === month)?.value);
+  const move = biggestMove(card.chart);
   return [
     { title: `${monthName(card.from_edition)} outlook`, text: yearly(card.from_value), focus: 0, point: null },
     { title: `${monthName(card.to_edition)} outlook`, text: yearly(card.to_value), focus: 1, point: null },
-    ...(month && before !== undefined && after !== undefined ? [{
-      title: `${monthName(month)} moved most`, text: `From ${format(before)} to ${format(after)}`, focus: 1 as const, point: month,
-    }] : []),
+    ...(move ? [{ title: `${monthName(move.period)} moved most`,
+      text: `From ${format(move.before)} to ${format(move.after)}`, focus: 1 as const, point: move.period }] : []),
   ];
 }
 
@@ -32,11 +39,14 @@ export function Featured({ card, live }: { card: Card; live: boolean }) {
   // Opens on the newer outlook, so both lines show before anyone presses a step.
   const [current, setCurrent] = useState(1);
   const [point, select] = useState<string | null>(null);
-  const units = unitFormat(card.unit);
-  const editions = card.chart.map((line) => asChartEdition({ ...line, values: line.points }));
   const story = steps(card);
   const { focus } = story[current];
-  const recorded = editions[focus].lastHistory?.startsWith(card.year);
+  // Picking another month by hand leaves the step about one month, for the outlook it belongs to.
+  function pick(month: string) {
+    select(month);
+    if (story[current].point && story[current].point !== month) setCurrent(1);
+  }
+  const recorded = card.chart[focus].history_through?.startsWith(card.year);
   return (
     <section className="latest featured" aria-labelledby="featured-heading">
       <p className="stamp">Biggest change in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
@@ -50,9 +60,7 @@ export function Featured({ card, live }: { card: Card; live: boolean }) {
           </li>
         ))}
       </ol>
-      <ForecastChart height={320} editions={editions} focus={focus} overlays={focus ? [0] : []} showOutcome={false}
-        range={{ from: card.year + "-01", through: card.year + "-12" }}
-        unit={`${card.headline}, ${card.unit}`} selected={point} onSelect={select} format={units.format} axis={units.axis} />
+      <CardChart card={card} focus={focus} height={320} point={point} onSelect={pick} />
       <p className="chart-caption">{caption(card)}</p>
       <ChartKey marks={[...(recorded ? ["history" as const] : []), "forecast", ...(focus ? ["earlier" as const] : [])]} />
       <Explanation card={card} live={live} />
