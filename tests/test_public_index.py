@@ -155,6 +155,10 @@ class BuildPublicIndexTests(unittest.TestCase):
                 counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
                                             public, {"ons", "eia_news"})
                 logged = dict(db.execute("SELECT id, vector IS NOT NULL FROM embeddings_queue WHERE seq_id > ?", (before,)))
+                again = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
+                                           public, {"ons", "eia_news"})
+            # Whatever changed has been taken over, so no passage is written again every night.
+            self.assertEqual((again["vectors_written"], again["metadata_updated"]), (0, 0))
             held = []
             for collection in (public, full):
                 rows = collection.get(include=["embeddings", "documents", "metadatas"])

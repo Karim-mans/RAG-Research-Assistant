@@ -18,6 +18,8 @@ import numpy as np
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import build_keyword_index
 
+from .embeddings import replacing
+
 
 def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
     """Copy the full corpus without the passages of publishers that are not allowed.
@@ -52,13 +54,28 @@ def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
 
 # Chroma's cosine store rescales a vector on insert, so a copy can differ from its original in the last float32 digit
 # (at most 1.5e-8 per number over the 217,504 public passages on 2026-12-18).
-SAME_VECTOR = 1e-6
+VECTOR_TOLERANCE = 1e-6
 
 
-def stored(collection, ids):
+def passages_held(collection, ids):
     """What a collection holds for these passages: {passage ID: (vector, text, metadata)}."""
     rows = collection.get(ids=ids, include=["embeddings", "documents", "metadatas"])
     return dict(zip(rows["ids"], zip(rows["embeddings"], rows["documents"], rows["metadatas"], strict=True), strict=True))
+
+
+def changed_passages(source, held):
+    """The passage IDs to write whole (new, or another text or vector), and those where only the metadata differs."""
+    write, relabel = [], []
+    for key, (vector, text, metadata) in source.items():
+        if key not in held:
+            write.append(key)
+            continue
+        old_vector, old_text, old_metadata = held[key]
+        if old_text != text or not np.allclose(old_vector, vector, rtol=0, atol=VECTOR_TOLERANCE):
+            write.append(key)
+        elif old_metadata != metadata:
+            relabel.append(key)
+    return write, relabel
 
 
 def copy_vectors(full, public, ids: list[str], batch_size=1000) -> dict:
@@ -74,29 +91,17 @@ def copy_vectors(full, public, ids: list[str], batch_size=1000) -> dict:
         public.delete(ids=list(batch))
     written = updated = 0
     for batch in batched(ids, batch_size):
-        source, held = stored(full, list(batch)), stored(public, list(batch))
+        source, held = passages_held(full, list(batch)), passages_held(public, list(batch))
         if missing := sorted(set(batch) - set(source)):
             raise ValueError(f"{len(missing)} passages have no vector in the full collection, such as {missing[0]}.")
-        rewrite, relabel = [], []
-        for key, (vector, text, labels) in source.items():
-            if key not in held:
-                rewrite.append(key)
-                continue
-            old_vector, old_text, old_labels = held[key]
-            if old_text != text or not np.allclose(old_vector, vector, rtol=0, atol=SAME_VECTOR):
-                rewrite.append(key)
-            elif old_labels != labels:
-                relabel.append(key)
-        # Chroma merges metadata on write, so a key the full collection no longer has is removed by setting it to None.
-        metadata = {key: {**dict.fromkeys(held[key][2] if key in held else ()), **source[key][2]}
-                    for key in (*rewrite, *relabel)}
-        if rewrite:
-            vectors, texts, _ = zip(*(source[key] for key in rewrite), strict=True)
-            public.upsert(ids=rewrite, embeddings=list(vectors), documents=list(texts),
-                          metadatas=[metadata[key] for key in rewrite])
+        write, relabel = changed_passages(source, held)
+        metadata = {key: replacing(held[key][2] if key in held else None, source[key][2]) for key in (*write, *relabel)}
+        if write:
+            public.upsert(ids=write, embeddings=[source[key][0] for key in write],
+                          documents=[source[key][1] for key in write], metadatas=[metadata[key] for key in write])
         if relabel:
             public.update(ids=relabel, metadatas=[metadata[key] for key in relabel])
-        written += len(rewrite)
+        written += len(write)
         updated += len(relabel)
     return {"vectors_written": written, "metadata_updated": updated}
 

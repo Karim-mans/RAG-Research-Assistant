@@ -58,6 +58,11 @@ def article_embedder(env=os.environ):
     return CostedEmbedder(key=env.get(key_setting), model_name=MODEL, api_key_env_var=key_setting, api_base=base_url)
 
 
+def replacing(old, new):
+    """Metadata to write so that only new's keys remain: Chroma merges metadata on write, and removes a key set to None."""
+    return {**dict.fromkeys(old or {}), **(new or {})}
+
+
 def index_passages(collection, records, before_embedding=None):
     """Embed passages that are new or whose text changed (an ID keeps its chunk, but its heading can change).
 
@@ -76,10 +81,9 @@ def index_passages(collection, records, before_embedding=None):
         relabelled = [record for record in batch
                       if stored.get(record.id) == record.text and (stored_metadata[record.id] or {}) != record.metadata]
         if relabelled:
-            # Chroma merges metadata on update, so a key the export no longer writes is removed by setting it to None.
             collection.update(
                 ids=[record.id for record in relabelled],
-                metadatas=[{**dict.fromkeys(stored_metadata[record.id] or {}), **record.metadata} for record in relabelled],
+                metadatas=[replacing(stored_metadata[record.id], record.metadata) for record in relabelled],
             )
         if changed:
             if before_embedding:
