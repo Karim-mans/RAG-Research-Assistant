@@ -239,9 +239,16 @@ class ActivateTests(BundleTest):
             def query(self, query_embeddings, n_results, include):
                 return {"ids": [[]], "distances": [[]]}
 
-        with self.assertRaisesRegex(bundle.BundleError, r"passage 'eia:2' of 2 came back as \[\]; a search for all "
-                                                        r"of them returned 0, the probe not among them"):
+        with self.assertRaisesRegex(bundle.BundleError, r"passage 'eia:2' of 2 came back as \[\]; a search for the "
+                                                        r"nearest 2 returned 0, the probe not among them"):
             bundle._check_vectors(Missing(), ["eia:1", "eia:2"])
+        # On a large collection the wider search stays bounded.
+        asked = []
+        Missing.query = lambda self, query_embeddings, n_results, include: asked.append(n_results) or \
+            {"ids": [[]], "distances": [[]]}
+        with self.assertRaisesRegex(bundle.BundleError, "nearest 100 returned 0"):
+            bundle._check_vectors(Missing(), [f"eia:{i}" for i in range(5000)])
+        self.assertEqual(asked, [1, 100])
 
     def test_an_update_whose_passage_text_differs_from_its_manifest_is_not_served(self):
         directory = self.server / "building"
