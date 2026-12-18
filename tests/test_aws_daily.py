@@ -15,6 +15,8 @@ LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
 FAKE_AWS = LOGGER + r'''
 [ "$1 $2" = "ssm get-parameter" ] && echo value
 [ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/eia-api-key"* ]] && { cat "$FAKE/eia-key" 2>/dev/null || echo; }
+[ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/daily-explanations"* ]] \
+  && { cat "$FAKE/explanations" 2>/dev/null || echo off; }
 exit 0
 '''
 # `docker compose run` is the run itself: it exits with $FAKE/run-status and, if $FAKE/takes-backup exists, leaves
@@ -22,6 +24,7 @@ exit 0
 FAKE_DOCKER = LOGGER + r'''
 if [ "$2" = run ]; then
   printf %s "$EIA_API_KEY" > "$FAKE/run-eia-key"
+  echo "$*" > "$FAKE/run-arguments"
   if [ -e "$FAKE/takes-backup" ]; then
     mkdir -p "$RAG_DATA/archive/backups"
     touch "$RAG_DATA/archive/backups/daily-20261216T033000Z-before-daily.sqlite3"
@@ -90,6 +93,13 @@ class DailyScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.fake / "run-eia-key").read_text(), "stored-eia-key")
         self.assertNotIn("stored-eia-key", result.stdout + result.stderr + "\n".join(self.log()))
+
+    def test_the_explanations_switch_reaches_the_run_and_is_off_until_set(self):
+        self.run_daily(0)
+        self.assertIn("RAG_DAILY_EXPLANATIONS=off", (self.fake / "run-arguments").read_text())
+        (self.fake / "explanations").write_text("on\n")
+        self.run_daily(0)
+        self.assertIn("RAG_DAILY_EXPLANATIONS=on", (self.fake / "run-arguments").read_text())
 
     def test_a_run_goes_ahead_without_an_eia_key_so_it_can_report_it(self):
         result = self.run_daily(0)

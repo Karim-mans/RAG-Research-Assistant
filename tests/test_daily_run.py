@@ -107,6 +107,10 @@ class Collectors:
         return collect
 
 
+def step(record, name):
+    return next(entry for entry in record["steps"] if entry["step"] == name)
+
+
 class DailyRunTest(unittest.TestCase):
     def test_forecasts_switch_with_the_index_and_keep_the_previous_release_on_failure(self):
         from hashlib import sha256
@@ -138,10 +142,10 @@ class DailyRunTest(unittest.TestCase):
                                       side_effect=lambda q, texts, **kw: (list(texts), 1)))
         # The cap stops the report searches, not the night's index: it switches without Explorer files to keep.
         capped = self.run_daily(spend_cap=0.002)
-        self.assertEqual(capped["status"], "partial", capped["steps"][-3:])
-        self.assertEqual(capped["steps"][-2]["outcome"], "partial")
-        self.assertIn("CapReached", capped["steps"][-2]["error"])
-        self.assertEqual(capped["steps"][-2]["detail"]["kept_previous"], 0)
+        self.assertEqual(capped["status"], "partial", capped["steps"][-4:])
+        self.assertEqual(step(capped, "forecasts")["outcome"], "partial")
+        self.assertIn("CapReached", step(capped, "forecasts")["error"])
+        self.assertEqual(step(capped, "forecasts")["detail"]["kept_previous"], 0)
         self.assertEqual(capped["steps"][-1]["outcome"], "ok")
         self.assertEqual(self.api().get("/api/forecasts/index.json").status_code, 404)
         rank.assert_not_called()
@@ -177,9 +181,8 @@ class DailyRunTest(unittest.TestCase):
         with patch("scripts.daily.forecasts.write_files", side_effect=ValueError("invalid data")):
             failed = self.run_daily()
         self.assertEqual(failed["status"], "partial")
-        self.assertEqual(failed["steps"][-2]["step"], "forecasts")
-        self.assertEqual(failed["steps"][-2]["outcome"], "partial")
-        self.assertIn("invalid data", failed["steps"][-2]["error"])
+        self.assertEqual(step(failed, "forecasts")["outcome"], "partial")
+        self.assertIn("invalid data", step(failed, "forecasts")["error"])
         self.assertEqual(failed["steps"][-1]["outcome"], "ok")
         self.assertEqual(bundle.status(self.paths.bundle_root)["current"], failed["version"])
         self.assertEqual(self.api().get(url).content, original.content)
@@ -276,7 +279,7 @@ class DailyRunTest(unittest.TestCase):
         retry = self.run_daily()
         self.assertEqual(retry["status"], "succeeded")
         self.assertEqual(retry["added"]["eia_news"]["documents"], 0)
-        self.assertEqual(retry["steps"][-2]["detail"]["documents"], 1)
+        self.assertEqual(step(retry, "forecasts")["detail"]["documents"], 1)
         pinned = self.api()
         self.assertEqual(pinned.head(url).status_code, 200)
         self.assertEqual(pinned.get("/api/forecasts/index.json").status_code, 404)
@@ -1095,6 +1098,24 @@ class DailyCommandTest(unittest.TestCase):
         self.assertIn("capped at embed", errors.getvalue())
         self.assertEqual(cli.Steps.call_args.kwargs["spend_cap"], 0.20)
         started.assert_called_once()
+
+    def test_explanations_are_prepared_only_when_their_setting_is_on(self):
+        for value, expected in ((None, False), ("off", False), ("yes", False), ("on", True), (" ON ", True)):
+            with self.subTest(value=value):
+                archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "eia.sqlite3"
+                archive.write_bytes(b"")
+                environment = {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20",
+                               cli.EVENT_STORE_SETTING: str(archive.parent / "events.sqlite3")}
+                if value is not None:
+                    environment[cli.EXPLANATIONS_SETTING] = value
+                with patch.dict("os.environ", environment), patch.object(cli, "load_dotenv"), \
+                        patch.object(cli, "Steps") as steps, \
+                        patch.object(cli, "run", return_value={"version": "daily-1", "status": "succeeded",
+                                                                "steps": []}), \
+                        redirect_stdout(io.StringIO()):
+                    cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)],
+                             sender=SimpleNamespace(send=lambda subject, body: None))
+                self.assertEqual(steps.call_args.kwargs["explanations"], expected)
 
     def test_a_cap_that_is_not_a_positive_amount_refuses_to_run(self):
         for value in ("", "unlimited", "-1", "0", "nan", "inf"):

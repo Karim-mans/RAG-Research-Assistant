@@ -240,6 +240,17 @@ class SecretsTests(SiteTest):
         self.assertEqual(self.parameter("dashboard-password"), "the-old-one")
 
 
+class ExplanationsSwitchTests(SiteTest):
+    """`site.sh explanations-on` and `explanations-off`: the parameter the nightly run reads."""
+
+    def test_the_switch_stores_on_or_off_for_the_next_run(self):
+        for command, value in (("explanations-on", "on"), ("explanations-off", "off")):
+            with self.subTest(command=command):
+                result = self.site(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.parameter("daily-explanations"), value)
+
+
 class SiteFilesTests(unittest.TestCase):
     def test_everything_the_images_copy_counts_as_a_change_to_the_site(self):
         # A path copied into an image but missing from SITE_FILES would be changed without a deploy.

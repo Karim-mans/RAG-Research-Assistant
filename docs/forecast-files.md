@@ -118,6 +118,12 @@ header when the POST route is registered. Page loads never start investigations.
 the Explorer's investigation panel: the same notice that a new run uses a daily question, progress steps, and the
 server's own message when a request is refused, a run fails or the archive has no explanation.
 
+The nightly run prepares explanations for the first five cards (`scripts/daily/explanations.py`), just before the switch. Each is the investigation the button would start, kept in the API's run store as a shared answer and linked by its exact month, cutoff and two cells. One already saved with the same inputs is reused without a call. A refusal is kept for the button but not linked. A draft the assistant returned because a later call failed is stored as failed, never linked or listed, and tried again. A change that gives no usable answer is tried on three nights at most. An edition pays for at most five changes over all its nights (the cards can change as history arrives), kept in the spend file under `explained`; trying one of those again does not count twice.
+
+Preparation is off unless `RAG_DAILY_EXPLANATIONS` is `on`; the rest of the nightly run does not depend on it. On the server, `deploy/aws/site.sh explanations-on` (or `explanations-off`) sets it for the next run.
+
+Explanations have their own cap of $0.25 per edition, apart from ingestion's daily cap. The total is kept beside the archive in `explanation-spend/EDITION.json` and written before each paid call with the most it could cost (one input token per byte sent, and every attempt a client that retries may make: three for reranking and query embeddings, one for model calls), so a repeated or killed night cannot spend it twice. A call that could pass the cap is not sent, and nothing more is tried for that edition; cards without an explanation keep their Investigate button. If the process is killed while explaining (the server is short of memory), later nights only link what is already saved, so the index keeps being updated. To try again, remove `"running": true` from that file and leave its `dollars`. The run record lists each card's outcome and cost under the `explanations` step.
+
 A visitor may send six investigation or follow-up requests a minute; the seventh is refused (429, with
 Retry-After) before the archive is read. Saved explanations and unknown changes use no daily question, so this
 limit is what bounds them.

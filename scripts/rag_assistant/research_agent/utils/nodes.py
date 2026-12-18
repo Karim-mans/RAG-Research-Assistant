@@ -25,6 +25,10 @@ OPEN_SEARCH = ("Every search so far was limited to {scope}. Before finishing, ru
                "reference_months nor source_id: the answer may be in another publication. Then finish with what you found.")
 
 
+# The trace line of a run that returned an earlier draft because a later call failed.
+CUT_SHORT = "The step after the open search failed; the earlier draft is returned."
+
+
 def open_search_done(run):
     return any(not s.get("source_id") and not s.get("requested", {}).get("reference_months") for s in run.searches.values())
 
@@ -87,7 +91,7 @@ def decide(state: State, runtime: Runtime[AgentContext]):
 def fallback_answer(run):
     """The draft saved before the open-search nudge, returned when a later step fails."""
     run.outcome = run.fallback["outcome"]
-    return {"answer": run.fallback["answer"], "cited": run.fallback["cited"], "trace": ["The step after the open search failed; the earlier draft is returned."]}
+    return {"answer": run.fallback["answer"], "cited": run.fallback["cited"], "trace": [CUT_SHORT]}
 
 
 def checked_tool_message(response, required):

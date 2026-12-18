@@ -14,13 +14,16 @@
 9. forecasts: stage the checked Explorer files and the daily public document list under the same spend cap. If the
    Explorer files cannot be built (a workbook fails its checks, a search fails or the cap is reached), the served
    bundle's files are staged again instead, so the index still switches;
-10. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+10. explanations: prepare the explanations the largest Latest changes cards open, under their own cap per edition
+   (`explanations.py`). One that fails, or a cap that is reached, leaves its card without one; the index still
+   switches;
+11. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest.
 
 Summaries, embeddings and report searches are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
-A run in which a source or the Explorer files failed but the new index was served ends as partial, which alerts like
+A run in which a source, the Explorer files or an explanation failed but the new index was served ends as partial, which alerts like
 a failure. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
 previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
 failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
@@ -67,11 +70,14 @@ DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_data
 # list of CPI releases stopped answering, so every run would fail at collect. `--sources bls` still tries it by hand.
 PAUSED_SOURCES = ("bls",)
 SUMMARIZED = ("eia_news",)
-STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts", "switch")
+STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
+         "explanations", "switch")
 KEEP_BACKUPS = 7
+EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
 BACKUP_SUFFIX = "-before-daily.sqlite3"
 WAIT_POLL_SECONDS = 600  # how often a run waiting for the Mac's check-in looks again
-# Statuses whose run served its new index. Partial: a source or the Explorer files failed, the rest was published.
+# Statuses whose run served its new index. Partial: a source, the Explorer files or an explanation failed, the
+# rest was published.
 PUBLISHED = ("succeeded", "partial")
 
 
@@ -113,12 +119,16 @@ class Steps:
     """The steps of one run, as methods named in STEPS. Each returns what it did, for the record.
 
     spend_cap is ingestion's daily spend cap in dollars, with no default (cli.py reads it from its setting); `run`
-    sets the budget from it once it holds the archive. Tests pass a fake embedder and summary client, and fake
+    sets the budget from it once it holds the archive. run_store is the API's run store, where prepared explanations
+    are kept as shared answers; without one none are prepared. explanations=False switches their preparation off
+    while ingestion runs as usual (cli.py reads it from its own setting, off unless set to "on"). explanations_cap is
+    their cap per edition in dollars, and assistant answers them (run_question by default). Tests pass a fake embedder and summary client, and fake
     collectors through the collector modules.
     """
 
     def __init__(self, paths, *, spend_cap, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
-                 summary_client=None, sanity_searches=None):
+                 summary_client=None, sanity_searches=None, run_store=None, explanations=True,
+                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None):
         self.paths = paths
         self.spend_cap = spend_cap
         self.budget = None
@@ -128,6 +138,10 @@ class Steps:
         self.embedder = embedder
         self.summary_client = summary_client
         self.sanity_searches = sanity_searches  # None: the fixed list in sanity_searches.json
+        self.run_store = run_store
+        self.prepares_explanations = explanations
+        self.explanations_cap = explanations_cap
+        self.assistant = assistant
         self.version = new_version(paths, datetime.now(UTC))
         self.added = {}
         self.coverage = None  # set once the new index is served
@@ -235,6 +249,32 @@ class Steps:
         except BaseException:
             shutil.rmtree(self.staging, ignore_errors=True)
             raise
+
+    def explanations(self):
+        """Prepare the staged cards' explanations. Nothing that goes wrong here stops the switch."""
+        if not self.prepares_explanations:
+            return {"skipped": "switched off (RAG_DAILY_EXPLANATIONS is not on)"}
+        if self.run_store is None:
+            return {"skipped": "no run store was given"}
+        if not (self.staging / "forecasts" / "cards.json").is_file():
+            return {"skipped": "no cards are staged"}
+        try:
+            # Imported here: they load the assistant, which no other step needs.
+            from scripts.daily.explanations import prepare_explanations
+            from scripts.indexing.embeddings import article_embedder
+            from scripts.rag_assistant.research_agent.runner import run_question
+            index = public_index(self.paths.archive, self.registry)
+            detail, problem = prepare_explanations(
+                self.staging / "forecasts", self.paths.archive, index, self.run_store, self.explanations_cap,
+                answer=self.assistant or run_question,
+                open_collection=lambda: self.chroma().get_collection(
+                    index.collection, embedding_function=self.embedder or article_embedder()))
+        except Exception as error:
+            detail, problem = {}, f"Explanations not prepared: {type(error).__name__}: {error}"
+        finally:
+            self.close_chroma()
+        self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the cards now name their answers
+        return Partial(detail, problem) if problem else detail
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""

@@ -22,7 +22,7 @@ def shown_cell(edition, period):
             "cell": point["cell"], "value": point["value"]}
 
 
-def ranked_cards(folder, index, explanations):
+def ranked_cards(folder, index):
     newest = index["newest_edition"]
     if not newest:
         return []
@@ -67,22 +67,15 @@ def ranked_cards(folder, index, explanations):
                 "expected_cutoff": editions[newest]["released_on"],
                 "expected_cells": [shown_cell(editions[key], move["period"]) for key in (previous, newest)],
             }
-            # NOTE for the nightly step that will prepare explanations (it passes `explanations` to write_cards):
-            # the card ID covers the whole year's figures, but the investigation explains one month (`move`). Key
-            # each saved explanation by that month's change as well (the investigation's Change.key and both
-            # checked cells, as api/investigations.current_inputs does), and pass a reference here only when it
-            # matches this card's `investigation`. Never reuse an explanation of another month because the annual
-            # card is unchanged.
-            ranked.append((abs(percent), {**card, "id": key, "explanation_ref": explanations.get(key),
-                                          "investigation": investigation}))
+            ranked.append((abs(percent), {**card, "id": key, "explanation_ref": None, "investigation": investigation}))
     ranked.sort(key=lambda pair: (-pair[0], pair[1]["series_id"], pair[1]["year"]))
     return [card for _, card in ranked]
 
 
-def write_cards(folder, current, *, explanations=None):
+def write_cards(folder, current):
     """Run before the bundle digest. Only a previously activated index establishes a freshness baseline."""
     index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    cards = ranked_cards(folder, index, explanations or {})
+    cards = ranked_cards(folder, index)
     old_path = current / "index.json"
     if old_path.is_file():
         old = json.loads(old_path.read_text(encoding="utf-8"))
@@ -95,3 +88,25 @@ def write_cards(folder, current, *, explanations=None):
                "cards": cards}
     (folder / "cards.json").write_text(dump(payload), encoding="utf-8")
     return cards
+
+
+def investigation_key(investigation):
+    """Names one card's investigation: its monthly change, cutoff and both checked cells. The card's own ID covers the
+    whole year's figures, so it can stay the same while the month to explain does not."""
+    return sha256(dump(investigation).encode()).hexdigest()
+
+
+def link_explanations(folder, saved):
+    """Give each card the saved answer (by investigation_key) that explains its exact month; the others are left as
+    they are. The file is replaced whole, so a failed write leaves the cards unlinked rather than broken."""
+    path = folder / "cards.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    for card in payload["cards"]:
+        if card["investigation"] and (ref := saved.get(investigation_key(card["investigation"]))):
+            card["explanation_ref"] = ref
+    partial = folder.parent / "cards.json.partial"  # outside the folder whose digest the bundle records
+    try:
+        partial.write_text(dump(payload), encoding="utf-8")
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)

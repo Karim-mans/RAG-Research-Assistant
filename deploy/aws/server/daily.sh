@@ -58,6 +58,10 @@ image_tag=$(parameter image-tag)
 # answers a missing name with no value instead of an error, read here as empty.
 EIA_API_KEY=$(aws ssm get-parameters --names "$RAG_PARAMETERS/eia-api-key" --with-decryption \
   --query "Parameters[0].Value || ''" --output text)
+# Whether the run prepares the Latest changes cards' explanations (paid): "on" or "off", set with
+# deploy/aws/site.sh explanations-on or explanations-off. Never set reads as off.
+explanations=$(aws ssm get-parameters --names "$RAG_PARAMETERS/daily-explanations" \
+  --query "Parameters[0].Value || 'off'" --output text)
 export OPENAI_API_KEY COHERE_API_KEY EIA_API_KEY RAG_DATA=$data
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag" RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
@@ -95,7 +99,7 @@ trap restore EXIT
 
 docker compose stop api
 status=0
-docker compose run --rm --no-deps -e INGESTION_DAILY_CAP_USD="$cap" \
+docker compose run --rm --no-deps -e INGESTION_DAILY_CAP_USD="$cap" -e RAG_DAILY_EXPLANATIONS="$explanations" \
   -e RAG_DAILY_ALERT_FILE=/srv/rag/archive/.daily-alert.txt api \
   python -m scripts.daily --bundle-root /srv/rag/index --db /srv/rag/archive/eia.sqlite3 \
   --chroma-dir /srv/rag/chroma || status=$?

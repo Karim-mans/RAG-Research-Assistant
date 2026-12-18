@@ -62,8 +62,6 @@ def build(steps, out):
             texts = passages.report_texts(catalog, cache)
         write_files(db, out, built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     passages=passages.edition_passages(cache), reports=passages.report_links(cache), texts=texts)
-        # Prepared explanations will be passed here (write_cards' `explanations`). Each must be saved for the exact
-        # monthly change on its card, not for the annual card: see the note in scripts/forecasts/cards.py.
         write_cards(out, steps.paths.bundle_root / "current" / "forecasts")
         return {"editions": len(editions), "rows": result["rows"], "missing": result["missing"], "searches": count}
 
