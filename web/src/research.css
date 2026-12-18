@@ -46,6 +46,7 @@
 .shared-answers li { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center;
                      border-bottom: 1px solid var(--rule); padding-bottom: 12px; }
 .shared-answers a { display: flex; align-items: center; flex: 1 1 26rem; min-height: 44px; font-weight: 600; }
+.shared-answers small { order: 1; flex-basis: 100%; font-size: 14px; color: var(--soft); }
 .shared-answers time { font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
 
 /* Keep the question at reading width when feedback opens a comparison. */

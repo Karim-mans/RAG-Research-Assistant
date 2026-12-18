@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { followRun } from "../api";
 import { AnswerView } from "../AnswerView";
 import { dayName, monthName } from "../chart/model";
@@ -57,7 +57,7 @@ export function Investigate({ file, month, focus, comparisons, revealed }: {
             {choices.map(({ label }, i) => <option key={label} value={i}>{label}</option>)}
           </select>
         </label>}
-      <Inquiry key={choice} target={choices[choice].target} />
+      <Inquiry key={choice} target={choices[choice].target} showSaved />
     </section>
   );
 }
@@ -71,11 +71,22 @@ async function runIsGone(id: string) {
   }
 }
 
-/** One change's investigation: the notice of what it costs, progress, the answer and follow-ups. Also used by the
- * Latest changes cards, which show a cited answer their own way (onAnswer returns true) and offer no follow-up. */
-export function Inquiry({ target, action = "Investigate this change", onAnswer, followUps = true }: {
+/** The ID of the change's saved explanation, or null: looking starts no run and uses no question. */
+async function findSaved(target: Target, signal: AbortSignal): Promise<string | null> {
+  const response = await fetch("/api/investigations/saved", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(target), signal,
+  });
+  return response.ok ? (await response.json()).id : null;
+}
+
+/** One change's investigation: the notice of what it costs, progress, the answer and follow-ups. With `showSaved` a
+ * saved explanation shows at once, and the button is offered only without one. Also used by the Latest changes cards,
+ * which show a cited answer their own way (onAnswer returns true) and offer no follow-up. */
+export function Inquiry({ target, action = "Investigate this change", onAnswer, followUps = true, showSaved = false }: {
   target: Target; action?: string; onAnswer?: (id: string, answer: Answer) => boolean; followUps?: boolean;
+  showSaved?: boolean;
 }) {
+  const [looking, setLooking] = useState(showSaved);
   const [result, show] = useState<{ id: string; answer: Answer } | null>(null);
   const [question, edit] = useState("");
   const [busy, setBusy] = useState(false);
@@ -148,13 +159,27 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
       setBusy(false);
     }
   }
+  useEffect(() => {
+    if (!showSaved) return;
+    const controller = new AbortController();
+    // A look that fails leaves the button, which finds the same explanation.
+    findSaved(target, controller.signal).catch(() => null).then(async id => {
+      if (controller.signal.aborted) return;
+      if (id) await ask("investigation", undefined, id);
+      setLooking(false);
+    });
+    return () => controller.abort();
+    // The key names the target; the object itself is new on every render.
+  }, [storageKey, showSaved]);
   const shown = result?.id;
   const canResume = (id: string | null) => id && !busy && id !== shown;
+  if (looking) return <p role="status">Looking for a saved explanation…</p>;
   return <>
     {!result && <p>Evidence through {dayName(target.expected_cutoff)}. Saved explanations are free.
       A new investigation uses one daily question.</p>}
     {result && <div key={result.id}>
-      <p>{result.answer.question}</p>
+      <p>{result.answer.title}</p>
+      {result.answer.follow_up_to && <p>A follow-up to “{result.answer.follow_up_to}”</p>}
       <AnswerView askId={result.id} answer={result.answer} />
       {result.answer.kind === "answer" && <ShareLink id={result.id} />}
       {["answer", "refusal", "citation_failure"].includes(result.answer.kind) && <Feedback askId={result.id} />}

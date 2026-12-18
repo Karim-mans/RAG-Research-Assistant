@@ -4,7 +4,7 @@ import type { Answer } from "./types";
 
 const cited: Answer = {
   run_id: "run-cited",
-  question: "How did US gas stocks change?",
+  question: "How did US gas stocks change?", title: "How did US gas stocks change?", follow_up_to: null,
   kind: "answer",
   claims: [
     {

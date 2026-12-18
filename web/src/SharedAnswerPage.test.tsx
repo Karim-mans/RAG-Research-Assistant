@@ -11,6 +11,8 @@ const shared = {
   id: "ask-1",
   run_id: "run-cited",
   question: "How did US gas stocks change?",
+  title: "How did US gas stocks change?",
+  follow_up_to: null,
   kind: "answer",
   claims: [{
     statement: "Stocks rose 5%.",
@@ -34,6 +36,37 @@ test("shows the shared question and its answer with citations, read by its ID", 
   expect(fetch).toHaveBeenCalledWith("/api/answers/ask-1");
   // Only a read: no question is asked and no stream is opened.
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+const CHANGE = "Why did the January 2027 Henry Hub forecast change between the October and November 2026 outlooks?";
+const figure = (edition: string, kind: string, target_period = "2027-01") => ({ series_id: "NGHHUUS", edition, kind, target_period,
+  name: "Henry Hub natural gas spot price", unit: "dollars per million Btu", value: 4, file_name: "x.xlsx", sheet: "2tab",
+  cell: "BK26", url: "https://www.eia.gov/x.xlsx" });
+const THIS_CHANGE = { name: "See this change in the Forecast Explorer" };
+
+test("a follow-up is titled by what was typed, names its change and leads back to it in the Explorer", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...shared, question: "Context. Use only… Did storage matter?",
+    title: "Did storage matter?", follow_up_to: CHANGE, figures: [figure("2026-10", "forecast"), figure("2026-11", "forecast")] })));
+  render(<SharedAnswerPage id="ask-1" />);
+  expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(/^Did storage matter\?$/);
+  expect(screen.getByText(new RegExp("follow-up to “" + CHANGE.replace("?", "\\?")))).toBeVisible();
+  expect(screen.getByRole("link", THIS_CHANGE)).toHaveAttribute("href",
+    "/forecasts?series=NGHHUUS&edition=2026-11&overlays=2026-10&from=2027&to=2027&point=2027-01");
+});
+
+test("an explained forecast error opens the forecast's edition with what happened revealed", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...shared,
+    figures: [figure("2026-01", "forecast", "2026-03"), figure("2026-11", "history", "2026-03")] })));
+  render(<SharedAnswerPage id="ask-1" />);
+  expect(await screen.findByRole("link", THIS_CHANGE)).toHaveAttribute("href",
+    "/forecasts?series=NGHHUUS&edition=2026-01&from=2026&to=2026&point=2026-03&reveal=1");
+});
+
+test("an ordinary answer has no link to the Explorer", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, shared)));
+  render(<SharedAnswerPage id="ask-1" />);
+  await screen.findByRole("article", { name: "Answer" });
+  expect(screen.queryByRole("link", THIS_CHANGE)).toBeNull();
 });
 
 test("an unknown, unfinished or unshared ID shows a not-found page", async () => {

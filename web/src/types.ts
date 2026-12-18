@@ -11,12 +11,19 @@ export type Citation = {
 
 export type Claim = { label?: string; statement: string; citations: Citation[] };
 
+/** One of the two checked figures an investigation explains, older edition first. */
+export type Figure = { series_id: string; name: string; edition: string; target_period: string; unit: string; value: number;
+  kind: "forecast" | "history"; file_name: string; sheet: string; cell: string; url: string };
+
 export type Answer = {
   cutoff?: string | null;
-  figures?: { name: string; edition: string; target_period: string; unit: string; value: number;
-    file_name: string; sheet: string; cell: string; url: string }[];
+  figures?: Figure[];
   run_id: string;
   question: string;
+  // What pages show as the question: an investigation's is written for the assistant, so it has a short title; a
+  // follow-up's is what the visitor typed, with the title of the change it is about.
+  title: string;
+  follow_up_to: string | null;
   // Only an answer has claims; the others carry a message saying why there is none. A clarify run's message is the
   // clarifying question the visitor is asked before the question is answered.
   kind: "answer" | "refusal" | "citation_failure" | "out_of_scope" | "declined" | "clarify";
@@ -32,7 +39,7 @@ export type Answer = {
 export type SharedAnswer = Answer & { id: string };
 
 // One entry of the shared answers list (/api/answers), newest first; `answered_at` is an ISO time.
-export type SharedListEntry = { id: string; question: string; answered_at: string };
+export type SharedListEntry = { id: string; question: string; title: string; follow_up_to: string | null; answered_at: string };
 
 // A run's progress: step names and safe labels only (api/progress.py).
 export type Search = { publisher: string | null; months: string[] };

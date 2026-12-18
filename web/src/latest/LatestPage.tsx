@@ -53,6 +53,20 @@ export function caption(card: Card) {
     (card.yearly_rule ? " " + RULES[card.yearly_rule] : "");
 }
 
+const PARTS = { revision: "revision", realisation: "months now recorded", correction: "history corrected" };
+
+/** How a change divides between revised forecasts, months that became history and corrected history; shown only where
+ * at least two of them are big enough to show. */
+export function Split({ card }: { card: Card }) {
+  const { format } = unitFormat(card.unit);
+  const shown = (Object.keys(PARTS) as (keyof typeof PARTS)[])
+    .map(kind => ({ kind, size: format(Math.abs(card.parts[kind])), sign: card.parts[kind] < 0 ? "−" : "+" }))
+    .filter(part => part.size !== format(0));
+  if (shown.length < 2) return null;
+  const line = shown.map(part => `${PARTS[part.kind]} ${part.sign}${part.size}`).join(", ");
+  return <p className="chart-caption">{line[0].toUpperCase() + line.slice(1)}</p>;
+}
+
 /** The card's year in its two editions, with one of them in focus: by default the newer, the older drawn behind it. */
 export function CardChart({ card, focus = 1, height = 182, point, onSelect }: {
   card: Card; focus?: 0 | 1; height?: number; point: string | null; onSelect: (month: string) => void;
@@ -64,16 +78,14 @@ export function CardChart({ card, focus = 1, height = 182, point, onSelect }: {
     unit={card.headline + ", " + card.unit} selected={point} onSelect={onSelect} format={units.format} axis={units.axis} />;
 }
 
-/** The way into the Explorer: at the card's comparison, and at one month of it. */
+/** The way into the Explorer: the card's comparison at the month picked on the card, else the month it explains. */
 export function CardLinks({ card, point }: { card: Card; point: string | null }) {
-  const inspect = point ?? card.investigation?.target_period;
+  const month = point ?? card.investigation?.target_period;
   const path = card.explorer.startsWith("/forecasts?") ? card.explorer : "/forecasts";
   const separator = path.includes("?") ? "&" : "?";
   return (
     <div className="card-links">
-      <a href={path}>Explore both editions →</a>
-      {inspect && <a href={path + separator + "point=" + inspect}>
-        Inspect {monthName(inspect, "short")}</a>}
+      <a href={month ? path + separator + "point=" + month : path}>Explore this change →</a>
     </div>
   );
 }
@@ -90,6 +102,7 @@ export function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: 
         <span>{units.format(card.from_value)}</span> → <b>{units.format(card.to_value)}</b>
         {units.priceUnit && <small>{units.priceUnit}</small>}
       </div>
+      <Split card={card} />
       <CardChart card={card} point={point} onSelect={select} />
       <p className="chart-caption">{caption(card)}</p>
       <ul className="chart-key">

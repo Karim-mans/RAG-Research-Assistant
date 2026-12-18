@@ -9,6 +9,7 @@ const CARD = /Henry Hub.*2027 average up/;
 const VIEW = { series: "NGHHUUS", edition: "2026-04", overlays: "2026-03", from: "2027", to: "2027" };
 const OLDER = "mar26_base.xlsx · 2tab!AL8";
 const NEWER = "apr26_base.xlsx · 2tab!AL8";
+const TITLE = "Why did the December 2027 Henry Hub forecast change between the March and April 2026 outlooks?";
 const CUTOFF = "Using documents up to 7 April 2026";
 
 /** A visitor of their own, offline, whose paid requests are noted. */
@@ -36,21 +37,22 @@ test("a card leads to its comparison, its cells, its explanation, a follow-up an
   expect(sent).toEqual([]);
 
   // It opens the same series, editions and year, with the explained month chosen.
-  await card.getByRole("link", { name: "Inspect Dec 2027" }).click();
+  await card.getByRole("link", { name: "Explore this change" }).click();
   const details = page.getByRole("region", { name: "Point details" });
   await expect(details).toContainText("December 2027 · Henry Hub natural gas spot price");
   expect(address(page)).toEqual({ ...VIEW, point: "2027-12" });
   await expect(page.getByRole("button", { name: /^Revision · December 2027/ })).toHaveAttribute("aria-pressed", "true");
   // Both workbook cells behind the change, each linked to EIA's file.
-  await expect(details.getByRole("link", { name: NEWER })).toHaveAttribute("href", /apr26_base\.xlsx$/);
+  await expect(details.getByRole("link", { name: NEWER }).first()).toHaveAttribute("href", /apr26_base\.xlsx$/);
   await expect(details.getByRole("link", { name: OLDER }).first()).toHaveAttribute("href", /mar26_base\.xlsx$/);
 
-  // The saved explanation is the card's own, and opens without a run.
+  // The saved explanation is the card's own, and shows at once without a run.
   const inquiry = details.getByRole("region", { name: "Investigation" });
-  await inquiry.getByRole("button", { name: "Investigate this change" }).click();
   const answer = inquiry.getByRole("article", { name: "Answer" });
   await expect(answer).toContainText("Stocks rose 5%.");
   await expect(answer).toContainText(CUTOFF);
+  await expect(inquiry).toContainText(TITLE);
+  await expect(inquiry.getByRole("button", { name: /Investigate/ })).toHaveCount(0);
   const link = inquiry.getByRole("link", { name: "Link to this answer" });
   const prepared = await link.getAttribute("href");
   await answer.getByRole("button", { name: "Show in passage" }).click();
@@ -61,7 +63,8 @@ test("a card leads to its comparison, its cells, its explanation, a follow-up an
   await inquiry.getByLabel("Follow-up question").fill("Did storage matter?");
   await inquiry.getByRole("button", { name: "Ask follow-up" }).click();
   await expect(link).not.toHaveAttribute("href", prepared!);
-  expect(sent).toEqual(["/api/investigations", "/api/investigations/follow-up"]);
+  // The look for a saved explanation starts nothing; only the follow-up runs.
+  expect(sent).toEqual(["/api/investigations/saved", "/api/investigations/follow-up"]);
   await inquiry.getByRole("button", { name: "Copy link" }).click();
   await expect(inquiry.getByText("Link copied.")).toBeVisible();
   await fits(page);
@@ -69,16 +72,25 @@ test("a card leads to its comparison, its cells, its explanation, a follow-up an
   // Whoever opens the shared link sees the same change.
   const shared = await context.newPage();
   await shared.goto(await page.evaluate(() => navigator.clipboard.readText()));
-  await expect(shared.getByRole("heading", { level: 1 })).toContainText("Did storage matter?");
+  await expect(shared.getByRole("heading", { level: 1 })).toHaveText("Did storage matter?");
+  await expect(shared.getByText(`A follow-up to “${TITLE}”`)).toBeVisible();
   const reply = shared.getByRole("article", { name: "Answer" });
   await expect(reply).toContainText(CUTOFF);
   await expect(reply.getByRole("link", { name: NEWER })).toBeVisible();
   await expect(reply.getByRole("link", { name: OLDER })).toBeVisible();
   await fits(shared);
+  // And can go back to it in the Explorer, at the same series, editions and month.
+  await shared.getByRole("link", { name: "See this change in the Forecast Explorer" }).click();
+  await expect(shared.getByRole("region", { name: "Point details" })).toContainText("December 2027 · Henry Hub natural gas spot price");
+  expect(address(shared)).toEqual({ ...VIEW, point: "2027-12" });
   await shared.close();
 
   // The card's own link opens the same saved explanation.
   await page.goto("/latest");
   await card.getByRole("link", { name: /Read the full investigation/ }).click();
   expect(new URL(page.url()).pathname).toBe(prepared);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
+  // Shared Research lists it under the same title.
+  await page.goto("/answers");
+  await expect(page.getByRole("link", { name: TITLE })).toHaveAttribute("href", prepared!);
 });

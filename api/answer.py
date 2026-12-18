@@ -5,6 +5,7 @@ Only the verified answer leaves the API. The run's evidence, prompts and model c
 
 import sqlite3
 
+from scripts.forecasts.investigation import titles
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT
 from scripts.rag_assistant.research_agent.utils.question_checks import OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -20,7 +21,8 @@ def answer_view(run: SavedRun) -> dict:
     asks for; a run that answered with the visitor's reply carries it as detail_reply."""
     cited = run.cited_answer()
     claims = cited.claims if cited else []
-    view = {"run_id": run.run_id, "question": run.question, "kind": _kind(run, claims),
+    title, follow_up_to = run_titles(run)
+    view = {"run_id": run.run_id, "question": run.question, "title": title, "follow_up_to": follow_up_to, "kind": _kind(run, claims),
             "claims": [], "gap": cited.gap if cited else None, "message": None,
             "detail_kind": run.detail_kind, "detail_reply": run.detail_reply,
             # An investigation of a forecast change states its cutoff and the checked figures it explains.
@@ -41,12 +43,18 @@ def answer_view(run: SavedRun) -> dict:
     return view
 
 
-FIGURE_FIELDS = ("name", "unit", "edition", "released_on", "target_period", "value", "kind", "file_name", "sheet",
+def run_titles(run):
+    """(title, follow_up_to): an investigation's prepared question is written for the assistant, so a page shows a
+    short title instead, and for a follow-up the visitor's words with the change they are about."""
+    return titles(run.question, run.figures, run.cutoff)
+
+
+FIGURE_FIELDS = ("series_id", "name", "unit", "edition", "released_on", "target_period", "value", "kind", "file_name", "sheet",
                  "cell", "url")
 
 
 def _figure(figure):
-    """A checked figure as the page shows it: its value, edition and cell; the archive's own IDs stay in the store."""
+    """A checked figure as the page shows it: its value, edition and cell; its snapshot ID stays in the store."""
     return {key: figure.get(key) for key in FIGURE_FIELDS}
 
 

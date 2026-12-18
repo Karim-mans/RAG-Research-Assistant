@@ -26,6 +26,9 @@ DAILY_QUESTIONS = 20  # decided for the public site (deployed-product decisions,
 # Requests to investigate a forecast change, from one visitor in any minute. Each reads the archive before the daily
 # limit applies (a saved explanation or an unknown change uses no question), so this bounds that reading.
 INVESTIGATIONS_PER_MINUTE = 6
+# Looks for a saved explanation, which the Explorer makes for every point a visitor selects. Counted apart, so
+# browsing never uses up the requests above.
+LOOKUPS_PER_MINUTE = 60
 
 # One table per limit: the site's questions, and the MCP server's calls (api/mcp.py), which are counted apart.
 QUESTIONS, MCP_CALLS = "visitor_days", "mcp_caller_days"

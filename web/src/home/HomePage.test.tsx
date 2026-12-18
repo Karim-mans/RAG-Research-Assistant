@@ -6,7 +6,7 @@ import { HomePage } from "./HomePage";
 const months = Array.from({ length: 12 }, (_, i) => `2027-${String(i + 1).padStart(2, "0")}`);
 const card = {
   id: "a", series_id: "NGHHUUS", year: "2027", from_edition: "2026-03", to_edition: "2026-04", unit: "dollars per million Btu",
-  yearly_rule: "mean", from_value: 4, to_value: 4.27, total: 0.27, released_on: "2026-04-07", new_today: false,
+  yearly_rule: "mean", from_value: 4, to_value: 4.27, total: 0.27, parts: { revision: 0.27, realisation: 0, correction: 0 }, released_on: "2026-04-07", new_today: false,
   headline: "Henry Hub natural gas spot price 2027 average up 6.7%", explanation_ref: "saved",
   explorer: "/forecasts?series=NGHHUUS&edition=2026-04&overlays=2026-03&from=2027&to=2027",
   investigation: { series_id: "NGHHUUS", target_period: "2027-01", kind: "revision", from_edition: "2026-03", to_edition: "2026-04" },
@@ -37,7 +37,7 @@ test("the biggest change of the newest outlook is featured with its saved explan
   expect(featured.getByRole("group", { name: /^April 2026 edition, Henry Hub/ })).toBeVisible();
   expect(featured.getByRole("img", { name: "Forecast of the March 2026 edition" })).toBeInTheDocument();
   expect(await featured.findByText("Demand rose.")).toBeVisible();
-  expect(featured.getByRole("link", { name: /Explore both editions/ })).toHaveAttribute("href", card.explorer);
+  expect(featured.getByRole("link", { name: /Explore this change/ })).toHaveAttribute("href", card.explorer + "&point=2027-01");
   expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
 });
 
@@ -54,7 +54,7 @@ test("the featured change is told in steps: the older outlook, the newer one, th
   await userEvent.click(step(/January 2027 moved most From \$4\.00 to \$5\.00/));
   expect(featured.getByRole("group", { name: /^April 2026 edition/ })).toBeVisible();
   expect(featured.getByText(/^Jan 2027: \$5\.00/)).toBeVisible();
-  expect(featured.getByRole("link", { name: "Inspect Jan 2027" })).toHaveAttribute("href", card.explorer + "&point=2027-01");
+  expect(featured.getByRole("link", { name: /Explore this change/ })).toHaveAttribute("href", card.explorer + "&point=2027-01");
 });
 
 test("for storage, the month that moved most is found from both lines, though the card is about December", async () => {

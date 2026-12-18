@@ -51,12 +51,12 @@ from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import PUBLIC, named_index
 from scripts.retrieval.reader import Reader
 
-from .answer import answer_view, cited_passage, listable, shared_view
+from .answer import answer_view, cited_passage, listable, run_titles, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore, read_only_freshness
 from .investigations import current_inputs, keep_explanation, run_options, saved_explanation
-from .limits import INVESTIGATIONS_PER_MINUTE, MCP_CALLS, DailyLimit, MinuteLimit, utc_today
+from .limits import INVESTIGATIONS_PER_MINUTE, LOOKUPS_PER_MINUTE, MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
@@ -183,6 +183,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     mcp_index = index if index.name == PUBLIC.name else PUBLIC
     mcp_minute = MinuteLimit(settings.mcp_per_minute)
     investigation_minute = MinuteLimit(INVESTIGATIONS_PER_MINUTE)
+    lookup_minute = MinuteLimit(LOOKUPS_PER_MINUTE)
     # The Explorer files served beside the index (`forecasts` when a test or the smoke site serves its own), which
     # every investigation must match (api/served_forecasts.py).
     forecast_dir = forecasts
@@ -370,12 +371,19 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def follow_up(body: FollowUp, request: Request):
         return start_investigation(body, request)
 
-    def start_investigation(body, request):
-        who = visitor(request)
+    @app.post("/api/investigations/saved")
+    def saved(body: ChangeRequest, request: Request):
+        """The ID of the change's saved explanation, or null: what POST /api/investigations would reuse. Never starts
+        a run, so the Explorer asks it for each point a visitor selects."""
+        investigation, refused = checked_investigation(body, visitor(request), lookup_minute)
+        return refused or {"id": saved_explanation(store, index, current_inputs(investigation))}
+
+    def checked_investigation(body, who, limit):
+        """(the investigation a request names, None), or (None, the refusal to send)."""
         # Before any archive read: a saved explanation or an unknown change is free, so only this bounds them.
-        if wait := investigation_minute.take(who):
-            return JSONResponse({"status": "busy", "message": TOO_MANY_INVESTIGATIONS.format(seconds=wait)},
-                                status_code=429, headers={"Retry-After": str(wait)})
+        if wait := limit.take(who):
+            return None, JSONResponse({"status": "busy", "message": TOO_MANY_INVESTIGATIONS.format(seconds=wait)},
+                                      status_code=429, headers={"Retry-After": str(wait)})
         change = Change(body.series_id, body.target_period, body.kind, body.from_edition, body.to_edition)
         try:
             investigation = prepare_investigation(change)
@@ -383,9 +391,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # the archive ahead of the files the page shows.
             served_forecasts.check(investigation)
         except NotInvestigable as error:
-            return JSONResponse({"status": "unknown_change", "message": str(error)}, status_code=404)
+            return None, JSONResponse({"status": "unknown_change", "message": str(error)}, status_code=404)
         except Outdated as error:
-            return JSONResponse({"status": "outdated", "message": str(error)}, status_code=409)
+            return None, JSONResponse({"status": "outdated", "message": str(error)}, status_code=409)
         # The browser may still show an earlier release. Its date can reject a stale request,
         # but it can never choose the search limit or supply a figure.
         cutoff = investigation.cutoff
@@ -393,7 +401,14 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             shown != DisplayedCell.model_validate(checked, from_attributes=True)
             for shown, checked in zip(body.expected_cells, investigation.figures, strict=True))
         if changed or (body.expected_cutoff and body.expected_cutoff.isoformat() != cutoff):
-            return JSONResponse({"message": "This edition has changed. Reload the Explorer."}, status_code=409)
+            return None, JSONResponse({"message": "This edition has changed. Reload the Explorer."}, status_code=409)
+        return investigation, None
+
+    def start_investigation(body, request):
+        who = visitor(request)
+        investigation, refused = checked_investigation(body, who, investigation_minute)
+        if refused:
+            return refused
         options = run_options(investigation)
         if isinstance(body, FollowUp):
             # New question, no previous answer and no read or write of the explanation cache.
@@ -632,7 +647,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def shared_list():
         """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
         (python -m api.shared remove): open to every visitor, capped or not."""
-        return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
+        return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
+                             **dict(zip(("title", "follow_up_to"), run_titles(entry.run)))}
                             for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
 
     if forecast_dir is not None:

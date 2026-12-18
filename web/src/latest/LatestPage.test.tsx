@@ -9,7 +9,8 @@ const investigation = { series_id: "NGHHUUS", target_period: "2027-01", kind: "r
   from_edition: "2026-03", to_edition: "2026-04", expected_cutoff: "2026-04-07", expected_cells: cells };
 const card = {
   ...investigation, investigation, year: "2027", id: "a", unit: "dollars per million Btu", new_today: true,
-  headline: "Gas price 2027 average up 5%", from_value: 4, to_value: 4.2, released_on: "2026-04-07",
+  headline: "Gas price 2027 average up 5%", from_value: 4, to_value: 4.2,
+  parts: { revision: 0.2, realisation: 0, correction: 0 }, released_on: "2026-04-07",
   explorer: "/forecasts?series=NGHHUUS", chart: ["2026-03", "2026-04"].map((edition, i) => ({
     edition, history_through: "2026-03", points: [{ period: "2027-01", value: 4 + i * 0.2, cell: "B1" }],
   })),
@@ -89,7 +90,7 @@ test.each([
   openPage(null, { message }, status);
   await userEvent.click(await screen.findByRole("button", { name: /Investigate/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
-  expect(screen.getByRole("link", { name: /Explore both/ })).toHaveAttribute("href", card.explorer);
+  expect(screen.getByRole("link", { name: /Explore this change/ })).toHaveAttribute("href", card.explorer + "&point=2027-01");
 });
 
 test("a run that fails says why, not that no explanation exists", async () => {
@@ -123,9 +124,33 @@ test("a yearly total's card says its chart shows monthly values over the whole y
     "Monthly values in billion kilowatthours, January to December 2027. The yearly total adds them up.")).toBeVisible();
 });
 
-test("the Inspect link is a valid address whatever the card's Explorer link", async () => {
+test("one link opens the explained month, or the month picked on the card", async () => {
+  const chart = card.chart.map(line => ({ ...line, points: [...line.points, { period: "2027-02", value: 4.5, cell: "B2" }] }));
+  openPage("saved", undefined, 200, undefined, { ...card, chart });
+  const link = await screen.findByRole("link", { name: /Explore this change/ });
+  expect(link).toHaveAttribute("href", "/forecasts?series=NGHHUUS&point=2027-01");
+  await userEvent.click(screen.getByRole("button", { name: /^February 2027: / }));
+  expect(link).toHaveAttribute("href", "/forecasts?series=NGHHUUS&point=2027-02");
+  expect(screen.queryByRole("link", { name: /Inspect|both editions/ })).toBeNull();
+});
+
+test.each([
+  ["Henry Hub's 2026 in November 2026", { revision: -0.1009410833, realisation: -0.01309758333, correction: 0 },
+    "Revision −$0.10, months now recorded −$0.01"],
+  ["all three kinds", { revision: 0.25, realisation: -0.05, correction: 0.02 },
+    "Revision +$0.25, months now recorded −$0.05, history corrected +$0.02"],
+  ["a part too small to show", { revision: 0.1458333333, realisation: 0.001166666667, correction: 0 }, null],
+  ["one kind alone", { revision: 0.2, realisation: 0, correction: 0 }, null],
+])("the card splits its change where more than one kind played a part: %s", async (_, parts, line) => {
+  openPage("saved", undefined, 200, undefined, { ...card, parts });
+  await screen.findByText(card.headline);
+  if (line) expect(screen.getByText(line)).toBeVisible();
+  else expect(screen.queryByText(/^Revision [+−]/)).toBeNull();
+});
+
+test("the Explorer link is a valid address whatever the card's Explorer link", async () => {
   openPage("saved", undefined, 200, undefined, { ...card, explorer: "https://elsewhere.example/" });
-  expect(await screen.findByRole("link", { name: "Inspect Jan 2027" })).toHaveAttribute("href", "/forecasts?point=2027-01");
+  expect(await screen.findByRole("link", { name: /Explore this change/ })).toHaveAttribute("href", "/forecasts?point=2027-01");
 });
 
 test("a broken forecast feed leaves dated documents readable without a stale badge", async () => {

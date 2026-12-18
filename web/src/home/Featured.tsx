@@ -5,7 +5,7 @@ import { ChartKey } from "../chart/ChartKey";
 import { dayName, monthName } from "../chart/model";
 import { unitFormat } from "../forecast/display";
 import { Explanation } from "../latest/Explanation";
-import { caption, CardChart, CardLinks, type Card } from "../latest/LatestPage";
+import { caption, CardChart, CardLinks, Split, type Card } from "../latest/LatestPage";
 
 // What the yearly figure is, by the series' yearly rule.
 const FIGURES = { mean: "on average for", sum: "in total for", december: "at the end of" };
@@ -51,6 +51,7 @@ export function Featured({ card, live }: { card: Card; live: boolean }) {
     <section className="latest featured" aria-labelledby="featured-heading">
       <p className="stamp">Biggest change in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
       <h2 id="featured-heading">{card.headline}</h2>
+      <Split card={card} />
       <ol className="story">
         {story.map((step, i) => (
           <li key={step.title}>
