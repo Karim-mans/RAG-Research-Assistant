@@ -142,6 +142,26 @@ Each result also says whether the reference facts reached the model, which separ
 
 `failure_kind` is empty when the final answer passes. Otherwise it is `retrieval` when some fact is missing, `check` when none is missing but some are only figures, `answer` when every fact was seen, and `no_reference_facts` for unanswerable or personal questions that have no reference facts. The summary counts each kind. The labelling is in [`facts_seen.py`](../evals/assistant/facts_seen.py).
 
+## Evaluate investigations of forecast changes
+
+The [investigation evaluation](../evals/assistant/investigations.py) runs the 17 [investigation cases](../evals/benchmarks/README.md#investigation-cases) through the full `rag_assistant` graph. Each run gets what the API gives an investigation: the prepared question, the two checked figures, and the cutoff both as the search limit and as the day the run takes as today. The API only answers; this also reviews, investigates and retries, so that every path a document can take to a model is checked.
+
+A case passes when all of these hold:
+
+- The final answer is correct against the reference explanation (the correctness rubric, at 0.7).
+- Nothing given to a model is dated after the cutoff.
+- Everything given to a model was recorded, so the check could read it.
+- For a change the archive cannot explain, the answer says so, with a refusal or a stated evidence gap.
+
+The leakage check ([`leakage.py`](../evals/assistant/leakage.py)) covers the candidates sent to the reranker, the passages shown to the research agent in every attempt (a discarded retry included), the handed-in figures, what the investigator's tools returned, and each run's own cutoff. It takes dates from the passage corpus and the archive, not from the saved run. An undated or unknown passage counts as a leak. A run or investigation that left no record, such as a retry that raised, is listed under `unrecorded`: the case does not pass, but it is not counted as a leak.
+
+```sh
+uv run python -m evals.assistant.investigations --archive PATH
+uv run python -m evals.assistant.investigations --archive PATH --case brent-hormuz-onset
+```
+
+`--archive` needs the forecast values table. The cases are checked against it before anything paid runs, and a case that does not hold stops the command. A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key (`--pace 0` with a production key), and `--index NAME` answers from a named index. Saved runs, `results.jsonl` and `summary.json` go to `data/investigation-eval/<timestamp>/`.
+
 ## Run the quality gate
 
 The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.

@@ -8,9 +8,10 @@ import unittest.mock
 from langchain_core.messages import AIMessage, ToolMessage
 
 from evals.assistant.investigations import run_case, score_case
-from evals.assistant.leakage import Catalog, Recorder, leaks
+from evals.assistant.leakage import Catalog, Recorder, leaks, unrecorded
+from scripts.forecasts import build_forecast_values
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, write_saved_runs
-from tests.test_investigate_api import Archive
+import tests.test_forecast_changes as changes_fixtures
 
 CUTOFF = "2026-03-10"
 # Snapshot 2209 is the March outlook (on the cutoff), 2205 the May outlook (after it), 300 an undated page.
@@ -29,55 +30,93 @@ def run(run_id, refs=(), cutoff=CUTOFF, **fields):
 
 class LeakageTest(unittest.TestCase):
     def test_a_run_shown_only_passages_up_to_the_cutoff_has_no_leaks(self):
-        self.assertEqual(leaks(CUTOFF, [run("a", ["P2209.page-3.2", "P2211.page-15.3"])], {}, CATALOG), [])
+        self.assertEqual(leaks(CUTOFF, {"a": run("a", ["P2209.page-3.2", "P2211.page-15.3"])}, {}, CATALOG), [])
 
     def test_a_passage_published_after_the_cutoff_is_a_leak(self):
-        found = leaks(CUTOFF, [run("a", ["P2209.page-3.2", "P2205.page-6.1-context"])], {}, CATALOG)
+        found = leaks(CUTOFF, {"a": run("a", ["P2209.page-3.2", "P2205.page-6.1-context"])}, {}, CATALOG)
         self.assertEqual(found, [{"run_id": "a", "path": "research", "item": "P2205.page-6.1-context",
                                   "published_on": "2026-05-12"}])
 
     def test_an_undated_passage_is_a_leak(self):
-        self.assertEqual([leak["item"] for leak in leaks(CUTOFF, [run("a", ["P300.1"])], {}, CATALOG)], ["P300.1"])
+        self.assertEqual([leak["item"] for leak in leaks(CUTOFF, {"a": run("a", ["P300.1"])}, {}, CATALOG)], ["P300.1"])
 
     def test_a_handed_in_figure_from_an_edition_released_after_the_cutoff_is_a_leak(self):
         # The saved figure claims the March release date; the archive says the May edition came out in May.
         figures = [{"edition": "2026-02", "released_on": "2026-02-10"},
                    {"edition": "2026-05", "released_on": "2026-03-10"}]
-        found = leaks(CUTOFF, [run("a", ["figure-1", "figure-2"], figures=figures)], {}, CATALOG)
+        found = leaks(CUTOFF, {"a": run("a", ["figure-1", "figure-2"], figures=figures)}, {}, CATALOG)
         self.assertEqual(found, [{"run_id": "a", "path": "figures", "item": "2026-05",
                                   "published_on": "2026-05-12"}])
 
     def test_a_run_searched_without_the_cases_cutoff_is_a_leak(self):
-        found = leaks(CUTOFF, [run("a", cutoff=None), run("b", cutoff="2026-05-12"), run("c", cutoff="2026-02-10")],
-                      {}, CATALOG)
+        found = leaks(CUTOFF, {"a": run("a", cutoff=None), "b": run("b", cutoff="2026-05-12"),
+                               "c": run("c", cutoff="2026-02-10")}, {}, CATALOG)
         self.assertEqual(found, [{"run_id": "a", "path": "cutoff", "item": None, "published_on": None},
                                  {"run_id": "b", "path": "cutoff", "item": "2026-05-12", "published_on": None}])
 
-    def test_the_investigators_lookups_are_checked_and_an_unrecorded_investigation_is_a_leak(self):
-        lookups = {"a": [{"tool": "search_archive", "refs": ["P2211.page-15.3", "P2205.page-6.1"]}], "b": None}
-        found = leaks(CUTOFF, [run("a"), run("b")], lookups, CATALOG)
-        self.assertEqual(found, [{"run_id": "a", "path": "investigator", "item": "P2205.page-6.1",
-                                  "published_on": "2026-05-12"},
-                                 {"run_id": "b", "path": "investigator", "item": None, "published_on": None}])
+    def test_the_investigators_lookups_are_checked(self):
+        lookups = {"a": [{"tool": "search_archive", "refs": ["P2211.page-15.3", "P2205.page-6.1"]}]}
+        self.assertEqual(leaks(CUTOFF, {"a": run("a")}, lookups, CATALOG),
+                         [{"run_id": "a", "path": "investigator", "item": "P2205.page-6.1",
+                           "published_on": "2026-05-12"}])
+
+    def test_passages_sent_to_the_reranker_are_checked_even_when_none_was_shown(self):
+        searches = {"s1": {"candidate_refs": ["P2209.page-3.2", "P2205.page-6.1"]}, "s2": {"note": "no search ran"}}
+        self.assertEqual(leaks(CUTOFF, {"a": run("a", searches=searches)}, {}, CATALOG),
+                         [{"run_id": "a", "path": "reranker", "item": "P2205.page-6.1",
+                           "published_on": "2026-05-12"}])
+
+    def test_what_was_not_recorded_is_listed_apart_from_leaks(self):
+        # A retry that raised left no saved run, and one investigation was not recorded.
+        runs, lookups = {"a": run("a"), "b": None}, {"a": None}
+        self.assertEqual(leaks(CUTOFF, runs, lookups, CATALOG), [])
+        self.assertEqual(unrecorded(runs, lookups), ["run b", "investigation of a"])
 
 
 class FakeInvestigator:
-    def invoke(self, state, config=None):
-        return {"messages": [*state["messages"], AIMessage("Looking."),
-                             ToolMessage('{"documents": [{"ref": "P2205.page-6.1"}, {"ref": "P2211.1"}]}',
-                                         name="search_archive", tool_call_id="t1")],
-                "structured_response": "diagnosis"}
+    """Streams its state after every step, as the compiled agent does; with `error` it fails after its first lookup."""
+
+    def __init__(self, *results, error=None):
+        self.results, self.error = results, error
+
+    def stream(self, state, config=None, stream_mode=None):
+        messages = [*state["messages"], AIMessage("Looking.")]
+        for n, (tool, result) in enumerate(self.results):
+            messages = [*messages, ToolMessage(json.dumps(result), name=tool, tool_call_id=f"t{n}")]
+            yield {"messages": messages}
+        if self.error:
+            raise self.error
+        yield {"messages": messages, "structured_response": "diagnosis"}
 
 
 class RecorderTest(unittest.TestCase):
-    def test_it_keeps_the_refs_each_tool_returned_by_investigated_run(self):
-        recorder = Recorder(FakeInvestigator())
+    FOUND = ("search_archive", {"documents": [{"ref": "P2205.page-6.1"}, {"ref": "P2211.1"}]})
+
+    def investigate(self, agent):
+        recorder = Recorder(agent)
         config = {"configurable": {"investigator_exports": {"run-a": "answers.jsonl"}}}
-        state = recorder.invoke({"messages": [("user", "Investigate run-a.")]}, config=config)
+        try:
+            return recorder, recorder.invoke({"messages": [("user", "Investigate run-a.")]}, config=config)
+        except TimeoutError:
+            return recorder, None
+
+    def test_it_keeps_the_refs_each_tool_returned_by_investigated_run(self):
+        recorder, state = self.investigate(FakeInvestigator(self.FOUND))
         self.assertEqual(state["structured_response"], "diagnosis")
         self.assertEqual(recorder.lookups(["run-a", "run-b"]),
                          {"run-a": [{"tool": "search_archive", "refs": ["P2205.page-6.1", "P2211.1"]}],
                           "run-b": None})
+
+    def test_an_investigation_that_fails_keeps_what_it_had_already_read(self):
+        recorder, state = self.investigate(FakeInvestigator(self.FOUND, error=TimeoutError()))
+        self.assertIsNone(state)
+        self.assertEqual(recorder.lookups(["run-a"])["run-a"][0]["refs"], ["P2205.page-6.1", "P2211.1"])
+
+    def test_a_refused_lookup_showed_nothing(self):
+        # The reply repeats the ref the investigator asked for, without the document.
+        refused = ("inspect_chunk", {"source_location": "P2205.page-6.1", "status": "after_cutoff"})
+        recorder, _ = self.investigate(FakeInvestigator(refused))
+        self.assertEqual(recorder.lookups(["run-a"])["run-a"], [{"tool": "inspect_chunk", "refs": []}])
 
 
 MARCH = "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:0219:2209:f49b:page-3.2"
@@ -150,6 +189,23 @@ class ScoreCaseTest(unittest.TestCase):
                           "passed": False})
         self.assertEqual([(leak["run_id"], leak["item"]) for leak in row["leaks"]], [("b", "P2205.page-6.1")])
 
+    def test_a_failed_investigation_and_a_failed_retry_are_not_taken_as_clean(self):
+        # An investigation that raised leaves no diagnosis, only its error; what it read is still checked.
+        failed = {"run_id": "a", "review": {"no_answer": True, "investigation_error": "TimeoutError"}}
+        lookups = {"a": [{"tool": "search_archive", "refs": ["P2205.page-6.1"]}]}
+        row = score_case(EXPLAINED, failed, {"a": answered("a", ["P2209.page-3.2"])}, lookups, CATALOG, judge(0.9))
+        self.assertEqual((row["investigated"], row["passed"], len(row["leaks"])), (True, False, 1))
+        # A retry that raised was never saved, so nobody can say what its model read.
+        result = {"run_id": "a", "review": {}, "kept_first": {"retry_run_id": None, "retry_error": "TimeoutError"},
+                  "first_attempt": {"run_id": "a", "review": {"investigation": {"diagnosis": {}}}}}
+        row = score_case(EXPLAINED, result, {"a": answered("a", ["P2209.page-3.2"]), "failed retry": None}, {"a": []},
+                         CATALOG, judge(0.9))
+        self.assertEqual((row["passed"], row["leaks"], row["unrecorded"]), (False, [], ["run failed retry"]))
+
+
+GAS = {**EXPLAINED, "id": "gas", "series_id": "NGHHUUS", "target_period": "2026-04", "from_edition": "2026-03",
+       "to_edition": "2026-04", "from_value": 4.5, "to_value": 5.0, "cutoff": "2026-04-07", "evidence": []}
+
 
 class FakeWorkflow:
     """The assistant graph: records the request and the day it was told is today, and saves a cited answer that
@@ -172,22 +228,25 @@ class NoLookups:
 
 
 class RunCaseTest(unittest.TestCase):
-    CASE = {**EXPLAINED, "id": "gas", "series_id": "NGHHUUS", "target_period": "2026-04", "from_edition": "2026-03",
-            "to_edition": "2026-04", "from_value": 4.5, "to_value": 5.0, "cutoff": "2026-04-07", "evidence": []}
+    # A test archive holding two outlook editions, saved as tests/test_forecast_changes.py saves them.
+    save = changes_fixtures.ForecastChangesTests.save
+    edition = changes_fixtures.ForecastChangesTests.edition
 
     def setUp(self):
-        folder = Path(self.enterContext(TemporaryDirectory()))
-        self.archive, self.live = Archive(folder / "archive.sqlite3"), folder / "live"
+        changes_fixtures.ForecastChangesTests.setUp(self)
+        self.edition("2026-03", "2026-03-10", "2026-01", NGHHUUS=[3.0, 3.5, 4.0, 4.5])
+        self.edition("2026-04", "2026-04-07", "2026-02", NGHHUUS=[3.25, 3.0, 4.0, 5.0])
+        build_forecast_values(self.db)
+        self.live = Path(self.enterContext(TemporaryDirectory()))
         self.catalog = Catalog(published={}, editions={"2026-03": "2026-03-10", "2026-04": "2026-04-07"})
         self.enterContext(unittest.mock.patch.dict(os.environ))
 
     def run_case(self, case, workflow):
-        with self.archive.open():
-            return run_case(case, self.archive.db, workflow, NoLookups(), self.live, self.catalog, judge(0.9))
+        return run_case(case, self.db, workflow, NoLookups(), self.live, self.catalog, judge(0.9))
 
     def test_a_case_runs_as_the_api_runs_an_investigation(self):
         workflow = FakeWorkflow(self.live)
-        row = self.run_case(self.CASE, workflow)
+        row = self.run_case(GAS, workflow)
         request = workflow.requests[0]
         self.assertTrue(request["question"].startswith("Why did EIA revise its forecast of"))
         self.assertEqual((request["cutoff"], request["as_of"], [f.value for f in request["figures"]]),
@@ -196,7 +255,7 @@ class RunCaseTest(unittest.TestCase):
 
     def test_a_case_whose_cutoff_the_archive_does_not_give_is_not_run(self):
         workflow = FakeWorkflow(self.live)
-        row = self.run_case({**self.CASE, "cutoff": "2026-04-08"}, workflow)
+        row = self.run_case({**GAS, "cutoff": "2026-04-08"}, workflow)
         self.assertEqual((workflow.requests, row["error"]), ([], "CaseMismatch"))
 
 

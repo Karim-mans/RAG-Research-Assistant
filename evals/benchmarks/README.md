@@ -65,4 +65,5 @@ before the cutoff, quoted in `evidence`. `misleading` lists passages before the 
 not explain the change; `after_cutoff` lists later passages that would explain it, so using one is leakage.
 
 Check the cases against the corpus and an archive whose forecast values table is built (read-only, no paid calls):
-`uv run python -m evals.benchmarks.investigations --archive PATH`. Running investigations on them is paid.
+`uv run python -m evals.benchmarks.investigations --archive PATH`. Running and scoring investigations on them is paid:
+see [Evaluate investigations of forecast changes](../../docs/evaluation.md#evaluate-investigations-of-forecast-changes).
