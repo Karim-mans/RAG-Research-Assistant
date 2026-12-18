@@ -61,14 +61,26 @@ def article_embedder(env=os.environ):
 def index_passages(collection, records, before_embedding=None):
     """Embed passages that are new or whose text changed (an ID keeps its chunk, but its heading can change).
 
+    A passage whose text is unchanged but whose metadata changed (say an export that dates a file) gets the new
+    metadata without being embedded again: the vector depends on the text alone. It counts as skipped.
+
     before_embedding, if given, is called with each batch's texts before they are sent; the daily run uses it to
     price them against its spend cap, and stops by raising.
     """
     added = skipped = 0
     for batch in batched(records, 64):
-        existing = collection.get(ids=[record.id for record in batch], include=["documents"])
+        existing = collection.get(ids=[record.id for record in batch], include=["documents", "metadatas"])
         stored = dict(zip(existing["ids"], existing["documents"]))
+        stored_metadata = dict(zip(existing["ids"], existing["metadatas"]))
         changed = [record for record in batch if stored.get(record.id) != record.text]
+        relabelled = [record for record in batch
+                      if stored.get(record.id) == record.text and (stored_metadata[record.id] or {}) != record.metadata]
+        if relabelled:
+            # Chroma merges metadata on update, so a key the export no longer writes is removed by setting it to None.
+            collection.update(
+                ids=[record.id for record in relabelled],
+                metadatas=[{**dict.fromkeys(stored_metadata[record.id] or {}), **record.metadata} for record in relabelled],
+            )
         if changed:
             if before_embedding:
                 before_embedding([record.text for record in changed])

@@ -200,4 +200,46 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   await expect(page.getByRole("table", { name: "How far off the forecasts were" })).toBeVisible();
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
+
+test("the MCP setup command is readable without scrolling sideways", async ({ page }, info) => {
+  await asVisitor(page, info, 7);
+  await page.goto("/mcp-server");
+  const command = page.getByText(/claude mcp add/);
+  await expect(command).toContainText(new URL("/mcp", page.url()).href);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("a long shared question wraps and still opens from the list", async ({ page }, info) => {
+  await asVisitor(page, info, 6);
+  const question = "Which release contains this series? " + "X".repeat(140);
+  await page.route("**/api/answers", route => route.fulfill({
+    json: { answers: [{ id: "shared-example", question, answered_at: "2026-12-14T10:00:00Z" }] },
+  }));
+  await page.goto("/answers");
+  const entry = page.getByRole("link", { name: question });
+  await expect(entry).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await entry.click();
+  await expect(page.getByRole("article", { name: "Answer" })).toBeVisible();
+});
+
+test("Sources keeps the last successful check visible after a failed update", async ({ page }, info) => {
+  await asVisitor(page, info, 12);
+  await page.route("**/api/sources", route => route.fulfill({ json: {
+    last_run: { status: "failed", day: "2026-12-15", finished_at: "2026-12-15T03:31:00Z" },
+    newest_edition: "2026-12", latest_observation: "2026-12-14",
+    observed_through: { NGHHUUS: "2026-12-14", NGWGPUS: "2026-12-04" },
+    sources: [{ id: "ons", publisher: "Office for National Statistics",
+      latest_release: "2026-12-11", collected_through: "2026-12-14" }],
+  } }));
+  await page.goto("/sources");
+  await expect(page.getByRole("status")).toContainText("Nightly update failed");
+  const forecasts = page.getByRole("region", { name: "Forecast data" });
+  await expect(forecasts.getByText("December 2026", { exact: true })).toBeVisible();
+  await expect(forecasts.getByText("4 December 2026", { exact: true })).toBeVisible();
+  await expect(forecasts.getByText("None yet")).toBeVisible();
+  const publisher = page.getByRole("listitem", { name: "Office for National Statistics" });
+  await expect(publisher).toContainText("Latest release: 11 December 2026");
+  await expect(publisher).toContainText("Checked through: 14 December 2026");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });

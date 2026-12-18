@@ -1,3 +1,5 @@
+import "./research.css";
+import { RecordPage } from "./RecordPage";
 import { useState, type FormEvent } from "react";
 import { askQuestion, continueAsk, followRun, type Asked } from "./api";
 import { AnswerView } from "./AnswerView";
@@ -89,9 +91,10 @@ export function App({ retryMs }: { retryMs?: number }) {
   }
 
   return (
-    <main>
-      <h1>Energy and economics research assistant</h1>
-      <p className="intro">Ask about energy and economic releases from EIA, BLS, ONS, the Federal Reserve and Ofgem. Every claim cites its source.</p>
+    <RecordPage
+      title="Energy and economics research assistant"
+      intro="Ask about energy and economic releases from EIA, BLS, ONS, the Federal Reserve and Ofgem. Every claim cites its source."
+    >
       <form onSubmit={submit}>
         <label htmlFor="question">Your question</label>
         <textarea id="question" rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} />
@@ -122,6 +125,6 @@ export function App({ retryMs }: { retryMs?: number }) {
       )}
       {!asked && <WorkedExample />}
       <HowItWorks />
-    </main>
+    </RecordPage>
   );
 }

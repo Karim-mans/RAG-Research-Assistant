@@ -8,6 +8,7 @@ from scripts.ingestion.sections import source_location
 from scripts.retrieval import refs
 from scripts.security_patterns import evidence_for_model, redact_pii
 
+from .figures import FIGURE_TYPE
 from .objects import CitedAnswer
 
 # The line that states what the answer could not support. Review reads it to decide whether to investigate.
@@ -173,7 +174,7 @@ def verified_source(citation, statement, evidence, page_tables=None):
         if moved:
             citation.ref, citation.quote = moved
             source, kind = tables[citation.ref], "pdf_table"
-    if needs_cells and kind not in {"pdf_table", "workbook_cells", "html_table"}:
+    if needs_cells and kind not in {"pdf_table", "workbook_cells", "html_table", FIGURE_TYPE}:
         raise ValueError("Cite a verified table row or workbook cells for a table value.")
     return source
 
@@ -221,10 +222,16 @@ def screened(cited):
     return CitedAnswer(claims, redact_pii(cited.gap) if cited.gap else None, sources)
 
 
+def claim_line(claim):
+    """A claim's statement and its refs; a claim of an investigation starts with its label (figures.label_claims)."""
+    label = f"{claim['label']}: " if claim.get("label") else ""
+    refs_text = " ".join(f"[{ref}]" for ref in dict.fromkeys(c["ref"] for c in claim["citations"]))
+    return f"{label}{claim['statement']} {refs_text}"
+
+
 def render_body(cited):
     """The claims, each followed by its refs, and the evidence gap line; no source list."""
-    lines = [claim["statement"] + " " + " ".join(f"[{ref}]" for ref in dict.fromkeys(c["ref"] for c in claim["citations"]))
-             for claim in cited.claims] or [INSUFFICIENT]
+    lines = [claim_line(claim) for claim in cited.claims] or [INSUFFICIENT]
     if cited.gap:
         lines.append(EVIDENCE_GAP + cited.gap)
     return "\n".join(lines)
