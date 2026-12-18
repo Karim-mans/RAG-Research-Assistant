@@ -867,6 +867,46 @@ class AttachmentDailyTest(unittest.TestCase):
             ingestion_cli.refresh("ofgem", None, TODAY, mac)
         self.assertEqual(parse.call_count, 4)  # one native and one OCR page per report, once each
 
+    def test_ofgem_rereads_only_recent_announcements_files_but_still_finds_new_links_on_older_ones(self):
+        from openpyxl import Workbook
+
+        listing = "energy-price-cap-default-tariff-levels"
+        book = Workbook()
+        book.active.append(["Standing charge", 42])
+        stream = io.BytesIO()
+        book.save(stream)
+        page = """<main><h1>Energy price cap</h1><time datetime="{}"></time>
+            <div class="c-wysiwyg"><p>New rates.</p></div></main>"""
+        files = {
+            listing: b"""<section><h2>1 October to 31 December 2026</h2><a href="/old.xlsx">Rate model</a></section>
+                <section><h2>1 January to 31 March 2027</h2><a href="/new.xlsx">Rate model</a></section>""",
+            "changes-energy-price-cap-between-1-october-and-31-december-2026": page.format("2026-08-27").encode(),
+            "changes-energy-price-cap-between-1-january-and-31-march-2027": page.format("2026-11-25").encode(),
+            "sitemap.xml": b"<urlset></urlset>", "old.xlsx": stream.getvalue(), "new.xlsx": stream.getvalue(),
+        }
+        read = []
+
+        def fetch(url):
+            read.append(url.split("/")[-1])
+            return files[url.split("/")[-1]]
+
+        self.enterContext(patch.object(ingestion_cli, "fetch", fetch))
+        ingestion_cli.refresh("ofgem", date(2026, 8, 1), TODAY, self.paths.archive, server=True)
+        self.assertIn("old.xlsx", read)
+        read.clear()
+        files[listing] = files[listing].replace(b'Rate model</a></section>',
+                                                b'Rate model</a><a href="/late.xlsx">Breakdown</a></section>', 1)
+        files["late.xlsx"] = stream.getvalue()
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_refresh_state VALUES ('ofgem', ?) ON CONFLICT(source_id) "
+                       "DO UPDATE SET through_date=excluded.through_date", (TODAY.isoformat(),))
+        ingestion_cli.refresh("ofgem", None, date(2026, 12, 20), self.paths.archive, server=True)
+        # Three months after its announcement a saved file is not downloaded again; a new link still is, and the
+        # recent announcement's files are reread in case one was replaced at its URL.
+        self.assertNotIn("old.xlsx", read)
+        self.assertIn("late.xlsx", read)
+        self.assertIn("new.xlsx", read)
+
 
 class NewDailySourcesTest(unittest.TestCase):
     """The Bank of England Database and the Commons Library run with their real collectors on saved pages, through

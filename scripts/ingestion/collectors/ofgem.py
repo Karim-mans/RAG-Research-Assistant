@@ -40,11 +40,17 @@ def announcement(page, url, kind, start, end):
     return doc
 
 
+# How long after its announcement a saved file is downloaded again to catch a replacement at the same URL. Older
+# announcements are still read nightly for new links, but their saved files are not fetched again.
+REPLACEMENT_DAYS = 60
+
+
 def collect(run):
     archive = endpoints("ofgem")["Backfill rate files"]
     page = parse_html(run.read(archive))
     saved = set(run.db.execute(
         "SELECT url, sha256 FROM source_assets WHERE source_id='ofgem'"))
+    saved_urls = {url for url, _ in saved}
     announced = set(run.db.execute(
         "SELECT canonical_url, published_on FROM document_metadata "
         "WHERE source_id='ofgem' AND document_type='cap_announcement'"))
@@ -78,6 +84,8 @@ def collect(run):
             asset_url = urljoin(archive, link.get("href"))
             name = Path(unquote(urlsplit(asset_url).path)).name
             if Path(name).suffix.lower() not in {".pdf", ".xlsx"}:
+                continue
+            if late and asset_url in saved_urls and (run.until - day).days > REPLACEMENT_DAYS:
                 continue
             # A model can be replaced at the same URL. Keep each revision once.
             data = run.read(asset_url)
