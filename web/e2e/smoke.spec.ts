@@ -151,7 +151,7 @@ test("a visitor reaches every finished page through the navigation, on a phone t
       await expect(menu).toBeHidden();
     }
     await navigation.getByRole("link", { name: tab.label }).click();
-    await expect(page).toHaveURL(new URL(tab.path, page.url()).href);
+    await expect.poll(() => new URL(page.url()).pathname).toBe(tab.path);
     await expect(navigation.getByRole("link", { name: tab.label, includeHidden: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByRole("contentinfo")).toContainText("Not financial advice.");
@@ -179,6 +179,7 @@ test("the chart prototype answers taps and the edition timeline", async ({ page 
 });
 
 test("the Forecast Explorer opens on the newest edition, overlays another, narrows the years and reveals what happened", async ({ page }, info) => {
+  if (info.project.name === "phone") await page.setViewportSize({ width: 375, height: 812 });
   await asVisitor(page, info, 7);
   await page.goto("/forecasts");
   await expect(page.getByRole("group", { name: "April 2026 edition, Henry Hub natural gas spot price, dollars per million Btu" })).toBeVisible();
@@ -198,6 +199,10 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   await expect(page.getByRole("img", { name: /^Outcome for March 2026: .*, as the April 2026 edition records it/ })).toBeAttached();
   await expect(page.getByRole("img", { name: /^Latest observation, .*, provisional$/ })).toBeAttached();
   await expect(page.getByRole("table", { name: "How far off the forecasts were" })).toBeVisible();
+  const accuracy = page.getByRole("region", { name: "Forecast accuracy" });
+  await expect(accuracy).toContainText("44.3 Bcf too high");
+  await accuracy.getByLabel("Score accuracy against").selectOption({ label: "First-reported outcome" });
+  await expect(accuracy).toContainText("3 distinct months");
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
@@ -243,4 +248,123 @@ test("Sources keeps the last successful check visible after a failed update", as
   await expect(publisher).toContainText("Latest release: 11 December 2026");
   await expect(publisher).toContainText("Checked through: 14 December 2026");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("a shared Explorer link reopens the same workbook cells and hides later evidence on rewind", async ({ page, context }, info) => {
+  await asVisitor(page, info, 8);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/forecasts");
+  await page.getByRole("combobox", { name: "Edition", exact: true }).selectOption("2026-03");
+  await page.getByRole("button", { name: /^March 2026: .*forecast/ }).click();
+  await page.getByLabel("Reveal what happened").check();
+  await page.getByRole("button", { name: "Copy view link" }).click();
+  await expect(page.getByRole("status")).toContainText("Link copied");
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  expect(url).toBe(page.url());
+  await page.goto("about:blank");
+  await page.goto(url);
+  const details = page.getByRole("region", { name: "Point details" });
+  await expect(details).toContainText("mar26_base.xlsx · 2tab!Q8");
+  await expect(details).toContainText("apr26_base.xlsx · 2tab!Q8");
+  await page.getByRole("combobox", { name: "Edition", exact: true }).selectOption("2026-02");
+  await expect(details).toContainText("feb26_base.xlsx");
+  await expect(details).not.toContainText("apr26_base.xlsx");
+  await expect(page.getByLabel("Reveal what happened")).not.toBeChecked();
+  // The layout settles a moment after the edition changes, so wait for the width rather than measuring once.
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("the peak label leaves electricity points underneath it selectable", async ({ page }, info) => {
+  await asVisitor(page, info, 9);
+  await page.goto("/forecasts?series=TSEOTWH&edition=2026-03&from=2026&to=2026&reveal=1");
+  await page.getByRole("button", { name: /^March 2026: .*forecast/ }).click();
+  await expect(page.getByRole("region", { name: "Point details" })).toContainText("March 2026");
+});
+
+test("rewind an edition, check a revision and open its saved evidence", async ({ page }, info) => {
+  await asVisitor(page, info, 10);
+  await page.route("**/api/forecasts/report_2026_03.json", route =>
+    route.fulfill({ json: { "P2209.page-5.1": "Example from March" } }));
+  await page.goto("/forecasts?series=NGHHUUS&from=2026&to=2026&reveal=1");
+  await page.getByRole("slider", { name: "Edition timeline" }).press("ArrowLeft");
+  await expect(page.getByRole("combobox", { name: "Edition", exact: true })).toHaveValue("2026-03");
+  await expect(page.getByLabel("Reveal what happened")).not.toBeChecked();
+  await page.getByRole("button", { name: /Revision · April 2026/ }).click();
+  await expect(page.getByRole("region", { name: "Point details" })).toContainText("feb26_base.xlsx");
+  const passage = page.getByRole("button", { name: "Passage 1 · PDF p. 5" });
+  await passage.click();
+  await expect(page.getByRole("dialog")).toContainText("Example from March");
+  await page.keyboard.press("Escape");
+  await expect(passage).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("a latest change opens its two editions and selected year", async ({ page }, info) => {
+  await asVisitor(page, info, 11);
+  await page.goto("/latest");
+  const move = page.getByRole("article", { name: /Henry Hub.*2027/ });
+  await expect(move).toBeVisible();
+  await expect(page.getByText("No new documents in this run.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  const first = move.getByRole("button", { name: /^January 2027:/ });
+  await first.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(move.getByRole("button", { name: /^February 2027:/ })).toBeFocused();
+  await move.getByRole("link", { name: /Explore both editions/ }).click();
+  await expect(page.getByLabel("Series")).toHaveValue("NGHHUUS");
+  await expect(page.getByLabel("From")).toHaveValue("2027");
+  await expect(page.getByRole("combobox", { name: "To", exact: true })).toHaveValue("2027");
+  await expect(page.getByText(/1 shown/)).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("edition")).toBe("2026-04");
+});
+
+test("a long timeline has intermediate labels and usable report and annual links", async ({ page }, info) => {
+  await asVisitor(page, info, 13);
+  await page.route("**/api/forecasts/index.json", async route => {
+    const response = await route.fetch();
+    if (route.request().method() === "HEAD") return route.fulfill({ response });
+    const index = await response.json();
+    const earlier = Array.from({ length: 19 }, (_, i) => {
+      const edition = new Date(Date.UTC(2024, 5 + i, 1)).toISOString().slice(0, 7);
+      return { ...index.editions[0], edition, released_on: edition + "-01" };
+    });
+    await route.fulfill({ json: { ...index, editions: [...earlier, ...index.editions] } });
+  });
+  await page.goto("/forecasts");
+  await expect(page.getByText("23 of 23")).toBeVisible();
+  const ticks = page.locator(".track-label[aria-hidden] span:visible");
+  expect(await ticks.count()).toBeGreaterThan(2);
+  const boxes = await ticks.evaluateAll(elements => elements.map(el => el.getBoundingClientRect()));
+  boxes.slice(1).forEach((box, i) => expect(box.left).toBeGreaterThanOrEqual(boxes[i].right));
+  const report = page.getByRole("link", { name: "April 2026 report" });
+  expect(await report.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  await page.getByText("Yearly figures").click();
+  await page.getByText("Show 2026 workbook cells").click();
+  await expect(page.getByText(/2tab!O8/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("a revision and its follow-up use the same checked cells and cutoff on the shared page", async ({ page }, info) => {
+  await asVisitor(page, info, 14);
+  await page.goto("/forecasts?point=2026-04");
+  const inquiry = page.getByRole("region", { name: "Investigation" });
+  await inquiry.getByRole("button", { name: "Investigate this change" }).click();
+  await expect(inquiry.getByText("Reading the question")).toBeVisible();
+  const link = inquiry.getByRole("link", { name: "Link to this answer" });
+  await expect(link).toBeVisible();
+  const original = await link.getAttribute("href");
+  await expect(inquiry).toContainText("Using documents up to 7 April 2026");
+  await expect(inquiry.getByRole("region", { name: "Feedback" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await inquiry.getByLabel("Follow-up question").fill("Did storage matter?");
+  await inquiry.getByRole("button", { name: "Ask follow-up" }).click();
+  await expect(link).not.toHaveAttribute("href", original!);
+  await link.click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Did storage matter?");
+  const answer = page.getByRole("article", { name: "Answer" });
+  await expect(answer).toContainText("Using documents up to 7 April 2026");
+  await expect(answer.getByRole("link", { name: /2tab!R8/ })).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(answer.getByRole("button", { name: "Show in passage" })).toBeVisible();
 });

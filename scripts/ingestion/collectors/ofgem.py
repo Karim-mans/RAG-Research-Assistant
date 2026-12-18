@@ -1,6 +1,7 @@
 """Ofgem quarterly cap announcements, press releases, PDFs and rate models."""
 
 from datetime import date, datetime
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import re
@@ -39,9 +40,20 @@ def announcement(page, url, kind, start, end):
     return doc
 
 
+# How long after its announcement a saved file is downloaded again to catch a replacement at the same URL. Older
+# announcements are still read nightly for new links, but their saved files are not fetched again.
+REPLACEMENT_DAYS = 60
+
+
 def collect(run):
     archive = endpoints("ofgem")["Backfill rate files"]
     page = parse_html(run.read(archive))
+    saved = set(run.db.execute(
+        "SELECT url, sha256 FROM source_assets WHERE source_id='ofgem'"))
+    saved_urls = {url for url, _ in saved}
+    announced = set(run.db.execute(
+        "SELECT canonical_url, published_on FROM document_metadata "
+        "WHERE source_id='ofgem' AND document_type='cap_announcement'"))
     published = {}
     sections = 0
     for section in page.xpath("//section[.//h2]"):
@@ -59,18 +71,33 @@ def collect(run):
         raw = run.read(url)
         doc = announcement(parse_html(raw), url, "cap_announcement", start, end)
         day = date.fromisoformat(doc["published_on"])
-        if not run.includes(day):
+        # The rate archive can gain new attachments after the announcement leaves the resume window.
+        late = day < run.since
+        if late and (not run.reconcile_since or day < run.reconcile_since):
             continue
-        run.save(doc, raw)
-        published[day] = (start, end, url)
+        if day > run.until:
+            continue
+        if not late:
+            run.save(doc, raw)
+            published[day] = (start, end, url)
         for link in section.xpath(".//a[@href]"):
             asset_url = urljoin(archive, link.get("href"))
             name = Path(unquote(urlsplit(asset_url).path)).name
             if Path(name).suffix.lower() not in {".pdf", ".xlsx"}:
                 continue
+            if late and asset_url in saved_urls and (run.until - day).days > REPLACEMENT_DAYS:
+                continue
+            # A model can be replaced at the same URL. Keep each revision once.
             data = run.read(asset_url)
+            identity = (asset_url, sha256(data).hexdigest())
+            if identity in saved:
+                continue
             metadata = {"effective_from": str(start), "effective_through": str(end),
                         "archive_label": clean_text(link), "published_on": str(day)}
+            # A late file was not necessarily public on announcement day. Keep its provenance
+            # without making it eligible for a historical cutoff on that unverified date.
+            if late or (url, str(day)) in announced:
+                metadata["announced_on"] = metadata.pop("published_on")
             if name.lower().endswith(".xlsx"):
                 with ZipFile(BytesIO(data)) as book:
                     if "xl/workbook.xml" not in book.namelist() or book.testzip():
@@ -81,6 +108,7 @@ def collect(run):
                     raise ValueError(f"Expected Ofgem PDF: {asset_url}")
                 kind = "pdf"
             run.asset("ofgem", kind, asset_url, data, Path("research_sources/ofgem") / str(start), name, **metadata)
+            saved.add(identity)
     if not sections:
         raise ValueError(f"No cap periods found at {archive}")
     if not published:

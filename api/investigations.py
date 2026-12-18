@@ -8,6 +8,7 @@ it but collected since (or a changed copy of one) does.
 
 from dataclasses import astuple, dataclass
 from hashlib import sha256
+from functools import lru_cache
 import json
 import logging
 import os
@@ -70,14 +71,31 @@ def searched_publishers(run):
 
 def document_set(index, cutoff, publishers):
     """A digest of the documents the index serves from these publishers (None: all) published on or before the cutoff,
-    each by its snapshot, which changes with its content; None when the index has no passage catalog to read."""
+    each by its snapshot, which changes with its content; None when the index has no passage catalog to read.
+
+    Remembered per catalog (by its generation, size and modification time), served publishers, cutoff and publishers: a reused
+    explanation is then a lookup, not a scan of every release. Only short digests are kept."""
     if not index.keywords.is_file():
         return None
-    with open_catalog(index.keywords) as (_, db):
+    generation = index.keywords.read_text().strip()
+    catalog = index.keywords.parent / generation / "passages.sqlite3"
+    return _document_set(index.keywords, (generation, *file_stamp(catalog)), index.publishers, cutoff,
+                         None if publishers is None else tuple(publishers))
+
+
+def file_stamp(path):
+    """A SQLite file's size and modification time with its write-ahead log's, which change when it is written."""
+    wal = path.with_name(path.name + "-wal")
+    return tuple((s.st_size, s.st_mtime_ns) for s in (path.stat(), *([wal.stat()] if wal.exists() else [])))
+
+
+@lru_cache(maxsize=256)
+def _document_set(keywords, _stamp, served, cutoff, publishers):
+    with open_catalog(keywords) as (_, db):
         rows = db.execute("SELECT source_id, snapshot_id FROM releases WHERE published_on <= ? "
                           "ORDER BY source_id, snapshot_id", (cutoff,)).fetchall()
     kept = [f"{source}:{snapshot}" for source, snapshot in rows
-            if serves(index.publishers, source) and (publishers is None or source in publishers)]
+            if serves(served, source) and (publishers is None or source in publishers)]
     return sha256("\n".join(kept).encode()).hexdigest()
 
 

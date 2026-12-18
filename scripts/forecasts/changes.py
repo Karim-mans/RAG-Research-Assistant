@@ -30,6 +30,14 @@ def read_values(db):
             in db.execute("SELECT * FROM forecast_values")}
 
 
+def read_value(db, series_id, edition, period):
+    """One forecast value with its kind and cell, or None: a primary-key lookup, for callers that need one cell and
+    not the whole table."""
+    row = db.execute("SELECT value, kind, snapshot_id, file_name, sheet, cell FROM forecast_values "
+                     "WHERE series_id = ? AND edition = ? AND target_period = ?", (series_id, edition, period)).fetchone()
+    return None if row is None else dict(zip(("value", "kind", "snapshot_id", "file_name", "sheet", "cell"), row))
+
+
 def kind_of_change(old, new):
     kind = KINDS.get((old["kind"], new["kind"]))
     if kind is None:  # the newer edition forecasts a month the older recorded as history

@@ -1,0 +1,30 @@
+import { dayName, monthName } from "../chart/model";
+import type { Outcome as ChartOutcome } from "../chart/types";
+import type { ForecastIndex, ForecastSeriesFile } from "./types";
+
+// Says in words which edition each shown outcome comes from, so the red line is labelled without hovering.
+export function RevealNote({ outcomes, observed }: { outcomes: ChartOutcome[]; observed: boolean }) {
+  const editions = [...new Set(outcomes.map((o) => o.edition))].sort().map((e) => monthName(e));
+  const recorded = editions.length === 1
+    ? `the ${editions[0]} edition records it`
+    : `the newest edition to record it gives it (${editions[0]} to ${editions[editions.length - 1]})`;
+  const corrected = outcomes.filter((o) => o.firstReported).length;
+  return (
+    <p className="reveal-note">
+      {editions.length > 0 && `What happened is each month as ${recorded}.`}
+      {corrected > 0 && ` ${corrected === 1 ? "One month was" : `${corrected} months were`} first reported with another value; a forecast of such a month is scored against both.`}
+      {observed && " Latest observations from EIA’s data API are provisional and are not scored."}
+    </p>
+  );
+}
+
+export function DataStamp({ index, file }: { index: ForecastIndex; file: ForecastSeriesFile }) {
+  const newest = index.editions.find((e) => e.edition === file.updated.edition);
+  const edition = file.updated.edition ? ` from the ${monthName(file.updated.edition)} edition` : "";
+  const released = newest ? ` (released ${dayName(newest.released_on)})` : "";
+  return (
+    <p className="data-stamp">
+      {`Data built ${dayName(index.built_at.slice(0, 10))}, ${index.built_at.slice(11, 16)} UTC,${edition}${released}.`}
+    </p>
+  );
+}

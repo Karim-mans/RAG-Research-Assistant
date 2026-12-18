@@ -125,8 +125,9 @@ def prepared_files(db):
 
 
 def unprepared_files(db):
-    """Count registered files without a current snapshot. Reads no files, so a legacy unversioned PDF counts as prepared."""
-    from .pdf import PAGE_TEXT_VERSION
+    """Count registered files without a current snapshot. Reads no files, so a legacy unversioned PDF counts as prepared,
+    and so does one whose OCR was deferred: its native text is in the corpus."""
+    from .pdf import OCR_DEFERRED_VERSION, PAGE_TEXT_VERSION
 
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_assets'").fetchone():
         return 0
@@ -134,12 +135,27 @@ def unprepared_files(db):
     count = 0
     for row in db.execute("SELECT source_id, url, sha256 FROM source_assets WHERE kind!='archive'"):
         prior = prepared.get(file_id(*row))
-        count += prior is None or prior[1] not in (None, PAGE_TEXT_VERSION)
+        count += prior is None or prior[1] not in (None, PAGE_TEXT_VERSION, OCR_DEFERRED_VERSION)
     return count
 
 
-def prepare_files(db, data_dir):
-    """Create a citable snapshot for each registered file revision that does not have a current one."""
+def _keep_published_pages(db, snapshot, page_text):
+    """A page whose native text is already published keeps it, since a served passage may not change its text under
+    the same ID; OCR text only fills the pages that had none."""
+    (saved,) = db.execute("SELECT coalesce(document_json->'$.metadata.pdf_pages', document_json->'$.paragraphs') "
+                          "FROM snapshots WHERE id=?", (snapshot,)).fetchone()
+    saved = json.loads(saved or "[]")
+    if len(saved) != len(page_text):
+        raise ValueError(f"Snapshot {snapshot} has {len(saved)} pages, its PDF {len(page_text)}")
+    return [old if old.strip() else new for old, new in zip(saved, page_text)]
+
+
+def prepare_files(db, data_dir, *, native_only=()):
+    """Create a citable snapshot for each registered file revision that does not have a current one.
+
+    A source in native_only is read without OCR: pages that need it keep their native text and the snapshot is marked
+    OCR_DEFERRED_VERSION, so a later run that may OCR (the Mac's) prepares it again from the PDF saved in the snapshot.
+    """
     if schema_version(db) < SCHEMA_VERSION:
         raise ValueError("Run uv run python -m scripts.ingestion --migrate-metadata before preparing source files.")
     from . import pdf
@@ -150,14 +166,19 @@ def prepare_files(db, data_dir):
     for asset in source_files(db):
         document_id = file_id(asset.source, asset.url, asset.digest)
         prior = previous.get(document_id)
-        if document_id in seen or (prior and prior[1] == pdf.PAGE_TEXT_VERSION):
+        done = {pdf.PAGE_TEXT_VERSION} | ({pdf.OCR_DEFERRED_VERSION} if asset.source in native_only else set())
+        if document_id in seen or (prior and prior[1] in done):
             continue
         seen.add(document_id)
         path = asset_path(asset.path, data_dir)
         if prior and not path.exists():
-            # Prepared where the file was downloaded (the Mac); the server's archive has the snapshot, not the file.
-            continue
-        raw = path.read_bytes()
+            if prior[1] != pdf.OCR_DEFERRED_VERSION:
+                # Prepared where the file was downloaded (the Mac); the server's archive has the snapshot, not the file.
+                continue
+            # Downloaded on the server, whose archive travels without its files: the snapshot holds the PDF.
+            raw = db.execute("SELECT raw_html FROM snapshots WHERE id=?", (prior[0],)).fetchone()[0]
+        else:
+            raw = path.read_bytes()
         if sha256(raw).hexdigest() != asset.digest:
             raise ValueError(f"Checksum mismatch for {asset.url}")
         meta = asset.metadata
@@ -167,11 +188,15 @@ def prepare_files(db, data_dir):
                     "published_at_source": None, "original_file": str(path),
                     "source_sha256": asset.digest, "publisher_url": meta.get("publisher_url")}
         if raw.startswith(b"%PDF"):
-            pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir)
+            pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir, allow_ocr=asset.source not in native_only)
             page_text = [p["text"] for p in pages]
-            page_meta = {"pdf_text_version": pdf.PAGE_TEXT_VERSION, "pdf_url": asset.url,
+            if prior and prior[1] == pdf.OCR_DEFERRED_VERSION:
+                page_text = _keep_published_pages(db, prior[0], page_text)
+            deferred = any(p["method"] == "deferred" for p in pages)
+            page_meta = {"pdf_text_version": pdf.OCR_DEFERRED_VERSION if deferred else pdf.PAGE_TEXT_VERSION,
+                         "pdf_url": asset.url,
                          "source_sha256": asset.digest, "page_text_file": str(parsed_path),
-                         "ocr_pages": [i for i, p in enumerate(pages, 1) if p["method"] == "ocr"]}
+                         "ocr_pages": [i for i, p in enumerate(pages, 1) if p["method"] in ("ocr", "deferred")]}
             # Preserve the old body, hash and citation offsets when upgrading an existing snapshot.
             with db:
                 if prior:

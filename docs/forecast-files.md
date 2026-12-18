@@ -47,7 +47,7 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 ## Report passages
 
-`python -m scripts.forecasts --find-passages CACHE` searches each edition's report once per series with the Explorer's own selection (`scripts/forecasts/passages.py`), which leaves the research agent's search policy unchanged. It takes hybrid candidates (keyword and vector) limited to the publisher and to that edition's report snapshots: its PDF and notices, never its workbook or another edition. Table passages, and passages that never use the series' words (a regular expression per series, beside its query), are dropped before ranking; the rest are ranked by the reranker on the series' query and the best five kept. An edition whose report has nothing about the series keeps no passage rather than an unrelated one. The results go into the cache file and are reused until the edition's report passages (their IDs and text) or the selection settings (a series' query or words, the pool, models, counts) change; a changed series' settings search that series again and no other, and a rerun with unchanged inputs makes no paid call. Without `--paid` the command only prints what the searches still to make would cost at most: one rerank search and one query embedding each, about $0.0025 per search. After a paid run it prints the spend, keeping what the gateway reported, what was priced from usage Cohere and OpenAI reported, and calls that reported nothing apart. `--files DIR --passages CACHE` then lists them in the files, with no search. Passage refs are the archive's own (`P<snapshot>.<position>`). The site's current citation viewer reads only passages a saved run cited, so showing their text needs a way to read a passage by its ref.
+`python -m scripts.forecasts --find-passages CACHE` searches each edition's report once per series with the Explorer's own selection (`scripts/forecasts/passages.py`), which leaves the research agent's search policy unchanged. It takes hybrid candidates (keyword and vector) limited to the publisher and to that edition's report snapshots: its PDF and notices, never its workbook or another edition. Table passages, and passages that never use the series' words (a regular expression per series, beside its query), are dropped before ranking; the rest are ranked by the reranker on the series' query and the best five kept. An edition whose report has nothing about the series keeps no passage rather than an unrelated one. The results go into the cache file and are reused until the edition's report passages (their IDs and text) or the selection settings (a series' query or words, the pool, models, counts) change; a changed series' settings search that series again and no other, and a rerun with unchanged inputs makes no paid call. Without `--paid` the command only prints what the searches still to make would cost at most: one rerank search and one query embedding each, about $0.0025 per search. After a paid run it prints the spend, keeping what the gateway reported, what was priced from usage Cohere and OpenAI reported, and calls that reported nothing apart. `--files DIR --passages CACHE` then lists them in the files, with no search. Passage refs are the archive's own (`P<snapshot>.<position>`). The build reads the matching keyword catalog (override with `--index-archive`) and saves screened text keyed by selected ref in `report_YYYY_MM.json` per edition with selections. Serve these files beside the series under `/api/forecasts/`. The viewer requests one file on demand and retains the original link if text is unavailable.
 
 ## The check
 
@@ -62,3 +62,104 @@ The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`
 ## Fixtures
 
 `web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
+
+## Latest changes number cards
+
+The nightly run writes `cards.json` after checking the series files and before hashing the staged directory.
+GET and HEAD use `/api/forecasts/cards.json`. Older releases without cards return 404. A quiet edition has an
+empty `cards` array. A failed write stops the switch. The standalone workbook export does not assign freshness.
+
+The `steo-cards/1` payload carries `built_at`, `newest_edition` and `cards`. The newest published edition is
+compared with its predecessor in edition order for its own year and the next. Each complete yearly change retains
+the series rule, old and new figures and the revision, realisation and correction split. The signed percentage
+uses the absolute previous value as denominator. A zero denominator has no card. The threshold is strictly
+above 2% in magnitude before rounding, calculated from the workbook cells. Ties sort by series ID then year.
+
+Each card includes both monthly lines with workbook links and cell references, a headline, an Explorer path
+and an optional explanation reference. The ID hashes the displayed evidence and metadata before adding the
+badge and explanation. The explanation provider must check its own cutoff, prompt, model and evidence freshness.
+An edition and release date absent from the last active index earn a new_today badge for one successful run.
+The first build without a prior index is unbadged. An unchanged release date on the same edition earns no new badge.
+
+## New documents
+
+The daily build writes `documents.json` in the same staged directory as the number cards, including when
+there are no STEO workbooks. GET and HEAD use `/api/forecasts/documents.json`. An older bundle may return 404.
+The Explorer availability probe still uses `index.json`. Document cards do not enable the Explorer.
+
+The `new-documents/1` payload names the run day in `collected_on` and groups `publishers` in registry order.
+Each group includes `id`, `publisher`, `licence`, `credit` and `documents`. Each document has `title`, `url`,
+nullable `published_on` and nullable `summary`. Label EIA news summaries as AI-generated and render fields as
+plain text. Show the publisher credit. A null publication date means unknown. Use the file date for the badge
+so that an older bundle after a failed switch never claims to be today's news.
+
+Eligibility uses the UTC retrieval date in the checked public catalog. A late collection can have an older
+publication date. Same-day retries retain those documents. On a quiet new day the publisher array is empty.
+Multiple passages produce one card per document, with the highest snapshot ID winning within the day.
+There is no separate generation call. The nightly forecasts step records the count under `detail.documents`.
+
+## Latest changes
+
+The site shows /latest in navigation when a HEAD request for documents.json succeeds.
+The two feeds load independently. Each chart is restricted to the card year. Selecting a point
+changes the Inspect link. Explore both editions keeps the annual comparison.
+
+The optional investigation field is a monthly request containing series_id, from_edition,
+to_edition, kind and target_period, with the expected_cutoff and the two expected_cells the card was built from,
+so the API turns it away (409) if the archive now holds different figures. It selects the largest absolute monthly contribution
+(earliest on ties, December for storage). It does not change the card ID. A monthly explanation
+should never be interpreted as the reason for the whole annual move.
+
+For prepared explanations, explanation_ref must identify a public shared answer for the exact monthly investigation on the card. The client reads
+the first claim and links to the full answer. When no usable answer exists it can offer an explicit
+monthly investigation if cards.json carries X-Investigations: available. The server sets that
+header when the POST route is registered. Page loads never start investigations. A card's live investigation uses
+the Explorer's investigation panel: the same notice that a new run uses a daily question, progress steps, and the
+server's own message when a request is refused, a run fails or the archive has no explanation.
+
+A visitor may send six investigation or follow-up requests a minute; the seventh is refused (429, with
+Retry-After) before the archive is read. Saved explanations and unknown changes use no daily question, so this
+limit is what bounds them.
+
+## Forecast dates on Sources
+
+GET /api/sources adds three top-level fields alongside sources and last_run.
+
+| Field | Meaning |
+|---|---|
+| `newest_edition` | The served index's publication-order choice of STEO edition (YYYY-MM), or null. |
+| `latest_observation` | Most recent observed day in any served series (YYYY-MM-DD), or null. |
+| `observed_through` | Series codes mapped to their latest observed days. Missing series have no current observation in the index. |
+
+Use each series' date when labelling Henry Hub, Brent and weekly storage. A recent price
+cannot establish how current storage is. Observations cover only periods beyond STEO
+history. Collection checkpoints and the last run's finish time are separate.
+
+The API reads the small index once when it opens the public bundle. An already-running
+process keeps its own dates across a switch. After a restart the dates reflect the
+newly selected bundle, including a rollback. If the index is unavailable or invalid,
+or the deployment does not serve STEO, the dates are null and the map is empty.
+
+### Investigating an Explorer point
+
+The index response advertises `X-Investigations: follow-up` on servers that support this flow.
+Opening the chart reads files only. A visitor chooses a change, or reveals outcomes and chooses an error.
+The page posts its monthly identifiers, expected cutoff and the two displayed cells to `/api/investigations`.
+The server derives the facts and search limit from the archive. If a displayed date, workbook, sheet, cell
+or value disagrees, it returns 409 before reuse or admission. Reload the chart before trying again.
+Identifier-only requests from older clients remain supported.
+
+An investigation is accepted only for a change the served Explorer files list (`api/served_forecasts.py`), with
+the same two cells, values and release dates as the archive gives. A night whose Explorer build failed serves the
+new index with the previous files while the archive holds the new values: until the files are rebuilt, a change
+they do not list is refused (404), and one they list with other figures is refused as outdated (409), so no run
+states, and no saved explanation is reused for, figures the page does not show. A site serving no forecast files
+investigates nothing.
+
+For a follow-up, post the same context and a trimmed question of 1–500 characters to
+`/api/investigations/follow-up`. Each follow-up uses normal question admission and starts a separate run
+without previous answers. It never replaces the reusable explanation. Answers can appear in the public list.
+The tab remembers the investigation's run ID per displayed pair in session storage when available, and the last
+follow-up's apart, so a follow-up never replaces the investigation it follows. Resume reads the existing event
+stream without starting another question; while an investigation can be resumed, the page offers Resume
+instead of starting a new one. Closing the tab can clear that shortcut.

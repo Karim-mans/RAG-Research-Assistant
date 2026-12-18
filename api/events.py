@@ -410,7 +410,7 @@ def read_only_freshness(path: Path) -> tuple[dict | None, dict[str, str]]:
         last = db.execute("SELECT day, ended_at, status FROM ingestion_runs WHERE status != 'busy' "
                           "ORDER BY id DESC LIMIT 1").fetchone()
         coverages = [json.loads(text) for (text,) in db.execute(
-            "SELECT coverage FROM ingestion_runs WHERE status = 'succeeded' AND coverage IS NOT NULL "
+            "SELECT coverage FROM ingestion_runs WHERE status IN ('succeeded', 'partial') AND coverage IS NOT NULL "
             "ORDER BY id DESC")]
     finally:
         db.close()

@@ -80,6 +80,36 @@ test("says so when the forecast files cannot be read", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("The forecast data is not available yet.");
 });
 
+test("a series whose file cannot be read says so and leaves the other series reachable", async () => {
+  const load = (name: string) => name === "BREPUUS.json" ? Promise.reject(new Error("404")) : fromFixtures(name);
+  render(<ForecastExplorerPage load={load} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Brent crude oil spot price");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Brent crude oil spot price is not available yet.");
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Henry Hub natural gas spot price");
+  expect(await chart()).toHaveAccessibleName(/^April 2026 edition, Henry Hub/);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("stepping through editions keeps the earlier editions chosen for comparison", async () => {
+  window.history.replaceState(null, "", "/forecasts?overlays=2026-01,2026-03");
+  try {
+    render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    expect(screen.getAllByRole("img", { name: /^Forecast of the / })).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+    expect(await chart()).toHaveAccessibleName(/^March 2026 edition/);
+    // March itself is now in focus, so only January can still be drawn behind it.
+    expect(screen.getAllByRole("img", { name: /^Forecast of the / }).map(line => line.getAttribute("aria-label")))
+      .toEqual(["Forecast of the January 2026 edition"]);
+    await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
+    expect(screen.getAllByRole("img", { name: /^Forecast of the / })).toHaveLength(2);
+    expect(location.search).toContain("overlays=2026-01%2C2026-03");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 test("a tapped point's value goes when the years chosen leave it out", async () => {
   render(<ForecastExplorerPage load={fromFixtures} />);
   await chart();
@@ -157,4 +187,288 @@ test("a forecast whose first-reported outcome differs shows its error against bo
       "−$0.01 (−0.4%); against first reported +$0.24 (+6.3%)",
     ],
   ]);
+});
+
+test("point details show the first-reported working only when that outcome's value differs", async () => {
+  window.history.replaceState(null, "", "/forecasts?edition=2026-01&point=2026-01&reveal=1");
+  try {
+    const first = render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    // First reported in the February edition with the same value as the latest: one working is enough.
+    const panel = screen.getByRole("region", { name: "Point details" });
+    expect(panel).toHaveTextContent("Latest outcome · April 2026 edition");
+    expect(panel).not.toHaveTextContent("First-reported outcome");
+    first.unmount();
+    const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+    file.outcomes.find(o => o.period === "2026-01")!.first_reported.value = 4.0;
+    render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
+    await chart();
+    expect(screen.getByRole("region", { name: "Point details" })).toHaveTextContent("First-reported outcome · February 2026 edition");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+test("reveal shows archive accuracy with month coverage, even when no drawn forecast has an outcome", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  const reveal = screen.getByRole("checkbox", { name: "Reveal what happened" });
+  const accuracy = () => screen.queryByRole("region", { name: "Forecast accuracy" });
+  expect(accuracy()).toBeNull();
+  await userEvent.click(reveal);
+  const panel = accuracy();
+  expect(panel).toHaveTextContent("0–3 months ahead");
+  expect(panel).toHaveTextContent("$0.06 too high");
+  expect(panel).toHaveTextContent("1.5%");
+  expect(panel).toHaveTextContent("6 forecasts from 3 editions");
+  expect(panel).toHaveTextContent("3 distinct months");
+  expect(panel).toHaveTextContent("Jan 2026 to Mar 2026");
+  expect(panel).toHaveTextContent("Limited coverage");
+  expect(screen.getAllByText("No forecasts scored yet")).toHaveLength(3);
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2027");
+  expect(accuracy()).toHaveTextContent("Jan 2026 to Mar 2026");
+  await userEvent.click(reveal);
+  expect(accuracy()).toBeNull();
+});
+
+test("switching the outcome changes the scores and explains missing percentages and different months", async () => {
+  const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+  const [near, middle] = file.accuracy.first_reported;
+  Object.assign(near, { mean_error: -0.35, mean_absolute_percentage_error: 22, percentage_count: 5,
+    periods_differ_between_bands: true });
+  Object.assign(middle, { count: 1, editions: 1, target_periods: 1, evaluation_period: { from: "2026-04", through: "2026-04" },
+    mean_error: 0, periods_differ_between_bands: true });
+  render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
+  await chart();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Reveal what happened" }));
+  const basis = screen.getByLabelText("Score accuracy against");
+  expect(basis).toHaveDisplayValue("Latest outcome");
+  await userEvent.selectOptions(basis, "First-reported outcome");
+  const panel = screen.getByRole("region", { name: "Forecast accuracy" });
+  expect(panel).toHaveTextContent("$0.35 too low");
+  expect(panel).toHaveTextContent("22.0%");
+  expect(panel).toHaveTextContent("5 of 6 forecasts");
+  expect(panel).toHaveTextContent("Unavailable");
+  expect(panel).toHaveTextContent("1 forecast from 1 edition");
+  expect(panel).toHaveTextContent(/different target months/);
+  expect(panel).toHaveTextContent(/fewer than 12 distinct months/i);
+  await userEvent.selectOptions(basis, "Latest outcome");
+  expect(panel).not.toHaveTextContent(/different target months/);
+  expect(panel).toHaveTextContent("$0.06 too high");
+});
+
+test("small nonzero errors retain their direction without rounding to zero", async () => {
+  const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+  Object.assign(file.accuracy.latest[0], { mean_error: 0.003, mean_absolute_percentage_error: 0.04 });
+  render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
+  await chart();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Reveal what happened" }));
+  const panel = screen.getByRole("region", { name: "Forecast accuracy" });
+  expect(panel).toHaveTextContent("Less than $0.01 too high");
+  expect(panel).toHaveTextContent("Less than 0.1%");
+});
+
+test("a keyboard selection exposes the original workbook precision and cell, without revealing later outcomes", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  screen.getByRole("button", { name: "April 2026: $3.62, forecast" }).focus();
+  await userEvent.keyboard("{Enter}");
+  const details = screen.getByRole("region", { name: "Point details" });
+  expect(details).toHaveTextContent("April 2026");
+  expect(details).toHaveTextContent("$3.62 · released");
+  expect(details).toHaveTextContent("2tab!R8 · 3.622");
+  expect(screen.getByRole("link", { name: /apr26_base.xlsx/ })).toHaveAttribute(
+    "href", "https://www.eia.gov/outlooks/steo/archives/apr26_base.xlsx");
+  expect(details).not.toHaveTextContent(/outcome|provisional/i);
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(details).toHaveTextContent("2tab!Q8");
+  expect(details).toHaveTextContent("history");
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2027");
+  expect(screen.queryByRole("region", { name: "Point details" })).toBeNull();
+});
+
+describe("shared Explorer views", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  test("reopening a view restores the edition, comparisons, range, selected cell and outcome basis", async () => {
+    window.history.replaceState(null, "", "/forecasts?ref=home#chart");
+    const first = render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    await userEvent.selectOptions(screen.getByLabelText("Edition"), "2026-03");
+    await userEvent.selectOptions(screen.getByLabelText("From"), "2026");
+    await userEvent.selectOptions(screen.getByLabelText("To"), "2026");
+    await userEvent.click(screen.getByText("Compare with other editions"));
+    await userEvent.click(screen.getByRole("checkbox", { name: "January 2026" }));
+    await userEvent.click(screen.getByRole("button", { name: /^March 2026: .*forecast/ }));
+    expect(screen.getByRole("region", { name: "Point details" })).not.toHaveTextContent("apr26_base.xlsx");
+    await userEvent.click(screen.getByLabelText("Reveal what happened"));
+    await userEvent.selectOptions(screen.getByLabelText("Score accuracy against"), "first");
+    expect(location.search).toContain("ref=home");
+    expect(location.hash).toBe("#chart");
+    first.unmount();
+    render(<ForecastExplorerPage load={fromFixtures} />);
+    expect(await chart()).toHaveAccessibleName(/^March 2026 edition/);
+    expect(screen.getByLabelText("From")).toHaveValue("2026");
+    expect(screen.getByLabelText("To")).toHaveValue("2026");
+    expect(screen.getByLabelText("Score accuracy against")).toHaveValue("first");
+    const panel = screen.getByRole("region", { name: "Point details" });
+    expect(panel).toHaveTextContent("mar26_base.xlsx · 2tab!Q8");
+    expect(panel).toHaveTextContent("jan26_base.xlsx · 2tab!Q8");
+    expect(panel).toHaveTextContent("apr26_base.xlsx · 2tab!Q8");
+    expect(panel).toHaveTextContent("3.856 − 3.87 = −0.014");
+  });
+
+  test("invalid fields fall back to valid data without fetching arbitrary file paths", async () => {
+    window.history.replaceState(null, "", "/forecasts?series=../file&edition=bad&overlays=2026-04,bad&from=2027&to=2025&point=bad&reveal=false");
+    const load = vi.fn(fromFixtures);
+    render(<ForecastExplorerPage load={load} />);
+    expect(await chart()).toHaveAccessibleName(/^April 2026 edition/);
+    expect(load.mock.calls).toEqual([["index.json"], ["NGHHUUS.json"]]);
+    expect(screen.getByLabelText("From")).toHaveValue("2025");
+    expect(screen.getByLabelText("To")).toHaveValue("2027");
+    expect(screen.getByLabelText("Reveal what happened")).not.toBeChecked();
+    expect(screen.queryByRole("region", { name: "Point details" })).toBeNull();
+    expect(location.search).not.toMatch(/bad|file|overlays|point/);
+  });
+});
+
+test("a blocked clipboard leaves a link that can be copied manually", async () => {
+  const user = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+  try {
+    render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    await user.click(screen.getByRole("button", { name: "Copy view link" }));
+    expect(await screen.findByRole("link", { name: "Link to this view" })).toHaveAttribute("href", expect.stringContaining("series=NGHHUUS"));
+  } finally {
+    copy.mockRestore();
+  }
+});
+
+test("an earlier forecast is still selectable and shareable when the focus has a gap", async () => {
+  const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+  const newest = file.editions.at(-1)!;
+  newest.values = newest.values.filter(v => v.period !== "2026-04");
+  const load = (name: string) => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name);
+  window.history.replaceState(null, "", "/forecasts?overlays=2026-01");
+  try {
+    const first = render(<ForecastExplorerPage load={load} />);
+    await chart();
+    await userEvent.click(screen.getByRole("button", { name: /^April 2026: .*January 2026/ }));
+    expect(location.search).toContain("point=2026-04");
+    first.unmount();
+    render(<ForecastExplorerPage load={load} />);
+    await chart();
+    const panel = screen.getByRole("region", { name: "Point details" });
+    expect(panel).toHaveTextContent("jan26_base.xlsx · 2tab!R8");
+    expect(panel).not.toHaveTextContent("apr26_base.xlsx");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+test("point details distinguish provisional observations from workbook outcomes", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.click(screen.getByRole("button", { name: /^April 2026: .*forecast/ }));
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  const panel = screen.getByRole("region", { name: "Point details" });
+  await userEvent.click(screen.getByText(/Provisional observations ·/));
+  expect(panel).toHaveTextContent("2 April 2026 · $3.05");
+  expect(panel).toHaveTextContent("natural-gas/pri/fut/data?frequency=daily");
+  expect(panel).not.toHaveTextContent("Forecast minus outcome");
+});
+
+test("the timeline rewinds without hindsight and shows the next edition's three kinds of change", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  const slider = screen.getByRole("slider", { name: "Edition timeline" });
+  slider.focus();
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{ArrowRight}");
+  expect(slider).toHaveAttribute("aria-valuetext", "March 2026, released 10 March 2026");
+  expect(screen.getByLabelText("Reveal what happened")).not.toBeChecked();
+  expect(screen.queryByRole("region", { name: "Forecast accuracy" })).toBeNull();
+  expect(screen.queryByRole("img", { name: /Outcome for/ })).toBeNull();
+  const changes = screen.getByRole("region", { name: "Changes since February 2026" });
+  expect(changes).toHaveTextContent("Revision");
+  expect(changes).toHaveTextContent("Realisation");
+  expect(changes).toHaveTextContent("Correction");
+  await userEvent.click(screen.getByRole("button", { name: /Revision · April 2026/ }));
+  const panel = screen.getByRole("region", { name: "Point details" });
+  expect(panel).toHaveTextContent("3.571 − 3.686 = −0.115");
+  expect(panel).toHaveTextContent("feb26_base.xlsx · 2tab!R8");
+  expect(panel).not.toHaveTextContent("apr26_base.xlsx");
+});
+
+test("an absent edition stays on the timeline and never compares across the gap", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "RTEPGEN_US");
+  await screen.findByRole("group", { name: /Renewable generation/ });
+  await userEvent.selectOptions(screen.getByLabelText("Edition"), "2026-02");
+  expect(screen.getByRole("status")).toHaveTextContent("does not include");
+  expect(screen.queryByRole("group", { name: /edition,/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
+  expect(screen.getByText(/previous edition lacks/)).toBeVisible();
+});
+
+test("a report opens its own saved passage on demand and closes on rewind", async () => {
+  const load = vi.fn((name: string) => name === "report_2026_03.json"
+    ? Promise.resolve({ "P2209.page-5.1": "Example from March", "P2209.page-5.2": "A different paragraph" })
+    : fromFixtures(name));
+  render(<ForecastExplorerPage load={load} />);
+  await chart();
+  await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("link", { name: /March 2026 report/ })).toHaveAttribute(
+    "href", "https://www.eia.gov/outlooks/steo/archives/mar26.pdf");
+  await userEvent.click(screen.getByRole("button", { name: "Passage 1 · PDF p. 5" }));
+  expect(await screen.findByText("Example from March")).toBeVisible();
+  expect(load).toHaveBeenLastCalledWith("report_2026_03.json");
+  expect(screen.queryByText("A different paragraph")).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+  expect(screen.queryByRole("link", { name: /March 2026 report/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Passage 1 · PDF p. 5" }));
+  expect(await screen.findByText(/cannot be shown/)).toBeVisible();
+});
+
+test("rewinding outside the edition's coverage offers a way back to the chart", async () => {
+  const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+  const march = file.editions.find(e => e.edition === "2026-03")!;
+  march.values = march.values.filter(v => v.period < "2027-01");
+  render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2027");
+  await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+  expect(screen.getByText(/No values in these years/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
+  expect(await chart()).toHaveAccessibleName(/April 2026 edition/);
+});
+
+test("the annual calculation links its cells and keeps EIA's reported number separate", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.click(screen.getByText("Yearly figures"));
+  expect(await screen.findByText(/Calculated: mean of the twelve months/)).toBeVisible();
+  expect(screen.getByText(/2026 · \$3.68/)).toBeVisible();
+  expect(screen.getByRole("link", { name: /EIA reported 3.71 USD/ })).toHaveAttribute("href",
+    "https://www.eia.gov/outlooks/steo/archives/apr26.pdf");
+  await userEvent.click(await screen.findByText("Show 2026 workbook cells"));
+  expect(screen.getByText(/2tab!O8/)).toBeVisible();
+});
+
+test("storage uses only December and follows the selected year's range", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Working natural gas in storage, end of month");
+  await screen.findByRole("group", { name: /Working natural gas/ });
+  await userEvent.selectOptions(screen.getByLabelText("From"), "2026");
+  await userEvent.click(screen.getByText("Yearly figures"));
+  expect(screen.queryByText("Show 2025 workbook cells")).toBeNull();
+  await userEvent.click(await screen.findByText("Show 2026 workbook cells"));
+  expect(screen.getByText(/December 2026 · 5atab!/)).toBeVisible();
+  expect(screen.queryByText(/November 2026 · 5atab!/)).toBeNull();
 });

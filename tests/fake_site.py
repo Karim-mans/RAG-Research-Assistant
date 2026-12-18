@@ -10,24 +10,26 @@ The Forecast Explorer's files are the frontend fixtures (web/src/forecast/fixtur
 """
 
 import argparse
-from dataclasses import replace
+from contextlib import closing
+from dataclasses import asdict, replace
+import sqlite3
 import os
+import shutil
 from pathlib import Path
-import re
 from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
 
-from fastapi import HTTPException
-from fastapi.responses import FileResponse
 import uvicorn
 
 from api.app import create_app
 from api.config import Settings
 from api.store import RunStore
+from scripts.forecasts.cards import write_cards
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+from tests.forecast_fixtures import fixture_archive
 from tests.test_api import cited_run, retry_run, with_steps
 
 # Long enough for the page to show its progress steps before the answer replaces them.
@@ -48,6 +50,10 @@ def answer(question, *, detail=None, hint=None, **options):
     # Each run gets its own ID: the run store keeps every answer under its run's ID.
     saved = replace(retry_run() if hint else cited_run(), run_id=f"run-{time.time_ns()}", question=question,
                     detail_reply=detail)
+    if options.get("figures"):
+        cutoff = options["filters"].published_through
+        assert cutoff == options["as_of"]
+        saved = replace(saved, as_of=cutoff, cutoff=cutoff, figures=[asdict(f) for f in options["figures"]])
     return with_steps(saved)(question, **options)
 
 
@@ -63,17 +69,17 @@ def create_fake_app(folder: Path):
     store.finish("shared-example", replace(cited_run(), run_id="run-shared", question=SHARED_QUESTION,
                                            scope_check={"verdict": "in_scope"}))
     # Room for a visitor to use up today's questions at once without being told the site is busy.
-    settings = Settings(run_store=folder / "runs.sqlite3", index="full", max_runs=40, visitor_key="smoke-test-key")
-    app = create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
-
-    @app.get("/api/forecasts/{name}")
-    def forecast_file(name: str):
-        path = FORECAST_FIXTURES / name
-        if not re.fullmatch(r"[A-Za-z0-9_]+\.json", name) or not path.is_file():
-            raise HTTPException(404)
-        return FileResponse(path, media_type="application/json")
-
-    return app
+    archive = folder / "archive.sqlite3"
+    with closing(sqlite3.connect(archive)) as db:
+        fixture_archive(db)
+    settings = Settings(archive=archive, run_store=folder / "runs.sqlite3", index="full", max_runs=40, visitor_key="smoke-test-key")
+    fixtures = folder / "forecasts"
+    shutil.copytree(FORECAST_FIXTURES, fixtures)
+    write_cards(fixtures, fixtures)
+    (fixtures / "documents.json").write_text(
+        '{"format":"new-documents/1","collected_on":"2026-04-08","publishers":[]}')
+    # Served as a bundle serves them; investigations are checked against them.
+    return create_app(settings, answer=answer, open_collection=lambda index: "fake collection", forecasts=fixtures)
 
 
 def main():

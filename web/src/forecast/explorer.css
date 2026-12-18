@@ -32,3 +32,90 @@
   .ledger .forecast-errors td::before { content: attr(data-label); color: var(--soft); }
 }
 .ledger .reveal-note { margin: 0 0 8px; max-width: 70ch; font-size: 15px; color: var(--soft); }
+
+/* One horizon per column at full width, with its sample and dates next to its scores. */
+.ledger .accuracy { margin: 32px 0; padding-top: 24px; border-top: 1px solid var(--rule); }
+.accuracy-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.accuracy-heading h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.accuracy p { margin: 4px 0; color: var(--soft); font-size: 14px; }
+.accuracy > p { margin: 12px 0; max-width: 68ch; font-size: 15px; }
+.accuracy-bands { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.accuracy-band { border: 1px solid var(--rule); border-radius: 2px; padding: 16px; background: var(--panel);
+                 font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.accuracy-band h3 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+.accuracy-band dl { margin: 0 0 12px; border-block: 1px solid var(--rule); }
+.accuracy-band dt { margin-top: 12px; font-size: 14px; color: var(--soft); }
+.accuracy-band dd { margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+.accuracy-band strong { display: inline-block; margin-top: 8px; font-weight: 600; font-size: 14px;
+                        border-left: 3px solid var(--ink); padding-left: 8px; }
+@media (max-width: 1050px) { .accuracy-bands { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .accuracy-bands { grid-template-columns: minmax(0, 1fr); } }
+
+.explorer-point { margin-block: 16px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.explorer-point h3 { font-weight: 600; font-size: 16px; margin: 0 0 4px; }
+.explorer-point a { display: inline-flex; align-items: center; max-width: 100%; min-height: 44px;
+                    color: var(--forecast); text-underline-offset: 3px; }
+.point-source + .point-source { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.point-source > div { margin-top: 8px; border-left: 3px solid var(--outcome); padding-left: 12px; }
+.view-link { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-block: 12px; }
+.view-link button { background: var(--panel); color: var(--forecast); border: 1px solid currentColor;
+                    border-radius: 2px; min-height: 44px; font-weight: 600; }
+.view-link a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); }
+.point-source summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; text-decoration: underline; }
+@media (max-width: 600px) {
+  .ledger .explorer-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
+  .explorer-controls .field:nth-child(-n+2) { grid-column: 1 / -1; }
+}
+
+.ledger .edition-track, .ledger .edition-report, .ledger .edition-changes {
+  padding: 16px; margin: 16px 0; border: 1px solid var(--rule); background: var(--panel);
+}
+.ledger .track-label, .ledger .change-options button {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.ledger .track-label { font-size: 14px; color: var(--soft); }
+.ledger .track-label strong { color: var(--ink); font-size: 16px; }
+.ledger .track-label span { white-space: nowrap; }
+.ledger .track-input { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 12px; margin: 8px 0; }
+.ledger .track-input input { margin: 0; width: 100%; accent-color: var(--forecast); cursor: pointer; }
+.ledger .edition-report button, .ledger .edition-track button, .ledger .change-options button {
+  min-height: 44px; background: var(--panel); color: var(--ink); border: 1px solid var(--rule);
+  font: inherit; font-size: 14px; padding: 6px 10px; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.ledger .edition-track button { font-size: 20px; }
+.ledger .edition-track button:disabled { opacity: .45; cursor: default; }
+.ledger .change-options {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 6px; max-height: 196px; overflow: auto; padding: 4px;
+}
+.ledger .change-options button[aria-pressed=true], .ledger .change-options button:hover,
+.ledger .edition-report button:hover, .ledger .edition-track button:enabled:hover {
+  background: var(--band); color: white; border-color: var(--forecast);
+}
+.ledger .edition-changes h2, .ledger .edition-report h2 { margin: 0 0 8px; font-size: 19px; }
+.ledger .edition-report button { margin: 4px 8px 4px 0; }
+.ledger .edition-report a { color: var(--forecast); }
+.ledger .edition-report h2 a { display: inline-flex; align-items: center; min-height: 44px; }
+.ledger .edition-report .viewer { color: var(--ink); background: var(--panel); overflow-wrap: anywhere; }
+.ledger .edition-report .viewer-source, .ledger .edition-report .notice { color: var(--soft); }
+.ledger .track-label { position: relative; }
+/* Ticks sit over the slider's own track, which starts and ends 56px in (a 44px arrow button and a 12px gap). */
+.ledger .track-tick { position: absolute; transform: translateX(-50%); left: calc(56px + (100% - 112px) * var(--at)); }
+@media (max-width: 479px) { .ledger .track-tick:not(.middle) { display: none; } .ledger .track-tick.middle { position: static; transform: none; } }
+@media (max-width: 580px) { .ledger .track-label[aria-hidden] { font-size: 13px; } }
+
+.ledger .annual { margin: 16px 0; padding: 0 16px; border: 1px solid var(--rule); background: var(--panel); overflow-wrap: anywhere; }
+.ledger .annual summary { min-height: 44px; line-height: 1.5; padding: 10px 0; cursor: pointer; }
+.ledger .annual section { border-top: 1px solid var(--rule); padding: 12px 0; }
+.ledger .annual strong { display: block; font-variant-numeric: tabular-nums; }
+.ledger .annual a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); }
+
+.explorer-point .investigate { margin-top: 16px; padding: 16px; border: 1px solid var(--rule); background: var(--panel); }
+.investigate label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-weight: 600; }
+.investigate select, .investigate textarea { width: 100%; min-width: 0; min-height: 44px; padding: 8px;
+  background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; border: 1px solid var(--rule); }
+.investigate button { min-height: 44px; font: inherit; cursor: pointer; }
+.investigate > button, .investigate > form > button { padding: 8px 14px; color: white; background: var(--band); border: 0; }
+.investigate button:disabled { opacity: .6; cursor: default; }
+.investigate form { border-top: 1px solid var(--rule); padding-top: 16px; margin-top: 16px; }
+.investigate form p, .investigate > p { font-size: 14px; color: var(--soft); }

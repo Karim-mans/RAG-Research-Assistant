@@ -8,6 +8,7 @@ The checks recompute the calculations from the files' own values on purpose, apa
 so a mistake in those modules is caught rather than repeated.
 """
 
+from datetime import date
 import gzip
 from itertools import pairwise
 import json
@@ -20,6 +21,7 @@ from scripts.retrieval import refs
 from .accuracy import BANDS, OUTCOMES, months_between
 from .changes import KINDS, TABLE_2_UNITS, weights
 from .series import SERIES
+from .steo import publication_key
 
 FORMAT = "steo-forecast-files/1"  # changes whenever a field changes meaning or is removed
 
@@ -175,8 +177,14 @@ def problems_in_index(index):
     editions = [e["edition"] for e in index["editions"]]
     if editions != sorted(set(editions)):
         found.append("editions: not one per edition in edition chronology")
-    if index["newest_edition"] not in (editions or [None]):
-        found.append(f"newest_edition: {index['newest_edition']} is not among the editions")
+    for entry in index["editions"]:
+        try:
+            date.fromisoformat(entry["released_on"])
+        except ValueError:
+            found.append(f"editions: invalid release date for {entry['edition']}")
+    newest = max(index["editions"], key=publication_key, default=None)
+    if index["newest_edition"] != (newest["edition"] if newest else None):
+        found.append("newest_edition: does not match publication chronology")
     expected = [(s.code, s.label, s.unit, f"{s.code}.json") for s in SERIES]
     if [(s["id"], s["label"], s["unit"], s["file"]) for s in index["series"]] != expected:
         found.append("series: not the tracked series with their labels, units and files")
@@ -391,6 +399,7 @@ def check_files(folder):
     found = [f"index.json: {p}" for p in problems_in_index(index)]
     if found:
         return found
+    allowed = {}
     for entry in index["series"]:
         path = folder / entry["file"]
         if not path.is_file():
@@ -400,4 +409,16 @@ def check_files(folder):
         found += [f"{entry['file']}: {p}" for p in problems_in_series_file(data, index)]
         if not found and data["updated"] != entry["updated"]:
             found.append(f"{entry['file']}: updated differs from the index's")
+        if not found:
+            for edition in data["editions"]:
+                name = "report_" + edition["edition"].replace("-", "_") + ".json"
+                allowed.setdefault(name, set()).update(p["ref"] for p in edition["passages"])
+    if found:
+        return found
+    for path in folder.glob("report_*.json"):
+        texts = json.loads(path.read_text(encoding="utf-8"))
+        if (path.name not in allowed or not isinstance(texts, dict) or
+                any(ref not in allowed[path.name] or not isinstance(text, str) or not text.strip()
+                    for ref, text in texts.items())):
+            found.append(f"{path.name}: expected selected refs for this edition and nonempty text")
     return found

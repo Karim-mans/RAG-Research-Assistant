@@ -56,10 +56,12 @@ from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore, read_only_freshness
 from .investigations import current_inputs, keep_explanation, saved_explanation
-from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
+from .limits import INVESTIGATIONS_PER_MINUTE, MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
+from .forecasts import forecast_freshness, mount_forecasts
+from .served_forecasts import Outdated, ServedForecasts
 from .sources import source_list
 from .spend import SpendCap, spend_meter
 from .store import RunStore
@@ -76,6 +78,7 @@ FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answ
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
 NO_CLARIFYING_QUESTION = "This question is not waiting for a reply."
+TOO_MANY_INVESTIGATIONS = "Too many investigation requests in the last minute. Please try again in {seconds} seconds."
 # The list of shared answers shows the newest this many; older ones stay open by their links.
 SHARED_LIST_LENGTH = 100
 CAPPED = ("You have used today's questions. You can still browse the answers others have shared, "
@@ -107,6 +110,14 @@ class Reply(BaseModel):
     reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+class DisplayedCell(BaseModel):
+    released_on: str
+    file_name: str
+    sheet: str
+    cell: str
+    value: float
+
+
 class ChangeRequest(BaseModel):
     """A forecast change to investigate, by its identifiers (scripts.forecasts.investigation.Change)."""
     series_id: Annotated[str, StringConstraints(pattern=r"^[A-Z0-9_]{1,32}$")]
@@ -114,6 +125,14 @@ class ChangeRequest(BaseModel):
     kind: Literal[KINDS]
     from_edition: Annotated[str, StringConstraints(pattern=MONTH)]
     to_edition: Annotated[str, StringConstraints(pattern=MONTH)]
+    expected_cutoff: date | None = None
+    expected_cells: tuple[DisplayedCell, DisplayedCell] | None = None
+
+
+class FollowUp(ChangeRequest):
+    expected_cutoff: date
+    expected_cells: tuple[DisplayedCell, DisplayedCell]
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class Reason(BaseModel):
@@ -138,7 +157,7 @@ def loaded_collection(index):
 
 
 def create_app(settings: Settings | None = None, *, answer=None, open_collection=None, today=None,
-               spend=None, mcp_search=None) -> FastAPI:
+               spend=None, mcp_search=None, forecasts: Path | None = None) -> FastAPI:
     """Build the API. Tests pass a fake `answer` (in place of run_question), `open_collection`, a fixed `today`
     (the UTC date the visitor limit and the spend cap count on), a fake `spend` meter (api/spend.py) and a fake
     `mcp_search` (in place of api/mcp.py's archive_search, given the index and its collection)."""
@@ -163,6 +182,13 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     # The MCP server searches only the public index: the one the API serves on the server, opened apart locally.
     mcp_index = index if index.name == PUBLIC.name else PUBLIC
     mcp_minute = MinuteLimit(settings.mcp_per_minute)
+    investigation_minute = MinuteLimit(INVESTIGATIONS_PER_MINUTE)
+    # The Explorer files served beside the index (`forecasts` when a test or the smoke site serves its own), which
+    # every investigation must match (api/served_forecasts.py).
+    forecast_dir = forecasts
+    if forecast_dir is None and settings.bundle_root and "eia_steo" in index.publishers:
+        forecast_dir = index.chroma.parent / "forecasts"
+    served_forecasts = ServedForecasts(forecast_dir)
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
                                archive_reading(mcp_index), lambda *call: mcp_call(*call))
@@ -338,21 +364,52 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """Investigate a forecast change: the prepared question with the two checked figures, searched only within
         documents published on or before the cutoff, which is also the day the run takes as today. It then runs as a
         question does, so the page follows /api/runs/{id}/events."""
+        return start_investigation(body, request)
+
+    @app.post("/api/investigations/follow-up", status_code=202)
+    def follow_up(body: FollowUp, request: Request):
+        return start_investigation(body, request)
+
+    def start_investigation(body, request):
+        who = visitor(request)
+        # Before any archive read: a saved explanation or an unknown change is free, so only this bounds them.
+        if wait := investigation_minute.take(who):
+            return JSONResponse({"status": "busy", "message": TOO_MANY_INVESTIGATIONS.format(seconds=wait)},
+                                status_code=429, headers={"Retry-After": str(wait)})
+        change = Change(body.series_id, body.target_period, body.kind, body.from_edition, body.to_edition)
         try:
-            investigation = prepare_investigation(Change(**body.model_dump()))
+            investigation = prepare_investigation(change)
+            # Only a change the served Explorer files list, with the archive's figures: a partial night can leave
+            # the archive ahead of the files the page shows.
+            served_forecasts.check(investigation)
         except NotInvestigable as error:
             return JSONResponse({"status": "unknown_change", "message": str(error)}, status_code=404)
-        # An explanation saved with the same inputs is the answer: nothing runs, and no question is used.
+        except Outdated as error:
+            return JSONResponse({"status": "outdated", "message": str(error)}, status_code=409)
+        # The browser may still show an earlier release. Its date can reject a stale request,
+        # but it can never choose the search limit or supply a figure.
+        cutoff = investigation.cutoff
+        changed = body.expected_cells and any(
+            shown != DisplayedCell.model_validate(checked, from_attributes=True)
+            for shown, checked in zip(body.expected_cells, investigation.figures, strict=True))
+        if changed or (body.expected_cutoff and body.expected_cutoff.isoformat() != cutoff):
+            return JSONResponse({"message": "This edition has changed. Reload the Explorer."}, status_code=409)
+        options = {"filters": SearchFilters(published_through=cutoff),
+                   "as_of": cutoff, "figures": list(investigation.figures)}
+        if isinstance(body, FollowUp):
+            # New question, no previous answer and no read or write of the explanation cache.
+            return start_run(who, investigation.follow_up(body.question), options)
         inputs = current_inputs(investigation)
         if reused := saved_explanation(store, index, inputs):
             return JSONResponse({"id": reused, "reused": True})
-        options = {"filters": SearchFilters(published_through=investigation.cutoff),
-                   "as_of": investigation.cutoff, "figures": list(investigation.figures), "explanation": inputs}
-        started = start_run(visitor(request), investigation.question, options)
+        started = start_run(who, investigation.question, {**options, "explanation": inputs})
         return {**started, "reused": False} if isinstance(started, dict) else started
 
     def prepare_investigation(change):
         with closing(sqlite3.connect(Path(settings.archive).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            # An archive from before the forecast tables (or one never migrated) holds no change to investigate.
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'forecast_values'").fetchone():
+                raise NotInvestigable("The archive has no forecast values yet.")
             return prepare(db, change)
 
     @app.post("/api/runs/{ask_id}/reply", status_code=202)
@@ -579,10 +636,14 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
                             for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
 
+    if forecast_dir is not None:
+        mount_forecasts(app, forecast_dir)
+    forecast_dates = forecast_freshness(forecast_dir)
+
     @app.get("/api/sources")
     def list_sources():
         last_run, collected = read_only_freshness(settings.event_store)
-        return {"sources": source_list(index, collected=collected), "last_run": last_run}
+        return {"sources": source_list(index, collected=collected), "last_run": last_run, **forecast_dates}
 
     def healthy():
         if not opening.acquire(blocking=False):

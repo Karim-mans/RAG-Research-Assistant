@@ -53,6 +53,7 @@ function longDate(date: string) {
 // The run's status in plain words; the API's names (blocked, capped) are the daily run's own terms.
 const RUN_STATUS: Record<string, string> = {
   succeeded: "Nightly update finished",
+  partial: "Nightly update finished, but some sources could not be updated",
   failed: "Nightly update failed",
   capped: "Nightly update stopped at its spending limit",
   blocked: "Nightly update did not run",

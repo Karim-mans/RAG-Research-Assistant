@@ -14,7 +14,7 @@ from datetime import date
 
 from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
 
-from .changes import kind_of_change, previous_editions, read_values
+from .changes import kind_of_change, previous_editions, read_value
 from .files import counts_as_change
 from .outcomes import outcomes
 from .series import SERIES
@@ -62,6 +62,12 @@ class Investigation:
     figures: tuple[CheckedFigure, ...]
     cutoff: str  # YYYY-MM-DD
 
+    def follow_up(self, question):
+        old, new = self.figures
+        context = (f"{old.name} for {month_words(old.target_period)}, comparing the {old.kind} in the "
+                   f"{edition_words(old)} with the {new.kind} in the {edition_words(new)}.")
+        return context + CUTOFF.format(cutoff=day_words(self.cutoff)) + " " + question
+
 
 def month_words(period):
     return f"{NAMES[int(period[5:]) - 1]} {period[:4]}"
@@ -84,8 +90,8 @@ def prepare(db, change: Change) -> Investigation:
     series = {s.code: s for s in SERIES}.get(change.series_id)
     if series is None or change.kind not in KINDS:
         raise NotInvestigable(f"No tracked series {change.series_id!r} or change kind {change.kind!r}.")
-    values = read_values(db)
-    cells = [values.get((change.series_id, edition, change.target_period))
+    # Two primary-key lookups: a request never reads the whole forecast values table.
+    cells = [read_value(db, change.series_id, edition, change.target_period)
              for edition in (change.from_edition, change.to_edition)]
     if None in cells:
         raise NotInvestigable(f"The archive has no {change.series_id} value for {change.target_period} in both the "
@@ -115,7 +121,11 @@ def prepare(db, change: Change) -> Investigation:
 def check_change(db, change, old, new):
     if previous_editions(db).get(change.to_edition) != change.from_edition:
         raise NotInvestigable(f"The {change.from_edition} and {change.to_edition} editions are not consecutive.")
-    if kind_of_change(old, new) != change.kind:
+    try:
+        kind = kind_of_change(old, new)
+    except ValueError as error:  # a month recorded as history that a later edition forecasts again
+        raise NotInvestigable(str(error)) from error
+    if kind != change.kind:
         raise NotInvestigable(f"{change.series_id} for {change.target_period} from {change.from_edition} to "
                             f"{change.to_edition} is not a {change.kind}.")
     check_beyond_rounding(change, old, new)
@@ -134,8 +144,11 @@ def check_error(db, change, forecast):
     both)."""
     if forecast["kind"] != "forecast":
         raise NotInvestigable(f"The {change.from_edition} edition records {change.target_period} as history.")
-    outcome = next((o for o in outcomes(db)
-                    if (o["series_id"], o["target_period"]) == (change.series_id, change.target_period)), None)
-    if outcome is None or change.to_edition not in {outcome["latest"]["edition"],
-                                                     outcome["first_reported"]["edition"]}:
+    outcome = next(iter(outcomes(db, change.series_id, change.target_period)), None)
+    if outcome is None:
         raise NotInvestigable(f"The {change.to_edition} edition does not give the outcome for {change.target_period}.")
+    if change.to_edition not in {outcome["latest"]["edition"], outcome["first_reported"]["edition"]}:
+        # Usually a night that collected a newer edition but has not yet published it on the site: the outcome the
+        # page shows is no longer the archive's latest.
+        raise NotInvestigable(f"The outcome for {change.target_period} has been updated by a newer edition whose "
+                              "figures are not yet published on this site. Please try again after the next update.")

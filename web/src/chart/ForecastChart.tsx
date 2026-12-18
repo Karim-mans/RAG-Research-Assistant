@@ -1,7 +1,7 @@
 // The site's forecast chart, drawn as docs/design-system.md sets out: history, forecast, earlier editions, outcome
 // and latest observation each with their own mark, and a dotted marker at the edition's last historical month.
 // The points of the edition in focus are one keyboard stop: arrow keys move between them, Enter picks one.
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useId, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
@@ -10,9 +10,11 @@ import { dayName, dollars, kind, lines, monthName, outcomes } from "./model";
 import type { Edition, Observation, Outcome } from "./types";
 
 interface Props {
+  height?: number;
   editions: Edition[];
   /** Index of the edition in focus. */
   focus: number;
+  changedMonths?: string[];
   /** Indexes of the other editions whose forecasts are drawn behind it. */
   overlays: number[];
   showOutcome: boolean;
@@ -39,7 +41,7 @@ interface Hover {
   month: string;
 }
 
-const HEIGHT = 380;
+
 const MARGIN = { top: 16, right: 16, bottom: 34, left: 44 };
 
 // Fills its container's width; jsdom has no ResizeObserver, so tests draw at the fallback width.
@@ -57,9 +59,16 @@ function useWidth(fallback = 720) {
 }
 
 export function ForecastChart({
-  editions, focus, overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
-  format = dollars, axis = (v) => `$${v}`, range,
+  editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
+  height = 380, format = dollars, axis = (v) => `$${v}`, range,
 }: Props) {
+  const chartId = useId();
+  const moved = useRef(false);
+  useEffect(() => {
+    if (moved.current) document.getElementById(`${chartId}-point-${selected}`)?.focus();
+    moved.current = false;
+  }, [chartId, selected]);
+
   const [box, width] = useWidth();
   const [hovered, setHovered] = useState<Hover | null>(null);
   const edition = editions[focus];
@@ -69,12 +78,15 @@ export function ForecastChart({
   const months = [...new Set(editions.flatMap((e) => e.points.map((p) => p.month)))].filter(shown).sort();
   const narrow = width < 520;
   const innerWidth = width - MARGIN.left - MARGIN.right;
-  const innerHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
+  const innerHeight = height - MARGIN.top - MARGIN.bottom;
   const overlaid = overlays.filter((i) => i !== focus && editions[i]);
   const drawn = [edition, ...overlaid.map((i) => editions[i])];
   const observed = observations.filter((o) => shown(o.date.slice(0, 7)));
   const outcomePoints = within(given ?? outcomes(newest).map((p) => ({ month: p.month, value: p.value, edition: newest.id })));
   const revealed = showOutcome ? outcomePoints : [];
+  if (!drawn.some(e => e.points.some(p => shown(p.month))) && !revealed.length && !observed.length) {
+    return <div ref={box}><p role="status">No values in these years. Choose another year range or edition.</p></div>;
+  }
   const top = Math.ceil(Math.max(
     ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...revealed.map((p) => p.value), ...observed.map((o) => o.value),
   ));
@@ -86,16 +98,20 @@ export function ForecastChart({
   const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(p.value) };
   const history = within(lines(edition).history);
   const forecast = within(lines(edition).forecast);
-  const points = within(edition.points);
-  const current: Hover | null = selected ? { index: focus, month: selected } : hovered;
+  // One keyboard target per month. The focused edition wins overlaps, but a gap in it
+  // must not make a visible comparison point unreachable.
+  const targets = new Map<string, Edition["points"][number] & { index: number }>();
+  for (const index of [focus, ...overlaid]) {
+    const visible = index === focus ? edition.points : lines(editions[index]).forecast;
+    for (const point of within(visible)) {
+      if (!targets.has(point.month)) targets.set(point.month, { ...point, index });
+    }
+  }
+  const points = [...targets.values()].sort((a, b) => a.month.localeCompare(b.month));
+  const current: Hover | null = selected ? { index: targets.get(selected)?.index ?? focus, month: selected } : hovered;
 
   // Roving focus: one point is in the tab order; arrow keys pick and focus its neighbours.
   const stop = points.some((p) => p.month === selected) ? selected : points[0]?.month;
-  const moved = useRef(false);
-  useEffect(() => {
-    if (moved.current) document.getElementById(`point-${selected}`)?.focus();
-    moved.current = false;
-  }, [selected]);
   const clamp = (i: number, length: number) => Math.min(length - 1, Math.max(0, i));
 
   function keys(event: KeyboardEvent, month: string) {
@@ -120,7 +136,7 @@ export function ForecastChart({
     if (!pointer) return null;
     const month = months[clamp(Math.round(x.invert(pointer.x - MARGIN.left)), months.length)];
     const lineAt = (index: number) =>
-      (index === focus ? points : lines(editions[index]).forecast).find((p) => p.month === month);
+      (index === focus ? edition.points : lines(editions[index]).forecast).find((p) => p.month === month);
     const near = [focus, ...overlaid]
       .filter((index) => lineAt(index))
       .map((index) => ({ index, month, distance: Math.abs(y(lineAt(index)!.value) - (pointer.y - MARGIN.top)) }))
@@ -168,7 +184,7 @@ export function ForecastChart({
     <div className={narrow ? "chart narrow" : "chart"} ref={box}>
       <svg
         width={width}
-        height={HEIGHT}
+        height={height}
         role="group"
         aria-label={`${edition.name} edition, ${unit}`}
         // Hover is read over the whole plot, the points included, so moving onto a dot keeps its tooltip.
@@ -223,19 +239,25 @@ export function ForecastChart({
             height={innerHeight}
             onClick={(e) => {
               const near = nearest(e);
-              if (near && points.some((p) => p.month === near.month)) onSelect(near.month);
+              if (near && targets.has(near.month)) onSelect(near.month);
             }}
           />
+          <g aria-hidden="true" pointerEvents="none">
+            {points.filter(p => p.index === focus && changedMonths.includes(p.month)).map(p => (
+              <circle key={p.month} cx={xOf(p.month)} cy={y(p.value)} r={narrow ? 4 : 6}
+                fill="none" stroke="var(--ink)" strokeWidth={1} />
+            ))}
+          </g>
           <g>
             {points.map((p) => (
               <circle
                 key={p.month}
-                id={`point-${p.month}`}
+                id={`${chartId}-point-${p.month}`}
                 role="button"
                 tabIndex={p.month === stop ? 0 : -1}
                 onKeyDown={(e) => keys(e, p.month)}
-                aria-label={`${monthName(p.month)}: ${format(p.value)}, ${kind(edition, p.month)}`}
-                className={`point ${kind(edition, p.month)}${p.month === selected ? " selected" : ""}`}
+                aria-label={`${monthName(p.month)}: ${format(p.value)}, ${kind(editions[p.index], p.month)}${p.index === focus ? "" : " in " + editions[p.index].name}`}
+                className={`point ${p.index === focus ? kind(edition, p.month) : "earlier"}${p.month === selected ? " selected" : ""}`}
                 cx={xOf(p.month)}
                 cy={y(p.value)}
                 r={p.month === selected ? radius * 2 : radius}

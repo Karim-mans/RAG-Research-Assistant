@@ -26,9 +26,13 @@ def report(source, run):
     print(f"{source}: {run.processed} records checked, {run.added} new, {run.files} source files verified.")
 
 
-def prepare(db, data_dir):
+# All registered files are prepared after each source, including interrupted downloads from other sources.
+NATIVE_ONLY_ON_SERVER = frozenset({"eia_steo", "ofgem"})
+
+
+def prepare(db, data_dir, *, server=False):
     """Snapshot every registered file that lacks one, including files left by an earlier failed run."""
-    count = prepare_files(db, data_dir)
+    count = prepare_files(db, data_dir, native_only=NATIVE_ONLY_ON_SERVER if server else ())
     print(f"Prepared {count} source files for indexing.", flush=True)
     return count
 
@@ -41,11 +45,16 @@ def extract(db, data_dir, source=None):
 
 
 def refresh(source, since, until, db_path, *, recent=False, server=False, registry=REGISTRY):
-    """Run the source's collector, prepare its files, then extract the tables in that source's PDFs.
+    """Collect and prepare the source. Server STEO and Ofgem runs leave OCR and PDF tables to the Mac.
 
     Every collector module exposes collect(run); feeds also expose recent(run). On the server a source must first
     pass the licence gate in the source registry; a local run does not consult it. Returns the collection's counts.
     """
+    def finish(db, data_dir):
+        prepare(db, data_dir, server=server)
+        if not server or source not in NATIVE_ONLY_ON_SERVER:
+            extract(db, data_dir, source)
+
     if source not in SOURCES:
         raise ValueError(f"Unknown source: {source}")
     if server:
@@ -66,8 +75,7 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
             run = Collection(db, data_dir, date.min, date.max, read)
             collector.recent(run)
             report(source, run)
-            prepare(db, data_dir)
-            extract(db, data_dir, source)
+            finish(db, data_dir)
             return run
         last = db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
         checkpoint = date.fromisoformat(last[0]) if last else baseline
@@ -75,7 +83,7 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
         if start > until:
             raise ValueError("--since must be on or before --until")
         print(f"Collecting {source} releases from {start} through {until}.", flush=True)
-        run = Collection(db, data_dir, start, until, read)
+        run = Collection(db, data_dir, start, until, read, reconcile_since=baseline if since is None else None)
         collector.collect(run)
         report(source, run)
         # Advance only after a complete, contiguous run. An isolated backfill
@@ -87,8 +95,7 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
                               DO UPDATE SET through_date=max(through_date, excluded.through_date)""",
                            (source, min(until, date.today()).isoformat()))
         # Collection is complete and checkpointed. A preparation or extraction failure is retried by the next run.
-        prepare(db, data_dir)
-        extract(db, data_dir, source)
+        finish(db, data_dir)
         return run
 
 

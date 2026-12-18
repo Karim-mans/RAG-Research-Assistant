@@ -22,12 +22,13 @@ import tiktoken
 
 from scripts.daily.spend import price
 from scripts.indexing.embeddings import COLLECTION, MODEL, article_embedder
+from scripts.ingestion.sections import source_location
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.hybrid import RESULTS, hybrid_search
 from scripts.retrieval.refs import passage_ref
 from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL, rerank_passages, usd_per_search
 from scripts.retrieval.search import evidence_record, reranker_texts
-from scripts.security_patterns import redact_pii
+from scripts.security_patterns import evidence_for_model, redact_pii
 
 from .series import SERIES
 
@@ -151,7 +152,8 @@ def kept(edition, series, snapshots, shown):
         if record.get("snapshot_id") not in snapshots or record.get("reference_period") != edition:
             raise ValueError(f"The search for the {edition} edition returned {ref}, which is not from its report")
         if record.get("evidence_type") in KEPT_TYPES and about(series, record):
-            found.append({"ref": ref, "locator": record["locator"], "url": record["canonical_url"]})
+            locator = record.get("locator") or source_location([], record["paragraph_start"], record["paragraph_end"])
+            found.append({"ref": ref, "locator": locator, "url": record["canonical_url"]})
     return found[:KEPT]
 
 
@@ -267,3 +269,34 @@ def edition_passages(cache):
 def report_links(cache):
     """Each searched edition's link to its report PDF, None while its report is not indexed, as write_files takes them."""
     return {e["edition"]: e["report_url"] for e in cache.get("entries", {}).values()}
+
+
+def report_texts(catalog, cache):
+    """Screen only the cached report refs in the matching edition, never an arbitrary visitor-supplied ref."""
+    entries = [e for e in cache.get("entries", {}).values() if e["passages"]]
+    reports = edition_reports(catalog, sorted({e["edition"] for e in entries}))
+    result = {}
+    for edition, report in reports.items():
+        selected = {}
+        for entry in entries:
+            if entry["edition"] != edition:
+                continue
+            if entry["documents"] != report.documents:
+                raise ValueError(f"Refresh the stale passage cache for {edition}")
+            selected.update({p["ref"]: p["url"] for p in entry["passages"]})
+        texts = {}
+        rows = catalog.execute(
+            "SELECT id, text, metadata FROM passages WHERE snapshot_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(report.snapshots),))
+        for key, text, metadata in rows:
+            ref = passage_ref(key)
+            if ref not in selected:
+                continue
+            meta = json.loads(metadata)
+            if meta.get("canonical_url") != selected[ref] or meta.get("evidence_type") not in KEPT_TYPES:
+                continue
+            safe = evidence_for_model({"text": text})
+            if safe:
+                texts[ref] = safe["text"]
+        result[edition] = texts
+    return result

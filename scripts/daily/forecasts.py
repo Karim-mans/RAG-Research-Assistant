@@ -1,0 +1,90 @@
+"""Build the Explorer files from the archive and the checked public search index, before activation."""
+
+from contextlib import closing
+from datetime import datetime, UTC
+import json
+import shutil
+import sqlite3
+
+import tiktoken
+
+from scripts.daily.spend import MeteredEmbeddings
+from scripts.forecasts import build_forecast_values, passages
+from scripts.forecasts.cards import write_cards
+from scripts.forecasts.file_format import dump
+from scripts.forecasts.files import write_files
+from scripts.indexing.embeddings import MODEL, article_embedder
+from scripts.retrieval.keyword import open_catalog
+from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages, usd_per_search
+from scripts.sources.registry import check_server_source
+
+
+def metered_search(steps, index):
+    """Use the existing public collection. Charge the query and each actual rerank before sending."""
+    meter = MeteredEmbeddings(steps.budget, MODEL, tiktoken.encoding_for_model(MODEL))
+
+    def rerank(*args, **kwargs):
+        # F7 limits the request to forty documents, within a single search unit.
+        steps.budget.reserve_search(RERANK_MODEL, usd_per_search())
+        return rerank_passages(*args, **kwargs)
+
+    collection = steps.chroma().get_collection(index.collection, embedding_function=steps.embedder or article_embedder())
+    search = passages.ReportSearch(index.keywords, collection, reranker=rerank)
+
+    def find(series, snapshots):
+        meter([passages.query(series)])
+        return search(series, snapshots)
+
+    return find
+
+
+def build(steps, out):
+    archive = steps.paths.archive
+    index = steps.built()
+    cache_path = archive.parent / "forecast-passages.json"
+    with closing(sqlite3.connect(archive)) as db:
+        result = build_forecast_values(db)
+        editions = result["editions"]
+        if not editions:
+            if (steps.paths.bundle_root / "current" / "forecasts" / "index.json").exists():
+                raise ValueError("No STEO workbooks remain in the archive")
+            return {"editions": 0, "rows": 0, "searches": 0}
+        check_server_source(passages.PUBLISHER, steps.registry)
+        with open_catalog(index.keywords) as (_, catalog):
+            reports = passages.edition_reports(catalog, editions)
+        saved = passages.read_cache(cache_path)
+        cache = passages.cached({k: e for k, e in saved.get("entries", {}).items() if e["edition"] in reports})
+        count = passages.estimate(passages.to_search(cache, reports), reports)["searches"]
+        search = metered_search(steps, index) if count else None
+        cache = passages.find_passages(cache, reports, search, save=lambda done: passages.write_cache(cache_path, done))
+        passages.write_cache(cache_path, cache)
+        with open_catalog(index.keywords) as (_, catalog):
+            texts = passages.report_texts(catalog, cache)
+        write_files(db, out, built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    passages=passages.edition_passages(cache), reports=passages.report_links(cache), texts=texts)
+        # Prepared explanations will be passed here (write_cards' `explanations`). Each must be saved for the exact
+        # monthly change on its card, not for the annual card: see the note in scripts/forecasts/cards.py.
+        write_cards(out, steps.paths.bundle_root / "current" / "forecasts")
+        return {"editions": len(editions), "rows": result["rows"], "missing": result["missing"], "searches": count}
+
+
+def keep_previous(current, out):
+    """Stage the served bundle's Explorer files again when tonight's cannot be built, so the index still switches
+    and the Explorer keeps what it showed. Its number cards are no longer new today. Returns the files kept."""
+    served = current / "forecasts"
+    if not (served / "index.json").is_file():
+        return 0
+    out.mkdir()
+    kept = 0
+    for path in served.iterdir():
+        if path.name == "documents.json" or path.is_symlink() or not path.is_file():
+            continue  # tonight's document list is written afresh
+        shutil.copyfile(path, out / path.name)
+        kept += 1
+    cards = out / "cards.json"
+    if cards.is_file():
+        payload = json.loads(cards.read_text(encoding="utf-8"))
+        for card in payload.get("cards", []):
+            card["new_today"] = False
+        cards.write_text(dump(payload), encoding="utf-8")
+    return kept

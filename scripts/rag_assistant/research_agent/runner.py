@@ -97,7 +97,8 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     cutoff = filters.published_through if filters else None
     checked_figures.check_cutoff(figures, cutoff)
     check_scope_by_default = not hint and (clarify or detail is not None)
-    clarify = clarify and detail is None and not hint
+    # Checked STEO figures already identify the market. Keep scope screening above.
+    clarify = clarify and detail is None and not hint and not figures
     as_of = as_of_date(as_of)
     escalation = escalation_model()
     retrying = bool(escalate and escalation)

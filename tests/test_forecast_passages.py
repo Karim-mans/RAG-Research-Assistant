@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from scripts.forecasts.__main__ import main, spend
+from scripts.forecasts.file_format import check_files
 from scripts.forecasts.passages import (SELECTION, Selection, edition_passages, edition_reports, estimate, find_passages,
                                        report_links, ReportSearch, to_search)
 from scripts.forecasts.series import SERIES
@@ -275,6 +276,18 @@ class CommandTests(unittest.TestCase):
         editions = json.loads((out / "NGHHUUS.json").read_text())["editions"]
         self.assertEqual([[p["ref"] for p in e["passages"]] for e in editions],
                          [["P10.page-3.1"], ["P20.page-2.1"], []])
+
+        # Only the selected, screened text travels with the files, even though the report has other pages.
+        january = json.loads((out / "report_2026_01.json").read_text())
+        self.assertIn("Henry Hub", january["P10.page-3.1"])
+        self.assertNotIn("P20.page-2.1", january)
+        self.assertNotIn("P11.7", january)
+        report = out / "report_2026_01.json"
+        for invalid in [{"P20.page-2.1": "wrong edition"}, {"P10.page-3.1": " "}]:
+            report.write_text(json.dumps(invalid))
+            self.assertTrue(any(report.name in problem for problem in check_files(out)))
+        report.write_text("{}")
+        self.assertEqual(check_files(out), [])
 
     def test_the_spend_keeps_provider_reported_usage_apart_from_unknown_costs(self):
         calls = [{"kind": "rerank", "model": "r", "cost_usd": 0.0025, "cost_source": "estimate"},

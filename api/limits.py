@@ -23,6 +23,9 @@ import time
 logger = logging.getLogger(__name__)
 
 DAILY_QUESTIONS = 20  # decided for the public site (deployed-product decisions, Q11)
+# Requests to investigate a forecast change, from one visitor in any minute. Each reads the archive before the daily
+# limit applies (a saved explanation or an unknown change uses no question), so this bounds that reading.
+INVESTIGATIONS_PER_MINUTE = 6
 
 # One table per limit: the site's questions, and the MCP server's calls (api/mcp.py), which are counted apart.
 QUESTIONS, MCP_CALLS = "visitor_days", "mcp_caller_days"

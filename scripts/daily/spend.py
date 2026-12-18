@@ -1,7 +1,7 @@
 """Ingestion's own daily spend cap, separate from the visitors' cap.
 
-The daily run makes two kinds of paid call: embeddings of new or changed passages and summaries of new EIA news
-documents. Each is priced from its token counts before it is sent: a call that would take the day's spend past the
+The daily run makes paid calls for report searches, embeddings of new or changed passages and summaries of new EIA news
+documents. Each is priced by token count or rerank unit before it is sent: a call that would take the day's spend past the
 cap is not sent, and the run stops as capped. The day's spend is what this run has spent plus what earlier runs
 recorded for the same day in data/daily-runs/.
 
@@ -81,6 +81,16 @@ class Budget:
     def check(self, model, input_tokens, output_tokens=0):
         """Raise CapReached unless a call of this size fits under the cap."""
         cost = price(model, input_tokens, output_tokens)
+        self._check_cost(model, cost)
+
+    def reserve_search(self, model, cost):
+        """Reserve one rerank unit before dispatch, including a call whose response is lost."""
+        self._check_cost(model, cost)
+        usage = self.by_model.setdefault(model, {"calls": 0, "dollars": 0.0})
+        usage["calls"] += 1
+        usage["dollars"] += cost
+
+    def _check_cost(self, model, cost):
         if self.spent_earlier_today + self.spent + cost > self.cap:
             raise CapReached(f"Ingestion's daily spend cap of ${self.cap} would be passed: ${self.spent_earlier_today:.6f} "
                              f"spent by earlier runs today, ${self.spent:.6f} by this run, ${cost:.6f} for the next "
