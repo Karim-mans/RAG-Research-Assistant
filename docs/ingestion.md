@@ -8,7 +8,7 @@ Each entry in `sources.json` records `licence` (the licence name), `credit` (the
 
 ## Find a collector
 
-Each [collector module](../scripts/ingestion/collectors/) has the same name as its source ID. `eia_news.py` handles Today in Energy articles, `eia_steo.py` handles Short-Term Energy Outlook editions, and `ons.py` handles ONS inflation releases. The same command accepts all eight sources. This example collects Federal Reserve releases for January 2025.
+Each [collector module](../scripts/ingestion/collectors/) has the same name as its source ID. `eia_news.py` handles Today in Energy articles, `eia_steo.py` handles Short-Term Energy Outlook editions, and `ons.py` handles ONS inflation releases. The same command accepts every source listed by `--help`. This example collects Federal Reserve releases for January 2025.
 
 ```sh
 uv run python -m scripts.ingestion fed --since 2025-01-01 --until 2025-01-31
@@ -27,6 +27,18 @@ For local runs and other sources, each run then extracts the table rows in that 
 Shared HTTP and source lookup live in [common.py](../scripts/ingestion/common.py). [storage.py](../scripts/ingestion/storage.py) saves snapshots and assets. [evidence.py](../scripts/ingestion/evidence.py) prepares saved files for indexing and uses the shared [PDF reader](../scripts/ingestion/pdf.py) and [PDF table extractor](../scripts/ingestion/pdf_tables.py).
 
 Downloaded files are registered in the SQLite `source_assets` table. Each row identifies the publisher, URL, file revision (SHA-256) and local path. For STEO files, `metadata_json` records the edition and release date (`edition` and `released_on`). ONS series files store the series code in `series_id` and `title`. Run `uv run python -m scripts.ingestion --migrate-metadata` to import the legacy registries in an older archive.
+
+## Collect latest observations
+
+`eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows them as provisional values and they never count as outcomes, errors or accuracy. Each run reads a series from its last saved day, checks that value again and replaces it if EIA revised it. An explicit `--since` checks everything from that day.
+
+The API needs a free key in `EIA_API_KEY`. Without one the command stops before any request. The saved request and every error leave the key out.
+
+```sh
+uv run --env-file .env python -m scripts.ingestion eia_api
+```
+
+EIA's weekly storage covers the Lower 48 states, while the outlook's end-of-month figure is the US total, which adds Alaska's working gas (27 billion cubic feet in January 2025, about 1%).
 
 ## Collect EIA articles
 

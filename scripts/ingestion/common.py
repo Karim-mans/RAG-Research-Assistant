@@ -155,7 +155,9 @@ class Collection:
     processed: int = 0
     added: int = 0
     files: int = 0
-    # Oldest release to check for late attachments on an automatic resume. Explicit windows stay bounded.
+    observations: int = 0  # new or revised values from a data API, which are not documents
+    # The coverage start on an automatic resume, the oldest release to check for late attachments; None when the
+    # window was asked for with --since, which stays bounded.
     reconcile_since: date | None = None
 
     def includes(self, day):
