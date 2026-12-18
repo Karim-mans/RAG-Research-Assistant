@@ -1,3 +1,4 @@
+import { monthName } from "./chart/model";
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSources } from "./api";
@@ -16,6 +17,7 @@ export function SourcesPage() {
       {failed && <p role="alert" className="notice">The list of sources could not be loaded. Please try again later.</p>}
       {!report && !failed && <p role="status">Loading sources…</p>}
       {report && <Update run={report.last_run} />}
+      {report && <ForecastDates report={report} />}
       {report && (
         <ul className="sources">
           {report.sources.map((source) => (
@@ -58,6 +60,39 @@ function Update({ run }: { run: SourcesResponse["last_run"] }) {
       {Number.isNaN(finish.getTime()) ? <span>Finish time unavailable</span> :
         <time dateTime={run.finished_at ?? undefined}>{longDate(finish.toISOString())} at {clock} UTC</time>}
       <p>“Checked through” shows how far collection reached on a successful update. A publisher may have no newer releases.</p>
+    </section>
+  );
+}
+
+const observations = [
+  ["NGHHUUS", "Henry Hub natural gas", "Daily"],
+  ["BREPUUS", "Brent crude oil", "Daily"],
+  ["NGWGPUS", "Working gas in storage", "Weekly"],
+] as const;
+
+function ForecastDates({ report }: { report: SourcesResponse }) {
+  const { newest_edition: edition, observed_through: dates } = report;
+  // Older servers have no forecast metadata. A null edition is an explicit absence.
+  if (edition === undefined) return null;
+  return (
+    <section className="source-forecasts" aria-labelledby="forecast-data-heading">
+      <h2 id="forecast-data-heading">Forecast data</h2>
+      {!edition ? <p>Forecast data is unavailable for this release.</p> : <>
+        <p className="outlook-edition">Latest EIA Short-Term Energy Outlook <strong><time dateTime={edition}>{monthName(edition)}</time></strong></p>
+        <h3>Latest observed</h3>
+        <dl>
+          {observations.map(([code, label, frequency]) => {
+            const day = dates?.[code];
+            return (
+              <div key={code}>
+                <dt>{label} <span>· {frequency}</span></dt>
+                <dd>{day ? <time dateTime={day}>{longDate(day)}</time> : "None yet"}</dd>
+              </div>
+            );
+          })}
+        </dl>
+        <p className="credit">EIA data API · U.S. Energy Information Administration (EIA) · Public domain (US government work)</p>
+      </>}
     </section>
   );
 }
