@@ -1,5 +1,6 @@
 // The site's front page: the newest outlook's biggest change, the next three, and a box to ask a question. Opening it
-// reads ready-made files only; a model runs only when a visitor asks or investigates.
+// reads ready-made files and asks whether investigations are available; a model runs only when a visitor asks or
+// investigates.
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards } from "../latest/LatestPage";
 import { AskBox } from "./AskBox";

@@ -99,9 +99,10 @@ if [ "$current" != "$bundle_version" ]; then
 fi
 
 # The pages' files, from the bundle now chosen to where the web server reads them. A copy that fails leaves the
-# earlier files there, so it does not keep the site from starting.
+# earlier files there, so it does not keep the site from starting; with none there, the start fails.
 docker compose run --rm --no-deps api python -m scripts.deploy publish --root /srv/rag/index --public /srv/public \
-  || echo "Could not publish the pages' files of $bundle_version; the earlier ones keep serving." >&2
+  || { echo "Could not publish the pages' files of $bundle_version; any earlier ones keep serving." >&2
+       [ -d "$data/public/forecasts" ]; }
 
 # Healthy only once the index has loaded; loading takes minutes, so the wait is long.
 docker compose up --detach --wait --wait-timeout 1200 "${recreate[@]}"

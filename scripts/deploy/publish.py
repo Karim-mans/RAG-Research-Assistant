@@ -31,6 +31,8 @@ def publish(root, public, *, registry=REGISTRY):
     """
     source, public = bundle.served(root).archive.parent / FORECASTS, Path(public)
     target, staged, old = public / FORECASTS, public / ".forecasts-new", public / ".forecasts-old"
+    if old.exists() and not target.exists():  # a publish was killed between its two renames
+        old.rename(target)
     for leftover in (staged, old):  # from a publish that was killed
         shutil.rmtree(leftover, ignore_errors=True)
     staged.mkdir(parents=True)

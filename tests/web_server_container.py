@@ -22,7 +22,9 @@ def docker(*args):
     return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-class WebServerTests(unittest.TestCase):
+class WebServer(unittest.TestCase):
+    """The web server in its container, on a network of its own with no API."""
+
     @classmethod
     def setUpClass(cls):
         cls.folder = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
@@ -69,6 +71,8 @@ class WebServerTests(unittest.TestCase):
         marker.write_text(returns + "\n")
         self.addCleanup(marker.unlink)
 
+
+class WithoutApiTests(WebServer):
     def test_the_public_files_are_served_without_the_api(self):
         for name in ("index.json", "cards.json", "documents.json", "NGHHUUS.json", "report_2026_03.json"):
             status, headers, text = self.ask(FORECASTS + name)
@@ -127,7 +131,7 @@ class WebServerTests(unittest.TestCase):
         self.assertIn("05:05 UTC", reply["error"]["message"])
 
 
-class RunningApiTests(WebServerTests):
+class RunningApiTests(WebServer):
     """With an API that answers, everything it says is passed on, even with the nightly run's mark left behind."""
 
     @classmethod
@@ -144,11 +148,6 @@ class RunningApiTests(WebServerTests):
     def test_the_apis_own_replies_pass_through(self):
         self.nightly_run()
         self.assertEqual(self.ask("/api/health")[::2], (503, '{"status":"busy"}'))
-
-    # The rest of the checks are about an absent API.
-    test_an_unreachable_api_is_an_error_outside_the_nightly_run = None
-    test_during_the_nightly_run_the_api_addresses_say_they_are_paused_and_until_when = None
-    test_an_mcp_caller_reads_the_same_message_as_a_json_rpc_error = None
 
 
 if __name__ == "__main__":

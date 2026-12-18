@@ -214,6 +214,8 @@ class ServerFileTests(unittest.TestCase):
         publish = script.index("scripts.deploy publish --root /srv/rag/index --public /srv/public")
         self.assertLess(script.index("scripts.deploy install"), publish)
         self.assertLess(publish, script.index("docker compose up"))
+        # With no earlier files to fall back on, the start fails, so a deploy goes back to the release before.
+        self.assertIn('[ -d "$data/public/forecasts" ]', script[publish:script.index("docker compose up")])
 
     def test_the_mark_of_a_killed_nightly_run_is_cleared_before_the_start_script_can_wait_on_anything(self):
         script = (DEPLOY / "server" / "start.sh").read_text()

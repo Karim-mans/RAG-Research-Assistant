@@ -4,7 +4,8 @@ import { AnswerView } from "../AnswerView";
 import { dayName, monthName } from "../chart/model";
 import { Feedback } from "../Feedback";
 import { ShareLink } from "../ShareLink";
-import type { Investigations } from "./investigations";
+import { LoadProblem } from "../LoadProblem";
+import { UNREACHABLE, type Investigations } from "./investigations";
 import { Steps } from "../Steps";
 import type { Answer, Step } from "../types";
 import type { ChangeKind, ForecastSeriesFile, SeriesEdition } from "./types";
@@ -54,9 +55,9 @@ export function Investigate({ investigations, file, month, focus, comparisons, r
       add("forecast_error", edition, error.first_reported.edition, "Error vs first reported");
   }
   if (!choices.length) return null;
-  if (investigations.status === "paused" || investigations.status === "failed") return (
+  if (investigations.status === "unreachable") return (
     <section className="investigate" aria-label="Investigation">
-      <p role={investigations.status === "paused" ? "status" : "alert"}>{investigations.message}</p>
+      <LoadProblem error={investigations.error} otherwise={UNREACHABLE} />
     </section>
   );
   if (investigations.status !== "available") return null;

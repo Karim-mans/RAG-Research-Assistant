@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { fetchSharedAnswer } from "./api";
 import { AnswerView } from "./AnswerView";
 import { changePath } from "./forecast/explorerView";
-import { LoadProblem } from "./Paused";
+import { LoadProblem } from "./LoadProblem";
 import { ShareLink } from "./ShareLink";
 import type { SharedAnswer } from "./types";
 

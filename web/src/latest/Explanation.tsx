@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { fetchSharedAnswer } from "../api";
 import { monthName } from "../chart/model";
-import type { Investigations } from "../forecast/investigations";
+import { UNREACHABLE, type Investigations } from "../forecast/investigations";
+import { LoadProblem } from "../LoadProblem";
 import { Inquiry, type Target } from "../forecast/Investigate";
 import { sharePath } from "../ShareLink";
 import type { Claim } from "../types";
@@ -36,8 +37,8 @@ export function Explanation({ card, investigations }: { card: Card; investigatio
   const target = liveTarget(card);
   if (busy || (target && investigations.status === "loading")) return <p role="status">Loading investigation…</p>;
   // A prepared explanation is read from the same API, so it pauses and fails with the live ones.
-  if ((target || card.explanation_ref) && (investigations.status === "paused" || investigations.status === "failed"))
-    return <p className="explanation" role={investigations.status === "paused" ? "status" : "alert"}>{investigations.message}</p>;
+  if ((target || card.explanation_ref) && investigations.status === "unreachable")
+    return <LoadProblem className="explanation" error={investigations.error} otherwise={UNREACHABLE} />;
   if (!target || !card.investigation || investigations.status !== "available") return null;
   // The Explorer's investigation panel: its cost notice, progress steps and the server's own messages. A cited
   // answer is shown here as the card's opening claim; a refusal or a failure is shown as the panel shows it.

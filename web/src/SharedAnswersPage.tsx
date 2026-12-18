@@ -2,17 +2,17 @@ import "./research.css";
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSharedAnswers } from "./api";
-import { LoadProblem } from "./Paused";
+import { LoadProblem } from "./LoadProblem";
 import { sharePath } from "./ShareLink";
 import type { SharedListEntry } from "./types";
 
 /** The answers shared for browsing, newest first, each opening its shared link. Open to every visitor, capped or not. */
 export function SharedAnswersPage() {
   const [answers, setAnswers] = useState<SharedListEntry[] | null>(null);
-  const [failed, setFailed] = useState<unknown>(null);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
-    fetchSharedAnswers().then(setAnswers, setFailed);
+    fetchSharedAnswers().then(setAnswers, setError);
   }, []);
 
   return (
@@ -20,7 +20,7 @@ export function SharedAnswersPage() {
       title="Shared answers"
       intro="Questions others have asked, with their verified answers. Every claim cites its source."
     >
-      {failed !== null && <LoadProblem error={failed} otherwise="The shared answers could not be loaded. Please try again later." />}
+      {error !== null && <LoadProblem error={error} otherwise="The shared answers could not be loaded. Please try again later." />}
       {answers?.length === 0 && <p>No answers have been shared yet.</p>}
       {answers && answers.length > 0 && (
         <ul className="shared-answers" aria-label="Shared answers">

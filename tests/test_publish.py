@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.deploy import bundle
 from scripts.deploy.cli import main
@@ -67,6 +68,15 @@ class PublishTests(unittest.TestCase):
         registry = self.root / "sources.json"
         registry.write_text(json.dumps(sources))
         self.assertEqual(self.publish("--registry", str(registry)), {})
+
+    def test_files_a_killed_publish_had_set_aside_come_back_before_the_next_one_starts(self):
+        self.serve("one", {"index.json"})
+        self.publish()
+        (self.public / "forecasts").rename(self.public / ".forecasts-old")  # killed between its two renames
+        with patch("scripts.deploy.publish.shutil.copyfile", side_effect=OSError("no disk space")), \
+                self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            self.publish()
+        self.assertEqual((self.public / "forecasts/index.json").read_text(), "one index.json")
 
     def test_with_no_bundle_served_the_published_files_stay_and_the_step_fails(self):
         self.serve("one", {"index.json"})
