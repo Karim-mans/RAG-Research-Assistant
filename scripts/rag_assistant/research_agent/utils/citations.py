@@ -56,11 +56,12 @@ def contains(text, quote):
 
 # A space beside a dash, which web extraction adds or drops ("the UAE \u2014shut in"). One before a dash that an amount
 # follows is kept: that dash is a minus sign ("3.0 -1.2", "4 -$2.5 billion").
-_DASH_SPACE = re.compile(r" ?- | -(?![$£€]?\.?\d)")
-_NEGATIVE = re.compile(r"-[$£€]?\.?\d")
-# A quoted table row: cells, a dotted leader, or a line ending in figures. Its label keeps its case, since "Energy" is
-# another row than "Services less energy".
-_ROW = re.compile(r"\||\.{3}|(?: -?\d+(?:,\d{3})*(?:\.\d+)?%?){2,}$")
+_CURRENCY = r"(?:US\$|[$£€¥])?"
+_DASH_SPACE = re.compile(rf" ?- | -(?!{_CURRENCY}\.?\d)")
+_NEGATIVE = re.compile(rf"-{_CURRENCY}\.?\d")
+# What may be a quoted table row: cells, a dotted leader, two figures at its end, or at most 12 words with a figure
+# last. Its label keeps its case, since "Energy" is another row than "Services less energy".
+_ROW = re.compile(rf"\||\.{{3}}|(?: -?{_CURRENCY}\d+(?:,\d{{3}})*(?:\.\d+)?%?){{2,}}$|^(?:\S+ ){{0,11}}\S*\d\S*$")
 
 
 def holds(text, quote):

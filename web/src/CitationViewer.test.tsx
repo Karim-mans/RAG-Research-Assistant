@@ -76,6 +76,10 @@ test.each([
   ["Energy......... 80.075 3.2", "All items less food and energy......... 80.075 3.2"],
   ["Energy | 60.805 | 3.0", "Services less energy | 60.805 | 3.0"],
   ["Energy 60.805 3.0", "Services less energy 60.805 3.0"],
+  ["Energy 3.0", "All items less food and energy 3.0"],
+  ["Crude oil spot price (dollars per barrel) $69 $97 $86", "Brent crude oil spot price (dollars per barrel) $69 $97 $86"],
+  ["-US$3 billion", "Costs were 4 - US$3 billion in May."],
+  ["-¥7 billion", "Costs were 4 - ¥7 billion in May."],
 ])(
   "the highlight never reads a minus sign as a dash, or a row's label as the end of another's: %s", async (quote, text) => {
     const { viewer } = await open(quote, text);

@@ -84,14 +84,15 @@ class QuoteCheckTests(unittest.TestCase):
     def test_a_space_beside_a_dash_does_not_change_a_quote(self):
         evidence = {"P1.1": source("Iraq and the UAE \u2014shut in output (2019- 2024) while demand \u2013 mostly in Asia "
                                    "\u2013 fell. Rates were 3.0 -1.2 and 4 - 2.5 points, or 5-7 points; "
-                                   "costs were 4 - $2.5 billion, with a gap - $9 billion.")}
+                                   "costs were 4 - $2.5 billion, with a gap - $9 billion; "
+                                   "then 4 - US$3 billion and 4 - \u00a57 billion.")}
         for quote in ("the UAE\u2014shut in output", "the UAE \u2014 shut in output", "(2019\u20132024)",
                       "demand\u2014mostly in Asia\u2014fell"):
             with self.subTest(quote):
                 self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Output.", evidence), evidence["P1.1"])
         # A dash is still needed where the passage has one, and a minus sign is neither made nor lost.
         for quote in ("the UAE shut in output", "2019 2024", "Rates were 3.0-1.2", "Rates were 3.0 - 1.2", "-2.5 points",
-                      "- 7 points", "-$2.5 billion", "gap -$9 billion"):
+                      "- 7 points", "-$2.5 billion", "gap -$9 billion", "-US$3 billion", "-\u00a57 billion"):
             with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
                 verified_source(Citation(ref="P1.1", quote=quote), "Output.", evidence)
 
@@ -108,10 +109,15 @@ class QuoteCheckTests(unittest.TestCase):
         # The label "Energy" is another row's than "Services less energy", whose end it would otherwise match.
         table = source("CPI table\n\nServices less energy services | Relative importance / 60.805 | 12-month / 3.0\n"
                        "Services less energy | Relative importance / 60.805 | 12-month / 3.0", evidence_type="pdf_table")
-        page = source("All items less food and energy.................. 80.075 3.2\nServices less energy 60.805 3.0")
+        page = source("All items less food and energy.................. 80.075 3.2\nServices less energy 60.805 3.0\n"
+                      "All items less food and energy 3.0\nBrent crude oil spot price (dollars per barrel) $69 $97 $86\n"
+                      "Brent crude oil spot price by month, January to December, in dollars per barrel as forecast $69 $97")
         for passage, quote in ((table, "Energy | Relative importance / 60.805 | 12-month / 3.0"),
                                (page, "Energy.................. 80.075 3.2"), (page, "Energy\u2026\u2026 80.075 3.2"),
-                               (page, "Energy 60.805 3.0")):
+                               (page, "Energy 60.805 3.0"), (page, "Energy 3.0"),
+                               (page, "Crude oil spot price (dollars per barrel) $69 $97 $86"),
+                               (page, "Crude oil spot price by month, January to December, in dollars per barrel as "
+                                      "forecast $69 $97")):
             with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
                 verified_source(Citation(ref="P1.1", quote=quote), "Energy rose.", {"P1.1": passage})
 
