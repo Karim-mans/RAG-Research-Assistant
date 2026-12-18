@@ -27,6 +27,11 @@ _TYPOGRAPHY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201b": "'", "\u203
                              "\u2014": "-", "\u2212": "-", PDF_HYPHEN: "-"})
 
 
+# A reading around a PDF passage starts every printed line with its page ("PDF p. 6 · "; located_text adds it), so a
+# quote running over a line break would otherwise have to hold it.
+_PAGE_MARKER = re.compile(r"^PDF p\. \d+ \u00b7 ", re.M)
+
+
 def comparable(text):
     """Text as quotes are compared: the same words in the same order, whatever the spacing or typography.
 
@@ -47,6 +52,23 @@ def contains(text, quote):
     start = r"(?<!\w)(?<!\d[.,])" if quote[:1].isalnum() else ""
     end = r"(?!\w)(?![.,]\d)(?!\.\w)" if quote[-1:].isalnum() else ""
     return re.search(start + re.escape(quote) + end, text) is not None
+
+
+# A space beside a dash, which web extraction adds or drops ("the UAE \u2014shut in"). One before a dash that a digit
+# follows is kept: that dash is a minus sign ("3.0 -1.2").
+_DASH_SPACE = re.compile(r" ?- | -(?!\d)")
+_NEGATIVE = re.compile(r"-\d")
+
+
+def holds(text, quote):
+    """True when comparable text contains the quote, whatever the spacing beside its dashes and the case of its first
+    letter, which a model changes to fit the quote into or out of a sentence."""
+    closed = _DASH_SPACE.sub("-", text)
+    for q in (quote, quote[:1].swapcase() + quote[1:]):
+        # Closing "4 - 2.5" up must not let it verify a quote of "-2.5".
+        if contains(text, q) or (not _NEGATIVE.match(q) and contains(closed, _DASH_SPACE.sub("-", q))):
+            return True
+    return False
 
 
 def in_one_row(text, quote):
@@ -71,10 +93,12 @@ def in_one_row(text, quote):
 
 
 def quoted(text, quote, table=False):
-    """True when the text holds the quote, reading each PDF hyphen as a hyphen or, for a word split across
-    a line, as nothing. It is dropped only between letters, so no two numbers can be joined into another."""
-    joined = re.sub(rf"(?<=[^\W\d_]){PDF_HYPHEN}(?=[^\W\d_])", "", text)
-    return any(contains(comparable(t), quote) or (table and in_one_row(t, quote)) for t in {text, joined})
+    """True when the text holds the quote, with or without the page markers of a reading around a PDF passage, and
+    reading each PDF hyphen as a hyphen or, for a word split across a line, as nothing. It is dropped only between
+    letters, so no two numbers can be joined into another."""
+    unmarked = _PAGE_MARKER.sub("", text)
+    joined = [re.sub(rf"(?<=[^\W\d_]){PDF_HYPHEN}(?=[^\W\d_])", "", t) for t in (text, unmarked)]
+    return any(holds(comparable(t), quote) or (table and in_one_row(t, quote)) for t in {text, unmarked, *joined})
 
 
 def quoted_in(quote, source):
