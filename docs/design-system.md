@@ -84,11 +84,11 @@ Forecast and outcome are close in lightness, so they always differ in line style
 
 ## Chart library: visx
 
-The site's charts are built with [visx](https://airbnb.io/visx/) (`@visx/scale`, `@visx/shape`, `@visx/axis`, `@visx/event`, `@visx/voronoi` as needed). Reasons:
+The site's charts are built with [visx](https://airbnb.io/visx/) (`@visx/scale`, `@visx/shape`, `@visx/group`, `@visx/event`; the component is `web/src/chart/ForecastChart.tsx`). Reasons:
 
 - It renders plain SVG from React components, so the four kinds of mark above, the edition marker and the callout are styled exactly as written here, with no theme to fight.
 - Overlaid editions are just more `LinePath`s; the edition marker is a `Line`.
-- Nearest-point hit testing (`@visx/voronoi`) makes single points easy to tap on a phone without 44 px dots.
+- A tap or hover anywhere over the plot picks the nearest month (`@visx/event` gives the pointer's position), so single points are easy to tap on a phone without 44 px dots. Where several editions' points share a month and each must be picked, `@visx/voronoi` does the same per point.
 - Keyboard focus and screen-reader labels are ordinary React elements, so arrow-key moves between points and the timeline are ours to write and test.
 - It is modular: only the packages used are installed, which keeps the bundle small.
 - The site is React, and visx keeps the charts in React too, rather than a second rendering model.

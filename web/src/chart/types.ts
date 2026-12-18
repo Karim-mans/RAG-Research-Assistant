@@ -1,0 +1,30 @@
+// One forecast series as the editions of a publication print it. Terms follow GLOSSARY.md: an edition records some
+// target periods as history and forecasts the rest; the outcome is what the newest edition records as history.
+
+/** One monthly value of a series in one edition, with the workbook cell it was read from. */
+export interface Point {
+  /** The target period, as YYYY-MM. */
+  month: string;
+  value: number;
+  cell: string;
+}
+
+export interface Edition {
+  /** The month the edition was published, as YYYY-MM. */
+  id: string;
+  name: string;
+  /** The tables workbook the values come from. */
+  file: string;
+  /** The day EIA finished modelling for the edition. */
+  modelled: string;
+  /** The last target period the edition records as history; later ones are forecasts. */
+  lastHistory: string;
+  points: Point[];
+}
+
+/** A provisional value from the publisher's data service for a period no edition has recorded yet. */
+export interface Observation {
+  /** The day observed, as YYYY-MM-DD. */
+  date: string;
+  value: number;
+}

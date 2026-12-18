@@ -1,0 +1,38 @@
+// What the chart needs to know about a point, kept apart from drawing so it reads like the glossary.
+import type { Edition, Point } from "./types";
+
+export type Kind = "history" | "forecast";
+
+export function kind(edition: Edition, month: string): Kind {
+  return month <= edition.lastHistory ? "history" : "forecast";
+}
+
+/** The edition's history and forecast lines; the forecast starts at the last historical month so the two join. */
+export function lines(edition: Edition) {
+  return {
+    history: edition.points.filter((p) => p.month <= edition.lastHistory),
+    forecast: edition.points.filter((p) => p.month >= edition.lastHistory),
+  };
+}
+
+/** The outcome line: what the newest edition records as history. */
+export function outcomes(newest: Edition): Point[] {
+  return lines(newest).history;
+}
+
+/** A forecast minus its outcome, or null when the month is not a forecast here or has no outcome yet. */
+export function forecastError(edition: Edition, month: string, newest: Edition): number | null {
+  const forecast = edition.points.find((p) => p.month === month);
+  const outcome = outcomes(newest).find((p) => p.month === month);
+  if (!forecast || !outcome || kind(edition, month) !== "forecast") return null;
+  return forecast.value - outcome.value;
+}
+
+/** "January 2026" from "2026-01". */
+export function monthName(month: string, style: "long" | "short" = "long") {
+  return new Date(`${month}-15T00:00:00Z`).toLocaleString("en-GB", { month: style, year: "numeric", timeZone: "UTC" });
+}
+
+export function dollars(value: number) {
+  return `$${value.toFixed(2)}`;
+}

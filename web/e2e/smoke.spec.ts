@@ -159,3 +159,21 @@ test("a visitor reaches every finished page through the navigation, on a phone t
   // The dashboard is in no tab.
   await expect(navigation.getByRole("link", { name: /dashboard/i })).toHaveCount(0);
 });
+
+test("the chart prototype answers taps and the edition timeline", async ({ page }, info) => {
+  await asVisitor(page, info, 6);
+  await page.goto("/prototype/chart");
+  const details = page.getByRole("region", { name: "Point details" });
+  await page.getByRole("button", { name: "January 2026: $3.82, forecast" }).click();
+  await expect(details).toContainText("jan26_base.xlsx, sheet 2tab, cell AY26");
+  await page.getByRole("slider", { name: /Edition/ }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(details).toContainText("January 2026: $7.72 per MMBtu");
+  // Nothing spills sideways on a phone.
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  // It sits inside the site's layout, in no tab, with the one footer.
+  await expect(page.getByRole("navigation", { name: "Site" })).toBeAttached();
+  await expect(page.getByRole("link", { name: /chart|prototype/i, includeHidden: true })).toHaveCount(0);
+  await expect(page.getByRole("contentinfo")).toHaveCount(1);
+});
