@@ -223,7 +223,14 @@ def _check_vectors(collection, ids):
     probe = collection.get(ids=[ids[-1]], include=["embeddings"])["embeddings"][0]
     nearest = collection.query(query_embeddings=[probe], n_results=1, include=["distances"])
     if not nearest["distances"][0] or nearest["distances"][0][0] > 1e-4:
-        raise BundleError("The Chroma collection's vector index does not find a stored vector.")
+        # What the search saw, so a rare failure explains itself: the probe, what came back, and how many of the
+        # collection's vectors its index answers for at all.
+        found = collection.query(query_embeddings=[probe], n_results=len(ids), include=["distances"])
+        raise BundleError(
+            f"The Chroma collection's vector index does not find a stored vector: passage {ids[-1]!r} of "
+            f"{len(ids):,} came back as {list(zip(nearest['ids'][0], nearest['distances'][0], strict=True))!r}; "
+            f"a search for all of them returned {len(found['ids'][0]):,}, the probe "
+            f"{'among them' if ids[-1] in found['ids'][0] else 'not among them'}.")
 
 
 def _check_publishers(publishers, registry):

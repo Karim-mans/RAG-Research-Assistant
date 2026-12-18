@@ -231,6 +231,18 @@ class ActivateTests(BundleTest):
             bundle.activate(self.server, directory, self.manifest, registry=self.registry)
         self.assertEqual(passage_ids(bundle.served(self.server)), passage_ids(self.v1))
 
+    def test_a_vector_index_that_misses_a_stored_vector_says_what_its_search_returned(self):
+        class Missing:  # a collection whose vector index answers for none of its stored vectors
+            def get(self, ids, include):
+                return {"ids": ids, "embeddings": [[1.0, 0.0, 0.0]]}
+
+            def query(self, query_embeddings, n_results, include):
+                return {"ids": [[]], "distances": [[]]}
+
+        with self.assertRaisesRegex(bundle.BundleError, r"passage 'eia:2' of 2 came back as \[\]; a search for all "
+                                                        r"of them returned 0, the probe not among them"):
+            bundle._check_vectors(Missing(), ["eia:1", "eia:2"])
+
     def test_an_update_whose_passage_text_differs_from_its_manifest_is_not_served(self):
         directory = self.server / "building"
         bundle.stage(self.update, directory)
