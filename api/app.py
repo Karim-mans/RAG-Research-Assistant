@@ -1,6 +1,6 @@
 """The public site's API: ask a question, follow its progress and answer as a stream, fetch it by ID, read a
 shared answer or the first page's worked example, give feedback on an answer and follow the investigation, list the
-shared answers, list the sources, and a health check.
+shared answers, list the sources, investigate a forecast change, and a health check.
 
 A question runs through `run_question` alone, the answering step: no judge review and no automatic
 investigation or retry (those follow a visitor's feedback). Runs are answered on threads of this one process,
@@ -13,14 +13,19 @@ Feedback (a reason about a finished answer) runs the assistant graph's own inves
 (scripts/rag_assistant/graph.py) with the run store as their run location: the investigator diagnoses the run, and
 at most one retry answers again with its hint. Its stream sends progress, a `diagnosis` event (the stage and what
 happened), and after a retry that answered, the new answer the same way as a question's.
+
+An investigation of a forecast change (scripts/forecasts/investigation.py) is a question the API writes from the
+change's identifiers, run as a visitor's question is with the change's two checked figures and its date cutoff. An
+explanation saved with the same inputs is returned instead, without a run or a question used (api/investigations.py).
 """
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import date
 from functools import cache, partial
-from typing import Annotated
+from typing import Annotated, Literal
 import json
 import logging
+from pathlib import Path
 import secrets
 import sqlite3
 import threading
@@ -35,6 +40,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
 from scripts.deploy.bundle import served_index
+from scripts.forecasts.investigation import KINDS, Change, NotInvestigable, prepare
 from scripts.gateway import metering
 from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.agent import agent as investigator
@@ -49,6 +55,7 @@ from .answer import answer_view, cited_passage, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore, read_only_freshness
+from .investigations import current_inputs, keep_explanation, saved_explanation
 from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
@@ -84,6 +91,9 @@ PROVIDER_DOWN = ("The language model the assistant relies on is not answering ri
 FAILURE_MESSAGES = {"gateway_budget": SPEND_CAPPED, "provider_unavailable": PROVIDER_DOWN}
 
 
+MONTH = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+
+
 def capped_reply(message: str = CAPPED) -> JSONResponse:
     """The reply to a question (or feedback) refused by a daily limit; the page shows it with a link to the shared
     answers. The limits that send it are spec 4's: the visitor's (CAPPED) and the global spend cap's (SPEND_CAPPED)."""
@@ -96,6 +106,15 @@ class Question(BaseModel):
 
 class Reply(BaseModel):
     reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class ChangeRequest(BaseModel):
+    """A forecast change to investigate, by its identifiers (scripts.forecasts.investigation.Change)."""
+    series_id: Annotated[str, StringConstraints(pattern=r"^[A-Z0-9_]{1,32}$")]
+    target_period: Annotated[str, StringConstraints(pattern=MONTH)]
+    kind: Literal[KINDS]
+    from_edition: Annotated[str, StringConstraints(pattern=MONTH)]
+    to_edition: Annotated[str, StringConstraints(pattern=MONTH)]
 
 
 class Reason(BaseModel):
@@ -224,10 +243,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             mcp_daily.give_back(who, day)
             raise Refused("capped", MCP_SPEND_CAPPED)
 
-    def run(ask_id, question, channel, visitor, day=None, clarifying=None, **options):
+    def run(ask_id, question, channel, visitor, day=None, clarifying=None, explanation=None, **options):
         """Answer on this thread. `day` is the day the question was counted on, handed back when the provider fails.
         `options` continue an ask after a clarifying question (`clarifying`, its run): the visitor's reply as
-        `detail`, or `clarify=False` when they skipped it."""
+        `detail`, or `clarify=False` when they skipped it; or they investigate a forecast change, whose `explanation`
+        inputs keep its answer for reuse."""
         try:
             try:
                 saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)],
@@ -236,6 +256,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                 # The run's work is done: free its slot before the outcome can show, so a visitor who asks again the
                 # instant the answer appears is not told "busy" while the store and event log are still written.
                 slots.release()
+            if explanation:
+                # Kept before the run reads as finished, so the same change asked the instant it shows is reused.
+                keep_explanation(store, index, ask_id, saved, explanation)
             store.finish(ask_id, saved)
             event_store.record_run(visitor, ask_id, saved, clarifying)
         except Exception as error:
@@ -287,8 +310,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @app.post("/api/questions", status_code=202)
     def ask(body: Question, request: Request):
-        who = visitor(request)
-        day, refused = admit(who, body.question, body.question)
+        return start_run(visitor(request), body.question)
+
+    def start_run(who, question, options=None):
+        """Count a question, take a slot and answer it on its own thread: {"id": ...}, or the refusal to send."""
+        day, refused = admit(who, question, question)
         if refused:
             return refused
         if not slots.acquire(blocking=False):
@@ -298,14 +324,37 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         channel = channels[ask_id] = Channel()
         channel.add({"step": "start"})
         try:
-            store.start(ask_id, body.question)
-            threading.Thread(target=run, args=(ask_id, body.question, channel, who, day), daemon=True).start()
+            store.start(ask_id, question)
+            threading.Thread(target=run, args=(ask_id, question, channel, who, day), kwargs=options or {},
+                             daemon=True).start()
         except BaseException:
             channels.pop(ask_id, None)
             slots.release()
             give_back(who, day)
             raise
         return {"id": ask_id}
+
+    @app.post("/api/investigations", status_code=202)
+    def investigate(body: ChangeRequest, request: Request):
+        """Investigate a forecast change: the prepared question with the two checked figures, searched only within
+        documents published on or before the cutoff, which is also the day the run takes as today. It then runs as a
+        question does, so the page follows /api/runs/{id}/events."""
+        try:
+            investigation = prepare_investigation(Change(**body.model_dump()))
+        except NotInvestigable as error:
+            return JSONResponse({"status": "unknown_change", "message": str(error)}, status_code=404)
+        # An explanation saved with the same inputs is the answer: nothing runs, and no question is used.
+        inputs = current_inputs(investigation)
+        if reused := saved_explanation(store, index, inputs):
+            return JSONResponse({"id": reused, "reused": True})
+        options = {"filters": SearchFilters(published_through=investigation.cutoff),
+                   "as_of": investigation.cutoff, "figures": list(investigation.figures), "explanation": inputs}
+        started = start_run(visitor(request), investigation.question, options)
+        return {**started, "reused": False} if isinstance(started, dict) else started
+
+    def prepare_investigation(change):
+        with closing(sqlite3.connect(Path(settings.archive).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return prepare(db, change)
 
     @app.post("/api/runs/{ask_id}/reply", status_code=202)
     def reply(ask_id: str, body: Reply, request: Request):
