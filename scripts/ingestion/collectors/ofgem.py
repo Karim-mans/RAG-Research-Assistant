@@ -44,6 +44,11 @@ def announcement(page, url, kind, start, end):
 # announcements are still read nightly for new links, but their saved files are not fetched again.
 REPLACEMENT_DAYS = 60
 
+# The linked files worth searching, by Ofgem's own link text: the cap levels (tables and rates model), the final
+# levelised rates (Annex 9) and the summary of changes. The page also links the workbooks behind the calculation,
+# such as the methodology annexes and the demand and losses workbook, which alone is 245,000 passages a quarter.
+CAP_FILE = re.compile(r"energy price cap levels|levelised cap rates model|summary of changes to energy price cap", re.I)
+
 
 def collect(run):
     archive = endpoints("ofgem")["Backfill rate files"]
@@ -80,11 +85,16 @@ def collect(run):
         if not late:
             run.save(doc, raw)
             published[day] = (start, end, url)
+        cap_files = 0
         for link in section.xpath(".//a[@href]"):
             asset_url = urljoin(archive, link.get("href"))
             name = Path(unquote(urlsplit(asset_url).path)).name
             if Path(name).suffix.lower() not in {".pdf", ".xlsx"}:
                 continue
+            label = clean_text(link)
+            if not CAP_FILE.search(label):
+                continue
+            cap_files += 1
             if late and asset_url in saved_urls and (run.until - day).days > REPLACEMENT_DAYS:
                 continue
             # A model can be replaced at the same URL. Keep each revision once.
@@ -93,7 +103,7 @@ def collect(run):
             if identity in saved:
                 continue
             metadata = {"effective_from": str(start), "effective_through": str(end),
-                        "archive_label": clean_text(link), "published_on": str(day)}
+                        "archive_label": label, "published_on": str(day)}
             # A late file was not necessarily public on announcement day. Keep its provenance
             # without making it eligible for a historical cutoff on that unverified date.
             if late or (url, str(day)) in announced:
@@ -109,6 +119,8 @@ def collect(run):
                 kind = "pdf"
             run.asset("ofgem", kind, asset_url, data, Path("research_sources/ofgem") / str(start), name, **metadata)
             saved.add(identity)
+        if not cap_files:
+            print(f"Ofgem links no cap levels or summary file for {start} to {end}; check the link texts at {archive}.")
     if not sections:
         raise ValueError(f"No cap periods found at {archive}")
     if not published:
