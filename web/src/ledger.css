@@ -45,8 +45,20 @@ main.record { max-width: none; padding: 0; overflow-wrap: anywhere; }
 .record-body > .sources { padding: 0; margin: 0; list-style: none; }
 .sources h2 { margin: 0 0 12px; }
 .sources p { margin: 4px 0; }
-.sources .credit { font-size: 14px; color: var(--soft); }
+.sources .credit, .source-forecasts .credit { font-size: 14px; color: var(--soft); }
 
 .source-update { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin-bottom: 20px; }
 .source-update p { margin: 0; color: var(--soft); font-size: 15px; }
 .source-update time { font-variant-numeric: tabular-nums; }
+
+.source-forecasts { border-block: 1px solid var(--rule); padding: 16px 0; margin-bottom: 24px; }
+.source-forecasts h2, .source-forecasts p { margin: 0; }
+.source-forecasts .outlook-edition { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
+.source-forecasts time { white-space: nowrap; }
+.source-forecasts h3 { margin: 16px 0 4px; }
+.source-forecasts dl { margin: 0 0 12px; }
+.source-forecasts dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px;
+                              padding: 8px 0; border-top: 1px solid var(--rule); }
+.source-forecasts dt span { color: var(--soft); font-size: 14px; white-space: nowrap; }
+.source-forecasts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+@media (max-width: 480px) { .source-forecasts dl > div { flex-direction: column; } }

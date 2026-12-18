@@ -76,6 +76,9 @@ export type Source = {
 };
 
 export type SourcesResponse = {
+  newest_edition?: string | null;
+  latest_observation?: string | null;
+  observed_through?: Record<string, string>;
   sources: Source[];
   last_run?: {
     day: string;
