@@ -86,7 +86,7 @@ export type SourcesResponse = {
   last_run?: {
     day: string;
     finished_at: string | null;
-    status: "succeeded" | "failed" | "capped" | "blocked" | "interrupted";
+    status: "succeeded" | "partial" | "failed" | "capped" | "blocked" | "interrupted";
   } | null;
 };
 

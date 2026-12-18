@@ -83,6 +83,7 @@ test("no recorded run or collection date is distinct from a successful update", 
 
 test.each([
   ["succeeded", "Nightly update finished"],
+  ["partial", "Nightly update finished, but some sources could not be updated"],
   ["blocked", "Nightly update did not run"],
   ["interrupted", "Nightly update was interrupted"],
   ["capped", "Nightly update stopped at its spending limit"],
