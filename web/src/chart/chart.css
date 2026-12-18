@@ -16,8 +16,6 @@
 .ledger .band { background: var(--band); color: #fff; padding: 32px var(--gutter) 28px; }
 .ledger .band h1 { margin: 0 0 12px; max-width: 24ch; font-size: clamp(30px, 4.2vw, 46px); line-height: 1.06; font-weight: 800; }
 .ledger .band p { margin: 0; max-width: 62ch; color: var(--band-soft); font-size: 17px; }
-/* The page is one main landmark holding the band, so the global reading column does not apply to it. */
-main.ledger { max-width: none; margin: 0; padding: 0; }
 .chart-page { max-width: 1240px; margin: 0 auto; padding: 24px var(--gutter) 48px; }
 
 /* Marks */
@@ -69,3 +67,6 @@ main.ledger { max-width: none; margin: 0; padding: 0; }
 .point-details dd { margin: 0; overflow-wrap: anywhere; }
 .point-details a { color: var(--ink); }
 .sample-note { margin-top: 24px; font-size: 13px; color: var(--soft); }
+
+/* The page is one main landmark holding the band, so the global reading column does not apply to it. */
+main.ledger { max-width: none; margin: 0; padding: 0; }
