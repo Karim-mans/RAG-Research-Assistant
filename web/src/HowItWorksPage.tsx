@@ -1,5 +1,6 @@
 import "./chart/chart.css";
 import "./how-it-works.css";
+import { RecordPage } from "./RecordPage";
 
 declare const __ASSISTANT_RESULT__: string;
 declare const __RETRIEVAL_RESULT__: string;
@@ -25,13 +26,9 @@ function DataFlow() {
 
 export function HowItWorksPage() {
   return (
-    <div className="ledger">
-      <header className="band">
-        <h1>How It Works</h1>
-        <p>What did the forecaster know at the time? Follow a number back to its spreadsheet cell
-          and an explanation back to the evidence available by that date.</p>
-      </header>
-      <main className="method">
+    <RecordPage title="How It Works"
+      intro="What did the forecaster know at the time? Follow a number back to its spreadsheet cell and an explanation back to the evidence available by that date.">
+      <div className="method">
         <section>
           <h2>Where the numbers come from</h2>
           <DataFlow />
@@ -84,7 +81,7 @@ export function HowItWorksPage() {
           <p>Connect through the Model Context Protocol (MCP) to search the archive, or inspect the code on GitHub.</p>
           <a href="/mcp-server">MCP</a><a href={repo}>GitHub</a>
         </section>
-      </main>
-    </div>
+      </div>
+    </RecordPage>
   );
 }
