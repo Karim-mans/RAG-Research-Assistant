@@ -15,6 +15,7 @@ from datetime import date
 from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
 
 from .changes import kind_of_change, previous_editions, read_values
+from .files import counts_as_change
 from .outcomes import outcomes
 from .series import SERIES
 from .steo import NAMES, one_per_edition, registered_workbooks
@@ -117,6 +118,15 @@ def check_change(db, change, old, new):
     if kind_of_change(old, new) != change.kind:
         raise NotInvestigable(f"{change.series_id} for {change.target_period} from {change.from_edition} to "
                             f"{change.to_edition} is not a {change.kind}.")
+    check_beyond_rounding(change, old, new)
+
+
+def check_beyond_rounding(change, old, new):
+    """The forecast files' rule (scripts.forecasts.files): a revision or correction no bigger than a rounding
+    difference is no change, so there is nothing to explain; a realisation counts whatever its size, zero included."""
+    if not counts_as_change({"kind": change.kind, "size": new["value"] - old["value"], "from": old, "to": new}):
+        raise NotInvestigable(f"{change.series_id} for {change.target_period} is unchanged (up to rounding) from the "
+                              f"{change.from_edition} to the {change.to_edition} edition.")
 
 
 def check_error(db, change, forecast):

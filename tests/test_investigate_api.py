@@ -210,6 +210,37 @@ class InvestigateTests(ApiCase):
         self.assertEqual(assistant.calls, [])
         self.assertEqual(EventStore(self.folder / "events.sqlite3").events(), [])
 
+    def test_unchanged_and_rounding_only_revisions_and_corrections_are_refused_but_a_zero_realisation_is_not(self):
+        # June and July record January to April as history and forecast May. EIA rewrites January with different
+        # last digits, keeps February and March, and rewrites the May forecast with different last digits.
+        # April was forecast at 5.25 in May and is recorded as exactly 5.25 in June: a realisation of size zero.
+        with self.archive.open():
+            self.archive.edition("2026-06", "2026-06-09", "2026-04", months=5,
+                                 NGHHUUS=[3.2500002, 3.0, 3.75, 5.25, 6.0])
+            self.archive.edition("2026-07", "2026-07-08", "2026-04", months=5,
+                                 NGHHUUS=[3.2500002, 3.0, 3.75, 5.25, 6.0000003])
+            build_forecast_values(self.archive.db)
+        assistant = FakeAssistant(investigated(cited_run(), "2026-06-09"))
+        client = self.client(assistant, **self.settings)
+
+        def change(kind, period, old, new):
+            return {"series_id": "NGHHUUS", "target_period": period, "kind": kind,
+                    "from_edition": old, "to_edition": new}
+        nothing_to_explain = [change("revision", "2026-03", "2026-03", "2026-04"),    # 4.0 then 4.0
+                              change("correction", "2026-02", "2026-04", "2026-05"),  # 3.0 then 3.0
+                              change("correction", "2026-01", "2026-05", "2026-06"),  # 3.25 then 3.2500002
+                              change("revision", "2026-05", "2026-06", "2026-07")]    # 6.0 then 6.0000003
+        for request in nothing_to_explain:
+            response = client.post("/api/investigations", json=request)
+            self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"), request)
+            self.assertIn("unchanged", response.json()["message"])
+        self.assertEqual(assistant.calls, [])
+        # The zero-size realisation is still a change: the month became history.
+        started = self.investigate(client, change("realisation", "2026-04", "2026-05", "2026-06"))
+        self.finished(client, started["id"])
+        [(_, options)] = assistant.calls
+        self.assertEqual([(f.kind, f.value) for f in options["figures"]], [("forecast", 5.25), ("history", 5.25)])
+
     def test_a_figure_from_an_edition_released_after_the_cutoff_is_never_handed_in(self):
         # Once re-issued after April, the March figure would come after the April cutoff.
         self.archive.reissue_march_after_april()
