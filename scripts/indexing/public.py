@@ -13,6 +13,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 from filelock import FileLock
+import numpy as np
 
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import build_keyword_index
@@ -49,22 +50,55 @@ def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
     return {"kept": kept, "left_out": left_out}
 
 
-def copy_vectors(full, public, ids: list[str], batch_size=1000):
-    """Copy each passage's stored vector, text and metadata from the full collection: nothing is embedded again.
+# Chroma's cosine store rescales a vector on insert, so a copy can differ from its original in the last float32 digit
+# (at most 1.5e-8 per number over the 217,504 public passages on 2026-12-18).
+SAME_VECTOR = 1e-6
 
-    A passage left over from an earlier build that is no longer wanted is removed.
+
+def stored(collection, ids):
+    """What a collection holds for these passages: {passage ID: (vector, text, metadata)}."""
+    rows = collection.get(ids=ids, include=["embeddings", "documents", "metadatas"])
+    return dict(zip(rows["ids"], zip(rows["embeddings"], rows["documents"], rows["metadatas"], strict=True), strict=True))
+
+
+def copy_vectors(full, public, ids: list[str], batch_size=1000) -> dict:
+    """Bring the public collection in line with the full one: nothing is embedded again.
+
+    Only passages that are new or changed are written. Rewriting a vector that has not changed is not harmless: Chroma
+    applies writes in parallel, and hnswlib's rewrite of an old vector can drop the link to one added at the same
+    moment, which search then never finds. A passage left over from an earlier build that is no longer wanted is removed.
     """
     wanted = set(ids)
     stale = [key for key in public.get(include=[])["ids"] if key not in wanted]
     for batch in batched(stale, batch_size):
         public.delete(ids=list(batch))
+    written = updated = 0
     for batch in batched(ids, batch_size):
-        rows = full.get(ids=list(batch), include=["embeddings", "documents", "metadatas"])
-        if len(rows["ids"]) != len(batch):
-            missing = sorted(set(batch) - set(rows["ids"]))
+        source, held = stored(full, list(batch)), stored(public, list(batch))
+        if missing := sorted(set(batch) - set(source)):
             raise ValueError(f"{len(missing)} passages have no vector in the full collection, such as {missing[0]}.")
-        public.upsert(ids=rows["ids"], embeddings=rows["embeddings"], documents=rows["documents"],
-                      metadatas=rows["metadatas"])
+        rewrite, relabel = [], []
+        for key, (vector, text, labels) in source.items():
+            if key not in held:
+                rewrite.append(key)
+                continue
+            old_vector, old_text, old_labels = held[key]
+            if old_text != text or not np.allclose(old_vector, vector, rtol=0, atol=SAME_VECTOR):
+                rewrite.append(key)
+            elif old_labels != labels:
+                relabel.append(key)
+        # Chroma merges metadata on write, so a key the full collection no longer has is removed by setting it to None.
+        metadata = {key: {**dict.fromkeys(held[key][2] if key in held else ()), **source[key][2]}
+                    for key in (*rewrite, *relabel)}
+        if rewrite:
+            vectors, texts, _ = zip(*(source[key] for key in rewrite), strict=True)
+            public.upsert(ids=rewrite, embeddings=list(vectors), documents=list(texts),
+                          metadatas=[metadata[key] for key in rewrite])
+        if relabel:
+            public.update(ids=relabel, metadatas=[metadata[key] for key in relabel])
+        written += len(rewrite)
+        updated += len(relabel)
+    return {"vectors_written": written, "metadata_updated": updated}
 
 
 # Fixed when a collection is created; ef_search can be changed later.
@@ -103,5 +137,4 @@ def build_public_index(full_corpus: Path, full_collection, corpus: Path, keyword
     build_keyword_index(keywords, corpus)
     with closing(open_corpus(corpus)) as db:
         ids = [row[0] for row in db.execute("SELECT id FROM passages ORDER BY position")]
-    copy_vectors(full_collection, collection, ids)
-    return counts
+    return counts | copy_vectors(full_collection, collection, ids)

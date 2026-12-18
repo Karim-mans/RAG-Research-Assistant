@@ -90,7 +90,8 @@ def build_public(client, db_path, embedder=None, registry=REGISTRY):
     counts = build_public_index(corpus_path(db_path), full, public_corpus_path(db_path), index.keywords, public,
                                 index.publishers)
     print(f"Public index: kept {counts['kept']:,} passages, left out {counts['left_out']:,} "
-          f"(publishers not marked public in sources.json). Collection {index.collection}, keywords {index.keywords.parent}.")
+          f"(publishers not marked public in sources.json). Collection {index.collection}, keywords {index.keywords.parent}. "
+          f"Wrote {counts['vectors_written']:,} new or changed vectors and {counts['metadata_updated']:,} metadata changes.")
     return counts
 
 

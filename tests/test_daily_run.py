@@ -923,6 +923,9 @@ class AttachmentDailyTest(unittest.TestCase):
         files["late.xlsx"] = stream.getvalue()
         overlap = collect(date(2026, 11, 26))
         self.assertEqual(overlap["status"], "succeeded", overlap["steps"])
+        # Only the new file's passage is written to the public collection, not the ones already there.
+        public = next(step["detail"] for step in overlap["steps"] if step["step"] == "public_index")
+        self.assertEqual((public["vectors_written"], public["metadata_updated"]), (1, 0))
         with closing(sqlite3.connect(self.paths.archive)) as db:
             self.assertIsNone(db.execute("SELECT published_on FROM document_metadata "
                                          "WHERE canonical_url LIKE '%late.xlsx'").fetchone()[0])
