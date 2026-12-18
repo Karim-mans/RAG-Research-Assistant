@@ -46,3 +46,5 @@ class AgentContext:
     clarify: bool = True
     # Each month-tagged publisher's latest edition month on that date, stated in the system prompt.
     latest_editions: dict | None = None
+    # Checked figures handed in to the run (figures.CheckedFigure), stated in the system prompt and citable by ref.
+    figures: tuple = ()
