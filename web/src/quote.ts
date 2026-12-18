@@ -22,10 +22,13 @@ const NUMBER_OR_ABBREVIATION_AFTER = /^(?:[.,]\p{Nd}|\.[\p{L}\p{N}_])/u;
 // The page a reading around a PDF passage puts before each printed line ("PDF p. 6 · ").
 const PAGE_MARKER = /^PDF p\. \d+ · /gm;
 // A space beside a dash, except one before a minus sign ("3.0 -1.2", "4 -$2.5 billion").
-const DASH_SPACE = / ?- | -(?![$£€]?\.?\p{Nd})/gu;
-const NEGATIVE = /^-[$£€]?\.?\p{Nd}/u;
-// A quoted table row (cells, a dotted leader, or a line ending in figures), whose label keeps its case.
-const ROW = /\||\.{3}|(?: -?\p{Nd}+(?:,\p{Nd}{3})*(?:\.\p{Nd}+)?%?){2,}$/u;
+const DASH_SPACE = / ?- | -(?!(?:US\$|[$£€¥])?\.?\p{Nd})/gu;
+const NEGATIVE = /^-(?:US\$|[$£€¥])?\.?\p{Nd}/u;
+// What may be a quoted table row, whose label keeps its case: cells, a dotted leader, two figures at its end, or at most
+// 12 words with a figure last.
+const TWO_FIGURES_LAST = /(?: -?(?:US\$|[$£€¥])?\p{Nd}+(?:,\p{Nd}{3})*(?:\.\p{Nd}+)?%?){2,}$/u;
+const SHORT_FIGURE_LAST = /^(?:\S+ ){0,11}\S*\p{Nd}\S*$/u;
+const isRow = (quote: string) => /\||\.{3}/.test(quote) || TWO_FIGURES_LAST.test(quote) || SHORT_FIGURE_LAST.test(quote);
 
 /** The text as compared, with the index in the original text of each character it keeps. */
 function comparable(text: string, joinSplitWords: boolean, dropPageMarkers = false) {
@@ -89,7 +92,7 @@ export function findQuote(text: string, quote: string): [number, number] | null 
 }
 
 function firstLetterCases(quote: string) {
-  if (ROW.test(quote)) return [quote];
+  if (isRow(quote)) return [quote];
   const [first, rest] = [quote[0], quote.slice(1)];
   return [quote, (first === first.toLowerCase() ? first.toUpperCase() : first.toLowerCase()) + rest];
 }
