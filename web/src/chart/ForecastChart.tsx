@@ -1,7 +1,7 @@
 // The site's forecast chart, drawn as docs/design-system.md sets out: history, forecast, earlier editions, outcome
 // and latest observation each with their own mark, and a dotted marker at the edition's last historical month.
 // The points of the edition in focus are one keyboard stop: arrow keys move between them, Enter picks one.
-import { useId, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useId, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
@@ -48,9 +48,11 @@ const MARGIN = { top: 16, right: 16, bottom: 34, left: 44 };
 function useWidth(fallback = 720) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(fallback);
-  useEffect(() => {
+  // Measured before the first paint, so a phone never shows a frame of the wider fallback chart.
+  useLayoutEffect(() => {
     const box = ref.current;
     if (!box || typeof ResizeObserver === "undefined") return;
+    setWidth(box.clientWidth || fallback);
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width || fallback));
     observer.observe(box);
     return () => observer.disconnect();
