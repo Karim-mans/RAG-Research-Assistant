@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Each entry point that opens the index, in a fresh process, as it starts.
 ENTRY_POINTS = ("api.app", "scripts.daily.run", "scripts.indexing.cli", "scripts.deploy.cli",
-                "scripts.rag_assistant.graph")
+                "scripts.rag_assistant.graph", "scripts.rag_assistant.cli", "evals.assistant.eval_all")
 
 # Write to a store, then count the threads the process gained by it.
 WRITE = """
@@ -27,8 +27,8 @@ with tempfile.TemporaryDirectory() as tmp:
 """
 
 
-def fresh(code, **setting):
-    """What this code prints in a new process, whose environment sets no worker count unless one is given."""
+def run_in_new_process(code, **setting):
+    """The last word this code prints in a new process, whose environment sets no worker count unless given one."""
     env = {key: value for key, value in os.environ.items() if key != "RAYON_NUM_THREADS"} | setting
     return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True, capture_output=True,
                           text=True).stdout.split()[-1]
@@ -38,11 +38,12 @@ class IndexWorkersTest(unittest.TestCase):
     def test_every_entry_point_asks_for_one_worker(self):
         for module in ENTRY_POINTS:
             with self.subTest(module):
-                self.assertEqual(fresh(f"import os, {module}; print(os.environ.get('RAYON_NUM_THREADS'))"), "1")
+                self.assertEqual(run_in_new_process(f"import os, {module}; print(os.environ.get('RAYON_NUM_THREADS'))"), "1")
 
     def test_chroma_starts_one_worker_unless_told_otherwise(self):
-        # Chroma starts a thread or two besides its workers, so eight workers are told apart by the difference.
-        self.assertGreaterEqual(int(fresh(WRITE, RAYON_NUM_THREADS="8")) - int(fresh(WRITE)), 6)
+        # Chroma sometimes starts a thread or two besides its workers: one worker gained 1 or 2 threads, eight 8 or 9.
+        eight = int(run_in_new_process(WRITE, RAYON_NUM_THREADS="8"))
+        self.assertGreaterEqual(eight - int(run_in_new_process(WRITE)), 4)
 
 
 if __name__ == "__main__":

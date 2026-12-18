@@ -81,9 +81,8 @@ def changed_passages(source, held):
 def copy_vectors(full, public, ids: list[str], batch_size=1000) -> dict:
     """Bring the public collection in line with the full one: nothing is embedded again.
 
-    Only passages that are new or changed are written. Rewriting a vector that has not changed is not harmless: Chroma
-    applies writes in parallel, and hnswlib's rewrite of an old vector can drop the link to one added at the same
-    moment, which search then never finds. A passage left over from an earlier build that is no longer wanted is removed.
+    Only passages that are new or changed are written. Rewriting a vector that has not changed is slow, and with more
+    than one worker it can leave another passage that search never finds (scripts/__init__.py). A passage left over from an earlier build that is no longer wanted is removed.
     """
     wanted = set(ids)
     stale = [key for key in public.get(include=[])["ids"] if key not in wanted]
