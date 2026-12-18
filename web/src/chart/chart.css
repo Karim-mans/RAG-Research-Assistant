@@ -1,7 +1,5 @@
 @import "../ledger.css";
 
-/* The page is one main landmark holding the band, so the global reading column does not apply to it. */
-main.ledger { max-width: none; margin: 0; padding: 0; }
 .chart-page { max-width: 1240px; margin: 0 auto; padding: 24px var(--gutter) 48px; }
 
 /* Marks */
@@ -53,3 +51,6 @@ main.ledger { max-width: none; margin: 0; padding: 0; }
 .point-details dd { margin: 0; overflow-wrap: anywhere; }
 .point-details a { color: var(--ink); }
 .sample-note { margin-top: 24px; font-size: 13px; color: var(--soft); }
+
+/* The page is one main landmark holding the band, so the global reading column does not apply to it. */
+main.ledger { max-width: none; margin: 0; padding: 0; }
