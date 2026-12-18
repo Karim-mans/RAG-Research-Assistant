@@ -53,7 +53,7 @@ test("says so when the list cannot be loaded", async () => {
 });
 
 test("the question page links to the Sources page", () => {
-  render(<Site path="/" />);
+  render(<Site path="/ask" />);
   for (const link of screen.getAllByRole("link", { name: "Sources" })) expect(link).toHaveAttribute("href", "/sources");
 });
 

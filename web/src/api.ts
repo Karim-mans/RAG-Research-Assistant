@@ -110,7 +110,7 @@ async function* readEvents<E>(body: ReadableStream<Uint8Array>): AsyncGenerator<
 /** A finished answer by its ID, or null if none has it (unknown, still running or failed). */
 export const fetchSharedAnswer = (id: string) => readShared(`/api/answers/${encodeURIComponent(id)}`);
 
-/** The first page's worked example, a shared answer chosen on the server; null if none is set. */
+/** The Research Assistant page's worked example, a shared answer chosen on the server; null if none is set. */
 export const fetchExample = () => readShared("/api/example");
 
 async function readShared(path: string): Promise<SharedAnswer | null> {

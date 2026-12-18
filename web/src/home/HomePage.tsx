@@ -1,0 +1,50 @@
+// The site's front page: the newest outlook's biggest change, the next three, and a box to ask a question. Opening it
+// reads ready-made files only; a model runs only when a visitor asks or investigates.
+import { Move, Status, useCards } from "../latest/LatestPage";
+import { AskBox } from "./AskBox";
+import { Featured } from "./Featured";
+import "../chart/chart.css";
+import "./home.css";
+
+export function HomePage() {
+  return (
+    <main className="ledger home">
+      <header className="band">
+        <h1>How energy forecasts change, and why</h1>
+        <p>See what moved in the EIA’s newest Short-Term Energy Outlook, look back through earlier editions, and ask
+          questions answered with cited sources.</p>
+      </header>
+      <div className="chart-page">
+        <Changes />
+        <AskBox />
+      </div>
+    </main>
+  );
+}
+
+function Changes() {
+  const feed = useCards();
+  if (typeof feed === "string") return <Status state={feed} label="forecast changes" />;
+  const { data, live } = feed;
+  const [biggest, ...others] = data.cards;
+  if (!biggest) return (
+    <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <>
+      <Featured card={biggest} live={live} />
+      {others.length > 0 && (
+        <section className="latest" aria-labelledby="latest-heading">
+          <h2 id="latest-heading">Latest changes</h2>
+          <div className="move-grid">
+            {others.slice(0, 3).map((card) => (
+              <Move key={card.id} card={card} live={live} fresh={card.new_today && data.built_at.startsWith(today)} />
+            ))}
+          </div>
+          <a href="/latest">All latest changes and new documents →</a>
+        </section>
+      )}
+    </>
+  );
+}

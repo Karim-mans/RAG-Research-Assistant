@@ -35,7 +35,7 @@ export function SharedAnswerPage({ id }: { id: string }) {
         title="Answer not found"
         intro="No shared answer has this link. It may be mistyped, or the question may still be running or have ended without a cited answer."
       >
-        <p><a href="/">Ask your own question</a></p>
+        <p><a href="/ask">Ask your own question</a></p>
       </RecordPage>
     );
   }

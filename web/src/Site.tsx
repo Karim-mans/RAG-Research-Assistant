@@ -3,6 +3,7 @@ import { App } from "./App";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
 import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
+import { HomePage } from "./home/HomePage";
 import { HowItWorksPage } from "./HowItWorksPage";
 import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
@@ -15,25 +16,16 @@ import { SiteNav } from "./SiteNav";
 import { SourcesPage } from "./SourcesPage";
 import { currentTab, TABS } from "./tabs";
 
-// A page whose ticket has not built it yet. It is served only once its tab is switched on, so visitors never see
-// it; the ticket that builds the page puts the real one in its place in NEW_PAGES.
-function Unbuilt({ title }: { title: string }) {
-  return (
-    <main>
-      <h1>{title}</h1>
-    </main>
-  );
-}
-
+// Pages served only while their tab is on.
 const NEW_PAGES: Record<string, ReactNode> = {
-  "/home": <Unbuilt title="Home" />,
   "/latest": <LatestPage />,
   "/how-it-works": <HowItWorksPage />,
 };
 
-// The page for a path. Paths with no page, and pages not switched on, show the Research Assistant, as before.
+// The page for a path. Paths with no page, and pages not switched on, show the Research Assistant, as /ask does.
 function pageFor(path: string): ReactNode {
   if (path in NEW_PAGES && TABS.some((tab) => tab.on && tab.path === path)) return NEW_PAGES[path];
+  if (path === "/") return <HomePage />;
   if (path === "/forecasts") return <ForecastExplorerPage />;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;

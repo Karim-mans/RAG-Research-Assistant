@@ -1,4 +1,4 @@
-// What the first page shows to explain the product: one worked example and how it works. Both stay small, since visitors
+// What the Research Assistant page shows to explain the product: one worked example and how it works. Both stay small, since visitors
 // mostly arrive from a post that has already said what this is.
 import { useEffect, useState } from "react";
 import { fetchExample } from "./api";

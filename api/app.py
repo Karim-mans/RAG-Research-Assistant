@@ -1,5 +1,5 @@
 """The public site's API: ask a question, follow its progress and answer as a stream, fetch it by ID, read a
-shared answer or the first page's worked example, give feedback on an answer and follow the investigation, list the
+shared answer or the Research Assistant page's worked example, give feedback on an answer and follow the investigation, list the
 shared answers, list the sources, investigate a forecast change, and a health check.
 
 A question runs through `run_question` alone, the answering step: no judge review and no automatic
@@ -493,7 +493,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @app.get("/api/example")
     def example():
-        """The first page's worked example: a real shared answer, chosen by its ID in the settings."""
+        """The Research Assistant page's worked example: a real shared answer, chosen by its ID in the settings."""
         if not settings.example_answer:
             return JSONResponse({"status": "not_found", "message": NO_EXAMPLE}, status_code=404)
         return shared_answer(settings.example_answer)

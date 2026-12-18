@@ -1,7 +1,7 @@
 // The site's forecast chart, drawn as docs/design-system.md sets out: history, forecast, earlier editions, outcome
 // and latest observation each with their own mark, and a dotted marker at the edition's last historical month.
 // The points of the edition in focus are one keyboard stop: arrow keys move between them, Enter picks one.
-import { useId, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useId, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
@@ -48,9 +48,11 @@ const MARGIN = { top: 16, right: 16, bottom: 34, left: 44 };
 function useWidth(fallback = 720) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(fallback);
-  useEffect(() => {
+  // Measured before the first paint, so a phone never shows a frame of the wider fallback chart.
+  useLayoutEffect(() => {
     const box = ref.current;
     if (!box || typeof ResizeObserver === "undefined") return;
+    setWidth(box.clientWidth || fallback);
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width || fallback));
     observer.observe(box);
     return () => observer.disconnect();
@@ -178,6 +180,10 @@ export function ForecastChart({
     innerWidth,
   ) : null;
   const tipBox = tip && tipLines ? placeTooltip(xOf(tip.month), y(tip.value), innerWidth, innerHeight, tipLines, showOutcome ? callout : null) : null;
+  const markerX = edition.lastHistory && shown(edition.lastHistory) ? xOf(edition.lastHistory) : null;
+  const editionName = narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`;
+  // The name stands right of its marker, or left of it where the chart's edge would cut it off (13 px semibold).
+  const nameFits = markerX !== null && markerX + 6 + editionName.length * 7.6 <= innerWidth + MARGIN.right;
   const yearStarts = months.filter((m) => m.endsWith("-01") || (!narrow && m.endsWith("-07")));
 
   return (
@@ -225,12 +231,11 @@ export function ForecastChart({
               role="img"
             />
           ))}
-          {edition.lastHistory && shown(edition.lastHistory) && (
+          {markerX !== null && (
             <>
-              <line className="edition-marker" x1={xOf(edition.lastHistory)} x2={xOf(edition.lastHistory)} y1={0} y2={innerHeight} />
-              <text className="edition-label" x={xOf(edition.lastHistory) + 6} y={innerHeight - 8}>
-                {narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`}
-              </text>
+              <line className="edition-marker" x1={markerX} x2={markerX} y1={0} y2={innerHeight} />
+              <text className="edition-label" y={innerHeight - 8} x={markerX + (nameFits ? 6 : -6)}
+                textAnchor={nameFits ? "start" : "end"}>{editionName}</text>
             </>
           )}
           <rect

@@ -16,7 +16,7 @@ dashboard refuses every request.
 RAG_API_SPEND_CAP_USD is the global daily spend cap in dollars (api/spend.py), $2 by default.
 RAG_API_MCP_PER_MINUTE and RAG_API_MCP_PER_DAY limit each caller of the MCP server (api/mcp.py): 10 calls a minute
 and 100 a day by default.
-RAG_API_EXAMPLE_ANSWER is the share ID of the cited answer the first page shows as its worked example; unset, it shows none.
+RAG_API_EXAMPLE_ANSWER is the share ID of the cited answer the Research Assistant page shows as its worked example; unset, it shows none.
 """
 
 from dataclasses import dataclass, field

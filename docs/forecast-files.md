@@ -101,6 +101,7 @@ There is no separate generation call. The nightly forecasts step records the cou
 ## Latest changes
 
 The site shows /latest in navigation when a HEAD request for documents.json succeeds.
+Home (`/`) features the first card of `cards.json` and shows the next three; opening it calls no model.
 The two feeds load independently. Each chart is restricted to the card year. Selecting a point
 changes the Inspect link. Explore both editions keeps the annual comparison.
 

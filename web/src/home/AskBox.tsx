@@ -1,0 +1,36 @@
+// Home's question box. The question is handed to the Research Assistant's page through this tab's session storage, not
+// the address: questions stay out of addresses, so out of server logs and history, and a link cannot spend one.
+import { useState, type FormEvent } from "react";
+
+const KEY = "question-from-home";
+
+/** The question Home handed over, once: reading it removes it, so opening the page again asks nothing. */
+export function takeQuestion() {
+  try {
+    const question = sessionStorage.getItem(KEY);
+    sessionStorage.removeItem(KEY);
+    return question;
+  } catch {
+    return null; // Storage may be blocked: the visitor types the question on that page.
+  }
+}
+
+export function AskBox({ leave = (path) => window.location.assign(path) }: { leave?: (path: string) => void }) {
+  const [question, setQuestion] = useState("");
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    try { sessionStorage.setItem(KEY, question); } catch { /* See takeQuestion. */ }
+    leave("/ask");
+  }
+  return (
+    <section className="ask" aria-labelledby="ask-heading">
+      <h2 id="ask-heading">Ask the archive</h2>
+      <p>Releases from EIA, BLS, ONS, the Federal Reserve and Ofgem. Every claim cites its source.</p>
+      <form onSubmit={submit}>
+        <label htmlFor="question">Your question</label>
+        <textarea id="question" rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} />
+        <button type="submit" disabled={!question.trim()}>Ask</button>
+      </form>
+    </section>
+  );
+}
