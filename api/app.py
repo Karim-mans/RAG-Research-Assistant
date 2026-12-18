@@ -60,7 +60,7 @@ from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
-from .forecasts import mount_forecasts
+from .forecasts import forecast_freshness, mount_forecasts
 from .sources import source_list
 from .spend import SpendCap, spend_meter
 from .store import RunStore
@@ -580,13 +580,16 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at}
                             for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
 
+    forecast_dir = None
     if settings.bundle_root and "eia_steo" in index.publishers:
-        mount_forecasts(app, index.chroma.parent / "forecasts")
+        forecast_dir = index.chroma.parent / "forecasts"
+        mount_forecasts(app, forecast_dir)
+    forecast_dates = forecast_freshness(forecast_dir)
 
     @app.get("/api/sources")
     def list_sources():
         last_run, collected = read_only_freshness(settings.event_store)
-        return {"sources": source_list(index, collected=collected), "last_run": last_run}
+        return {"sources": source_list(index, collected=collected), "last_run": last_run, **forecast_dates}
 
     def healthy():
         if not opening.acquire(blocking=False):

@@ -113,3 +113,22 @@ For prepared explanations, explanation_ref must identify a public shared answer 
 the first claim and links to the full answer. When no usable answer exists it can offer an explicit
 monthly investigation if cards.json carries X-Investigations: available. The server sets that
 header when the POST route is registered. Page loads never start investigations.
+
+## Forecast dates on Sources
+
+GET /api/sources adds three top-level fields alongside sources and last_run.
+
+| Field | Meaning |
+|---|---|
+| `newest_edition` | The served index's publication-order choice of STEO edition (YYYY-MM), or null. |
+| `latest_observation` | Most recent observed day in any served series (YYYY-MM-DD), or null. |
+| `observed_through` | Series codes mapped to their latest observed days. Missing series have no current observation in the index. |
+
+Use each series' date when labelling Henry Hub, Brent and weekly storage. A recent price
+cannot establish how current storage is. Observations cover only periods beyond STEO
+history. Collection checkpoints and the last run's finish time are separate.
+
+The API reads the small index once when it opens the public bundle. An already-running
+process keeps its own dates across a switch. After a restart the dates reflect the
+newly selected bundle, including a rollback. If the index is unavailable or invalid,
+or the deployment does not serve STEO, the dates are null and the map is empty.

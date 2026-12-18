@@ -239,6 +239,47 @@ class ApiTests(ApiCase):
         serve([("eia_news", "2026-12-13"), ("ons", "2026-12-12")])
         self.assertEqual(dates()["ons"], "2026-12-12")
 
+    def test_sources_show_only_dates_from_the_served_forecast_index(self):
+        settings = self.public()
+        directory = settings["bundle_root"] / "current" / "forecasts"
+        directory.mkdir()
+        path = directory / "index.json"
+        fixture_index = Path(__file__).parents[1] / "web/src/forecast/fixtures/index.json"
+        index = json.loads(fixture_index.read_text())
+        # The build chooses by publication order, which can differ from the last row.
+        index["editions"][-2]["released_on"] = "2026-04-10"
+        index["newest_edition"] = "2026-03"
+        dates = {"NGHHUUS": "2026-04-08", "BREPUUS": "2026-04-09", "NGWGPUS": "2026-04-03"}
+        for series in index["series"]:
+            series["updated"]["observed_through"] = dates.get(series["id"])
+        path.write_text(json.dumps(index))
+        client = self.client(FakeAssistant(), **settings)
+        body = client.get("/api/sources").json()
+        self.assertEqual(body["newest_edition"], "2026-03")
+        self.assertEqual(body["latest_observation"], "2026-04-09")
+        self.assertEqual(body["observed_through"], dates)
+        self.assertNotIn("file_name", body)
+
+        def unavailable(options):
+            response = self.client(FakeAssistant(), **options).get("/api/sources")
+            self.assertEqual(response.status_code, 200)
+            data = response.json()
+            self.assertTrue(data["sources"])
+            self.assertIsNone(data["newest_edition"])
+            self.assertIsNone(data["latest_observation"])
+            self.assertEqual(data["observed_through"], {})
+
+        unavailable({"index": "full"})
+        for broken in ("{", '{"format":"unknown"}', json.dumps({**index, "format": "other"})):
+            path.write_text(broken)
+            unavailable(settings)
+        index["series"][0]["updated"]["observed_through"] = "2026-02-30"
+        path.write_text(json.dumps(index))
+        unavailable(settings)
+        path.unlink()
+        path.symlink_to(fixture_index)
+        unavailable(settings)
+
     def test_each_source_says_how_far_collection_has_reached_and_the_last_run_says_how_it_ended(self):
         def sources():
             body = self.client(FakeAssistant()).get("/api/sources").json()
