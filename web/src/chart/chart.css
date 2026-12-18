@@ -1,21 +1,5 @@
-/* The chart and its prototype page, in the tokens of docs/design-system.md. Scoped to .ledger until the shared
-   layout carries the tokens site-wide. */
-.ledger {
-  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --soft: #4f5761; --rule: #c9ced6; --band: #174a7c;
-  --band-soft: #dce7f2; --focus: #2f6fb2; --forecast: #2f6fb2; --earlier: #7590ab; --outcome: #b42318; --observed: #6b4fa1;
-  --gutter: clamp(16px, 4vw, 40px);
-  min-height: 100vh; background: var(--bg); color: var(--ink); font: 16px/1.55 "Public Sans", system-ui, sans-serif;
-}
-@media (prefers-color-scheme: dark) {
-  .ledger {
-    --bg: #11161c; --panel: #1a2129; --ink: #e8edf2; --soft: #a7b1bc; --rule: #2e3843; --band: #123a61;
-    --band-soft: #c9d8e8; --focus: #6fa3dc; --forecast: #6fa3dc; --earlier: #5f7b98; --outcome: #ff7b6b; --observed: #b39ddb;
-  }
-}
-.ledger :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-.ledger .band { background: var(--band); color: #fff; padding: 32px var(--gutter) 28px; }
-.ledger .band h1 { margin: 0 0 12px; max-width: 24ch; font-size: clamp(30px, 4.2vw, 46px); line-height: 1.06; font-weight: 800; }
-.ledger .band p { margin: 0; max-width: 62ch; color: var(--band-soft); font-size: 17px; }
+@import "../ledger.css";
+
 .chart-page { max-width: 1240px; margin: 0 auto; padding: 24px var(--gutter) 48px; }
 
 /* Marks */

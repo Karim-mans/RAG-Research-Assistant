@@ -1,17 +1,14 @@
+import { RecordPage } from "./RecordPage";
 // The search-only MCP server (api/mcp.py), for people who would rather ask their own AI assistant. Setup steps were
 // checked against each assistant's own documentation in December 2026; menu labels change, so each links its source.
 export function McpServerPage() {
   const address = `${window.location.origin}/mcp`;
   return (
-    <main>
-      <h1>Use the archive from your AI assistant</h1>
+    <RecordPage title="Use the archive from your AI assistant" intro="Connect a remote MCP client to search published releases. Your assistant writes the answer from the passages it finds. No account or API key is needed.">
+      <h2>Server address</h2>
+      <pre><code>{address}</code></pre>
       <p>
-        The archive behind this site is also an MCP server: an assistant that supports remote MCP servers can search
-        the same releases and quote them, with no account and no key. No model runs on this side. Your assistant sends
-        a search, gets back passages quoted from the publishers' releases, and writes the answer itself.
-      </p>
-      <p>
-        Address: <code>{address}</code> (Streamable HTTP, no sign-in)
+        The server uses Streamable HTTP. No model runs on this side.
       </p>
 
       <h2>Tools</h2>
@@ -82,6 +79,6 @@ export function McpServerPage() {
         The publishers, their licences and terms of reuse are on the <a href="/sources">Sources page</a>. Calls are
         logged without the search text; see <a href="/privacy">Privacy</a>.
       </p>
-    </main>
+    </RecordPage>
   );
 }
