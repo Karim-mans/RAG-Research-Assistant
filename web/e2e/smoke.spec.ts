@@ -341,3 +341,27 @@ test("a long timeline has intermediate labels and usable report and annual links
   await expect(page.getByText(/2tab!O8/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
+
+test("a revision and its follow-up use the same checked cells and cutoff on the shared page", async ({ page }, info) => {
+  await asVisitor(page, info, 14);
+  await page.goto("/forecasts?point=2026-04");
+  const inquiry = page.getByRole("region", { name: "Investigation" });
+  await inquiry.getByRole("button", { name: "Investigate this change" }).click();
+  await expect(inquiry.getByText("Reading the question")).toBeVisible();
+  const link = inquiry.getByRole("link", { name: "Link to this answer" });
+  await expect(link).toBeVisible();
+  const original = await link.getAttribute("href");
+  await expect(inquiry).toContainText("Using documents up to 7 April 2026");
+  await expect(inquiry.getByRole("region", { name: "Feedback" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await inquiry.getByLabel("Follow-up question").fill("Did storage matter?");
+  await inquiry.getByRole("button", { name: "Ask follow-up" }).click();
+  await expect(link).not.toHaveAttribute("href", original!);
+  await link.click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Did storage matter?");
+  const answer = page.getByRole("article", { name: "Answer" });
+  await expect(answer).toContainText("Using documents up to 7 April 2026");
+  await expect(answer.getByRole("link", { name: /2tab!R8/ })).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(answer.getByRole("button", { name: "Show in passage" })).toBeVisible();
+});

@@ -61,6 +61,12 @@ class Investigation:
     figures: tuple[CheckedFigure, ...]
     cutoff: str  # YYYY-MM-DD
 
+    def follow_up(self, question):
+        old, new = self.figures
+        context = (f"{old.name} for {month_words(old.target_period)}, comparing the {old.kind} in the "
+                   f"{edition_words(old)} with the {new.kind} in the {edition_words(new)}.")
+        return context + CUTOFF.format(cutoff=day_words(self.cutoff)) + " " + question
+
 
 def month_words(period):
     return f"{NAMES[int(period[5:]) - 1]} {period[:4]}"

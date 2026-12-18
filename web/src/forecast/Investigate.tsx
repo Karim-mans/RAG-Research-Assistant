@@ -1,0 +1,143 @@
+import { useState } from "react";
+import { followRun } from "../api";
+import { AnswerView } from "../AnswerView";
+import { dayName, monthName } from "../chart/model";
+import { Feedback } from "../Feedback";
+import { ShareLink } from "../ShareLink";
+import { Steps } from "../Steps";
+import type { Answer, Step } from "../types";
+import type { ChangeKind, ForecastSeriesFile, SeriesEdition } from "./types";
+
+function displayed({ released_on, file_name, sheet, values }: SeriesEdition, month: string) {
+  const point = values.find(v => v.period === month);
+  return point && { released_on, file_name, sheet, cell: point.cell, value: point.value };
+}
+
+type Target = {
+  expected_cells: NonNullable<ReturnType<typeof displayed>>[];
+  series_id: string; target_period: string; kind: ChangeKind | "forecast_error";
+  from_edition: string; to_edition: string; expected_cutoff: string;
+};
+
+export function Investigate({ file, month, focus, comparisons, revealed }: {
+  file: ForecastSeriesFile; month: string; focus: SeriesEdition; comparisons: SeriesEdition[]; revealed: boolean;
+}) {
+  const [choice, select] = useState(0);
+  const choices: { target: Target; label: string }[] = [];
+  function add(kind: Target["kind"], from: string, to: string, name: string) {
+    const older = file.editions.find(e => e.edition === from);
+    const newer = file.editions.find(e => e.edition === to);
+    if (!older || !newer || older.released_on > newer.released_on) return;
+    const before = displayed(older, month);
+    const after = displayed(newer, month);
+    if (!before || !after) return;
+    choices.push({
+      target: { series_id: file.series.id, target_period: month, kind, from_edition: from, to_edition: to,
+        expected_cutoff: newer.released_on, expected_cells: [before, after] },
+      label: name + " · " + monthName(from, "short") + " → " + monthName(to, "short"),
+    });
+  }
+  const change = file.changes.find(c => c.period === month && c.to_edition === focus.edition);
+  if (change) add(change.kind, change.from_edition, change.to_edition,
+    change.kind[0].toUpperCase() + change.kind.slice(1));
+  if (revealed) for (const { edition } of [focus, ...comparisons]) {
+    const error = file.errors.find(e => e.edition === edition && e.period === month);
+    if (!error) continue;
+    add("forecast_error", edition, error.latest.edition, "Error vs latest");
+    if (error.first_reported.edition !== error.latest.edition)
+      add("forecast_error", edition, error.first_reported.edition, "Error vs first reported");
+  }
+  if (!choices.length) return null;
+  return (
+    <section className="investigate" aria-label="Investigation">
+      {choices.length === 1 ? <strong>{choices[0].label}</strong> :
+        <label>Change to investigate
+          <select value={choice} onChange={event => select(Number(event.target.value))}>
+            {choices.map(({ label }, i) => <option key={label} value={i}>{label}</option>)}
+          </select>
+        </label>}
+      <Inquiry key={choice} target={choices[choice].target} />
+    </section>
+  );
+}
+
+function Inquiry({ target }: { target: Target }) {
+  const [result, show] = useState<{ id: string; answer: Answer } | null>(null);
+  const [question, edit] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [steps, progress] = useState<Step[]>([]);
+  const [notice, warn] = useState("");
+  const storageKey = "investigation:" + JSON.stringify(target);
+  const [resume, remember] = useState(() => {
+    try { return sessionStorage.getItem(storageKey); } catch { return null; }
+  });
+  async function ask(text?: string, existing?: string) {
+    if (busy) return;
+    setBusy(true);
+    warn("");
+    progress([{ step: "start" }]);
+    try {
+      let id = existing;
+      if (!id) {
+        const response = await fetch(text ? "/api/investigations/follow-up" : "/api/investigations", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(text ? { ...target, question: text } : target),
+        });
+        const body = await response.json();
+        if (!response.ok || !body.id) {
+          warn(body.message || "This change cannot be investigated right now.");
+          return;
+        }
+        id = String(body.id);
+        remember(id);
+        try { sessionStorage.setItem(storageKey, id); } catch { /* Storage may be blocked. */ }
+      }
+      // A finished run replays its result here too, including refusals that have no public link.
+      let answer: Answer | undefined;
+      let problem = "";
+      const ended = await followRun(id, event => {
+        if (event.event === "progress") {
+          const step = event.data;
+          progress(previous => step.step === "start" ? [step] : [...previous, step]);
+        } else if (event.event === "answer") answer = event.data;
+        else if (event.event === "claim" && answer) answer.claims.push(event.data);
+        else if (event.event === "end" && event.data.status === "failed") problem = event.data.message;
+      });
+      if (problem) {
+        remember(null);
+        try {
+          if (sessionStorage.getItem(storageKey) === id) sessionStorage.removeItem(storageKey);
+        } catch { /* Storage may be blocked. */ }
+        return warn(problem);
+      }
+      if (!ended || !answer) throw new Error();
+      show({ id, answer });
+      remember(null);
+      edit("");
+    } catch {
+      warn("Could not load the investigation. Your chart is still available.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    {!result && <p>Evidence through {dayName(target.expected_cutoff)}. Saved explanations are free.
+      A new investigation uses one daily question.</p>}
+    {result && <div key={result.id}>
+      <p>{result.answer.question}</p>
+      <AnswerView askId={result.id} answer={result.answer} />
+      {result.answer.kind === "answer" && <ShareLink id={result.id} />}
+      {["answer", "refusal", "citation_failure"].includes(result.answer.kind) && <Feedback askId={result.id} />}
+    </div>}
+    {busy && <Steps steps={steps} />}
+    {notice && <p role="alert">{notice}</p>}
+    {resume && !busy && <button type="button" onClick={() => ask(undefined, resume)}>Resume investigation</button>}
+    {result ? <form onSubmit={event => { event.preventDefault(); if (question.trim()) void ask(question.trim()); }}>
+      <label>Follow-up question
+        <textarea maxLength={500} required disabled={busy} value={question} onChange={event => edit(event.target.value)} />
+      </label>
+      <p>Uses one daily question and the same chart figures and cutoff. Previous answers are not included. Your question and answer may appear in Shared Research. Leave out personal details.</p>
+      <button disabled={busy || !question.trim()}>Ask follow-up</button>
+    </form> : <button type="button" disabled={busy} onClick={() => ask()}>Investigate this change</button>}
+  </>;
+}

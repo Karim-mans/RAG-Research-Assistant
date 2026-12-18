@@ -9,9 +9,12 @@ export type Citation = {
   publisher: string | null;
 };
 
-export type Claim = { statement: string; citations: Citation[] };
+export type Claim = { label?: string; statement: string; citations: Citation[] };
 
 export type Answer = {
+  cutoff?: string | null;
+  figures?: { name: string; edition: string; target_period: string; unit: string; value: number;
+    file_name: string; sheet: string; cell: string; url: string }[];
   run_id: string;
   question: string;
   // Only an answer has claims; the others carry a message saying why there is none. A clarify run's message is the

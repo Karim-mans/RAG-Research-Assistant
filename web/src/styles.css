@@ -35,3 +35,5 @@ button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor:
   .site-nav ul.open a { border-bottom: none; border-left: 3px solid transparent; }
   .site-nav ul.open a[aria-current="page"] { border-left-color: var(--band); }
 }
+
+.answer .checked-cell { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }

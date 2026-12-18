@@ -1,7 +1,9 @@
 import { dayName, monthName } from "../chart/model";
 import type { ForecastSeriesFile, Scored, SeriesEdition } from "./types";
+import { Investigate } from "./Investigate";
 
 type Props = {
+  canInvestigate?: boolean;
   file: ForecastSeriesFile;
   month: string;
   focus: SeriesEdition;
@@ -9,7 +11,7 @@ type Props = {
   revealed: boolean;
 };
 
-export function PointDetails({ file, month, focus, overlays, revealed }: Props) {
+export function PointDetails({ file, month, focus, overlays, revealed, canInvestigate }: Props) {
   const change = file.changes.find(c => c.period === month && c.to_edition === focus.edition);
   const previous = change && file.editions.find(e => e.edition === change.from_edition);
   const prior = previous?.values.find(v => v.period === month);
@@ -56,6 +58,8 @@ export function PointDetails({ file, month, focus, overlays, revealed }: Props) 
           <Workbook edition={latest} cell={latestCell.cell} />
         </div>
       )}
+      {canInvestigate && <Investigate key={[file.series.id, month, focus.edition, revealed, ...overlays].join(":")}
+        file={file} month={month} focus={focus} comparisons={comparisons} revealed={revealed} />}
       {observations.length > 0 && (
         <details className="point-source">
           <summary>Provisional observations · {observations.length} from the EIA data API</summary>

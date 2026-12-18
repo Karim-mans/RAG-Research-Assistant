@@ -108,3 +108,13 @@
 .ledger .annual section { border-top: 1px solid var(--rule); padding: 12px 0; }
 .ledger .annual strong { display: block; font-variant-numeric: tabular-nums; }
 .ledger .annual a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); }
+
+.explorer-point .investigate { margin-top: 16px; padding: 16px; border: 1px solid var(--rule); background: var(--panel); }
+.investigate label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-weight: 600; }
+.investigate select, .investigate textarea { width: 100%; min-width: 0; min-height: 44px; padding: 8px;
+  background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; border: 1px solid var(--rule); }
+.investigate button { min-height: 44px; font: inherit; cursor: pointer; }
+.investigate > button, .investigate > form > button { padding: 8px 14px; color: white; background: var(--band); border: 0; }
+.investigate button:disabled { opacity: .6; cursor: default; }
+.investigate form { border-top: 1px solid var(--rule); padding-top: 16px; margin-top: 16px; }
+.investigate form p, .investigate > p { font-size: 14px; color: var(--soft); }
