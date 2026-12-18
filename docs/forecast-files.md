@@ -149,6 +149,13 @@ The server derives the facts and search limit from the archive. If a displayed d
 or value disagrees, it returns 409 before reuse or admission. Reload the chart before trying again.
 Identifier-only requests from older clients remain supported.
 
+An investigation is accepted only for a change the served Explorer files list (`api/served_forecasts.py`), with
+the same two cells, values and release dates as the archive gives. A night whose Explorer build failed serves the
+new index with the previous files while the archive holds the new values: until the files are rebuilt, a change
+they do not list is refused (404), and one they list with other figures is refused as outdated (409), so no run
+states, and no saved explanation is reused for, figures the page does not show. A site serving no forecast files
+investigates nothing.
+
 For a follow-up, post the same context and a trimmed question of 1–500 characters to
 `/api/investigations/follow-up`. Each follow-up uses normal question admission and starts a separate run
 without previous answers. It never replaces the reusable explanation. Answers can appear in the public list.
