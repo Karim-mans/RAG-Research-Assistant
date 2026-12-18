@@ -216,6 +216,9 @@ def describe(index, version):
                     tuple(sorted(publishers)))
 
 
+DIAGNOSTIC_RESULTS = 100  # how many neighbours a failed vector check looks through to explain itself
+
+
 def _check_vectors(collection, ids):
     """A stored vector must find itself, which IDs alone do not show: the vector index loads and holds it."""
     if not ids:
@@ -223,7 +226,15 @@ def _check_vectors(collection, ids):
     probe = collection.get(ids=[ids[-1]], include=["embeddings"])["embeddings"][0]
     nearest = collection.query(query_embeddings=[probe], n_results=1, include=["distances"])
     if not nearest["distances"][0] or nearest["distances"][0][0] > 1e-4:
-        raise BundleError("The Chroma collection's vector index does not find a stored vector.")
+        # What the search saw, so a rare failure explains itself: the probe, what came back, and whether a wider
+        # search reaches it at all. The wider search is bounded, so it stays small on the 2 GB server.
+        wider = min(len(ids), DIAGNOSTIC_RESULTS)
+        found = collection.query(query_embeddings=[probe], n_results=wider, include=["distances"])
+        raise BundleError(
+            f"The Chroma collection's vector index does not find a stored vector: passage {ids[-1]!r} of "
+            f"{len(ids):,} came back as {list(zip(nearest['ids'][0], nearest['distances'][0], strict=True))!r}; "
+            f"a search for the nearest {wider:,} returned {len(found['ids'][0]):,}, the probe "
+            f"{'among them' if ids[-1] in found['ids'][0] else 'not among them'}.")
 
 
 def _check_publishers(publishers, registry):

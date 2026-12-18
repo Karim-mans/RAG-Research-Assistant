@@ -891,7 +891,8 @@ class AttachmentDailyTest(unittest.TestCase):
             <div class="c-wysiwyg"><p>New rates apply from January.</p></div></main>"""
         files = {
             listing: b"""<section><h2>1 January to 31 March 2027</h2>
-                <a href="/cap.pdf">Cap summary</a><a href="/rates.xlsx">Rate model</a></section>""",
+                <a href="/cap.pdf">Summary of changes to energy price cap</a>
+                <a href="/rates.xlsx">Energy price cap levels: Pre-levelised rates model</a></section>""",
             quarter: article,
             "sitemap.xml": b"<urlset><url><loc>https://www.ofgem.gov.uk/press-release/energy-price-cap</loc></url></urlset>",
             "energy-price-cap": article, "cap.pdf": report, "rates.xlsx": stream.getvalue(),
@@ -919,7 +920,7 @@ class AttachmentDailyTest(unittest.TestCase):
 
         # A later link under the same announcement must survive a failed download and retry.
         # The following run revisits the checkpoint date. A new file is not evidence from the previous day.
-        files[listing] = files[listing].replace(b"</section>", b'<a href="/late.xlsx">Breakdown</a></section>')
+        files[listing] = files[listing].replace(b"</section>", b'<a href="/late.xlsx">Final levelised cap rates model (Annex 9)</a></section>')
         files["late.xlsx"] = stream.getvalue()
         overlap = collect(date(2026, 11, 26))
         self.assertEqual(overlap["status"], "succeeded", overlap["steps"])
@@ -930,7 +931,7 @@ class AttachmentDailyTest(unittest.TestCase):
             self.assertIsNone(db.execute("SELECT published_on FROM document_metadata "
                                          "WHERE canonical_url LIKE '%late.xlsx'").fetchone()[0])
         del files["sitemap.xml"]
-        files[listing] = files[listing].replace(b"</section>", b'<a href="/extra.pdf">Update</a></section>')
+        files[listing] = files[listing].replace(b"</section>", b'<a href="/extra.pdf">Summary of changes to energy price cap (revised)</a></section>')
         bounded = ingestion_cli.refresh("ofgem", TODAY, TODAY, self.paths.archive, server=True)
         self.assertEqual(bounded.files, 0)
         files["extra.pdf"] = b"invalid"
@@ -982,8 +983,10 @@ class AttachmentDailyTest(unittest.TestCase):
         page = """<main><h1>Energy price cap</h1><time datetime="{}"></time>
             <div class="c-wysiwyg"><p>New rates.</p></div></main>"""
         files = {
-            listing: b"""<section><h2>1 October to 31 December 2026</h2><a href="/old.xlsx">Rate model</a></section>
-                <section><h2>1 January to 31 March 2027</h2><a href="/new.xlsx">Rate model</a></section>""",
+            listing: b"""<section><h2>1 October to 31 December 2026</h2>
+                    <a href="/old.xlsx">Energy price cap levels: rates model</a></section>
+                <section><h2>1 January to 31 March 2027</h2>
+                    <a href="/new.xlsx">Energy price cap levels: rates model</a></section>""",
             "changes-energy-price-cap-between-1-october-and-31-december-2026": page.format("2026-08-27").encode(),
             "changes-energy-price-cap-between-1-january-and-31-march-2027": page.format("2026-11-25").encode(),
             "sitemap.xml": b"<urlset></urlset>", "old.xlsx": stream.getvalue(), "new.xlsx": stream.getvalue(),
@@ -998,8 +1001,8 @@ class AttachmentDailyTest(unittest.TestCase):
         ingestion_cli.refresh("ofgem", date(2026, 8, 1), TODAY, self.paths.archive, server=True)
         self.assertIn("old.xlsx", read)
         read.clear()
-        files[listing] = files[listing].replace(b'Rate model</a></section>',
-                                                b'Rate model</a><a href="/late.xlsx">Breakdown</a></section>', 1)
+        files[listing] = files[listing].replace(b'rates model</a></section>',
+                                                b'rates model</a><a href="/late.xlsx">Final levelised cap rates model (Annex 9)</a></section>', 1)
         files["late.xlsx"] = stream.getvalue()
         with closing(sqlite3.connect(self.paths.archive)) as db, db:
             db.execute("INSERT INTO source_refresh_state VALUES ('ofgem', ?) ON CONFLICT(source_id) "
@@ -1010,6 +1013,42 @@ class AttachmentDailyTest(unittest.TestCase):
         self.assertNotIn("old.xlsx", read)
         self.assertIn("late.xlsx", read)
         self.assertIn("new.xlsx", read)
+
+    def test_ofgem_downloads_the_cap_files_and_never_the_calculation_workbooks(self):
+        from openpyxl import Workbook
+
+        stream = io.BytesIO()
+        book = Workbook()
+        book.active.append(["Standing charge", 42])
+        book.save(stream)
+        # Link texts as Ofgem wrote them in 2025 and 2026.
+        wanted = {"levels.xlsx": "Energy price cap levels: pre-levelised rates model [XLSX, 4.81MB]",
+                  "annex-9.xlsx": "Final levelised cap rates model (Annex 9): 1 January to 31 March 2027 [XLSX, 1.39MB]",
+                  "levels.pdf": "Energy price cap levels: 1 January to 31 March 2027 [PDF, 145.64KB]",
+                  "summary.pdf": "Summary of changes to energy price cap 1 January to 31 March 2027 [PDF, 149.81KB]"}
+        unwanted = {"losses.xlsx": "Supplementary workbook to annex 2, 3 and 4: demand and losses [XLSX, 50.57MB]",
+                    "annex-2.xlsx": "Wholesale cost allowance methodology (Annex 2) [XLSX, 9.98MB]",
+                    "annex-3.xlsx": "Network cost allowance methodology electricity (Annex 3) [XLSX, 15.26MB]",
+                    "reconciliation.xlsx": "Monthly adjusted reconciliation rates: October 2026 [XLSX, 53.02KB]",
+                    "levelisation.xlsx": "Levelisation Rates by payment type, fuel type and region: November 2026",
+                    "smncc.pdf": "Annual update of non-pass through smart meter net cost change (SMNCC) allowances"}
+        links = "".join(f'<a href="/{name}">{label}</a>' for name, label in {**unwanted, **wanted}.items())
+        report = two_page_report("The energy price cap includes electricity standing charges.")
+        files = {
+            "energy-price-cap-default-tariff-levels":
+                f"<section><h2>1 January to 31 March 2027</h2>{links}</section>".encode(),
+            "changes-energy-price-cap-between-1-january-and-31-march-2027":
+                b"""<main><h1>Energy price cap</h1><time datetime="2026-11-25"></time>
+                <div class="c-wysiwyg"><p>New rates.</p></div></main>""",
+            "sitemap.xml": b"<urlset></urlset>",
+            **{name: report if name.endswith(".pdf") else stream.getvalue() for name in wanted},
+        }
+        # An unwanted file is missing here, so downloading one would fail the run.
+        self.enterContext(patch.object(ingestion_cli, "fetch", lambda url: files[url.split("/")[-1]]))
+        ingestion_cli.refresh("ofgem", date(2026, 11, 1), TODAY, self.paths.archive, server=True)
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            saved = {url.split("/")[-1] for url, in db.execute("SELECT url FROM source_assets WHERE source_id='ofgem'")}
+        self.assertEqual(saved, set(wanted))
 
 
 class NewDailySourcesTest(unittest.TestCase):
