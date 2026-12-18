@@ -68,8 +68,8 @@ from scripts.sources.registry import REGISTRY, public_publishers
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
                  "eia_api")
-# Left out of the nightly run until its collector is fixed (Karim, 2026-12-15): bls.gov refuses scripts and FRASER's
-# list of CPI releases stopped answering, so every run would fail at collect. `--sources bls` still tries it by hand.
+# Left out of the nightly run until its first real collection is approved: the collector reads the monthly price
+# indexes again, but not the release text (docs/ingestion.md). `--sources bls` collects it by hand.
 PAUSED_SOURCES = ("bls",)
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",

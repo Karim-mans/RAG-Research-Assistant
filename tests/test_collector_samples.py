@@ -14,6 +14,9 @@ from scripts.ingestion.storage import asset_path, prepare_database
 
 
 SAMPLES = Path(__file__).parent / "fixtures" / "collectors"
+BLS_API = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+BLS_PAGES = {f"{BLS_API}{code}?startyear=2025&endyear=2026": f"{code}.json"
+             for code in ("CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E")}
 
 
 def saved_pages(source, pages):
@@ -105,28 +108,65 @@ class CollectorSampleTest(unittest.TestCase):
         self.assertEqual(items["2026-11-24"], f"{eia_news.ARTICLE}?id=68504")
         self.assertTrue(items["2026-11-19"].removeprefix(f"{eia_news.ARTICLE}?id=").isdigit())
 
-    def test_bls_series_are_saved_from_the_api_responses(self):
-        api = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
-        series = ("CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E")
-        pages = {f"{api}{code}?startyear=2025&endyear=2026": f"{code}.json" for code in series}
+    def test_bls_series_are_read_from_the_data_api_alone(self):
         day = date(2026, 12, 10)
-        # bls.gov refuses this client and FRASER's catalogue does not answer it, so the release list is a stub
-        # whose one release falls outside the window; only the API responses are saved pages.
-        listing = b'<a href="/news.release/archives/cpi_11102026.htm">CPI for October 2026</a>'
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
             prepare_database(db)
-            saved = saved_pages("bls", pages)
-
-            def read(url):
-                return listing if url == "https://www.bls.gov/bls/news-release/cpi.htm" else saved(url)
-            run = Collection(db, Path(tmp), day, day, read)
+            # The reader refuses every address but the API's, so no release page is asked for.
+            run = Collection(db, Path(tmp), day, day, saved_pages("bls", BLS_PAGES))
             bls.collect(run)
-            self.assertEqual((run.processed, run.files), (0, 3))
+            self.assertEqual(run.files, 3)
             rows = db.execute("""SELECT metadata_json->>'$.series_id', local_path FROM source_assets
                                  WHERE source_id='bls' ORDER BY 1""").fetchall()
-            self.assertEqual([code for code, _ in rows], list(series))
+            self.assertEqual([code for code, _ in rows], ["CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E"])
             latest = json.loads(asset_path(rows[0][1], Path(tmp)).read_bytes())["Results"]["series"][0]["data"][0]
-            self.assertEqual((latest["year"], latest["periodName"]), ("2026", "November"))
+            self.assertEqual((latest["year"], latest["periodName"], latest["value"]), ("2026", "November", "336.040"))
+
+    def test_bls_figures_are_saved_again_only_when_one_changes(self):
+        day = date(2026, 12, 10)
+        saved = saved_pages("bls", BLS_PAGES)
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+
+            def collect_with(old, new):
+                run = Collection(db, Path(tmp), day, day, lambda url: saved(url).replace(old, new))
+                bls.collect(run)
+                return run
+            self.assertEqual(collect_with(b"", b"").files, 3)
+            # The API reports how long each request took, so two replies with the same figures differ.
+            again = collect_with(b'"responseTime":', b'"responseTime":9')
+            self.assertEqual((again.files, again.processed), (0, 69))  # 3 series of 23 months
+            self.assertEqual(collect_with(b"336.040", b"336.041").files, 1)
+
+    def test_bls_month_without_a_figure_is_read_as_missing(self):
+        raw = (SAMPLES / "bls" / "CUUR0000SA0.json").read_bytes()
+        values = bls.monthly_values(raw, "CUUR0000SA0")
+        self.assertEqual((values["2025-09"], values["2025-10"], values["2025-11"]), (324.8, None, 324.122))
+        for broken in (b'"value":"n/a"', b'"value":"nan"', b'"value":""'):
+            with self.subTest(broken), self.assertRaisesRegex(ValueError, "CUUR0000SA0.*2026-11"):
+                bls.monthly_values(raw.replace(b'"value":"336.040"', broken), "CUUR0000SA0")
+
+    def test_bls_window_resumes_from_the_coverage_start_so_the_yearly_rate_can_be_worked_out(self):
+        asked = []
+
+        def read(url):
+            asked.append(url)
+            return (SAMPLES / "bls" / f"{url.split('/')[-1].split('?')[0]}.json").read_bytes()
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            day = date(2026, 12, 10)
+            bls.collect(Collection(db, Path(tmp), day, day, read, reconcile_since=date(2025, 1, 1)))
+        self.assertEqual(asked[0], f"{BLS_API}CUUR0000SA0?startyear=2024&endyear=2026")
+
+    def test_bls_refusal_is_reported_in_its_own_words(self):
+        refusal = json.dumps({"status": "REQUEST_NOT_PROCESSED", "Results": {},
+                              "message": ["the daily threshold for total number of requests has been reached"]})
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            day = date(2026, 12, 10)
+            with self.assertRaisesRegex(ValueError, "daily threshold"):
+                bls.collect(Collection(db, Path(tmp), day, day, lambda url: refusal.encode()))
+            self.assertEqual(db.execute("SELECT count(*) FROM source_assets").fetchone(), (0,))
 
     def test_ons_listing_leads_to_the_october_bulletin_and_both_series(self):
         base = "https://www.ons.gov.uk/economy/inflationandpriceindices"
