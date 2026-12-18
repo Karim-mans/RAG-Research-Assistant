@@ -2,6 +2,8 @@
 
 from contextlib import closing
 from datetime import datetime, UTC
+import json
+import shutil
 import sqlite3
 
 import tiktoken
@@ -9,6 +11,7 @@ import tiktoken
 from scripts.daily.spend import MeteredEmbeddings
 from scripts.forecasts import build_forecast_values, passages
 from scripts.forecasts.cards import write_cards
+from scripts.forecasts.file_format import dump
 from scripts.forecasts.files import write_files
 from scripts.indexing.embeddings import MODEL, article_embedder
 from scripts.retrieval.keyword import open_catalog
@@ -61,3 +64,25 @@ def build(steps, out):
                     passages=passages.edition_passages(cache), reports=passages.report_links(cache), texts=texts)
         write_cards(out, steps.paths.bundle_root / "current" / "forecasts")
         return {"editions": len(editions), "rows": result["rows"], "missing": result["missing"], "searches": count}
+
+
+def keep_previous(current, out):
+    """Stage the served bundle's Explorer files again when tonight's cannot be built, so the index still switches
+    and the Explorer keeps what it showed. Its number cards are no longer new today. Returns the files kept."""
+    served = current / "forecasts"
+    if not (served / "index.json").is_file():
+        return 0
+    out.mkdir()
+    kept = 0
+    for path in served.iterdir():
+        if path.name == "documents.json" or path.is_symlink() or not path.is_file():
+            continue  # tonight's document list is written afresh
+        shutil.copyfile(path, out / path.name)
+        kept += 1
+    cards = out / "cards.json"
+    if cards.is_file():
+        payload = json.loads(cards.read_text(encoding="utf-8"))
+        for card in payload.get("cards", []):
+            card["new_today"] = False
+        cards.write_text(dump(payload), encoding="utf-8")
+    return kept

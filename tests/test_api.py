@@ -324,6 +324,19 @@ class ApiTests(ApiCase):
         # Collection dates only move forward, so the earlier run's are a safe lower bound.
         self.assertEqual({e["id"]: e["collected_through"] for e in body["sources"]}["eia_news"], "2026-12-14")
 
+    def test_a_partial_run_served_its_index_so_its_collection_dates_count(self):
+        runs = IngestionRuns(self.folder / "events.sqlite3")
+        run = {"day": "2026-12-14", "status": "succeeded", "started_at": "2026-12-14T03:30:00+00:00",
+               "ended_at": "2026-12-14T04:10:00+00:00", "steps": []}
+        runs.add({**run, "version": "daily-1",
+                  "coverage": {"eia_news": {"latest_release": "2026-12-12", "collected_through": "2026-12-14"}}})
+        # One source failed, the others were collected and the new index served.
+        runs.add({**run, "version": "daily-2", "day": "2026-12-15", "status": "partial",
+                  "coverage": {"eia_news": {"latest_release": "2026-12-15", "collected_through": "2026-12-15"}}})
+        body = self.client(FakeAssistant()).get("/api/sources").json()
+        self.assertEqual(body["last_run"]["status"], "partial")
+        self.assertEqual({e["id"]: e["collected_through"] for e in body["sources"]}["eia_news"], "2026-12-15")
+
     def test_sources_have_no_dates_when_the_index_has_not_been_built(self):
         archive = self.folder / "missing.sqlite3"
         index = SearchIndex("public", archive, keyword_index_path(archive), "unused", self.folder / "chroma",

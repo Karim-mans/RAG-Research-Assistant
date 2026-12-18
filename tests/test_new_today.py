@@ -133,6 +133,14 @@ class NewTodayTests(unittest.TestCase):
         self.assertEqual(json.loads(out.read_text()), self.cards())
         self.assertEqual(list(out.parent.iterdir()), [out])
 
+    def test_a_partial_run_served_its_index_so_it_counts_as_the_latest_run(self):
+        self.collect("fed", "minutes", "Minutes of the FOMC", date(2026, 12, 15), "2026-12-15T03:50:00+00:00")
+        self.record(MONDAY_RUN)
+        self.record(TUESDAY_RUN, status="partial")
+        cards = self.cards()
+        self.assertEqual(cards["run"], "daily-20261215T033000Z")
+        self.assertEqual([d["title"] for p in cards["publishers"] for d in p["documents"]], ["Minutes of the FOMC"])
+
 
 if __name__ == "__main__":
     unittest.main()
