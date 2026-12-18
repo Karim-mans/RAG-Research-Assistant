@@ -18,7 +18,7 @@ export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Sample
   const edition = editions[focus];
 
   return (
-    <div className="ledger">
+    <main className="ledger">
       <header className="band">
         <h1>How EIA’s Henry Hub forecast moved, edition by edition</h1>
         <p>
@@ -26,7 +26,7 @@ export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Sample
           happened. Tap any month for the spreadsheet cell it came from.
         </p>
       </header>
-      <main className="chart-page">
+      <div className="chart-page">
         <ForecastChart
           editions={editions}
           focus={focus}
@@ -53,8 +53,8 @@ export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Sample
           Prototype with a hand-made sample: values copied from each edition’s tables workbook (sheet 2tab, row 26,
           series NGHHUUS). The Explorer will read the full archive.
         </p>
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }
 

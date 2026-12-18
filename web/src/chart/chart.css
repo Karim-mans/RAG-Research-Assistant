@@ -16,6 +16,8 @@
 .ledger .band { background: var(--band); color: #fff; padding: 32px var(--gutter) 28px; }
 .ledger .band h1 { margin: 0 0 12px; max-width: 24ch; font-size: clamp(30px, 4.2vw, 46px); line-height: 1.06; font-weight: 800; }
 .ledger .band p { margin: 0; max-width: 62ch; color: var(--band-soft); font-size: 17px; }
+/* The page is one main landmark holding the band, so the global reading column does not apply to it. */
+main.ledger { max-width: none; margin: 0; padding: 0; }
 .chart-page { max-width: 1240px; margin: 0 auto; padding: 24px var(--gutter) 48px; }
 
 /* Marks */
@@ -29,6 +31,8 @@
 .ledger .observed { fill: none; stroke: var(--observed); stroke-width: 2; }
 .ledger .edition-marker { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 4; }
 .chart .edition-label { fill: var(--ink); font-size: 13px; font-weight: 600; }
+/* Labels drawn over the lines keep a halo in the page colour so the lines never run through the words. */
+.chart .edition-label, .chart .callout text { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 .chart .hit { fill: transparent; cursor: crosshair; }
 .chart .point { cursor: pointer; stroke-width: 2; }
 .chart .point.history { fill: var(--ink); stroke: var(--ink); }

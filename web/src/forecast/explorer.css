@@ -99,8 +99,14 @@
 .ledger .edition-report .viewer { color: var(--ink); background: var(--panel); overflow-wrap: anywhere; }
 .ledger .edition-report .viewer-source, .ledger .edition-report .notice { color: var(--soft); }
 .ledger .track-label { position: relative; }
+/* The named ticks sit under the slider itself: inset by the arrow button and gap (44 + 12 px) and half the thumb
+   (8 px), so a tick's percentage lands on its thumb position and the end names centre on the track's ends. */
+.ledger .track-label[aria-hidden] { margin-inline: 64px; }
+.ledger .track-label[aria-hidden] > :first-child { transform: translateX(-50%); }
+.ledger .track-label[aria-hidden] > :last-child { transform: translateX(50%); }
 .ledger .track-tick { position: absolute; transform: translateX(-50%); }
-@media (max-width: 479px) { .ledger .track-tick:not(.middle) { display: none; } .ledger .track-tick.middle { position: static; transform: none; } }
+/* On a phone only the two ends and the middle stop are named, each under its own stop. */
+@media (max-width: 479px) { .ledger .track-tick:not(.middle) { display: none; } }
 @media (max-width: 580px) { .ledger .track-label[aria-hidden] { font-size: 13px; } }
 
 .ledger .annual { margin: 16px 0; padding: 0 16px; border: 1px solid var(--rule); background: var(--panel); overflow-wrap: anywhere; }
