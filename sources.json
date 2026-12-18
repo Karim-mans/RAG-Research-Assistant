@@ -168,6 +168,30 @@
       ]
     },
     {
+      "id": "eia_api",
+      "public_index": true,
+      "licence": "Public domain (US government work)",
+      "credit": "Source: U.S. Energy Information Administration (EIA)",
+      "publisher": "EIA · Open data API",
+      "source_type": "Official statistics",
+      "coverage": "Daily Henry Hub and Brent spot prices and weekly Lower 48 working gas in storage.",
+      "pilot_use": "Latest observations in the Forecast Explorer only; not indexed or searched.",
+      "archive_coverage": "Collected from January 2025. Each run resumes from the last observation saved.",
+      "publication_and_updates": "Values are provisional and can be revised. Never use them as outcomes or in forecast errors or accuracy.",
+      "public_use": "Credit EIA. Do not use the EIA logo or imply endorsement.",
+      "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "access": [
+        {
+          "role": "API",
+          "format": "JSON",
+          "url": "https://api.eia.gov/v2/",
+          "authentication": "Free key (EIA_API_KEY)",
+          "verification": "Documentation read 2026-12-18; not yet called with a key",
+          "usage": "Request a route's data with one series facet and a date range, at most 5,000 rows."
+        }
+      ]
+    },
+    {
       "id": "fed",
       "public_index": true,
       "licence": "Public domain unless marked otherwise",

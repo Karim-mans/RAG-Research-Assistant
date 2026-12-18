@@ -11,11 +11,17 @@ import unittest
 SERVER = Path(__file__).resolve().parents[1] / "deploy" / "aws" / "server"
 LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
 # Parameters answer "value"; every call is logged.
-FAKE_AWS = LOGGER + '[ "$1 $2" = "ssm get-parameter" ] && echo value\nexit 0\n'
+# The optional EIA key is asked for with get-parameters; $FAKE/eia-key holds it once stored.
+FAKE_AWS = LOGGER + r'''
+[ "$1 $2" = "ssm get-parameter" ] && echo value
+[ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/eia-api-key"* ]] && { cat "$FAKE/eia-key" 2>/dev/null || echo; }
+exit 0
+'''
 # `docker compose run` is the run itself: it exits with $FAKE/run-status and, if $FAKE/takes-backup exists, leaves
 # the archive copy its backup step makes.
 FAKE_DOCKER = LOGGER + r'''
 if [ "$2" = run ]; then
+  printf %s "$EIA_API_KEY" > "$FAKE/run-eia-key"
   if [ -e "$FAKE/takes-backup" ]; then
     mkdir -p "$RAG_DATA/archive/backups"
     touch "$RAG_DATA/archive/backups/daily-20261216T033000Z-before-daily.sqlite3"
@@ -77,6 +83,18 @@ class DailyScriptTests(unittest.TestCase):
         self.assertEqual(self.run_daily(1).returncode, 1)
         self.assertEqual(len(self.emails()), 1)
         self.assertEqual(len([line for line in self.log() if line.startswith("aws s3 cp")]), 1)
+
+    def test_the_stored_eia_key_reaches_the_run_and_is_never_printed(self):
+        (self.fake / "eia-key").write_text("stored-eia-key\n")
+        result = self.run_daily(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.fake / "run-eia-key").read_text(), "stored-eia-key")
+        self.assertNotIn("stored-eia-key", result.stdout + result.stderr + "\n".join(self.log()))
+
+    def test_a_run_goes_ahead_without_an_eia_key_so_it_can_report_it(self):
+        result = self.run_daily(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.fake / "run-eia-key").read_text(), "")
 
 
 if __name__ == "__main__":
