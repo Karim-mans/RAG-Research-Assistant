@@ -793,6 +793,46 @@ class AttachmentDailyTest(unittest.TestCase):
             self.assertEqual(pdf_tables.extracted_pages(db, sha256(report).hexdigest()), {1, 2})
 
 
+    def test_the_mac_adds_ocr_text_without_changing_a_published_page(self):
+        import shutil
+        import tiktoken
+        from scripts.indexing.embeddings import MODEL
+        from scripts.indexing.export import export_corpus
+        from scripts.ingestion import pdf
+        from scripts.ingestion.storage import store_asset
+        from scripts.retrieval.corpus import open_corpus
+
+        # Like every STEO cover page: a little native text over a full-page image, so it needs OCR all the same.
+        report = two_page_report("Short-Term Energy Outlook, November 2026")
+        data = self.paths.archive.parent
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            store_asset(db, data, "eia_steo", "report", "https://www.eia.gov/outlooks/steo/archives/nov26.pdf", report,
+                        Path("eia_steo/2026-11"), "nov26.pdf", {"edition": "2026-11", "released_on": "2026-11-10"})
+            with patch.object(pdf, "_needs_ocr", return_value=True), \
+                    patch.object(pdf, "_ocr_page", side_effect=AssertionError("server attempted OCR")):
+                ingestion_cli.prepare(db, data, server=True)
+        encoding = tiktoken.encoding_for_model(MODEL)
+
+        def texts(archive):
+            corpus = archive.with_name(archive.stem + "-corpus.sqlite3")
+            export_corpus(archive, corpus, encoding)
+            with closing(open_corpus(corpus)) as db:
+                return dict(db.execute("SELECT id, text FROM passages"))
+
+        served = texts(self.paths.archive)
+        self.assertTrue(any("November 2026" in text for text in served.values()))
+        # Only SQLite travels to the Mac, which may OCR.
+        mac = data.parent / "mac" / "eia.sqlite3"
+        mac.parent.mkdir()
+        shutil.copyfile(self.paths.archive, mac)
+        with closing(sqlite3.connect(mac)) as db, patch.object(pdf, "_needs_ocr", return_value=True), \
+                patch.object(pdf, "_ocr_page", return_value="Table 1. U.S. Energy Markets Summary"):
+            self.assertEqual(ingestion_cli.prepare(db, mac.parent), 1)
+        checked = texts(mac)
+        # The nightly check refuses an index in which a served passage changed its text.
+        self.assertEqual({key: checked.get(key) for key in served}, served)
+        self.assertTrue(any("U.S. Energy Markets Summary" in text for text in checked.values()))
+
     def test_ofgem_publishes_an_announcement_press_release_and_rate_files_then_defers_tables(self):
         from openpyxl import Workbook
         from scripts.ingestion import pdf
