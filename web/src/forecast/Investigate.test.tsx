@@ -1,0 +1,82 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ForecastExplorerPage } from "./ForecastExplorerPage";
+import index from "./fixtures/index.json";
+import series from "./fixtures/NGHHUUS.json";
+
+const claim = { statement: "Demand rose.", label: "Other supporting evidence", citations: [] };
+const answer = { kind: "answer", claims: [], cutoff: "2026-04-07", figures: [] };
+function open(query: string, enabled = true, failed = false) {
+  history.replaceState(null, "", "/forecasts?" + query);
+  const request = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith("index.json")) return Response.json(index, { headers: enabled ? { "X-Investigations": "follow-up" } : {} });
+    if (url.endsWith("NGHHUUS.json")) return Response.json(series);
+    if (url.endsWith("/follow-up")) return Response.json({ message: "Daily limit reached." }, { status: 429 });
+    if (options?.method === "POST") return Response.json({ id: "saved", reused: true });
+    if (failed && url.endsWith("/events")) return new Response('event: end\ndata: {"status":"failed","message":"Run stopped."}\n\n');
+    if (url.endsWith("/events")) return new Response([
+      ["answer", answer], ["claim", claim], ["end", { status: "finished", kind: "answer" }],
+    ].map(([event, data]) => "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n").join(""));
+    throw Error(url);
+  });
+  vi.stubGlobal("fetch", request);
+  render(<ForecastExplorerPage />);
+  return request;
+}
+afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); history.replaceState(null, "", "/"); });
+
+test("a revision checks both displayed cells, replays its cited result and keeps it on a refused follow-up", async () => {
+  const request = open("point=2026-04");
+  const button = await screen.findByRole("button", { name: "Investigate this change" });
+  const posts = () => request.mock.calls.filter(([, options]) => options?.method === "POST");
+  expect(posts()).toHaveLength(0);
+  await userEvent.click(button);
+  expect(await screen.findByText(claim.statement)).toBeVisible();
+  expect(screen.getByText(claim.label)).toBeVisible();
+  expect(screen.getByText(/Using documents up to 7 April 2026/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Link to this answer" })).toHaveAttribute("href", "/answers/saved");
+  const change = { series_id: "NGHHUUS", target_period: "2026-04", kind: "revision",
+    from_edition: "2026-03", to_edition: "2026-04", expected_cutoff: "2026-04-07",
+    expected_cells: series.editions.slice(-2).map(({ released_on, file_name, sheet, values }) => {
+      const { cell, value } = values.find(v => v.period === "2026-04")!;
+      return { released_on, file_name, sheet, cell, value };
+    }) };
+  expect(JSON.parse(String(posts()[0][1]?.body))).toEqual(change);
+  await userEvent.type(screen.getByLabelText("Follow-up question"), "Why?");
+  await userEvent.click(screen.getByRole("button", { name: "Ask follow-up" }));
+  expect(await screen.findByText("Daily limit reached.")).toBeVisible();
+  expect(JSON.parse(String(posts()[1][1]?.body))).toEqual({ ...change, question: "Why?" });
+  expect(screen.getByText(claim.statement)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
+  expect(screen.queryByText(claim.statement)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Next edition" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Resume investigation" }));
+  expect(await screen.findByText(claim.statement)).toBeVisible();
+  expect(posts()).toHaveLength(2);
+});
+
+test("errors require reveal and first-reported uses its own cutoff", async () => {
+  const request = open("edition=2026-01&point=2026-01");
+  await screen.findByRole("region", { name: "Point details" });
+  expect(screen.queryByText("Investigate this change")).toBeNull();
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  await userEvent.selectOptions(screen.getByLabelText("Change to investigate"), "1");
+  await userEvent.click(screen.getByRole("button", { name: "Investigate this change" }));
+  const post = request.mock.calls.find(([, options]) => options?.method === "POST")!;
+  expect(JSON.parse(String(post[1]?.body))).toMatchObject({ kind: "forecast_error", from_edition: "2026-01",
+    to_edition: "2026-02", expected_cutoff: "2026-02-10" });
+});
+
+test("older servers leave point details available without a dead button", async () => {
+  open("point=2026-04", false);
+  await screen.findByRole("region", { name: "Point details" });
+  expect(screen.queryByText("Investigate this change")).toBeNull();
+});
+
+test("a terminal failure removes the resume shortcut", async () => {
+  open("point=2026-04", true, true);
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  expect(await screen.findByText("Run stopped.")).toBeVisible();
+  expect(screen.queryByText("Resume investigation")).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+});

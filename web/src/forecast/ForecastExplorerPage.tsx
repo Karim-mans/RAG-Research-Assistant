@@ -3,7 +3,7 @@ import { YearlyFigures } from "./YearlyFigures";
 import { EditionReport } from "./EditionReport";
 // The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
 // editions' forecasts drawn behind it on request. Everything comes from the ready-made forecast files
-// (docs/forecast-files.md); nothing here calls a model.
+// (docs/forecast-files.md). Only an explicit investigation or follow-up can start research.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
 import { EditionTimeline, EditionChanges } from "./EditionTimeline";
@@ -23,11 +23,13 @@ export type Load = (name: string) => Promise<unknown>;
 export async function fetchForecastFile(name: string) {
   const response = await fetch(`/api/forecasts/${name}`);
   if (!response.ok) throw new Error(`${name}: ${response.status}`);
-  return response.json();
+  const data = await response.json();
+  if (name === "index.json" && data) data.canInvestigate = response.headers.get("X-Investigations") === "follow-up";
+  return data;
 }
 
 export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load }) {
-  const [index, setIndex] = useState<ForecastIndex | null>(null);
+  const [index, setIndex] = useState<(ForecastIndex & { canInvestigate?: boolean }) | null>(null);
   const [requested, setView] = useState(readView);
   const [file, setFile] = useState<ForecastSeriesFile | null>(null);
   const [failed, setFailed] = useState(false);
@@ -162,7 +164,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                     selected={selected} onSelect={point => setView({ ...view, point })} />
                 ) : <p>No comparison available. The previous edition lacks this series.</p>)}
                 {selected && (
-                  <PointDetails file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
+                  <PointDetails canInvestigate={index.canInvestigate} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
                 )}
                 <YearlyFigures file={file} edition={file.editions[focus]} range={range} format={units.mean} />
                 <EditionReport key={file.series.id + view.edition} edition={file.editions[focus]} load={load} />

@@ -108,6 +108,14 @@ class Reply(BaseModel):
     reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+class DisplayedCell(BaseModel):
+    released_on: str
+    file_name: str
+    sheet: str
+    cell: str
+    value: float
+
+
 class ChangeRequest(BaseModel):
     """A forecast change to investigate, by its identifiers (scripts.forecasts.investigation.Change)."""
     series_id: Annotated[str, StringConstraints(pattern=r"^[A-Z0-9_]{1,32}$")]
@@ -115,6 +123,14 @@ class ChangeRequest(BaseModel):
     kind: Literal[KINDS]
     from_edition: Annotated[str, StringConstraints(pattern=MONTH)]
     to_edition: Annotated[str, StringConstraints(pattern=MONTH)]
+    expected_cutoff: date | None = None
+    expected_cells: tuple[DisplayedCell, DisplayedCell] | None = None
+
+
+class FollowUp(ChangeRequest):
+    expected_cutoff: date
+    expected_cells: tuple[DisplayedCell, DisplayedCell]
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class Reason(BaseModel):
@@ -339,17 +355,35 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """Investigate a forecast change: the prepared question with the two checked figures, searched only within
         documents published on or before the cutoff, which is also the day the run takes as today. It then runs as a
         question does, so the page follows /api/runs/{id}/events."""
+        return start_investigation(body, request)
+
+    @app.post("/api/investigations/follow-up", status_code=202)
+    def follow_up(body: FollowUp, request: Request):
+        return start_investigation(body, request)
+
+    def start_investigation(body, request):
+        change = Change(body.series_id, body.target_period, body.kind, body.from_edition, body.to_edition)
         try:
-            investigation = prepare_investigation(Change(**body.model_dump()))
+            investigation = prepare_investigation(change)
         except NotInvestigable as error:
             return JSONResponse({"status": "unknown_change", "message": str(error)}, status_code=404)
-        # An explanation saved with the same inputs is the answer: nothing runs, and no question is used.
+        # The browser may still show an earlier release. Its date can reject a stale request,
+        # but it can never choose the search limit or supply a figure.
+        cutoff = investigation.cutoff
+        changed = body.expected_cells and any(
+            shown != DisplayedCell.model_validate(checked, from_attributes=True)
+            for shown, checked in zip(body.expected_cells, investigation.figures, strict=True))
+        if changed or (body.expected_cutoff and body.expected_cutoff.isoformat() != cutoff):
+            return JSONResponse({"message": "This edition has changed. Reload the Explorer."}, status_code=409)
+        options = {"filters": SearchFilters(published_through=cutoff),
+                   "as_of": cutoff, "figures": list(investigation.figures)}
+        if isinstance(body, FollowUp):
+            # New question, no previous answer and no read or write of the explanation cache.
+            return start_run(visitor(request), investigation.follow_up(body.question), options)
         inputs = current_inputs(investigation)
         if reused := saved_explanation(store, index, inputs):
             return JSONResponse({"id": reused, "reused": True})
-        options = {"filters": SearchFilters(published_through=investigation.cutoff),
-                   "as_of": investigation.cutoff, "figures": list(investigation.figures), "explanation": inputs}
-        started = start_run(visitor(request), investigation.question, options)
+        started = start_run(visitor(request), investigation.question, {**options, "explanation": inputs})
         return {**started, "reused": False} if isinstance(started, dict) else started
 
     def prepare_investigation(change):

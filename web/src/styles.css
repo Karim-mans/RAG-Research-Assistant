@@ -99,3 +99,5 @@ button.link { background: none; border: none; padding: 0; color: #0b5cad; text-d
   .site-nav ul.open a { border-bottom: none; border-left: 3px solid transparent; }
   .site-nav ul.open a[aria-current="page"] { border-left-color: var(--band); }
 }
+
+.answer .checked-cell { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }

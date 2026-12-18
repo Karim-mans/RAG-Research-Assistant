@@ -128,3 +128,18 @@ The API reads the small index once when it opens the public bundle. An already-r
 process keeps its own dates across a switch. After a restart the dates reflect the
 newly selected bundle, including a rollback. If the index is unavailable or invalid,
 or the deployment does not serve STEO, the dates are null and the map is empty.
+
+### Investigating an Explorer point
+
+The index response advertises `X-Investigations: follow-up` on servers that support this flow.
+Opening the chart reads files only. A visitor chooses a change, or reveals outcomes and chooses an error.
+The page posts its monthly identifiers, expected cutoff and the two displayed cells to `/api/investigations`.
+The server derives the facts and search limit from the archive. If a displayed date, workbook, sheet, cell
+or value disagrees, it returns 409 before reuse or admission. Reload the chart before trying again.
+Identifier-only requests from older clients remain supported.
+
+For a follow-up, post the same context and a trimmed question of 1–500 characters to
+`/api/investigations/follow-up`. Each follow-up uses normal question admission and starts a separate run
+without previous answers. It never replaces the reusable explanation. Answers can appear in the public list.
+The tab remembers the last run ID per displayed pair in session storage when available. Resume reads the
+existing event stream without starting another question. Closing the tab can clear that shortcut.

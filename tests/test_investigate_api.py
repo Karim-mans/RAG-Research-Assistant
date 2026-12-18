@@ -15,6 +15,7 @@ from api.store import RunStore
 from api.limits import DAILY_QUESTIONS
 from scripts.deploy.bundle import served
 from scripts.forecasts import build_forecast_values
+from scripts.forecasts.investigation import Change, prepare
 from scripts.ingestion.storage import prepare_database
 from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
 from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, in_scope
@@ -217,6 +218,62 @@ class InvestigateTests(ApiCase):
         response = client.post("/api/investigations", json=REVISION)
         self.assertEqual(response.status_code, 404)
         self.assertIn("released after", response.json()["message"])
+
+
+def displayed(settings, change):
+    with closing(sqlite3.connect(settings["archive"])) as db:
+        return [{k: getattr(f, k) for k in ("released_on", "file_name", "sheet", "cell", "value")}
+                for f in prepare(db, Change(**change)).figures]
+
+
+class FollowUpTests(ApiCase):
+    def test_follow_up_has_checked_context_and_cutoff_but_never_reuses_or_replaces_the_explanation(self):
+        settings = self.public()
+        Archive(settings["archive"])
+        run = investigated(cited_run(), "2026-04-07")
+        assistant = FakeAssistant(run, run)
+        client = self.client(assistant, **settings)
+        first = client.post("/api/investigations", json=REVISION).json()
+        self.finished(client, first["id"])
+        path = "/api/investigations/follow-up"
+        body = {**REVISION, "expected_cells": displayed(settings, REVISION),
+                "expected_cutoff": "2026-04-07", "question": "Did storage matter?"}
+        for bad in ({"question": " "}, {"question": "x" * 1001}):
+            self.assertEqual(client.post(path, json={**body, **bad}).status_code, 422)
+        stale = {**body, "expected_cutoff": "2026-05-05"}
+        self.assertEqual(client.post(path, json=stale).status_code, 409)
+        self.assertEqual(client.post("/api/investigations", json=stale).status_code, 409)
+        for cell in body["expected_cells"]:
+            original = cell["value"]
+            cell["value"] = original + 1
+            for route in (path, "/api/investigations"):
+                self.assertEqual(client.post(route, json=body).status_code, 409)
+            cell["value"] = original
+        response = client.post(path, json=body)
+        self.assertEqual(response.status_code, 202)
+        self.finished(client, response.json()["id"])
+        self.assertEqual(client.post("/api/investigations", json=REVISION).json()["id"], first["id"])
+        self.assertEqual(len(assistant.calls), 2)
+        question, options = assistant.calls[-1]
+        for text in ("Henry Hub", "April 2026", "March 2026", "Did storage matter?"):
+            self.assertIn(text, question)
+        self.assertEqual(options["figures"], assistant.calls[0][1]["figures"])
+        self.assertEqual(options["as_of"], "2026-04-07")
+        self.assertEqual(options["filters"].published_through, "2026-04-07")
+
+    def test_follow_up_counts_as_a_question(self):
+        settings = self.public()
+        Archive(settings["archive"])
+        runs = [investigated(cited_run(), "2026-05-06")] + [cited_run() for _ in range(DAILY_QUESTIONS - 1)]
+        client = self.client(FakeAssistant(*runs), today=lambda: date(2026, 12, 17), **settings)
+        body = {**ERROR, "expected_cells": displayed(settings, ERROR),
+                "expected_cutoff": "2026-05-06", "question": "What about demand?"}
+        sent = client.post("/api/investigations/follow-up", json=body)
+        self.assertEqual(sent.status_code, 202)
+        self.finished(client, sent.json()["id"])
+        for _ in range(DAILY_QUESTIONS - 1):
+            self.finished(client, self.ask(client))
+        self.assertEqual(client.post("/api/questions", json={"question": "More?"}).status_code, 429)
 
 
 if __name__ == "__main__":

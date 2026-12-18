@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { dayName, monthName } from "./chart/model";
 import { CitationViewer } from "./CitationViewer";
 import type { Answer, Citation } from "./types";
 
@@ -15,12 +16,18 @@ const NO_ANSWER: Record<Exclude<Answer["kind"], "answer">, string> = {
 export function AnswerView({ askId, answer }: { askId: string; answer: Answer }) {
   return (
     <article className="answer" aria-label="Answer">
+      {answer.cutoff && <p>Using documents up to {dayName(answer.cutoff)}</p>}
+      {answer.figures?.map(f => <p key={f.edition}>
+        {f.name} · {monthName(f.target_period)} · {monthName(f.edition)} edition · {f.value} {f.unit}{" "}
+        <a className="checked-cell" href={f.url} target="_blank" rel="noopener noreferrer">{f.file_name} · {f.sheet}!{f.cell}</a>
+      </p>)}
       {/* A question answered after a clarifying question shows the visitor's reply above the answer. */}
       {answer.detail_reply && <p className="asked-about">Asked about: {answer.detail_reply}</p>}
       {answer.kind === "answer" ? (
         <ol className="claims">
           {answer.claims.map((claim, i) => (
             <li key={i}>
+              {claim.label && <strong>{claim.label}</strong>}
               <p>{claim.statement}</p>
               <ul className="citations">
                 {claim.citations.map((citation, j) => (

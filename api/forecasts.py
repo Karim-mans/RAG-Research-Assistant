@@ -46,7 +46,10 @@ def mount_forecasts(app, directory):
         if directory.is_symlink() or path.is_symlink() or not path.is_file():
             raise HTTPException(404)
         headers = {"Cache-Control": "no-cache"}
-        if name == "cards.json" and any(getattr(route, "path", None) == "/api/investigations" and "POST" in getattr(route, "methods", ())
-                                        for route in app.routes):
-            headers["X-Investigations"] = "available"
+        if name in ("cards.json", "index.json"):
+            endpoints = {route.path for route in app.routes if "POST" in (getattr(route, "methods", None) or ())}
+            if name == "cards.json" and "/api/investigations" in endpoints:
+                headers["X-Investigations"] = "available"
+            if name == "index.json" and "/api/investigations/follow-up" in endpoints:
+                headers["X-Investigations"] = "follow-up"
         return FileResponse(path, media_type="application/json", headers=headers)
