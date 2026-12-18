@@ -17,6 +17,7 @@ import openai
 from scripts.daily import explanations, run as daily
 from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.runner import run_question
+from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.retrieval.index import archive_index
 from tests import test_daily_run as nightly
 from tests.test_api import citation_failure_run, cited_run, in_scope, refusal_run
@@ -96,6 +97,7 @@ class ExplanationsTest(unittest.TestCase):
                              [(shown["series_id"], shown["target_period"], cell["value"], cell["cell"])
                               for cell in shown["expected_cells"]])
             self.assertIn("10 February 2026", question)
+            self.assertEqual(options["scope_check"](question)["verdict"], "in_scope")
         # The answers are public, listed, and what the Investigate button returns for the same change.
         client = self.api()
         self.assertEqual({a["id"] for a in client.get("/api/answers").json()["answers"]},
@@ -130,6 +132,8 @@ class ExplanationsTest(unittest.TestCase):
         self.assertEqual([c["outcome"] for c in detail["cards"]],
                          ["prepared", "prepared", "cap reached", "cap reached", "cap reached"])
         self.assertEqual([bool(c["explanation_ref"]) for c in self.cards()[:5]], [True, True, False, False, False])
+        # Once reached it stays reached, even with room for a small call: no nightly half-run, no second alert.
+        explanations.spend_path(self.paths.archive, "2026-02").write_text('{"dollars": 0.0099, "capped": true}')
         # Another night, or the same one again: nothing more is sent, and no second alert.
         record = self.night(Assistant(), explanations_cap=0.0125)
         self.assertEqual(self.rerank.call_count, 5)
@@ -145,8 +149,12 @@ class ExplanationsTest(unittest.TestCase):
         self.rerank.side_effect = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
             self.night(Assistant())
-        self.rerank.side_effect = lambda q, texts, **kw: (list(texts), 1)
-        self.assertEqual(step(self.night(Assistant()), "explanations")["detail"]["spent_earlier"], SEARCH_USD)
+        # The next night counts that call, and switches without starting what may get it killed again.
+        again = Assistant()
+        record = self.night(again)
+        detail = step(record, "explanations")["detail"]
+        self.assertEqual((record["status"], detail["spent_earlier"], again.calls), ("succeeded", SEARCH_USD, []))
+        self.assertEqual({c["outcome"] for c in detail["cards"]}, {"an earlier run was killed"})
 
     def test_a_failed_investigation_is_recorded_retried_and_never_stops_the_switch(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
@@ -159,14 +167,38 @@ class ExplanationsTest(unittest.TestCase):
         self.assertEqual(self.night(Assistant())["status"], "succeeded")
         self.assertTrue(all(c["explanation_ref"] for c in self.cards()))
 
+    def test_a_change_that_keeps_failing_is_tried_three_nights_and_no_more(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        failing = Assistant(citation_failure_run())
+        for _ in range(4):
+            record = self.night(failing)
+        self.assertEqual(len(failing.calls), 2 * 3)
+        self.assertEqual([c["outcome"] for c in step(record, "explanations")["detail"]["cards"]], ["given up"] * 2)
+
+    def test_a_draft_returned_because_a_later_call_failed_is_not_kept(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant(replace(in_scope(refusal_run()), trace=[CUT_SHORT])))
+        second = Assistant()
+        self.night(second)
+        self.assertEqual(len(second.calls), 2)
+
+    def test_the_costs_are_recorded_even_when_the_cards_cannot_be_linked(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        with patch("scripts.daily.explanations.link_explanations", side_effect=OSError("disk full")):
+            record = self.night(Assistant())
+        self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
+        self.assertEqual(step(record, "explanations")["detail"]["dollars"], 0.01)
+
     def test_a_spend_record_that_cannot_be_read_stops_paid_work_not_the_switch(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant())
+        refs = [c["explanation_ref"] for c in self.cards()]
         record_file = explanations.spend_path(self.paths.archive, "2026-02")
-        record_file.parent.mkdir()
         record_file.write_text("{")
         assistant = Assistant()
         record = self.night(assistant)
         self.assertEqual((record["status"], record["steps"][-1]["outcome"], assistant.calls), ("partial", "ok", []))
+        self.assertEqual([c["explanation_ref"] for c in self.cards()], refs)  # what was already paid for stays
 
     def test_a_refusal_is_kept_but_never_linked_and_a_citation_failure_is_tried_again(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
@@ -228,8 +260,9 @@ class MeteredCallsTest(unittest.TestCase):
         spend = self.spend(0.002)
         collection = Mock()
         collection.count.return_value = 1
-        with patch.dict(os.environ, {"RAG_SCOPE_CHECK": "on"}), self.assertRaises(openai.APIConnectionError):
+        with self.assertRaises(openai.APIConnectionError):
             run_question("Why did EIA raise its gas price forecast?", index=archive_index(nightly.Path("missing.sqlite3")),
-                         collection=collection, client=self.client(spend), reranker=explanations.metered_reranker(spend))
+                         collection=collection, client=self.client(spend), reranker=explanations.metered_reranker(spend),
+                         scope_check=explanations.own_question)
         self.assertEqual((self.sent, spend.spent, spend.capped), ([], 0, True))
         collection.query.assert_not_called()

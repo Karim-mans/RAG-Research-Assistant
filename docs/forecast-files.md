@@ -114,15 +114,13 @@ should never be interpreted as the reason for the whole annual move.
 For prepared explanations, explanation_ref must identify a public shared answer for the exact monthly investigation on the card. The client reads
 the first claim and links to the full answer. When no usable answer exists it can offer an explicit
 monthly investigation if cards.json carries X-Investigations: available. The server sets that
-header when the POST route is registered. Page loads never start investigations.
-
-The nightly run prepares explanations for the first five cards (`scripts/daily/explanations.py`), just before the switch. Each is the investigation the button would start, kept in the API's run store as a shared answer and linked by its exact month, cutoff and two cells. One already saved with the same inputs is reused without a call. A refusal or a failed citation check is not linked.
-
-Explanations have their own cap of $0.25 per edition, apart from ingestion's daily cap. The total is kept beside the archive in `explanation-spend/EDITION.json` and written before each paid call with the most it could cost, so a repeated or killed night cannot spend it twice. A call that could pass the cap is not sent, and that card keeps its Investigate button. The run record lists each card's outcome and cost under the `explanations` step.
-
- A card's live investigation uses
+header when the POST route is registered. Page loads never start investigations. A card's live investigation uses
 the Explorer's investigation panel: the same notice that a new run uses a daily question, progress steps, and the
 server's own message when a request is refused, a run fails or the archive has no explanation.
+
+The nightly run prepares explanations for the first five cards (`scripts/daily/explanations.py`), just before the switch. Each is the investigation the button would start, kept in the API's run store as a shared answer and linked by its exact month, cutoff and two cells. One already saved with the same inputs is reused without a call. A refusal is kept for the button but not linked. A change that gives no usable answer is tried on three nights at most.
+
+Explanations have their own cap of $0.25 per edition, apart from ingestion's daily cap. The total is kept beside the archive in `explanation-spend/EDITION.json` and written before each paid call with the most it could cost, so a repeated or killed night cannot spend it twice. A call that could pass the cap is not sent, and nothing more is tried for that edition; cards without an explanation keep their Investigate button. If the process is killed while explaining (the server is short of memory), later nights only link what is already saved, so the index keeps being updated. To try again, remove `"running": true` from that file and leave its `dollars`. The run record lists each card's outcome and cost under the `explanations` step.
 
 A visitor may send six investigation or follow-up requests a minute; the seventh is refused (429, with
 Retry-After) before the archive is read. Saved explanations and unknown changes use no daily question, so this

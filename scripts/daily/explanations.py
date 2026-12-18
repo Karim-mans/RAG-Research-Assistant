@@ -9,7 +9,9 @@ explains, never to the year's figures alone.
 The spend is capped per edition, apart from ingestion's daily cap. EditionSpend keeps each edition's total in its own
 file, written before every paid call with the most that call could cost and corrected once its cost is known. So a
 night run again, a failed step or a killed run starts from what was already spent. A call that could pass the cap is
-not sent.
+not sent, and once one was refused nothing more is tried for that edition. The file also keeps how often each change
+failed, so a hopeless one is not bought every night, and whether a run was killed here: the server is short of memory,
+and trying again could keep every later index from being served.
 """
 
 from contextlib import closing
@@ -22,7 +24,7 @@ from uuid import uuid4
 import openai
 import tiktoken
 
-from api.answer import answer_view, shared_view
+from api.answer import answer_view, listable
 from api.investigations import current_inputs, keep_explanation, run_options, saved_explanation
 from api.served_forecasts import Outdated, ServedForecasts
 from api.store import RunStore
@@ -35,6 +37,12 @@ from scripts.rag_assistant.research_agent.utils.run_figures import call_cost
 from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages, usd_per_search
 
 MAX_EXPLANATIONS = 5
+MAX_FAILURES = 3  # nights a change that gives no usable answer is tried with the same inputs
+
+
+def own_question(question):
+    """The scope check of a prepared question: the site wrote it from its own template, so no model need judge it."""
+    return {"verdict": "in_scope", "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
 
 
 def spend_path(archive, edition):
@@ -42,15 +50,26 @@ def spend_path(archive, edition):
 
 
 class EditionSpend:
-    """What explaining one edition's changes has cost, in dollars, against the edition's cap."""
+    """What explaining one edition's changes has cost, in dollars, against the edition's cap. `stopped` says why no
+    more may be spent on the edition, or None."""
 
     def __init__(self, path, cap):
         self.path, self.cap = path, cap
-        # A file that cannot be read raises: unknown spend must not read as none.
-        self.earlier = json.loads(path.read_text())["dollars"] if path.exists() else 0.0
         self.by_model = {}
-        self.capped = False
-        self.lock = Lock()  # the scope check calls the model on its own thread
+        self.lock = Lock()  # a run's calls may come from more than one thread
+        self.capped = self.stopped = self.unreadable = None
+        self.earlier, self.failures, self.running = 0.0, {}, False
+        if not path.exists():
+            return
+        try:
+            saved = json.loads(path.read_text())
+            self.earlier, self.failures = float(saved["dollars"]), saved.get("failures", {})
+        except (OSError, ValueError, KeyError, TypeError) as error:  # unknown spend must not read as none
+            self.stopped, self.unreadable = "spend unknown", f"{path} cannot be read: {type(error).__name__}"
+            return
+        self.capped = bool(saved.get("capped"))
+        self.running = bool(saved.get("running"))
+        self.stopped = ("an earlier run was killed" if self.running else "cap reached" if self.capped else None)
 
     @property
     def spent(self):
@@ -60,7 +79,8 @@ class EditionSpend:
         """Count the most a call could cost, before it is sent; raise CapReached if that could pass the cap."""
         with self.lock:
             if self.earlier + self.spent + most > self.cap + 1e-9:  # the margin is for float sums, not for spending
-                self.capped = True
+                self.capped, self.stopped = True, "cap reached"
+                self._save()
                 raise CapReached(f"This edition's explanations could pass their ${self.cap} cap: "
                                  f"${self.earlier + self.spent:.6f} spent, up to ${most:.6f} for the next {model} call.")
             self._add(model, most)
@@ -72,14 +92,29 @@ class EditionSpend:
 
     def _add(self, model, dollars):
         self.by_model[model] = self.by_model.get(model, 0.0) + dollars
+        self._save()
+
+    def mark_running(self, running):
+        """Note that paid work has begun, or ended; a killed run leaves it begun."""
+        with self.lock:
+            self.running = running
+            self._save()
+
+    def count_failure(self, key):
+        with self.lock:
+            self.failures[key] = self.failures.get(key, 0) + 1
+            self._save()
+
+    def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         partial = self.path.with_suffix(".partial")
-        partial.write_text(json.dumps({"dollars": self.earlier + self.spent}))
+        partial.write_text(json.dumps({"dollars": self.earlier + self.spent, "capped": bool(self.capped),
+                                       "running": self.running, "failures": self.failures}))
         partial.replace(self.path)
 
 
 def metered_client(spend, transport=None):
-    """An OpenAI client for the run's answer and scope-check calls, each reserved before it is sent. It does not
+    """An OpenAI client for the run's model calls, each reserved before it is sent. It does not
     retry: a retried call could be billed twice and counted once."""
     encoding = tiktoken.encoding_for_model(MODEL)  # an estimate for the answer model; its own count is what is charged
 
@@ -138,78 +173,101 @@ def prepare_explanations(folder, archive, index, run_store, cap, *, answer, open
     """Explain the staged cards' largest changes and link the answers. Returns (detail for the record, problem or
     None). Reaching the cap is a problem only on the night it happens, so the rest of the month brings no alerts."""
     payload = json.loads((folder / "cards.json").read_text(encoding="utf-8"))
-    shown = [card for card in payload["cards"] if card["investigation"]][:MAX_EXPLANATIONS]
-    if not shown:
+    cards = [card for card in payload["cards"] if card["investigation"]][:MAX_EXPLANATIONS]
+    if not cards:
         return {"cards": [], "dollars": 0}, None
     edition = payload["newest_edition"]
     spend = EditionSpend(spend_path(archive, edition), cap)
-    preparing = Preparing(folder, archive, index, RunStore(run_store), spend, answer, open_collection)
-    linked, results = {}, []
-    for card in shown:
-        before = spend.spent
-        result = {"card": card["headline"], "target_period": card["investigation"]["target_period"]}
-        try:
-            result["outcome"], ask_id = preparing.explain(card["investigation"])
-            if ask_id:
-                linked[investigation_key(card["investigation"])] = result["answer"] = ask_id
-        except (NotInvestigable, Outdated) as error:
-            result.update(outcome="not investigable", reason=str(error))
-        except Exception as error:  # one failure costs that card its explanation, nothing else
-            result.update(outcome="failed", reason=f"{type(error).__name__}: {error}")
-        result["dollars"] = round(spend.spent - before, 6)
-        results.append(result)
-    if linked:
-        link_explanations(folder, linked)
-    detail = {"edition": edition, "cards": results, "dollars": round(spend.spent, 6), "cap": cap,
-              "spent_earlier": round(spend.earlier, 6), "by_model": spend.by_model}
+    capped_before = spend.capped
+    explainer = Explainer(folder, archive, index, RunStore(run_store), spend, answer, open_collection)
+    results = [explainer.result(card) for card in cards]
+    explainer.close()
     problems = [f"{r['card']}: {r['reason']}" for r in results if r["outcome"] == "failed"]
-    if spend.capped and spend.spent:
+    if spend.unreadable:
+        problems.append(spend.unreadable)
+    if spend.capped and not capped_before:
         problems.append(f"the ${cap} cap for the {edition} edition was reached")
+    try:
+        link_explanations(folder, {investigation_key(card["investigation"]): r["answer"]
+                                   for card, r in zip(cards, results) if "answer" in r})
+    except OSError as error:  # the costs are still recorded, and the next night links the saved answers
+        problems.append(f"the cards could not be linked: {error}")
+    detail = {"edition": edition, "cards": results, "dollars": round(spend.spent, 6), "cap": cap,
+              "spent_earlier": None if spend.unreadable else round(spend.earlier, 6), "by_model": spend.by_model}
     return detail, "Explanations not prepared: " + "; ".join(problems) if problems else None
 
 
-class Preparing:
-    """One night's investigations: what they read, answer with and spend."""
+class Explainer:
+    """Explains one night's cards: what the investigations read, answer with and spend."""
 
     def __init__(self, folder, archive, index, store, spend, answer, open_collection):
         self.archive, self.index, self.store, self.spend = archive, index, store, spend
         self.staged = ServedForecasts(folder)
         self.answer, self.open_collection = answer, open_collection
-        self.paid = None  # the metered clients, opened for the first change that needs a run
+        self.metered = None  # the clients that pay, opened for the first change that needs a run
 
-    def explain(self, shown):
-        """(outcome, ask ID to link or None) for one card's investigation."""
-        change = Change(*(shown[k] for k in ("series_id", "target_period", "kind", "from_edition", "to_edition")))
+    def result(self, card):
+        """One card's line in the run record: its outcome, cost and, when a card can open it, the answer's ID."""
+        before = self.spend.spent
+        result = {"card": card["headline"], "target_period": card["investigation"]["target_period"]}
+        try:
+            result["outcome"], ask_id = self.explain(card["investigation"])
+            if ask_id and listable(self.store.get(ask_id)):  # a refusal is kept for the button but not linked
+                result["answer"] = ask_id
+        except (NotInvestigable, Outdated) as error:
+            result.update(outcome="not investigable", reason=str(error))
+        except Exception as error:  # one failure costs that card its explanation, nothing else
+            result.update(outcome="failed", reason=f"{type(error).__name__}: {error}")
+        return {**result, "dollars": round(self.spend.spent - before, 6)}
+
+    def explain(self, requested):
+        """(outcome, ask ID or None) for the investigation a card offers: the saved answer, else a new run."""
+        change = Change(*(requested[k] for k in ("series_id", "target_period", "kind", "from_edition", "to_edition")))
         with closing(sqlite3.connect(self.archive.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             investigation = prepare(db, change)
         self.staged.check(investigation)  # the same cells and release dates as the cards being staged
         inputs = current_inputs(investigation)
-        outcome, ask_id = "reused", saved_explanation(self.store, self.index, inputs)
-        if ask_id is None:
-            if self.spend.capped:
-                return "cap reached", None
+        if ask_id := saved_explanation(self.store, self.index, inputs):
+            return "reused", ask_id
+        if self.spend.stopped:
+            return self.spend.stopped, None
+        key = "|".join(inputs.row())
+        if self.spend.failures.get(key, 0) >= MAX_FAILURES:
+            return "given up", None
+        try:
             outcome, ask_id = self.run(investigation, inputs)
-        # Only a cited answer can be opened from a card; a saved refusal still answers the Investigate button.
-        return outcome, ask_id if ask_id and shared_view(self.store.get(ask_id)) else None
+        except Exception:
+            if self.spend.capped:
+                return self.spend.stopped, None
+            self.spend.count_failure(key)
+            raise
+        if not saved_explanation(self.store, self.index, inputs):  # a citation failure, or a draft cut short
+            self.spend.count_failure(key)
+        return outcome, ask_id
 
     def run(self, investigation, inputs):
-        if self.paid is None:
-            self.paid = {"collection": MeteredCollection(self.open_collection(), self.spend),
-                         "client": metered_client(self.spend), "reranker": metered_reranker(self.spend)}
+        if self.metered is None:
+            self.spend.mark_running(True)  # before the index is loaded, which takes the most memory
+            self.metered = {"collection": MeteredCollection(self.open_collection(), self.spend),
+                            "client": metered_client(self.spend), "reranker": metered_reranker(self.spend)}
         ask_id = str(uuid4())
         self.store.start(ask_id, investigation.question)
         try:
-            saved = self.answer(investigation.question, index=self.index, **self.paid, **run_options(investigation))
+            saved = self.answer(investigation.question, index=self.index, scope_check=own_question, **self.metered,
+                                **run_options(investigation))
             if self.spend.capped:
                 # The assistant may return an earlier draft when a later call is refused. Keeping it would offer a
                 # cut-short answer for good.
                 raise CapReached("The cap stopped this investigation before it finished.")
         except Exception as error:
             self.store.fail(ask_id, f"{type(error).__name__}: {error}", getattr(error, "run_id", None))
-            if self.spend.capped:
-                return "cap reached", None
             raise
         keep_explanation(self.store, self.index, ask_id, saved, inputs)
         self.store.finish(ask_id, saved)
         kind = answer_view(saved)["kind"]
         return "prepared" if kind == "answer" else kind, ask_id
+
+    def close(self):
+        """The paid work ended without being killed."""
+        if self.spend.running and self.spend.stopped != "an earlier run was killed":
+            self.spend.mark_running(False)

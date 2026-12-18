@@ -16,6 +16,7 @@ import os
 from scripts.forecasts import investigation
 from scripts.rag_assistant.research_agent.utils import figures, prompts
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import serves
 from scripts.retrieval.keyword import open_catalog
@@ -123,8 +124,8 @@ def keep_explanation(store, index, ask_id, run, inputs):
     """Save a finished investigation for reuse, if its answer is worth reusing. A failure here costs only the reuse:
     it is logged, and the visitor's answer is stored as usual."""
     try:
-        if answer_view(run)["kind"] not in REUSABLE:
-            return
+        if answer_view(run)["kind"] not in REUSABLE or CUT_SHORT in (run.trace or ()):
+            return  # a draft cut short by a failed call is not what these inputs would give
         publishers = searched_publishers(run)
         documents = document_set(index, inputs.cutoff, publishers)
         if documents:
