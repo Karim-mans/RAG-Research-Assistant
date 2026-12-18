@@ -139,6 +139,17 @@ def unprepared_files(db):
     return count
 
 
+def _keep_published_pages(db, snapshot, page_text):
+    """A page whose native text is already published keeps it, since a served passage may not change its text under
+    the same ID; OCR text only fills the pages that had none."""
+    (saved,) = db.execute("SELECT coalesce(document_json->'$.metadata.pdf_pages', document_json->'$.paragraphs') "
+                          "FROM snapshots WHERE id=?", (snapshot,)).fetchone()
+    saved = json.loads(saved or "[]")
+    if len(saved) != len(page_text):
+        raise ValueError(f"Snapshot {snapshot} has {len(saved)} pages, its PDF {len(page_text)}")
+    return [old if old.strip() else new for old, new in zip(saved, page_text)]
+
+
 def prepare_files(db, data_dir, *, native_only=()):
     """Create a citable snapshot for each registered file revision that does not have a current one.
 
@@ -179,6 +190,8 @@ def prepare_files(db, data_dir, *, native_only=()):
         if raw.startswith(b"%PDF"):
             pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir, allow_ocr=asset.source not in native_only)
             page_text = [p["text"] for p in pages]
+            if prior and prior[1] == pdf.OCR_DEFERRED_VERSION:
+                page_text = _keep_published_pages(db, prior[0], page_text)
             deferred = any(p["method"] == "deferred" for p in pages)
             page_meta = {"pdf_text_version": pdf.OCR_DEFERRED_VERSION if deferred else pdf.PAGE_TEXT_VERSION,
                          "pdf_url": asset.url,
