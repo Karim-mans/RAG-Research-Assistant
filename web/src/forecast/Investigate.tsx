@@ -62,6 +62,15 @@ export function Investigate({ file, month, focus, comparisons, revealed }: {
   );
 }
 
+/** Whether the server has no run with this ID (a 404); a failed request leaves the run presumed alive. */
+async function runIsGone(id: string) {
+  try {
+    return (await fetch(`/api/runs/${encodeURIComponent(id)}`)).status === 404;
+  } catch {
+    return false;
+  }
+}
+
 /** One change's investigation: the notice of what it costs, progress, the answer and follow-ups. Also used by the
  * Latest changes cards, which show a cited answer their own way (onAnswer returns true) and offer no follow-up. */
 export function Inquiry({ target, action = "Investigate this change", onAnswer, followUps = true }: {
@@ -90,8 +99,8 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
     setBusy(true);
     warn("");
     progress([{ step: "start" }]);
+    let id = existing ?? undefined;
     try {
-      let id = existing ?? undefined;
       if (!id) {
         const response = await fetch(text ? "/api/investigations/follow-up" : "/api/investigations", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -125,9 +134,16 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
       if (!onAnswer?.(id, answer)) show({ id, answer });
       if (kind === "followUp") edit("");
     } catch {
-      // A remembered run that cannot be read back is forgotten, so a new investigation can be started.
-      if (existing) keep(null);
-      warn("Could not load the investigation. Your chart is still available.");
+      if (!id) return warn("Could not start the investigation. Your chart is still available.");
+      // A dropped connection does not end the run: its ID is kept so Resume picks it up without another question.
+      // Only a run the server no longer knows is forgotten, so a new investigation can be started.
+      if (await runIsGone(id)) {
+        keep(null);
+        warn("This investigation is no longer available. You can start it again.");
+      } else {
+        keep(id);
+        warn(`The connection was lost. Press Resume to carry on; it uses no extra question.`);
+      }
     } finally {
       setBusy(false);
     }
