@@ -1,15 +1,12 @@
-.method { max-width: 72rem; margin: 0 auto; padding: 24px var(--gutter) 48px; }
-.method section { max-width: 68ch; padding: 16px 0; border-bottom: 1px solid var(--rule); }
+/* How It Works reads like the other record pages: the band and a centred reading column (RecordPage). */
+.method section { padding: 16px 0 24px; border-bottom: 1px solid var(--rule); }
+.method section:first-child { padding-top: 0; }
+.method section:last-child { border-bottom: none; }
 .method h2 { font-size: 20px; font-weight: 600; margin: 0 0 12px; }
-.method p, .method dl { margin: 12px 0; }
-.method svg { display: block; width: 100%; max-width: 360px; margin: 16px auto; }
+.method p, .method dl { margin: 12px 0; max-width: 68ch; }
+.method svg { display: block; width: 100%; max-width: 360px; margin: 16px auto; color: var(--ink); }
 .method dt { font-weight: 600; margin-top: 12px; }
 .method dd { margin: 0; }
 .method .result, .method svg { background: var(--panel); border: 1px solid var(--rule); border-radius: 2px; }
 .method .result { font-variant-numeric: tabular-nums; padding: 16px; }
 .method a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); margin-right: 24px; }
-@media (min-width: 64rem) {
-  .method section:first-child { max-width: none; display: flow-root; }
-  .method svg { float: right; width: 36%; margin: 0 0 16px 32px; }
-  .method p { max-width: 68ch; }
-}
