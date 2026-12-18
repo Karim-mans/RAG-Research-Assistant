@@ -63,7 +63,7 @@ def default_scope_check(client):
 
 def run_question(question, *, hint=None, index=None, collection=None, client=None, model=None, filters=None,
                  callbacks=(), graph=None, escalate=False, scope_check=None, as_of=None, detail=None, clarify=True,
-                 figures=None):
+                 figures=None, reranker=None):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
@@ -92,6 +92,9 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     cells, and saved with the run (also as shown passages, so the investigator can open them). Figures need a cutoff,
     and one from an edition released after it is refused, both before any model call. With figures, each claim is
     labelled by what it cites (figures.label_claims) and every figure is listed with its cell among the sources.
+
+    `client` (an OpenAI client) and `reranker` (called as rerank.rerank_passages is) replace the defaults for every
+    paid call of their kind, so a caller with a budget can refuse one before it is sent.
     """
     figures = checked_figures.as_figures(figures)
     cutoff = filters.published_through if filters else None
@@ -111,7 +114,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
                              [seen, *callbacks], scope_check or (default_scope_check(client) if check_scope_by_default else None), as_of, detail,
-                             clarify, figures)
+                             clarify, figures, reranker or rerank_passages)
         except Exception as error:
             error.run_id = run.run_id
             raise
@@ -137,7 +140,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
 
 
 def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of, detail,
-            clarify, figures):
+            clarify, figures, reranker):
     key_setting = openai_endpoint()[1]
     if client is None and not os.getenv(key_setting):
         run.outcome = "configuration_error"
@@ -170,7 +173,7 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     # The latest editions are read on the cutoff when it comes first, so the prompt names no later edition.
     cutoff = filters and filters.published_through and date.fromisoformat(filters.published_through)
     editions_on = min(as_of, cutoff) if cutoff else as_of
-    context = AgentContext(collection, index.archive, client, run, keywords, filters, rerank_passages, index.publishers,
+    context = AgentContext(collection, index.archive, client, run, keywords, filters, reranker, index.publishers,
                            scope, as_of, clarify, latest_editions(keywords, editions_on, index.publishers),
                            tuple(figures))
     # The figures join the evidence so a claim can cite them; the model reads them in the system prompt.

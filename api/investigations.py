@@ -16,6 +16,7 @@ import os
 from scripts.forecasts import investigation
 from scripts.rag_assistant.research_agent.utils import figures, prompts
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import serves
 from scripts.retrieval.keyword import open_catalog
 
@@ -45,6 +46,13 @@ def current_inputs(investigation):
     figures = json.dumps([astuple(f) for f in investigation.figures])
     change = f"{investigation.change.key}:{sha256(figures.encode()).hexdigest()[:16]}"
     return ReuseInputs(change, investigation.cutoff, answer_model(), prompt_version())
+
+
+def run_options(investigation):
+    """What run_question is given besides the question: searches stop at the cutoff, which is also the day the run
+    takes as today, and the two checked figures are handed in."""
+    return {"filters": SearchFilters(published_through=investigation.cutoff), "as_of": investigation.cutoff,
+            "figures": list(investigation.figures)}
 
 
 def answer_model():

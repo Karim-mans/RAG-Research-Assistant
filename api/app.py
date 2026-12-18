@@ -55,7 +55,7 @@ from .answer import answer_view, cited_passage, listable, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore, read_only_freshness
-from .investigations import current_inputs, keep_explanation, saved_explanation
+from .investigations import current_inputs, keep_explanation, run_options, saved_explanation
 from .limits import INVESTIGATIONS_PER_MINUTE, MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
@@ -394,8 +394,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             for shown, checked in zip(body.expected_cells, investigation.figures, strict=True))
         if changed or (body.expected_cutoff and body.expected_cutoff.isoformat() != cutoff):
             return JSONResponse({"message": "This edition has changed. Reload the Explorer."}, status_code=409)
-        options = {"filters": SearchFilters(published_through=cutoff),
-                   "as_of": cutoff, "figures": list(investigation.figures)}
+        options = run_options(investigation)
         if isinstance(body, FollowUp):
             # New question, no previous answer and no read or write of the explanation cache.
             return start_run(who, investigation.follow_up(body.question), options)

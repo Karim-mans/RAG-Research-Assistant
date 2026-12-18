@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 import unittest
 
 from scripts.forecasts import build_forecast_values
-from scripts.forecasts.cards import write_cards
+from scripts.forecasts.cards import investigation_key, link_explanations, write_cards
 from scripts.forecasts.investigation import Change, prepare
 from tests import test_forecast_files as fixtures
 from tests.test_forecast_changes import values
@@ -78,9 +78,21 @@ class CardTests(unittest.TestCase):
         first = (self.out / "cards.json").read_bytes()
         write_cards(self.out, self.out.parent / "current")
         self.assertEqual(first, (self.out / "cards.json").read_bytes())
-        saved = write_cards(self.out, self.out.parent / "current", explanations={card["id"]: "saved-id"})
-        self.assertEqual(saved[1]["explanation_ref"], "saved-id")
-        self.assertIsNone(saved[0]["explanation_ref"])
+
+    def test_an_explanation_is_linked_only_to_the_month_and_cells_it_explains(self):
+        self.add("2026-01", "2026-01-10")
+        self.add("2026-02", "2026-02-10", NGHHUUS=[110.] * 36)
+        first, second = [c["investigation"] for c in self.build()]
+        self.assertEqual((first["target_period"], second["target_period"]), ("2026-01", "2027-01"))
+        cards_file = self.out / "cards.json"
+        unlinked = cards_file.read_bytes()
+        # The same annual card, another month or a re-read cell: not what the saved answer explains.
+        other_month = {**first, "target_period": "2026-02"}
+        other_cell = {**first, "expected_cells": [first["expected_cells"][0], {**first["expected_cells"][1], "value": 111.}]}
+        link_explanations(self.out, {investigation_key(other_month): "wrong", investigation_key(other_cell): "wrong"})
+        self.assertEqual(cards_file.read_bytes(), unlinked)
+        link_explanations(self.out, {investigation_key(first): "saved-id"})
+        self.assertEqual([c["explanation_ref"] for c in json.loads(cards_file.read_text())["cards"]], ["saved-id", None])
 
     def test_exact_decimal_boundary_and_zero_denominator(self):
         self.add("2026-01", "2026-01-10", NGHHUUS=[3.5] * 24 + [0.] * 12, BREPUUS=[0.] * 36)

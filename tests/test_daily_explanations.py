@@ -1,0 +1,235 @@
+"""The nightly run prepares explanations for the newest edition's cards. Offline: the assistant is a fake that records
+what it was given and spends through the reranker it was handed; collectors, embedder and summaries are the daily run
+test's fakes."""
+
+from contextlib import closing
+from dataclasses import replace
+from hashlib import sha256
+import json
+import os
+import sqlite3
+import unittest
+from unittest.mock import Mock, patch
+
+import httpx
+import openai
+
+from scripts.daily import explanations, run as daily
+from scripts.daily.spend import CapReached
+from scripts.rag_assistant.research_agent.runner import run_question
+from scripts.retrieval.index import archive_index
+from tests import test_daily_run as nightly
+from tests.test_api import citation_failure_run, cited_run, in_scope, refusal_run
+from tests.test_daily_run import TODAY, article, step
+from tests.test_forecast_changes import values
+from tests.test_forecast_values import steo_workbook
+
+SEARCH_USD = 0.0025  # one Cohere search unit at the default price
+CHANGED = ["NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"]
+
+
+class Assistant:
+    """Stands in for run_question: records each call, pays for two searches and answers."""
+
+    def __init__(self, answer=None, searches=2):
+        self.answer, self.searches, self.calls = answer or in_scope(cited_run()), searches, []
+
+    def __call__(self, question, **options):
+        self.calls.append((question, options))
+        for _ in range(self.searches):
+            options["reranker"]("query", {"P1.1": "text"}, top_n=1)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return replace(self.answer, run_id=f"run-{len(self.calls)}", question=question,
+                       cutoff=options["as_of"], as_of=options["as_of"])
+
+
+class ExplanationsTest(unittest.TestCase):
+    api = nightly.DailyRunTest.api
+
+    def setUp(self):
+        nightly.DailyRunTest.setUp(self)
+        self.store = self.paths.bundle_root.parent / "api" / "runs.sqlite3"
+        self.rerank = self.enterContext(patch("scripts.daily.explanations.rerank_passages",
+                                              side_effect=lambda q, texts, **kw: (list(texts), 1)))
+        # Nothing is sent with this key: the assistant is a fake, or its requests go to a pretend transport.
+        self.enterContext(patch.dict(os.environ, {"OPENAI_API_KEY": "offline"}))
+        self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
+        self.workbook("2026-01", "2026-01-13", [100.] * 36)
+
+    def workbook(self, month, day, forecast, codes=CHANGED):
+        rows = values(**{code: [100.] * 36 for code in CHANGED} | {code: forecast for code in codes})
+        raw = steo_workbook(month, "2025-12", first="2025-12", months=37,
+                            values={code: [1.] + row for code, row in rows.items()})
+        name = {"2026-01": "jan", "2026-02": "feb", "2026-03": "mar"}[month] + "26_base.xlsx"
+        (self.paths.archive.parent / name).write_bytes(raw)
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','workbook',?,?,?,?,?)",
+                       (f"https://www.eia.gov/outlooks/steo/archives/{name}", sha256(raw).hexdigest(), f"data/{name}",
+                        f"{day}T00:00:00+00:00", json.dumps({"edition": month, "released_on": day})))
+
+    def night(self, assistant, **options):
+        steps = daily.Steps(self.paths, today=TODAY, embedder=nightly.FixedVectors(), spend_cap=1.0,
+                            summary_client=nightly.summary_client(nightly.SUMMARY_USAGE),
+                            sanity_searches=nightly.SANITY_SEARCHES, run_store=self.store, assistant=assistant, **options)
+        with nightly.redirect_stdout(nightly.io.StringIO()):
+            return daily.run(steps)
+
+    def cards(self):
+        return self.api().get("/api/forecasts/cards.json").json()["cards"]
+
+    def test_a_new_editions_five_largest_changes_open_prepared_shared_answers(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)
+        assistant = Assistant()
+        record = self.night(assistant)
+        self.assertEqual(record["status"], "succeeded", step(record, "explanations"))
+        self.assertEqual(len(assistant.calls), 5)
+        cards = self.cards()
+        self.assertEqual(len(cards), 12)
+        self.assertTrue(all(c["explanation_ref"] for c in cards[:5]))
+        self.assertFalse(any(c["explanation_ref"] for c in cards[5:]))
+        # Each run explains its own card's month, from the two cells the card shows, searching up to the cutoff.
+        for card, (question, options) in zip(cards, assistant.calls):
+            shown = card["investigation"]
+            self.assertEqual((options["filters"].published_through, options["as_of"]), ("2026-02-10", "2026-02-10"))
+            self.assertEqual([(f.series_id, f.target_period, f.value, f.cell) for f in options["figures"]],
+                             [(shown["series_id"], shown["target_period"], cell["value"], cell["cell"])
+                              for cell in shown["expected_cells"]])
+            self.assertIn("10 February 2026", question)
+        # The answers are public, listed, and what the Investigate button returns for the same change.
+        client = self.api()
+        self.assertEqual({a["id"] for a in client.get("/api/answers").json()["answers"]},
+                         {c["explanation_ref"] for c in cards[:5]})
+        reused = client.post("/api/investigations", json=cards[0]["investigation"])
+        self.assertEqual((reused.status_code, reused.json()), (200, {"id": cards[0]["explanation_ref"], "reused": True}))
+        # The record shows what each cost, apart from ingestion's own spend.
+        detail = step(record, "explanations")["detail"]
+        self.assertEqual([c["dollars"] for c in detail["cards"]], [2 * SEARCH_USD] * 5)
+        self.assertAlmostEqual(detail["dollars"], 0.025)
+        self.assertNotIn(explanations.RERANK_MODEL, record["spend"]["by_model"])
+
+    def test_the_next_night_reuses_every_explanation_and_spends_nothing(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant())
+        refs = [c["explanation_ref"] for c in self.cards()]
+        self.collectors.articles.append(article(TODAY, "2", "Published after the cutoff."))
+        again = Assistant()
+        detail = step(self.night(again), "explanations")["detail"]
+        self.assertEqual(again.calls, [])
+        self.assertEqual([c["outcome"] for c in detail["cards"]], ["reused", "reused"])
+        self.assertEqual((detail["dollars"], detail["spent_earlier"]), (0, 0.01))
+        self.assertEqual([c["explanation_ref"] for c in self.cards()], refs)
+
+    def test_the_editions_cap_holds_across_nights_and_the_index_still_switches(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)
+        # Room for five searches: two explanations, and the third stops at its second search.
+        record = self.night(Assistant(), explanations_cap=0.0125)
+        self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
+        self.assertEqual(self.rerank.call_count, 5)
+        detail = step(record, "explanations")["detail"]
+        self.assertEqual([c["outcome"] for c in detail["cards"]],
+                         ["prepared", "prepared", "cap reached", "cap reached", "cap reached"])
+        self.assertEqual([bool(c["explanation_ref"]) for c in self.cards()[:5]], [True, True, False, False, False])
+        # Another night, or the same one again: nothing more is sent, and no second alert.
+        record = self.night(Assistant(), explanations_cap=0.0125)
+        self.assertEqual(self.rerank.call_count, 5)
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual([bool(c["explanation_ref"]) for c in self.cards()[:5]], [True, True, False, False, False])
+        # A new edition has a cap of its own.
+        self.workbook("2026-03", "2026-03-10", [130.] * 36)
+        self.night(Assistant(), explanations_cap=0.0125)
+        self.assertEqual(self.rerank.call_count, 10)
+
+    def test_a_run_killed_mid_call_has_that_call_counted_by_the_next(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.rerank.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.night(Assistant())
+        self.rerank.side_effect = lambda q, texts, **kw: (list(texts), 1)
+        self.assertEqual(step(self.night(Assistant()), "explanations")["detail"]["spent_earlier"], SEARCH_USD)
+
+    def test_a_failed_investigation_is_recorded_retried_and_never_stops_the_switch(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        record = self.night(Assistant(RuntimeError("provider down")))
+        self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
+        found = step(record, "explanations")
+        self.assertIn("provider down", found["error"])
+        self.assertEqual([(c["outcome"], c["dollars"]) for c in found["detail"]["cards"]], [("failed", 0.005)] * 2)
+        self.assertEqual([c["explanation_ref"] for c in self.cards()], [None, None])
+        self.assertEqual(self.night(Assistant())["status"], "succeeded")
+        self.assertTrue(all(c["explanation_ref"] for c in self.cards()))
+
+    def test_a_spend_record_that_cannot_be_read_stops_paid_work_not_the_switch(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        record_file = explanations.spend_path(self.paths.archive, "2026-02")
+        record_file.parent.mkdir()
+        record_file.write_text("{")
+        assistant = Assistant()
+        record = self.night(assistant)
+        self.assertEqual((record["status"], record["steps"][-1]["outcome"], assistant.calls), ("partial", "ok", []))
+
+    def test_a_refusal_is_kept_but_never_linked_and_a_citation_failure_is_tried_again(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant(citation_failure_run()))
+        self.assertEqual([c["explanation_ref"] for c in self.cards()], [None, None])
+        second = Assistant(in_scope(refusal_run()))
+        self.night(second)
+        self.assertEqual(len(second.calls), 2)
+        self.assertEqual([c["explanation_ref"] for c in self.cards()], [None, None])
+        third = Assistant()
+        self.night(third)
+        self.assertEqual(third.calls, [])
+
+
+class MeteredCallsTest(unittest.TestCase):
+    """The clients an investigation pays through: refused before sending once a call could pass the cap."""
+
+    def setUp(self):
+        self.folder = self.enterContext(nightly.tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"OPENAI_API_KEY": "offline"}))
+        self.sent = []
+
+    def spend(self, cap):
+        return explanations.EditionSpend(nightly.Path(self.folder) / "2026-02.json", cap)
+
+    def client(self, spend, status=200):
+        def reply(request):
+            self.sent.append(request)
+            usage = {"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100,
+                     "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}
+            return httpx.Response(status, json={"id": "r", "object": "response", "created_at": 0, "model": "gpt-6-luna",
+                                                "output": [], "usage": usage, "status": "completed"})
+        return explanations.metered_client(spend, transport=httpx.MockTransport(reply))
+
+    def ask(self, client):
+        return client.responses.create(model="gpt-6-luna", input="Why?", max_output_tokens=4000)
+
+    def test_a_model_call_costs_its_reported_tokens(self):
+        spend = self.spend(0.25)
+        self.ask(self.client(spend))
+        self.assertAlmostEqual(spend.spent, 0.00015)  # 1,000 in at $0.10 and 100 out at $0.50 per million
+        self.assertAlmostEqual(self.spend(0.25).earlier, 0.00015)
+
+    def test_a_model_call_that_could_pass_the_cap_is_not_sent(self):
+        spend = self.spend(0.002)  # 4,000 output tokens alone could cost this
+        with self.assertRaises(openai.APIConnectionError) as raised:
+            self.ask(self.client(spend))
+        self.assertIsInstance(raised.exception.__cause__, CapReached)
+        self.assertEqual((self.sent, spend.spent, spend.capped), ([], 0, True))
+
+    def test_a_failed_model_call_is_sent_once_and_counted_at_its_most(self):
+        spend = self.spend(0.25)
+        with self.assertRaises(openai.InternalServerError):
+            self.ask(self.client(spend, status=500))
+        self.assertEqual(len(self.sent), 1)
+        self.assertGreater(spend.spent, 0.002)
+
+    def test_the_real_assistant_sends_nothing_once_the_cap_is_reached(self):
+        spend = self.spend(0.002)
+        collection = Mock()
+        collection.count.return_value = 1
+        with patch.dict(os.environ, {"RAG_SCOPE_CHECK": "on"}), self.assertRaises(openai.APIConnectionError):
+            run_question("Why did EIA raise its gas price forecast?", index=archive_index(nightly.Path("missing.sqlite3")),
+                         collection=collection, client=self.client(spend), reranker=explanations.metered_reranker(spend))
+        self.assertEqual((self.sent, spend.spent, spend.capped), ([], 0, True))
+        collection.query.assert_not_called()

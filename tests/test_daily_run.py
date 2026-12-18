@@ -106,6 +106,10 @@ class Collectors:
         return collect
 
 
+def step(record, name):
+    return next(entry for entry in record["steps"] if entry["step"] == name)
+
+
 class DailyRunTest(unittest.TestCase):
     def test_forecasts_switch_with_the_index_and_keep_the_previous_release_on_failure(self):
         from hashlib import sha256
@@ -137,10 +141,10 @@ class DailyRunTest(unittest.TestCase):
                                       side_effect=lambda q, texts, **kw: (list(texts), 1)))
         # The cap stops the report searches, not the night's index: it switches without Explorer files to keep.
         capped = self.run_daily(spend_cap=0.002)
-        self.assertEqual(capped["status"], "partial", capped["steps"][-3:])
-        self.assertEqual(capped["steps"][-2]["outcome"], "partial")
-        self.assertIn("CapReached", capped["steps"][-2]["error"])
-        self.assertEqual(capped["steps"][-2]["detail"]["kept_previous"], 0)
+        self.assertEqual(capped["status"], "partial", capped["steps"][-4:])
+        self.assertEqual(step(capped, "forecasts")["outcome"], "partial")
+        self.assertIn("CapReached", step(capped, "forecasts")["error"])
+        self.assertEqual(step(capped, "forecasts")["detail"]["kept_previous"], 0)
         self.assertEqual(capped["steps"][-1]["outcome"], "ok")
         self.assertEqual(self.api().get("/api/forecasts/index.json").status_code, 404)
         rank.assert_not_called()
@@ -176,9 +180,8 @@ class DailyRunTest(unittest.TestCase):
         with patch("scripts.daily.forecasts.write_files", side_effect=ValueError("invalid data")):
             failed = self.run_daily()
         self.assertEqual(failed["status"], "partial")
-        self.assertEqual(failed["steps"][-2]["step"], "forecasts")
-        self.assertEqual(failed["steps"][-2]["outcome"], "partial")
-        self.assertIn("invalid data", failed["steps"][-2]["error"])
+        self.assertEqual(step(failed, "forecasts")["outcome"], "partial")
+        self.assertIn("invalid data", step(failed, "forecasts")["error"])
         self.assertEqual(failed["steps"][-1]["outcome"], "ok")
         self.assertEqual(bundle.status(self.paths.bundle_root)["current"], failed["version"])
         self.assertEqual(self.api().get(url).content, original.content)
@@ -275,7 +278,7 @@ class DailyRunTest(unittest.TestCase):
         retry = self.run_daily()
         self.assertEqual(retry["status"], "succeeded")
         self.assertEqual(retry["added"]["eia_news"]["documents"], 0)
-        self.assertEqual(retry["steps"][-2]["detail"]["documents"], 1)
+        self.assertEqual(step(retry, "forecasts")["detail"]["documents"], 1)
         pinned = self.api()
         self.assertEqual(pinned.head(url).status_code, 200)
         self.assertEqual(pinned.get("/api/forecasts/index.json").status_code, 404)
