@@ -1,4 +1,4 @@
-.latest main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 32px; }
+.latest .chart-page { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 32px; }
 .latest section, .latest .move { min-width: 0; overflow-wrap: anywhere; }
 .latest h2, .latest h3, .latest p { margin: 0; }
 .latest h2 { font-size: 20px; }
@@ -30,6 +30,6 @@
 .latest .explanation a { display: flex; }
 .latest button { background: transparent; min-height: 44px; padding: 6px 12px; border-radius: 2px; border: 1px solid currentColor; }
 @media (max-width: 760px) {
-  .latest main { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 4px; }
+  .latest .chart-page { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 4px; }
   .latest .jump { display: flex; flex-wrap: wrap; column-gap: 16px; }
 }

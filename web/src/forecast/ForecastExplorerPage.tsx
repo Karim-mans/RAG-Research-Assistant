@@ -88,7 +88,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   const outcomes = file && revealed ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
 
   return (
-    <div className="ledger">
+    <main className="ledger">
       <header className="band">
         <h1>Forecast Explorer</h1>
         <p>
@@ -96,7 +96,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
           as history, what it forecast, and how its forecasts compare with earlier ones.
         </p>
       </header>
-      <main className="chart-page">
+      <div className="chart-page">
         {failed ? (
           <p role="alert">The forecast data is not available yet. Please try again later.</p>
         ) : !index ? (
@@ -199,8 +199,8 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
             )}
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }
 
