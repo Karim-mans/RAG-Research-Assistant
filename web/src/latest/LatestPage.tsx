@@ -117,7 +117,7 @@ export function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: 
 }
 
 export function Status({ state, label }: { state: string; label: string }) {
-  if (state === "loading") return <p role="status">Loading {label}…</p>;
+  if (state === "loading") return <p role="status" className="loading">Loading {label}…</p>;
   if (state === "missing") return <p>No {label} are available for this release.</p>;
   return <p role="alert">Could not load {label}. Please try again later.</p>;
 }
