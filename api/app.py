@@ -56,7 +56,7 @@ from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore, read_only_freshness
 from .investigations import current_inputs, keep_explanation, saved_explanation
-from .limits import MCP_CALLS, DailyLimit, MinuteLimit, utc_today
+from .limits import INVESTIGATIONS_PER_MINUTE, MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
@@ -77,6 +77,7 @@ FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answ
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
 NO_CLARIFYING_QUESTION = "This question is not waiting for a reply."
+TOO_MANY_INVESTIGATIONS = "Too many investigation requests in the last minute. Please try again in {seconds} seconds."
 # The list of shared answers shows the newest this many; older ones stay open by their links.
 SHARED_LIST_LENGTH = 100
 CAPPED = ("You have used today's questions. You can still browse the answers others have shared, "
@@ -180,6 +181,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     # The MCP server searches only the public index: the one the API serves on the server, opened apart locally.
     mcp_index = index if index.name == PUBLIC.name else PUBLIC
     mcp_minute = MinuteLimit(settings.mcp_per_minute)
+    investigation_minute = MinuteLimit(INVESTIGATIONS_PER_MINUTE)
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
                                archive_reading(mcp_index), lambda *call: mcp_call(*call))
@@ -362,6 +364,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return start_investigation(body, request)
 
     def start_investigation(body, request):
+        who = visitor(request)
+        # Before any archive read: a saved explanation or an unknown change is free, so only this bounds them.
+        if wait := investigation_minute.take(who):
+            return JSONResponse({"status": "busy", "message": TOO_MANY_INVESTIGATIONS.format(seconds=wait)},
+                                status_code=429, headers={"Retry-After": str(wait)})
         change = Change(body.series_id, body.target_period, body.kind, body.from_edition, body.to_edition)
         try:
             investigation = prepare_investigation(change)
@@ -379,11 +386,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                    "as_of": cutoff, "figures": list(investigation.figures)}
         if isinstance(body, FollowUp):
             # New question, no previous answer and no read or write of the explanation cache.
-            return start_run(visitor(request), investigation.follow_up(body.question), options)
+            return start_run(who, investigation.follow_up(body.question), options)
         inputs = current_inputs(investigation)
         if reused := saved_explanation(store, index, inputs):
             return JSONResponse({"id": reused, "reused": True})
-        started = start_run(visitor(request), investigation.question, {**options, "explanation": inputs})
+        started = start_run(who, investigation.question, {**options, "explanation": inputs})
         return {**started, "reused": False} if isinstance(started, dict) else started
 
     def prepare_investigation(change):

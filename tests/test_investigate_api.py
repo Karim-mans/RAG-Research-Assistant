@@ -12,7 +12,7 @@ from unittest.mock import patch
 from api.app import CAPPED
 from api.events import EventStore
 from api.store import RunStore
-from api.limits import DAILY_QUESTIONS
+from api.limits import DAILY_QUESTIONS, INVESTIGATIONS_PER_MINUTE
 from scripts.deploy.bundle import served
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.investigation import Change, prepare
@@ -161,6 +161,21 @@ class InvestigateTests(ApiCase):
         self.finished(client, third["id"])
         self.assertEqual(len(assistant.calls), 3)
 
+    def test_repeated_reuse_reads_the_passage_catalog_once_until_it_changes(self):
+        from api import investigations
+        investigations._document_set.cache_clear()
+        searched = replace(investigated(cited_run(), "2026-04-07"), searches={"s1": {"source_id": "eia_news"}})
+        client = self.client(FakeAssistant(searched), **self.settings)
+        first = self.investigate(client, REVISION)["id"]
+        self.finished(client, first)
+        with patch("api.investigations.open_catalog", wraps=investigations.open_catalog) as opened:
+            for _ in range(3):
+                self.assertEqual(self.investigate(client, REVISION), {"id": first, "reused": True})
+            self.assertEqual(opened.call_count, 0)  # the digest saved with the answer is remembered
+            self.add_release(204, "ons", "2026-04-01")
+            self.assertEqual(self.investigate(client, REVISION), {"id": first, "reused": True})
+            self.assertEqual(opened.call_count, 1)  # a changed catalog is read again
+
     def test_reuse_ends_when_a_searched_publisher_gains_a_document_published_by_the_cutoff(self):
         searched = replace(investigated(cited_run(), "2026-04-07"), searches={"s1": {"source_id": "eia_news"}})
         assistant = FakeAssistant(searched, investigated(cited_run(), "2026-04-07"))
@@ -211,6 +226,46 @@ class InvestigateTests(ApiCase):
         self.assertEqual(assistant.calls, [])
         self.assertEqual(EventStore(self.folder / "events.sqlite3").events(), [])
 
+    def test_a_visitor_sending_too_many_requests_in_a_minute_is_refused_before_the_archive_is_read(self):
+        assistant = FakeAssistant()
+        client = self.client(assistant, **self.settings)
+        unknown = {**REVISION, "series_id": "NOSUCHCODE"}
+        for _ in range(INVESTIGATIONS_PER_MINUTE):
+            self.assertEqual(client.post("/api/investigations", json=unknown).status_code, 404)
+        with patch("api.app.prepare") as prepare_called:
+            for route in ("/api/investigations", "/api/investigations/follow-up"):
+                response = client.post(route, json={**REVISION, "expected_cutoff": "2026-04-07",
+                                                    "expected_cells": displayed(self.settings, REVISION),
+                                                    "question": "Did storage matter?"})
+                self.assertEqual(response.status_code, 429)
+                self.assertIn("Too many investigation requests", response.json()["message"])
+                self.assertTrue(int(response.headers["Retry-After"]) >= 1)
+        prepare_called.assert_not_called()
+        self.assertEqual(assistant.calls, [])
+        # Refused requests use none of the visitor's questions.
+        self.assertEqual(EventStore(self.folder / "events.sqlite3").events(), [])
+
+    def test_preparing_a_change_reads_two_cells_not_the_whole_forecast_table(self):
+        statements = []
+        with closing(sqlite3.connect(self.settings["archive"])) as db:
+            db.set_trace_callback(statements.append)
+            prepare(db, Change(**REVISION))
+            prepare(db, Change(**ERROR))
+        reads = [s for s in statements if "FROM forecast_values" in s]
+        self.assertTrue(reads)
+        self.assertTrue(all("series_id = " in s for s in reads), reads)
+
+    def test_a_month_an_edition_forecasts_again_after_recording_it_is_refused_not_a_server_error(self):
+        # The June edition records only January as history, so March, history in May, is forecast again.
+        with self.archive.open():
+            self.archive.edition("2026-06", "2026-06-09", "2026-01", NGHHUUS=[3.25, 3.0, 3.8, 5.25])
+            build_forecast_values(self.archive.db)
+        client = self.client(FakeAssistant(), **self.settings)
+        response = client.post("/api/investigations", json={
+            "series_id": "NGHHUUS", "target_period": "2026-03", "kind": "revision",
+            "from_edition": "2026-05", "to_edition": "2026-06"})
+        self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"))
+
     def test_a_figure_from_an_edition_released_after_the_cutoff_is_never_handed_in(self):
         # Once re-issued after April, the March figure would come after the April cutoff.
         self.archive.reissue_march_after_april()
@@ -232,7 +287,9 @@ class FollowUpTests(ApiCase):
         Archive(settings["archive"])
         run = investigated(cited_run(), "2026-04-07")
         assistant = FakeAssistant(run, run)
-        client = self.client(assistant, **settings)
+        # This test sends more requests than one visitor may in a minute.
+        with patch("api.app.INVESTIGATIONS_PER_MINUTE", 100):
+            client = self.client(assistant, **settings)
         first = client.post("/api/investigations", json=REVISION).json()
         self.finished(client, first["id"])
         path = "/api/investigations/follow-up"
