@@ -42,7 +42,7 @@ EIA's weekly storage covers the Lower 48 states, while the outlook's end-of-mont
 
 ## Collect US consumer prices
 
-`bls.py` reads three monthly US consumer price indexes (all items, energy, and all items less food and energy; not seasonally adjusted) from the Bureau of Labor Statistics' [public data API](https://www.bls.gov/developers/). It needs no key: each run makes three of the 25 requests a day allowed without one. Each series is one file holding every month from the year before coverage starts, so a yearly rate has its base. A file is saved again only when a figure or its footnote changes.
+`bls.py` reads three monthly US consumer price indexes (all items, energy, and all items less food and energy; not seasonally adjusted) from the Bureau of Labor Statistics' [public data API](https://www.bls.gov/developers/). It needs no key: each run makes three of the 25 requests a day allowed without one. Each series is one file holding every month from the year before coverage starts, so a yearly rate has its base. A file is saved again only when a figure or its footnote changes, and once each January, when the request gains a year.
 
 BLS published no index for October 2025, because of the lapse in government funding, and the API returns `-` for it. `monthly_values` reads such a month as `None`. Nothing fills it in, so the yearly rates for October 2025 and October 2026 are missing too.
 
@@ -54,11 +54,13 @@ The text of the CPI release is not collected. Checked on 2026-12-19:
 | [FRASER](https://fraser.stlouisfed.org/title/consumer-price-index-6838), St. Louis Fed | The release as PDF | The issue list does not answer; the PDFs do | Its [terms](https://fraser.stlouisfed.org/terms-of-use) forbid bots and scrapers and any use but personal, non-commercial use, so it is no longer read |
 | dol.gov, BLS's parent department | Not established | No: 403 | Not checked |
 | [Economic Indicators](https://www.govinfo.gov/app/collection/econi), Council of Economic Advisers, on govinfo.gov | Consumer price tables about a month later, without the release's commentary | Yes | US government work, no copyright |
-| [Joint Economic Committee](https://www.jec.senate.gov/) monthly inflation update | Its own summary, not the release | Not tried | Not checked |
+| [Joint Economic Committee](https://www.jec.senate.gov/) monthly inflation update | Its own summary, not the release | No: 403 | Not checked |
 
-Until one of these changes, pages about US inflation say "numbers only". The CPI releases collected earlier stay in the archive and searchable.
+Until one of these changes, a page about US inflation can show numbers only, and should say so. The CPI releases collected earlier stay in the archive and searchable.
 
 BLS's [API terms](https://www.bls.gov/developers/termsOfService.htm) ask for a statement that it cannot vouch for the data once retrieved, which the credit line in `sources.json` carries, and for the date the data were retrieved, which `source_assets` records.
+
+A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 KB each, 35 months in each with October 2025 blank. They make 72 passages of about 15,000 tokens, $0.0003 to embed. A second run saved nothing. Each month's new figures would add about the same again, since a changed file is a new snapshot.
 
 ## Collect EIA articles
 

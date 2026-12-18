@@ -140,11 +140,11 @@ class CollectorSampleTest(unittest.TestCase):
 
     def test_bls_month_without_a_figure_is_read_as_missing(self):
         raw = (SAMPLES / "bls" / "CUUR0000SA0.json").read_bytes()
-        values = bls.monthly_values(raw, "CUUR0000SA0")
+        values = bls.monthly_values(bls.parse(raw, "CUUR0000SA0"))
         self.assertEqual((values["2025-09"], values["2025-10"], values["2025-11"]), (324.8, None, 324.122))
         for broken in (b'"value":"n/a"', b'"value":"nan"', b'"value":""'):
             with self.subTest(broken), self.assertRaisesRegex(ValueError, "CUUR0000SA0.*2026-11"):
-                bls.monthly_values(raw.replace(b'"value":"336.040"', broken), "CUUR0000SA0")
+                bls.monthly_values(bls.parse(raw.replace(b'"value":"336.040"', broken), "CUUR0000SA0"))
 
     def test_bls_window_resumes_from_the_coverage_start_so_the_yearly_rate_can_be_worked_out(self):
         asked = []
