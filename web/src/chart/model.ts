@@ -4,14 +4,14 @@ import type { Edition, Point } from "./types";
 export type Kind = "history" | "forecast";
 
 export function kind(edition: Edition, month: string): Kind {
-  return month <= edition.lastHistory ? "history" : "forecast";
+  return edition.lastHistory !== null && month <= edition.lastHistory ? "history" : "forecast";
 }
 
 /** The edition's history and forecast lines; the forecast starts at the last historical month so the two join. */
 export function lines(edition: Edition) {
   return {
-    history: edition.points.filter((p) => p.month <= edition.lastHistory),
-    forecast: edition.points.filter((p) => p.month >= edition.lastHistory),
+    history: edition.points.filter((p) => kind(edition, p.month) === "history"),
+    forecast: edition.points.filter((p) => edition.lastHistory === null || p.month >= edition.lastHistory),
   };
 }
 
@@ -31,6 +31,11 @@ export function forecastError(edition: Edition, month: string, newest: Edition):
 /** "January 2026" from "2026-01". */
 export function monthName(month: string, style: "long" | "short" = "long") {
   return new Date(`${month}-15T00:00:00Z`).toLocaleString("en-GB", { month: style, year: "numeric", timeZone: "UTC" });
+}
+
+/** "1 April 2026" from "2026-04-01". */
+export function dayName(day: string) {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 }
 
 export function dollars(value: number) {

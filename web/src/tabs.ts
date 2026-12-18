@@ -1,6 +1,7 @@
-// The site's tabs, in the order the design system gives (docs/design-system.md). A tab is shown, and its path
-// served, only once its page works: switching a page on is setting its `on` to true. The browser smoke test clicks
-// through every tab that is on.
+// The site's tabs, in the order the design system gives (docs/design-system.md). A tab is shown only once its page
+// works: switching a page on is setting its `on` to true. The browser smoke test clicks through every tab that is on.
+// The Forecast Explorer is built and served at its path, but its tab stays off until the server has real forecast
+// data to serve; the nightly build that serves the files switches it on.
 export type Tab = { label: string; path: string; on: boolean };
 
 export const TABS: Tab[] = [

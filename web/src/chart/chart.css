@@ -10,7 +10,7 @@
 .ledger .forecast { fill: none; stroke: var(--forecast); stroke-width: 2.5; stroke-dasharray: 7 5; }
 .ledger .earlier { fill: none; stroke: var(--earlier); stroke-width: 1.4; }
 .ledger .outcome { fill: none; stroke: var(--outcome); stroke-width: 3; }
-.chart .observed { fill: none; stroke: var(--observed); stroke-width: 2; }
+.ledger .observed { fill: none; stroke: var(--observed); stroke-width: 2; }
 .ledger .edition-marker { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 4; }
 .chart .edition-label { fill: var(--ink); font-size: 13px; font-weight: 600; }
 .chart .hit { fill: transparent; cursor: crosshair; }

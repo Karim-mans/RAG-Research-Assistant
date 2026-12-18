@@ -8,7 +8,7 @@ test("draws a latest observation as its own mark, apart from the outcome line", 
     <ForecastChart
       editions={HENRY_HUB}
       focus={5}
-      showEarlier={false}
+      overlays={[]}
       showOutcome
       observations={[{ date: "2026-11-20", value: 4.1 }]}
       unit="dollars per million Btu"
@@ -16,7 +16,7 @@ test("draws a latest observation as its own mark, apart from the outcome line", 
       onSelect={() => {}}
     />,
   );
-  expect(screen.getByRole("img", { name: "Latest observation 2026-11-20: $4.10" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Latest observation, 20 November 2026: $4.10, provisional" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "November 2026 edition, dollars per million Btu" })).toBeInTheDocument();
 });
 
@@ -39,7 +39,7 @@ function chart(focus: number, selected: string | null) {
     <ForecastChart
       editions={HENRY_HUB}
       focus={focus}
-      showEarlier={false}
+      overlays={[]}
       showOutcome
       unit="dollars per million Btu"
       selected={selected}
@@ -53,12 +53,15 @@ const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.to
 
 test("on a phone the point's tooltip never covers the outcome's label", () => {
   onPhone();
+  // One chart re-drawn for each point: about 180 points, so rendering each afresh is slow under a full test run.
+  const { container, rerender } = render(chart(0, null));
   for (const [focus, edition] of HENRY_HUB.entries()) {
     for (const { month } of edition.points) {
-      const { container, unmount } = render(chart(focus, month));
+      rerender(chart(focus, month));
       const tip = container.querySelector(".tooltip")!;
       const [left, top] = tip.getAttribute("transform")!.match(/[-\d.]+/g)!.map(Number);
-      const tipBox = { left, top, right: left + Number(tip.querySelector("rect")!.getAttribute("width")), bottom: top + 28 };
+      const rect = tip.querySelector("rect")!;
+      const tipBox = { left, top, right: left + Number(rect.getAttribute("width")), bottom: top + Number(rect.getAttribute("height")) };
       const label = container.querySelector(".callout text");
       if (label) {
         // 15 px semibold text: about 9 px a character, from the baseline up 15 px and down 4.
@@ -67,7 +70,6 @@ test("on a phone the point's tooltip never covers the outcome's label", () => {
         const labelBox = { left: x, top: y - 15, right: x + label.textContent!.length * 9, bottom: y + 4 };
         expect(overlap(tipBox, labelBox), `${edition.name}, ${month}`).toBe(false);
       }
-      unmount();
     }
   }
   vi.unstubAllGlobals();
@@ -77,4 +79,15 @@ test("in the newest edition the outcome line is not hidden under the history it 
   const { container } = render(chart(HENRY_HUB.length - 1, null));
   expect(container.querySelector("path.outcome")).toBeInTheDocument();
   expect(container.querySelector("path.history")).not.toBeInTheDocument();
+});
+
+test("a revealed point's tooltip gives its forecast error, and a point without an outcome gives none", () => {
+  const error = (edition: string, month: string) => (edition === "2026-01" && month === "2026-03" ? "+$0.13 (+3.4%)" : null);
+  const props = { editions: HENRY_HUB, focus: 1, overlays: [], unit: "dollars per million Btu", onSelect: () => {}, error };
+  const { rerender } = render(<ForecastChart {...props} showOutcome selected="2026-03" />);
+  expect(screen.getByText("Mar 2026: $2.87, forecast in Jan 2026 edition, error +$0.13 (+3.4%)")).toBeInTheDocument();
+  rerender(<ForecastChart {...props} showOutcome={false} selected="2026-03" />);
+  expect(screen.getByText("Mar 2026: $2.87, forecast in Jan 2026 edition")).toBeInTheDocument();
+  rerender(<ForecastChart {...props} showOutcome selected="2026-04" />);
+  expect(screen.getByText(/^Apr 2026: \$[\d.]+, forecast in Jan 2026 edition$/)).toBeInTheDocument();
 });

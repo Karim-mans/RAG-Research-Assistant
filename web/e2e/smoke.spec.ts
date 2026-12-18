@@ -178,8 +178,32 @@ test("the chart prototype answers taps and the edition timeline", async ({ page 
   await expect(page.getByRole("contentinfo")).toHaveCount(1);
 });
 
-test("the MCP setup command is readable without scrolling sideways", async ({ page }, info) => {
+test("the Forecast Explorer opens on the newest edition, overlays another, narrows the years and reveals what happened", async ({ page }, info) => {
   await asVisitor(page, info, 7);
+  await page.goto("/forecasts");
+  await expect(page.getByRole("group", { name: "April 2026 edition, Henry Hub natural gas spot price, dollars per million Btu" })).toBeVisible();
+  await expect(page.getByText(/^Data built 8 April 2026, 03:30 UTC, from the April 2026 edition/)).toBeVisible();
+  await page.getByLabel("Series").selectOption({ label: "Working natural gas in storage, end of month" });
+  await expect(page.getByRole("group", { name: /Working natural gas in storage/ })).toBeVisible();
+  await page.getByText("Compare with other editions").click();
+  await page.getByRole("checkbox", { name: "January 2026" }).check();
+  await expect(page.getByRole("img", { name: "Forecast of the January 2026 edition" })).toBeAttached();
+  await page.getByLabel("From").selectOption("2026");
+  await expect(page.getByRole("button", { name: /^December 2025: / })).toHaveCount(0);
+  // A tap shows the value; nothing spills sideways on a phone.
+  await page.getByRole("button", { name: "April 2026: 2,917 Bcf, forecast" }).click();
+  await expect(page.getByText("Apr 2026: 2,917 Bcf")).toBeVisible();
+  // Revealing what happened draws the outcomes and the latest observation, and the overlaid edition's errors.
+  await page.getByRole("checkbox", { name: "Reveal what happened" }).check();
+  await expect(page.getByRole("img", { name: /^Outcome for March 2026: .*, as the April 2026 edition records it/ })).toBeAttached();
+  await expect(page.getByRole("img", { name: /^Latest observation, .*, provisional$/ })).toBeAttached();
+  await expect(page.getByRole("table", { name: "How far off the forecasts were" })).toBeVisible();
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("the MCP setup command is readable without scrolling sideways", async ({ page }, info) => {
+  await asVisitor(page, info, 15);
   await page.goto("/mcp-server");
   const command = page.getByText(/claude mcp add/);
   await expect(command).toContainText(new URL("/mcp", page.url()).href);
@@ -187,7 +211,7 @@ test("the MCP setup command is readable without scrolling sideways", async ({ pa
 });
 
 test("a long shared question wraps and still opens from the list", async ({ page }, info) => {
-  await asVisitor(page, info, 6);
+  await asVisitor(page, info, 16);
   const question = "Which release contains this series? " + "X".repeat(140);
   await page.route("**/api/answers", route => route.fulfill({
     json: { answers: [{ id: "shared-example", question, answered_at: "2026-12-14T10:00:00Z" }] },

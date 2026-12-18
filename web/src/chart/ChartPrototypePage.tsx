@@ -1,15 +1,16 @@
 // A page to try the forecast chart before the forecast data exists: Henry Hub as six STEO editions printed it, with
 // the edition timeline, earlier editions, the outcome and point details. Reached only at /prototype/chart.
 import { useState } from "react";
+import { ChartKey } from "./ChartKey";
 import { ForecastChart } from "./ForecastChart";
 import { dollars, forecastError, kind, monthName, outcomes } from "./model";
 import { HENRY_HUB } from "./sample";
-import type { Edition } from "./types";
+import type { SampleEdition } from "./types";
 import "./chart.css";
 
 const UNIT = "Henry Hub spot price, dollars per MMBtu";
 
-export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Edition[] }) {
+export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: SampleEdition[] }) {
   const [focus, setFocus] = useState(1);
   const [showEarlier, setShowEarlier] = useState(true);
   const [showOutcome, setShowOutcome] = useState(false);
@@ -29,13 +30,13 @@ export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Editio
         <ForecastChart
           editions={editions}
           focus={focus}
-          showEarlier={showEarlier}
+          overlays={showEarlier ? editions.map((_, i) => i).filter((i) => i < focus) : []}
           showOutcome={showOutcome}
           unit={UNIT}
           selected={selected}
           onSelect={setSelected}
         />
-        <Key />
+        <ChartKey marks={["history", "forecast", "earlier", "outcome", "edition-marker"]} />
         <div className="chart-controls">
           <EditionTimeline editions={editions} focus={focus} onChange={setFocus} />
           <label className="toggle">
@@ -57,7 +58,7 @@ export function ChartPrototypePage({ editions = HENRY_HUB }: { editions?: Editio
   );
 }
 
-function EditionTimeline({ editions, focus, onChange }: { editions: Edition[]; focus: number; onChange: (i: number) => void }) {
+function EditionTimeline({ editions, focus, onChange }: { editions: SampleEdition[]; focus: number; onChange: (i: number) => void }) {
   return (
     <div className="timeline">
       <label htmlFor="edition">
@@ -90,7 +91,7 @@ function EditionTimeline({ editions, focus, onChange }: { editions: Edition[]; f
   );
 }
 
-function PointDetails({ edition, newest, month }: { edition: Edition; newest: Edition; month: string | null }) {
+function PointDetails({ edition, newest, month }: { edition: SampleEdition; newest: SampleEdition; month: string | null }) {
   const point = edition.points.find((p) => p.month === month);
   const error = month ? forecastError(edition, month, newest) : null;
   const outcome = outcomes(newest).find((p) => p.month === month);
@@ -133,27 +134,5 @@ function PointDetails({ edition, newest, month }: { edition: Edition; newest: Ed
         </>
       )}
     </section>
-  );
-}
-
-function Key() {
-  const marks = [
-    ["history", "History"],
-    ["forecast", "Forecast"],
-    ["earlier", "Earlier editions"],
-    ["outcome", "What happened"],
-    ["edition-marker", "Edition’s last month of history"],
-  ];
-  return (
-    <ul className="chart-key">
-      {marks.map(([mark, label]) => (
-        <li key={mark}>
-          <svg width="28" height="10" aria-hidden="true">
-            <line className={mark} x1="0" x2="28" y1="5" y2="5" />
-          </svg>
-          {label}
-        </li>
-      ))}
-    </ul>
   );
 }

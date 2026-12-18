@@ -53,7 +53,8 @@ Every chart colour reaches at least 3:1 against both the page and a panel, the m
 - **Panel.** `--panel` ground, 1 px `--rule` border, 2 px corners, 16 px padding.
 - **Step list.** For a story told in order (the featured change): numbered buttons in a row on desktop, stacked on phones; the active step has a 1 px `--band` border.
 - **Edition timeline.** A range slider over the editions in order, named ticks under it (every other tick below 480 px), and the edition's name in its label. Arrow keys move one edition.
-- **Toggles.** Checkbox with its label, 44 px tall row: "Show earlier editions", "Show what happened".
+- **Toggles.** Checkbox with its label, 44 px tall row: "Show earlier editions", "Reveal what happened".
+- **Forecast errors.** Once revealed, a table of each drawn forecast that has an outcome: edition, target month, months ahead, forecast, outcome with its edition, and error (forecast minus outcome, with its percentage; also against the first-reported outcome where that differs). On a phone each row becomes a block of labelled lines. The tooltip of such a point gives its error too.
 - **Point details.** A panel that answers a click on a point: value and unit, kind (history or forecast in this edition), edition with its modelling date, workbook file and cell, outcome and forecast error when there is one, and a link to EIA's file.
 - **Quote.** EIA's own words in a block with a 3 px left rule in `--outcome`, followed by the report, page and a link.
 - **Notices** (privacy, "not financial advice", evidence gaps): a panel with a `--rule` border; never a coloured alarm box. The privacy notice and the "not financial advice" line stay where they are today.
@@ -69,7 +70,7 @@ One chart style for the whole site.
 | History | `--ink` solid line, 2 px, small filled dots | Values an edition records as history |
 | Forecast | `--forecast` dashed line (7/5), 2.5 px, open dots | Values the edition in focus forecasts |
 | Earlier editions | `--earlier` solid line, 1.4 px | Other editions' forecasts, always drawn behind as context; named in the tooltip on hover |
-| Outcome | `--outcome` solid line, 3 px, filled dots | What happened, as the newest edition records it |
+| Outcome | `--outcome` solid line, 3 px, filled dots | What happened, as the newest edition to record the month gives it; each dot names its edition and any different first-reported value, and a line under the toggle names the editions |
 | Latest observation | `--observed` open diamonds, no line | Provisional daily or weekly values from the publisher's data service; never joined to the outcome line |
 | Edition marker | `--ink` dotted vertical line with the edition's name at its foot | The last month the edition in focus records as history |
 

@@ -1,0 +1,34 @@
+/* The Forecast Explorer's controls, in the tokens of docs/design-system.md (set on .ledger in chart.css). */
+.ledger .field { display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: var(--soft); }
+.ledger .field select {
+  min-height: 44px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel);
+  color: var(--ink); font: inherit; font-size: 16px;
+}
+.ledger .field:first-child { flex: 1 1 280px; min-width: 0; }
+.ledger .overlays { margin: 16px 0; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
+.ledger .overlays summary { display: flex; align-items: center; min-height: 44px; padding: 0 16px; cursor: pointer; font-size: 15px; }
+.ledger .overlays .count { margin-left: 4px; color: var(--soft); }
+.ledger .overlays fieldset {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 16px;
+  margin: 0; padding: 0 16px 8px; border: 0;
+}
+.ledger .overlays legend { padding: 0; font-size: 14px; color: var(--soft); }
+.ledger .data-stamp { margin-top: 16px; font-size: 13px; color: var(--soft); }
+/* The errors table scrolls on its own on a phone, so the page never does. */
+.ledger .error-table { overflow-x: auto; margin: 16px 0; }
+.ledger .forecast-errors { border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.ledger .forecast-errors caption { text-align: left; font-weight: 700; font-size: 17px; margin-bottom: 8px; }
+.ledger .forecast-errors th, .ledger .forecast-errors td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.ledger .forecast-errors thead th { color: var(--soft); font-weight: 600; }
+.ledger .forecast-errors tbody th { font-weight: 400; }
+.ledger .no-errors { color: var(--soft); }
+/* On a phone each forecast becomes a short block of labelled lines instead of six squeezed columns. */
+@media (max-width: 600px) {
+  .ledger .forecast-errors, .ledger .forecast-errors caption, .ledger .forecast-errors tbody, .ledger .forecast-errors tr { display: block; }
+  .ledger .forecast-errors thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .ledger .forecast-errors tr { padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  .ledger .forecast-errors th, .ledger .forecast-errors td { display: grid; grid-template-columns: 9em 1fr; padding: 2px 0; border: 0; }
+  .ledger .forecast-errors tbody th { font-weight: 600; }
+  .ledger .forecast-errors td::before { content: attr(data-label); color: var(--soft); }
+}
+.ledger .reveal-note { margin: 0 0 8px; max-width: 70ch; font-size: 15px; color: var(--soft); }

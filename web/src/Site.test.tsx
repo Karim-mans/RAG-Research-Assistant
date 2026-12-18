@@ -52,7 +52,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   expect(menu).toHaveAttribute("aria-expanded", "false");
 });
 
-test("every existing path opens its page inside the layout, with the footer once and the dashboard and chart prototype in no tab", () => {
+test("every existing path opens its page inside the layout, with the footer once; the dashboard, the chart prototype and the Forecast Explorer in no tab", () => {
   const pages = {
     "/": "Energy and economics research assistant",
     "/answers": "Shared answers",
@@ -61,6 +61,7 @@ test("every existing path opens its page inside the layout, with the footer once
     "/privacy": "Privacy",
     "/mcp-server": "Use the archive from your AI assistant",
     "/dashboard": "Dashboard",
+    "/forecasts": "Forecast Explorer",
     "/prototype/chart": "How EIA’s Henry Hub forecast moved, edition by edition",
   };
   for (const [path, title] of Object.entries(pages)) {
@@ -69,7 +70,7 @@ test("every existing path opens its page inside the layout, with the footer once
     expect(navigation()).toBeInTheDocument();
     expect(screen.getAllByRole("contentinfo")).toHaveLength(1);
     expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
-    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype/i })).not.toBeInTheDocument();
+    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype|forecast/i })).not.toBeInTheDocument();
     unmount();
   }
   render(<Site path="/answers/abc123" />);
@@ -77,7 +78,7 @@ test("every existing path opens its page inside the layout, with the footer once
 });
 
 test("an unfinished page has no tab and its path is not served", () => {
-  for (const [label, path] of [["Home", "/home"], ["Forecast Explorer", "/forecasts"], ["Latest changes", "/latest"]]) {
+  for (const [label, path] of [["Home", "/home"], ["Latest changes", "/latest"]]) {
     const { unmount } = render(<Site path={path} />);
     expect(within(navigation()).queryByRole("link", { name: label })).not.toBeInTheDocument();
     // Like any unknown path, it shows the Research Assistant.
@@ -87,13 +88,13 @@ test("an unfinished page has no tab and its path is not served", () => {
 });
 
 test("switching a page on gives it its tab and serves its path", () => {
-  const explorer = TABS.find((tab) => tab.label === "Forecast Explorer")!;
-  explorer.on = true;
+  const latest = TABS.find((tab) => tab.label === "Latest changes")!;
+  latest.on = true;
   try {
-    render(<Site path="/forecasts" />);
-    expect(within(navigation()).getByRole("link", { name: "Forecast Explorer" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("heading", { level: 1, name: "Forecast Explorer" })).toBeInTheDocument();
+    render(<Site path="/latest" />);
+    expect(within(navigation()).getByRole("link", { name: "Latest changes" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "Latest changes" })).toBeInTheDocument();
   } finally {
-    explorer.on = false;
+    latest.on = false;
   }
 });

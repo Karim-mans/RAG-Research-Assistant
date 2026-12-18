@@ -9,17 +9,32 @@ export interface Point {
   cell: string;
 }
 
+/** One edition of a series as the chart draws it. */
 export interface Edition {
   /** The month the edition was published, as YYYY-MM. */
   id: string;
   name: string;
+  /** The last target period the edition records as history; later ones are forecasts. Null when it records none. */
+  lastHistory: string | null;
+  points: Point[];
+}
+
+/** An edition of the prototype's hand-made sample, with the workbook its values were copied from. */
+export interface SampleEdition extends Edition {
   /** The tables workbook the values come from. */
   file: string;
   /** The day EIA finished modelling for the edition. */
   modelled: string;
-  /** The last target period the edition records as history; later ones are forecasts. */
-  lastHistory: string;
-  points: Point[];
+}
+
+/** What happened in a target period: the value recorded as history by the edition named, the newest to record it;
+ * where an earlier edition first reported another value, that one too. */
+export interface Outcome {
+  month: string;
+  value: number;
+  /** The recording edition's month, as YYYY-MM. */
+  edition: string;
+  firstReported?: { value: number; edition: string };
 }
 
 /** A provisional value from the publisher's data service for a period no edition has recorded yet. */
