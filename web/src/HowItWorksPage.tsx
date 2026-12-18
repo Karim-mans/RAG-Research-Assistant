@@ -1,5 +1,6 @@
 import "./chart/chart.css";
 import "./how-it-works.css";
+import { RecordPage } from "./RecordPage";
 import results from "./evaluation-headlines.json";
 
 const repo = "https://github.com/Karim-mans/RAG-Research-Assistant";
@@ -24,12 +25,8 @@ function DataFlow() {
 
 export function HowItWorksPage() {
   return (
-    <main className="ledger">
-      <header className="band">
-        <h1>How It Works</h1>
-        <p>What did the forecaster know at the time? Follow a number back to its spreadsheet cell
-          and an explanation back to the evidence available by that date.</p>
-      </header>
+    <RecordPage title="How It Works"
+      intro="What did the forecaster know at the time? Follow a number back to its spreadsheet cell and an explanation back to the evidence available by that date.">
       <div className="method">
         <section>
           <h2>Where the numbers come from</h2>
@@ -89,6 +86,6 @@ export function HowItWorksPage() {
           <a href="/mcp-server">MCP</a><a href={repo}>GitHub</a>
         </section>
       </div>
-    </main>
+    </RecordPage>
   );
 }
