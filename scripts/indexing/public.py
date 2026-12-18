@@ -13,9 +13,12 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 from filelock import FileLock
+import numpy as np
 
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import build_keyword_index
+
+from .embeddings import replacing
 
 
 def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
@@ -49,22 +52,57 @@ def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
     return {"kept": kept, "left_out": left_out}
 
 
-def copy_vectors(full, public, ids: list[str], batch_size=1000):
-    """Copy each passage's stored vector, text and metadata from the full collection: nothing is embedded again.
+# Chroma's cosine store rescales a vector on insert, so a copy can differ from its original in the last float32 digit
+# (at most 1.5e-8 per number over the 217,504 public passages on 2026-12-18).
+VECTOR_TOLERANCE = 1e-6
 
-    A passage left over from an earlier build that is no longer wanted is removed.
+
+def passages_held(collection, ids):
+    """What a collection holds for these passages: {passage ID: (vector, text, metadata)}."""
+    rows = collection.get(ids=ids, include=["embeddings", "documents", "metadatas"])
+    return dict(zip(rows["ids"], zip(rows["embeddings"], rows["documents"], rows["metadatas"], strict=True), strict=True))
+
+
+def changed_passages(source, held):
+    """The passage IDs to write whole (new, or another text or vector), and those where only the metadata differs."""
+    write, relabel = [], []
+    for key, (vector, text, metadata) in source.items():
+        if key not in held:
+            write.append(key)
+            continue
+        old_vector, old_text, old_metadata = held[key]
+        if old_text != text or not np.allclose(old_vector, vector, rtol=0, atol=VECTOR_TOLERANCE):
+            write.append(key)
+        elif old_metadata != metadata:
+            relabel.append(key)
+    return write, relabel
+
+
+def copy_vectors(full, public, ids: list[str], batch_size=1000) -> dict:
+    """Bring the public collection in line with the full one: nothing is embedded again.
+
+    Only passages that are new or changed are written. Rewriting a vector that has not changed is slow, and with more
+    than one worker it can leave another passage that search never finds (scripts/__init__.py). A passage left over from an earlier build that is no longer wanted is removed.
     """
     wanted = set(ids)
     stale = [key for key in public.get(include=[])["ids"] if key not in wanted]
     for batch in batched(stale, batch_size):
         public.delete(ids=list(batch))
+    written = updated = 0
     for batch in batched(ids, batch_size):
-        rows = full.get(ids=list(batch), include=["embeddings", "documents", "metadatas"])
-        if len(rows["ids"]) != len(batch):
-            missing = sorted(set(batch) - set(rows["ids"]))
+        source, held = passages_held(full, list(batch)), passages_held(public, list(batch))
+        if missing := sorted(set(batch) - set(source)):
             raise ValueError(f"{len(missing)} passages have no vector in the full collection, such as {missing[0]}.")
-        public.upsert(ids=rows["ids"], embeddings=rows["embeddings"], documents=rows["documents"],
-                      metadatas=rows["metadatas"])
+        write, relabel = changed_passages(source, held)
+        metadata = {key: replacing(held[key][2] if key in held else None, source[key][2]) for key in (*write, *relabel)}
+        if write:
+            public.upsert(ids=write, embeddings=[source[key][0] for key in write],
+                          documents=[source[key][1] for key in write], metadatas=[metadata[key] for key in write])
+        if relabel:
+            public.update(ids=relabel, metadatas=[metadata[key] for key in relabel])
+        written += len(write)
+        updated += len(relabel)
+    return {"vectors_written": written, "metadata_updated": updated}
 
 
 # Fixed when a collection is created; ef_search can be changed later.
@@ -103,5 +141,4 @@ def build_public_index(full_corpus: Path, full_collection, corpus: Path, keyword
     build_keyword_index(keywords, corpus)
     with closing(open_corpus(corpus)) as db:
         ids = [row[0] for row in db.execute("SELECT id FROM passages ORDER BY position")]
-    copy_vectors(full_collection, collection, ids)
-    return counts
+    return counts | copy_vectors(full_collection, collection, ids)

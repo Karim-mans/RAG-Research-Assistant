@@ -41,6 +41,7 @@ dev = [
     "ipykernel>=7,<8",
     "ipython>=9,<10",
     "pandas>=2.1.4,<4",
+    "psutil>=7,<8",
 ]
 lint = ["ruff>=0.17.7,<0.18"]
 studio = ["langgraph-cli[inmem]>=0.4.43,<0.5"]

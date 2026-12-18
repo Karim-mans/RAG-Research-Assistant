@@ -2940,6 +2940,7 @@ dev = [
     { name = "ipython" },
     { name = "langgraph-cli", extra = ["inmem"] },
     { name = "pandas" },
+    { name = "psutil" },
     { name = "ruff" },
 ]
 lint = [
@@ -2986,6 +2987,7 @@ dev = [
     { name = "ipython", specifier = ">=9,<10" },
     { name = "langgraph-cli", extras = ["inmem"], specifier = ">=0.4.43,<0.5" },
     { name = "pandas", specifier = ">=2.1.4,<4" },
+    { name = "psutil", specifier = ">=7,<8" },
     { name = "ruff", specifier = ">=0.17.7,<0.18" },
 ]
 eval = []

@@ -30,6 +30,9 @@ services:
       RAG_API_VISITOR_KEY: ${RAG_API_VISITOR_KEY:?Set RAG_API_VISITOR_KEY (a long random secret) before starting.}
       # The dashboard's password: passed through, never given a value in a file; unset, the dashboard refuses all.
       RAG_API_DASHBOARD_PASSWORD:
+      # One worker for Chroma's vector index, fixed here so that nothing in the server's environment can raise it
+      # (scripts/__init__.py says why). The daily run uses this service too.
+      RAYON_NUM_THREADS: "1"
       LANGSMITH_TRACING: "false"
       # Passed through from the environment, never given a value here.
       OPENAI_API_KEY:

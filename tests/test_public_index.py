@@ -1,4 +1,5 @@
 from contextlib import closing
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -11,8 +12,9 @@ import chromadb
 import numpy as np
 from chromadb.config import Settings
 
+from scripts.indexing.embeddings import index_passages
 from scripts.indexing.public import build_public_index, matching_collection
-from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages
+from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages, save_corpus
 from scripts.retrieval.index import INDEXES, serves
 from scripts.retrieval.keyword import keyword_index_path, search_bm25
 from scripts.sources.registry import public_publishers
@@ -92,7 +94,7 @@ class BuildPublicIndexTests(unittest.TestCase):
             root = Path(tmp)
             full_corpus = corpus_path(root / "archive.sqlite3")
             _, full, public, public_corpus, public_keywords, counts = self.build(root)
-            self.assertEqual(counts, {"kept": 3, "left_out": 2})
+            self.assertEqual(counts, {"kept": 3, "left_out": 2, "vectors_written": 3, "metadata_updated": 0})
 
             with closing(open_corpus(full_corpus)) as db:
                 expected = [p for p in read_passages(db) if p.metadata["source_id"] != "boe"]
@@ -136,8 +138,91 @@ class BuildPublicIndexTests(unittest.TestCase):
         for _ in range(2):
             counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, corpus_path(root / "public.sqlite3"),
                                         keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
-        self.assertEqual(counts, {"kept": 3, "left_out": 2})
+        self.assertEqual((counts["kept"], counts["left_out"]), (3, 2))
         self.assertEqual(sorted(public.get(include=[])["ids"]), ["eia_news:3:h:1", "ons:1:h:1", "ons:4:h:1"])
+
+    def rebuilt(self, change=None, records=None):
+        """Build the public index, change the full one, and build again: the second build's counts, its writes to
+        the public collection as Chroma logged them ({passage ID: whether a vector was written}), and what each
+        collection then holds."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, full, public, public_corpus, public_keywords, _ = self.build(root)
+            if change:
+                change(full)
+            if records:
+                save_corpus(corpus_path(root / "archive.sqlite3"), records)
+            with closing(sqlite3.connect(root / "chroma/chroma.sqlite3")) as db:
+                before = db.execute("SELECT max(seq_id) FROM embeddings_queue").fetchone()[0]
+                counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
+                                            public, {"ons", "eia_news"})
+                logged = dict(db.execute("SELECT id, vector IS NOT NULL FROM embeddings_queue WHERE seq_id > ?", (before,)))
+                again = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
+                                           public, {"ons", "eia_news"})
+            # Whatever changed has been taken over, so no passage is written again every night.
+            self.assertEqual((again["vectors_written"], again["metadata_updated"]), (0, 0))
+            held = []
+            for collection in (public, full):
+                rows = collection.get(include=["embeddings", "documents", "metadatas"])
+                held.append({key: (vector, text, meta) for key, vector, text, meta in
+                             zip(rows["ids"], rows["embeddings"], rows["documents"], rows["metadatas"], strict=True)})
+            return counts, logged, *held
+
+    def test_rebuilding_an_unchanged_index_writes_nothing(self):
+        counts, logged, _, _ = self.rebuilt()
+        self.assertEqual(logged, {})
+        self.assertEqual((counts["vectors_written"], counts["metadata_updated"]), (0, 0))
+
+    def test_a_metadata_change_updates_the_metadata_and_leaves_the_vector_alone(self):
+        def relabel(full):
+            # A new title; Chroma removes a metadata key that is set to None.
+            full.update(ids=["ons:1:h:1"], metadatas=[{"title": "Consumer prices", "section": None}])
+        counts, logged, public, full = self.rebuilt(relabel)
+        self.assertEqual(logged, {"ons:1:h:1": 0})  # logged without a vector
+        self.assertEqual((counts["vectors_written"], counts["metadata_updated"]), (0, 1))
+        self.assertEqual(public["ons:1:h:1"][2]["title"], "Consumer prices")
+        self.assertNotIn("section", public["ons:1:h:1"][2])
+        self.assertEqual(public["ons:1:h:1"][1:], full["ons:1:h:1"][1:])
+
+    def test_a_changed_text_is_written_and_metadata_dropped_with_it_does_not_linger(self):
+        def edit(full):
+            full.update(ids=["ons:1:h:1"], documents=["UK consumer prices rose 3.1 percent."],
+                        metadatas=[{"section": None}])
+        _, logged, public, full = self.rebuilt(edit)
+        self.assertEqual(logged, {"ons:1:h:1": 1})
+        self.assertEqual(public["ons:1:h:1"][1:], full["ons:1:h:1"][1:])  # or every later build would rewrite it
+
+    def test_a_key_dropped_by_the_export_along_with_a_text_change_leaves_both_collections(self):
+        # The whole path: the export's new record is embedded into the full collection, then copied.
+        old = self.RECORDS[0]
+        new = replace(old, text="UK consumer prices rose 3.1 percent.",
+                      metadata={key: value for key, value in old.metadata.items() if key != "published_on"})
+        counts, logged, public, full = self.rebuilt(lambda full: index_passages(full, [new]),
+                                                    [new, *self.RECORDS[1:]])
+        self.assertNotIn("published_on", full[new.id][2])
+        self.assertNotIn("published_on", public[new.id][2])
+        self.assertEqual(public[new.id][1], "UK consumer prices rose 3.1 percent.")
+        self.assertEqual((logged, counts["vectors_written"]), ({new.id: 1}, 1))
+
+    def test_a_slightly_different_embedding_of_the_same_text_is_written(self):
+        def embed_again(full):
+            vector = full.get(ids=["ons:1:h:1"], include=["embeddings"])["embeddings"][0]
+            vector[0] += 1e-4  # about what a second embedding call for the same text can differ by
+            full.update(ids=["ons:1:h:1"], embeddings=[vector])
+        counts, logged, public, full = self.rebuilt(embed_again)
+        self.assertEqual(logged, {"ons:1:h:1": 1})
+        self.assertEqual((counts["vectors_written"], counts["metadata_updated"]), (1, 0))
+        self.assertTrue(np.allclose(public["ons:1:h:1"][0], full["ons:1:h:1"][0], rtol=0, atol=1e-6))
+
+    def test_a_new_passage_is_the_only_one_written_and_a_dropped_one_is_removed(self):
+        new = passage("ons", 5, 1, "Services inflation eased in June.", month="2025-06")
+        records = [record for record in self.RECORDS if record.id != "eia_news:3:h:1"] + [new]
+        def add(full):
+            full.add(ids=[new.id], documents=[new.text], metadatas=[new.metadata])
+        counts, logged, public, _ = self.rebuilt(add, records)
+        self.assertEqual(logged, {"eia_news:3:h:1": 0, "ons:5:h:1": 1})  # a deletion carries no vector
+        self.assertEqual(counts["vectors_written"], 1)
+        self.assertEqual(set(public), {"ons:1:h:1", "ons:4:h:1", "ons:5:h:1"})
 
     def test_a_failed_rebuild_still_removes_vectors_of_a_publisher_no_longer_public(self):
         with tempfile.TemporaryDirectory() as tmp:
