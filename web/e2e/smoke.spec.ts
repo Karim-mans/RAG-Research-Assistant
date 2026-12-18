@@ -207,7 +207,7 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 
 test("the MCP setup command is readable without scrolling sideways", async ({ page }, info) => {
-  await asVisitor(page, info, 7);
+  await asVisitor(page, info, 15);
   await page.goto("/mcp-server");
   const command = page.getByText(/claude mcp add/);
   await expect(command).toContainText(new URL("/mcp", page.url()).href);
@@ -215,7 +215,7 @@ test("the MCP setup command is readable without scrolling sideways", async ({ pa
 });
 
 test("a long shared question wraps and still opens from the list", async ({ page }, info) => {
-  await asVisitor(page, info, 6);
+  await asVisitor(page, info, 16);
   const question = "Which release contains this series? " + "X".repeat(140);
   await page.route("**/api/answers", route => route.fulfill({
     json: { answers: [{ id: "shared-example", question, answered_at: "2026-12-14T10:00:00Z" }] },

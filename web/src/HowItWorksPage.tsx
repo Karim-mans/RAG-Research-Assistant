@@ -60,6 +60,13 @@ export function HowItWorksPage() {
             guide one second attempt, shown beside the first. A matching quote alone cannot prove why a forecast changed.</p>
         </section>
         <section>
+          <h2>How a forecast change is investigated</h2>
+          <p>For a revision, the release date of the newer edition sets the cutoff. A later report
+            might explain July perfectly, but it cannot tell us what EIA knew that day.</p>
+          <p>The investigation uses the same search and quote checks, with the two checked figures and that cutoff.
+            A follow-up question keeps the original cutoff.</p>
+        </section>
+        <section>
           <h2>How answers are checked</h2>
           <p>The release test repeats questions held back from tuning. In the test, a review step also checks
             each answer and can ask for the same second attempt. The same AI model writes and grades answers

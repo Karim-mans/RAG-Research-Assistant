@@ -40,3 +40,11 @@ test("the published scores match the README's evaluation table", () => {
     expect(rows[0].split("|").map(cell => cell.trim())[at]).toBe(result);
   }
 });
+
+test("the investigation's date cutoff is explained", () => {
+  render(<HowItWorksPage />);
+  const page = within(screen.getByRole("main"));
+  expect(page.getByRole("heading", { name: "How a forecast change is investigated" })).toBeVisible();
+  expect(page.getByText(/release date of the newer edition sets the cutoff/)).toBeVisible();
+  expect(page.getByText(/follow-up question keeps the original cutoff/)).toBeVisible();
+});
