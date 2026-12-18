@@ -378,6 +378,20 @@ class InvestigateTests(ApiCase):
         self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"))
         self.assertEqual(assistant.calls, [])
 
+    def test_an_archive_without_the_forecast_values_table_answers_unknown_change_not_a_server_error(self):
+        follow_up = {**REVISION, "expected_cells": displayed(self.settings, REVISION),
+                     "expected_cutoff": "2026-04-07", "question": "Did storage matter?"}
+        with self.archive.open():
+            self.archive.db.execute("DROP TABLE forecast_values")
+            self.archive.db.commit()
+        assistant = FakeAssistant()
+        client = self.client(assistant, **self.settings)
+        for route, body in (("/api/investigations", REVISION),
+                            ("/api/investigations/follow-up", follow_up)):
+            response = client.post(route, json=body)
+            self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"), route)
+        self.assertEqual(assistant.calls, [])
+
     def test_a_figure_from_an_edition_released_after_the_cutoff_is_never_handed_in(self):
         # Once re-issued after April, the March figure would come after the April cutoff.
         self.archive.reissue_march_after_april()

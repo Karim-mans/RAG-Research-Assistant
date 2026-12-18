@@ -407,6 +407,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     def prepare_investigation(change):
         with closing(sqlite3.connect(Path(settings.archive).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            # An archive from before the forecast tables (or one never migrated) holds no change to investigate.
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'forecast_values'").fetchone():
+                raise NotInvestigable("The archive has no forecast values yet.")
             return prepare(db, change)
 
     @app.post("/api/runs/{ask_id}/reply", status_code=202)
