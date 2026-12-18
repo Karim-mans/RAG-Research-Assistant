@@ -1,6 +1,6 @@
 import { monthName } from "../chart/model";
-import type { Edition } from "../chart/types";
-import type { SeriesEdition } from "./types";
+import type { Edition, Outcome as ChartOutcome } from "../chart/types";
+import type { Outcome, SeriesEdition } from "./types";
 
 export function asChartEdition(edition: Pick<SeriesEdition, "edition" | "history_through" | "values">): Edition {
   return {
@@ -36,4 +36,16 @@ export function figure(value: number, signed = false) {
 // tolerance for an unchanged value, docs/forecast-files.md).
 export function outcomeDiffers(first: number, latest: number) {
   return Math.abs(first - latest) > 1e-7 * Math.abs(latest);
+}
+
+// The latest outcome, with the first-reported one where it differs (outcomeDiffers).
+export function asChartOutcome(outcome: Outcome): ChartOutcome {
+  const { latest, first_reported: first } = outcome;
+  const differs = outcomeDiffers(first.value, latest.value);
+  return {
+    month: outcome.period,
+    value: latest.value,
+    edition: latest.edition,
+    ...(differs ? { firstReported: { value: first.value, edition: first.edition } } : {}),
+  };
 }
