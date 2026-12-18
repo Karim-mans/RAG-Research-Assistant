@@ -54,7 +54,7 @@ class SeriesFileTests(unittest.TestCase):
                                            "yearly_label": "Calculated: mean of the twelve months"})
         self.assertEqual([e["edition"] for e in found["editions"]], ["2026-01", "2026-02", "2026-03"])
         january = found["editions"][0]
-        self.assertEqual({k: v for k, v in january.items() if k != "values"}, {
+        self.assertEqual({k: v for k, v in january.items() if k not in ("values", "passages", "report_url")}, {
             "edition": "2026-01", "released_on": "2026-01-13", "file_name": "jan26_base.xlsx",
             "url": "https://www.eia.gov/outlooks/steo/archives/jan26_base.xlsx", "sheet": "2tab",
             "history_through": "2025-12"})
@@ -203,6 +203,19 @@ class SeriesFileTests(unittest.TestCase):
             self.db.execute("INSERT INTO latest_observations VALUES ('NGHHUUS', '2026-03-04', 'daily', 7.0, 'q')")
         self.assertEqual(self.written()["updated"], {"edition": "2026-03", "observed_through": "2026-03-04"})
 
+    def test_each_edition_lists_the_report_passages_found_for_the_series(self):
+        self.three_editions()
+        found = [{"ref": "P10.page-3.1", "locator": "PDF p. 3",
+                  "url": "https://www.eia.gov/outlooks/steo/archives/jan26.pdf"}]
+        write_files(self.db, self.out, built_at=BUILT_AT, passages={("2026-01", "NGHHUUS"): found},
+                    reports={"2026-01": "https://www.eia.gov/outlooks/steo/archives/jan26.pdf", "2026-02": None})
+        henry_hub = self.written_again("NGHHUUS.json")
+        self.assertEqual([e["passages"] for e in henry_hub["editions"]], [found, [], []])
+        self.assertEqual([e["report_url"] for e in henry_hub["editions"]],
+                         ["https://www.eia.gov/outlooks/steo/archives/jan26.pdf", None, None])
+        # Without passages found for it (none searched yet), an edition lists none.
+        self.assertEqual({len(e["passages"]) for e in self.written_again("BREPUUS.json")["editions"]}, {0})
+
     def test_two_builds_of_the_same_archive_give_the_same_bytes(self):
         self.three_editions()
         write_files(self.db, self.out, built_at=BUILT_AT)
@@ -293,6 +306,15 @@ class FileCheckTests(unittest.TestCase):
         self.assertIn("editions[0].values[1]: lacks cell", self.problems(data))
         data["editions"][0]["values"][2]["cell"] = "row 8"
         self.assertIn("editions[0].values[2].cell: 'row 8' is not a cell", self.problems(data))
+
+    def test_a_passage_that_is_not_a_report_passage_ref_fails(self):
+        data = self.henry_hub()
+        data["editions"][0]["passages"] = [{"ref": "jan26.pdf p. 3", "locator": "PDF p. 3",
+                                            "url": "https://www.eia.gov/outlooks/steo/archives/jan26.pdf"}]
+        self.assertIn("editions[0].passages[0].ref: 'jan26.pdf p. 3' is not a passage ref", self.problems(data))
+        data["editions"][0]["passages"] = [{"ref": "P10.page-3.1-context", "locator": "PDF p. 3",
+                                            "url": "https://www.eia.gov/outlooks/steo/archives/jan26.pdf"}]
+        self.assertIn("editions[0].passages[0].ref: 'P10.page-3.1-context' is not a passage ref", self.problems(data))
 
     def test_an_unexpected_unit_fails(self):
         data = self.henry_hub()

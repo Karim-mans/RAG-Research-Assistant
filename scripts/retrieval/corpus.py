@@ -22,16 +22,18 @@ class Passage:
 
 @dataclass(frozen=True)
 class SearchFilters:
-    """Publisher, publication-date and reference-month limits, resolved against the corpus's releases table.
+    """Publisher, publication-date, reference-month and document limits, resolved against the corpus's releases table.
 
     A reference month is the period an edition reports on, such as the month of a CPI bulletin or of an outlook
-    edition, which differs from the day it was published. Only editions tagged at export have one.
+    edition, which differs from the day it was published. Only editions tagged at export have one. Snapshots limit a
+    search to those documents, such as one edition's report without its workbook.
     """
 
     source_id: str | None = None
     published_from: str | None = None
     published_through: str | None = None
     reference_months: tuple[str, ...] = ()
+    snapshots: tuple[int, ...] = ()
 
     def __post_init__(self):
         for value in (self.published_from, self.published_through):
@@ -52,6 +54,9 @@ class SearchFilters:
         if self.reference_months:
             conditions.append("reference_period IN (SELECT value FROM json_each(?))")
             values.append(json.dumps(self.reference_months))
+        if self.snapshots:
+            conditions.append("snapshot_id IN (SELECT value FROM json_each(?))")
+            values.append(json.dumps(self.snapshots))
         if not conditions:
             return None
         sql = "SELECT snapshot_id FROM releases WHERE " + " AND ".join(conditions)

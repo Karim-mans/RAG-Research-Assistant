@@ -98,8 +98,9 @@ def hybrid_search(collection, query, keyword_path, *, filters=None, candidates=C
             ids = None if snapshots is None else passage_ids(db, snapshots)
             periods = reference_periods(db)
         keyword_ms = (perf_counter() - start) * 1000
-    elif filters and (filters.published_from or filters.published_through or filters.reference_months):
-        raise ValueError("Build the keyword index to use publication-date or reference-month filters.")
+    elif filters and (filters.published_from or filters.published_through or filters.reference_months
+                      or filters.snapshots):
+        raise ValueError("Build the keyword index to use publication-date, reference-month or document filters.")
     start = perf_counter()
     vector = vector_hits(collection, query, candidates, ids, query_embedding,
                          source_id=filters.source_id if filters else None)

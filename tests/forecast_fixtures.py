@@ -2,7 +2,8 @@
 
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
 forecasts after it, a corrected history month, a series one edition lacks, daily and weekly latest observations and
-one reported Table 2 figure. Rewrite the files after a format change with `python -m tests.forecast_fixtures`; a
+one reported Table 2 figure. Some editions list invented report passages (refs, page locators and links shaped
+like the real ones); one edition of a series lists none, as before its report is searched. Rewrite the files after a format change with `python -m tests.forecast_fixtures`; a
 test fails while they differ from what the builder writes.
 """
 
@@ -31,6 +32,21 @@ MONTHS = [f"{year}-{month:02d}" for year in (2025, 2026, 2027) for month in rang
 # Per series: a typical level, its seasonal swing and how many decimals the workbook writes.
 LEVELS = {"NGHHUUS": (3.6, 0.15, 3), "BREPUUS": (68.0, 0.04, 2), "TSEOTWH": (360.0, 0.12, 3),
           "RTEPGEN_US": (85.0, 0.15, 3), "NGWGPUS": (2900.0, 0.25, 0), "ELCOTWH": (345.0, 0.12, 3)}
+
+# Report passages found for an edition and series: (edition, code) -> pages of that edition's report.
+REPORTS = {"2026-01": (2213, "jan26"), "2026-02": (2211, "feb26"), "2026-03": (2209, "mar26"),
+           "2026-04": (2207, "apr26")}
+PAGES = {"NGHHUUS": (5, 6), "BREPUUS": (3,), "TSEOTWH": (11,), "RTEPGEN_US": (12, 13), "NGWGPUS": (6,),
+         "ELCOTWH": (11, 12)}
+
+
+def passages():
+    """Every edition's passages for every series, except April's for Brent (not searched yet)."""
+    return {(edition, code): [{"ref": f"P{snapshot}.page-{n}.{k}", "locator": f"PDF p. {n}",
+                               "url": f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"}
+                              for n in pages for k in (1, 2)]
+            for edition, (snapshot, name) in REPORTS.items() for code, pages in PAGES.items()
+            if (edition, code) != ("2026-04", "BREPUUS")}
 
 
 def actual(code, month):
@@ -85,7 +101,9 @@ def fixture_archive(db):
 def write_fixtures(out):
     with closing(sqlite3.connect(":memory:")) as db:
         fixture_archive(db)
-        write_files(db, out, built_at=BUILT_AT)
+        write_files(db, out, built_at=BUILT_AT, passages=passages(),
+                    reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
+                             for edition, (_, name) in REPORTS.items()})
 
 
 if __name__ == "__main__":
