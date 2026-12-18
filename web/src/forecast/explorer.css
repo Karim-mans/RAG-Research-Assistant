@@ -4,7 +4,7 @@
   min-height: 44px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel);
   color: var(--ink); font: inherit; font-size: 16px;
 }
-.ledger .field:first-child { flex: 1 1 280px; }
+.ledger .field:first-child { flex: 1 1 280px; min-width: 0; }
 .ledger .overlays { margin: 16px 0; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
 .ledger .overlays summary { display: flex; align-items: center; min-height: 44px; padding: 0 16px; cursor: pointer; font-size: 15px; }
 .ledger .overlays .count { margin-left: 4px; color: var(--soft); }
