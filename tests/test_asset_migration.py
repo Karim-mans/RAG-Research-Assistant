@@ -115,7 +115,8 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual(self.objects(db), [
                 ("index", "snapshots_by_document"), ("index", "snapshots_by_url"), ("table", "document_summaries"),
                 ("table", "forecast_values"), ("table", "latest_observations"),
-                ("table", "observation_versions"), ("table", "pdf_table_pages"), ("table", "snapshots"), ("table", "source_assets"), ("table", "source_refresh_state"),
+                ("table", "observation_versions"), ("table", "pdf_table_pages"), ("table", "snapshots"),
+                ("table", "source_assets"), ("table", "source_refresh_state"),
                 ("view", "document_metadata")])
 
     def test_version_five_archive_gains_only_the_forecast_tables(self):

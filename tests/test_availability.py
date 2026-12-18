@@ -64,16 +64,21 @@ class DocumentTests(unittest.TestCase):
         self.assertIsNone(self.at(document_id="eia_news:2"))
 
     def test_a_first_copy_without_a_date_or_edited_before_it_was_collected_is_unknown(self):
-        notice = [{"text": "5 June 2025 07:00 An error has been identified.", "links": []}]
-        for name, fields in (("undated", dict(published=None)), ("corrected", dict(correction_notices=notice)),
+        def notices(*dates):
+            return dict(correction_notices=[{"date_as_displayed": day, "text": "An error.", "links": []} for day in dates])
+
+        for name, fields in (("undated", dict(published=None)),
+                             ("corrected", notices("12 November 2026 07:00", "4 November 2026 09:30")),
+                             ("notice undated", notices("4 November 2026 09:30", "Correction")),
                              ("updated", dict(updated_at="2026-11-12T09:00:00Z"))):
             with self.subTest(name):
                 snapshot = self.save("Prices rose.", "2026-11-19", document_id=name, **fields)
                 self.assertEqual(self.at(2026, 11, 10, document_id=name),
                                  {"snapshot_id": snapshot, "availability": "unknown"})
                 self.assertEqual(self.at(2026, 11, 19, document_id=name)["availability"], "confirmed")
-        # An update the publisher dates on or before the day was already in the copy readers saw then.
-        self.assertEqual(self.at(2026, 11, 12, document_id="updated")["availability"], "estimated")
+        # A change the publisher dates on or before the day was already in the copy readers saw then.
+        for name, level in (("updated", "estimated"), ("corrected", "estimated"), ("notice undated", "unknown")):
+            self.assertEqual(self.at(2026, 11, 12, document_id=name)["availability"], level, name)
 
     def test_a_file_replaced_at_the_same_address_is_a_changed_copy(self):
         # Each file revision has an ID of its own, which ends with the file's digest.
@@ -84,6 +89,32 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(snapshot_availability(self.db, replaced, date(2026, 11, 10)), "unknown")
         self.assertEqual(self.at(2026, 11, 30, document_id=f"file:ofgem:{url}:bb"),
                          {"snapshot_id": first, "availability": "confirmed"})
+
+    def test_a_replaced_pdf_is_a_changed_copy_of_one_attached_to_its_release(self):
+        # A BLS release's PDF belongs to the release's own snapshot, under the release's address and ID.
+        pdf = "https://bls.gov/cpi.pdf"
+        release = self.save("CPI rose.", "2026-11-19", document_id="bls:cpi", url="https://bls.gov/cpi")
+        with self.db:
+            self.db.execute("UPDATE snapshots SET document_json = json_set(document_json, '$.metadata.pdf_url', ?, "
+                            "'$.metadata.attachment_id', ?)", (pdf, f"file:bls:{pdf}:aa"))
+        replaced = self.save("CPI fell.", "2026-12-10", document_id=f"file:bls:{pdf}:bb", url=pdf,
+                             document_type="source_file")
+        self.assertEqual(snapshot_availability(self.db, replaced, date(2026, 12, 1)), "unknown")
+        self.assertEqual(self.at(2026, 12, 1, document_id=f"file:bls:{pdf}:bb"),
+                         {"snapshot_id": release, "availability": "confirmed"})
+
+    def test_before_a_correction_the_superseded_edition_is_the_one_readers_had(self):
+        # The ONS keeps a corrected bulletin's earlier editions, which the archive saves after the corrected one.
+        def notice(day):
+            return dict(correction_notices=[{"date_as_displayed": day, "text": "An error.", "links": []}])
+
+        current = self.save("3.5%", "2026-11-19", document_id="ons:cpi", **notice("12 November 2026 07:00"))
+        second = self.save("3.4%", "2026-11-19", document_id="ons:cpi:previous/v2", **notice("8 November 2026 07:00"))
+        first = self.save("3.3%", "2026-11-19", document_id="ons:cpi:previous/v1")
+        for day, snapshot in ((5, first), (9, second), (12, current)):
+            self.assertEqual(self.at(2026, 11, day, document_id="ons:cpi"),
+                             {"snapshot_id": snapshot, "availability": "estimated"})
+        self.assertEqual(self.at(document_id="ons:cpi"), {"snapshot_id": current})
 
     def test_a_copy_saved_again_with_the_same_text_is_not_a_changed_copy(self):
         self.save("Prices rose.", "2026-11-19")

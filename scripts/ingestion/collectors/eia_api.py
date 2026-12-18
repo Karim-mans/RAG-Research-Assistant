@@ -4,9 +4,10 @@ The values go to the archive's latest_observations table, not to snapshots, so t
 The series files show only those for months no Short-Term Energy Outlook edition has recorded yet
 (scripts/forecasts/files.py), as provisional values and never as outcomes (scripts/forecasts/outcomes.py).
 
-Each series is read from the last day saved, so its value is checked again, through the end of the window. The first
-run starts at the registry's coverage start, and an explicit --since reads again from that day. A saved value that
-EIA revised is replaced there, and the observation_versions table keeps both with the time each was first seen.
+Each series is read from LOOKBACK before the last day saved, so that a revision to a recent value is seen, through the
+end of the window. The first run starts at the registry's coverage start, and an explicit --since reads again from
+that day. A saved value that EIA revised is replaced there, and the observation_versions table keeps both with the
+time each was first seen.
 
 The API needs a free key (https://www.eia.gov/opendata/register.php) in EIA_API_KEY. The key travels in the request's
 address, the only place the API documents for it, so it is kept out of what is saved and out of every error.
@@ -16,7 +17,7 @@ Alaska's working gas (27 billion cubic feet in January 2025, about 1%).
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import math
 import os
@@ -26,6 +27,7 @@ from ..common import endpoints
 
 KEY_SETTING = "EIA_API_KEY"
 MAX_ROWS = 5000  # the most the API returns for one request: about twenty years of daily prices
+LOOKBACK = timedelta(days=30)  # an older value that EIA revises is seen only by a run with an explicit --since
 
 
 @dataclass(frozen=True)
@@ -84,12 +86,12 @@ def parse(raw, feed):
 
 
 def start_day(run, feed):
-    """The last day saved, or the coverage start if there is none; the window's own start if one was asked for."""
+    """LOOKBACK before the last day saved, or the coverage start; the window's own start if one was asked for."""
     if run.reconcile_since is None:
         return run.since
     last, = run.db.execute("SELECT max(observed_on) FROM latest_observations WHERE series_id = ?",
                            (feed.series_id,)).fetchone()
-    return date.fromisoformat(last) if last else run.reconcile_since
+    return max(date.fromisoformat(last) - LOOKBACK, run.reconcile_since) if last else run.reconcile_since
 
 
 def save(db, feed, observations, request):
