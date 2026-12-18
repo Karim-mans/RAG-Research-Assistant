@@ -5,7 +5,8 @@ paid calls covers this run on the server only; run it locally only on a copy, wi
 data/daily-runs/<version>.json. While the Mac has the archive checked out (scripts.mac_refresh) the run waits and
 records the wait. Exits with status 1 if a step failed (the previous index keeps serving), 2 if another run holds
 the archive or a setting is missing, 3 if the run stopped at its spend cap (the previous index keeps serving), 4 if a
-check-out is stale (older than a day; reported, never broken).
+check-out is stale (older than a day; reported, never broken). A partial run (a source or the Explorer files failed,
+the new index served) alerts and exits 0.
 
 Set INGESTION_DAILY_CAP_USD to ingestion's daily spend cap in dollars (Karim set $0.20 on 2026-12-14). It has no
 default, so the run cannot spend without a limit; earlier runs the same day count against it.
@@ -93,6 +94,9 @@ def main(argv=None, sender=None):
         print(f"Daily run {record['version']} succeeded; serving it.")
         return
     step, reason = stopped(record)
+    if record["status"] == "partial":  # alerted above; the new index is served, so the scheduler sees success
+        print(f"Daily run {record['version']} served its index, but {step} was partial: {reason}")
+        return
     if record["status"] == "blocked":
         parser.exit(4, f"Daily run {record['version']} did not start: {reason}\n")
     parser.exit(3 if record["status"] == "capped" else 1,

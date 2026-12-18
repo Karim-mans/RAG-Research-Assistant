@@ -75,6 +75,19 @@ export type Source = {
   credit: string | null;
   terms_url: string | null;
   latest_release: string | null;
+  collected_through?: string | null;
+};
+
+export type SourcesResponse = {
+  newest_edition?: string | null;
+  latest_observation?: string | null;
+  observed_through?: Record<string, string>;
+  sources: Source[];
+  last_run?: {
+    day: string;
+    finished_at: string | null;
+    status: "succeeded" | "partial" | "failed" | "capped" | "blocked" | "interrupted";
+  } | null;
 };
 
 // One day of the dashboard (api/dashboard.py): use, and the count of each outcome kind.

@@ -1,6 +1,6 @@
 // The page's calls: ask a question, follow its run's stream of events until it ends, give feedback and follow it the same way,
 // read a shared answer or the worked example, open a cited passage, list the shared answers, list the sources, and read the dashboard.
-import type { CitedPassage, Dashboard, FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, Source } from "./types";
+import type { CitedPassage, Dashboard, FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, SourcesResponse } from "./types";
 
 // Capped: the visitor has used today's questions (the API's capped reply), but can still browse shared answers.
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "capped" | "failed"; message: string };
@@ -134,10 +134,10 @@ export async function fetchSharedAnswers(): Promise<SharedListEntry[]> {
   return (await response.json()).answers;
 }
 
-export async function fetchSources(): Promise<Source[]> {
+export async function fetchSources(): Promise<SourcesResponse> {
   const response = await fetch("/api/sources");
   if (!response.ok) throw new Error(`Sources request failed with ${response.status}`);
-  return (await response.json()).sources;
+  return response.json();
 }
 
 /** Thrown while the dashboard is locked after too many wrong passwords; its message is the API's. */

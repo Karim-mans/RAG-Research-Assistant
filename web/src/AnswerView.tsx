@@ -1,3 +1,4 @@
+import "./research.css";
 import { useState } from "react";
 import { dayName, monthName } from "./chart/model";
 import { CitationViewer } from "./CitationViewer";

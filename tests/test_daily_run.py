@@ -135,9 +135,14 @@ class DailyRunTest(unittest.TestCase):
             db.execute("INSERT INTO snapshots VALUES (NULL,?,?,?,?,?)", (url, stamp, digest, json.dumps(report), b"report"))
         rank = self.enterContext(patch("scripts.daily.forecasts.rerank_passages",
                                       side_effect=lambda q, texts, **kw: (list(texts), 1)))
+        # The cap stops the report searches, not the night's index: it switches without Explorer files to keep.
         capped = self.run_daily(spend_cap=0.002)
-        self.assertEqual(capped["status"], "capped", capped["steps"][-3:])
-        self.assertEqual(capped["steps"][-2]["outcome"], "capped")
+        self.assertEqual(capped["status"], "partial", capped["steps"][-3:])
+        self.assertEqual(capped["steps"][-2]["outcome"], "partial")
+        self.assertIn("CapReached", capped["steps"][-2]["error"])
+        self.assertEqual(capped["steps"][-2]["detail"]["kept_previous"], 0)
+        self.assertEqual(capped["steps"][-1]["outcome"], "ok")
+        self.assertEqual(self.api().get("/api/forecasts/index.json").status_code, 404)
         rank.assert_not_called()
         first = self.run_daily()
         self.assertEqual(first["status"], "succeeded", [s for s in first["steps"] if s["outcome"] == "failed"])
@@ -166,17 +171,22 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(client.get("/api/forecasts/manifest.json").status_code, 404)
         self.assertEqual(client.get("/api/forecasts/forecast-passages.json").status_code, 404)
         workbook("2026-02", "2026-02-10", "2026-01", "feb26_base.xlsx")
+        # Explorer files that cannot be built keep the served ones; the new index is still served.
+        self.collectors.articles = [article(TODAY, "2", "Brent prices fell.")]
         with patch("scripts.daily.forecasts.write_files", side_effect=ValueError("invalid data")):
             failed = self.run_daily()
-        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["status"], "partial")
         self.assertEqual(failed["steps"][-2]["step"], "forecasts")
-        self.assertEqual(failed["steps"][-1]["outcome"], "not run")
+        self.assertEqual(failed["steps"][-2]["outcome"], "partial")
+        self.assertIn("invalid data", failed["steps"][-2]["error"])
+        self.assertEqual(failed["steps"][-1]["outcome"], "ok")
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], failed["version"])
         self.assertEqual(self.api().get(url).content, original.content)
         self.assertEqual(self.api().get("/api/sources").json()["newest_edition"], "2026-01")
         with patch("scripts.daily.forecasts.write_cards", side_effect=OSError("card write failed")):
             failed_cards = self.run_daily()
-        self.assertEqual(failed_cards["status"], "failed")
-        self.assertEqual(failed_cards["steps"][-1]["outcome"], "not run")
+        self.assertEqual(failed_cards["status"], "partial")
+        self.assertEqual(failed_cards["steps"][-1]["outcome"], "ok")
         self.assertEqual(self.api().get(cards_url).json()["cards"], [])
         stage = bundle.stage
 
@@ -284,6 +294,36 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(pinned.get(url).json(), first)
         bundle.rollback(self.paths.bundle_root)
         self.assertEqual(self.api().get(url).json(), first)
+
+    def test_documents_of_a_failed_night_are_listed_by_the_next_published_run(self):
+        url = "/api/forecasts/documents.json"
+
+        def at(day, hour):
+            class Clock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime(2026, 12, day, hour, tzinfo=UTC)
+            return Clock
+
+        with patch("scripts.ingestion.storage.datetime", at(13, 3)), patch.object(daily, "datetime", at(13, 4)):
+            self.assertEqual(self.run_daily(date(2026, 12, 13))["status"], "succeeded")
+        self.collectors.articles = [article(date(2026, 12, 14), "1", "Henry Hub prices rose.")]
+        with patch("scripts.ingestion.storage.datetime", at(14, 3)), patch.object(daily, "datetime", at(14, 4)), \
+                patch("scripts.daily.documents.write_documents", side_effect=OSError("no disk space")):
+            self.assertEqual(self.run_daily(date(2026, 12, 14))["status"], "failed")
+        with patch("scripts.ingestion.storage.datetime", at(15, 3)), patch.object(daily, "datetime", at(15, 4)):
+            self.assertEqual(self.run_daily(date(2026, 12, 15))["status"], "succeeded")
+        listed = self.api().get(url).json()
+        self.assertEqual([d["title"] for p in listed["publishers"] for d in p["documents"]], ["Article 1"])
+        with patch("scripts.ingestion.storage.datetime", at(16, 3)), patch.object(daily, "datetime", at(16, 4)):
+            self.assertEqual(self.run_daily(date(2026, 12, 16))["status"], "succeeded")
+        self.assertEqual(self.api().get(url).json()["publishers"], [])
+
+    def test_a_run_clears_what_a_killed_run_left_staged(self):
+        left = self.paths.bundle_root / ".staging-daily-20261213T033000Z"
+        (left / "forecasts").mkdir(parents=True)
+        self.assertEqual(self.run_daily()["status"], "succeeded")
+        self.assertFalse(left.exists())
 
     def test_a_run_collects_from_the_last_successful_date_and_serves_the_new_public_index(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise."),
@@ -398,16 +438,31 @@ class DailyRunTest(unittest.TestCase):
             texts = [row[0] for row in db.execute("SELECT text FROM passages")]
         self.assertTrue(any("Summary: EIA expects Henry Hub prices" in text for text in texts))
 
-    def test_a_collector_failure_stops_the_run_before_the_index_is_rebuilt(self):
+    def test_a_failing_source_keeps_its_checkpoint_and_the_others_are_published(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
         self.collectors.fail = "ons"
         record = self.run_daily()
 
-        self.assertEqual(record["status"], "failed")
+        self.assertEqual(record["status"], "partial", record["steps"])
         self.assertEqual(record["steps"][1]["step"], "collect")
+        self.assertEqual(record["steps"][1]["outcome"], "partial")
+        self.assertIn("Collecting ons failed", record["steps"][1]["error"])
+        self.assertIn("error", record["added"]["ons"])
+        self.assertEqual(record["added"]["eia_news"]["documents"], 1)
+        self.assertEqual(record["steps"][-1]["outcome"], "ok")
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], record["version"])
+        self.assertIsNone(self.checkpoint("ons"))
+        self.assertEqual(self.checkpoint("eia_news"), TODAY.isoformat())
+        self.assertIn("coverage", record)
+
+    def test_the_run_fails_when_every_source_fails(self):
+        self.collectors.fail = "ons"
+        record = self.run_daily(sources=("ons",))
+
+        self.assertEqual(record["status"], "failed")
         self.assertEqual(record["steps"][1]["outcome"], "failed")
         self.assertIn("ons", record["steps"][1]["error"])
         self.assertNotIn("current", {k for k, v in bundle.status(self.paths.bundle_root).items() if v})
-        self.assertIsNone(self.checkpoint("ons"))
 
     def test_a_step_that_exits_is_recorded_as_failed(self):
         def summarize():
@@ -712,14 +767,71 @@ class AttachmentDailyTest(unittest.TestCase):
             self.assertEqual(stream.stream.getvalue(), report)
             return parsed_tables(pages[0])
 
-        with patch.object(pdf, "parse_pdf", side_effect=convert) as extract:
+        def page_text(archive):
+            with closing(sqlite3.connect(archive)) as db:
+                return db.execute("SELECT document_json->>'$.metadata.pdf_text_version', "
+                                  "coalesce(document_json->'$.metadata.pdf_pages', document_json->'$.paragraphs') FROM snapshots WHERE url LIKE '%jan26.pdf' "
+                                  "AND document_json->>'$.metadata.pdf_text_version' IS NOT NULL").fetchone()
+
+        # The server kept the blank page's native text and marked the report for OCR, without preparing it again.
+        version, pages = page_text(self.paths.archive)
+        self.assertEqual(version, pdf.OCR_DEFERRED_VERSION)
+        self.assertNotIn("Scanned", pages)
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            self.assertEqual(ingestion_cli.prepare(db, self.paths.archive.parent, server=True), 0)
+        with patch.object(pdf, "parse_pdf", side_effect=convert) as extract, \
+                patch.object(pdf, "_ocr_page", return_value="Scanned outlook table") as ocr:
             ingestion_cli.refresh("eia_steo", None, TODAY, mac)
             ingestion_cli.refresh("eia_steo", None, TODAY, mac)
         self.assertEqual([call.kwargs for call in extract.call_args_list],
                          [{"pages": (1, 1), "ocr": False}, {"pages": (2, 2), "ocr": True}])
+        ocr.assert_called_once()
+        version, pages = page_text(mac)
+        self.assertEqual(version, pdf.PAGE_TEXT_VERSION)
+        self.assertEqual(json.loads(pages)[1], "Scanned outlook table")
         with closing(sqlite3.connect(mac)) as db:
             self.assertEqual(pdf_tables.extracted_pages(db, sha256(report).hexdigest()), {1, 2})
 
+
+    def test_the_mac_adds_ocr_text_without_changing_a_published_page(self):
+        import shutil
+        import tiktoken
+        from scripts.indexing.embeddings import MODEL
+        from scripts.indexing.export import export_corpus
+        from scripts.ingestion import pdf
+        from scripts.ingestion.storage import store_asset
+        from scripts.retrieval.corpus import open_corpus
+
+        # Like every STEO cover page: a little native text over a full-page image, so it needs OCR all the same.
+        report = two_page_report("Short-Term Energy Outlook, November 2026")
+        data = self.paths.archive.parent
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            store_asset(db, data, "eia_steo", "report", "https://www.eia.gov/outlooks/steo/archives/nov26.pdf", report,
+                        Path("eia_steo/2026-11"), "nov26.pdf", {"edition": "2026-11", "released_on": "2026-11-10"})
+            with patch.object(pdf, "_needs_ocr", return_value=True), \
+                    patch.object(pdf, "_ocr_page", side_effect=AssertionError("server attempted OCR")):
+                ingestion_cli.prepare(db, data, server=True)
+        encoding = tiktoken.encoding_for_model(MODEL)
+
+        def texts(archive):
+            corpus = archive.with_name(archive.stem + "-corpus.sqlite3")
+            export_corpus(archive, corpus, encoding)
+            with closing(open_corpus(corpus)) as db:
+                return dict(db.execute("SELECT id, text FROM passages"))
+
+        served = texts(self.paths.archive)
+        self.assertTrue(any("November 2026" in text for text in served.values()))
+        # Only SQLite travels to the Mac, which may OCR.
+        mac = data.parent / "mac" / "eia.sqlite3"
+        mac.parent.mkdir()
+        shutil.copyfile(self.paths.archive, mac)
+        with closing(sqlite3.connect(mac)) as db, patch.object(pdf, "_needs_ocr", return_value=True), \
+                patch.object(pdf, "_ocr_page", return_value="Table 1. U.S. Energy Markets Summary"):
+            self.assertEqual(ingestion_cli.prepare(db, mac.parent), 1)
+        checked = texts(mac)
+        # The nightly check refuses an index in which a served passage changed its text.
+        self.assertEqual({key: checked.get(key) for key in served}, served)
+        self.assertTrue(any("U.S. Energy Markets Summary" in text for text in checked.values()))
 
     def test_ofgem_publishes_an_announcement_press_release_and_rate_files_then_defers_tables(self):
         from openpyxl import Workbook
@@ -807,10 +919,53 @@ class AttachmentDailyTest(unittest.TestCase):
         with closing(sqlite3.connect(bundle.served(self.paths.bundle_root).corpus)) as db:
             self.assertIn(extra, SearchFilters("ofgem").snapshot_ids(db))
             self.assertNotIn(extra, SearchFilters("ofgem", published_through="2026-11-25").snapshot_ids(db))
-        with patch.object(pdf, "parse_pdf", side_effect=lambda stream, pages, ocr: parsed_tables(pages[0])) as parse:
+        # The Mac reads the blank pages the server left without OCR, once each, then their tables.
+        with patch.object(pdf, "parse_pdf", side_effect=lambda stream, pages, ocr: parsed_tables(pages[0])) as parse, \
+                patch.object(pdf, "_ocr_page", return_value="Scanned rates") as ocr:
             ingestion_cli.refresh("ofgem", None, TODAY, mac)
             ingestion_cli.refresh("ofgem", None, TODAY, mac)
         self.assertEqual(parse.call_count, 4)  # one native and one OCR page per report, once each
+        self.assertEqual(ocr.call_count, 2)
+
+    def test_ofgem_rereads_only_recent_announcements_files_but_still_finds_new_links_on_older_ones(self):
+        from openpyxl import Workbook
+
+        listing = "energy-price-cap-default-tariff-levels"
+        book = Workbook()
+        book.active.append(["Standing charge", 42])
+        stream = io.BytesIO()
+        book.save(stream)
+        page = """<main><h1>Energy price cap</h1><time datetime="{}"></time>
+            <div class="c-wysiwyg"><p>New rates.</p></div></main>"""
+        files = {
+            listing: b"""<section><h2>1 October to 31 December 2026</h2><a href="/old.xlsx">Rate model</a></section>
+                <section><h2>1 January to 31 March 2027</h2><a href="/new.xlsx">Rate model</a></section>""",
+            "changes-energy-price-cap-between-1-october-and-31-december-2026": page.format("2026-08-27").encode(),
+            "changes-energy-price-cap-between-1-january-and-31-march-2027": page.format("2026-11-25").encode(),
+            "sitemap.xml": b"<urlset></urlset>", "old.xlsx": stream.getvalue(), "new.xlsx": stream.getvalue(),
+        }
+        read = []
+
+        def fetch(url):
+            read.append(url.split("/")[-1])
+            return files[url.split("/")[-1]]
+
+        self.enterContext(patch.object(ingestion_cli, "fetch", fetch))
+        ingestion_cli.refresh("ofgem", date(2026, 8, 1), TODAY, self.paths.archive, server=True)
+        self.assertIn("old.xlsx", read)
+        read.clear()
+        files[listing] = files[listing].replace(b'Rate model</a></section>',
+                                                b'Rate model</a><a href="/late.xlsx">Breakdown</a></section>', 1)
+        files["late.xlsx"] = stream.getvalue()
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_refresh_state VALUES ('ofgem', ?) ON CONFLICT(source_id) "
+                       "DO UPDATE SET through_date=excluded.through_date", (TODAY.isoformat(),))
+        ingestion_cli.refresh("ofgem", None, date(2026, 12, 20), self.paths.archive, server=True)
+        # Three months after its announcement a saved file is not downloaded again; a new link still is, and the
+        # recent announcement's files are reread in case one was replaced at its URL.
+        self.assertNotIn("old.xlsx", read)
+        self.assertIn("late.xlsx", read)
+        self.assertIn("new.xlsx", read)
 
 
 class NewDailySourcesTest(unittest.TestCase):

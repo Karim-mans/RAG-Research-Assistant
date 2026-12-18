@@ -1,0 +1,73 @@
+/* Research Assistant, saved answers and the shared list share the same reading column and citation viewer. Each page
+   that uses these styles imports this file itself. */
+.record form, .example, .gap, .no-answer, .diagnosis, .viewer {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 2px; padding: 16px;
+}
+.record form { gap: 12px; }
+.record label, .example-question, .publisher { font-weight: 600; }
+.record textarea, .record input {
+  background: var(--bg); color: var(--ink); border: 1px solid var(--soft); border-radius: 2px;
+  padding: 12px; font: inherit; min-width: 0; resize: vertical;
+}
+.record button {
+  border: 1px solid var(--forecast); border-radius: 2px; min-height: 44px;
+  color: var(--forecast); background: var(--panel); font-weight: 600; padding: 8px 16px;
+}
+.record button[type="submit"] { background: var(--band); color: white; min-width: 96px; }
+.record button:disabled { background: var(--bg); border-color: var(--rule); color: var(--soft); cursor: default; }
+.record button:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
+.record button.link { border: none; text-decoration: underline; }
+.record .clarify { flex-flow: row wrap; align-items: center; margin: 16px 0; }
+.clarify label { flex-basis: 100%; }
+.clarify input { flex: 1 1 12rem; }
+.steps, .waiting, .asked-about { color: var(--soft); }
+.steps, .how ol { padding-left: 24px; }
+.steps .current { color: var(--ink); font-weight: 600; }
+.example, .how { margin-top: 32px; }
+.example h2, .how h2, .gap h3, .no-answer h2 { margin: 0; }
+.how li { padding: 12px 0 12px 8px; border-top: 1px solid var(--rule); max-width: 66ch; }
+.how li::marker, .claims > li::marker { font-weight: 600; color: var(--forecast); }
+.example-question { font-size: 18px; }
+.answers { display: grid; gap: 24px; }
+.answers > * { min-width: 0; }
+.answer { font-size: 17px; }
+.claims { padding-left: 24px; margin: 0; }
+.claims > li { padding: 16px 0; }
+.claims > li + li { border-top: 1px solid var(--rule); }
+.claims p { margin: 0 0 12px; }
+.citations { list-style: none; padding: 0; font-size: 14px; color: var(--soft); }
+.citations > li + li { margin-top: 16px; }
+.citations blockquote { margin: 12px 0; padding-left: 12px; border-left: 3px solid var(--outcome);
+                        color: var(--ink); font-size: 16px; }
+.share { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.share a, .example > p a, .citations a { display: inline-flex; max-width: 100%; min-height: 44px; align-items: center; }
+.gap p, .no-answer p, .example > p:last-child { margin: 8px 0 0; }
+.record-body > .shared-answers { list-style: none; margin: 0; padding: 0; }
+.shared-answers li { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center;
+                     border-bottom: 1px solid var(--rule); padding-bottom: 12px; }
+.shared-answers a { display: flex; align-items: center; flex: 1 1 26rem; min-height: 44px; font-weight: 600; }
+.shared-answers time { font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
+
+/* Keep the question at reading width when feedback opens a comparison. */
+@media (min-width: 60rem) {
+  .record-body:has(.feedback.retry) { max-width: 1240px; }
+  .record-body:has(.feedback.retry) > :not(.answers) { max-width: 44rem; margin-inline: auto; }
+  .answers:has(.feedback.retry) { grid-template-columns: 1fr 1fr; margin-top: 24px; }
+}
+
+.viewer-backdrop { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center;
+                   padding: 16px; background: rgb(0 0 0 / 45%); }
+.viewer { width: 100%; max-width: 42rem; max-height: 85dvh; overflow: auto; color: var(--ink);
+          font-size: 16px; overscroll-behavior: contain; }
+.viewer-close { float: right; margin: 0 0 12px 12px; }
+.viewer-source { margin: 0; color: var(--soft); font-size: 14px; }
+.viewer h2 { margin: 4px 0 16px; }
+.passage { white-space: pre-wrap; }
+.passage mark { background: var(--band); color: white; padding: 0 2px; }
+.viewer-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.viewer-table td { padding: 8px; border-bottom: 1px solid var(--rule); }
+.viewer-table .cited-row td { background: var(--bg); border-left: 3px solid var(--outcome); }
+@media (max-width: 40rem) {
+  .viewer-backdrop { padding: 0; grid-template-rows: minmax(0, 1fr); }
+  .viewer { height: 100%; max-height: none; border-radius: 0; }
+}

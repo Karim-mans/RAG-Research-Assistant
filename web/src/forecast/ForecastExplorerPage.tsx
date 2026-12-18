@@ -1,19 +1,22 @@
-import { asChartEdition, unitFormat } from "./display";
-import { YearlyFigures } from "./YearlyFigures";
-import { EditionReport } from "./EditionReport";
 // The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
 // editions' forecasts drawn behind it on request. Everything comes from the ready-made forecast files
 // (docs/forecast-files.md). Only an explicit investigation or follow-up can start research.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
-import { EditionTimeline, EditionChanges } from "./EditionTimeline";
-import { AccuracyPanel } from "./AccuracyPanel";
-import { readView, resolveView, viewAddress } from "./explorerView";
-import { PointDetails } from "./PointDetails";
 import { ForecastChart } from "../chart/ForecastChart";
-import { dayName, monthName } from "../chart/model";
-import type { Edition, Outcome as ChartOutcome } from "../chart/types";
-import type { ForecastError, ForecastIndex, ForecastSeriesFile, Outcome, Scored } from "./types";
+import { monthName } from "../chart/model";
+import type { Edition } from "../chart/types";
+import { AccuracyPanel } from "./AccuracyPanel";
+import { asChartEdition, asChartOutcome, unitFormat } from "./display";
+import { EditionReport } from "./EditionReport";
+import { EditionChanges, EditionTimeline } from "./EditionTimeline";
+import { readView, resolveView, viewAddress } from "./explorerView";
+import { errorText, ForecastErrors } from "./ForecastErrors";
+import { DataStamp, RevealNote } from "./Notes";
+import { PointDetails } from "./PointDetails";
+import { ViewLink } from "./ViewLink";
+import { YearlyFigures } from "./YearlyFigures";
+import type { ForecastIndex, ForecastSeriesFile } from "./types";
 import "../chart/chart.css";
 import "./explorer.css";
 
@@ -33,6 +36,8 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   const [requested, setView] = useState(readView);
   const [file, setFile] = useState<ForecastSeriesFile | null>(null);
   const [failed, setFailed] = useState(false);
+  // A series file that cannot be read affects only that series: the controls stay so another can be chosen.
+  const [missing, setMissing] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
     load("index.json")
@@ -46,9 +51,10 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
     if (!entry) return;
     let current = true;
     setFile(null);
+    setMissing(null);
     load(entry.file)
       .then((data) => current && setFile(data as ForecastSeriesFile))
-      .catch(() => current && setFailed(true));
+      .catch(() => current && setMissing(entry.id));
     return () => {
       current = false;
     };
@@ -72,15 +78,17 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   const units = file ? unitFormat(file.series.unit) : null;
   const { from, to, overlays, revealed, point: selected } = view ?? requested;
   const range = { from: `${from}-01`, through: `${to}-12` };
+  // A new stop hides the outcomes again, as the time machine shows only what that edition knew. The comparison
+  // editions stay chosen: resolveView draws only those earlier than the stop, and the rest return on stepping forward.
   function move(edition: string) {
-    if (view) setView({ ...view, edition, revealed: false, first: false, overlays: [] });
+    if (view) setView({ ...view, edition, revealed: false, first: false, overlays: requested.overlays });
   }
   const changes = file?.changes.filter(c => c.to_edition === view?.edition && c.from_edition === previous &&
     c.period >= range.from && c.period <= range.through) ?? [];
   const outcomes = file && revealed ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
 
   return (
-    <div className="ledger">
+    <main className="ledger">
       <header className="band">
         <h1>Forecast Explorer</h1>
         <p>
@@ -88,7 +96,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
           as history, what it forecast, and how its forecasts compare with earlier ones.
         </p>
       </header>
-      <main className="chart-page">
+      <div className="chart-page">
         {failed ? (
           <p role="alert">The forecast data is not available yet. Please try again later.</p>
         ) : !index ? (
@@ -164,7 +172,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                     selected={selected} onSelect={point => setView({ ...view, point })} />
                 ) : <p>No comparison available. The previous edition lacks this series.</p>)}
                 {selected && (
-                  <PointDetails canInvestigate={index.canInvestigate} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
+                  <PointDetails canInvestigate={index.canInvestigate} format={units.format} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
                 )}
                 <YearlyFigures file={file} edition={file.editions[focus]} range={range} format={units.mean} />
                 <EditionReport key={file.series.id + view.edition} edition={file.editions[focus]} load={load} />
@@ -185,12 +193,14 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                 <DataStamp index={index} file={file} />
               </>
             ) : (
-              <p>Loading {entry?.label}…</p>
+              missing === entry?.id
+                ? <p role="alert">{entry?.label} is not available yet. Please try again later or choose another series.</p>
+                : <p>Loading {entry?.label}…</p>
             )}
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }
 
@@ -231,137 +241,5 @@ function Overlays({ editions, chosen, onChange }: { editions: Edition[]; chosen:
         ))}
       </fieldset>
     </details>
-  );
-}
-
-// Each forecast of the editions drawn that has an outcome, with its error as the file gives it: against the latest
-// outcome, and against the first-reported one where that differs. Latest observations are never scored.
-function ForecastErrors({ file, editions, range, format }: {
-  file: ForecastSeriesFile;
-  editions: string[];
-  range: { from: string; through: string };
-  format: (value: number) => string;
-}) {
-  const rows = file.errors.filter(
-    (e) => editions.includes(e.edition) && e.period >= range.from && e.period <= range.through,
-  );
-  if (rows.length === 0) {
-    return <p className="no-errors">No forecast drawn has an outcome yet. Compare with earlier editions to see how far off they were.</p>;
-  }
-  // The check behind the files guarantees every error's forecast value and outcome are present.
-  const valueOf = (edition: string, period: string) =>
-    file.editions.find((e) => e.edition === edition)!.values.find((v) => v.period === period)!.value;
-  return (
-    // Focusable so a keyboard can scroll it should it ever be wider than the page.
-    <div className="error-table" tabIndex={0} role="region" aria-label="Forecast errors">
-      <table className="forecast-errors">
-        <caption>How far off the forecasts were</caption>
-        <thead>
-          <tr>
-            <th scope="col">Edition</th>
-            <th scope="col">Target month</th>
-            <th scope="col">Months ahead</th>
-            <th scope="col">Forecast</th>
-            <th scope="col">What happened</th>
-            <th scope="col">Error (forecast minus outcome)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => {
-            const outcome = asChartOutcome(file.outcomes.find((o) => o.period === row.period)!);
-            const first = outcome.firstReported;
-            return (
-              <tr key={`${row.edition} ${row.period}`}>
-                <th scope="row">{`${monthName(row.edition)} edition`}</th>
-                <td data-label="Target month">{monthName(row.period)}</td>
-                <td data-label="Months ahead">{row.horizon}</td>
-                <td data-label="Forecast">{format(valueOf(row.edition, row.period))}</td>
-                <td data-label="What happened">
-                  {`${format(outcome.value)}, ${monthName(outcome.edition)} edition`}
-                  {first && `; first reported ${format(first.value)}, ${monthName(first.edition)} edition`}
-                </td>
-                <td data-label="Error">{errorText(row, file, format)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/** The error against the latest outcome, and against the first-reported one where that outcome differs. */
-function errorText(error: ForecastError, file: ForecastSeriesFile, format: (value: number) => string) {
-  const outcome = asChartOutcome(file.outcomes.find((o) => o.period === error.period)!);
-  const latest = signedError(error.latest, format);
-  return outcome.firstReported ? `${latest}; against first reported ${signedError(error.first_reported, format)}` : latest;
-}
-
-// Says in words which edition each shown outcome comes from, so the red line is labelled without hovering.
-function RevealNote({ outcomes, observed }: { outcomes: ChartOutcome[]; observed: boolean }) {
-  const editions = [...new Set(outcomes.map((o) => o.edition))].sort().map((e) => monthName(e));
-  const recorded = editions.length === 1
-    ? `the ${editions[0]} edition records it`
-    : `the newest edition to record it gives it (${editions[0]} to ${editions[editions.length - 1]})`;
-  const corrected = outcomes.filter((o) => o.firstReported).length;
-  return (
-    <p className="reveal-note">
-      {editions.length > 0 && `What happened is each month as ${recorded}.`}
-      {corrected > 0 && ` ${corrected === 1 ? "One month was" : `${corrected} months were`} first reported with another value; a forecast of such a month is scored against both.`}
-      {observed && " Latest observations from EIA’s data API are provisional and are not scored."}
-    </p>
-  );
-}
-
-/** "+$0.13 (+3.4%)": forecast minus outcome, positive when the forecast was too high. */
-function signedError(scored: Scored, format: (value: number) => string) {
-  const sign = scored.error > 0 ? "+" : scored.error < 0 ? "−" : "";
-  const share = scored.percentage_error === null ? "" : ` (${sign}${Math.abs(scored.percentage_error).toFixed(1)}%)`;
-  return `${sign}${format(Math.abs(scored.error))}${share}`;
-}
-
-// The latest outcome, with the first-reported one where it differs by more than a rewrite of the same value's last
-// digits (the files' own tolerance for an unchanged value, docs/forecast-files.md).
-function asChartOutcome(outcome: Outcome): ChartOutcome {
-  const { latest, first_reported: first } = outcome;
-  const differs = Math.abs(first.value - latest.value) > 1e-7 * Math.abs(latest.value);
-  return {
-    month: outcome.period,
-    value: latest.value,
-    edition: latest.edition,
-    ...(differs ? { firstReported: { value: first.value, edition: first.edition } } : {}),
-  };
-}
-
-function DataStamp({ index, file }: { index: ForecastIndex; file: ForecastSeriesFile }) {
-  const newest = index.editions.find((e) => e.edition === file.updated.edition);
-  const edition = file.updated.edition ? ` from the ${monthName(file.updated.edition)} edition` : "";
-  const released = newest ? ` (released ${dayName(newest.released_on)})` : "";
-  return (
-    <p className="data-stamp">
-      {`Data built ${dayName(index.built_at.slice(0, 10))}, ${index.built_at.slice(11, 16)} UTC,${edition}${released}.`}
-    </p>
-  );
-}
-
-function ViewLink({ address }: { address: string }) {
-  const [copied, setCopied] = useState<boolean | null>(null);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  }
-  return (
-    <div className="view-link">
-      <button type="button" onClick={copy}>Copy view link</button>
-      {copied !== null && (
-        <span role="status">
-          {copied ? "Link copied." : <>Copy manually using <a href={address}>Link to this view</a>.</>}
-        </span>
-      )}
-    </div>
   );
 }

@@ -3,6 +3,7 @@ import { App } from "./App";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
 import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
+import { HowItWorksPage } from "./HowItWorksPage";
 import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
 import { PrivacyPage } from "./PrivacyPage";
@@ -27,7 +28,7 @@ function Unbuilt({ title }: { title: string }) {
 const NEW_PAGES: Record<string, ReactNode> = {
   "/home": <Unbuilt title="Home" />,
   "/latest": <LatestPage />,
-  "/how-it-works": <Unbuilt title="How It Works" />,
+  "/how-it-works": <HowItWorksPage />,
 };
 
 // The page for a path. Paths with no page, and pages not switched on, show the Research Assistant, as before.

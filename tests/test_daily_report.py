@@ -33,6 +33,10 @@ FAILED = record("failed", [{"step": "collect", "outcome": "failed",
                            {"step": "embed", "outcome": "not run"}])
 CAPPED = record("capped", [{"step": "collect", "outcome": "ok", "detail": ADDED},
                            {"step": "embed", "outcome": "capped", "error": "Ingestion's daily spend cap is reached."}])
+PARTIAL = record("partial", [{"step": "collect", "outcome": "partial", "detail": ADDED,
+                              "error": "Collecting ofgem failed: HTTPError: 403"},
+                             {"step": "switch", "outcome": "ok", "detail": {}}],
+                 coverage={"eia_news": {"latest_release": "2026-12-13", "collected_through": "2026-12-14"}})
 # A status this module does not know (a later ticket's) still alerts, from the step that did not end ok.
 BLOCKED = record("blocked", [{"step": "check", "outcome": "blocked", "error": "CheckFailed: passage_count fell"}])
 
@@ -71,6 +75,14 @@ class ReportTest(unittest.TestCase):
         self.assertIn("embed", subject)
         self.assertIn("spend cap is reached", body)
         self.assertIn("$0.0031", body)
+
+    def test_a_partial_run_alerts_and_says_the_new_index_is_served(self):
+        report.report(PARTIAL, self.sender, self.store)
+        [(subject, body)] = self.sender.sent
+        self.assertIn("partial at collect", subject)
+        self.assertIn("Collecting ofgem failed", body)
+        self.assertIn("The new index is served", body)
+        self.assertNotIn("previous index is still served", body)
 
     def test_any_status_other_than_succeeded_sends_one_email(self):
         report.report(BLOCKED, self.sender, self.store)

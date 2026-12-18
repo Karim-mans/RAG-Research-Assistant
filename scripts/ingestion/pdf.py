@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 from .storage import ROOT
 
 PAGE_TEXT_VERSION = "native-v1"
+# Pages that needed OCR were left as their native text (the server); a later run that may OCR prepares them again.
+OCR_DEFERRED_VERSION = PAGE_TEXT_VERSION + "-ocr-deferred"
 
 
 @lru_cache(maxsize=3)

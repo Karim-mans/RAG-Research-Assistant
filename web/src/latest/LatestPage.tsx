@@ -96,12 +96,12 @@ export function LatestPage() {
   const docs = useFeed<Documents>("documents.json", "new-documents/1", "publishers", "collected_on");
   const today = new Date().toISOString().slice(0, 10);
   return (
-    <div className="ledger latest">
+    <main className="ledger latest">
       <header className="band">
         <h1>Latest changes</h1>
         <p>Compare EIA outlooks and read the releases added to the archive overnight.</p>
       </header>
-      <main className="chart-page">
+      <div className="chart-page">
         <div className="jump"><a href="#moves">Forecast changes</a><a href="#documents">New documents</a></div>
         <section id="moves">
           <h2>Forecast changes</h2>
@@ -134,7 +134,7 @@ export function LatestPage() {
             ))}
           </>}
         </section>
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }

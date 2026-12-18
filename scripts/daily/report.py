@@ -89,7 +89,10 @@ def alert(record):
     if "dollars" in spend:
         lines.append(f"Spent: ${spend['dollars']:.4f} (earlier today ${spend.get('spent_earlier_today', 0):.4f}, "
                      f"cap ${spend.get('cap', 0):.2f})")
-    lines.append("The previous index is still served.")
+    if record["status"] == "partial":
+        lines.append("The new index is served; the part named above was not updated and is retried by the next run.")
+    else:
+        lines.append("The previous index is still served.")
     return subject, "\n".join(lines)
 
 
