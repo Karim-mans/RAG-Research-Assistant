@@ -686,6 +686,13 @@ class SearchToolTests(unittest.TestCase):
         tools.search_archive(self.config, Search(query="follow-up"))
         self.assertEqual(self.calls[-1][1:], ("Compare A with B?", True))
 
+    def test_a_publisher_with_no_documents_is_not_offered_as_a_valid_search(self):
+        # EIA's data API is credited in the public index but holds observations, not passages: it cannot be searched.
+        self.config["configurable"]["research_context"].publishers = frozenset({"boe_database", "eia_api", "fed"})
+        result = tools.search_archive(self.config, Search(query="Bank Rate", source_id="boe"))
+        self.assertEqual(result.message, "This index does not serve boe. Valid source_id values: boe_database, fed.")
+        self.assertEqual(self.calls, [])
+
     def test_a_single_search_passes_the_request_and_the_runs_flag(self):
         result = tools.search_archive(self.config, Search(query="prices", source_id="bls", reference_months=["2025-03"]))
         self.assertEqual(self.calls, [(SearchRequest("prices", "bls", ("2025-03",)), "Compare A with B?", False)])

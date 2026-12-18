@@ -12,6 +12,7 @@ from scripts.retrieval.index import serves
 from scripts.retrieval.keyword import open_catalog
 from scripts.retrieval.reader import Reader
 from scripts.retrieval.search import SearchRequest, evidence_record, shown_passages
+from scripts.sources.publishers import SOURCE_IDS
 
 from .citations import cite
 from .objects import Finish, Plan, Read, Search, WorkbookCells
@@ -67,9 +68,11 @@ def search_archive(config, request):
     key = f"search-{ctx.run.retrievals}"
     if request.source_id and not serves(ctx.publishers, request.source_id):
         # The publisher enum lists every archive publisher; the public index leaves some out (boe, but not
-        # boe_database), and a search there would otherwise come back empty without saying why.
+        # boe_database), and a search there would otherwise come back empty without saying why. Only publishers with
+        # documents are named: the index also credits EIA's data API, whose observations are never searched.
         return EvidenceResult("Search needs a different publisher.", message=(
-            f"This index does not serve {request.source_id}. Valid source_id values: {', '.join(sorted(ctx.publishers))}."))
+            f"This index does not serve {request.source_id}. Valid source_id values: "
+            f"{', '.join(sorted(p for p in ctx.publishers if p in SOURCE_IDS))}."))
     try:
         shown = shown_passages(ctx.collection, SearchRequest(request.query, request.source_id,
                                                              tuple(request.reference_months)),

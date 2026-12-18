@@ -166,7 +166,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   <input type="checkbox" checked={revealed} onChange={e => setView({ ...view, revealed: e.target.checked, first: false })} />
                   Reveal what happened
                 </label>
-                {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} />}
+                {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} seriesId={file.series.id} />}
                 {previous && (file.editions.some(e => e.edition === previous) ? (
                   <EditionChanges previous={previous} changes={changes} unit={file.series.unit}
                     selected={selected} onSelect={point => setView({ ...view, point })} />
