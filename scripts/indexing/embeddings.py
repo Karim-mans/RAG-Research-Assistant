@@ -91,7 +91,7 @@ def index_passages(collection, records, before_embedding=None):
             collection.upsert(
                 ids=[record.id for record in changed],
                 documents=[record.text for record in changed],
-                metadatas=[record.metadata for record in changed],
+                metadatas=[replacing(stored_metadata.get(record.id), record.metadata) for record in changed],
             )
         added += len(changed)
         skipped += len(batch) - len(changed)

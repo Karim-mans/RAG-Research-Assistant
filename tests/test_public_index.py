@@ -1,4 +1,5 @@
 from contextlib import closing
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ import chromadb
 import numpy as np
 from chromadb.config import Settings
 
+from scripts.indexing.embeddings import index_passages
 from scripts.indexing.public import build_public_index, matching_collection
 from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages, save_corpus
 from scripts.retrieval.index import INDEXES, serves
@@ -189,6 +191,18 @@ class BuildPublicIndexTests(unittest.TestCase):
         _, logged, public, full = self.rebuilt(edit)
         self.assertEqual(logged, {"ons:1:h:1": 1})
         self.assertEqual(public["ons:1:h:1"][1:], full["ons:1:h:1"][1:])  # or every later build would rewrite it
+
+    def test_a_key_dropped_by_the_export_along_with_a_text_change_leaves_both_collections(self):
+        # The whole path: the export's new record is embedded into the full collection, then copied.
+        old = self.RECORDS[0]
+        new = replace(old, text="UK consumer prices rose 3.1 percent.",
+                      metadata={key: value for key, value in old.metadata.items() if key != "published_on"})
+        counts, logged, public, full = self.rebuilt(lambda full: index_passages(full, [new]),
+                                                    [new, *self.RECORDS[1:]])
+        self.assertNotIn("published_on", full[new.id][2])
+        self.assertNotIn("published_on", public[new.id][2])
+        self.assertEqual(public[new.id][1], "UK consumer prices rose 3.1 percent.")
+        self.assertEqual((logged, counts["vectors_written"]), ({new.id: 1}, 1))
 
     def test_a_slightly_different_embedding_of_the_same_text_is_written(self):
         def embed_again(full):

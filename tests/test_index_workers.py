@@ -6,6 +6,8 @@ import subprocess
 import sys
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 
 # Each entry point that opens the index, in a fresh process, as it starts.
@@ -44,6 +46,11 @@ class IndexWorkersTest(unittest.TestCase):
         # Chroma sometimes starts a thread or two besides its workers: one worker gained 1 or 2 threads, eight 8 or 9.
         eight = int(run_in_new_process(WRITE, RAYON_NUM_THREADS="8"))
         self.assertGreaterEqual(eight - int(run_in_new_process(WRITE)), 4)
+
+    def test_the_server_fixes_one_worker_whatever_its_environment_says(self):
+        # The daily run uses the API's service, so this covers both. A literal, not "${RAYON_NUM_THREADS:-1}".
+        service = yaml.safe_load((ROOT / "deploy/compose.yaml").read_text())["services"]["api"]
+        self.assertEqual(service["environment"].get("RAYON_NUM_THREADS"), "1")
 
 
 if __name__ == "__main__":
