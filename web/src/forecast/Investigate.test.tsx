@@ -114,6 +114,21 @@ test("checked figures are shown as the Explorer formats them", async () => {
   }
 });
 
+test("a realisation of size zero is still offered for investigation", async () => {
+  // March 2026: forecast in the March edition and recorded at exactly the same value in April.
+  const march = series.editions.find(e => e.edition === "2026-03")!.values.find(v => v.period === "2026-03")!.value;
+  const zero = { ...series,
+    editions: series.editions.map(e => e.edition !== "2026-04" ? e : {
+      ...e, values: e.values.map(v => v.period === "2026-03" ? { ...v, value: march } : v) }),
+    changes: series.changes.map(c => c.period === "2026-03" && c.to_edition === "2026-04" ? { ...c, size: 0 } : c) };
+  const request = open("point=2026-03", true, false, zero);
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  const post = request.mock.calls.find(([, options]) => options?.method === "POST")!;
+  const body = JSON.parse(String(post[1]?.body));
+  expect(body).toMatchObject({ kind: "realisation", target_period: "2026-03", from_edition: "2026-03", to_edition: "2026-04" });
+  expect(body.expected_cells.map((c: { value: number }) => c.value)).toEqual([march, march]);
+});
+
 test("older servers leave point details available without a dead button", async () => {
   open("point=2026-04", false);
   await screen.findByRole("region", { name: "Point details" });
