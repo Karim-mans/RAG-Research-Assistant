@@ -12,7 +12,8 @@
 4. excluded_publishers: no passage belongs to a publisher the source registry keeps out of the public index.
 
 They read the corpus and the keyword index only, so they cost nothing. The bundle step then checks that the Chroma
-collection holds exactly the corpus's passages, so a vector cannot bring back what these checks keep out.
+collection holds exactly the corpus's passages, so a vector cannot bring back what these checks keep out. The same step of the
+daily run then samples the vector search (`vector_search.py`).
 """
 
 from contextlib import closing

@@ -51,6 +51,7 @@ from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_c
                                    is_stale, take_writer_lock, writer_lock)
 from scripts.daily.growth import check_growth
 from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
+from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
@@ -221,8 +222,12 @@ class Steps:
         """Raise CheckFailed, naming the check, unless the new public index is fit to replace the served one."""
         served = None  # nothing to compare with before the first index is served
         if bundle.status(self.paths.bundle_root)["current"]:
-            served = bundle.served(self.paths.bundle_root).corpus
-        return check_index(self.built(), served, registry=self.registry, searches=self.sanity_searches)
+            served = bundle.served(self.paths.bundle_root)
+        found = check_index(self.built(), served and served.corpus, registry=self.registry,
+                            searches=self.sanity_searches)
+        self.close_chroma()  # the check opens one index at a time
+        found["vector_search"], problem = check_vector_search(self.built(), served, seed=self.version)
+        return Partial(found, problem) if problem else found
 
     @property
     def staging(self):
