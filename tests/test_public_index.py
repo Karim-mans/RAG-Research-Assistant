@@ -92,7 +92,7 @@ class BuildPublicIndexTests(unittest.TestCase):
             root = Path(tmp)
             full_corpus = corpus_path(root / "archive.sqlite3")
             _, full, public, public_corpus, public_keywords, counts = self.build(root)
-            self.assertEqual(counts, {"kept": 3, "left_out": 2})
+            self.assertEqual(counts, {"kept": 3, "left_out": 2, "vectors_written": 3})
 
             with closing(open_corpus(full_corpus)) as db:
                 expected = [p for p in read_passages(db) if p.metadata["source_id"] != "boe"]
@@ -133,11 +133,45 @@ class BuildPublicIndexTests(unittest.TestCase):
         client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
         public = matching_collection(client, full, "public", WordCounts())
         public.add(ids=["boe:2:h:1"], documents=["left over from an older build"])
+        written = []
         for _ in range(2):
             counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, corpus_path(root / "public.sqlite3"),
                                         keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
+            written.append(counts.pop("vectors_written"))
         self.assertEqual(counts, {"kept": 3, "left_out": 2})
+        self.assertEqual(written, [3, 0])  # a repeated build writes no vector it already holds
         self.assertEqual(sorted(public.get(include=[])["ids"]), ["eia_news:3:h:1", "ons:1:h:1", "ons:4:h:1"])
+
+    def test_a_rebuild_writes_only_new_changed_or_re_embedded_passages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, full, public, public_corpus, public_keywords, _ = self.build(root)
+            self.assertEqual(public.count(), 3)
+            # A re-embedded passage, a passage whose metadata changed, and one whose text changed; one stays as it is.
+            vector = full.get(ids=["ons:1:h:1"], include=["embeddings"])["embeddings"][0]
+            full.update(ids=["ons:1:h:1"], embeddings=[[-value for value in vector]])
+            full.update(ids=["ons:4:h:1"], metadatas=[{**full.get(ids=["ons:4:h:1"])["metadatas"][0], "title": "New"}])
+            full.update(ids=["eia_news:3:h:1"], documents=["Henry Hub natural gas spot prices averaged 3.61 dollars."])
+            writes = []
+            real_upsert = public.upsert
+            def recorded(**rows):
+                writes.extend(rows["ids"])
+                return real_upsert(**rows)
+            public.upsert = recorded
+            counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
+                                        public, {"ons", "eia_news"})
+            self.assertEqual(sorted(writes), ["eia_news:3:h:1", "ons:1:h:1", "ons:4:h:1"])
+            self.assertEqual(counts["vectors_written"], 3)
+            writes.clear()
+            counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
+                                        public, {"ons", "eia_news"})
+            self.assertEqual((writes, counts["vectors_written"]), ([], 0))
+            copied = public.get(ids=["ons:1:h:1", "ons:4:h:1", "eia_news:3:h:1"],
+                                include=["embeddings", "documents", "metadatas"])
+            held = dict(zip(copied["ids"], zip(copied["embeddings"], copied["documents"], copied["metadatas"])))
+            self.assertTrue(np.allclose(held["ons:1:h:1"][0], [-value for value in vector], rtol=0, atol=1e-6))
+            self.assertEqual(held["ons:4:h:1"][2]["title"], "New")
+            self.assertIn("3.61 dollars", held["eia_news:3:h:1"][1])
 
     def test_a_failed_rebuild_still_removes_vectors_of_a_publisher_no_longer_public(self):
         with tempfile.TemporaryDirectory() as tmp:

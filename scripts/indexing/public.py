@@ -13,6 +13,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 from filelock import FileLock
+import numpy as np
 
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import build_keyword_index
@@ -52,19 +53,44 @@ def public_corpus(full: Path, destination: Path, allowed: set[str]) -> dict:
 def copy_vectors(full, public, ids: list[str], batch_size=1000):
     """Copy each passage's stored vector, text and metadata from the full collection: nothing is embedded again.
 
-    A passage left over from an earlier build that is no longer wanted is removed.
+    A passage left over from an earlier build that is no longer wanted is removed. A passage the public collection
+    already holds exactly as the full collection does is not written again: rewriting unchanged vectors every night
+    makes Chroma replay updates to existing vectors alongside inserts of new ones, and that replay can leave a new
+    vector unreachable by search (the bundle check's "does not find a stored vector"). New passages, re-embedded
+    vectors and changed text or metadata are still written.
     """
     wanted = set(ids)
     stale = [key for key in public.get(include=[])["ids"] if key not in wanted]
     for batch in batched(stale, batch_size):
         public.delete(ids=list(batch))
+    written = 0
     for batch in batched(ids, batch_size):
         rows = full.get(ids=list(batch), include=["embeddings", "documents", "metadatas"])
         if len(rows["ids"]) != len(batch):
             missing = sorted(set(batch) - set(rows["ids"]))
             raise ValueError(f"{len(missing)} passages have no vector in the full collection, such as {missing[0]}.")
-        public.upsert(ids=rows["ids"], embeddings=rows["embeddings"], documents=rows["documents"],
-                      metadatas=rows["metadatas"])
+        held = public.get(ids=list(batch), include=["embeddings", "documents", "metadatas"])
+        held = {key: (vector, text, meta) for key, vector, text, meta in
+                zip(held["ids"], held["embeddings"], held["documents"], held["metadatas"], strict=True)}
+        changed = [i for i, key in enumerate(rows["ids"]) if not _same(held.get(key), rows, i)]
+        if changed:
+            public.upsert(ids=[rows["ids"][i] for i in changed],
+                          embeddings=[rows["embeddings"][i] for i in changed],
+                          documents=[rows["documents"][i] for i in changed],
+                          metadatas=[rows["metadatas"][i] for i in changed])
+            written += len(changed)
+    return written
+
+
+def _same(held, rows, i):
+    """Whether the public collection already holds row i of the full collection exactly: vector, text, metadata."""
+    if held is None:
+        return False
+    vector, text, meta = held
+    # Chroma's cosine store rescales a vector on insert, so a copy may differ from the full collection's in the last
+    # float32 bit; a re-embedded passage differs by far more.
+    return text == rows["documents"][i] and meta == rows["metadatas"][i] and \
+        np.allclose(vector, rows["embeddings"][i], rtol=0, atol=1e-6)
 
 
 # Fixed when a collection is created; ef_search can be changed later.
@@ -103,5 +129,5 @@ def build_public_index(full_corpus: Path, full_collection, corpus: Path, keyword
     build_keyword_index(keywords, corpus)
     with closing(open_corpus(corpus)) as db:
         ids = [row[0] for row in db.execute("SELECT id FROM passages ORDER BY position")]
-    copy_vectors(full_collection, collection, ids)
+    counts["vectors_written"] = copy_vectors(full_collection, collection, ids)
     return counts

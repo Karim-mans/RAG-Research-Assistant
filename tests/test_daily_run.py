@@ -922,6 +922,10 @@ class AttachmentDailyTest(unittest.TestCase):
         files["late.xlsx"] = stream.getvalue()
         overlap = collect(date(2026, 11, 26))
         self.assertEqual(overlap["status"], "succeeded", overlap["steps"])
+        # Only the new file's passage is written to the public collection: rewriting the unchanged ones made Chroma
+        # replay updates beside the insert, which could leave the new vector unreachable by search.
+        public = next(step for step in overlap["steps"] if step["step"] == "public_index")
+        self.assertEqual(public["detail"]["vectors_written"], 1, public)
         with closing(sqlite3.connect(self.paths.archive)) as db:
             self.assertIsNone(db.execute("SELECT published_on FROM document_metadata "
                                          "WHERE canonical_url LIKE '%late.xlsx'").fetchone()[0])
