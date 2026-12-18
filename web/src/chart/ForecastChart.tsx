@@ -228,7 +228,11 @@ export function ForecastChart({
           {edition.lastHistory && shown(edition.lastHistory) && (
             <>
               <line className="edition-marker" x1={xOf(edition.lastHistory)} x2={xOf(edition.lastHistory)} y1={0} y2={innerHeight} />
-              <text className="edition-label" x={xOf(edition.lastHistory) + 6} y={innerHeight - 8}>
+              {/* To the marker's left when it stands near the right edge, where the name would be cut off. */}
+              <text className="edition-label" y={innerHeight - 8}
+                {...(xOf(edition.lastHistory) > innerWidth - 120
+                  ? { x: xOf(edition.lastHistory) - 6, textAnchor: "end" }
+                  : { x: xOf(edition.lastHistory) + 6 })}>
                 {narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`}
               </text>
             </>
