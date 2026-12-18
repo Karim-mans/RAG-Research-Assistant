@@ -1,3 +1,4 @@
+import "./research.css";
 import { useState } from "react";
 import { CitationViewer } from "./CitationViewer";
 import type { Answer, Citation } from "./types";
