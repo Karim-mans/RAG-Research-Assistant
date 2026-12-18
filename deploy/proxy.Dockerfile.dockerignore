@@ -4,4 +4,3 @@
 web/node_modules/
 web/dist/
 !deploy/Caddyfile
-!README.md

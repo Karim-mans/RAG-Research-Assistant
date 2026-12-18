@@ -1,3 +1,4 @@
+import "./research.css";
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSharedAnswers } from "./api";

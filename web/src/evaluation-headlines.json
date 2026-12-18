@@ -1,0 +1,4 @@
+{
+  "Whole assistant": "Release split, three repeats of 20 questions: 51 of 60 final answers passed",
+  "Retrieval": "Reranked top five: nDCG@5 0.660, Hit@5 0.833"
+}

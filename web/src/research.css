@@ -1,4 +1,5 @@
-/* Research Assistant and saved answers share the same reading column and citation viewer. */
+/* Research Assistant, saved answers and the shared list share the same reading column and citation viewer. Each page
+   that uses these styles imports this file itself. */
 .record form, .example, .gap, .no-answer, .diagnosis, .viewer {
   background: var(--panel); border: 1px solid var(--rule); border-radius: 2px; padding: 16px;
 }

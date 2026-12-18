@@ -190,7 +190,7 @@ push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless t
 
 # What the images are built from (deploy/*.Dockerfile), and the server files: a change anywhere else (evals, docs,
 # tests) leaves the site as it is.
-SITE_FILES=(api scripts web deploy README.md sources.json pyproject.toml uv.lock
+SITE_FILES=(api scripts web deploy sources.json pyproject.toml uv.lock
             evals/__init__.py evals/answer_quality/__init__.py evals/answer_quality/files.py)
 
 images() {

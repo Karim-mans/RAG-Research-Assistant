@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { render, screen, within } from "@testing-library/react";
 import { HowItWorksPage } from "./HowItWorksPage";
+import results from "./evaluation-headlines.json";
 
 test("readers can trace both paths and check the published results without a live API", () => {
   render(<HowItWorksPage />);
   const page = within(screen.getByRole("main"));
+  expect(page.getByRole("heading", { level: 1, name: "How It Works" })).toBeVisible();
   expect(page.getByRole("img", { name: /publishers.*charts.*answers/i })).toBeVisible();
   const repo = "https://github.com/Karim-mans/RAG-Research-Assistant";
   for (const [name, href] of [
@@ -13,12 +15,28 @@ test("readers can trace both paths and check the published results without a liv
   ]) {
     expect(page.getByRole("link", { name })).toHaveAttribute("href", href);
   }
+  for (const result of Object.values(results)) expect(page.getByText(result)).toBeVisible();
+});
+
+test("a second attempt is described as following a visitor's report, not an automatic review", () => {
+  render(<HowItWorksPage />);
+  const page = within(screen.getByRole("main"));
+  expect(page.getByText(/If you mark an answer as wrong and say why/)).toBeVisible();
+  expect(page.queryByText(/If review flags a problem/)).toBeNull();
+});
+
+// The page shows its scores from evaluation-headlines.json, so the site never rebuilds for a README edit. This keeps
+// the README's "Latest result" cells and that file the same.
+test("the published scores match the README's evaluation table", () => {
   const readme = readFileSync("../README.md", "utf8");
-  const table = readme.split("## Evaluation\n")[1].split("\n\n").find(block => block.includes("Latest result"))!;
-  const [header, , ...rows] = table.split("\n");
-  const result = header.split("|").findIndex(cell => cell.trim() === "Latest result");
-  for (const name of ["Whole assistant", "Retrieval"]) {
-    const row = rows.find(line => line.startsWith(`| ${name} |`))!;
-    expect(page.getByText(row.split("|")[result].trim())).toBeVisible();
+  const section = readme.split(/^## Evaluation\s*$/m)[1]?.split(/^## /m)[0] ?? "";
+  const lines = section.split("\n");
+  const columns = lines.find(line => line.startsWith("| Evaluation |"))?.split("|").map(cell => cell.trim()) ?? [];
+  const at = columns.indexOf("Latest result");
+  expect(at).toBeGreaterThan(0);
+  for (const [name, result] of Object.entries(results)) {
+    const rows = lines.filter(line => line.startsWith(`| ${name} |`));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].split("|").map(cell => cell.trim())[at]).toBe(result);
   }
 });

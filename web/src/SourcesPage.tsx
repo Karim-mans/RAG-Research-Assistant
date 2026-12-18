@@ -50,13 +50,22 @@ function longDate(date: string) {
   });
 }
 
+// The run's status in plain words; the API's names (blocked, capped) are the daily run's own terms.
+const RUN_STATUS: Record<string, string> = {
+  succeeded: "Nightly update finished",
+  failed: "Nightly update failed",
+  capped: "Nightly update stopped at its spending limit",
+  blocked: "Nightly update did not run",
+  interrupted: "Nightly update was interrupted",
+};
+
 function Update({ run }: { run: SourcesResponse["last_run"] }) {
   if (!run) return <p role="status">No nightly update recorded yet.</p>;
   const finish = new Date(run.finished_at ?? "");
   const clock = finish.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
   return (
     <section role="status" className="source-update">
-      <strong>Nightly update {run.status}</strong>
+      <strong>{RUN_STATUS[run.status] ?? "Nightly update status unknown"}</strong>
       {Number.isNaN(finish.getTime()) ? <span>Finish time unavailable</span> :
         <time dateTime={run.finished_at ?? undefined}>{longDate(finish.toISOString())} at {clock} UTC</time>}
       <p>“Checked through” shows how far collection reached on a successful update. A publisher may have no newer releases.</p>

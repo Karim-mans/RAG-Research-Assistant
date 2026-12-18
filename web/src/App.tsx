@@ -1,3 +1,4 @@
+import "./research.css";
 import { RecordPage } from "./RecordPage";
 import { useState, type FormEvent } from "react";
 import { askQuestion, continueAsk, followRun, type Asked } from "./api";

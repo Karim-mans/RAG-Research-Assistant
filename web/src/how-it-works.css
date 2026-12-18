@@ -1,4 +1,4 @@
-.method { max-width: 72rem; padding: 24px var(--gutter) 48px; }
+.method { max-width: 72rem; margin: 0 auto; padding: 24px var(--gutter) 48px; }
 .method section { max-width: 68ch; padding: 16px 0; border-bottom: 1px solid var(--rule); }
 .method h2 { font-size: 20px; font-weight: 600; margin: 0 0 12px; }
 .method p, .method dl { margin: 12px 0; }

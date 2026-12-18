@@ -81,13 +81,18 @@ test("no recorded run or collection date is distinct from a successful update", 
   expect(screen.getByRole("listitem")).toHaveTextContent("Checked through: none yet");
 });
 
-test.each(["succeeded", "blocked", "interrupted", "capped"])("reports a %s run without guessing publisher coverage", async status => {
+test.each([
+  ["succeeded", "Nightly update finished"],
+  ["blocked", "Nightly update did not run"],
+  ["interrupted", "Nightly update was interrupted"],
+  ["capped", "Nightly update stopped at its spending limit"],
+])("reports a %s run in plain words without guessing publisher coverage", async (status, said) => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, {
     last_run: { day: "2026-12-15", finished_at: "2026-12-15T04:10:00Z", status },
     sources: [ons],
   })));
   render(<SourcesPage />);
-  expect(await screen.findByText("Nightly update " + status)).toBeVisible();
+  expect(await screen.findByText(said)).toBeVisible();
   expect(screen.getByRole("listitem")).toHaveTextContent("Checked through: none yet");
 });
 
