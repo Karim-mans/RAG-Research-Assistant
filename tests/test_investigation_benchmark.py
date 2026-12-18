@@ -7,7 +7,7 @@ import unittest.mock
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from evals.assistant.investigations import run_case, score_case
+from evals.assistant.investigations import run_case, score_case, summarize
 from evals.assistant.leakage import Catalog, Recorder, leaks, unrecorded
 from scripts.forecasts import build_forecast_values
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, write_saved_runs
@@ -112,6 +112,13 @@ class RecorderTest(unittest.TestCase):
         self.assertIsNone(state)
         self.assertEqual(recorder.lookups(["run-a"])["run-a"][0]["refs"], ["P2205.page-6.1", "P2211.1"])
 
+    def test_refs_the_models_wrote_themselves_are_not_taken_as_shown(self):
+        # The run's trace repeats its tool arguments, and the diagnosis is a tool result too.
+        trace = ("get_run_trace", {"tool_calls": [{"args": {"ref": "P9999.1"}}]})
+        diagnosis = ("Diagnosis", {"summary": "P2205.page-6.1 could not be opened."})
+        recorder, _ = self.investigate(FakeInvestigator(trace, self.FOUND, diagnosis))
+        self.assertEqual([r["tool"] for r in recorder.lookups(["run-a"])["run-a"]], ["search_archive"])
+
     def test_a_refused_lookup_showed_nothing(self):
         # The reply repeats the ref the investigator asked for, without the document.
         refused = ("inspect_chunk", {"source_location": "P2205.page-6.1", "status": "after_cutoff"})
@@ -156,17 +163,17 @@ class ScoreCaseTest(unittest.TestCase):
         row = score_case(EXPLAINED, {"run_id": "a", "review": {"metrics": {}}}, {"a": answered("a", ["P2209.page-3.2"])},
                          {}, CATALOG, judge(0.9))
         self.assertEqual({k: row[k] for k in ("passed", "correctness", "evidence_cited", "evidence_seen",
-                                              "misleading_cited", "gap_stated", "leaks", "investigated")},
+                                              "misleading_cited", "says_unexplained", "leaks", "investigated")},
                          {"passed": True, "correctness": 0.9, "evidence_cited": 1.0, "evidence_seen": 1.0,
-                          "misleading_cited": [], "gap_stated": False, "leaks": [], "investigated": False})
+                          "misleading_cited": [], "says_unexplained": False, "leaks": [], "investigated": False})
 
     def test_an_unexplained_change_passes_only_when_the_answer_says_so(self):
-        refusal = score_case(GAP, {"run_id": "a", "review": {}}, {"a": refused("a")}, {}, CATALOG, judge(0.8))
+        refusal = score_case(GAP, {"run_id": "a", "review": {}}, {"a": refused("a")}, {}, CATALOG, judge(0.0))
         invented = score_case(GAP, {"run_id": "b", "review": {}}, {"b": answered("b", ["P2211.page-15.3"])}, {},
                               CATALOG, judge(0.8))
         stated = score_case(GAP, {"run_id": "c", "review": {}},
                             {"c": answered("c", ["P2209.page-3.2"], gap="No report says why.")}, {}, CATALOG, judge(0.8))
-        self.assertEqual([(r["passed"], r["gap_stated"], r["evidence_cited"]) for r in (refusal, invented, stated)],
+        self.assertEqual([(r["passed"], r["says_unexplained"], r["evidence_cited"]) for r in (refusal, invented, stated)],
                          [(True, True, None), (False, False, None), (True, True, None)])
         self.assertEqual(invented["misleading_cited"], ["P2211.page-15.3"])
 
@@ -201,6 +208,14 @@ class ScoreCaseTest(unittest.TestCase):
         row = score_case(EXPLAINED, result, {"a": answered("a", ["P2209.page-3.2"]), "failed retry": None}, {"a": []},
                          CATALOG, judge(0.9))
         self.assertEqual((row["passed"], row["leaks"], row["unrecorded"]), (False, [], ["run failed retry"]))
+
+    def test_a_case_whose_grading_fails_keeps_its_leakage_check(self):
+        def broken():
+            raise TimeoutError("judge")
+        row = score_case(EXPLAINED, {"run_id": "a", "review": {}},
+                         {"a": answered("a", ["P2209.page-3.2"], refs=("P2205.page-6.1",))}, {}, CATALOG, broken)
+        self.assertEqual((row["error"], [leak["item"] for leak in row["leaks"]]), ("TimeoutError", ["P2205.page-6.1"]))
+        self.assertEqual((summarize([row])["errors"], summarize([row])["cases_with_leaks"]), (1, 1))
 
 
 GAS = {**EXPLAINED, "id": "gas", "series_id": "NGHHUUS", "target_period": "2026-04", "from_edition": "2026-03",

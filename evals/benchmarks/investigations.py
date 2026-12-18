@@ -117,9 +117,14 @@ def read_passages(corpus, ids):
     return found
 
 
+def edition_releases(archive):
+    """Each STEO edition's release date, from the archive."""
+    return {w["edition"]: w["released_on"] for w in one_per_edition(steo_workbooks(archive))}
+
+
 def check_all(cases, corpus, archive):
     """Every problem with the cases, read from the passage corpus and an archive holding the forecast values."""
-    editions = {w["edition"]: w["released_on"] for w in one_per_edition(steo_workbooks(archive))}
+    editions = edition_releases(archive)
     values = read_values(archive)
     passages = read_passages(corpus, set().union(*(cited_passages(case) for case in cases)))
     return [problem for case in cases for problem in check_case(case, editions, values, passages)]

@@ -144,16 +144,16 @@ Each result also says whether the reference facts reached the model, which separ
 
 ## Evaluate investigations of forecast changes
 
-The [investigation evaluation](../evals/assistant/investigations.py) runs the 17 [investigation cases](../evals/benchmarks/README.md#investigation-cases) through the full `rag_assistant` graph. Each run gets what the API gives an investigation: the prepared question, the two checked figures, and the cutoff both as the search limit and as the day the run takes as today. The API only answers; this also reviews, investigates and retries, so that every path a document can take to a model is checked.
+The [investigation evaluation](../evals/assistant/investigations.py) runs the 17 [investigation cases](../evals/benchmarks/README.md#investigation-cases) through the full `rag_assistant` graph. Each run gets what the API gives an investigation: the prepared question, the two checked figures, and the cutoff both as the search limit and as the day the run takes as today. The API only answers; this also reviews, investigates and retries, so that those paths are checked too. Follow-up questions about a change are not run.
 
 A case passes when all of these hold:
 
 - The final answer is correct against the reference explanation (the correctness rubric, at 0.7).
 - Nothing given to a model is dated after the cutoff.
 - Everything given to a model was recorded, so the check could read it.
-- For a change the archive cannot explain, the answer says so, with a refusal or a stated evidence gap.
+- For a change the archive cannot explain, the answer says so with an evidence gap. A refusal also counts as correct there, without the judge, since it invents no cause.
 
-The leakage check ([`leakage.py`](../evals/assistant/leakage.py)) covers the candidates sent to the reranker, the passages shown to the research agent in every attempt (a discarded retry included), the handed-in figures, what the investigator's tools returned, and each run's own cutoff. It takes dates from the passage corpus and the archive, not from the saved run. An undated or unknown passage counts as a leak. A run or investigation that left no record, such as a retry that raised, is listed under `unrecorded`: the case does not pass, but it is not counted as a leak.
+The leakage check ([`leakage.py`](../evals/assistant/leakage.py)) covers the candidates sent to the reranker, the passages shown to the research agent in every attempt (a discarded retry included), the checked figures, what the investigator's archive lookups returned, and each run's own cutoff. It takes dates from the passage corpus and the archive, not from the saved run. An undated or unknown passage counts as a leak. A run or investigation that left no record, such as a retry that raised, is listed under `unrecorded`: the case does not pass, but it is not counted as a leak.
 
 ```sh
 uv run python -m evals.assistant.investigations --archive PATH

@@ -8,7 +8,7 @@ checked against the passage corpus's own publication dates, not the dates the ru
 - research: every passage the research agent was shown, in the first run and in a retry (also a retry whose answer
   was discarded, since the model still read it). The review's judges read these same passages
 - figures: every checked figure handed in, by its edition's release date in the archive
-- investigator: every passage in the results of the investigator's tools
+- investigator: every document the investigator's archive lookups returned
 
 An undated passage, or one the corpus does not hold, counts as a leak: a search limited to a cutoff leaves undated
 documents out, so a run that was shown one was not kept to it. What was never recorded, such as a retry that raised,
@@ -25,6 +25,9 @@ from scripts.retrieval import refs
 
 # Statuses of an investigator lookup that returned no document; its reply only repeats the ref it was asked for.
 NOTHING_SHOWN = ("after_cutoff", "not_found", "not_served", "unknown")
+# Tool results that only repeat the investigated run, whose passages are checked on their own, or the diagnosis. They
+# hold refs the models wrote themselves, which are not documents anyone was shown.
+NOT_LOOKUPS = ("get_run_trace", "get_search_trace", "get_model_context", "compare_runs", "Diagnosis")
 
 
 @dataclass(frozen=True)
@@ -65,10 +68,10 @@ def unrecorded(runs, lookups):
             + [f"investigation of {run_id}" for run_id, results in lookups.items() if results is None])
 
 
-def _late(cutoff, run_id, path, found, catalog):
+def _late(cutoff, run_id, path, shown, catalog):
     """A leak for each ref, once, whose snapshot is not dated on or before the cutoff."""
     late = []
-    for ref in dict.fromkeys(found):
+    for ref in dict.fromkeys(shown):
         parsed = refs.parse(ref)
         published = catalog.published.get(parsed.snapshot_id) if parsed else None
         if published is None or published > cutoff:
@@ -77,7 +80,7 @@ def _late(cutoff, run_id, path, found, catalog):
 
 
 class Recorder:
-    """The investigator agent, keeping the passage refs in every tool result each investigation was given.
+    """The investigator agent, keeping the passage refs each investigation's archive lookups returned.
 
     The saved investigation keeps only its diagnosis, so the benchmark runs the graph with this in the investigator's
     place to see what its lookups returned. It streams the agent's states, so an investigation that fails keeps what
@@ -91,7 +94,8 @@ class Recorder:
         run_id = next(iter(config["configurable"]["investigator_exports"]))
         for latest in self.agent.stream(state, config=config, stream_mode="values"):
             self.seen[run_id] = [{"tool": message.name, "refs": _shown_refs(message.text)}
-                                 for message in latest["messages"] if isinstance(message, ToolMessage)]
+                                 for message in latest["messages"]
+                                 if isinstance(message, ToolMessage) and message.name not in NOT_LOOKUPS]
         return latest  # the last state is what invoke would return
 
     def lookups(self, investigated):
