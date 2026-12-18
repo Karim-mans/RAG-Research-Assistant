@@ -767,11 +767,28 @@ class AttachmentDailyTest(unittest.TestCase):
             self.assertEqual(stream.stream.getvalue(), report)
             return parsed_tables(pages[0])
 
-        with patch.object(pdf, "parse_pdf", side_effect=convert) as extract:
+        def page_text(archive):
+            with closing(sqlite3.connect(archive)) as db:
+                return db.execute("SELECT document_json->>'$.metadata.pdf_text_version', "
+                                  "coalesce(document_json->'$.metadata.pdf_pages', document_json->'$.paragraphs') FROM snapshots WHERE url LIKE '%jan26.pdf' "
+                                  "AND document_json->>'$.metadata.pdf_text_version' IS NOT NULL").fetchone()
+
+        # The server kept the blank page's native text and marked the report for OCR, without preparing it again.
+        version, pages = page_text(self.paths.archive)
+        self.assertEqual(version, pdf.OCR_DEFERRED_VERSION)
+        self.assertNotIn("Scanned", pages)
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            self.assertEqual(ingestion_cli.prepare(db, self.paths.archive.parent, server=True), 0)
+        with patch.object(pdf, "parse_pdf", side_effect=convert) as extract, \
+                patch.object(pdf, "_ocr_page", return_value="Scanned outlook table") as ocr:
             ingestion_cli.refresh("eia_steo", None, TODAY, mac)
             ingestion_cli.refresh("eia_steo", None, TODAY, mac)
         self.assertEqual([call.kwargs for call in extract.call_args_list],
                          [{"pages": (1, 1), "ocr": False}, {"pages": (2, 2), "ocr": True}])
+        ocr.assert_called_once()
+        version, pages = page_text(mac)
+        self.assertEqual(version, pdf.PAGE_TEXT_VERSION)
+        self.assertEqual(json.loads(pages)[1], "Scanned outlook table")
         with closing(sqlite3.connect(mac)) as db:
             self.assertEqual(pdf_tables.extracted_pages(db, sha256(report).hexdigest()), {1, 2})
 
@@ -862,10 +879,13 @@ class AttachmentDailyTest(unittest.TestCase):
         with closing(sqlite3.connect(bundle.served(self.paths.bundle_root).corpus)) as db:
             self.assertIn(extra, SearchFilters("ofgem").snapshot_ids(db))
             self.assertNotIn(extra, SearchFilters("ofgem", published_through="2026-11-25").snapshot_ids(db))
-        with patch.object(pdf, "parse_pdf", side_effect=lambda stream, pages, ocr: parsed_tables(pages[0])) as parse:
+        # The Mac reads the blank pages the server left without OCR, once each, then their tables.
+        with patch.object(pdf, "parse_pdf", side_effect=lambda stream, pages, ocr: parsed_tables(pages[0])) as parse, \
+                patch.object(pdf, "_ocr_page", return_value="Scanned rates") as ocr:
             ingestion_cli.refresh("ofgem", None, TODAY, mac)
             ingestion_cli.refresh("ofgem", None, TODAY, mac)
         self.assertEqual(parse.call_count, 4)  # one native and one OCR page per report, once each
+        self.assertEqual(ocr.call_count, 2)
 
     def test_ofgem_rereads_only_recent_announcements_files_but_still_finds_new_links_on_older_ones(self):
         from openpyxl import Workbook
