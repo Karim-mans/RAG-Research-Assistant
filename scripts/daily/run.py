@@ -120,14 +120,15 @@ class Steps:
 
     spend_cap is ingestion's daily spend cap in dollars, with no default (cli.py reads it from its setting); `run`
     sets the budget from it once it holds the archive. run_store is the API's run store, where prepared explanations
-    are kept as shared answers; without one none are prepared. explanations_cap is their cap per edition in dollars,
-    and assistant answers them (run_question by default). Tests pass a fake embedder and summary client, and fake
+    are kept as shared answers; without one none are prepared. explanations=False switches their preparation off
+    while ingestion runs as usual (cli.py reads it from its own setting, off unless set to "on"). explanations_cap is
+    their cap per edition in dollars, and assistant answers them (run_question by default). Tests pass a fake embedder and summary client, and fake
     collectors through the collector modules.
     """
 
     def __init__(self, paths, *, spend_cap, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
-                 summary_client=None, sanity_searches=None, run_store=None, explanations_cap=EXPLANATIONS_CAP_USD,
-                 assistant=None):
+                 summary_client=None, sanity_searches=None, run_store=None, explanations=True,
+                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None):
         self.paths = paths
         self.spend_cap = spend_cap
         self.budget = None
@@ -138,6 +139,7 @@ class Steps:
         self.summary_client = summary_client
         self.sanity_searches = sanity_searches  # None: the fixed list in sanity_searches.json
         self.run_store = run_store
+        self.prepares_explanations = explanations
         self.explanations_cap = explanations_cap
         self.assistant = assistant
         self.version = new_version(paths, datetime.now(UTC))
@@ -250,6 +252,8 @@ class Steps:
 
     def explanations(self):
         """Prepare the staged cards' explanations. Nothing that goes wrong here stops the switch."""
+        if not self.prepares_explanations:
+            return {"skipped": "switched off (RAG_DAILY_EXPLANATIONS is not on)"}
         if self.run_store is None:
             return {"skipped": "no run store was given"}
         if not (self.staging / "forecasts" / "cards.json").is_file():

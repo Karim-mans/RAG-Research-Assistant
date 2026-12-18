@@ -34,6 +34,9 @@ from .spend import parse_cap
 
 CAP_SETTING = "INGESTION_DAILY_CAP_USD"
 EVENT_STORE_SETTING = "RAG_API_EVENT_STORE"
+# "on" lets the run prepare the Latest changes cards' explanations (paid, with their own cap per edition); anything
+# else, or unset, switches only that step off. On the server: deploy/aws/site.sh explanations-on or explanations-off.
+EXPLANATIONS_SETTING = "RAG_DAILY_EXPLANATIONS"
 # Set on the server (deploy/aws/server/daily.sh): the alert goes to this file, which the server emails.
 ALERT_FILE_SETTING = "RAG_DAILY_ALERT_FILE"
 
@@ -83,7 +86,7 @@ def main(argv=None, sender=None):
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("Set OPENAI_API_KEY: the run embeds new passages and summarizes new EIA news documents.")
     steps = Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources), spend_cap=cap,
-                  run_store=run_store())
+                  run_store=run_store(), explanations=os.getenv(EXPLANATIONS_SETTING, "").strip().lower() == "on")
     try:
         record = run(steps)
     except Busy as error:

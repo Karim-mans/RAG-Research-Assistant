@@ -9,9 +9,15 @@ explains, never to the year's figures alone.
 The spend is capped per edition, apart from ingestion's daily cap. EditionSpend keeps each edition's total in its own
 file, written before every paid call with the most that call could cost and corrected once its cost is known. So a
 night run again, a failed step or a killed run starts from what was already spent. A call that could pass the cap is
-not sent, and once one was refused nothing more is tried for that edition. The file also keeps how often each change
-failed, so a hopeless one is not bought every night, and whether a run was killed here: the server is short of memory,
-and trying again could keep every later index from being served.
+not sent, and once one was refused nothing more is tried for that edition. The most a call could cost counts one input
+token for every byte it sends (a byte-level tokenizer never makes more) and every attempt its client may make: the
+model client makes one, while Cohere's and Chroma's embedder retry twice. The file also keeps which changes were paid
+for, so an edition pays for at most MAX_EXPLANATIONS changes over all its nights, how often each change failed, so a
+hopeless one is not bought every night, and whether a run was killed here: the server is short of memory, and trying
+again could keep every later index from being served.
+
+A draft the assistant returned because a later call failed (CUT_SHORT) is not what the inputs would give: it is
+stored as failed, never linked or listed, and tried again on a later night like any other failure.
 """
 
 from contextlib import closing
@@ -22,7 +28,6 @@ from threading import Lock
 from uuid import uuid4
 
 import openai
-import tiktoken
 
 from api.answer import answer_view, listable
 from api.investigations import current_inputs, keep_explanation, run_options, saved_explanation
@@ -33,10 +38,13 @@ from scripts.forecasts.cards import investigation_key, link_explanations
 from scripts.forecasts.investigation import Change, NotInvestigable, prepare
 from scripts.gateway import openai_endpoint, reported_cost
 from scripts.indexing.embeddings import MODEL
+from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.rag_assistant.research_agent.utils.run_figures import call_cost
 from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages, usd_per_search
 
-MAX_EXPLANATIONS = 5
+MAX_EXPLANATIONS = 5  # changes an edition pays to explain, over all its nights
+# Requests a paid call may send: Cohere's client and Chroma's OpenAI embedder each retry a failed one twice.
+ATTEMPTS = 3
 MAX_FAILURES = 3  # nights a change that gives no usable answer is tried with the same inputs
 
 
@@ -58,12 +66,13 @@ class EditionSpend:
         self.by_model = {}
         self.lock = Lock()  # a run's calls may come from more than one thread
         self.capped = self.stopped = self.unreadable = None
-        self.earlier, self.failures, self.running = 0.0, {}, False
+        self.earlier, self.failures, self.explained, self.running = 0.0, {}, [], False
         if not path.exists():
             return
         try:
             saved = json.loads(path.read_text())
             self.earlier, self.failures = float(saved["dollars"]), saved.get("failures", {})
+            self.explained = list(saved.get("explained", []))
         except (OSError, ValueError, KeyError, TypeError) as error:  # unknown spend must not read as none
             self.stopped, self.unreadable = "spend unknown", f"{path} cannot be read: {type(error).__name__}"
             return
@@ -100,6 +109,17 @@ class EditionSpend:
             self.running = running
             self._save()
 
+    def may_explain(self, change):
+        """Whether this change may be paid for: it was before, or the edition has paid for fewer than the most."""
+        return change in self.explained or len(self.explained) < MAX_EXPLANATIONS
+
+    def note_explained(self, change):
+        """Record, before its first paid call, that this change is being paid for."""
+        with self.lock:
+            if change not in self.explained:
+                self.explained.append(change)
+                self._save()
+
     def count_failure(self, key):
         with self.lock:
             self.failures[key] = self.failures.get(key, 0) + 1
@@ -109,19 +129,19 @@ class EditionSpend:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         partial = self.path.with_suffix(".partial")
         partial.write_text(json.dumps({"dollars": self.earlier + self.spent, "capped": bool(self.capped),
-                                       "running": self.running, "failures": self.failures}))
+                                       "running": self.running, "failures": self.failures,
+                                       "explained": self.explained}))
         partial.replace(self.path)
 
 
 def metered_client(spend, transport=None):
-    """An OpenAI client for the run's model calls, each reserved before it is sent. It does not
-    retry: a retried call could be billed twice and counted once."""
-    encoding = tiktoken.encoding_for_model(MODEL)  # an estimate for the answer model; its own count is what is charged
+    """An OpenAI client for the run's model calls, each reserved before it is sent. It does not retry, and the hook
+    sees every request it sends, so each one sent is reserved. The input is counted as one token per byte of the
+    request, which no byte-level tokenizer exceeds; the provider's own count is what is charged."""
 
     def reserve(request):
         body = json.loads(request.content)
-        tokens = len(encoding.encode_ordinary(request.content.decode()))
-        most = price(body["model"], tokens, body["max_output_tokens"])
+        most = price(body["model"], len(request.content), body["max_output_tokens"])
         spend.reserve(body["model"], most)
         request.extensions["reserved"] = (body["model"], most)
 
@@ -144,28 +164,29 @@ def metered_client(spend, transport=None):
 def metered_reranker(spend):
     def rerank(*args, **kwargs):
         unit = usd_per_search()
-        spend.reserve(RERANK_MODEL, unit)
+        most = ATTEMPTS * unit  # one search unit for each request Cohere's client may send
+        spend.reserve(RERANK_MODEL, most)
         ranked, units = rerank_passages(*args, **kwargs)
         if units is not None:
-            spend.settle(RERANK_MODEL, unit, units * unit)
+            spend.settle(RERANK_MODEL, most, units * unit)
         return ranked, units
     return rerank
 
 
 class MeteredCollection:
-    """The public collection, its query embeddings reserved before they are sent."""
+    """The public collection, its query embeddings reserved before they are sent: a token per byte, for every attempt
+    the embedder may make. Their cost is never reported here, so the reservation stands."""
 
     def __init__(self, collection, spend):
         self.collection, self.spend = collection, spend
-        self.encoding = tiktoken.encoding_for_model(MODEL)
 
     def __getattr__(self, name):
         return getattr(self.collection, name)
 
     def query(self, **inputs):
-        tokens = sum(len(self.encoding.encode_ordinary(text)) for text in inputs.get("query_texts") or ())
+        tokens = sum(len(text.encode()) for text in inputs.get("query_texts") or ())
         if tokens:
-            self.spend.reserve(MODEL, price(MODEL, tokens))
+            self.spend.reserve(MODEL, ATTEMPTS * price(MODEL, tokens))
         return self.collection.query(**inputs)
 
 
@@ -234,6 +255,10 @@ class Explainer:
         key = "|".join(inputs.row())
         if self.spend.failures.get(key, 0) >= MAX_FAILURES:
             return "given up", None
+        change = investigation_key(requested)
+        if not self.spend.may_explain(change):
+            return "limit reached", None
+        self.spend.note_explained(change)
         try:
             outcome, ask_id = self.run(investigation, inputs)
         except Exception:
@@ -262,6 +287,10 @@ class Explainer:
         except Exception as error:
             self.store.fail(ask_id, f"{type(error).__name__}: {error}", getattr(error, "run_id", None))
             raise
+        if CUT_SHORT in (saved.trace or ()):
+            # An earlier draft, returned because a later call failed: neither linked, listed nor kept for reuse.
+            self.store.fail(ask_id, "A later call failed, so only an earlier draft was returned.", saved.run_id)
+            return "cut short", None
         keep_explanation(self.store, self.index, ask_id, saved, inputs)
         self.store.finish(ask_id, saved)
         kind = answer_view(saved)["kind"]

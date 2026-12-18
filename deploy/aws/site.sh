@@ -18,6 +18,9 @@
 #                                      site comes back on its index (down for a few minutes); spends nothing
 #   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on
 #   deploy/aws/site.sh daily-off       stop the nightly run
+#   deploy/aws/site.sh explanations-on let the nightly run prepare the Latest changes cards' explanations (paid, at
+#                                      most $0.25 per outlook edition); off until this is run
+#   deploy/aws/site.sh explanations-off stop preparing them; the rest of the nightly run is unchanged
 #   deploy/aws/site.sh grow-disk       after the stack update that enlarged the data disk, make /data use the space
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
 #   deploy/aws/site.sh status          what is published, and the server's state
@@ -390,6 +393,11 @@ daily_off() {
   on_server "Switch off the nightly run" "systemctl disable --now daily-run.timer"
 }
 
+explanations() {  # explanations on|off: read by the next nightly run (deploy/aws/server/daily.sh)
+  printf %s "$1" | put_parameter daily-explanations String
+  echo "Prepared explanations are $1 from the next nightly run."
+}
+
 case "${1:-}" in
   secrets|archive|bundle|images|restart|deploy|rollback|tunnel|status) load_outputs; "$@" ;;
   rollback-bundle) load_outputs; rollback_bundle ;;
@@ -399,5 +407,7 @@ case "${1:-}" in
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;
+  explanations-on) load_outputs; explanations on ;;
+  explanations-off) load_outputs; explanations off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac

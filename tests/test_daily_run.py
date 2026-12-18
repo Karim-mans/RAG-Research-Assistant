@@ -1099,6 +1099,24 @@ class DailyCommandTest(unittest.TestCase):
         self.assertEqual(cli.Steps.call_args.kwargs["spend_cap"], 0.20)
         started.assert_called_once()
 
+    def test_explanations_are_prepared_only_when_their_setting_is_on(self):
+        for value, expected in ((None, False), ("off", False), ("yes", False), ("on", True), (" ON ", True)):
+            with self.subTest(value=value):
+                archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "eia.sqlite3"
+                archive.write_bytes(b"")
+                environment = {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20",
+                               cli.EVENT_STORE_SETTING: str(archive.parent / "events.sqlite3")}
+                if value is not None:
+                    environment[cli.EXPLANATIONS_SETTING] = value
+                with patch.dict("os.environ", environment), patch.object(cli, "load_dotenv"), \
+                        patch.object(cli, "Steps") as steps, \
+                        patch.object(cli, "run", return_value={"version": "daily-1", "status": "succeeded",
+                                                                "steps": []}), \
+                        redirect_stdout(io.StringIO()):
+                    cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)],
+                             sender=SimpleNamespace(send=lambda subject, body: None))
+                self.assertEqual(steps.call_args.kwargs["explanations"], expected)
+
     def test_a_cap_that_is_not_a_positive_amount_refuses_to_run(self):
         for value in ("", "unlimited", "-1", "0", "nan", "inf"):
             with self.subTest(value=value):

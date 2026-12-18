@@ -124,25 +124,26 @@ class ExplanationsTest(unittest.TestCase):
 
     def test_the_editions_cap_holds_across_nights_and_the_index_still_switches(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)
-        # Room for five searches: two explanations, and the third stops at its second search.
+        # Each search reserves three attempts (0.0075) and settles at one unit, so three searches fit: one
+        # explanation, and the second stops at its second search.
         record = self.night(Assistant(), explanations_cap=0.0125)
         self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
-        self.assertEqual(self.rerank.call_count, 5)
+        self.assertEqual(self.rerank.call_count, 3)
         detail = step(record, "explanations")["detail"]
         self.assertEqual([c["outcome"] for c in detail["cards"]],
-                         ["prepared", "prepared", "cap reached", "cap reached", "cap reached"])
-        self.assertEqual([bool(c["explanation_ref"]) for c in self.cards()[:5]], [True, True, False, False, False])
+                         ["prepared", "cap reached", "cap reached", "cap reached", "cap reached"])
+        self.assertEqual([bool(c["explanation_ref"]) for c in self.cards()[:5]], [True, False, False, False, False])
         # Once reached it stays reached, even with room for a small call: no nightly half-run, no second alert.
         explanations.spend_path(self.paths.archive, "2026-02").write_text('{"dollars": 0.0099, "capped": true}')
         # Another night, or the same one again: nothing more is sent, and no second alert.
         record = self.night(Assistant(), explanations_cap=0.0125)
-        self.assertEqual(self.rerank.call_count, 5)
+        self.assertEqual(self.rerank.call_count, 3)
         self.assertEqual(record["status"], "succeeded")
-        self.assertEqual([bool(c["explanation_ref"]) for c in self.cards()[:5]], [True, True, False, False, False])
+        self.assertEqual([bool(c["explanation_ref"]) for c in self.cards()[:5]], [True, False, False, False, False])
         # A new edition has a cap of its own.
         self.workbook("2026-03", "2026-03-10", [130.] * 36)
         self.night(Assistant(), explanations_cap=0.0125)
-        self.assertEqual(self.rerank.call_count, 10)
+        self.assertEqual(self.rerank.call_count, 6)
 
     def test_a_run_killed_mid_call_has_that_call_counted_by_the_next(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
@@ -153,7 +154,9 @@ class ExplanationsTest(unittest.TestCase):
         again = Assistant()
         record = self.night(again)
         detail = step(record, "explanations")["detail"]
-        self.assertEqual((record["status"], detail["spent_earlier"], again.calls), ("succeeded", SEARCH_USD, []))
+        # The killed search was never settled, so all three attempts it could have made stay counted.
+        self.assertEqual((record["status"], detail["spent_earlier"], again.calls),
+                         ("succeeded", 3 * SEARCH_USD, []))
         self.assertEqual({c["outcome"] for c in detail["cards"]}, {"an earlier run was killed"})
 
     def test_a_failed_investigation_is_recorded_retried_and_never_stops_the_switch(self):
@@ -212,6 +215,53 @@ class ExplanationsTest(unittest.TestCase):
         self.night(third)
         self.assertEqual(third.calls, [])
 
+    def test_a_cited_draft_returned_because_a_later_call_failed_is_never_linked_or_listed(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        record = self.night(Assistant(replace(in_scope(cited_run()), trace=[CUT_SHORT])))
+        self.assertEqual([c["outcome"] for c in step(record, "explanations")["detail"]["cards"]], ["cut short"] * 2)
+        self.assertEqual([c["explanation_ref"] for c in self.cards()], [None, None])
+        self.assertEqual(self.api().get("/api/answers").json()["answers"], [])
+        # Not kept for reuse either: the next night pays for a whole run.
+        second = Assistant()
+        self.night(second)
+        self.assertEqual(len(second.calls), 2)
+        self.assertTrue(all(c["explanation_ref"] for c in self.cards()))
+
+    def test_an_edition_never_pays_for_more_than_five_changes_across_nights(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        # Five other changes of this edition were paid for on earlier nights (the cards can change as history
+        # arrives); tonight's two new ones are not bought.
+        explanations.spend_path(self.paths.archive, "2026-02").parent.mkdir(parents=True, exist_ok=True)
+        explanations.spend_path(self.paths.archive, "2026-02").write_text(json.dumps(
+            {"dollars": 0.05, "capped": False, "running": False, "failures": {},
+             "explained": [f"earlier-{n}" for n in range(5)]}))
+        assistant = Assistant()
+        record = self.night(assistant)
+        self.assertEqual(assistant.calls, [])
+        self.assertEqual([c["outcome"] for c in step(record, "explanations")["detail"]["cards"]],
+                         ["limit reached"] * 2)
+        self.assertEqual(record["status"], "succeeded")
+
+    def test_a_change_already_paid_for_may_be_paid_for_again_within_the_five(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant(citation_failure_run()))
+        saved = json.loads(explanations.spend_path(self.paths.archive, "2026-02").read_text())
+        self.assertEqual(len(saved["explained"]), 2)
+        saved["explained"] += [f"earlier-{n}" for n in range(3)]
+        explanations.spend_path(self.paths.archive, "2026-02").write_text(json.dumps(saved))
+        again = Assistant()
+        self.night(again)
+        self.assertEqual(len(again.calls), 2)  # the same two changes, tried again, are still among the five
+
+    def test_explanations_can_be_switched_off_apart_from_ingestion(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        assistant = Assistant()
+        record = self.night(assistant, explanations=False)
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual(assistant.calls, [])
+        self.assertIn("switched off", step(record, "explanations")["detail"]["skipped"])
+        self.assertEqual(record["steps"][-1]["outcome"], "ok")
+
 
 class MeteredCallsTest(unittest.TestCase):
     """The clients an investigation pays through: refused before sending once a call could pass the cap."""
@@ -266,3 +316,32 @@ class MeteredCallsTest(unittest.TestCase):
                          scope_check=explanations.own_question)
         self.assertEqual((self.sent, spend.spent, spend.capped), ([], 0, True))
         collection.query.assert_not_called()
+
+    def test_a_model_call_reserves_at_least_one_token_for_every_byte_it_sends(self):
+        spend = self.spend(0.25)
+        reserved = []
+        original = spend.reserve
+        spend.reserve = lambda model, most: (reserved.append(most), original(model, most))[1]
+        self.ask(self.client(spend))
+        # A byte-level tokenizer never makes more tokens than bytes, so this is never below the real count.
+        self.assertEqual(reserved, [explanations.price("gpt-6-luna", len(self.sent[0].content), 4000)])
+
+    def test_a_search_reserves_every_attempt_its_client_may_retry(self):
+        unit = explanations.usd_per_search()
+        spend = self.spend(2 * unit)  # room for two attempts, but Cohere's client may make three
+        with patch("scripts.daily.explanations.rerank_passages", return_value=(["P1.1"], 1)) as rerank:
+            with self.assertRaises(CapReached):
+                explanations.metered_reranker(spend)("query", {"P1.1": "text"}, top_n=1)
+        rerank.assert_not_called()
+        spend = self.spend(3 * unit)
+        with patch("scripts.daily.explanations.rerank_passages", return_value=(["P1.1"], 1)):
+            explanations.metered_reranker(spend)("query", {"P1.1": "text"}, top_n=1)
+        self.assertAlmostEqual(spend.spent, unit)  # settled at what was billed
+
+    def test_a_query_embedding_reserves_every_attempt_its_client_may_retry(self):
+        spend = self.spend(0.25)
+        reserved = []
+        original = spend.reserve
+        spend.reserve = lambda model, most: (reserved.append(most), original(model, most))[1]
+        explanations.MeteredCollection(Mock(), spend).query(query_texts=["Henry Hub"], n_results=5)
+        self.assertEqual(reserved, [explanations.ATTEMPTS * explanations.price(explanations.MODEL, len(b"Henry Hub"))])
