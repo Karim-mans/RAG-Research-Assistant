@@ -48,7 +48,7 @@ Every chart colour reaches at least 3:1 against both the page and a panel, the m
 
 ## Components
 
-- **Navigation bar.** Site name on the left, tabs on the right; the current tab is marked with `aria-current="page"` and a 3 px `--band` underline. Below 1060 px the tabs collapse behind a "Menu" button that opens a full-width list; the button carries `aria-expanded` and `aria-controls`, Escape closes the list and returns focus to the button, and choosing a tab closes it. Tabs for unfinished pages are not shown. The dashboard stays out of the navigation.
+- **Navigation bar.** Site name on the left, tabs on the right; the current tab is marked with `aria-current="page"` and a 3 px `--band` underline. Below 1180 px the tabs collapse behind a "Menu" button that opens a full-width list; nothing in the bar wraps, so its height holds while fonts load and late tabs appear; the button carries `aria-expanded` and `aria-controls`, Escape closes the list and returns focus to the button, and choosing a tab closes it. Tabs for unfinished pages are not shown. The dashboard stays out of the navigation.
 - **Headline band.** Full-width `--band` field holding the page title and one-paragraph lede. One per page, at the top.
 - **Panel.** `--panel` ground, 1 px `--rule` border, 2 px corners, 16 px padding.
 - **Step list.** For a story told in order (the featured change): numbered buttons in a row on desktop, stacked on phones; the active step has a 1 px `--band` border (`--focus` at night).

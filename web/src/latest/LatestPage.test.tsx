@@ -25,12 +25,13 @@ const cited = () => stream(["progress", { step: "start" }], ["progress", { step:
   ["end", { status: "finished", kind: "answer" }]);
 
 function openPage(ref: string | null, result: object = { id: "saved", reused: true }, status = 200,
-  events: () => Response = cited, shown: object = card) {
+  events: () => Response = cited, shown: object = card, found: string | null = null) {
   const request = vi.fn(async (url: string, _options?: RequestInit) => {
     if (url.endsWith("cards.json")) return Response.json({
       format: "steo-cards/1", built_at: today + "T03:00:00Z", cards: [{ ...shown, explanation_ref: ref }],
     }, { headers: { "X-Investigations": "available" } });
     if (url.endsWith("documents.json")) return new Response(null, { status: 404 });
+    if (url === "/api/investigations/saved") return Response.json({ id: found });
     if (url === "/api/investigations") return Response.json(result, { status });
     if (url.endsWith("/events")) return events();
     if (url === "/api/answers/saved") return Response.json(answer);
@@ -63,11 +64,18 @@ test.each([true, false])("explicit click says it uses a question, sends the card
   expect(await screen.findByText("Demand rose.")).toBeVisible();
   expect(screen.getByText("January 2027 revision")).toBeVisible();
   expect(screen.getByRole("link", { name: /full investigation/ })).toHaveAttribute("href", "/answers/saved");
-  const posts = request.mock.calls.filter(([, init]) => init?.method === "POST");
+  const posts = request.mock.calls.filter(([url, init]) => init?.method === "POST" && !url.endsWith("/saved"));
   expect(posts).toHaveLength(1);
   // The card's own figures go with the request, so the server turns it away if the archive now differs.
   expect(JSON.parse(String(posts[0][1]?.body))).toEqual(investigation);
   expect(screen.queryByLabelText("Follow-up question")).toBeNull();
+});
+
+test("a card without a prepared explanation shows one a visitor has already saved, with no button", async () => {
+  const request = openPage(null, undefined, 200, undefined, card, "saved");
+  expect(await screen.findByText("Demand rose.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
+  expect(request.mock.calls.some(([url]) => url === "/api/investigations")).toBe(false);
 });
 
 test("a live investigation shows its progress steps", async () => {

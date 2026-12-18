@@ -75,6 +75,28 @@ test("on a phone the point's tooltip never covers the outcome's label", () => {
   vi.unstubAllGlobals();
 });
 
+// The older edition's value against a newer one of 3, on the Explorer's chart and on a card's, which is much lower.
+test.each([380, 182].flatMap((height) => [3.5, 3.1, 2.7, 1.8].map((older) => [height, older])))(
+  "a point's tooltip leaves both editions' points in view (chart %i px high, older value %f)", (height, older) => {
+    onPhone();
+    const points = (value: number) => ["2026-01", "2026-02", "2026-03"].map((month) => ({ month, value, cell: "A1" }));
+    const editions = [
+      { ...HENRY_HUB[0], id: "2026-01", name: "January 2026", lastHistory: "2026-01", points: points(older) },
+      { ...HENRY_HUB[0], id: "2026-02", name: "February 2026", lastHistory: "2026-01", points: points(3) },
+    ];
+    const { container } = render(<ForecastChart editions={editions} focus={1} overlays={[0]} showOutcome={false}
+      height={height} unit="dollars per million Btu" selected="2026-03" onSelect={() => {}} />);
+    const tip = container.querySelector(".tooltip")!;
+    const [left, top] = tip.getAttribute("transform")!.match(/[-\d.]+/g)!.map(Number);
+    const rect = tip.querySelector("rect")!;
+    const tipBox = { left, top, right: left + Number(rect.getAttribute("width")), bottom: top + Number(rect.getAttribute("height")) };
+    for (const line of ["path.earlier", "path.forecast"]) {
+      const [x, y] = container.querySelector(line)!.getAttribute("d")!.match(/[-\d.]+/g)!.map(Number).slice(-2);
+      expect(overlap(tipBox, { left: x - 3, right: x + 3, top: y - 3, bottom: y + 3 }), line).toBe(false);
+    }
+    vi.unstubAllGlobals();
+  });
+
 test("in the newest edition the outcome line is not hidden under the history it repeats", () => {
   const { container } = render(chart(HENRY_HUB.length - 1, null));
   expect(container.querySelector("path.outcome")).toBeInTheDocument();

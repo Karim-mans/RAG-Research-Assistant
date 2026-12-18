@@ -192,6 +192,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(failed_cards["status"], "partial")
         self.assertEqual(failed_cards["steps"][-1]["outcome"], "ok")
         self.assertEqual(self.api().get(cards_url).json()["cards"], [])
+        self.assertEqual(self.api().get(url).content, original.content)
         stage = bundle.stage
 
         def corrupt(index, staging):

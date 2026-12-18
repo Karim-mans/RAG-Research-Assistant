@@ -12,12 +12,16 @@ const NEWER = "apr26_base.xlsx · 2tab!AL8";
 const TITLE = "Why did the December 2027 Henry Hub forecast change between the March and April 2026 outlooks?";
 const CUTOFF = "Using documents up to 7 April 2026";
 
-/** A visitor of their own, offline, whose paid requests are noted. */
+/** A visitor of their own, offline, whose requests that could start a run are noted: looking for a saved explanation
+ * never does. */
 async function visit(page: Page, info: TestInfo, visitor: number) {
   await page.setExtraHTTPHeaders({ "X-Forwarded-For": `10.1.${info.project.name === "phone" ? 2 : 1}.${visitor}` });
   await page.context().route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.abort());
   const sent: string[] = [];
-  page.on("request", request => { if (request.method() === "POST") sent.push(new URL(request.url()).pathname); });
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (request.method() === "POST" && !pathname.endsWith("/saved")) sent.push(pathname);
+  });
   return sent;
 }
 
@@ -64,7 +68,7 @@ test("a card leads to its comparison, its cells, its explanation, a follow-up an
   await inquiry.getByRole("button", { name: "Ask follow-up" }).click();
   await expect(link).not.toHaveAttribute("href", prepared!);
   // The look for a saved explanation starts nothing; only the follow-up runs.
-  expect(sent).toEqual(["/api/investigations/saved", "/api/investigations/follow-up"]);
+  expect(sent).toEqual(["/api/investigations/follow-up"]);
   await inquiry.getByRole("button", { name: "Copy link" }).click();
   await expect(inquiry.getByText("Link copied.")).toBeVisible();
   await fits(page);
