@@ -109,6 +109,14 @@ class McpSearchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.structured_content, {"passages": [], "notes": [
                 f"This archive has no publisher {publisher!r}. Valid source_id values: eia_news, bls, ofgem."]})
 
+    async def test_a_publisher_with_no_documents_is_not_offered_as_a_valid_search(self):
+        # EIA's data API is credited in the public index but holds observations, not passages.
+        self.index = replace(self.index, publishers=self.index.publishers | {"eia_api"})
+        self.search = archive_search(self.index, self.collection, reranker=PretendReranker(ORDER))
+        result = await self.call(query="gas storage", source_id="eia_api")
+        self.assertEqual(result.structured_content["notes"], [
+            "This archive has no publisher 'eia_api'. Valid source_id values: eia_news, bls, ofgem."])
+
     async def test_an_over_long_query_is_refused_with_a_clear_message_before_any_paid_call(self):
         reranker = PretendReranker(ORDER)
         self.search = archive_search(self.index, self.collection, reranker=reranker)

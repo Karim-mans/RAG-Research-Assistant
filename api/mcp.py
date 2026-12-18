@@ -26,6 +26,7 @@ from scripts.retrieval.reader import NoPassage, NotServed, Reader
 from scripts.retrieval.rerank import rerank_passages
 from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
+from scripts.sources.publishers import SOURCE_IDS
 from scripts.sources.registry import REGISTRY, missing_licence_fields, sources
 
 from .sources import source_list
@@ -113,9 +114,11 @@ def archive_search(index, collection, *, reranker=rerank_passages, registry=REGI
         # The search module declines these too, but as an error; checked here so the call counts as screened.
         if has_instruction_override(query):
             raise Refused("screened", DECLINED)
-        if source_id and not serves(publishers, source_id):
+        # Only publishers with documents can be searched: the index also credits EIA's data API, which holds none.
+        if source_id and (source_id not in SOURCE_IDS or not serves(publishers, source_id)):
+            valid = ", ".join(i for i in entries if i in SOURCE_IDS and serves(publishers, i))
             return SearchResults(passages=[], notes=[f"This archive has no publisher {source_id!r}. "
-                                                     f"Valid source_id values: {', '.join(i for i in entries if serves(publishers, i))}."])
+                                                     f"Valid source_id values: {valid}."])
         # A caller sends a search, not its question, so each search is ranked on its own query.
         # The agent searches with queries it wrote from a screened question; a caller's query arrives unscreened, so it
         # is screened here, before the embedding and rerank calls send it out.

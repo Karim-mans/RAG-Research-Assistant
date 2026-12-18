@@ -186,7 +186,7 @@
           "format": "JSON",
           "url": "https://api.eia.gov/v2/",
           "authentication": "Free key (EIA_API_KEY)",
-          "verification": "Documentation read 2026-12-18; not yet called with a key",
+          "verification": "Called with a key 2026-12-18: all three series returned with the expected names and units; storage matches EIA's weekly report",
           "usage": "Request a route's data with one series facet and a date range, at most 5,000 rows."
         }
       ]

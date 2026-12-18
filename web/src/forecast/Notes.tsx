@@ -1,9 +1,11 @@
 import { dayName, monthName } from "../chart/model";
 import type { Outcome as ChartOutcome } from "../chart/types";
 import type { ForecastIndex, ForecastSeriesFile } from "./types";
+import { OBSERVATION_SCOPE } from "./observations";
 
 // Says in words which edition each shown outcome comes from, so the red line is labelled without hovering.
-export function RevealNote({ outcomes, observed }: { outcomes: ChartOutcome[]; observed: boolean }) {
+export function RevealNote({ outcomes, observed, seriesId }: { outcomes: ChartOutcome[]; observed: boolean; seriesId?: string }) {
+  const scope = seriesId ? OBSERVATION_SCOPE[seriesId] : undefined;
   const editions = [...new Set(outcomes.map((o) => o.edition))].sort().map((e) => monthName(e));
   const recorded = editions.length === 1
     ? `the ${editions[0]} edition records it`
@@ -14,6 +16,7 @@ export function RevealNote({ outcomes, observed }: { outcomes: ChartOutcome[]; o
       {editions.length > 0 && `What happened is each month as ${recorded}.`}
       {corrected > 0 && ` ${corrected === 1 ? "One month was" : `${corrected} months were`} first reported with another value; a forecast of such a month is scored against both.`}
       {observed && " Latest observations from EIA’s data API are provisional and are not scored."}
+      {observed && scope && ` ${scope.note}`}
     </p>
   );
 }

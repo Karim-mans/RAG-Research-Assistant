@@ -379,6 +379,19 @@ test("point details distinguish provisional observations from workbook outcomes"
   expect(panel).not.toHaveTextContent("Forecast minus outcome");
 });
 
+test("weekly storage observations say they cover the Lower 48 states, not the outlook's US total", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Working natural gas in storage, end of month");
+  await chart();
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  expect(document.querySelector(".reveal-note")).toHaveTextContent("covers the Lower 48 states");
+  await userEvent.click(screen.getByRole("button", { name: /^April 2026: .*forecast/ }));
+  const panel = screen.getByRole("region", { name: "Point details" });
+  expect(screen.getByText(/Provisional observations ·/)).toHaveTextContent("Lower 48 states");
+  expect(panel).toHaveTextContent("the US total, about 1% higher");
+});
+
 test("the timeline rewinds without hindsight and shows the next edition's three kinds of change", async () => {
   render(<ForecastExplorerPage load={fromFixtures} />);
   await chart();

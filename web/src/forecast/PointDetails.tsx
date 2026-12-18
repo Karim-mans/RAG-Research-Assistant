@@ -2,6 +2,7 @@ import { dayName, monthName } from "../chart/model";
 import { figure, outcomeDiffers } from "./display";
 import type { ForecastSeriesFile, Scored, SeriesEdition } from "./types";
 import { Investigate } from "./Investigate";
+import { OBSERVATION_SCOPE } from "./observations";
 
 type Props = {
   canInvestigate?: boolean;
@@ -21,6 +22,7 @@ export function PointDetails({ file, format, month, focus, overlays, revealed, c
   const comparisons = file.editions.filter(e => overlays.includes(e.edition) &&
     (!e.history_through || month >= e.history_through));
   const observations = revealed ? file.latest_observations.filter(o => o.date.startsWith(month)) : [];
+  const scope = OBSERVATION_SCOPE[file.series.id];
   const outcome = revealed && file.outcomes.find(o => o.period === month);
   const firstDiffers = outcome && outcomeDiffers(outcome.first_reported.value, outcome.latest.value);
   const latest = outcome && file.editions.find(e => e.edition === outcome.latest.edition);
@@ -67,7 +69,11 @@ export function PointDetails({ file, format, month, focus, overlays, revealed, c
         file={file} month={month} focus={focus} comparisons={comparisons} revealed={revealed} />}
       {observations.length > 0 && (
         <details className="point-source">
-          <summary>Provisional observations · {observations.length} from the EIA data API</summary>
+          <summary>
+            Provisional observations · {observations.length} from the EIA data API
+            {scope && ` · ${scope.label}`}
+          </summary>
+          {scope && <p className="observation-scope">{scope.note}</p>}
           {observations.map(o => (
             <div key={o.date}>
               <p>{dayName(o.date)} · {format(o.value)}</p>
