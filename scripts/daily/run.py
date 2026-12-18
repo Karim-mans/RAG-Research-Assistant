@@ -11,7 +11,8 @@
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public. The export stops the
    run before anything is embedded if the corpus grew far more than a release explains (`growth.py`);
 8. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
-   text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`);
+   text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`), and its
+   vector search reaches a sample of its passages (`vector_search.py`);
 9. forecasts: stage the checked Explorer files and the daily public document list under the same spend cap. If the
    Explorer files cannot be built (a workbook fails its checks, a search fails or the cap is reached), the served
    bundle's files are staged again instead, so the index still switches;
@@ -24,8 +25,9 @@
 Summaries, embeddings and report searches are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
-A run in which a source, the Explorer files or an explanation failed but the new index was served ends as partial, which alerts like
-a failure; so does one whose corpus grew enough to be worth a look. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
+A run in which a source, the Explorer files or an explanation failed, or vector search lost one or two sampled passages, but the
+new index was served ends as partial, which alerts like a failure; so does one whose corpus grew enough to be worth a look.
+Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
 previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
 failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
 outcome, what was added and, for a successful run, each publisher's coverage dates.
@@ -79,8 +81,8 @@ KEEP_BACKUPS = 7
 EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
 BACKUP_SUFFIX = "-before-daily.sqlite3"
 WAIT_POLL_SECONDS = 600  # how often a run waiting for the Mac's check-in looks again
-# Statuses whose run served its new index. Partial: a source, the Explorer files or an explanation failed, the
-# rest was published.
+# Statuses whose run served its new index. Partial: a source, the Explorer files or an explanation failed, or
+# vector search lost a passage or two; the rest was published.
 PUBLISHED = ("succeeded", "partial")
 
 
@@ -226,6 +228,7 @@ class Steps:
         found = check_index(self.built(), served and served.corpus, registry=self.registry,
                             searches=self.sanity_searches)
         self.close_chroma()  # the check opens one index at a time
+        bundle.check_vector_index(self.built())  # as the switch does, but before anything more is paid for
         found["vector_search"], problem = check_vector_search(self.built(), served, seed=self.version)
         return Partial(found, problem) if problem else found
 

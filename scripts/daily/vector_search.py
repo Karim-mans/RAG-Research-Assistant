@@ -2,8 +2,10 @@
 
 Chroma's vector index is approximate: a stored vector can be impossible to reach by search, and a few old ones are
 (docs/indexing.md). So a sample is searched for by its own vectors, and only passages newly lost count: those the
-served index finds, or does not hold with the same text. One or two lost passages send an alert after a wider sample
-has been searched; three stop the switch. Passages the served index misses as well are recorded and block nothing.
+served index finds, or does not hold. Three stop the switch. One or two widen the sample: the switch then stops only
+if three are lost and they are as large a share as three of SAMPLE, since a night that adds thousands of passages
+loses a few to the approximation alone; otherwise the index is served and an alert sent. Passages the served index
+misses as well are recorded and block nothing.
 """
 
 from contextlib import closing
@@ -15,12 +17,13 @@ import sqlite3
 
 import chromadb
 
+from scripts.deploy.bundle import FOUND_WITHIN
+
 from .checks import CheckFailed
 
 SAMPLE = 256  # new or changed passages, and as many old ones
-WIDER_SAMPLE = 1024  # of each, when the first sample lost one or two
+WIDER_SAMPLE = 1024  # more of each, when the first sample lost one or two
 BLOCKING = 3
-FOUND_WITHIN = 1e-4  # the distance a vector may be from itself, as in the bundle's check
 # One passage behind each question of the development benchmark that the public index can answer. Kept here because
 # the server's image does not hold evals/benchmarks.
 BENCHMARK_PASSAGES = Path(__file__).with_name("benchmark_passages.json")
@@ -29,29 +32,38 @@ BENCHMARK_PASSAGES = Path(__file__).with_name("benchmark_passages.json")
 def check_vector_search(new, served, *, seed):
     """Search new (a `bundle.Index`) for a sample of its passages; served is the index being served, or None.
 
-    Returns what was found and, if one or two passages were lost, a sentence for the alert; raises CheckFailed at
-    three. seed picks the sample, so each run tests other old passages.
+    Returns what was found and, if passages were lost but not enough to stop the switch, a sentence for the alert;
+    otherwise raises CheckFailed. seed picks the sample, so each run tests other old passages.
     """
-    changed, old = _passages(new.corpus, served and served.corpus)
+    changed, old = _changed_and_old(new.corpus, served.corpus if served else None)
     benchmark = [key for key in json.loads(BENCHMARK_PASSAGES.read_text()) if key in old]
     rng = random.Random(seed)
-    changed, old = _mixed(changed, rng), rng.sample(sorted(old), len(old))
+    changed, old = _publishers_in_turn(changed, rng), rng.sample(sorted(old), len(old))
 
-    lost, shared = _lost(new, served, {*changed[:SAMPLE], *old[:SAMPLE], *benchmark}, set(old))
-    tested = len({*changed[:SAMPLE], *old[:SAMPLE], *benchmark})
-    if 0 < len(lost) < BLOCKING:
-        wider = {*changed[SAMPLE:SAMPLE + WIDER_SAMPLE], *old[SAMPLE:SAMPLE + WIDER_SAMPLE]} - set(benchmark)
-        more_lost, more_shared = _lost(new, served, wider, set(old))
-        lost, shared, tested = lost + more_lost, shared + more_shared, tested + len(wider)
+    sample = {*changed[:SAMPLE], *old[:SAMPLE], *benchmark}
+    lost, already_lost = _newly_and_already_lost(new, served, sample)
+    stop = len(lost) >= BLOCKING
+    if lost and not stop:
+        wider = {*changed[SAMPLE:SAMPLE + WIDER_SAMPLE], *old[SAMPLE:SAMPLE + WIDER_SAMPLE]} - sample
+        more_lost, more_already_lost = _newly_and_already_lost(new, served, wider)
+        sample, lost, already_lost = sample | wider, lost + more_lost, already_lost + more_already_lost
+        stop = stops_the_switch(len(lost), len(sample))
+    found = {"tested": len(sample), "benchmark": len(benchmark), "lost": lost, "already_lost": already_lost}
     if not lost:
-        return {"tested": tested, "lost": [], "already_lost": shared}, None
-    message = f"vector search no longer reaches {len(lost):,} of {tested:,} passages tested: {', '.join(lost[:5])}."
-    if len(lost) >= BLOCKING:
+        return found, None
+    message = (f"vector search no longer reaches {len(lost):,} of {len(sample):,} passages tested: "
+               f"{', '.join(lost[:20])}. Keyword search still finds them. No sure repair is known (docs/indexing.md).")
+    if stop:
         raise CheckFailed("vector_search", message)
-    return {"tested": tested, "lost": lost, "already_lost": shared}, message
+    return found, message
 
 
-def _passages(corpus, served):
+def stops_the_switch(lost, tested):
+    """The rule for a widened sample: three lost, and at least the share that three of a first sample would be."""
+    return lost >= BLOCKING and lost * SAMPLE >= BLOCKING * tested
+
+
+def _changed_and_old(corpus, served):
     """The passages that are new or whose text changed since the served corpus, as {ID: publisher}, and the others'
     IDs. Compared with what is served, not with the last build, so a refused night's passages are tested again."""
     with closing(sqlite3.connect(corpus)) as db:
@@ -71,7 +83,7 @@ def _passages(corpus, served):
     return changed, old
 
 
-def _mixed(passages, rng):
+def _publishers_in_turn(passages, rng):
     """The passage IDs in random order, taking one of each publisher in turn, so a small sample holds them all."""
     publishers = {}
     for key in rng.sample(sorted(passages), len(passages)):
@@ -79,16 +91,16 @@ def _mixed(passages, rng):
     return [key for key in chain.from_iterable(zip_longest(*publishers.values())) if key is not None]
 
 
-def _lost(new, served, ids, old):
-    """The passages search misses in the new index only, and those it misses in the served one too. One index is open
-    at a time: the server cannot hold two."""
+def _newly_and_already_lost(new, served, ids):
+    """The passages search misses in the new index alone, and those it misses in the served one too. One index is
+    open at a time: the server cannot hold two."""
     missed = _missed(new, ids)
-    shared = _missed(served, [key for key in missed if key in old]) if served else []
-    return [key for key in missed if key not in shared], shared
+    already_lost = _missed(served, missed) if served else []
+    return [key for key in missed if key not in already_lost], already_lost
 
 
 def _missed(index, ids):
-    """The passages whose own vector, searched for, brings back nothing at its place."""
+    """The passages an index holds whose own vector, searched for, brings back nothing at its place."""
     if not ids:
         return []
     missed = []
@@ -96,6 +108,8 @@ def _missed(index, ids):
         collection = client.get_collection(index.collection)
         for batch in batched(sorted(ids), 128):
             rows = collection.get(ids=list(batch), include=["embeddings"])
+            if not rows["ids"]:
+                continue
             nearest = collection.query(query_embeddings=rows["embeddings"], n_results=1, include=["distances"])
             missed += [key for key, distances in zip(rows["ids"], nearest["distances"], strict=True)
                        if not distances or distances[0] > FOUND_WITHIN]

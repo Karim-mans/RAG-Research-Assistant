@@ -572,14 +572,27 @@ class DailyRunTest(unittest.TestCase):
     def test_a_lost_passage_widens_the_sample_and_two_more_stop_the_switch(self):
         self.publish(TODAY, ["Henry Hub prices rose."])
         self.cut_off(lambda collection: ["propane"])
-        texts = [f"Exports of propane rose in state {n}." for n in range(4)]
+        texts = [f"Exports of propane rose in state {n}." for n in range(4)] + ["Coal use fell."]
         with patch.object(vector_search, "SAMPLE", 1):
             record = self.publish(date(2026, 12, 15), texts)
-        self.assertIn("4 of 5 passages tested", step(record, "check")["error"])
+        self.assertIn("4 of 6 passages tested", step(record, "check")["error"])
+
+    def test_a_few_lost_among_thousands_of_new_passages_do_not_stop_the_switch(self):
+        # The audit missed 0.28% of passages with nothing wrong: 7 of 2,585. Three of a sample of 256 is 1.2%.
+        self.assertFalse(vector_search.stops_the_switch(7, 2585))
+        self.assertTrue(vector_search.stops_the_switch(40, 2585))
+        self.assertFalse(vector_search.stops_the_switch(2, 10))
+
+    def test_the_vector_the_switch_tests_is_tested_before_anything_more_is_paid_for(self):
+        self.publish(TODAY, ["Henry Hub prices rose."])
+        self.cut_off(lambda collection: ["butane"])
+        record = self.publish(date(2026, 12, 15), ["Coal use fell.", "Stocks of butane held."])  # the newest vector
+        self.assertIn("does not find a stored vector", step(record, "check").get("error", ""))
+        self.assertEqual(step(record, "explanations")["outcome"], "not run")
 
     def test_the_sample_is_bounded_and_takes_publishers_in_turn(self):
         passages = {f"ofgem:{n}": "ofgem" for n in range(500)} | {"ons:1": "ons", "fed:1": "fed"}
-        sample = vector_search._mixed(passages, random.Random(1))
+        sample = vector_search._publishers_in_turn(passages, random.Random(1))
         self.assertEqual(sorted(sample), sorted(passages))
         self.assertEqual({passages[key] for key in sample[:3]}, {"ofgem", "ons", "fed"})
 
