@@ -69,8 +69,15 @@ test("the highlight finds a quote across page markers, spaces beside a dash and 
   expect(viewer.querySelector(".passage")!.textContent).toBe(text);
 });
 
-test.each([["Rates were 3.0-1.2", "Rates were 3.0 -1.2 in May."], ["-2.5 points", "Rates were 4 - 2.5 points in May."]])(
-  "the highlight never reads a minus sign as a dash: %s", async (quote, text) => {
+test.each([
+  ["Rates were 3.0-1.2", "Rates were 3.0 -1.2 in May."],
+  ["-2.5 points", "Rates were 4 - 2.5 points in May."],
+  ["-$2.5 billion", "Costs were 4 - $2.5 billion in May."],
+  ["Energy......... 80.075 3.2", "All items less food and energy......... 80.075 3.2"],
+  ["Energy | 60.805 | 3.0", "Services less energy | 60.805 | 3.0"],
+  ["Energy 60.805 3.0", "Services less energy 60.805 3.0"],
+])(
+  "the highlight never reads a minus sign as a dash, or a row's label as the end of another's: %s", async (quote, text) => {
     const { viewer } = await open(quote, text);
     expect(viewer.querySelector("mark")).toBeNull();
   });

@@ -83,13 +83,15 @@ class QuoteCheckTests(unittest.TestCase):
 
     def test_a_space_beside_a_dash_does_not_change_a_quote(self):
         evidence = {"P1.1": source("Iraq and the UAE \u2014shut in output (2019- 2024) while demand \u2013 mostly in Asia "
-                                   "\u2013 fell. Rates were 3.0 -1.2 and 4 - 2.5 points.")}
+                                   "\u2013 fell. Rates were 3.0 -1.2 and 4 - 2.5 points, or 5-7 points; "
+                                   "costs were 4 - $2.5 billion, with a gap - $9 billion.")}
         for quote in ("the UAE\u2014shut in output", "the UAE \u2014 shut in output", "(2019\u20132024)",
                       "demand\u2014mostly in Asia\u2014fell"):
             with self.subTest(quote):
                 self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Output.", evidence), evidence["P1.1"])
         # A dash is still needed where the passage has one, and a minus sign is neither made nor lost.
-        for quote in ("the UAE shut in output", "2019 2024", "Rates were 3.0-1.2", "Rates were 3.0 - 1.2", "-2.5 points"):
+        for quote in ("the UAE shut in output", "2019 2024", "Rates were 3.0-1.2", "Rates were 3.0 - 1.2", "-2.5 points",
+                      "- 7 points", "-$2.5 billion", "gap -$9 billion"):
             with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
                 verified_source(Citation(ref="P1.1", quote=quote), "Output.", evidence)
 
@@ -101,6 +103,17 @@ class QuoteCheckTests(unittest.TestCase):
         for quote in ("we Expect inventories", "WE expect inventories", "the us average", "e expect inventories"):
             with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
                 verified_source(Citation(ref="P1.1", quote=quote), "Stocks.", evidence)
+
+    def test_a_row_quote_keeps_the_case_of_its_label(self):
+        # The label "Energy" is another row's than "Services less energy", whose end it would otherwise match.
+        table = source("CPI table\n\nServices less energy services | Relative importance / 60.805 | 12-month / 3.0\n"
+                       "Services less energy | Relative importance / 60.805 | 12-month / 3.0", evidence_type="pdf_table")
+        page = source("All items less food and energy.................. 80.075 3.2\nServices less energy 60.805 3.0")
+        for passage, quote in ((table, "Energy | Relative importance / 60.805 | 12-month / 3.0"),
+                               (page, "Energy.................. 80.075 3.2"), (page, "Energy\u2026\u2026 80.075 3.2"),
+                               (page, "Energy 60.805 3.0")):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Energy rose.", {"P1.1": passage})
 
     def test_a_quote_from_the_expanded_passage_cites_that_passage(self):
         evidence = {"P1.2": source("Refinery closures present risk."),

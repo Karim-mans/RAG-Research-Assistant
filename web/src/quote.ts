@@ -2,9 +2,9 @@
 // `quoted` in scripts/rag_assistant/research_agent/utils/citations.py): whitespace collapsed, no space before closing
 // punctuation or after an opening bracket, typographic quotes and dashes read as plain ones, the PDF extractor's U+0002
 // read as a hyphen or, between letters, as nothing, the sentence punctuation a model adds at a quote's end left out, and
-// whole words and numbers only. The page markers of a reading around a PDF passage, a space beside a dash and the case
-// of a quote's first letter are read past too. A table quote that skips cells of a row (`in_one_row`) is matched by
-// `quotedRow`.
+// whole words and numbers only. The page markers of a reading around a PDF passage, a space beside a dash and, outside a
+// table row, the case of a quote's first letter are read past too. A table quote that skips cells of a row
+// (`in_one_row`) is matched by `quotedRow`.
 
 const PDF_HYPHEN = "\x02";
 const TYPOGRAPHY: Record<string, string> = {
@@ -21,9 +21,11 @@ const NUMBER_OR_ABBREVIATION_AFTER = /^(?:[.,]\p{Nd}|\.[\p{L}\p{N}_])/u;
 
 // The page a reading around a PDF passage puts before each printed line ("PDF p. 6 · ").
 const PAGE_MARKER = /^PDF p\. \d+ · /gm;
-// A space beside a dash, except one before a minus sign ("3.0 -1.2").
-const DASH_SPACE = / ?- | -(?!\p{Nd})/gu;
-const NEGATIVE = /^-\p{Nd}/u;
+// A space beside a dash, except one before a minus sign ("3.0 -1.2", "4 -$2.5 billion").
+const DASH_SPACE = / ?- | -(?![$£€]?\.?\p{Nd})/gu;
+const NEGATIVE = /^-[$£€]?\.?\p{Nd}/u;
+// A quoted table row (cells, a dotted leader, or a line ending in figures), whose label keeps its case.
+const ROW = /\||\.{3}|(?: -?\p{Nd}+(?:,\p{Nd}{3})*(?:\.\p{Nd}+)?%?){2,}$/u;
 
 /** The text as compared, with the index in the original text of each character it keeps. */
 function comparable(text: string, joinSplitWords: boolean, dropPageMarkers = false) {
@@ -78,8 +80,8 @@ export function findQuote(text: string, quote: string): [number, number] | null 
   for (const q of firstLetterCases(wanted)) {
     for (const reading of readings) {
       // As `holds`: "4 - 2.5" closed up must not be read as holding "-2.5".
-      const found = locate(reading, q)
-        ?? (NEGATIVE.test(q) ? null : locate(closeDashes(reading), q.replace(DASH_SPACE, "-")));
+      const closed = q.replace(DASH_SPACE, "-");
+      const found = locate(reading, q) ?? (NEGATIVE.test(closed) ? null : locate(closeDashes(reading), closed));
       if (found) return found;
     }
   }
@@ -87,6 +89,7 @@ export function findQuote(text: string, quote: string): [number, number] | null 
 }
 
 function firstLetterCases(quote: string) {
+  if (ROW.test(quote)) return [quote];
   const [first, rest] = [quote[0], quote.slice(1)];
   return [quote, (first === first.toLowerCase() ? first.toUpperCase() : first.toLowerCase()) + rest];
 }

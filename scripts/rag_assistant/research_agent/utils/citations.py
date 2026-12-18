@@ -54,19 +54,23 @@ def contains(text, quote):
     return re.search(start + re.escape(quote) + end, text) is not None
 
 
-# A space beside a dash, which web extraction adds or drops ("the UAE \u2014shut in"). One before a dash that a digit
-# follows is kept: that dash is a minus sign ("3.0 -1.2").
-_DASH_SPACE = re.compile(r" ?- | -(?!\d)")
-_NEGATIVE = re.compile(r"-\d")
+# A space beside a dash, which web extraction adds or drops ("the UAE \u2014shut in"). One before a dash that an amount
+# follows is kept: that dash is a minus sign ("3.0 -1.2", "4 -$2.5 billion").
+_DASH_SPACE = re.compile(r" ?- | -(?![$£€]?\.?\d)")
+_NEGATIVE = re.compile(r"-[$£€]?\.?\d")
+# A quoted table row: cells, a dotted leader, or a line ending in figures. Its label keeps its case, since "Energy" is
+# another row than "Services less energy".
+_ROW = re.compile(r"\||\.{3}|(?: -?\d+(?:,\d{3})*(?:\.\d+)?%?){2,}$")
 
 
 def holds(text, quote):
-    """True when comparable text contains the quote, whatever the spacing beside its dashes and the case of its first
-    letter, which a model changes to fit the quote into or out of a sentence."""
+    """True when comparable text contains the quote, whatever the spacing beside its dashes and, outside a table row,
+    the case of its first letter, which a model changes to fit the quote into or out of a sentence."""
     closed = _DASH_SPACE.sub("-", text)
-    for q in (quote, quote[:1].swapcase() + quote[1:]):
+    for q in [quote] if _ROW.search(quote) else [quote, quote[:1].swapcase() + quote[1:]]:
+        closed_quote = _DASH_SPACE.sub("-", q)
         # Closing "4 - 2.5" up must not let it verify a quote of "-2.5".
-        if contains(text, q) or (not _NEGATIVE.match(q) and contains(closed, _DASH_SPACE.sub("-", q))):
+        if contains(text, q) or (not _NEGATIVE.match(closed_quote) and contains(closed, closed_quote)):
             return True
     return False
 
