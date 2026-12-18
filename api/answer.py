@@ -22,7 +22,9 @@ def answer_view(run: SavedRun) -> dict:
     claims = cited.claims if cited else []
     view = {"run_id": run.run_id, "question": run.question, "kind": _kind(run, claims),
             "claims": [], "gap": cited.gap if cited else None, "message": None,
-            "detail_kind": run.detail_kind, "detail_reply": run.detail_reply}
+            "detail_kind": run.detail_kind, "detail_reply": run.detail_reply,
+            # An investigation of a forecast change states its cutoff and the checked figures it explains.
+            "cutoff": run.cutoff, "figures": [_figure(f) for f in run.figures or ()]}
     if view["kind"] != "answer":
         # A refusal's text may end with its gap line, which the page shows on its own.
         # Refusals and out-of-scope replies have one fixed message; a declined run's own text says why, and a
@@ -32,9 +34,20 @@ def answer_view(run: SavedRun) -> dict:
     publishers = _publishers(run)
     view["claims"] = [{"statement": claim["statement"],
                        "citations": [_citation(c, cited.sources.get(c["ref"], {}), publishers)
-                                     for c in claim["citations"]]}
+                                     for c in claim["citations"]],
+                       # An investigation's claims carry a label decided by what they cite (figures.label_claims).
+                       **({"label": claim["label"]} if "label" in claim else {})}
                       for claim in claims]
     return view
+
+
+FIGURE_FIELDS = ("name", "unit", "edition", "released_on", "target_period", "value", "kind", "file_name", "sheet",
+                 "cell", "url")
+
+
+def _figure(figure):
+    """A checked figure as the page shows it: its value, edition and cell; the archive's own IDs stay in the store."""
+    return {key: figure.get(key) for key in FIGURE_FIELDS}
 
 
 def _kind(run, claims):

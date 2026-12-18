@@ -22,11 +22,9 @@ MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 NAMES = "January February March April May June July August September October November December".split()
 
 
-def steo_workbooks(db):
-    """Each saved tables workbook with its edition, release date and snapshot."""
-    snapshots = {row[0]: row[1] for row in db.execute(
-        "SELECT document_json ->> '$.metadata.document_id', max(id) FROM snapshots "
-        "WHERE document_json ->> '$.source' = 'eia_steo' GROUP BY 1")}
+def registered_workbooks(db):
+    """Each tables workbook the archive registers, with its edition, release date and URL, from the file registry
+    alone: enough to order editions without reading the snapshots."""
     for url, digest, retrieved_at, meta in db.execute(
             "SELECT url, sha256, retrieved_at, metadata_json FROM source_assets "
             "WHERE source_id = 'eia_steo' AND kind = 'workbook'"):
@@ -35,8 +33,16 @@ def steo_workbooks(db):
             continue
         meta = json.loads(meta)
         yield {"edition": meta["edition"], "released_on": meta["released_on"], "file_name": name, "url": url,
-               "retrieved_at": retrieved_at, "sha256": digest,
-               "snapshot_id": snapshots.get(file_id("eia_steo", url, digest))}
+               "retrieved_at": retrieved_at, "sha256": digest}
+
+
+def steo_workbooks(db):
+    """Each saved tables workbook with its edition, release date and snapshot."""
+    snapshots = {row[0]: row[1] for row in db.execute(
+        "SELECT document_json ->> '$.metadata.document_id', max(id) FROM snapshots "
+        "WHERE document_json ->> '$.source' = 'eia_steo' GROUP BY 1")}
+    for workbook in registered_workbooks(db):
+        yield {**workbook, "snapshot_id": snapshots.get(file_id("eia_steo", workbook["url"], workbook["sha256"]))}
 
 
 def publication_key(workbook):
@@ -61,13 +67,13 @@ def edition_chronology(db):
     """Edition chronology: the archive's editions by reference month, oldest first. This is the order EIA first
     issued them, so a re-issued edition keeps its original's place. Consecutive editions (and so every change
     between editions) and the first-reported outcome follow it."""
-    return sorted({workbook["edition"] for workbook in steo_workbooks(db)})
+    return sorted({workbook["edition"] for workbook in registered_workbooks(db)})
 
 
 def publication_chronology(db):
     """Publication chronology: the archive's editions by when their kept workbook came out (release date, then
     reference month), oldest first. The last is the newest edition, whose history gives the latest outcome."""
-    return [workbook["edition"] for workbook in one_per_edition(steo_workbooks(db))]
+    return [workbook["edition"] for workbook in one_per_edition(registered_workbooks(db))]
 
 
 def next_month(period):
