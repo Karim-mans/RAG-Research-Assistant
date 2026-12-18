@@ -19,18 +19,21 @@ button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor:
 .dashboard th, .dashboard td { padding: 0.25rem 0.75rem; border-bottom: 1px solid var(--rule); text-align: right; }
 .dashboard th:first-child, .dashboard td:first-child { text-align: left; }
 /* The navigation bar: the site name on the left, the tabs on the right, the current tab underlined in the band blue.
-   Below 1060 px the tabs sit behind the Menu button and open as a full-width list. */
+   Below 1180 px (the bar's width with every tab, plus room for a wider fallback font) the tabs sit behind the Menu
+   button and open as a full-width list. On a wide screen nothing in the bar wraps, so its height stays put while
+   fonts load and while the Explorer and Latest changes tabs appear. */
 .site-nav { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px;
             padding: 0 var(--gutter); background: var(--panel); border-bottom: 1px solid var(--rule);
             font-family: var(--font); }
 .site-name { padding: 12px 0; color: var(--ink); font-weight: 800; text-decoration: none; }
 .site-nav ul { display: flex; margin: 0; padding: 0; list-style: none; }
-.site-nav ul a { display: flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--ink);
-                 font-weight: 600; font-size: 15px; text-decoration: none; border-bottom: 3px solid transparent; }
+.site-nav ul a { display: flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--ink);
+                 font-weight: 600; font-size: 15px; white-space: nowrap; text-decoration: none; border-bottom: 3px solid transparent; }
 .site-nav ul a[aria-current="page"] { border-bottom-color: var(--band); }
 .site-nav a:focus-visible, .menu-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .menu-button { display: none; }
-@media (max-width: 1059.98px) {
+@media (min-width: 1180px) { .site-name { white-space: nowrap; } }
+@media (max-width: 1179.98px) {
   .menu-button { display: block; min-height: 44px; padding: 0 16px; background: none; color: var(--ink);
                  border: 1px solid var(--rule); border-radius: 2px; font-weight: 600; }
   .site-nav ul { display: none; }
