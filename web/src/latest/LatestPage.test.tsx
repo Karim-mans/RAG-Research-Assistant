@@ -116,6 +116,13 @@ test("a card file without the card's figures offers no live investigation", asyn
   expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
 });
 
+test("a yearly total's card says its chart shows monthly values over the whole year", async () => {
+  openPage("saved", undefined, 200, undefined, { ...card, unit: "billion kilowatthours", yearly_rule: "sum",
+    headline: "US electricity consumption 2027 total up 17.0%" });
+  expect(await screen.findByText(
+    "Monthly values in billion kilowatthours, January to December 2027. The yearly total adds them up.")).toBeVisible();
+});
+
 test("the Inspect link is a valid address whatever the card's Explorer link", async () => {
   openPage("saved", undefined, 200, undefined, { ...card, explorer: "https://elsewhere.example/" });
   expect(await screen.findByRole("link", { name: "Inspect Jan 2027" })).toHaveAttribute("href", "/forecasts?point=2027-01");
