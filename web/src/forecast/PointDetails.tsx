@@ -13,9 +13,10 @@ type Props = {
   focus: SeriesEdition;
   overlays: string[];
   revealed: boolean;
+  linkedOutcome: string | null;
 };
 
-export function PointDetails({ file, format, month, focus, overlays, revealed, canInvestigate }: Props) {
+export function PointDetails({ file, format, month, focus, overlays, revealed, linkedOutcome, canInvestigate }: Props) {
   const change = file.changes.find(c => c.period === month && c.to_edition === focus.edition);
   const previous = change && file.editions.find(e => e.edition === change.from_edition);
   const prior = previous?.values.find(v => v.period === month);
@@ -66,7 +67,7 @@ export function PointDetails({ file, format, month, focus, overlays, revealed, c
         </div>
       )}
       {canInvestigate && <Investigate key={[file.series.id, month, focus.edition, revealed, ...overlays].join(":")}
-        file={file} month={month} focus={focus} comparisons={comparisons} revealed={revealed} />}
+        file={file} month={month} focus={focus} comparisons={comparisons} revealed={revealed} linkedOutcome={linkedOutcome} />}
       {observations.length > 0 && (
         <details className="point-source">
           <summary>

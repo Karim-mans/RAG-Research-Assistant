@@ -102,8 +102,9 @@ There is no separate generation call. The nightly forecasts step records the cou
 
 The site shows /latest in navigation when a HEAD request for documents.json succeeds.
 Home (`/`) features the first card of `cards.json` and shows the next three; opening it calls no model.
-The two feeds load independently. Each chart is restricted to the card year. Selecting a point
-changes the Inspect link. Explore both editions keeps the annual comparison.
+The two feeds load independently. Each chart is restricted to the card year. A card's
+one link, Explore this change, opens the Explorer at its two editions and the explained month, or the month picked on
+the card. Where at least two kinds of change are big enough to show, a line gives each one's part of the total.
 
 The optional investigation field is a monthly request containing series_id, from_edition,
 to_edition, kind and target_period, with the expected_cutoff and the two expected_cells the card was built from,
@@ -151,6 +152,9 @@ or the deployment does not serve STEO, the dates are null and the map is empty.
 
 The index response advertises `X-Investigations: follow-up` on servers that support this flow.
 Opening the chart reads files only. A visitor chooses a change, or reveals outcomes and chooses an error.
+The page first posts the change to `/api/investigations/saved`, which returns the ID of its saved explanation or null
+and never starts a run (at most 60 looks a visitor a minute, counted apart from investigations). A saved explanation
+shows at once; otherwise the page offers the button.
 The page posts its monthly identifiers, expected cutoff and the two displayed cells to `/api/investigations`.
 The server derives the facts and search limit from the archive. If a displayed date, workbook, sheet, cell
 or value disagrees, it returns 409 before reuse or admission. Reload the chart before trying again.
@@ -170,3 +174,9 @@ The tab remembers the investigation's run ID per displayed pair in session stora
 follow-up's apart, so a follow-up never replaces the investigation it follows. Resume reads the existing event
 stream without starting another question; while an investigation can be resumed, the page offers Resume
 instead of starting a new one. Closing the tab can clear that shortcut.
+
+Answers carry a `title` and `follow_up_to` beside the full `question`: an investigation's question is written for the
+assistant, so pages show a short title made from its two checked figures, and for a follow-up the visitor's own words
+with the title of the change it is about. Both are worked out when an answer is read (`titles` in
+`scripts/forecasts/investigation.py`); nothing more is saved. A shared investigation links back to the Explorer at its
+series, editions and month.

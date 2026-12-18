@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { followRun } from "../api";
 import { AnswerView } from "../AnswerView";
 import { dayName, monthName } from "../chart/model";
@@ -19,10 +19,13 @@ export type Target = {
   from_edition: string; to_edition: string; expected_cutoff: string;
 };
 
-export function Investigate({ file, month, focus, comparisons, revealed }: {
+/** Offers each change the page shows at the month. `linkedOutcome` is the edition of the outcome a shared explanation
+ * compared the forecast with: that error is then offered first. */
+export function Investigate({ file, month, focus, comparisons, revealed, linkedOutcome }: {
   file: ForecastSeriesFile; month: string; focus: SeriesEdition; comparisons: SeriesEdition[]; revealed: boolean;
+  linkedOutcome: string | null;
 }) {
-  const [choice, select] = useState(0);
+  const [picked, select] = useState<number | null>(null);
   const choices: { target: Target; label: string }[] = [];
   function add(kind: Target["kind"], from: string, to: string, name: string) {
     const older = file.editions.find(e => e.edition === from);
@@ -49,6 +52,10 @@ export function Investigate({ file, month, focus, comparisons, revealed }: {
       add("forecast_error", edition, error.first_reported.edition, "Error vs first reported");
   }
   if (!choices.length) return null;
+  // Each new edition becomes the latest outcome's, so an older link falls back to the forecast's first error.
+  const errors = choices.filter(({ target }) => target.kind === "forecast_error" && target.from_edition === focus.edition);
+  const linked = linkedOutcome ? errors.find(({ target }) => target.to_edition === linkedOutcome) ?? errors[0] : undefined;
+  const choice = picked ?? (linked ? choices.indexOf(linked) : 0);
   return (
     <section className="investigate" aria-label="Investigation">
       {choices.length === 1 ? <strong>{choices[0].label}</strong> :
@@ -57,7 +64,7 @@ export function Investigate({ file, month, focus, comparisons, revealed }: {
             {choices.map(({ label }, i) => <option key={label} value={i}>{label}</option>)}
           </select>
         </label>}
-      <Inquiry key={choice} target={choices[choice].target} />
+      <Inquiry key={choice} target={choices[choice].target} showSaved />
     </section>
   );
 }
@@ -71,11 +78,22 @@ async function runIsGone(id: string) {
   }
 }
 
-/** One change's investigation: the notice of what it costs, progress, the answer and follow-ups. Also used by the
- * Latest changes cards, which show a cited answer their own way (onAnswer returns true) and offer no follow-up. */
-export function Inquiry({ target, action = "Investigate this change", onAnswer, followUps = true }: {
+/** The ID of the change's saved explanation, or null: looking starts no run and uses no question. */
+async function findSaved(target: Target, signal: AbortSignal): Promise<string | null> {
+  const response = await fetch("/api/investigations/saved", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(target), signal,
+  });
+  return response.ok ? (await response.json()).id : null;
+}
+
+/** One change's investigation: the notice of what it costs, progress, the answer and follow-ups. With `showSaved` a
+ * saved explanation shows at once, and the button is offered only without one. Also used by the Latest changes cards,
+ * which show a cited answer their own way (onAnswer returns true) and offer no follow-up. */
+export function Inquiry({ target, action = "Investigate this change", onAnswer, followUps = true, showSaved = false }: {
   target: Target; action?: string; onAnswer?: (id: string, answer: Answer) => boolean; followUps?: boolean;
+  showSaved?: boolean;
 }) {
+  const [looking, setLooking] = useState(showSaved);
   const [result, show] = useState<{ id: string; answer: Answer } | null>(null);
   const [question, edit] = useState("");
   const [busy, setBusy] = useState(false);
@@ -148,13 +166,29 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
       setBusy(false);
     }
   }
+  useEffect(() => {
+    if (!showSaved) return;
+    const controller = new AbortController();
+    // Wait until the visitor rests on a point, so moving along the chart does not use up the looks a minute allows.
+    const wait = setTimeout(async () => {
+      // A look that fails leaves the button, which finds the same explanation.
+      const id = await findSaved(target, controller.signal).catch(() => null);
+      if (controller.signal.aborted) return;
+      if (id) await ask("investigation", undefined, id);
+      setLooking(false);
+    }, 250);
+    return () => { clearTimeout(wait); controller.abort(); };
+    // The key names the target; the object itself is new on every render.
+  }, [storageKey, showSaved]);
   const shown = result?.id;
   const canResume = (id: string | null) => id && !busy && id !== shown;
+  if (looking) return <p>Looking for a saved explanation…</p>;
   return <>
     {!result && <p>Evidence through {dayName(target.expected_cutoff)}. Saved explanations are free.
       A new investigation uses one daily question.</p>}
     {result && <div key={result.id}>
-      <p>{result.answer.question}</p>
+      <p>{result.answer.title}</p>
+      {result.answer.follow_up_to && <p>A follow-up to “{result.answer.follow_up_to}”</p>}
       <AnswerView askId={result.id} answer={result.answer} />
       {result.answer.kind === "answer" && <ShareLink id={result.id} />}
       {["answer", "refusal", "citation_failure"].includes(result.answer.kind) && <Feedback askId={result.id} />}

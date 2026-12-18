@@ -81,7 +81,10 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
   // A new stop hides the outcomes again, as the time machine shows only what that edition knew. The comparison
   // editions stay chosen: resolveView draws only those earlier than the stop, and the rest return on stepping forward.
   function move(edition: string) {
-    if (view) setView({ ...view, edition, revealed: false, first: false, overlays: requested.overlays });
+    if (view) setView({ ...view, edition, revealed: false, first: false, outcome: null, overlays: requested.overlays });
+  }
+  function pick(point: string) {
+    if (view) setView({ ...view, point, outcome: null });
   }
   const changes = file?.changes.filter(c => c.to_edition === view?.edition && c.from_edition === previous &&
     c.period >= range.from && c.period <= range.through) ?? [];
@@ -106,7 +109,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
             <div className="chart-controls explorer-controls">
               <label className="field">
                 Series
-                <select value={entry?.id ?? ""} onChange={e => setView({ ...(view ?? requested), series: e.target.value, point: null })}>
+                <select value={entry?.id ?? ""} onChange={e => setView({ ...(view ?? requested), series: e.target.value, point: null, outcome: null })}>
                   {index.series.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.label}
@@ -149,7 +152,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                   }}
                   unit={`${file.series.label}, ${file.series.unit}`}
                   selected={selected}
-                  onSelect={point => setView({ ...view, point })}
+                  onSelect={pick}
                   format={units.format}
                   axis={units.axis}
                   range={range}
@@ -169,10 +172,10 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                 {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} seriesId={file.series.id} />}
                 {previous && (file.editions.some(e => e.edition === previous) ? (
                   <EditionChanges previous={previous} changes={changes} unit={file.series.unit}
-                    selected={selected} onSelect={point => setView({ ...view, point })} />
+                    selected={selected} onSelect={pick} />
                 ) : <p>No comparison available. The previous edition lacks this series.</p>)}
                 {selected && (
-                  <PointDetails canInvestigate={index.canInvestigate} format={units.format} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} />
+                  <PointDetails canInvestigate={index.canInvestigate} format={units.format} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} linkedOutcome={view.outcome} />
                 )}
                 <YearlyFigures file={file} edition={file.editions[focus]} range={range} format={units.mean} />
                 <EditionReport key={file.series.id + view.edition} edition={file.editions[focus]} load={load} />

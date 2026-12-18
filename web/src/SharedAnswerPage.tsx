@@ -2,6 +2,7 @@ import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSharedAnswer } from "./api";
 import { AnswerView } from "./AnswerView";
+import { changePath } from "./forecast/explorerView";
 import { ShareLink } from "./ShareLink";
 import type { SharedAnswer } from "./types";
 
@@ -19,12 +20,15 @@ export function SharedAnswerPage({ id }: { id: string }) {
   }, [id]);
 
   if (loaded.status === "found") {
+    const { answer } = loaded;
     return (
       <RecordPage
-        title={loaded.answer.question}
-        intro="A question answered by the energy and economics research assistant. Every claim cites its source."
+        title={answer.title}
+        intro={(answer.follow_up_to ? `A follow-up to “${answer.follow_up_to}”` : "A question answered by the energy and economics research assistant.")
+          + " Every claim cites its source."}
       >
-        <AnswerView askId={id} answer={loaded.answer} />
+        {answer.figures?.length === 2 && <p><a href={changePath(answer.figures)}>See this change in the Forecast Explorer</a></p>}
+        <AnswerView askId={id} answer={answer} />
         <ShareLink id={id} />
       </RecordPage>
     );

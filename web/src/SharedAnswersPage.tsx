@@ -25,7 +25,8 @@ export function SharedAnswersPage() {
         <ul className="shared-answers" aria-label="Shared answers">
           {answers.map((answer) => (
             <li key={answer.id}>
-              <a href={sharePath(answer.id)}>{answer.question}</a>
+              <a href={sharePath(answer.id)}>{answer.title}</a>
+              {answer.follow_up_to && <small>A follow-up to “{answer.follow_up_to}”</small>}
               <time dateTime={answer.answered_at}>{answer.answered_at.slice(0, 10)}</time>
             </li>
           ))}

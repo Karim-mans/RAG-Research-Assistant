@@ -2,7 +2,7 @@
 was given, and the forecast values come from tiny workbooks saved in the served archive."""
 
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date
 import json
 import os
@@ -152,7 +152,7 @@ class InvestigateTests(ApiCase):
         self.assertEqual(answer["figures"], [{
             "name": "Henry Hub natural gas spot price", "unit": "dollars per million Btu", "edition": "2026-04",
             "released_on": "2026-04-07", "target_period": "2026-04", "value": 5.0, "kind": "forecast",
-            "file_name": "apr26_base.xlsx", "sheet": "2tab", "cell": "F8",
+            "file_name": "apr26_base.xlsx", "sheet": "2tab", "cell": "F8", "series_id": "NGHHUUS",
             "url": "https://www.eia.gov/outlooks/steo/archives/apr26_base.xlsx"}])
         self.assertEqual([claim["label"] for claim in answer["claims"]], ["Other supporting evidence"])
         # An ordinary question's answer has no cutoff, figures or labels.
@@ -160,6 +160,46 @@ class InvestigateTests(ApiCase):
         plain = self.finished(other, self.ask(other)).json()["answer"]
         self.assertEqual((plain["cutoff"], plain["figures"]), (None, []))
         self.assertNotIn("label", plain["claims"][0])
+
+    def test_an_investigation_is_titled_by_its_change_and_a_follow_up_by_what_the_visitor_typed(self):
+        prepared = saved_investigation(self.settings, REVISION)
+        follow_up = saved_investigation(self.settings, REVISION, "Did storage matter?")
+        error = saved_investigation(self.settings, ERROR)
+        store = RunStore(self.folder / "runs.sqlite3")
+        for ask_id, run in (("prepared", prepared), ("follow", follow_up), ("error", error), ("plain", in_scope(cited_run()))):
+            store.start(ask_id, run.question)
+            store.finish(ask_id, run)
+        change = "Why did the April 2026 Henry Hub forecast change between the March and April 2026 outlooks?"
+        expected = {"prepared": (change, None), "follow": ("Did storage matter?", change),
+                    "error": ("Why did March 2026 Henry Hub differ from the March 2026 forecast?", None),
+                    "plain": ("How did US gas stocks change?", None)}
+        client = self.client(FakeAssistant(), **self.settings)
+        for ask_id, titles in expected.items():
+            answer = client.get(f"/api/answers/{ask_id}").json()
+            self.assertEqual((answer["title"], answer["follow_up_to"]), titles)
+        # The full question the assistant was asked is still given.
+        self.assertEqual(client.get("/api/answers/prepared").json()["question"], prepared.question)
+        listed = client.get("/api/answers").json()["answers"]
+        self.assertEqual({a["id"]: (a["title"], a["follow_up_to"]) for a in listed}, expected)
+
+    def test_a_saved_explanation_is_found_without_starting_a_run(self):
+        path = "/api/investigations/saved"
+        assistant = FakeAssistant(investigated(cited_run(), "2026-04-07"))
+        client = self.client(assistant, **self.settings)
+        body = {**REVISION, "expected_cutoff": "2026-04-07", "expected_cells": displayed(self.settings, REVISION)}
+        missing = client.post(path, json=body)
+        self.assertEqual((missing.status_code, missing.json()), (200, {"id": None}))
+        self.assertEqual(assistant.calls, [])
+        first = self.investigate(client, REVISION)["id"]
+        self.finished(client, first)
+        # Looking does not use up the requests that start an investigation, and is bounded on its own.
+        with patch("api.app.INVESTIGATIONS_PER_MINUTE", 1), patch("api.app.LOOKUPS_PER_MINUTE", 2):
+            client = self.client(assistant, **self.settings)
+        self.assertEqual(client.post(path, json=body).json(), {"id": first})
+        self.assertEqual(client.post(path, json={**body, "expected_cutoff": "2026-05-05"}).status_code, 409)
+        self.assertEqual(client.post(path, json=body).status_code, 429)
+        self.assertEqual(client.post("/api/investigations", json=body).json(), {"id": first, "reused": True})
+        self.assertEqual(len(assistant.calls), 1)
 
     def test_a_live_investigation_counts_as_one_of_the_visitors_questions(self):
         runs = [investigated(cited_run(), "2026-04-07")] + [cited_run() for _ in range(DAILY_QUESTIONS - 1)]
@@ -423,6 +463,15 @@ def displayed(settings, change):
     with closing(sqlite3.connect(settings["archive"])) as db:
         return [{k: getattr(f, k) for k in ("released_on", "file_name", "sheet", "cell", "value")}
                 for f in prepare(db, Change(**change)).figures]
+
+
+def saved_investigation(settings, change, follow_up=None):
+    """A cited answer as a run on this change (or a follow-up to it) is stored, its question and figures included."""
+    with closing(sqlite3.connect(settings["archive"])) as db:
+        prepared = prepare(db, Change(**change))
+    question = prepared.follow_up(follow_up) if follow_up else prepared.question
+    return replace(investigated(cited_run(), prepared.cutoff), question=question,
+                   figures=[asdict(f) for f in prepared.figures])
 
 
 class FollowUpTests(ApiCase):

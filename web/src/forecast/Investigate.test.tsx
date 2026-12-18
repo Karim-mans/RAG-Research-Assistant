@@ -14,11 +14,13 @@ function open(query: string, enabled = true, failed = false, file: unknown = ser
     if (answered) return answered;
     if (url.endsWith("index.json")) return Response.json(index, { headers: enabled ? { "X-Investigations": "follow-up" } : {} });
     if (url.endsWith("NGHHUUS.json")) return Response.json(file);
+    if (url.endsWith("/investigations/saved")) return Response.json({ id: null });
     if (url.endsWith("/follow-up")) return followUp ? followUp() : Response.json({ message: "Daily limit reached." }, { status: 429 });
     if (options?.method === "POST") return Response.json({ id: "saved", reused: true });
     if (failed && url.endsWith("/events")) return new Response('event: end\ndata: {"status":"failed","message":"Run stopped."}\n\n');
     if (url.endsWith("/events")) return new Response([
-      ["answer", { ...answer, question: url.includes("/follow") ? "Follow-up asked" : "Investigation asked" }],
+      ["answer", { ...answer, question: "As asked", follow_up_to: null,
+        title: url.includes("/follow") ? "Follow-up asked" : "Investigation asked" }],
       ["claim", claim], ["end", { status: "finished", kind: "answer" }],
     ].map(([event, data]) => "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n").join(""));
     throw Error(url);
@@ -36,12 +38,15 @@ function revisionTarget() {
       return { released_on, file_name, sheet, cell, value };
     }) };
 }
+// The requests that could start a run: looking for a saved explanation never does.
+const runsAsked = (request: ReturnType<typeof open>) => request.mock.calls.filter(([url, options]) =>
+  options?.method === "POST" && !url.endsWith("/saved"));
 afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); history.replaceState(null, "", "/"); });
 
 test("a revision checks both displayed cells, replays its cited result and keeps it on a refused follow-up", async () => {
   const request = open("point=2026-04");
   const button = await screen.findByRole("button", { name: "Investigate this change" });
-  const posts = () => request.mock.calls.filter(([, options]) => options?.method === "POST");
+  const posts = () => runsAsked(request);
   expect(posts()).toHaveLength(0);
   await userEvent.click(button);
   expect(await screen.findByText(claim.statement)).toBeVisible();
@@ -68,6 +73,25 @@ test("a revision checks both displayed cells, replays its cited result and keeps
   expect(posts()).toHaveLength(2);
 });
 
+test("a saved explanation shows at once, with follow-ups and without a button or a run", async () => {
+  const request = open("point=2026-04", true, false, series, null, url =>
+    url.endsWith("/investigations/saved") ? Response.json({ id: "saved" }) : undefined);
+  expect(await screen.findByText(claim.statement)).toBeVisible();
+  expect(screen.getByText("Investigation asked")).toBeVisible();
+  expect(screen.getByLabelText("Follow-up question")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /investigat/i })).toBeNull();
+  expect(runsAsked(request)).toHaveLength(0);
+  const [, look] = request.mock.calls.find(([url]) => url.endsWith("/saved"))!;
+  expect(JSON.parse(String(look?.body))).toEqual(revisionTarget());
+});
+
+test.each([429, 500])("a look for a saved explanation that fails (%s) leaves the button", async status => {
+  open("point=2026-04", true, false, series, null, url =>
+    url.endsWith("/investigations/saved") ? Response.json({ message: "No." }, { status }) : undefined);
+  expect(await screen.findByRole("button", { name: "Investigate this change" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("errors require reveal and first-reported, when its value differs, uses its own cutoff", async () => {
   // In the fixture the first-reported and latest outcomes of January 2026 differ only by edition.
   const differing = { ...series, errors: series.errors.map(e => e.edition === "2026-01" && e.period === "2026-01"
@@ -77,10 +101,29 @@ test("errors require reveal and first-reported, when its value differs, uses its
   expect(screen.queryByText("Investigate this change")).toBeNull();
   await userEvent.click(screen.getByLabelText("Reveal what happened"));
   await userEvent.selectOptions(screen.getByLabelText("Change to investigate"), "1");
-  await userEvent.click(screen.getByRole("button", { name: "Investigate this change" }));
-  const post = request.mock.calls.find(([, options]) => options?.method === "POST")!;
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  const post = runsAsked(request)[0];
   expect(JSON.parse(String(post[1]?.body))).toMatchObject({ kind: "forecast_error", from_edition: "2026-01",
     to_edition: "2026-02", expected_cutoff: "2026-02-10" });
+});
+
+test.each([
+  ["2026-02", "1", "2026-02"],  // the first-reported outcome the link names
+  ["2026-03", "0", "2026-04"],  // once the latest, replaced since: the error against today's latest
+])("a link to an explained error (outcome %s) offers that error first", async (outcome, choice, edition) => {
+  const differing = { ...series, errors: series.errors.map(e => e.edition === "2026-01" && e.period === "2026-01"
+    ? { ...e, first_reported: { ...e.first_reported, error: 0.05 } } : e) };
+  const request = open("edition=2026-01&point=2026-01&reveal=1&outcome=" + outcome, true, false, differing);
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  expect(screen.getByLabelText("Change to investigate")).toHaveValue(choice);
+  expect(JSON.parse(String(runsAsked(request)[0][1]?.body))).toMatchObject({ kind: "forecast_error", to_edition: edition });
+});
+
+test("a link to an explained error puts it before the edition's own change at that month", async () => {
+  // The February edition also revised its March 2026 forecast.
+  const request = open("edition=2026-02&point=2026-03&reveal=1&outcome=2026-04");
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  expect(JSON.parse(String(runsAsked(request)[0][1]?.body))).toMatchObject({ kind: "forecast_error" });
 });
 
 test("a first-reported outcome with the latest's value is not offered separately", async () => {
@@ -108,7 +151,7 @@ test("a follow-up is remembered apart, and a remembered investigation is resumed
   expect(await screen.findByText("Investigation asked")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Resume follow-up" }));
   expect(await screen.findByText("Follow-up asked")).toBeVisible();
-  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(2);
+  expect(runsAsked(request)).toHaveLength(2);
 });
 
 test("checked figures are shown as the Explorer formats them", async () => {
@@ -134,7 +177,7 @@ test("a realisation of size zero is still offered for investigation", async () =
     changes: series.changes.map(c => c.period === "2026-03" && c.to_edition === "2026-04" ? { ...c, size: 0 } : c) };
   const request = open("point=2026-03", true, false, zero);
   await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
-  const post = request.mock.calls.find(([, options]) => options?.method === "POST")!;
+  const post = runsAsked(request)[0];
   const body = JSON.parse(String(post[1]?.body));
   expect(body).toMatchObject({ kind: "realisation", target_period: "2026-03", from_edition: "2026-03", to_edition: "2026-04" });
   expect(body.expected_cells.map((c: { value: number }) => c.value)).toEqual([march, march]);
@@ -154,7 +197,7 @@ test.each([
   expect(await screen.findByText(/connection was lost/)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Resume investigation" }));
   expect(await screen.findByText(claim.statement)).toBeVisible();
-  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(resumed ? 0 : 1);
+  expect(runsAsked(request)).toHaveLength(resumed ? 0 : 1);
 });
 
 test("a remembered run the server no longer knows is forgotten so it can be started again", async () => {

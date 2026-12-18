@@ -12,7 +12,7 @@ document published after it, so it cannot explain the change with hindsight. Pla
 from dataclasses import astuple, dataclass
 from datetime import date
 
-from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
+from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure, as_figures
 
 from .changes import kind_of_change, previous_editions, read_value
 from .files import counts_as_change
@@ -33,6 +33,7 @@ QUESTIONS = {
     "forecast_error": "Why did the {old_edition} forecast {name} for {period} at {old}, when the outcome recorded in the "
              "{new_edition} was {new}?",
 }
+SHORT_NAMES = {s.code: s.short for s in SERIES}
 CUTOFF = " Use only documents published on or before {cutoff}."
 
 
@@ -67,6 +68,32 @@ class Investigation:
         context = (f"{old.name} for {month_words(old.target_period)}, comparing the {old.kind} in the "
                    f"{edition_words(old)} with the {new.kind} in the {edition_words(new)}.")
         return context + CUTOFF.format(cutoff=day_words(self.cutoff)) + " " + question
+
+
+def titles(question, figures, cutoff):
+    """(title, the title of the change it follows up or None) for a run's question as pages show it. An investigation
+    is titled by its change and a follow-up by the visitor's own words, which come after the cutoff sentence; any other
+    question is its own title. Read from what a saved run already holds, so runs saved before have titles too."""
+    _, stated, typed = question.partition(CUTOFF.format(cutoff=day_words(cutoff))) if cutoff else (question, "", "")
+    if not stated or len(figures or ()) != 2:
+        return question, None
+    change = change_title(*as_figures(figures))
+    return (typed.strip(), change) if typed.strip() else (change, None)
+
+
+def change_title(old, new):
+    """The question a change raises, in a line. A forecast that came true reads the same for a realisation and a
+    forecast error, since both compare a forecast with what was recorded."""
+    subject = f"{month_words(old.target_period)} {SHORT_NAMES.get(old.series_id, old.name)}"
+    if old.kind == "forecast" and new.kind == "history":
+        verb = "match" if old.value == new.value else "differ from"
+        return f"Why did {subject} {verb} the {month_words(old.edition)} forecast?"
+    first, second = month_words(old.edition), month_words(new.edition)
+    if old.edition[:4] == new.edition[:4]:
+        first = first.split()[0]  # "March and April 2026"
+    if new.kind == "history":
+        return f"Why was the recorded {subject} figure corrected between the {first} and {second} outlooks?"
+    return f"Why did the {subject} forecast change between the {first} and {second} outlooks?"
 
 
 def month_words(period):

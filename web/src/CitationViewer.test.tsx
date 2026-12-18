@@ -19,7 +19,7 @@ const citation: Citation = {
 function answerCiting(quote: string): Answer {
   return {
     run_id: "run-cited",
-    question: "How did US gas stocks change?",
+    question: "How did US gas stocks change?", title: "How did US gas stocks change?", follow_up_to: null,
     kind: "answer",
     claims: [{ statement: "Stocks rose 5%.", citations: [{ ...citation, quote }] }],
     gap: null,

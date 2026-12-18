@@ -9,8 +9,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("lists the shared answers in the API's order, newest first, each opening its shared link", async () => {
   const fetch = vi.fn().mockReturnValue(reply(200, { answers: [
-    { id: "ask-new", question: "Did prices fall?", answered_at: "2026-12-14T10:00:00+00:00" },
-    { id: "ask old", question: "How did US gas stocks change?", answered_at: "2026-12-01T09:00:00+00:00" },
+    { id: "ask-new", question: "Context. Did prices fall?", title: "Did prices fall?", follow_up_to: "Why did Brent change?", answered_at: "2026-12-14T10:00:00+00:00" },
+    { id: "ask old", question: "How did US gas stocks change?", title: "How did US gas stocks change?", follow_up_to: null, answered_at: "2026-12-01T09:00:00+00:00" },
   ] }));
   vi.stubGlobal("fetch", fetch);
   render(<SharedAnswersPage />);
@@ -19,6 +19,8 @@ test("lists the shared answers in the API's order, newest first, each opening it
     "Did prices fall?", "How did US gas stocks change?"]);
   expect(within(items[1]).getByRole("link")).toHaveAttribute("href", "/answers/ask%20old");
   expect(items[0]).toHaveTextContent("2026-12-14");
+  expect(items[0]).toHaveTextContent("A follow-up to “Why did Brent change?”");
+  expect(items[1]).not.toHaveTextContent("follow-up");
   expect(fetch).toHaveBeenCalledWith("/api/answers");
 });
 

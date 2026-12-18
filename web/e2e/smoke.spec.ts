@@ -219,7 +219,7 @@ test("a long shared question wraps and still opens from the list", async ({ page
   await asVisitor(page, info, 16);
   const question = "Which release contains this series? " + "X".repeat(140);
   await page.route("**/api/answers", route => route.fulfill({
-    json: { answers: [{ id: "shared-example", question, answered_at: "2026-12-14T10:00:00Z" }] },
+    json: { answers: [{ id: "shared-example", question, title: question, follow_up_to: null, answered_at: "2026-12-14T10:00:00Z" }] },
   }));
   await page.goto("/answers");
   const entry = page.getByRole("link", { name: question });
@@ -311,7 +311,7 @@ test("a latest change opens its two editions and selected year", async ({ page }
   await first.focus();
   await page.keyboard.press("ArrowRight");
   await expect(move.getByRole("button", { name: /^February 2027:/ })).toBeFocused();
-  await move.getByRole("link", { name: /Explore both editions/ }).click();
+  await move.getByRole("link", { name: /Explore this change/ }).click();
   await expect(page.getByLabel("Series")).toHaveValue("NGHHUUS");
   await expect(page.getByLabel("From")).toHaveValue("2027");
   await expect(page.getByRole("combobox", { name: "To", exact: true })).toHaveValue("2027");
@@ -347,7 +347,9 @@ test("a long timeline has intermediate labels and usable report and annual links
 
 test("a revision and its follow-up use the same checked cells and cutoff on the shared page", async ({ page }, info) => {
   await asVisitor(page, info, 14);
-  await page.goto("/forecasts?point=2026-04");
+  // A month of its own at each width: the first run's explanation is saved, so a second visit would start none.
+  const [month, cell] = info.project.name === "phone" ? ["2026-05", "S8"] : ["2026-04", "R8"];
+  await page.goto("/forecasts?point=" + month);
   const inquiry = page.getByRole("region", { name: "Investigation" });
   await inquiry.getByRole("button", { name: "Investigate this change" }).click();
   await expect(inquiry.getByText("Reading the question")).toBeVisible();
@@ -361,10 +363,10 @@ test("a revision and its follow-up use the same checked cells and cutoff on the 
   await inquiry.getByRole("button", { name: "Ask follow-up" }).click();
   await expect(link).not.toHaveAttribute("href", original!);
   await link.click();
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Did storage matter?");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Did storage matter?");
   const answer = page.getByRole("article", { name: "Answer" });
   await expect(answer).toContainText("Using documents up to 7 April 2026");
-  await expect(answer.getByRole("link", { name: /2tab!R8/ })).toHaveCount(2);
+  await expect(answer.getByRole("link", { name: new RegExp("2tab!" + cell) })).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(answer.getByRole("button", { name: "Show in passage" })).toBeVisible();
 });
@@ -382,16 +384,18 @@ test("Home shows the newest outlook's biggest change, opens it in the Explorer a
   await featured.getByRole("button", { name: /moved most/ }).click();
   await expect(featured.getByRole("button", { name: /moved most/ })).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await featured.getByRole("link", { name: /^Inspect/ }).click();
+  await featured.getByRole("link", { name: /Explore this change/ }).click();
   await expect(page.getByLabel("Series")).toHaveValue("NGWGPUS");
   const view = new URL(page.url()).searchParams;
   expect([view.get("edition"), view.get("overlays"), view.get("from"), view.get("point")])
     .toEqual(["2026-04", "2026-03", "2027", "2027-12"]);
   await expect(page.getByRole("region", { name: "Point details" })).toContainText("December 2027");
+  // The Explorer looks for a saved explanation, which starts no run.
+  await expect.poll(() => started).toEqual(["/api/investigations/saved"]);
 
   await page.goto("/");
   await ask(page, "How did US gas stocks change?");
   await expect(page).toHaveURL(/\/ask$/);
   await expect(page.getByRole("article", { name: "Answer" })).toContainText("Stocks rose 5%.");
-  expect(started).toEqual(["/api/questions"]);
+  expect(started).toEqual(["/api/investigations/saved", "/api/questions"]);
 });

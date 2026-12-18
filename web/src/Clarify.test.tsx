@@ -22,7 +22,7 @@ function eventStream() {
 
 const QUESTION = "Why are food prices still going up?";
 const PLACE = "Which country or region do you mean? The archive covers mainly the US, the UK and Germany.";
-const base = { run_id: "run-1", question: QUESTION, gap: null, detail_kind: null, detail_reply: null };
+const base = { run_id: "run-1", question: QUESTION, title: QUESTION, follow_up_to: null, gap: null, detail_kind: null, detail_reply: null };
 const clarify = { ...base, kind: "clarify", claims: [], message: PLACE, detail_kind: "place" };
 const answered = { ...base, kind: "answer", claims: [{ statement: "UK food inflation was 4%.", citations: [] }], message: null };
 
