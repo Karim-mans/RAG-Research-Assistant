@@ -1,6 +1,6 @@
 import "./research.css";
 import { RecordPage } from "./RecordPage";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { askQuestion, continueAsk, followRun, type Asked } from "./api";
 import { AnswerView } from "./AnswerView";
 import { Clarify } from "./Clarify";
@@ -9,6 +9,7 @@ import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
 import { HowItWorks, WorkedExample } from "./Explainer";
+import { takeQuestion } from "./home/AskBox";
 
 const UNREACHABLE = "The assistant could not be reached. Please try again.";
 
@@ -51,8 +52,20 @@ export function App({ retryMs }: { retryMs?: number }) {
     }
   }
 
-  async function submit(event: FormEvent) {
+  // A question typed on Home is asked as soon as this page opens.
+  useEffect(() => {
+    const fromHome = takeQuestion();
+    if (!fromHome) return;
+    setQuestion(fromHome);
+    void ask(fromHome);
+  }, []);
+
+  function submit(event: FormEvent) {
     event.preventDefault();
+    void ask(question);
+  }
+
+  async function ask(question: string) {
     setAsked(true);
     setAnswer(null);
     setShareId(null);

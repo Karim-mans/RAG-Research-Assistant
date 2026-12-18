@@ -4,10 +4,10 @@
 export type Tab = { label: string; path: string; on: boolean };
 
 export const TABS: Tab[] = [
-  { label: "Home", path: "/home", on: false },
+  { label: "Home", path: "/", on: true },
   { label: "Forecast Explorer", path: "/forecasts", on: true },
   { label: "Latest changes", path: "/latest", on: true },
-  { label: "Research Assistant", path: "/", on: true },
+  { label: "Research Assistant", path: "/ask", on: true },
   { label: "Shared Research", path: "/answers", on: true },
   { label: "Sources", path: "/sources", on: true },
   { label: "How It Works", path: "/how-it-works", on: true },

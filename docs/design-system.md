@@ -98,6 +98,6 @@ The site's charts are built with [visx](https://airbnb.io/visx/) (`@visx/scale`,
 
 Tab order: Home, Forecast Explorer, Latest changes, Research Assistant, Shared Research, Sources, How It Works, MCP.
 
-The main page is a **Home page**: a featured change (chart and short story), the three latest changes, suggested investigations and an ask box that hands the question to the Research Assistant.
+The main page, at `/`, is a **Home page**: a featured change (chart and short story), the next three changes and an ask box that hands the question to the Research Assistant at `/ask`. The featured change is the first card of the Latest changes feed, the biggest move in the newest outlook, so it follows each edition by itself; its saved explanation shows at once, and a change without one offers a live investigation.
 
 How It Works, in this order: where the numbers come from; the three kinds of change (revision, realisation, correction) with outcome and latest observation; how an investigation finds its evidence (date cutoff, citations, review); how answers are checked (evaluations); the limits (23 editions, thin accuracy bands that rest on few forecasts, not financial advice); data access through MCP.

@@ -32,7 +32,7 @@ test("a fresh answer carries the not-financial-advice line", async () => {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     url.startsWith("/api/forecasts/") ? reply(404, {}) :
     url === "/api/example" ? reply(404, { status: "not_found" }) : ask(url, init));
-  render(<Site path="/" />);
+  render(<Site path="/ask" />);
   await userEvent.type(screen.getByLabelText(/your question/i), answer.question);
   await userEvent.click(screen.getByRole("button", { name: /ask/i }));
   expect(await screen.findByText("Stocks rose 5%.")).toBeInTheDocument();

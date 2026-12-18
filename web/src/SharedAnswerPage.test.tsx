@@ -40,7 +40,7 @@ test("an unknown, unfinished or unshared ID shows a not-found page", async () =>
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(404, { status: "not_found", message: "No shared answer has this ID." })));
   render(<SharedAnswerPage id="nope" />);
   expect(await screen.findByRole("heading", { name: /answer not found/i })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /ask your own question/i })).toHaveAttribute("href", "/");
+  expect(screen.getByRole("link", { name: /ask your own question/i })).toHaveAttribute("href", "/ask");
 });
 
 test("an unreachable API shows an error rather than not found", async () => {

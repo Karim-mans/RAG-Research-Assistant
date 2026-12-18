@@ -42,21 +42,35 @@ function useFeed<T>(name: string, format: string, list: string, date: string) {
   return feed;
 }
 
+/** The number cards, biggest change first. Home shows the first few of the same feed. */
+export const useCards = () => useFeed<Cards>("cards.json", "steo-cards/1", "cards", "built_at");
+
 // The headline's figure is yearly; the chart's points are months. Say so, or 400 beside 4,525 reads as an error.
 const RULES = { mean: "The yearly average is their mean.", sum: "The yearly total adds them up.",
   december: "The December level is the last month." };
-function caption(card: Card) {
+export function caption(card: Card) {
   return `Monthly values in ${card.unit}, January to December ${card.year}.` +
     (card.yearly_rule ? " " + RULES[card.yearly_rule] : "");
 }
 
-function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean }) {
-  const [point, select] = useState<string | null>(null);
+/** The way into the Explorer: at the card's comparison, and at one month of it. */
+export function CardLinks({ card, point }: { card: Card; point: string | null }) {
   const inspect = point ?? card.investigation?.target_period;
-  const units = unitFormat(card.unit);
-  const editions = card.chart.map(line => asChartEdition({ ...line, values: line.points }));
   const path = card.explorer.startsWith("/forecasts?") ? card.explorer : "/forecasts";
   const separator = path.includes("?") ? "&" : "?";
+  return (
+    <div className="card-links">
+      <a href={path}>Explore both editions →</a>
+      {inspect && <a href={path + separator + "point=" + inspect}>
+        Inspect {monthName(inspect, "short")}</a>}
+    </div>
+  );
+}
+
+export function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean }) {
+  const [point, select] = useState<string | null>(null);
+  const units = unitFormat(card.unit);
+  const editions = card.chart.map(line => asChartEdition({ ...line, values: line.points }));
   return (
     <article className="move" aria-label={card.headline}>
       <div className="stamp">{fresh && <strong>New today</strong>}
@@ -76,23 +90,19 @@ function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean
         {editions[1].lastHistory?.startsWith(card.year) && <li><i className="recorded" />History</li>}
       </ul>
       <Explanation card={card} live={live} />
-      <div className="card-links">
-        <a href={path}>Explore both editions →</a>
-        {inspect && <a href={path + separator + "point=" + inspect}>
-          Inspect {monthName(inspect, "short")}</a>}
-      </div>
+      <CardLinks card={card} point={point} />
     </article>
   );
 }
 
-function Status({ state, label }: { state: string; label: string }) {
+export function Status({ state, label }: { state: string; label: string }) {
   if (state === "loading") return <p role="status">Loading {label}…</p>;
   if (state === "missing") return <p>No {label} are available for this release.</p>;
   return <p role="alert">Could not load {label}. Please try again later.</p>;
 }
 
 export function LatestPage() {
-  const moves = useFeed<Cards>("cards.json", "steo-cards/1", "cards", "built_at");
+  const moves = useCards();
   const docs = useFeed<Documents>("documents.json", "new-documents/1", "publishers", "collected_on");
   const today = new Date().toISOString().slice(0, 10);
   return (

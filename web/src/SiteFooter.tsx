@@ -2,7 +2,7 @@
 export function SiteFooter() {
   return (
     <footer className="site-footer">
-      <a href="/">Ask a question</a>
+      <a href="/ask">Ask a question</a>
       <a href="/answers">Shared answers</a>
       <a href="/sources">Sources</a>
       <a href="/mcp-server">MCP server</a>

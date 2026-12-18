@@ -1,0 +1,80 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HomePage } from "./HomePage";
+
+// Two editions' 2027 for Henry Hub, as cards.json gives them: every month 4.00, then 4.20 but January 5.00.
+const months = Array.from({ length: 12 }, (_, i) => `2027-${String(i + 1).padStart(2, "0")}`);
+const card = {
+  id: "a", series_id: "NGHHUUS", year: "2027", from_edition: "2026-03", to_edition: "2026-04", unit: "dollars per million Btu",
+  yearly_rule: "mean", from_value: 4, to_value: 4.27, total: 0.27, released_on: "2026-04-07", new_today: false,
+  headline: "Henry Hub natural gas spot price 2027 average up 6.7%", explanation_ref: "saved",
+  explorer: "/forecasts?series=NGHHUUS&edition=2026-04&overlays=2026-03&from=2027&to=2027",
+  investigation: { series_id: "NGHHUUS", target_period: "2027-01", kind: "revision", from_edition: "2026-03", to_edition: "2026-04" },
+  chart: ["2026-03", "2026-04"].map((edition, i) => ({ edition, history_through: "2026-02",
+    points: months.map((period) => ({ period, cell: "B1", value: i ? (period === "2027-01" ? 5 : 4.2) : 4 })) })),
+};
+const smaller = (n: number) => ({ ...card, id: `s${n}`, headline: `Smaller change ${n}`, explanation_ref: null });
+const answer = { id: "saved", claims: [{ statement: "Demand rose.", citations: [
+  { title: "April report", ref: "P1", url: "https://www.eia.gov/report" }] }] };
+
+// The site's API as Home reads it. `cards` is the Latest changes feed, already in its own order, biggest first.
+function openHome(cards: object[] | number) {
+  const request = vi.fn(async (url: string, _options?: RequestInit) => {
+    if (url.endsWith("/cards.json")) return typeof cards === "number" ? new Response(null, { status: cards }) :
+      Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards }, { headers: { "X-Investigations": "available" } });
+    if (url === "/api/answers/saved") return Response.json(answer);
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", request);
+  render(<HomePage />);
+  return request;
+}
+afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+test("the biggest change of the newest outlook is featured with its saved explanation, and no model is called", async () => {
+  const request = openHome([card, smaller(1)]);
+  const featured = within(await screen.findByRole("region", { name: card.headline }));
+  expect(featured.getByRole("group", { name: /^April 2026 edition, Henry Hub/ })).toBeVisible();
+  expect(featured.getByRole("img", { name: "Forecast of the March 2026 edition" })).toBeInTheDocument();
+  expect(await featured.findByText("Demand rose.")).toBeVisible();
+  expect(featured.getByRole("link", { name: /Explore both editions/ })).toHaveAttribute("href", card.explorer);
+  expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+});
+
+test("the featured change is told in steps: the older outlook, the newer one, the month that moved most", async () => {
+  openHome([card]);
+  const featured = within(await screen.findByRole("region", { name: card.headline }));
+  const step = (name: RegExp) => featured.getByRole("button", { name });
+  expect(step(/April 2026 outlook \$4\.27/)).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.click(step(/March 2026 outlook \$4\.00/));
+  expect(featured.getByRole("group", { name: /^March 2026 edition/ })).toBeVisible();
+  expect(featured.queryByRole("img", { name: /^Forecast of the/ })).toBeNull();
+
+  await userEvent.click(step(/January 2027 moved most From \$4\.00 to \$5\.00/));
+  expect(featured.getByRole("group", { name: /^April 2026 edition/ })).toBeVisible();
+  expect(featured.getByText(/^Jan 2027: \$5\.00/)).toBeVisible();
+  expect(featured.getByRole("link", { name: "Inspect Jan 2027" })).toHaveAttribute("href", card.explorer + "&point=2027-01");
+});
+
+test("the next three changes follow as cards, without the featured one, and lead to all of them", async () => {
+  openHome([card, smaller(1), smaller(2), smaller(3), smaller(4)]);
+  const latest = within(await screen.findByRole("region", { name: "Latest changes" }));
+  expect(latest.getAllByRole("article").map((shown) => shown.getAttribute("aria-label")))
+    .toEqual(["Smaller change 1", "Smaller change 2", "Smaller change 3"]);
+  expect(latest.getByRole("link", { name: /All latest changes/ })).toHaveAttribute("href", "/latest");
+});
+
+test("an outlook with no big change says so and points to the Explorer", async () => {
+  openHome([]);
+  expect(await screen.findByText(/No annual changes above 2% in the newest outlook/)).toBeVisible();
+  expect(screen.getByRole("link", { name: /Forecast Explorer/ })).toHaveAttribute("href", "/forecasts");
+  expect(screen.queryByRole("region", { name: "Latest changes" })).toBeNull();
+});
+
+test.each([404, 500])("a site without its forecast changes (%s) still takes a question", async (status) => {
+  openHome(status);
+  await (status === 404 ? screen.findByText(/No forecast changes/) : screen.findByRole("alert"));
+  expect(screen.getByLabelText("Your question")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+});
