@@ -12,8 +12,9 @@
 #   deploy/aws/site.sh deploy          images and restart, back to the running images if the new ones are unhealthy
 #   deploy/aws/site.sh rollback        serve the images that ran before the last deploy (run again to undo)
 #   deploy/aws/site.sh chroma          copy the Mac's vector store to the server's data disk once, for the daily run
-#   deploy/aws/site.sh daily-run [CAP] run the daily ingestion now, with a spend cap in dollars (default 0.20); the
-#                                      site is down while it runs
+#   deploy/aws/site.sh daily-run [CAP] [allow-growth]
+#                                      run the daily ingestion now, with a spend cap in dollars (default 0.20); the
+#                                      site is down while it runs. allow-growth lets it pass the growth limits
 #   deploy/aws/site.sh daily-test-failure  a run that fails at once, to check the failure email arrives and the
 #                                      site comes back on its index (down for a few minutes); spends nothing
 #   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on
@@ -360,9 +361,10 @@ chroma() {  # The Mac's data/chroma, through the bucket (which deletes it after 
   aws s3 rm --only-show-errors --recursive "s3://$bucket/chroma/"
 }
 
-daily_run() {  # daily_run [CAP]: one run now (the first backfill may need more than the nightly $0.20).
+daily_run() {  # daily_run [CAP] [allow-growth]: one run now (a backfill may need more than the nightly limits).
   [[ "${1:-0.20}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "The cap is a number of dollars, such as 1.00." >&2; exit 2; }
-  on_server "Daily run" "INGESTION_DAILY_CAP_USD=${1:-0.20} bash /opt/rag/server/daily.sh"
+  [[ "${2:-}" =~ ^(allow-growth)?$ ]] || { echo "The second argument can only be allow-growth." >&2; exit 2; }
+  on_server "Daily run" "INGESTION_DAILY_CAP_USD=${1:-0.20} RAG_DAILY_ALLOW_GROWTH=${2:+on} bash /opt/rag/server/daily.sh"
 }
 
 # A cap of zero stops the run before it collects or spends anything, with no report of its own, so daily.sh emails

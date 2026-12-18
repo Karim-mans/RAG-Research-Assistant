@@ -50,12 +50,12 @@ class DailyScriptTests(unittest.TestCase):
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
 
-    def run_daily(self, status):
+    def run_daily(self, status, **settings):
         (self.fake / "run-status").write_text(str(status))
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_BUCKET": "site-bucket", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
                "RAG_PROXY_REPOSITORY": "r/proxy", "RAG_DAILY_DATA": str(self.data),
-               "RAG_DAILY_PID_FILE": str(self.root / "daily.pid"), "RAG_DAILY_LOCK": str(self.root / "daily.lock")}
+               "RAG_DAILY_PID_FILE": str(self.root / "daily.pid"), "RAG_DAILY_LOCK": str(self.root / "daily.lock"), **settings}
         return subprocess.run(["bash", str(SERVER / "daily.sh")], env=env, capture_output=True, text=True, timeout=60,
                               check=False)
 
@@ -100,6 +100,12 @@ class DailyScriptTests(unittest.TestCase):
         (self.fake / "explanations").write_text("on\n")
         self.run_daily(0)
         self.assertIn("RAG_DAILY_EXPLANATIONS=on", (self.fake / "run-arguments").read_text())
+
+    def test_growth_past_the_limits_is_allowed_only_when_the_run_by_hand_says_so(self):
+        self.run_daily(0)
+        self.assertIn("RAG_DAILY_ALLOW_GROWTH=off", (self.fake / "run-arguments").read_text())
+        self.run_daily(0, RAG_DAILY_ALLOW_GROWTH="on")
+        self.assertIn("RAG_DAILY_ALLOW_GROWTH=on", (self.fake / "run-arguments").read_text())
 
     def test_a_run_goes_ahead_without_an_eia_key_so_it_can_report_it(self):
         result = self.run_daily(0)

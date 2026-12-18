@@ -13,6 +13,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 data=${RAG_DAILY_DATA:-/data}  # the data disk; elsewhere only in tests (tests/test_aws_daily.py)
 # Ingestion's own daily spend cap in dollars (Karim, 2026-12-14); the first backfill is run by hand with more.
 cap=${INGESTION_DAILY_CAP_USD:-0.20}
+# "on" for a backfill by hand that should add more passages than the run's growth limits (scripts/daily/growth.py).
+allow_growth=${RAG_DAILY_ALLOW_GROWTH:-off}
 
 parameter() {  # As in start.sh: one parameter under the prefix, SecureStrings decrypted.
   aws ssm get-parameter --name "$RAG_PARAMETERS/$1" --with-decryption --query Parameter.Value --output text
@@ -100,6 +102,7 @@ trap restore EXIT
 docker compose stop api
 status=0
 docker compose run --rm --no-deps -e INGESTION_DAILY_CAP_USD="$cap" -e RAG_DAILY_EXPLANATIONS="$explanations" \
+  -e RAG_DAILY_ALLOW_GROWTH="$allow_growth" \
   -e RAG_DAILY_ALERT_FILE=/srv/rag/archive/.daily-alert.txt api \
   python -m scripts.daily --bundle-root /srv/rag/index --db /srv/rag/archive/eia.sqlite3 \
   --chroma-dir /srv/rag/chroma || status=$?

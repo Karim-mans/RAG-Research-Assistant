@@ -8,7 +8,8 @@
 3. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
 4. export, 5. keywords, 6. embed (paid, new or changed passages only), 7. public_index: as `python -m
-   scripts.indexing` with --export-passages, --build-keywords, no action and --build-public;
+   scripts.indexing` with --export-passages, --build-keywords, no action and --build-public. The export stops the
+   run before anything is embedded if the corpus grew far more than a release explains (`growth.py`);
 8. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
    text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`);
 9. forecasts: stage the checked Explorer files and the daily public document list under the same spend cap. If the
@@ -24,7 +25,7 @@ Summaries, embeddings and report searches are held under ingestion's own daily s
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
 A run in which a source, the Explorer files or an explanation failed but the new index was served ends as partial, which alerts like
-a failure. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
+a failure; so does one whose corpus grew enough to be worth a look. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
 previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
 failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
 outcome, what was added and, for a successful run, each publisher's coverage dates.
@@ -48,6 +49,7 @@ from scripts.daily import documents, forecasts
 from scripts.daily.checks import CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
+from scripts.daily.growth import check_growth
 from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.deploy import bundle
 from scripts.indexing.cli import build_public, embed_corpus
@@ -58,7 +60,7 @@ from scripts.ingestion.cli import refresh
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
-from scripts.sources.registry import REGISTRY
+from scripts.sources.registry import REGISTRY, public_publishers
 
 # The server saves STEO and Ofgem workbooks and report text. The Mac adds PDF tables.
 # A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does: for the
@@ -128,7 +130,7 @@ class Steps:
 
     def __init__(self, paths, *, spend_cap, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
                  summary_client=None, sanity_searches=None, run_store=None, explanations=True,
-                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None):
+                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None, allow_growth=False):
         self.paths = paths
         self.spend_cap = spend_cap
         self.budget = None
@@ -142,6 +144,7 @@ class Steps:
         self.prepares_explanations = explanations
         self.explanations_cap = explanations_cap
         self.assistant = assistant
+        self.allow_growth = allow_growth  # a backfill run by hand may pass the growth limits
         self.version = new_version(paths, datetime.now(UTC))
         self.added = {}
         self.coverage = None  # set once the new index is served
@@ -190,7 +193,13 @@ class Steps:
                 for source in SUMMARIZED if source in self.sources}
 
     def export(self):
-        return {"passages": export_corpus(self.paths.archive, self.corpus, tiktoken.encoding_for_model(MODEL))}
+        detail = {"passages": export_corpus(self.paths.archive, self.corpus, tiktoken.encoding_for_model(MODEL))}
+        if not bundle.status(self.paths.bundle_root)["current"]:
+            return detail  # nothing to compare with before the first index is served
+        served = bundle.served(self.paths.bundle_root).corpus
+        detail["new_passages"], warning = check_growth(
+            self.paths.archive, self.corpus, served, public_publishers(self.registry), allow=self.allow_growth)
+        return Partial(detail, warning) if warning else detail
 
     def keywords(self):
         return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus)}
