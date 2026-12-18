@@ -189,6 +189,26 @@ test("a forecast whose first-reported outcome differs shows its error against bo
   ]);
 });
 
+test("point details show the first-reported working only when that outcome's value differs", async () => {
+  window.history.replaceState(null, "", "/forecasts?edition=2026-01&point=2026-01&reveal=1");
+  try {
+    const first = render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    // First reported in the February edition with the same value as the latest: one working is enough.
+    const panel = screen.getByRole("region", { name: "Point details" });
+    expect(panel).toHaveTextContent("Latest outcome · April 2026 edition");
+    expect(panel).not.toHaveTextContent("First-reported outcome");
+    first.unmount();
+    const file = structuredClone(FILES["./fixtures/NGHHUUS.json"]) as ForecastSeriesFile;
+    file.outcomes.find(o => o.period === "2026-01")!.first_reported.value = 4.0;
+    render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
+    await chart();
+    expect(screen.getByRole("region", { name: "Point details" })).toHaveTextContent("First-reported outcome · February 2026 edition");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 test("reveal shows archive accuracy with month coverage, even when no drawn forecast has an outcome", async () => {
   render(<ForecastExplorerPage load={fromFixtures} />);
   await chart();
@@ -255,8 +275,8 @@ test("a keyboard selection exposes the original workbook precision and cell, wit
   await userEvent.keyboard("{Enter}");
   const details = screen.getByRole("region", { name: "Point details" });
   expect(details).toHaveTextContent("April 2026");
-  expect(details).toHaveTextContent("3.622 dollars per million Btu");
-  expect(details).toHaveTextContent("2tab!R8");
+  expect(details).toHaveTextContent("$3.62 · released");
+  expect(details).toHaveTextContent("2tab!R8 · 3.622");
   expect(screen.getByRole("link", { name: /apr26_base.xlsx/ })).toHaveAttribute(
     "href", "https://www.eia.gov/outlooks/steo/archives/apr26_base.xlsx");
   expect(details).not.toHaveTextContent(/outcome|provisional/i);
@@ -295,7 +315,7 @@ describe("shared Explorer views", () => {
     expect(panel).toHaveTextContent("mar26_base.xlsx · 2tab!Q8");
     expect(panel).toHaveTextContent("jan26_base.xlsx · 2tab!Q8");
     expect(panel).toHaveTextContent("apr26_base.xlsx · 2tab!Q8");
-    expect(panel).toHaveTextContent("3.856 − 3.87 = -0.014");
+    expect(panel).toHaveTextContent("3.856 − 3.87 = −0.014");
   });
 
   test("invalid fields fall back to valid data without fetching arbitrary file paths", async () => {
@@ -354,7 +374,7 @@ test("point details distinguish provisional observations from workbook outcomes"
   await userEvent.click(screen.getByLabelText("Reveal what happened"));
   const panel = screen.getByRole("region", { name: "Point details" });
   await userEvent.click(screen.getByText(/Provisional observations ·/));
-  expect(panel).toHaveTextContent("2 April 2026 · 3.05 dollars per million Btu");
+  expect(panel).toHaveTextContent("2 April 2026 · $3.05");
   expect(panel).toHaveTextContent("natural-gas/pri/fut/data?frequency=daily");
   expect(panel).not.toHaveTextContent("Forecast minus outcome");
 });
@@ -376,7 +396,7 @@ test("the timeline rewinds without hindsight and shows the next edition's three 
   expect(changes).toHaveTextContent("Correction");
   await userEvent.click(screen.getByRole("button", { name: /Revision · April 2026/ }));
   const panel = screen.getByRole("region", { name: "Point details" });
-  expect(panel).toHaveTextContent("3.571 − 3.686 = -0.115");
+  expect(panel).toHaveTextContent("3.571 − 3.686 = −0.115");
   expect(panel).toHaveTextContent("feb26_base.xlsx · 2tab!R8");
   expect(panel).not.toHaveTextContent("apr26_base.xlsx");
 });

@@ -26,3 +26,14 @@ export function unitFormat(unit: string) {
   const number = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 1 });
   return withMean(v => `${number(v)} ${SHORT_UNITS[unit] ?? unit}`, number, 0.1);
 }
+
+/** A workbook number as written, with a true minus sign; `signed` also marks a rise with "+". */
+export function figure(value: number, signed = false) {
+  return value < 0 ? `−${Math.abs(value)}` : `${signed && value > 0 ? "+" : ""}${value}`;
+}
+
+// A first-reported outcome counts as different only beyond a rewrite of the same value's last digits (the files' own
+// tolerance for an unchanged value, docs/forecast-files.md).
+export function outcomeDiffers(first: number, latest: number) {
+  return Math.abs(first - latest) > 1e-7 * Math.abs(latest);
+}
