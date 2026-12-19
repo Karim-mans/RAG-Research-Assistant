@@ -573,7 +573,10 @@ class DailyRunTest(unittest.TestCase):
         self.publish(TODAY, ["Henry Hub prices rose."])
         self.cut_off(lambda collection: ["propane"])
         texts = [f"Exports of propane rose in state {n}." for n in range(4)] + ["Coal use fell."]
-        with patch.object(vector_search, "SAMPLE", 1):
+        # The sample's first pick must be a lost passage; the run's own seed is its version, which holds the time.
+        check = daily.check_vector_search
+        with patch.object(vector_search, "SAMPLE", 1), \
+                patch.object(daily, "check_vector_search", lambda *args, seed: check(*args, seed=0)):
             record = self.publish(date(2026, 12, 15), texts)
         self.assertIn("4 of 6 passages tested", step(record, "check")["error"])
 
