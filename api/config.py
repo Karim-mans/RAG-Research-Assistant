@@ -11,6 +11,8 @@ each process makes its own, so IDs then last only until a restart.
 RAG_API_BUNDLE_ROOT serves the public index from the bundle activated there (scripts/deploy), never from data/, and is
 required with the public index; RAG_API_ARCHIVE is then the full archive on the private disk, which lookups by
 reference read.
+RAG_API_PUBLIC_DIR is the public folder the web server hands out (scripts/deploy/publish.py), whose forecast files the
+API then reads, so it checks an investigation against what the visitor sees; unset, it reads the bundle's own.
 RAG_API_DASHBOARD_PASSWORD is the dashboard's password (api/dashboard.py), held in the server's secrets; unset, the
 dashboard refuses every request.
 RAG_API_SPEND_CAP_USD is the global daily spend cap in dollars (api/spend.py), $2 by default.
@@ -45,6 +47,7 @@ class Settings:
     event_store: Path | None = None
     visitor_key: str | None = field(default=None, repr=False)
     bundle_root: Path | None = None
+    public_dir: Path | None = None
     archive: Path = ARCHIVE
     example_answer: str | None = None
     dashboard_password: str | None = field(default=None, repr=False)
@@ -80,12 +83,13 @@ def from_environment(env=os.environ) -> Settings:
     given = {"run_store": env.get("RAG_API_RUN_STORE"), "index": env.get("RAG_API_INDEX"),
              "max_runs": env.get("RAG_API_MAX_RUNS"), "event_store": env.get("RAG_API_EVENT_STORE"),
              "visitor_key": env.get("RAG_API_VISITOR_KEY"), "bundle_root": env.get("RAG_API_BUNDLE_ROOT"),
+             "public_dir": env.get("RAG_API_PUBLIC_DIR"),
              "archive": env.get("RAG_API_ARCHIVE"), "example_answer": env.get("RAG_API_EXAMPLE_ANSWER"),
              "dashboard_password": env.get("RAG_API_DASHBOARD_PASSWORD"),
              "spend_cap_usd": env.get("RAG_API_SPEND_CAP_USD"), "mcp_per_minute": env.get("RAG_API_MCP_PER_MINUTE"),
              "mcp_per_day": env.get("RAG_API_MCP_PER_DAY")}
     given = {key: value for key, value in given.items() if value}
-    for path in ("run_store", "event_store", "bundle_root", "archive"):
+    for path in ("run_store", "event_store", "bundle_root", "public_dir", "archive"):
         if path in given:
             given[path] = Path(given[path]).expanduser()
     for count in ("max_runs", "mcp_per_minute", "mcp_per_day"):

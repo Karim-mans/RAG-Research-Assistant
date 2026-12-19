@@ -1,11 +1,12 @@
 import { dayName, monthName } from "../chart/model";
 import { figure, outcomeDiffers } from "./display";
 import type { ForecastSeriesFile, Scored, SeriesEdition } from "./types";
+import type { Investigations } from "./investigations";
 import { Investigate } from "./Investigate";
 import { OBSERVATION_SCOPE } from "./observations";
 
 type Props = {
-  canInvestigate?: boolean;
+  investigations: Investigations;
   file: ForecastSeriesFile;
   /** The series' display format, as the chart uses it; workbook cells keep their original precision. */
   format: (value: number) => string;
@@ -16,7 +17,7 @@ type Props = {
   linkedOutcome: string | null;
 };
 
-export function PointDetails({ file, format, month, focus, overlays, revealed, linkedOutcome, canInvestigate }: Props) {
+export function PointDetails({ file, format, month, focus, overlays, revealed, linkedOutcome, investigations }: Props) {
   const change = file.changes.find(c => c.period === month && c.to_edition === focus.edition);
   const previous = change && file.editions.find(e => e.edition === change.from_edition);
   const prior = previous?.values.find(v => v.period === month);
@@ -66,8 +67,8 @@ export function PointDetails({ file, format, month, focus, overlays, revealed, l
           <Workbook edition={latest} cell={latestCell.cell} value={latestCell.value} />
         </div>
       )}
-      {canInvestigate && <Investigate key={[file.series.id, month, focus.edition, revealed, ...overlays].join(":")}
-        file={file} month={month} focus={focus} comparisons={comparisons} revealed={revealed} linkedOutcome={linkedOutcome} />}
+      <Investigate key={[file.series.id, month, focus.edition, revealed, ...overlays].join(":")}
+        investigations={investigations} file={file} month={month} focus={focus} comparisons={comparisons} revealed={revealed} linkedOutcome={linkedOutcome} />
       {observations.length > 0 && (
         <details className="point-source">
           <summary>

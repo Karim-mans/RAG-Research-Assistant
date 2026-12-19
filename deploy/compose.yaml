@@ -5,6 +5,8 @@
 # RAG_DATA is the data volume: a named volume by default, the attached data disk's mount point on the server. It
 # holds index/ (bundles installed by `python -m scripts.deploy install`), archive/eia.sqlite3 (the full archive,
 # never served) and runs/ (visitors' saved runs and feedback). A bind-mounted folder must be owned by uid 1000.
+# RAG_PUBLIC is the public folder, the only data the proxy sees: the pages' files, copied from the served bundle by
+# `python -m scripts.deploy publish`, and during the nightly run the file that says when it ends.
 name: rag-assistant
 
 services:
@@ -18,6 +20,7 @@ services:
     environment:
       RAG_API_INDEX: public
       RAG_API_BUNDLE_ROOT: /srv/rag/index
+      RAG_API_PUBLIC_DIR: /srv/public
       RAG_API_ARCHIVE: /srv/rag/archive/eia.sqlite3
       RAG_API_RUN_STORE: /srv/rag/runs/runs.sqlite3
       RAG_API_MAX_RUNS: ${RAG_API_MAX_RUNS:-2}
@@ -48,6 +51,7 @@ services:
       RAG_API_SPEND_KEY:
     volumes:
       - ${RAG_DATA:-rag-data}:/srv/rag
+      - ${RAG_PUBLIC:-rag-public}:/srv/public
     expose:
       - "8000"
     healthcheck:
@@ -71,6 +75,7 @@ services:
       - "${RAG_HTTP_PORT:-80}:80"
       - "${RAG_HTTPS_PORT:-443}:443"
     volumes:
+      - ${RAG_PUBLIC:-rag-public}:/srv/public:ro
       - caddy-data:/data
       - caddy-config:/config
     networks:
@@ -139,6 +144,7 @@ networks:
 
 volumes:
   rag-data:
+  rag-public:
   caddy-data:
   caddy-config:
   gateway-db:

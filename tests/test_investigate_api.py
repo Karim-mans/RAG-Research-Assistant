@@ -16,6 +16,7 @@ from api.events import EventStore
 from api.store import RunStore
 from api.limits import DAILY_QUESTIONS, INVESTIGATIONS_PER_MINUTE
 from scripts.deploy.bundle import served
+from scripts.deploy.publish import publish
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.changes import changes
 from scripts.forecasts.files import series_changes
@@ -435,6 +436,24 @@ class InvestigateTests(ApiCase):
         response = client.post("/api/investigations", json=REVISION)
         self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"))
         self.assertEqual(assistant.calls, [])
+
+    def test_investigations_are_checked_against_the_published_files_the_visitor_sees(self):
+        # The bundle serves what the web server has not published yet: the visitor sees the published files.
+        public = self.archive.path.parent.parent / "public"
+        publish(self.settings["bundle_root"], public)
+        shutil.rmtree(self.archive.forecasts)
+        client = self.client(FakeAssistant(investigated(cited_run(), "2026-04-07")), **self.settings, public_dir=public)
+        self.assertEqual(client.get("/api/forecasts/index.json").json()["series"][0]["id"], "NGHHUUS")
+        self.finished(client, self.investigate(client, REVISION)["id"])
+        shutil.rmtree(public / "forecasts")
+        self.assertEqual(client.post("/api/investigations", json=REVISION).status_code, 404)
+
+    def test_the_api_says_whether_investigations_are_available_and_the_data_files_do_not(self):
+        client = self.client(FakeAssistant(cited_run()), **self.settings)
+        self.assertEqual(client.get("/api/investigations").json(), {"available": True})
+        self.assertNotIn("X-Investigations", client.get("/api/forecasts/index.json").headers)
+        shutil.rmtree(self.archive.forecasts)
+        self.assertEqual(client.get("/api/investigations").json(), {"available": False})
 
     def test_an_archive_without_the_forecast_values_table_answers_unknown_change_not_a_server_error(self):
         follow_up = {**REVISION, "expected_cells": displayed(self.settings, REVISION),

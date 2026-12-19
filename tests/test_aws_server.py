@@ -39,6 +39,7 @@ class DailyRunGuardTests(unittest.TestCase):
     def run_bash(self, *args):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_DAILY_PID_FILE": str(self.pid_file), "RAG_SITE_DOMAIN_FILE": str(self.root / "no-domain"),
+               "RAG_PAUSED_FILE": str(self.root / "paused"),
                "RAG_BUCKET": "b", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
                "RAG_PROXY_REPOSITORY": "r/proxy"}
         return subprocess.run(["bash", *args], env=env, capture_output=True, text=True, timeout=60, check=False)
@@ -64,6 +65,16 @@ class DailyRunGuardTests(unittest.TestCase):
         self.daily_run_ended()
         self.assertEqual(self.run_bash(str(SERVER / "heartbeat.sh")).returncode, 0)
         self.assertEqual(self.metrics(), [])
+
+    def test_the_heartbeat_ends_the_pause_of_a_killed_run_and_leaves_a_going_runs(self):
+        paused = self.root / "paused"
+        paused.write_text("05:05 UTC\n")
+        self.daily_run_going()
+        self.run_bash(str(SERVER / "heartbeat.sh"))
+        self.assertTrue(paused.exists())
+        self.daily_run_ended()
+        self.run_bash(str(SERVER / "heartbeat.sh"))
+        self.assertFalse(paused.exists())
 
     def restart_command(self):
         template = yaml.load((DEPLOY / "template.yaml").read_text(), Loader=_TemplateLoader)
