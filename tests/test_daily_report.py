@@ -76,6 +76,13 @@ class ReportTest(unittest.TestCase):
         self.assertIn("spend cap is reached", body)
         self.assertIn("$0.0031", body)
 
+    def test_every_step_that_went_wrong_is_in_the_email(self):
+        both = record("partial", [{"step": "collect", "outcome": "partial", "error": "Collecting ons failed."},
+                                  {"step": "check", "outcome": "partial", "error": "vector search lost a passage."}])
+        _, body = report.alert(both)
+        self.assertIn("Reason: Collecting ons failed.", body)
+        self.assertIn("Also partial at check: vector search lost a passage.", body)
+
     def test_a_partial_run_alerts_and_says_the_new_index_is_served(self):
         report.report(PARTIAL, self.sender, self.store)
         [(subject, body)] = self.sender.sent
