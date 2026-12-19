@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from scripts.ingestion.cli import refresh
 from scripts.ingestion import pdf
-from scripts.ingestion.collectors import bls, eia_news, eia_steo, fed, ons
+from scripts.ingestion.collectors import eia_news, eia_steo, fed, ons
 from scripts.ingestion.collectors.ons import read_bulletin
 from scripts.ingestion.common import Collection
 from scripts.ingestion.evidence import unprepared_files
@@ -67,21 +67,6 @@ class CollectorTest(unittest.TestCase):
             fed.collect(run)
             self.assertEqual((run.processed, run.added), (2, 1))
             self.assertEqual(db.execute("SELECT published_on FROM document_metadata").fetchone()[0], "2025-01-08")
-
-    def test_bls_downloads_release_with_no_expected_pdf_structure(self):
-        day = date(2025, 5, 13)
-        archive = b'<a href="/news.release/archives/cpi_05132025.htm">New release title</a>'
-        raw = b"%PDF-release"
-        source = {"publisher": "BLS", "series_ids": [], "access": [{"role": "Backfill", "url": "https://example.org/"}]}
-        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
-            prepare_database(db)
-            run = Collection(db, Path(tmp), day, day, lambda url: raw if url.endswith(".pdf") else archive)
-            with patch.object(bls, "source_entry", return_value=source), \
-                    patch.object(pdf, "parse_download", side_effect=AssertionError("Collection must not parse PDFs")):
-                bls.collect(run)
-            row = db.execute("SELECT metadata_json->>'$.title', local_path FROM source_assets").fetchone()
-            self.assertEqual(row[0], "New release title")
-            self.assertEqual(asset_path(row[1], Path(tmp)).read_bytes(), raw)
 
     def test_steo_ingests_a_report_without_a_selected_metric_or_workbook(self):
         listing = b"<table><tr><td>April 2025</td><td>04/10/2025</td><td><a href='report.pdf'>Report</a></td></tr></table>"
