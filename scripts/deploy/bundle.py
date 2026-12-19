@@ -216,7 +216,15 @@ def describe(index, version):
                     tuple(sorted(publishers)))
 
 
+FOUND_WITHIN = 1e-4  # the distance from a vector at which a search for it counts as finding it
 DIAGNOSTIC_RESULTS = 100  # how many neighbours a failed vector check looks through to explain itself
+
+
+def check_vector_index(index):
+    """Run describe's vector check alone, without comparing the index's parts."""
+    with closing(chromadb.PersistentClient(path=str(index.chroma_dir))) as client:
+        collection = client.get_collection(index.collection)
+        _check_vectors(collection, collection.get(include=[])["ids"])
 
 
 def _check_vectors(collection, ids):
@@ -225,7 +233,7 @@ def _check_vectors(collection, ids):
         return
     probe = collection.get(ids=[ids[-1]], include=["embeddings"])["embeddings"][0]
     nearest = collection.query(query_embeddings=[probe], n_results=1, include=["distances"])
-    if not nearest["distances"][0] or nearest["distances"][0][0] > 1e-4:
+    if not nearest["distances"][0] or nearest["distances"][0][0] > FOUND_WITHIN:
         # What the search saw, so a rare failure explains itself: the probe, what came back, and whether a wider
         # search reaches it at all. The wider search is bounded, so it stays small on the 2 GB server.
         wider = min(len(ids), DIAGNOSTIC_RESULTS)

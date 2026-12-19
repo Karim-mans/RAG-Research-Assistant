@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 import io
 import json
 from pathlib import Path
+import random
 import sqlite3
 import tempfile
 from types import SimpleNamespace
@@ -18,19 +19,22 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
+import chromadb
 from chromadb.api.types import EmbeddingFunction
 from fastapi.testclient import TestClient
+import numpy as np
 
 from api.app import create_app
 from api.config import from_environment
 from api.sources import latest_releases
-from scripts.daily import checkout, cli, report, run as daily
+from scripts.daily import checkout, cli, report, run as daily, vector_search
 from scripts.deploy import bundle
 from scripts.ingestion import cli as ingestion_cli
 from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_api, eia_news, eia_steo, fed, ofgem, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
+from tests.offline_search import WordCounts
 
 TODAY = date(2026, 12, 14)
 # The fake collectors save EIA news only, so the fixed list's other publishers would find nothing.
@@ -502,6 +506,103 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(dates_before["eia_news"], "2026-12-12")
         self.assertEqual(self.source_dates(running), dates_before)
         self.assertEqual(self.source_dates(self.api()), dates_before)
+
+    def publish(self, day, texts):
+        """Run the daily run for a day whose EIA articles say these texts, each with a vector of its own."""
+        self.collectors.articles = [article(day, f"{day:%d}{n}", text) for n, text in enumerate(texts)]
+        return self.run_daily(day, embedder=WordCounts())
+
+    def cut_off(self, lost):
+        """Make search miss, by their own vectors, the passages whose text holds a word of lost(collection)."""
+        query = chromadb.Collection.query
+
+        def query_missing_some(collection, *, query_embeddings, **kwargs):
+            found = query(collection, query_embeddings=query_embeddings, **kwargs)
+            for word in lost(collection):
+                hidden = collection.get(where_document={"$contains": word}, include=["embeddings"])["embeddings"]
+                for n, vector in enumerate(query_embeddings):
+                    if any(np.allclose(vector, other) for other in hidden):
+                        found["distances"][n] = [0.3]
+            return found
+
+        self.enterContext(patch.object(chromadb.Collection, "query", query_missing_some))
+
+    def test_three_new_passages_search_cannot_reach_leave_the_previous_index_served(self):
+        first = self.publish(TODAY, ["Henry Hub prices rose."])
+        self.cut_off(lambda collection: ["propane", "ethane", "butane"])
+        record = self.publish(date(2026, 12, 15), ["Exports of propane rose.", "Exports of ethane fell.",
+                                                  "Stocks of butane held.", "Coal use fell."])
+        check = step(record, "check")
+        self.assertEqual((check["outcome"], check.get("failed_check")), ("failed", "vector_search"), check)
+        self.assertEqual(step(record, "explanations")["outcome"], "not run")
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], first["version"])
+
+    def test_passages_lost_on_a_refused_night_still_count_the_next(self):
+        self.publish(TODAY, ["Henry Hub prices rose."])
+        self.cut_off(lambda collection: ["propane", "ethane", "butane"])
+        texts = ["Exports of propane rose.", "Exports of ethane fell.", "Stocks of butane held.", "Coal use fell."]
+        self.publish(date(2026, 12, 15), texts)
+        self.collectors.articles = []
+        again = self.run_daily(date(2026, 12, 16), embedder=WordCounts())  # nothing new is collected or written
+        self.assertEqual(step(again, "public_index")["detail"]["vectors_written"], 0)
+        self.assertEqual(step(again, "check").get("failed_check"), "vector_search")
+
+    def test_one_lost_passage_is_served_and_emailed(self):
+        self.publish(TODAY, ["Henry Hub prices rose."])
+        self.cut_off(lambda collection: ["propane"])
+        record = self.publish(date(2026, 12, 15), ["Exports of propane rose.", "Coal use fell."])
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], record["version"])
+        self.assertEqual(step(record, "check")["detail"]["vector_search"]["tested"], 3)
+        subject, body = report.alert(record)
+        self.assertIn("partial at check", subject)
+        self.assertIn("no longer reaches 1 of 3 passages tested: eia_news:", body)
+        self.assertIn("The new index is served", body)
+
+    def test_old_passages_count_only_when_the_served_index_still_finds_them(self):
+        words = ["propane", "ethane", "butane"]
+        self.publish(TODAY, ["Exports of propane rose.", "Exports of ethane fell.", "Stocks of butane held.",
+                             "Coal use fell."])
+        with self.subTest("missed by both"):
+            self.cut_off(lambda collection: words)
+            record = self.publish(date(2026, 12, 15), ["Gasoline prices fell."])
+            self.assertEqual(record["status"], "succeeded", record["steps"])
+            found = step(record, "check")["detail"]["vector_search"]
+            self.assertEqual((found["lost"], len(found["already_lost"])), ([], 3))
+        with self.subTest("missed by the new one alone"):
+            words.clear()
+            self.cut_off(lambda collection: ["propane", "ethane", "butane"] if collection.count() > 5 else [])
+            record = self.publish(date(2026, 12, 16), ["Diesel prices fell."])
+            self.assertEqual(step(record, "check").get("failed_check"), "vector_search", step(record, "check"))
+
+    def test_a_lost_passage_widens_the_sample_and_two_more_stop_the_switch(self):
+        self.publish(TODAY, ["Henry Hub prices rose."])
+        self.cut_off(lambda collection: ["propane"])
+        texts = [f"Exports of propane rose in state {n}." for n in range(4)] + ["Coal use fell."]
+        # The sample's first pick must be a lost passage; the run's own seed is its version, which holds the time.
+        check = daily.check_vector_search
+        with patch.object(vector_search, "SAMPLE", 1), \
+                patch.object(daily, "check_vector_search", lambda *args, seed: check(*args, seed=0)):
+            record = self.publish(date(2026, 12, 15), texts)
+        self.assertIn("4 of 6 passages tested", step(record, "check")["error"])
+
+    def test_a_few_lost_among_thousands_of_new_passages_do_not_stop_the_switch(self):
+        # The audit missed 0.28% of passages with nothing wrong: 7 of 2,585. Three of a sample of 256 is 1.2%.
+        self.assertFalse(vector_search.stops_the_switch(7, 2585))
+        self.assertTrue(vector_search.stops_the_switch(40, 2585))
+        self.assertFalse(vector_search.stops_the_switch(2, 10))
+
+    def test_the_vector_the_switch_tests_is_tested_before_anything_more_is_paid_for(self):
+        self.publish(TODAY, ["Henry Hub prices rose."])
+        self.cut_off(lambda collection: ["butane"])
+        record = self.publish(date(2026, 12, 15), ["Coal use fell.", "Stocks of butane held."])  # the newest vector
+        self.assertIn("does not find a stored vector", step(record, "check").get("error", ""))
+        self.assertEqual(step(record, "explanations")["outcome"], "not run")
+
+    def test_the_sample_is_bounded_and_takes_publishers_in_turn(self):
+        passages = {f"ofgem:{n}": "ofgem" for n in range(500)} | {"ons:1": "ons", "fed:1": "fed"}
+        sample = vector_search._publishers_in_turn(passages, random.Random(1))
+        self.assertEqual(sorted(sample), sorted(passages))
+        self.assertEqual({passages[key] for key in sample[:3]}, {"ofgem", "ons", "fed"})
 
     def test_a_summary_written_a_day_late_does_not_block_the_next_switch(self):
         # A summary the model gets wrong is skipped and retried the next day, which adds a heading line to passages
