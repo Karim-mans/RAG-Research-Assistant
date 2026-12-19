@@ -292,8 +292,13 @@ class DailyRunTest(unittest.TestCase):
             self.assertIn("eia.gov", step(record, "export")["error"])
             self.assertEqual(step(record, "embed")["outcome"], "not run")
             self.assertNotIn("text-embedding-3-small", record["spend"]["by_model"])
-        self.assertEqual(allowed["status"], "partial")
+        # Growth alone is worth an email, but nothing failed: the site must not report a missed source.
+        self.assertEqual(allowed["status"], "succeeded")
         self.assertEqual(step(allowed, "export")["detail"]["new_passages"], 3)
+        subject, body = report.alert(allowed)
+        self.assertIn("succeeded with a notice", subject)
+        self.assertIn("gained 3 new or changed passages", body)
+        self.assertIn("The new index is served.", body)
         self.assertEqual(step(allowed, "switch")["outcome"], "ok")
 
     def test_one_oversized_file_pauses_the_run_and_ordinary_growth_does_not_warn(self):
