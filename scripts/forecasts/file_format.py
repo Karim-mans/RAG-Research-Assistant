@@ -29,7 +29,10 @@ FORMAT = "steo-forecast-files/1"  # changes whenever a field changes meaning or 
 # The daily or weekly history of a series has a file of its own, named after EIA's data API series. The Explorer's files
 # neither hold nor name it, so it can be taken off the site alone (scripts/deploy/permitted.py).
 OBSERVATIONS_FORMAT = "observation-files/1"
-OBSERVATION_FILES = {f"{feed.api_series}.json": feed for feed in FEEDS}
+# Only a series that a page draws has one, since its whole history is public there. Brent's (RBRTE) is not for download and
+# no page draws it yet: a page that does adds it here. Publishing leaves out any other such file an older bundle holds.
+DRAWN = ("RNGWHHD", "NW2_EPG0_SWO_R48_BCF")
+OBSERVATION_FILES = {f"{feed.api_series}.json": feed for feed in FEEDS if feed.api_series in DRAWN}
 
 # How each yearly rule makes a year, as the page labels the calculated figure (EIA's own may differ).
 YEARLY_LABELS = {"mean": "Calculated: mean of the twelve months", "sum": "Calculated: sum of the twelve months",

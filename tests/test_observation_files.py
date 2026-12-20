@@ -48,6 +48,14 @@ class ObservationFileTests(unittest.TestCase):
         self.assertEqual(set(files) - EXPLORER, {"RNGWHHD.json"})  # none for a series with no values
         self.assertEqual(check_files(self.folder / "files"), [])
 
+    def test_brent_has_no_file_of_its_own_and_keeps_its_latest_observations_in_the_explorers(self):
+        self.observe("BREPUUS", "2026-04-01", 66.4, "2026-04-08T03:10:00+00:00", "petroleum/pri/spt/data/?start=2026-01-01")
+        files = self.built("files")
+        self.assertEqual(set(files), EXPLORER)
+        brent = json.loads(files["BREPUUS.json"])
+        self.assertEqual([(o["date"], o["value"]) for o in brent["latest_observations"]], [("2026-04-01", 66.4)])
+        self.assertEqual(brent["updated"]["observed_through"], "2026-04-01")
+
     def test_published_by_follows_a_revision_of_the_newest_value_and_is_null_where_the_archive_does_not_say(self):
         self.observe("NGHHUUS", "2026-04-02", 3.1, "2026-04-08T03:10:00+00:00")
         self.observe("NGHHUUS", "2026-04-02", 3.2, "2026-04-09T03:10:00+00:00")

@@ -103,7 +103,7 @@ class SwitchOffTests(SeriesCase):
             self.assertIsNone(next(s for s in index["series"] if s["id"] == "NGHHUUS")["updated"]["observed_through"])
             self.assertNotEqual(steo(files)["editions"], [])
             self.assertNotIn("RNGWHHD.json", files)
-            self.assertTrue({"RBRTE.json", "NW2_EPG0_SWO_R48_BCF.json"} <= set(files))
+            self.assertIn("NW2_EPG0_SWO_R48_BCF.json", files)
             self.assertNotEqual(json.loads(files["BREPUUS.json"])["latest_observations"], [])
         self.assertFalse(self.notice("RNGWHHD")["shown"])
 
@@ -195,6 +195,17 @@ class ItHoldsTests(SeriesCase):
         self.run_command("rollback")
         self.assertEqual(json.loads(self.published()["documents.json"])["from"], "one")
         self.assertEqual(self.everywhere(DAILY[0]), [])
+
+    def test_a_daily_brent_file_in_a_bundle_is_not_published_nor_after_a_rollback(self):
+        history = json.loads((FIXTURES / "RNGWHHD.json").read_text())
+        history["series"] = {"id": "RBRTE", "explorer_series": "BREPUUS", "unit": "dollars per barrel", "frequency": "daily"}
+        for version in ("one", "two"):  # built while there was such a file
+            (self.root / "bundles" / version / "forecasts/RBRTE.json").write_text(json.dumps(history))
+        for command in ("publish", "rollback"):
+            self.run_command(command)
+            self.assertEqual(list(self.public.rglob("RBRTE.json")), [])
+            self.assertEqual(self.published()["BREPUUS.json"], (FIXTURES / "BREPUUS.json").read_text())
+            self.assertRegex(self.notice("RBRTE")["credit"], "daily values through 1 April 2026$")
 
     def test_neither_do_a_new_bundle_nor_a_start_with_an_empty_public_folder(self):
         self.run_command("series", "off", "RNGWHHD")

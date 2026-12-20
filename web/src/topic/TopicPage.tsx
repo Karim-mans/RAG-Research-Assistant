@@ -25,11 +25,17 @@ type Shown = { file: ForecastSeriesFile; edition: SeriesEdition; recent: Recent 
 /** What the page shows, and the names of its series that were taken off the site. */
 type Read = { shown: Shown[]; off: string[] };
 
+/** Whether a file has what the chart reads, so that a damaged one costs the page its daily line and nothing else. */
+function isDrawable(file: ObservationFile | null): file is ObservationFile {
+  return Boolean(file?.series?.frequency) && Array.isArray(file?.values) && file.values.length > 0
+    && file.values.every((v) => typeof v?.date === "string" && typeof v.value === "number");
+}
+
 /** None without a credit: the values are never shown uncredited. */
 async function readRecent(notice: SeriesNotice | undefined, load: Load): Promise<Recent | null> {
   if (!notice?.shown || !notice.credit) return null;
   const file = await load(`${notice.id}.json`).catch(() => null) as ObservationFile | null;
-  return file && { file, credit: notice.credit };
+  return isDrawable(file) ? { file, credit: notice.credit } : null;
 }
 
 /** The topic's series, in its order. One whose file is missing is left out; without the index there are none. */

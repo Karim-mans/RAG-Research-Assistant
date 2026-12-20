@@ -45,9 +45,9 @@ Format name: `steo-forecast-files/1`, in the `format` field of the index and the
 
 Every accuracy figure must be shown with its forecast count, distinct target months and evaluation period. A band covering fewer than 12 target months is `thin`: shown and flagged, never hidden. Twelve is a practical coverage threshold (a year of months), not a statistical confidence guarantee. When `periods_differ_between_bands`, the bands were scored on different months and are not like for like.
 
-## Daily and weekly values (`RNGWHHD.json`, `RBRTE.json`, `NW2_EPG0_SWO_R48_BCF.json`)
+## Daily and weekly values (`RNGWHHD.json`, `NW2_EPG0_SWO_R48_BCF.json`)
 
-The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files are unchanged by these and never name them, so one can be taken off the site alone. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file.
+The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files are unchanged by these and never name them, so one can be taken off the site alone. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`): daily Brent (`RBRTE`) is not for download, so its whole history is not published, not even from a bundle that holds such a file. Its latest observations stay in `BREPUUS.json`.
 
 | Field | Meaning |
 |---|---|

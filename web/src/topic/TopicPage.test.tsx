@@ -16,6 +16,10 @@ const WEEKLY = { id: "NW2_EPG0_SWO_R48_BCF", label: "Weekly working gas in stora
   download: true, credit: "Source: U.S. Energy Information Administration (EIA), weekly values through 3 April 2026" };
 const published = (...series: object[]) => (name: string) => name === "series.json" ? Promise.resolve({ series }) : fromFixtures(name);
 
+/** The same files with the daily prices' own file changed. */
+const withDaily = (change: object) => (name: string) => name === "RNGWHHD.json"
+  ? Promise.resolve({ ...FILES["../forecast/fixtures/RNGWHHD.json"] as object, ...change }) : published(DAILY, WEEKLY)(name);
+
 const HENRY_HUB = "Henry Hub natural gas spot price";
 const STORAGE = "Working natural gas in storage, end of month";
 
@@ -82,6 +86,11 @@ test("a chart can show monthly values only", async () => {
 test.each([
   ["were taken off the site", published({ ...DAILY, shown: false, credit: null }, WEEKLY), `${DAILY.label} is not shown on this site at present.`],
   ["have no credit to show beside them", published({ ...DAILY, credit: null }, WEEKLY), null],
+  ["have a file without values", withDaily({ values: undefined }), null],
+  ["have a file with no value in it", withDaily({ values: [] }), null],
+  ["have a file with values in another form", withDaily({ values: [3.05] }), null],
+  ["have a file that does not name its series", withDaily({ series: undefined }), null],
+  ["have a file with its series in another form", withDaily({ series: "RNGWHHD" }), null],
   ["have no file", (name: string) => name === "RNGWHHD.json" ? Promise.reject(new Error("404")) : published(DAILY, WEEKLY)(name), null],
 ])("the page works without daily prices that %s", async (_why, load, said) => {
   render(<TopicPage topic={TOPICS["/gas"]} load={load} />);
