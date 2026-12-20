@@ -71,7 +71,7 @@ SECTIONS = {
     # Every source saves documents but EIA's data API, which gives the Explorer its latest observations, and the
     # Treasury's collected forecasts.
     "new_documents": Section(_new_documents, lambda names: names - {"eia_api", "hmt_forecasts"}, ("documents.json", "collected_on")),
-    "inflation": Section(_inflation, lambda names: names & {"ons", "hmt_forecasts"}),
+    "inflation": Section(_inflation, lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo"}),
 }
 
 

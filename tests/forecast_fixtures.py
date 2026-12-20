@@ -2,7 +2,8 @@
 
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
 forecasts after it, a corrected history month, a series one edition lacks, daily and weekly latest observations, one
-reported Table 2 figure, and UK inflation with the Treasury's collected forecasts for the Inflation page. Some editions
+reported Table 2 figure, and for the Inflation page UK inflation with the Treasury's collected forecasts and US consumer
+prices as the statistics office and EIA give them, without October 2025. Some editions
 list invented report passages (refs, page locators and links shaped like the real ones); one edition of a series lists
 none, as before its report is searched. Rewrite the files after a format change with
 `python -m tests.forecast_fixtures`; a test fails while they differ from what the builder writes.
@@ -32,6 +33,8 @@ BUILT_AT = "2026-04-08T03:30:00Z"
 EDITIONS = (("2026-01", "2026-01-13", "2025-12"), ("2026-02", "2026-02-10", "2026-01"),
             ("2026-03", "2026-03-10", "2026-02"), ("2026-04", "2026-04-07", "2026-03"))
 MONTHS = [f"{year}-{month:02d}" for year in (2025, 2026, 2027) for month in range(1, 13)]
+# The price index starts a year earlier, as the base of 2025's yearly rates.
+INDEX_MONTHS = [f"2024-{month:02d}" for month in range(1, 13)] + MONTHS
 
 # Per series: a typical level, its seasonal swing and how many decimals the workbook writes.
 LEVELS = {"NGHHUUS": (3.6, 0.15, 3), "BREPUUS": (68.0, 0.04, 2), "TSEOTWH": (360.0, 0.12, 3),
@@ -72,11 +75,31 @@ def value(code, edition, history_through, month):
     return round(actual(code, month) + level * lean * ahead, decimals)
 
 
+def us_prices(month):
+    """The US consumer price index on EIA's scale, as published: five decimals at most."""
+    n = INDEX_MONTHS.index(month)
+    return round((308.4 + 0.72 * n + 0.004 * n * n) / 100, 5)
+
+
+def price_index(edition, history_through, month):
+    """EIA's row: published months, then its own estimate of the last month of history, which the statistics office has
+    not published yet, then its forecast. October 2025 was never published: January's edition estimates it."""
+    if month == "2025-10":
+        return 3.2612345678 if edition == "2026-01" else "-"
+    if month < history_through:
+        return us_prices(month)
+    ahead = INDEX_MONTHS.index(month) - INDEX_MONTHS.index(history_through)
+    lean = {"2026-01": -0.0009, "2026-02": -0.0006, "2026-03": -0.0004, "2026-04": 0.0003}[edition]
+    return round(us_prices(month) + lean * ahead + 0.0002345678, 10)
+
+
 def workbook(edition, history_through):
     values = {code: [value(code, edition, history_through, m) for m in MONTHS] for code in LEVELS}
+    values["CICPIUS"] = [price_index(edition, history_through, m) for m in INDEX_MONTHS]
     if edition == "2026-02":
         values["RTEPGEN_US"] = [None] * len(MONTHS)  # February's workbook lacks renewable generation
-    return steo_workbook(edition, history_through, first=MONTHS[0], values=values, months=len(MONTHS))
+    return steo_workbook(edition, history_through, first=MONTHS[0], values=values, months=len(MONTHS),
+                         earlier={"9atab": 12})
 
 
 def fixture_archive(db):
@@ -129,11 +152,29 @@ def treasury_forecasts(db):
                         ("2027-Q4", "highest", 3.1, "row 20"), ("2027-Q4", "lowest", 1.3, "row 24")])
 
 
+def us_inflation(db):
+    """The statistics office's index, not seasonally adjusted, to February 2026, with the releases of 2026."""
+    months = INDEX_MONTHS[:INDEX_MONTHS.index("2026-02") + 1]
+    data = [{"year": m[:4], "period": "M" + m[5:], "value": "-" if m == "2025-10" else
+             f"{100 * us_prices(m) + 0.6 * math.sin(2 * math.pi * int(m[5:]) / 12):.3f}"} for m in months]
+    reply = {"status": "REQUEST_SUCCEEDED", "message": [],
+             "Results": {"series": [{"seriesID": "CUUR0000SA0", "data": data}]}}
+    store_article(db, {"source": "bls", "title": "CUUR0000SA0", "published_on": None,
+                       "url": "https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0?startyear=2024&endyear=2026",
+                       "metadata": {"document_id": "file:bls:cpi", "document_type": "source_file"}},
+                  json.dumps(reply).encode())
+    for month, day, name in (("January", "2026-02-13", "cpi_02132026"), ("February", "2026-03-11", "cpi_03112026")):
+        store_article(db, {"source": "bls", "title": f"Consumer Price Index — {month} 2026", "published_on": day,
+                           "url": f"https://www.bls.gov/news.release/archives/{name}.htm",
+                           "metadata": {"document_id": f"bls:{name}", "document_type": "cpi_release"}}, b"")
+
+
 def write_fixtures(out):
     with closing(sqlite3.connect(":memory:")) as db:
         fixture_archive(db)
         uk_inflation(db)
         treasury_forecasts(db)
+        us_inflation(db)
         write_files(db, out, built_at=BUILT_AT, passages=passages(),
                     reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
                              for edition, (_, name) in REPORTS.items()})

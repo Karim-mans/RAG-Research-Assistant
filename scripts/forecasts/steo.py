@@ -1,7 +1,7 @@
 """Read the tracked series from every STEO tables workbook in the archive into the forecast values table.
 
 No model is involved: rows are found by series code, months come from the header rows, and whether a month is
-history or forecast comes from the workbook's `Dates` sheet. The table is rebuilt whole, so a build is repeatable.
+history or forecast comes from the workbook's `Dates` sheet and the series' own rule (series.py). The table is rebuilt whole, so a build is repeatable.
 """
 
 from hashlib import sha256
@@ -16,7 +16,7 @@ from openpyxl.utils import get_column_letter
 
 from scripts.ingestion.evidence import file_id
 
-from .series import SERIES
+from .series import TRACKED
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 NAMES = "January February March April May June July August September October November December".split()
@@ -149,7 +149,7 @@ def read_workbook(raw, workbook):
         if edition != workbook["edition"]:
             raise ValueError(f"{workbook['file_name']} is the {edition} edition, registered as {workbook['edition']}")
         rows, missing = [], []
-        for series in SERIES:
+        for series in TRACKED:
             sheet = book[series.sheet] if series.sheet in book.sheetnames else None
             row, unit = series_row(sheet, series.code) if sheet else (None, None)
             if row is None:
@@ -162,15 +162,16 @@ def read_workbook(raw, workbook):
             if history_through not in columns.values():
                 raise ValueError(f"Last historical month {history_through} is outside the months of {sheet.title}")
             for cell in row[2:]:
-                if cell.value is None or cell.value == "":
+                if cell.value is None or cell.value in ("", series.no_figure):
                     continue
                 if cell.column_letter not in columns:
                     raise ValueError(f"{series.code} has a value in {sheet.title}!{cell.coordinate}, under no month")
                 if isinstance(cell.value, bool) or not isinstance(cell.value, (int, float)):
                     raise ValueError(f"{sheet.title}!{cell.coordinate} holds {cell.value!r}, not a number")
                 period = columns[cell.column_letter]
-                kind = "history" if period <= history_through else "forecast"
-                values.append((series.code, workbook["edition"], period, float(cell.value), kind,
+                value = float(cell.value)
+                kind = "history" if series.is_history(period, value, history_through) else "forecast"
+                values.append((series.code, workbook["edition"], period, value, kind,
                                workbook["snapshot_id"], workbook["file_name"], series.sheet, cell.coordinate))
             if not values:
                 missing.append(series.code)
@@ -196,7 +197,7 @@ def build_forecast_values(db):
         found, lacking = read_workbook(raw, workbook)
         rows.extend(found)
         missing.extend((workbook["edition"], code) for code in lacking)
-    for series in SERIES:
+    for series in TRACKED:
         if workbooks and all((w["edition"], series.code) in missing for w in workbooks):
             raise ValueError(f"{series.code} is in no edition's {series.sheet} sheet: check its code")
     with db:

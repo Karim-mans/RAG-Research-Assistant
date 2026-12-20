@@ -11,8 +11,8 @@ from unittest import mock
 from scripts.forecasts.__main__ import main, spend
 from scripts.forecasts.file_format import check_files
 from scripts.forecasts.passages import (SELECTION, Selection, edition_passages, edition_reports, estimate, find_passages,
-                                       report_links, ReportSearch, to_search)
-from scripts.forecasts.series import SERIES
+                                       report_links, report_texts, ReportSearch, to_search)
+from scripts.forecasts.series import ECONOMY, SERIES, TRACKED
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.retrieval.keyword import open_keyword_index
 from scripts.retrieval.refs import passage_ref
@@ -126,7 +126,7 @@ class FinderTests(unittest.TestCase):
         self.assertEqual(search.calls, [(HENRY_HUB.code, (10,)), (HENRY_HUB.code, (20,))])
 
     def test_every_tracked_series_has_a_query_and_the_words_a_passage_about_it_uses(self):
-        self.assertEqual(set(SELECTION), {one.code for one in SERIES})
+        self.assertEqual(set(SELECTION), {one.code for one in TRACKED})
 
     def test_a_passage_from_another_edition_fails_the_run(self):
         catalog = self.catalog(two_editions())
@@ -209,6 +209,20 @@ class ReportSearchTests(unittest.TestCase):
         self.assertEqual(sorted(reranker.calls[0]["passages"]), ["P10.page-12.1", "P10.page-9.1"])
         self.assertEqual(sorted(shown), ["P10.page-12.1", "P10.page-9.1"])
 
+    def test_only_words_about_inflation_itself_are_about_the_price_index(self):
+        keywords, collection = self.index([
+            page(10, "2026-01", 16, "On a year-over-year basis, we assume consumer price index (CPI) inflation will rise by "
+                                    "2.5% in 2025 and by 2.8% in 2026. Rising CPI inflation is accompanied by tighter "
+                                    "monetary policy and higher interest rates."),
+            # Nearly every table's notes name the index as a source and say that prices are not adjusted for it.
+            page(10, "2026-01", 30, "Retail heating oil prices are from the Bureau of Labor Statistics, Consumer Price Index. "
+                                    "Prices are not adjusted for\ninflation."),
+            page(10, "2026-01", 6, "We forecast that this summer's inflation-adjusted gasoline price will be the lowest "
+                                   "since 2020 as GDP growth slows."),
+            page(10, "2026-01", 11, "Residential electricity prices rise by about the same as the expected rate of inflation.")])
+        shown = ReportSearch(keywords, collection, PretendReranker())(ECONOMY[0], [10])
+        self.assertEqual(list(shown), ["P10.page-16.1"])
+
     def test_with_nothing_about_the_series_it_shows_nothing_and_ranks_nothing(self):
         keywords, collection = self.index([page(10, "2026-01", 5, "Gasoline prices fall as crude oil prices decline."),
                                           page(10, "2026-01", 9, "Henry Hub 3.9 4.1", kind="pdf_table")])
@@ -257,6 +271,20 @@ class CommandTests(unittest.TestCase):
             printed = self.command()
         self.assertIn("12 searches to make (2 editions with a report, 6 series), at most about $0.03 (estimate)", printed)
         self.assertFalse(self.cache.exists())
+
+    def test_the_price_index_is_searched_only_when_named(self):
+        with mock.patch("scripts.forecasts.passages.index_search", side_effect=AssertionError("searched")):
+            printed = self.command("--series", "CICPIUS")
+        self.assertIn("2 searches to make (2 editions with a report, 1 series)", printed)
+
+    def test_passages_kept_for_the_price_index_never_hold_up_the_explorers_files(self):
+        with closing(open_corpus(self.folder / "archive.passages.sqlite3")) as catalog:
+            with mock.patch("scripts.forecasts.passages.index_search", return_value=FakeSearch(catalog)):
+                self.command("--paid")
+            cache = json.loads(self.cache.read_text())
+            # Found by hand, so no night refreshes it when the report changes.
+            cache["entries"]["2026-01 CICPIUS"] = {**cache["entries"]["2026-01 NGHHUUS"], "series": "CICPIUS", "documents": "old"}
+            self.assertIn("P10.page-3.1", report_texts(catalog, cache)["2026-01"])
 
     def test_paid_searches_saves_the_cache_and_a_rerun_searches_nothing(self):
         with closing(open_corpus(self.folder / "archive.passages.sqlite3")) as catalog:

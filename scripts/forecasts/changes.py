@@ -7,7 +7,7 @@ correction (history to history). Plain arithmetic, no model.
 
 from fractions import Fraction
 
-from .series import SERIES
+from .series import TRACKED
 from .steo import edition_chronology
 
 KINDS = {("forecast", "forecast"): "revision", ("forecast", "history"): "realisation",
@@ -113,7 +113,7 @@ def yearly_figures(db):
     """Each series' yearly figure in each edition, for every year the edition has a month of. A year lacking a
     month its rule needs is flagged incomplete and has no value: a missing month is never read as zero. Each
     figure carries the cells it used and how many of them the edition recorded as history."""
-    values, rules = read_values(db), {series.code: series.yearly for series in SERIES}
+    values, rules = read_values(db), {series.code: series.yearly for series in TRACKED}
     reported = table_2_figures(db)
     years = sorted({(series, edition, period[:4]) for series, edition, period in values})
     figures = []

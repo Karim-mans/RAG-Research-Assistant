@@ -96,7 +96,8 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.section("explorer"), ("partly_checked", tonight, good))  # its daily prices: nothing new
         self.assertEqual(self.section("new_documents"), ("partly_updated", tonight, tonight))
         self.assertEqual(self.shown_dates(),
-                         {"explorer": good, "forecast_changes": good, "new_documents": tonight, "inflation": None})
+                         {"explorer": good, "forecast_changes": good, "new_documents": tonight, "inflation": good})
+        self.assertEqual(self.section("inflation"), ("partly_checked", tonight, good))  # the ONS was read, EIA's outlook not
 
     def test_explorer_files_that_cannot_be_built_fail_their_sections_and_not_the_documents(self):
         good, tonight = self.first_night(), "2026-12-15T03:30:00Z"
@@ -144,18 +145,21 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.collect_inflation(treasury)
         good = self.first_night()
         self.assertEqual(self.section("inflation"), ("updated", good, good))
-        uk, = self.inflation()["parts"]
+        uk, us = built = self.inflation()["parts"]
+        # Nobody has collected the official US figures: the outlook's stand alone, and say nothing of the energy series.
+        self.assertEqual((us["country"], us["figures"], us["outlook"]["edition"]), ("us", None, "2026-11"))
+        self.assertNotIn("CICPIUS.json", {path.name for path in self.paths.public.rglob("*.json")})
         self.assertEqual((uk["figures"]["values"][-1]["value"], uk["forecasts"]["edition"]), (2.6, "2026-11"))
         for path in self.paths.public.rglob("*"):
             if path.is_file():
                 for kept_out in (b"Example Bank", b"98.7654"):
                     self.assertNotIn(kept_out, path.read_bytes(), path)
-        # An outlook that cannot be read has nothing to do with it, and the ONS failing marks this section alone.
+        # Explorer files that cannot be written have nothing to do with it, and one of its sources failing marks it so.
         self.collectors.fail = "ons"
         with patch("scripts.daily.forecasts.write_files", side_effect=ValueError("invalid data")):
             self.assertEqual(self.night(15)["status"], "partial")
-        self.assertEqual(self.section("inflation"), ("failed", good, good))
-        self.assertEqual(self.inflation()["parts"], [uk])
+        self.assertEqual(self.section("inflation"), ("partly_checked", "2026-12-15T03:30:00Z", good))
+        self.assertEqual(self.inflation()["parts"], built)
         self.collectors.fail = None
         with patch("scripts.economy.inflation.uk_figures", side_effect=ValueError("another series")):
             record = self.night(16)
@@ -163,7 +167,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertIn("Inflation page not rebuilt", json.dumps(record))
         self.assertEqual(self.section("inflation"), ("failed", "2026-12-16T03:30:00Z", good))
         self.assertEqual(self.section("explorer")[0], "nothing_new")
-        self.assertEqual(self.inflation()["parts"], [uk])  # the last good file stays
+        self.assertEqual(self.inflation()["parts"], built)  # the last good file stays
         self.assertEqual(self.night(17)["status"], "succeeded", self.problems)
         self.assertEqual(self.section("inflation"), ("nothing_new", "2026-12-17T03:30:00Z", good))
 
@@ -240,7 +244,7 @@ daily.run(steps)
         bundle.rollback(self.paths.bundle_root)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.shown_dates(),
-                         {"explorer": good, "forecast_changes": good, "new_documents": good, "inflation": None})
+                         {"explorer": good, "forecast_changes": good, "new_documents": good, "inflation": good})
         # The status still tells of the last run, so a page can see that it was given older data.
         self.assertEqual(self.section("explorer"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
 

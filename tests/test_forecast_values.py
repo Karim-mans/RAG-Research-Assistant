@@ -15,7 +15,7 @@ from scripts.ingestion.storage import prepare_database
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 NAMES = ("January February March April May June July August September October November December").split()
 
-# The sheets the six tracked series live on, laid out as in EIA's workbooks: a unit in a heading or the row label.
+# The sheets the tracked series live on, laid out as in EIA's workbooks: a unit in a heading or the row label.
 STANDARD = {
     "2tab": [(None, "Crude Oil (dollars per barrel)"), ("BREPUUS", "Brent Spot Average"),
              (None, "Natural Gas"), ("NGHHUUS", "Henry Hub Spot (dollars per million Btu) ")],
@@ -24,14 +24,18 @@ STANDARD = {
     "7atab": [(None, "Electricity supply (billion kilowatthours)"), ("TSEOTWH", "Electricity generation (a)"),
               (None, "Electricity consumption (billion kilowatthours)"), ("ELCOTWH", "Total consumption ")],
     "7d(1)tab": [(None, "United States"), ("RTEPGEN_US", "Renewable energy sources:")],
+    "9atab": [(None, "Consumer Price Index (all urban consumers) (a)"), ("CICPIUS", "(index, 1982-1984=1.00)")],
 }
 TITLES = {"7d(1)tab": "Table 7d part 1.  U.S. Regional Electricity Generation, Electric Power Sector "
                       "(billion kilowatthours), continues on Table 7d part 2"}
 
 
 def steo_workbook(edition, last_history, first="2026-01", values=None, sheets=STANDARD, titles=TITLES,
-                  months=4):
-    """A tables workbook for one edition: four monthly columns from `first`, each series valued by `values`."""
+                  months=4, earlier=None):
+    """A tables workbook for one edition: four monthly columns from `first`, each series valued by `values`; a sheet
+    named in `earlier` starts that many months before. Like every one of EIA's it holds the consumer price index, so a
+    test about the energy series need not give it."""
+    values = {"CICPIUS": [3.0] * months, **(values or {})}
     book = Workbook()
     dates = book.active
     dates.title = "Dates"
@@ -43,8 +47,9 @@ def steo_workbook(edition, last_history, first="2026-01", values=None, sheets=ST
         sheet = book.create_sheet(name)
         sheet["A1"], sheet["B1"] = "Table of Contents", titles.get(name, f"Table {name}")
         sheet["A3"] = "Forecast date:"
-        for n in range(months):
-            y, m = divmod(start_month - 1 + n, 12)
+        before = (earlier or {}).get(name, 0)
+        for n in range(months + before):
+            y, m = divmod(start_month - 1 + n - before, 12)
             column = 3 + n
             if n == 0 or m == 0:
                 sheet.cell(3, column, start_year + y)
@@ -52,7 +57,7 @@ def steo_workbook(edition, last_history, first="2026-01", values=None, sheets=ST
         for row, (code, label) in enumerate(rows, 5):
             sheet.cell(row, 1, code)
             sheet.cell(row, 2, label)
-            for n, value in enumerate((values or {}).get(code, [None] * months)):
+            for n, value in enumerate(values.get(code, [None] * months)):
                 sheet.cell(row, 3 + n, value)
     out = BytesIO()
     book.save(out)
@@ -61,7 +66,7 @@ def steo_workbook(edition, last_history, first="2026-01", values=None, sheets=ST
 
 def every_series(base):
     return {code: [base + i for i in range(4)]
-            for code in ("NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH")}
+            for code in ("NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH", "CICPIUS")}
 
 
 class ForecastValuesTests(unittest.TestCase):
@@ -98,7 +103,7 @@ class ForecastValuesTests(unittest.TestCase):
             ("NGHHUUS", "2026-03", "2026-02", 4.0, "history", snapshot, "mar26_base.xlsx", "2tab", "D8"),
             ("NGHHUUS", "2026-03", "2026-03", 5.0, "forecast", snapshot, "mar26_base.xlsx", "2tab", "E8"),
             ("NGHHUUS", "2026-03", "2026-04", 6.0, "forecast", snapshot, "mar26_base.xlsx", "2tab", "F8")])
-        self.assertEqual(len(self.rows()), 6 * 4)
+        self.assertEqual(len(self.rows()), 7 * 4)
 
     def test_finds_a_moved_row_and_reports_a_missing_series(self):
         self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=every_series(3.0)))

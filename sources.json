@@ -210,6 +210,15 @@
           "download": true,
           "quote": true,
           "model": true
+        },
+        {
+          "id": "CICPIUS",
+          "label": "EIA's forecast of US consumer prices",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
         }
       ],
       "access": [
@@ -476,6 +485,17 @@
       "publication_and_updates": "Keep the release timestamp and reference month separate. The series API returns current observations. Retain missing observations as missing.",
       "public_use": "BLS material is in the public domain. Credit BLS and keep applicable third-party notices. The API terms require the statement in the credit line.",
       "terms_url": "https://www.bls.gov/opub/copyright-information.htm",
+      "series": [
+        {
+          "id": "CUUR0000SA0",
+          "label": "US consumer price inflation",
+          "credit": "Source: U.S. Bureau of Labor Statistics, Consumer Price Index (CUUR0000SA0), values through {date}. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        }
+      ],
       "access": [
         {
           "role": "Discover",

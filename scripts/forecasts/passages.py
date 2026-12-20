@@ -70,6 +70,12 @@ SELECTION = {
     "ELCOTWH": Selection("U.S. electricity consumption forecast: retail sales and demand for electricity",
                          (r"electricity (consumption|demand)|(demand|consumption) (of|for) electricity|"
                           r"retail sales of electricity|retail electricity sales",)),
+    # Searched only when asked for by name. Most editions say nothing of inflation but that prices are "not adjusted for
+    # inflation", with the index named as a source, so the passage must speak of it as part of the economy.
+    "CICPIUS": Selection("U.S. consumer price index inflation forecast: macroeconomic assumptions for inflation, GDP "
+                         "and interest rates",
+                         (r"(?<!adjusted for\s)\binflation\b(?!.?adjusted)",
+                          r"consumer prices?\b|\bCPI\b|\bGDP\b|macroeconomic")),
 }
 # Prose, not a chart's axis labels or a table's dotted rows that the PDF text holds as well: most of a passage's
 # words are words, and it has at least one sentence.
@@ -273,7 +279,9 @@ def report_links(cache):
 
 def report_texts(catalog, cache):
     """Screen only the cached report refs in the matching edition, never an arbitrary visitor-supplied ref."""
-    entries = [e for e in cache.get("entries", {}).values() if e["passages"]]
+    # The Explorer's series alone: the nightly run keeps only their searches current, and a stale one is refused below.
+    explorer = {series.code for series in SERIES}
+    entries = [e for e in cache.get("entries", {}).values() if e["passages"] and e["series"] in explorer]
     reports = edition_reports(catalog, sorted({e["edition"] for e in entries}))
     result = {}
     for edition, report in reports.items():

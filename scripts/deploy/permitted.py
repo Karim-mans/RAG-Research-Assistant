@@ -97,17 +97,28 @@ def _inflation(content, allowed):
             return None
         return {field: held[field] for field in ("series_id", "unit", "url", *fields)}
 
-    def figure(held):
-        return held and {"value": held["value"], "read_from": held["read_from"]}
+    def only(held, *fields):
+        return held and {field: held[field] for field in fields}
+
+    def months(block, *fields):
+        return [only(month, *fields) for month in block["values"]]
 
     parts = []
     for part in content["parts"]:
+        if part["country"] == "us":
+            if figures := block(part, "figures", ["values"]):
+                figures["values"] = months(figures, "period", "value", "released_on", "url", "missing")
+            if outlook := block(part, "outlook", ["edition", "released_on", "file_name", "sheet", "values"]):
+                outlook["values"] = [{**month, **{each: only(month[each], "value", "cell") for each in ("index", "year_before")}}
+                                     for month in months(outlook, "period", "value", "kind", "index", "year_before", "missing")]
+            parts.append({"country": "us", "figures": figures, "outlook": outlook})
+            continue
         if figures := block(part, "figures", ["values"]):
-            figures["values"] = [{field: month[field] for field in ("period", "value", "released_on", "url")}
-                                 for month in figures["values"]]
+            figures["values"] = months(figures, "period", "value", "released_on", "url")
         if forecasts := block(part, "forecasts", ["edition", "targets"]):
             forecasts["targets"] = [{"period": target["period"],
-                                     **{each: figure(target[each]) for each in ("average", "lowest", "highest")}}
+                                     **{each: only(target[each], "value", "read_from")
+                                        for each in ("average", "lowest", "highest")}}
                                     for target in forecasts["targets"]]
         parts.append({"country": part["country"], "figures": figures, "forecasts": forecasts})
     return {"format": content["format"], "parts": parts}
@@ -129,12 +140,14 @@ def _may_quote(allowed):
 
 def _notices(index, inflation, allowed):
     """Each registered series: whether it is shown and, if so, its credit with the date its values go to."""
-    reached = {}  # the Inflation page's series go to a month, not a day
+    reached = {}  # the Inflation page's series go to a month, not a day, but for EIA's outlook
     for part in inflation.get("parts", ()):
         if figures := part["figures"]:
-            reached[figures["series_id"]] = _month(figures["values"][-1]["period"])
-        if forecasts := part["forecasts"]:
+            reached[figures["series_id"]] = _month([m["period"] for m in figures["values"] if m["value"] is not None][-1])
+        if forecasts := part.get("forecasts"):
             reached[forecasts["series_id"]] = _month(forecasts["edition"])
+        if outlook := part.get("outlook"):
+            reached[outlook["series_id"]] = _day(outlook["released_on"])
     released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []
