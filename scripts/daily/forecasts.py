@@ -67,18 +67,28 @@ def build(steps, out):
         return {"editions": len(editions), "rows": result["rows"], "missing": result["missing"], "searches": count}
 
 
+def served_inflation(path):
+    """The content of the Inflation page's file being served, or None when there is none or it cannot be read. It is only
+    a fallback, so a damaged one must not stop the next from being built."""
+    try:
+        content = json.loads(path.read_text(encoding="utf-8"))
+        return content if all(isinstance(part["country"], str) for part in content["parts"]) else None
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
 def build_inflation(steps, out):
     """Stage the Inflation page's file, whatever became of the Explorer's. A country that cannot be built keeps the part
     being served, and the whole file is kept if the archive cannot be read; returns what went wrong, or None."""
     out.mkdir(exist_ok=True)
-    served = steps.served_files / inflation.FILE
+    path = steps.served_files / inflation.FILE
+    served = served_inflation(path)
     try:
-        content = json.loads(served.read_text(encoding="utf-8")) if served.is_file() else None
         with closing(sqlite3.connect(steps.paths.archive)) as db:
-            problems = inflation.write_inflation(db, out, content)
+            problems = inflation.write_inflation(db, out, served)
     except Exception as error:
-        if served.is_file():
-            shutil.copyfile(served, out / inflation.FILE)
+        if served:
+            shutil.copyfile(path, out / inflation.FILE)
         problems = [f"{type(error).__name__}: {error}"]
     return f"Inflation page not rebuilt, what is served is kept: {'; '.join(problems)}" if problems else None
 

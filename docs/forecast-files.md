@@ -106,7 +106,7 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 
 ## The Inflation page's file
 
-The nightly run writes `inflation.json` beside the Explorer's files (`scripts/economy/inflation.py`), whatever becomes of those. A country whose part cannot be built keeps the part being served, the other is rebuilt, and the run is partial. A country without figures has no part and does not hold up the other; with neither there is no file, and the page stays out of the navigation. It is a file of its own because `index.json` refuses fields it does not know.
+The nightly run writes `inflation.json` beside the Explorer's files (`scripts/economy/inflation.py`), whatever becomes of those. A country whose part cannot be built keeps the part being served, the other is rebuilt, and the run is partial. A served file that cannot be read counts as none. A country without figures has no part and does not hold up the other; with neither there is no file, and the page stays out of the navigation. It is a file of its own because `index.json` refuses fields it does not know.
 
 `{"format": "inflation/1", "parts": [...]}` has one part per country. `uk` has `figures` and `forecasts`, `us` has `figures` and `outlook`. Any block is null when the archive lacks it or it may not be shown; `series.json` tells which. Publishing passes on only these fields.
 
@@ -120,7 +120,7 @@ The US sources publish a price index, so the yearly rates are worked out when th
 | Field (`us`) | Meaning |
 |---|---|
 | `figures` | The official rates: `series_id`, `unit`, `url` and `values` `{period, value, released_on, url, missing}`, from every saved copy of the BLS index `CUUR0000SA0` (not seasonally adjusted), joined with the newer winning. The release is the archived BLS one, or null. |
-| `outlook` | EIA's newest edition holding the index: `series_id`, `unit`, `edition`, `released_on`, `file_name`, `sheet`, `url` and `values` `{period, value, kind, index, year_before, missing}`. `index` and `year_before` are the two values the rate is worked out from, each `{value, cell}` or null. `kind` is that of the month's own index: `history`, `forecast`, `estimate` (EIA's, for a month already over when the outlook came out) or null for no figure. |
+| `outlook` | EIA's newest edition holding the index, with the release and link of the workbook its values were read from: `series_id`, `unit`, `edition`, `released_on`, `file_name`, `sheet`, `url` and `values` `{period, value, kind, index, year_before, missing}`. `index` and `year_before` are the two values the rate is worked out from, each `{value, cell}` or null. `kind` is that of the month's own index: `history`, `forecast`, `estimate` (EIA's, for a month already over when the outlook came out) or null for no figure. |
 
 `missing` is null for a month with a rate, and otherwise says why there is none (`value` is then null). The rates for October 2025 and October 2026 are always missing, even in an edition with an estimate for October 2025.
 

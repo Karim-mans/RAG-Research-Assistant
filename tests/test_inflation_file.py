@@ -8,9 +8,11 @@ import json
 from pathlib import Path
 import sqlite3
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from scripts.daily.forecasts import build_inflation
 from scripts.economy.inflation import write_inflation
 from scripts.ingestion import cli
 from scripts.forecasts import build_forecast_values
@@ -207,6 +209,41 @@ class InflationFileTest(unittest.TestCase):
         self.assertEqual([part["country"] for part in alone], ["uk"])
         self.us(BLS_COPY)
         self.assertEqual(self.written()["parts"][0], alone[0])
+
+    def test_the_outlooks_release_and_link_are_those_of_the_workbook_its_values_were_read_from(self):
+        def reissue(db):
+            """EIA re-issues the edition's workbook, and that night's build of the values fails."""
+            saver = unittest.TestCase()
+            saver.db, saver.snapshots = db, 50
+            reader.ForecastValuesTests.save(saver, "2026-11", "2026-11-20", b"a workbook nobody has read", "nov26v2_base.xlsx")
+        outlook = self.us(edition="2026-11", also=reissue)["outlook"]
+        self.assertEqual((outlook["released_on"], outlook["file_name"], outlook["url"]), (
+            "2026-11-10", "nov26_base.xlsx", "https://www.eia.gov/outlooks/steo/archives/nov26_base.xlsx"))
+
+    def rebuilt(self, served, archive=None):
+        """What a night stages when the file being served holds these bytes: its content or None, and the problem."""
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (folder / "served").mkdir()
+        (folder / "served" / "inflation.json").write_bytes(served)
+        steps = SimpleNamespace(served_files=folder / "served", paths=SimpleNamespace(archive=archive or self.archive))
+        problem = build_inflation(steps, folder / "out")
+        staged = folder / "out" / "inflation.json"
+        return staged.read_bytes() if staged.exists() else None, problem
+
+    def test_a_served_file_that_cannot_be_read_counts_as_none_and_never_holds_up_the_next(self):
+        self.us(BLS_COPY)
+        good = (self.folder / "inflation.json").read_bytes()
+        lost = self.folder / "nowhere" / "eia.sqlite3"
+        for served in (b"{", b"\xff", b"[]", b"null", b'{"parts": null}', b'{"parts": {"uk": 1}}', b'{"parts": [1]}',
+                       b'{"parts": [{"figures": null}]}', b'{"parts": [{"country": ["uk"]}]}'):
+            with self.subTest(served):
+                self.assertEqual(self.rebuilt(served), (good, None))
+                staged, problem = self.rebuilt(served, archive=lost)
+                self.assertIsNone(staged)
+                self.assertIn("unable to open", problem)
+        staged, problem = self.rebuilt(good, archive=lost)
+        self.assertEqual(staged, good)
+        self.assertIn("unable to open", problem)
 
     def test_an_archive_without_the_series_gives_no_file(self):
         with closing(sqlite3.connect(self.archive)) as db:

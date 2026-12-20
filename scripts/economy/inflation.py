@@ -11,7 +11,7 @@ import json
 from scripts.deploy.permitted import INFLATION as FILE
 from scripts.forecasts.file_format import dump
 from scripts.forecasts.files import tidy
-from scripts.forecasts.steo import next_month, one_per_edition, registered_workbooks
+from scripts.forecasts.steo import next_month, one_per_edition, steo_workbooks
 from scripts.ingestion.collectors import bls
 from scripts.sources.cpi import MONTHS, US_CPI_NEVER_PUBLISHED, monthly_metadata
 
@@ -108,15 +108,18 @@ def us_figures(db):
 
 
 def us_outlook(db):
-    """EIA's newest edition holding the index: each month's yearly rate with the two cells it is worked out from."""
-    held = {edition for edition, in db.execute("SELECT DISTINCT edition FROM forecast_values WHERE series_id = ?",
-                                               (US_OUTLOOK,))}
-    editions = [w for w in one_per_edition(registered_workbooks(db)) if w["edition"] in held]
+    """EIA's newest edition holding the index: each month's yearly rate with the two cells it is worked out from.
+
+    Only the workbooks the values were read from count: a re-issue collected since then has another release date and
+    link, and perhaps other values, until the values are built again."""
+    read = {snapshot for snapshot, in db.execute("SELECT DISTINCT snapshot_id FROM forecast_values WHERE series_id = ?",
+                                                 (US_OUTLOOK,))}
+    editions = one_per_edition(w for w in steo_workbooks(db) if w["snapshot_id"] in read)
     if not editions:
         return None
     newest = editions[-1]
     rows = db.execute("SELECT target_period, value, kind, cell, sheet FROM forecast_values "
-                      "WHERE series_id = ? AND edition = ?", (US_OUTLOOK, newest["edition"])).fetchall()
+                      "WHERE series_id = ? AND snapshot_id = ?", (US_OUTLOOK, newest["snapshot_id"])).fetchall()
     index = {period: value for period, value, *_ in rows}
     cells = {period: {"value": value, "cell": cell} for period, value, _, cell, _ in rows}
     # A forecast of a month already over when the outlook came out is EIA's estimate, in place of an official figure.
