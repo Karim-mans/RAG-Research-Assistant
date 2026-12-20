@@ -90,10 +90,15 @@ class WithheldText:
         return self.publishers
 
 
+def is_withheld(record, withheld):
+    """Whether a passage's record may not be read now. One that names no publisher may not either, while any is withheld."""
+    return bool(withheld) and (not record.get("source_id") or record["source_id"] in withheld)
+
+
 def stop_if_taken_off(evidence, withheld):
-    """Raise TakenOff if evidence ({ref: record}) holds a withheld publisher's text."""
-    if taken := {record.get("source_id") for record in evidence.values()} & withheld:
-        raise TakenOff(withheld_note(taken))
+    """Raise TakenOff if evidence ({ref: record}) holds withheld text."""
+    if any(is_withheld(record, withheld) for record in evidence.values()):
+        raise TakenOff(withheld_note(withheld))
 
 
 def withheld_note(publishers):

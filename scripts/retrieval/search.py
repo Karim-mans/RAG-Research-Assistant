@@ -12,7 +12,7 @@ import re
 
 from scripts.indexing.summaries import split_summary, with_summary
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
-from scripts.sources.permissions import withheld_note
+from scripts.sources.permissions import is_withheld, withheld_note
 from scripts.sources.publishers import SOURCE_IDS
 
 from . import rerank
@@ -121,11 +121,8 @@ def shown_passages(collection, request, keywords, filters=None, *, question, mul
 
 
 def _readable(records, withheld):
-    """The citation records whose publisher is known and not withheld."""
-    if not withheld:
-        return records
-    return {ref: record for ref, record in records.items()
-            if record.get("source_id") and record["source_id"] not in withheld}
+    """The citation records that may be read now."""
+    return {ref: record for ref, record in records.items() if not is_withheld(record, withheld)}
 
 
 def _seconds(run, started, before):

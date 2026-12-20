@@ -87,6 +87,8 @@ INVESTIGATIONS_PAUSED = ("Investigations are paused while a data series is not s
 TAKEN_OFF = ("EIA's reports were taken off this site while this question was being answered, so it was stopped. It was not "
              "counted against today's questions.")
 FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
+FEEDBACK_STOPPED = ("EIA's reports were taken off this site while this answer was being looked into, so that was stopped. "
+                    "The answer above is unchanged.")
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
 NO_CLARIFYING_QUESTION = "This question is not waiting for a reply."
@@ -504,9 +506,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return continue_ask(ask_id, visitor(request), {"clarify": False}, None)
 
     def continue_ask(ask_id, who, options, reply):
-        entry = store.get(ask_id)
+        entry = stored(ask_id)
         if entry is None:
-            return JSONResponse({"status": "not_found", "message": NO_QUESTION}, status_code=404)
+            return nothing_to_show(ask_id, NO_QUESTION)
         if entry.status != "finished" or entry.run.outcome != "needs_detail":
             return JSONResponse({"status": "refused", "message": NO_CLARIFYING_QUESTION}, status_code=409)
         if spend_cap.reached(today()):
@@ -682,7 +684,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             event_store.record_feedback(who, ask_id, run, reason, investigation, outcome, retry_run_id)
         except Exception as error:
             logger.error("Feedback %s on run %s failed: %s", feedback_id, run_id, traceback_without_message(error))
-            store.fail_feedback(feedback_id, f"{type(error).__name__}: {error}")
+            # The stored error starts with the kind, as a run's does.
+            kind = "taken_off: " if isinstance(error, TakenOff) else ""
+            store.fail_feedback(feedback_id, f"{kind}{type(error).__name__}: {error}")
             event_store.record_feedback(who, ask_id, run, reason, None, "failed")
         finally:
             channel.close()
@@ -708,7 +712,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             yield _sse("end", {"status": "failed", "message": NOT_SHOWN})
             return
         if entry["status"] != "finished":
-            yield _sse("end", {"status": "failed", "message": FEEDBACK_FAILED})
+            yield _sse("end", {
+                "status": "failed",
+                "message": FEEDBACK_STOPPED if (entry["error"] or "").startswith("taken_off: ") else FEEDBACK_FAILED})
             return
         # Only the stage, a fixed vocabulary, leaves the API; the investigator's own text stays in the store.
         diagnosis = (entry["investigation"] or {}).get("diagnosis") or {}

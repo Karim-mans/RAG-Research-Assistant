@@ -133,6 +133,18 @@ class AnswerTests(SwitchableApi):
         self.switch()
         self.assertEqual(self.client(FakeAssistant(), **self.settings).get(f"/api/runs/{cited}").status_code, 404)
 
+    def test_a_clarifying_question_is_answered_while_a_series_is_off_unless_its_run_was_given_the_text(self):
+        asking = replace(refusal_run(), outcome="needs_detail", detail_kind="place", model_contexts={}, cited=None)
+        given = replace(citing_eia(), outcome="needs_detail", detail_kind="place", cited=None)
+        client, (plain, hidden) = self.answered(replace(asking, run_id="run-plain"), given)
+        self.switch()
+        reply = client.post(f"/api/runs/{hidden}/reply", json={"reply": "The UK"})
+        self.assertEqual((reply.status_code, reply.json()["status"]), (404, "not_shown"))
+        self.assertEqual(len(self.assistant.calls), 2)
+        self.assistant.runs.append(without_eia())
+        self.assertEqual(client.post(f"/api/runs/{plain}/reply", json={"reply": "The UK"}).status_code, 202)
+        self.assertEqual(self.finished(client, plain).status_code, 200)
+
     def test_an_unknown_id_is_still_unknown(self):
         client, _ = self.answered(citing_eia())
         self.switch()
@@ -253,6 +265,14 @@ class FeedbackTests(SwitchableApi):
             self.assertEqual([name for name, _ in events], ["end"])
             self.assertIn("not shown", events[0][1]["message"])
             self.switch(off=False)
+
+    def test_feedback_stopped_by_the_switch_says_why(self):
+        client, (ask_id,) = self.answered(without_eia())
+        self.diagnose.side_effect = TakenOff("Text from eia_news is not available.")
+        with patch("api.app.logger"):
+            events = read_events(self.events(client, ask_id))
+        self.assertEqual(events[-1][1]["status"], "failed")
+        self.assertIn("taken off this site", events[-1][1]["message"])
 
     def test_a_switch_during_the_investigation_stops_the_retry_and_keeps_the_first_answer(self):
         client, (ask_id,) = self.answered(without_eia())

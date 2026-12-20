@@ -236,7 +236,7 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
     if not documents:
         return _with_limits({"note": LOOKUP_NOTE, "documents": [], "hint": NOTHING_FOUND})
     return _with_limits({"note": LOOKUP_NOTE, "documents": documents[:SHOWN], "shown": min(len(documents), SHOWN),
-                              "matching": len(documents)})
+                         "matching": len(documents)})
 
 
 @tool
@@ -254,7 +254,7 @@ def search_archive(query: str, publisher: str | None = None) -> dict:
         hits = keyword_hits(model, db, tokens, 8, snapshots)
     found = [d for hit in hits if (d := _document(hit.id, hit.metadata, snippet=" ".join(split_summary(hit.text)[0].split())[:300]))]
     return _with_limits({"note": LOOKUP_NOTE, "hits": found} if found else
-                             {"note": LOOKUP_NOTE, "hits": [], "hint": NOTHING_FOUND})
+                        {"note": LOOKUP_NOTE, "hits": [], "hint": NOTHING_FOUND})
 
 
 TOOLS = [get_run_trace, inspect_chunk, get_search_trace, get_model_context, compare_runs, browse_catalog, search_archive]

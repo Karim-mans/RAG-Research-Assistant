@@ -74,7 +74,7 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 - **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. The pages name what is not shown.
 - **EIA's reports and articles.** While any series may not be quoted or given to the model, all text of `eia_steo` and `eia_news` is withheld, whichever series is off, for the same reason as above (`Permissions.withheld_publishers`). The API and the MCP server read the decision on every request and during a run, so nothing restarts.
 - **The Research Assistant and the MCP search** search the other publishers. The withheld passages are left out before candidates are picked, so they never reach the reranker, the answer model or the investigator, and others take their place. A search of `eia_steo` or `eia_news`, or a reading by ref, is empty and says why. The Assistant's page says that EIA's reports are not available (`GET /api/notice`).
-- **Work already under way.** A run that has read EIA's text stops before its next model call. The visitor is told why and gets the question back. A run that has read none carries on without it. Feedback's investigation stops in the same way, and a stopped retry leaves the first answer.
+- **Work already under way.** A run that has read EIA's text stops before its next model call. The visitor is told why and gets the question back. A run that has read none carries on without it. Feedback's investigation stops in the same way and says so; a stopped retry leaves the first answer.
 - **Saved answers.** An answer is hidden if its run was shown EIA's text, cited or not, or if its record does not say what it was shown, as with old runs. Its link says it is not shown at present. A retry after feedback is hidden too unless it was made while the text was withheld, because the investigator's hint may repeat what it read. Other answers stay, and an answer being streamed is checked again before each claim.
 - **Investigations.** None starts and the nightly run prepares no explanation, for any series. The Explorer and the cards say why and keep their charts.
 - **Switching on again** brings all of it back. A run made meanwhile records in `withheld` what it could not read, and is never reused as an explanation. Other runs do not have that field.
@@ -89,6 +89,7 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 - Server images older than this rule. After a rollback to one, the Assistant and the MCP search read EIA's reports again, although the pages still leave the series out.
 - The owner's feedback export, behind the dashboard's password, which holds whole runs.
 - Text already sent to a model or the reranker when the series was taken off.
+- The nightly run's own preparation: it still summarises and embeds new EIA articles and ranks a new outlook's passages for the Explorer, so that everything is complete when the series is back. Publishing leaves that text out meanwhile, and no visitor, answer model or investigator receives it.
 
 A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
 

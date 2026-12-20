@@ -12,6 +12,7 @@ from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.retrieval import refs
 from scripts.retrieval.index import serves
 from scripts.security_patterns import evidence_for_model, was_redacted
+from scripts.sources.permissions import is_withheld
 from scripts.sources.publishers import PUBLISHERS
 
 
@@ -149,8 +150,7 @@ def may_show(run: SavedRun, withheld: frozenset[str]) -> bool:
     given = {ref for call in run.model_contexts.values() for ref in call["ordered_evidence"]}
     given |= {c["ref"] for claim in (cited.claims if cited else ()) for c in claim["citations"]}
     passages = run.passages()
-    return given <= passages.keys() and all(p.get("source_id") and p["source_id"] not in withheld
-                                            for p in passages.values())
+    return given <= passages.keys() and not any(is_withheld(p, withheld) for p in passages.values())
 
 
 LISTABLE_VERDICTS = ("in_scope", "needs_detail")

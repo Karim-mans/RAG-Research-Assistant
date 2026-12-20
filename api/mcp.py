@@ -21,12 +21,12 @@ from mcp.server.transport_security import TransportSecuritySettings
 from scripts.monitoring import AgentRun
 from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, over_length
 from scripts.retrieval import refs
-from scripts.retrieval.index import served_without, serves
+from scripts.retrieval.index import serves
 from scripts.retrieval.reader import NoPassage, NotServed, Reader
 from scripts.retrieval.rerank import rerank_passages
 from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
-from scripts.sources.permissions import withheld_note
+from scripts.sources.permissions import is_withheld, withheld_note
 from scripts.sources.publishers import SOURCE_IDS
 from scripts.sources.registry import REGISTRY, missing_licence_fields, sources
 
@@ -156,12 +156,12 @@ def archive_reading(index, registry=REGISTRY, withheld=frozenset):
         if parsed.expansion:
             return SearchResults(passages=[], notes=[f"{ref} is already a reading around a passage. Read around the "
                                                      f"passage it expands, {parsed.passage_ref}, instead."])
-        left_out = withheld()
-        reader = Reader(index.archive, index.keywords, served_without(index.publishers, left_out))
+        reader = Reader(index.archive, index.keywords, index.without(withheld()).publishers)
         try:
             found = reader.expand(ref)
             # Again after the reading, which a series switched off meanwhile must not pass.
-            if taken := {record["source_id"] for record in found.values()} & withheld():
+            left_out = withheld()
+            if taken := {record["source_id"] for record in found.values() if is_withheld(record, left_out)}:
                 raise NotServed(*taken)
         except (NoPassage, NotServed) as error:
             if getattr(error, "publisher", None) in withheld():
