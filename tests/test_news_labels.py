@@ -1,0 +1,121 @@
+"""The plain rules that give a news item its topics and region (scripts/sources/news_labels.py). Every item is invented."""
+
+import unittest
+
+from scripts.daily.news import listed_publishers
+from scripts.sources.news_labels import HOME, labels, summary
+from scripts.sources.registry import REGISTRY
+
+
+def topics(source, title, text=""):
+    return labels(source, title, text)["topics"]
+
+
+def region(source, title, text=""):
+    return labels(source, title, text)["region"]
+
+
+class TopicTest(unittest.TestCase):
+    def test_the_title_gives_one_topic_several_or_none(self):
+        for title, expected in {
+            "U.S. crude oil output rose in May": ["oil"],
+            "Gasoline prices fell before the holiday": ["oil"],
+            "Propane stocks are high": ["oil"],
+            "Natural gas storage ended winter low": ["gas"],
+            "Power plants burned more natural gas in June": ["gas", "electricity"],
+            "Electricity demand set a record": ["electricity"],
+            "Two reactors return to service": ["electricity"],
+            "Wind and solar output grew": ["electricity", "renewables"],
+            "Coal exports fell": [],
+        }.items():
+            with self.subTest(title):
+                self.assertEqual(topics("eia_news", title), expected)
+
+    def test_a_word_inside_another_name_is_not_its_topic(self):
+        for title, expected in {
+            "Renewable diesel imports fell": ["renewables"],
+            "Sustainable aviation fuel output doubled": ["renewables"],
+            "Greenhouse gas emissions fell": [],
+            "People's Power projects announced": [],
+            "Funds for clean energy jobs": [],
+            "Nuclear Decommissioning Authority names a chair": [],
+            "Thousands of clean power jobs": [],
+            "National Grid sponsors a pavilion": [],
+            "Natural gas plant liquids exports grew": ["oil"],
+        }.items():
+            with self.subTest(title):
+                self.assertEqual(topics("desnz", title), expected)
+
+    def test_the_summary_decides_only_when_the_title_names_no_topic(self):
+        text = "Output of crude oil and natural gas rose."
+        self.assertEqual(topics("eia_news", "Wells decline faster", text), ["oil", "gas"])
+        self.assertEqual(topics("eia_news", "Electricity use rose", text), ["electricity"])
+
+    def test_a_price_cap_is_on_gas_and_electricity_and_an_outlook_covers_every_topic(self):
+        self.assertEqual(topics("ofgem", "Energy price cap will fall from April"), ["gas", "electricity"])
+        self.assertEqual(topics("eia_steo", "Short-Term Energy Outlook, May 2026"),
+                         ["oil", "gas", "electricity", "renewables"])
+
+    def test_the_weekly_reports_have_their_own_topic(self):
+        self.assertEqual(topics("eia_weekly", "Weekly Petroleum Status Report, week ending May 1, 2026"), ["oil"])
+        self.assertEqual(topics("eia_weekly", "Weekly Natural Gas Storage Report, week ending May 1, 2026"), ["gas"])
+
+
+class RegionTest(unittest.TestCase):
+    def test_an_item_has_its_publishers_region_unless_it_is_about_elsewhere(self):
+        for source, title, expected in (
+            ("eia_news", "Electricity demand set a record", "us"),
+            ("bls", "Consumer Price Index, May 2026", "us"),
+            ("fed", "Minutes of the Federal Open Market Committee", "us"),
+            ("ons", "Consumer price inflation, UK: May 2026", "uk"),
+            ("ofgem", "Energy price cap will fall from April", "uk"),
+            ("desnz", "Wind farm approved", "uk"),
+            ("eia_news", "Global oil demand slowed", "global"),
+            ("eia_news", "Brazil expands its solar capacity", "global"),
+            ("eia_news", "OPEC raises its output", "global"),
+            ("desnz", "Countries back a world target for clean power", "global"),
+        ):
+            with self.subTest(title):
+                self.assertEqual(region(source, title), expected)
+
+    def test_the_place_named_first_is_the_one_it_is_about(self):
+        self.assertEqual(region("eia_news", "China, the United States, and Japan hold most oil stocks"), "global")
+        self.assertEqual(region("eia_news", "LNG imports grew in Colombia"), "global")
+        self.assertEqual(region("eia_news", "Electric bills in Hawaii are twice those in New Mexico"), "us")
+
+    def test_every_publisher_in_the_news_list_has_a_country(self):
+        self.assertEqual(listed_publishers(REGISTRY) - set(HOME), set())
+
+    def test_its_own_countrys_trade_and_agreements_stay_its_own(self):
+        self.assertEqual(region("eia_news", "U.S. coal exports to China fell"), "us")
+        self.assertEqual(region("eia_news", "Texas produces more gas than most countries"), "us")
+        self.assertEqual(region("desnz", "UK and Norway sign a pact"), "uk")
+        self.assertEqual(region("desnz", "UK and US agree on fusion"), "uk")
+
+    def test_an_item_about_the_other_country_alone_takes_that_country(self):
+        self.assertEqual(region("eia_news", "Britain closes its last coal plant"), "uk")
+
+    def test_the_summary_decides_when_the_title_names_no_place(self):
+        self.assertEqual(region("eia_news", "Diesel prices rose", "Refineries in Russia closed."), "global")
+        self.assertEqual(region("eia_news", "Diesel prices rose", "U.S. prices rose after refineries in Russia closed."), "us")
+        self.assertEqual(region("desnz", "New pact signed", "It will help us all."), "uk")
+
+
+class SummaryTest(unittest.TestCase):
+    def test_it_is_the_publishers_own_opening_and_not_a_note_about_the_article(self):
+        doc = {"source": "eia_news", "paragraphs": ["The TIE was reposted to correct a data point.",
+                                                    "Storage  rose.\nIt had fallen.", "More."]}
+        self.assertEqual(summary(doc), "Storage rose. It had fallen.")
+
+    def test_it_is_cut_at_a_word_so_that_a_person_can_be_shown_all_of_it(self):
+        text = summary({"source": "desnz", "paragraphs": ["word " * 300]})
+        self.assertLessEqual(len(text), 500)
+        self.assertTrue(text.endswith("word …"))
+
+    def test_the_publishers_read_by_title_alone_have_none(self):
+        for source in ("bls", "ons", "fed", "ofgem", "eia_steo", "commons_library"):
+            self.assertEqual(summary({"source": source, "paragraphs": ["Gasoline rose."]}), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

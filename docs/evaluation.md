@@ -162,6 +162,34 @@ uv run python -m evals.assistant.investigations --archive PATH --case brent-horm
 
 `--archive` needs the forecast values table. The cases are checked against it before anything paid runs, and a case that does not hold stops the command. A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key (`--pace 0` with a production key), and `--index NAME` answers from a named index. Saved runs, `results.jsonl` and `summary.json` go to `data/investigation-eval/<timestamp>/`.
 
+## Check the news labels
+
+The [label check](../evals/news_labels/) compares the rules that give news items their topics and region
+(`scripts/sources/news_labels.py`) with labels given by a person. It is free and offline, and only reads the archives. The labels stay off the site until it passes.
+
+```sh
+uv run python -m evals.news_labels sample --archive PATH --out FOLDER
+uv run python -m evals.news_labels compare FOLDER FILLED_SHEET
+uv run python -m evals.news_labels sample --archive PATH --out FOLDER_2 --exclude FOLDER
+```
+
+`sample` draws 50 documents that the news list could hold, the same ones each time for the same archives and rules, and takes `--archive` more than once.
+It takes at least two of each publisher in the list, eight of each topic and each region, five with several topics and five with none.
+The groups are counted by the rules' labels, since there are no others yet. A group with too few documents is named with its count and not filled up.
+Half of all documents, picked by a hash of their ID, are never drawn: the rules were written on those.
+
+It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either one: topics (several, or `none`) and a region for each item.
+`do-not-open-before-labelling.json` holds the rules' labels and the groups.
+
+`compare` refuses a sheet that is incomplete or of another sample, and rules that changed since the sample was drawn. It saves the filled labels as
+`labels.json` before comparing, and does not accept others for that sample afterwards. The rules pass when:
+
+- the region is right on at least 48 of 50, and no UK item is labelled US or the other way round;
+- over all topics, at least 90% of the labels given are right and at least 90% of the right ones are given, and no topic is below 80% on either.
+
+A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
+are corrected, then checked on a second sample that leaves the first one out.
+
 ## Run the quality gate
 
 The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.

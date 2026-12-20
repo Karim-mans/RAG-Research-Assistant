@@ -13,6 +13,9 @@ source that could not be read keeps its older point until it is read again, sinc
 Publishers give a day, not a moment. A document dated the day of the previous night counts as new: that night did not
 find it, so it most likely came out later that day. One without a publisher's date is left out of the list, because
 nobody can say when it came out; it still appears among the new documents on Latest changes.
+
+With SHOW_LABELS (scripts/sources/news_labels.py) the file says `labels`, each item has its topics and region, and the
+recent items hold the newest of each topic too, so that a topic's page has something to show on a quiet night.
 """
 
 from contextlib import closing
@@ -27,11 +30,12 @@ from scripts.forecasts.file_format import dump
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import open_catalog
 from scripts.sources.cpi import is_superseded
-from scripts.sources.file_dates import publisher_date
+from scripts.sources import news_labels
+from scripts.sources.file_dates import DATED_BY_COLLECTION, publisher_date
 from scripts.sources.registry import official_publishers, public_publishers, sources
 from scripts.sources.steo import readable_title
 
-RECENT = 10  # what a quiet night shows
+RECENT = 10  # what a quiet night shows, on Home and on each topic's page
 # In a night's record when its news list could not be built: the next one takes over what it would have listed.
 FAILED = "news_failed"
 
@@ -123,37 +127,73 @@ def newest_date(db, copies):
     return None
 
 
-def news_items(db, shown, served, records, day, registry):
-    """The list for the night of `day`, from an open archive. `shown` are the snapshots the new public index holds,
-    `served` those of the index served until now, and `records` those of the earlier nights that served theirs."""
+def listed_publishers(registry):
+    """The publishers whose documents can be in the list: official, in the public index and with dates of their own.
+    EIA's data API collects figures and no documents."""
+    return (public_publishers(registry) & official_publishers(registry)) - DATED_BY_COLLECTION - {"eia_api"}
+
+
+def listable(db, day, registry):
+    """(source, document, its copies oldest first, the publisher's date) of every document of an open archive that the
+    list may hold on `day`. Each copy is a dict with the publisher's name and the title as shown."""
     db.row_factory = sqlite3.Row
     names = {entry["id"]: entry["publisher"] for entry in sources(registry)}
-    allowed = public_publishers(registry) & official_publishers(registry)
-    nights = good_nights(records)
+    allowed = listed_publishers(registry)
     documents = {}
     for row in db.execute(COPIES):
         if row["source"] in allowed and not is_superseded(row["source"], row["url"]):
-            documents.setdefault((row["source"], row["document"]), []).append(row)
-
-    tonight, others = [], []
-    for (source, _), copies in documents.items():
+            documents.setdefault((row["source"], row["document"]), []).append(
+                {**row, "publisher": names[row["source"]], "shown_title": readable_title(row["source"], row["title"] or "")})
+    for (source, document), copies in documents.items():
         latest = copies[-1]
-        if latest["id"] not in shown or not latest["title"] or not public_link(latest["url"]):
+        if not latest["title"] or not public_link(latest["url"]):
             continue
         published = newest_date(db, copies)
-        if not published or published > day.isoformat():
+        if published and published <= day.isoformat():
+            yield source, document, copies, published
+
+
+def labelled(db, item, copy):
+    text = news_labels.summary(saved(db, copy))
+    return {**item, **news_labels.labels(item["source_id"], item["title"], text)}
+
+
+def newest_of_each(items):
+    """The newest few of all, and of each topic, from items that come newest first. Reads no further than it must."""
+    wanted = dict.fromkeys(news_labels.TOPICS, RECENT)
+    for place, item in enumerate(items):
+        of_topics = [topic for topic in item["topics"] if wanted[topic]]
+        for topic in of_topics:
+            wanted[topic] -= 1
+        if place < RECENT or of_topics:
+            yield item
+        if place >= RECENT - 1 and not any(wanted.values()):
+            return
+
+
+def news_items(db, shown, served, records, day, registry):
+    """The list for the night of `day`, from an open archive. `shown` are the snapshots the new public index holds,
+    `served` those of the index served until now, and `records` those of the earlier nights that served theirs."""
+    nights = good_nights(records)
+    tonight, others = [], []
+    for source, _, copies, published in listable(db, day, registry):
+        latest = copies[-1]
+        if latest["id"] not in shown:
             continue
         changed = last_change(copies, lambda copy: words(saved(db, copy)))
         kind = classify(copies, changed, published, nights)
-        item = {"source_id": source, "publisher": names[source], "title": readable_title(source, latest["title"]),
+        item = {"source_id": source, "publisher": latest["publisher"], "title": latest["shown_title"],
                 "url": latest["url"], "published_on": published, "class": kind,
                 "collected_on": held_since(copies[changed]).astimezone(timezone.utc).date().isoformat()}
         is_news = kind != "collected_late" and is_tonights(copies[changed], nights, served)
-        (tonight if is_news else others).append(item)
+        (tonight if is_news else others).append((item, latest))
     for items in (tonight, others):
-        items.sort(key=lambda item: (item["publisher"], item["title"], item["url"]))
-        items.sort(key=lambda item: item["published_on"], reverse=True)
-    return {"new": tonight, "recent": others[:RECENT]}
+        items.sort(key=lambda pair: (pair[0]["publisher"], pair[0]["title"], pair[0]["url"]))
+        items.sort(key=lambda pair: pair[0]["published_on"], reverse=True)
+    if news_labels.SHOW_LABELS:
+        return {"labels": True, "new": [labelled(db, *pair) for pair in tonight],
+                "recent": list(newest_of_each(labelled(db, *pair) for pair in others))}
+    return {"new": [item for item, _ in tonight], "recent": [item for item, _ in others[:RECENT]]}
 
 
 def snapshots(catalog):
