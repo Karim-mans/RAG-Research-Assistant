@@ -34,7 +34,7 @@ main.ledger { max-width: none; margin: 0; padding: 0; }
 .site-footer a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 /* The band blue is too dark to mark the current tab on a dark bar, open menu included. */
 @media (prefers-color-scheme: dark) {
-  .site-nav ul li a[aria-current="page"], .site-nav ul.open li a[aria-current="page"] { border-color: var(--focus); }
+  header.site-nav li [aria-current] { border-bottom-color: var(--focus); border-left-color: var(--focus); }
 }
 
 main.record { max-width: none; padding: 0; overflow-wrap: anywhere; }

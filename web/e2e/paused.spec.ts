@@ -38,6 +38,15 @@ test("Latest changes shows its cards and documents", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+for (const path of ["/gas", "/electricity", "/renewables"]) {
+  test(`${path} shows its charts and forecast accuracy`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.getByRole("group", { name: /^April 2026 edition, / }).first()).toBeVisible();
+    await expect(page.getByRole("region", { name: /^Forecast accuracy: / }).first()).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+}
+
 for (const path of ["/ask", "/answers", "/answers/shared-example"]) {
   test(`${path} says it is paused and roughly when it returns`, async ({ page }) => {
     await page.goto(path);
@@ -46,7 +55,7 @@ for (const path of ["/ask", "/answers", "/answers/shared-example"]) {
   });
 }
 
-for (const path of ["/", "/forecasts", "/latest", "/ask", "/answers"]) {
+for (const path of ["/", "/gas", "/electricity", "/renewables", "/forecasts", "/latest", "/ask", "/answers"]) {
   test(`${path} fits the screen and holds still while the API is stopped`, async ({ page }) => {
     const problems: string[] = [];
     page.on("pageerror", (error) => problems.push(error.message));

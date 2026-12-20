@@ -9,20 +9,98 @@ afterEach(() => vi.unstubAllGlobals());
 
 const navigation = () => screen.getByRole("navigation", { name: "Site" });
 
-test("every page has the navigation with the finished pages, in order, and the current one marked", () => {
+// A bundle with forecast files and new documents, which the Explorer, the Energy pages and Latest changes need.
+const published = () => vi.stubGlobal("fetch", (url: string, options?: RequestInit) =>
+  url === "/api/forecasts/current.json" ? Promise.resolve(Response.json({ version: "one" })) :
+  options?.method === "HEAD" ? Promise.resolve({ ok: true }) : new Promise(() => {}));
+
+// The bar as a visitor meets it: each entry, with a menu's pages once it is open.
+async function openBar() {
+  const entries: [string, string | [string, string][]][] = [];
+  for (const item of Array.from(document.getElementById("site-tabs")!.children) as HTMLElement[]) {
+    const button = within(item).queryByRole("button");
+    if (button) await userEvent.click(button);
+    const links = within(item).getAllByRole("link").map((a) => [a.textContent!, a.getAttribute("href")!] as [string, string]);
+    entries.push(button ? [button.textContent!, links] : links[0]);
+  }
+  return entries;
+}
+
+test("the navigation groups the energy pages under Energy and the site's own pages under About", async () => {
+  published();
   render(<Site path="/sources" />);
-  const tabs = within(navigation()).getAllByRole("link");
-  expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("href")])).toEqual([
+  await within(navigation()).findByRole("button", { name: "Energy" });
+  expect(await openBar()).toEqual([
     ["Home", "/"],
+    ["Energy", [["Gas", "/gas"], ["Electricity", "/electricity"], ["Renewables", "/renewables"]]],
+    ["Forecast Explorer", "/forecasts"],
+    ["Latest changes", "/latest"],
     ["Research Assistant", "/ask"],
     ["Shared Research", "/answers"],
-    ["Sources", "/sources"],
-    ["How It Works", "/how-it-works"],
-    ["MCP", "/mcp-server"],
+    ["About", [["Sources", "/sources"], ["How It Works", "/how-it-works"], ["MCP", "/mcp-server"]]],
   ]);
+  expect(within(navigation()).getByRole("button", { name: "About" })).toHaveAttribute("aria-current", "true");
   expect(within(navigation()).getByRole("link", { name: "Sources" })).toHaveAttribute("aria-current", "page");
   expect(within(navigation()).getAllByRole("link", { current: "page" })).toHaveLength(1);
   expect(screen.getByRole("heading", { level: 1, name: "Sources" })).toBeInTheDocument();
+});
+
+test("a menu with no page to offer is not shown", () => {
+  render(<Site path="/" />);
+  expect(within(navigation()).queryByRole("button", { name: "Energy" })).toBeNull();
+  expect(within(navigation()).queryByRole("button", { name: "Economy" })).toBeNull();
+  expect(within(navigation()).getByRole("button", { name: "About" })).toBeInTheDocument();
+});
+
+test("a menu opens from the keyboard, and Escape closes it and puts focus back on its button", async () => {
+  published();
+  render(<Site path="/" />);
+  const energy = await within(navigation()).findByRole("button", { name: "Energy" });
+  expect(energy).toHaveAttribute("aria-expanded", "false");
+  expect(within(navigation()).queryByRole("link", { name: "Gas" })).toBeNull();
+
+  within(navigation()).getByRole("link", { name: "Home" }).focus();
+  await userEvent.tab();
+  expect(energy).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(energy).toHaveAttribute("aria-expanded", "true");
+  await userEvent.tab();
+  const gas = within(navigation()).getByRole("link", { name: "Gas" });
+  expect(gas).toHaveFocus();
+  expect(document.getElementById(energy.getAttribute("aria-controls")!)).toContainElement(gas);
+  await userEvent.keyboard("{Escape}");
+  expect(energy).toHaveAttribute("aria-expanded", "false");
+  expect(energy).toHaveFocus();
+
+  // Tabbing on past the last page closes it, so it never covers what has the focus.
+  await userEvent.keyboard(" ");
+  await userEvent.tab();
+  await userEvent.tab();
+  await userEvent.tab();
+  expect(energy).toHaveAttribute("aria-expanded", "true");
+  await userEvent.tab();
+  expect(within(navigation()).getByRole("link", { name: "Forecast Explorer" })).toHaveFocus();
+  expect(energy).toHaveAttribute("aria-expanded", "false");
+});
+
+test("one menu is open at a time, and a press elsewhere or choosing a page closes it", async () => {
+  published();
+  render(<Site path="/" />);
+  const energy = await within(navigation()).findByRole("button", { name: "Energy" });
+  const about = within(navigation()).getByRole("button", { name: "About" });
+  await userEvent.click(energy);
+  await userEvent.click(about);
+  expect(energy).toHaveAttribute("aria-expanded", "false");
+  expect(about).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(screen.getByRole("heading", { level: 1 }));
+  expect(about).toHaveAttribute("aria-expanded", "false");
+  // The empty part of the bar counts as elsewhere.
+  await userEvent.click(about);
+  await userEvent.click(navigation());
+  expect(about).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(energy);
+  await userEvent.click(within(navigation()).getByRole("link", { name: "Gas" }));
+  expect(energy).toHaveAttribute("aria-expanded", "false");
 });
 
 test("the forecast link appears when this bundle has forecast files", async () => {
@@ -40,7 +118,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   const menu = within(navigation()).getByRole("button", { name: "Menu" });
   expect(menu).toHaveAttribute("aria-expanded", "false");
   expect(document.getElementById(menu.getAttribute("aria-controls")!)).toContainElement(
-    within(navigation()).getByRole("link", { name: "Sources" }));
+    within(navigation()).getByRole("link", { name: "Shared Research" }));
 
   await userEvent.tab();
   await userEvent.tab();
@@ -57,8 +135,21 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   await userEvent.click(menu);
   expect(menu).toHaveAttribute("aria-expanded", "false");
 
+  // A group inside it closes first; the next Escape closes the menu.
+  await userEvent.click(menu);
+  const about = within(navigation()).getByRole("button", { name: "About" });
+  await userEvent.click(about);
+  await userEvent.keyboard("{Escape}");
+  expect(about).toHaveAttribute("aria-expanded", "false");
+  expect(about).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-expanded", "true");
+  await userEvent.keyboard("{Escape}");
+  expect(menu).toHaveAttribute("aria-expanded", "false");
+  expect(menu).toHaveFocus();
+
   // Choosing a tab closes the menu.
   await userEvent.click(menu);
+  await userEvent.click(about);
   await userEvent.click(within(navigation()).getByRole("link", { name: "MCP" }));
   expect(menu).toHaveAttribute("aria-expanded", "false");
 });
@@ -75,6 +166,9 @@ test("every existing path opens its page inside the layout, with the footer once
     "/dashboard": "Dashboard",
     "/forecasts": "Forecast Explorer",
     "/latest": "Latest changes",
+    "/gas": "Gas",
+    "/electricity": "Electricity",
+    "/renewables": "Renewables",
     "/prototype/chart": "How EIA’s Henry Hub forecast moved, edition by edition",
   };
   for (const [path, title] of Object.entries(pages)) {
