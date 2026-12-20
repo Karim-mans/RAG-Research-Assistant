@@ -167,7 +167,7 @@ class RetentionTests(PublishTest):
     def test_the_files_of_a_release_that_had_no_versions_are_cleared_like_an_old_publication(self):
         self.forecasts.mkdir(parents=True)
         old = self.forecasts / "index.json"
-        old.write_text("from before")
+        old.write_text(json.dumps({"from": "before"}))
         one, = self.publish_in_turn("one")
         self.assertTrue(old.exists())
         os.utime(old, (0, 0))

@@ -57,12 +57,16 @@ def publish(root, public, *, registry=REGISTRY):
         allowed = permissions(root, registry)
         outlook = "eia_steo" in public_publishers(registry)
 
+        def allow(files):
+            return permitted(files, allowed) if outlook else {}
+
         def files_of(folder):
-            return permitted(_read(folder), allowed) if outlook else {}
+            return allow(_read(folder))
 
         forecasts.mkdir(parents=True, exist_ok=True)
         for leftover in forecasts.glob(".*"):  # from a publish that was killed
             _delete(leftover)
+        _permit_loose(forecasts, allow)
         renamed = _permit_kept(root, forecasts, files_of)
         files = files_of(source / FORECASTS)
         version = _put(forecasts, _slug(source.name), files)
@@ -72,6 +76,18 @@ def publish(root, public, *, registry=REGISTRY):
                 _delete(forecasts / old)
         _prune(forecasts)
     return sorted(files)
+
+
+def withdraw(root, public):
+    """Take every publication out of reach: the pages then say the forecasts are unavailable until the next publish.
+    For when a series was switched off and its files could not all be replaced, so none stays public. Renaming needs no
+    free space; the folder is then deleted."""
+    forecasts = Path(public) / FORECASTS
+    with publish_lock(root):
+        if forecasts.exists():
+            withdrawn = forecasts.with_name(f".withdrawn-{FORECASTS}-{time.time_ns()}")
+            forecasts.rename(withdrawn)
+            shutil.rmtree(withdrawn, ignore_errors=True)
 
 
 def publish_lock(root):
@@ -114,6 +130,25 @@ def _permit_kept(root, forecasts, files_of):
         if renamed[path.name] != path.name:  # its 48 hours go on counting
             os.utime(forecasts / renamed[path.name], (replaced_at.st_atime, replaced_at.st_mtime))
     return renamed
+
+
+def _permit_loose(forecasts, allow):
+    """Put the files of a release from before there were versions under the permissions of now too: its web server
+    reads them until they are cleared, 48 hours after the first publication. Each is replaced in one step."""
+    loose = {path.name: path.read_bytes() for path in forecasts.iterdir()
+             if path.is_file() and path.name != POINTER and not path.name.startswith(".")}
+    if not loose:
+        return
+    kept = allow(loose)
+    for name, content in loose.items():
+        path = forecasts / name
+        if name not in kept:
+            path.unlink()
+        elif kept[name] != content:
+            staged = forecasts / f".loose-{name}"
+            _write(staged, kept[name])
+            shutil.copystat(path, staged)  # its 48 hours go on counting
+            os.replace(staged, path)
 
 
 def _digest(files):
@@ -162,11 +197,10 @@ def _point(forecasts, version, renamed):
 
 def _expired(path):
     """Whether nobody can have needed a publication for 48 hours: it is neither current nor previous. While a pointer is
-    there but cannot be read, none is: it cannot say which a page may still be reading, so each is kept and put under
-    the permissions of now."""
-    public = path.parent.parent
-    pointer = pointed(public)
-    if pointer["version"] is None and (public / FORECASTS / POINTER).exists():
+    missing or cannot be read, no publication is: it cannot say which a page may still be reading, so each is kept and
+    put under the permissions of now."""
+    pointer = pointed(path.parent.parent)
+    if pointer["version"] is None and path.is_dir():
         return False
     return path.name not in pointer.values() and path.stat().st_mtime < time.time() - KEPT_SECONDS
 

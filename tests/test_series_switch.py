@@ -142,6 +142,19 @@ class SwitchOffTests(SeriesCase):
         self.run_command("series", "off", "RNGWHHD")
         self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
 
+    def test_with_no_pointer_at_all_an_old_publication_loses_the_values_too(self):
+        previous = self.pointer()["previous"]
+        os.utime(self.forecasts / previous, (1_000, 1_000))  # replaced long ago, yet a page may still be reading it
+        (self.forecasts / POINTER).unlink()
+        self.run_command("series", "off", "RNGWHHD")
+        self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
+
+    def test_the_files_of_a_release_from_before_versions_lose_the_values_too(self):
+        for name, content in self.published().items():  # as the release before versions left them, until cleared
+            (self.forecasts / name).write_text(content)
+        self.run_command("series", "off", "RNGWHHD")
+        self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
+
     def test_an_unknown_name_changes_nothing_and_lists_the_names_there_are(self):
         before = self.pointer()
         with self.assertRaises(SystemExit) as stopped, redirect_stderr(io.StringIO()) as said:
@@ -157,7 +170,8 @@ class SwitchOffTests(SeriesCase):
                 self.assertRaises(SystemExit) as stopped, redirect_stderr(io.StringIO()) as said:
             self.run_command("series", "off", "RNGWHHD")
         self.assertEqual(stopped.exception.code, 1)
-        self.assertIn("may still be shown", said.getvalue())
+        self.assertIn("taken down until a publish succeeds", said.getvalue())
+        self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])  # fails closed
         self.run_command("publish")
         self.assertEqual(self.everywhere(DAILY[0]), [])
 

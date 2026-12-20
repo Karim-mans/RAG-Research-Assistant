@@ -27,7 +27,7 @@ from scripts.sources.permissions import permissions, switch as switch_series
 from scripts.sources.registry import REGISTRY
 
 from . import bundle
-from .publish import publish, publish_lock
+from .publish import publish, publish_lock, withdraw
 
 
 def main(argv=None):
@@ -130,6 +130,14 @@ def save_and_publish(parser, args, public):
     try:
         publish(args.root, public, registry=args.registry)
     except (bundle.BundleError, OSError) as error:
-        parser.exit(1, f"The decision is saved, but the published files were not all replaced, so a series that is off "
-                       f"may still be shown. Run this again. {error}\n")
+        if args.state == "off":  # fail closed: no publication may go on showing it
+            try:
+                withdraw(args.root, public)
+            except OSError as also:
+                parser.exit(1, f"The decision is saved, but the published files could not be replaced or taken down, "
+                               f"so a series that is off may still be shown. Run this again. {error}; {also}\n")
+            parser.exit(1, f"The decision is saved, but the published files could not all be replaced, so the forecast "
+                           f"files are taken down until a publish succeeds. Run this again. {error}\n")
+        parser.exit(1, f"The decision is saved, but the published files were not all replaced, so a series switched on "
+                       f"may not be shown yet. Run this again. {error}\n")
     print(f"Saved, and every publication replaced in {perf_counter() - started:.1f} seconds.")
