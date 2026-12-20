@@ -159,3 +159,36 @@ test("the edition's name stays inside the chart when its last history month is n
   expect(label).toHaveAttribute("text-anchor", "end");
   expect(Number(label.getAttribute("x"))).toBeLessThan(marker);
 });
+
+test("daily values are a line of their own, clear of the forecast, and the marker stands on the day it was published", () => {
+  const monthly = { id: "2026-03", name: "March 2026", lastHistory: "2026-02", points: [
+    { month: "2026-01", value: 4, cell: "A1" }, { month: "2026-02", value: 5, cell: "B1" }, { month: "2026-03", value: 6, cell: "C1" }] };
+  const observed = ["2026-01-01", "2026-01-15", "2026-03-31"].map((date) => ({ date, value: 2 }));
+  const draw = (monthEnd: boolean) => {
+    const { container, unmount } = render(<ForecastChart editions={[monthly]} focus={0} overlays={[]} showOutcome={false} unit="$"
+      selected={null} onSelect={() => {}} published="2026-03-10" monthEnd={monthEnd}
+      recent={{ label: "Daily values", values: observed }} />);
+    const path = (mark: string) => [...container.querySelector(`path.${mark}`)!.getAttribute("d")!.matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)]
+      .map(([, x, y]) => [Number(x), Number(y)]);
+    const marker = Number(container.querySelector(".edition-marker")!.getAttribute("x1"));
+    const plot = Number(container.querySelector("rect.hit")!.getAttribute("width"));
+    const found = { daily: path("daily"), history: path("history"), forecast: path("forecast"), marker, plot };
+    unmount();
+    return found;
+  };
+  const average = draw(false);
+  expect(average.daily).toHaveLength(3);
+  for (const point of average.daily) expect(average.forecast).not.toContainEqual(point);
+  const twoDays = (average.history[1][0] - average.history[0][0]) / 15;
+  // A month's average stands at its middle, so 15 January is level with January; every day stays inside the plot.
+  expect(Math.abs(average.daily[1][0] - average.history[0][0])).toBeLessThan(twoDays);
+  expect(average.daily[0][0]).toBeGreaterThanOrEqual(0);
+  expect(average.daily[2][0]).toBeLessThanOrEqual(average.plot);
+  // Published on 10 March: after February's point and before March's, not on the last month of history.
+  expect(average.marker).toBeGreaterThan(average.history[1][0]);
+  expect(average.marker).toBeLessThan(average.forecast[1][0]);
+  // An end-of-month figure stands at the month's end, so 31 March is level with March.
+  const end = draw(true);
+  expect(Math.abs(end.daily[2][0] - end.forecast[1][0])).toBeLessThan(twoDays);
+  expect(end.daily[0][0]).toBeGreaterThanOrEqual(0);
+});

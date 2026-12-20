@@ -72,6 +72,19 @@ export interface LatestObservation {
   request: string;
 }
 
+/** The daily or weekly history of a series, in a file named after EIA's data API series (format "observation-files/1").
+ * Apart from the Explorer's files, and never an outcome or part of an error. */
+export interface ObservationFile {
+  format: "observation-files/1";
+  series: { id: string; explorer_series: string; unit: string; frequency: "daily" | "weekly" };
+  observed_through: string;
+  /** The day the newest value had been published by: when the archive first held it. Null where it does not say. */
+  published_by: string | null;
+  /** The data API request the newest value came from, without its key. */
+  request: string;
+  values: { date: string; value: number }[];
+}
+
 export type ChangeKind = "revision" | "realisation" | "correction";
 
 /** A change between consecutive editions; the two values are those editions' values for `period`. Unchanged months

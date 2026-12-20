@@ -9,7 +9,7 @@ from datetime import date
 import json
 
 from scripts.forecasts import SERIES
-from scripts.forecasts.file_format import dump
+from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
 
 NOTICES = "series.json"
 # The files that list what publishers put out: the field that names an item's source, and the lists.
@@ -20,7 +20,7 @@ UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
 def permitted(files, allowed):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
     holds."""
-    index, result = {}, {}
+    index, observed, result = {}, {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
@@ -28,7 +28,12 @@ def permitted(files, allowed):
                 raise ValueError("not an object")
             kept = _kept(name, content, allowed)
             if name == "index.json":
-                _notices(index := kept, allowed)
+                _notices(index := kept, allowed, {})
+            elif feed := OBSERVATION_FILES.get(name):
+                if problems := problems_in_observations(content, feed):
+                    raise ValueError(problems[0])
+                _day(content["observed_through"])  # its credit states it
+                observed[feed.api_series] = content["observed_through"]
         except UNREADABLE as error:
             print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
             index = {} if name == "index.json" else index
@@ -36,7 +41,7 @@ def permitted(files, allowed):
         if kept is not None:
             result[name] = raw if kept == content else dump(kept).encode()
     if result:
-        result[NOTICES] = dump(_notices(index, allowed)).encode()
+        result[NOTICES] = dump(_notices(index, allowed, observed)).encode()
     return result
 
 
@@ -51,6 +56,8 @@ def _kept(name, content, allowed):
         return content if may_quote(allowed) else {}
     if name in EIA_ITEMS and not may_quote(allowed):
         return _without_eia(content, *EIA_ITEMS[name], allowed)
+    if name in OBSERVATION_FILES:
+        return content if allowed.shows_observations(OBSERVATION_FILES[name].series_id) else None
     code = name.removesuffix(".json")
     if code not in {series.code for series in SERIES}:
         return content
@@ -100,8 +107,9 @@ def may_quote(allowed):
     return allowed.may_all_eia("quote")
 
 
-def _notices(index, allowed):
-    """Each registered series: whether it is shown and, if so, its credit with the date its values go to."""
+def _notices(index, allowed, observed):
+    """Each registered series: whether it is shown and, if so, its credit with the date its values go to. `observed` is
+    the last day in each file of daily or weekly values; the index knows only days that no edition's month covers."""
     released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []
@@ -109,7 +117,7 @@ def _notices(index, allowed):
         shown = allowed.may("show", terms.id)
         if terms.explorer_series:
             shown = shown and allowed.shows_observations(terms.explorer_series)
-            day = updated.get(terms.explorer_series, {}).get("observed_through")
+            day = observed.get(terms.id) or updated.get(terms.explorer_series, {}).get("observed_through")
         else:
             day = released.get(updated.get(terms.id, {}).get("edition"))
         notices.append({"id": terms.id, "label": terms.label, "explorer_series": terms.explorer_series, "shown": shown,
