@@ -162,6 +162,17 @@ export type IngestionRun = {
   added: Record<string, { documents?: number; checked?: number; files?: number }>;
 };
 
+// A dated event EIA reports, waiting for Karim's yes or no (scripts/dated_events): no other page shows it.
+export type DatedEvent = {
+  id: string;
+  day: string;
+  quote: string;
+  title: string;
+  url: string;
+  published_on: string;
+  availability: "confirmed" | "estimated" | "unknown";
+};
+
 export type Dashboard = {
   outcome_kinds: string[];
   days: DashboardDay[];
@@ -173,6 +184,7 @@ export type Dashboard = {
   // Today's spend as the cap counts it (the gateway's when it is on); null when it cannot be read, which caps.
   spend_cap: { day: string; cap_usd: number; spent_usd: number | null; reached: boolean };
   feedback: FeedbackReview[];
+  events: { listed_at: string | null; waiting: DatedEvent[] };
   mcp: { kinds: string[]; outcome_kinds: string[]; days: McpDay[] };
 };
 

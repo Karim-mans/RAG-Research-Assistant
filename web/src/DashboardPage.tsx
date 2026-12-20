@@ -241,6 +241,24 @@ export function DashboardPage() {
               </tbody>
             </table>
           )}
+          <h2>Dated events waiting for an answer</h2>
+          {figures.events.waiting.length === 0 ? (
+            <p>{figures.events.listed_at ? "No events wait for an answer." : "No events listed yet."}</p>
+          ) : (
+            <table aria-label="Dated events waiting for an answer">
+              <thead>
+                <tr><th>Day</th><th>EIA's sentence</th><th>Document</th><th>Published</th><th>Availability</th><th>ID</th></tr>
+              </thead>
+              <tbody>
+                {figures.events.waiting.map((event) => (
+                  <tr key={event.id}>
+                    <td>{event.day}</td><td>{event.quote}</td><td><a href={event.url}>{event.title}</a></td>
+                    <td>{event.published_on}</td><td>{label(event.availability)}</td><td>{event.id}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           <h2>MCP server</h2>
           {figures.mcp.days.length === 0 ? <p>No MCP calls recorded yet.</p> : (
             <table aria-label="MCP calls per day">

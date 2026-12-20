@@ -19,13 +19,16 @@
 10. explanations: prepare the explanations the largest Latest changes cards open, under their own cap per edition
    (`explanations.py`). One that fails, or a cap that is reached, leaves its card without one; the index still
    switches;
-11. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+11. events: list the dated events EIA's outlooks and articles report, for Karim to answer on the dashboard
+   (`scripts/dated_events`). The list stays beside the archive, in no bundle or public file; if it cannot be made,
+   the last one is kept and the index still switches;
+12. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest.
 
 Summaries, embeddings and report searches are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
-A run in which a source, the Explorer files or an explanation failed, or vector search lost one or two sampled passages, but the
+A run in which a source, the Explorer files, an explanation or the event list failed, or vector search lost one or two sampled passages, but the
 new index was served ends as partial, which alerts like a failure. One whose corpus grew enough to be worth a look succeeds, and
 emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
 previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
@@ -76,12 +79,12 @@ DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_data
 PAUSED_SOURCES = ("bls",)
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
-         "explanations", "switch")
+         "explanations", "events", "switch")
 KEEP_BACKUPS = 7
 EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
 BACKUP_SUFFIX = "-before-daily.sqlite3"
 WAIT_POLL_SECONDS = 600  # how often a run waiting for the Mac's check-in looks again
-# Statuses whose run served its new index. Partial: a source, the Explorer files or an explanation failed, or
+# Statuses whose run served its new index. Partial: a source, the Explorer files, an explanation or the event list failed, or
 # vector search lost a passage or two; the rest was published.
 PUBLISHED = ("succeeded", "partial")
 
@@ -292,6 +295,15 @@ class Steps:
             self.close_chroma()
         self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the cards now name their answers
         return Partial(detail, problem) if problem else detail
+
+    def events(self):
+        """List the dated events that wait for Karim's yes or no. Nothing that goes wrong here stops the switch."""
+        try:
+            # Imported here: the quote check loads the assistant, which no other step needs.
+            from scripts.dated_events.nightly import list_candidates
+            return list_candidates(self.paths.archive, self.built().corpus)
+        except Exception as error:
+            return Partial({}, f"Dated events not listed: {type(error).__name__}: {error}")
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""

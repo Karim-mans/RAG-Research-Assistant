@@ -1,0 +1,277 @@
+"""Dated events: what the finder takes from EIA's own sentences, what a candidate shows, and what a yes or no does.
+
+The sentences are EIA's, quoted from its outlooks and Today in Energy articles.
+"""
+
+from contextlib import closing, redirect_stdout
+from datetime import date
+import io
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts.dated_events.__main__ import main
+from scripts.dated_events.candidates import find_candidates
+from scripts.dated_events.finder import find_events
+from scripts.dated_events.review import REVIEWED, approve, decline, read_reviewed, waiting
+from scripts.ingestion.storage import prepare_database, store_article
+from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
+from scripts.retrieval.index import public_corpus_path
+
+BRENT, GAS = "BREPUUS", "NGHHUUS"
+
+
+def days(text, published):
+    return [event.day.isoformat() for event in find_events(text, date.fromisoformat(published))]
+
+
+class FinderTests(unittest.TestCase):
+    def test_a_sentence_naming_a_day_and_an_oil_or_gas_event_is_found(self):
+        for text, published, day, commodities in (
+                ("On January 10, 2025, the United States announced additional sanctions on several oil vessels "
+                 "transporting crude oil from Russia.", "2025-02-11", "2025-01-10", (BRENT,)),
+                ("The price increase followed Iran’s closure of the Strait of Hormuz on March 2.",
+                 "2026-03-26", "2026-03-02", (BRENT,)),
+                ("QatarEnergy declared force majeure on March 4, which has forced Asian buyers who import over 80% of "
+                 "Qatari gas to compete for spot cargoes on global markets to replace lost contract volumes.",
+                 "2026-04-28", "2026-03-04", (GAS,)),
+                ("On April 22, 2026, Golden Pass LNG—the 9th liquefied natural gas (LNG) terminal in the United "
+                 "States— shipped its first cargo from Train 1, according to the project developer.",
+                 "2026-04-23", "2026-04-22", (GAS,))):
+            with self.subTest(day):
+                event, = find_events(text, date.fromisoformat(published))
+                self.assertEqual((event.day.isoformat(), event.commodities, event.quote), (day, commodities, text))
+
+    def test_a_sentence_that_names_a_day_but_no_event_is_left_out(self):
+        for text, published in (
+                # Page furniture and the outlook's own dates.
+                ("Current forecast: June 9, 2026; previous forecast: May 12, 2026 2026 2027.", "2026-06-09"),
+                ("EIA completed modeling and analysis for this report on June 4, 2026.", "2026-06-09"),
+                # Levels, weeks and ranges of days.
+                ("As of October 31, inventories are 4% above the five-year (2020–24) average after above-average "
+                 "injections into storage throughout much of the injection season.", "2025-11-14"),
+                ("Working natural gas stocks fell 360 billion cubic feet (Bcf) in the Lower 48 states for the week "
+                 "ending January 30, 2026, amid Winter Storm Fern—the largest weekly net withdrawal reported in the "
+                 "history of the Weekly Natural Gas Storage Report .", "2026-02-05"),
+                ("No laden LNG vessels are known to have crossed the strait between March 1 and April 24, according to "
+                 "Kpler data.", "2026-04-28"),
+                # Prices and volatility, also beside an event word.
+                ("The price of Brent crude oil surpassed $100/b on March 12 and continued to generally increase "
+                 "throughout the month.", "2026-04-07"),
+                ("The Brent crude oil spot price increased sharply in April, reaching a high of $138 per barrel (b) on "
+                 "April 7 and averaging $117/b for the month, as the de facto closure of the Strait of Hormuz "
+                 "tightened global oil supplies.", "2026-05-12"),
+                ("Since the conflict began in late February, crude oil implied volatility has averaged 78%, with daily "
+                 "Brent crude oil implied volatility reaching as high as 106% on March 12.", "2026-05-12"),
+                # An event outside oil and gas.
+                ("On August 3, the Texas governor announced a pause on new data center development.", "2026-08-11"),
+                # Days still to come.
+                ("We expect inventories will end the injection season on October 31 with 3,910 Bcf of natural gas in "
+                 "storage.", "2025-07-08")):
+            with self.subTest(text[:60]):
+                self.assertEqual(days(text, published), [])
+
+    def test_the_event_s_own_day_is_taken_among_several(self):
+        self.assertEqual(days(
+            "The Brent crude oil spot price rose from an average of $71 per barrel (b) on February 27 to $104/b on "
+            "March 9 following the onset of military action in the Middle East that began on February 28.",
+            "2026-03-10"), ["2026-02-28"])
+        self.assertEqual(days(
+            "Following U.S. strikes on Iran (June 21) and an Iranian response (June 23), a ceasefire between Iran and "
+            "Israel was reached.", "2025-08-06"), ["2025-06-21", "2025-06-23"])
+        # The next decision had not happened when the outlook came out.
+        self.assertEqual(days(
+            "On March 1, OPEC+ agreed to begin increasing production in April 2026 by a total of 206,000 b/d in response "
+            "to estimated low oil inventories, with the next decision to come on April 5.", "2026-03-10"), ["2026-03-01"])
+
+    def test_a_day_without_a_year_takes_the_one_nearest_what_was_named_before_it_or_the_publication(self):
+        event, = find_events("On November 30, OPEC+ reaffirmed plans to keep production flat in the first quarter.",
+                             date(2026, 1, 13))
+        self.assertEqual((event.day, event.year_stated), (date(2025, 11, 30), False))
+        self.assertEqual(days(
+            "In early October 2024, in anticipation of a retaliatory strike from Israel, Iran said on October 7 that it "
+            "would answer any attack on its oil infrastructure.", "2025-08-17"), ["2024-10-07"])
+        self.assertEqual(days("OPEC+ agreed on February 30, 2025, to raise output.", "2025-03-11"), [])
+
+    def test_a_report_page_s_lines_are_joined_without_its_header_and_headings(self):
+        page = """July 2026
+U.S. Energy Information Administration | Short-Term Energy Outlook 4
+Global Oil Markets
+Global oil prices
+On June 18, the United States and Iran signed a memorandum of understanding (MOU) to end the
+conflict and open the Strait of Hormuz, which had been effectively closed since February 28 when the
+conflict began. The sentence after it runs over the end of the page on June 20, after an attack on an oil
+""".replace("\n", "\n\n")
+        found = list(find_events(page, date(2026, 7, 7), wrapped=True))
+        quote = ("On June 18, the United States and Iran signed a memorandum of understanding (MOU) to end the conflict "
+                 "and open the Strait of Hormuz, which had been effectively closed since February 28 when the conflict "
+                 "began.")
+        self.assertEqual([(event.day, event.quote) for event in found],
+                         [(date(2026, 6, 18), quote), (date(2026, 2, 28), quote)])
+        # A link ends a line early without being a heading.
+        linked = "We raised our forecast.\n\nOn May 31, OPEC+\n\nmembers agreed to a third month of planned increases in July."
+        self.assertEqual([event.quote for event in find_events(linked, date(2025, 6, 10), wrapped=True)],
+                         ["On May 31, OPEC+ members agreed to a third month of planned increases in July."])
+
+    def test_an_article_s_paragraphs_are_read_apart(self):
+        article = ("Export facilities (2016–2031)\n\nEnergia Costa Azul, the second LNG export facility in Mexico, shipped "
+                   "its initial cargo from Phase 1 of the terminal on July 8, according to the project developer .")
+        event, = find_events(article, date(2026, 7, 24))
+        self.assertTrue(event.quote.startswith("Energia Costa Azul"))
+
+
+OPEC = "On November 30, OPEC+ reaffirmed plans to keep production flat in the first quarter."
+CLOSURE = "The price increase followed Iran’s closure of the Strait of Hormuz on March 2."
+
+
+class ArchiveCase(unittest.TestCase):
+    """A small archive and its public passages: documents collected long after they were published, as the real ones."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive = self.folder / "eia.sqlite3"
+        with closing(sqlite3.connect(self.archive)) as db:
+            prepare_database(db)
+        self.passages = []
+
+    def save(self, number, published, *texts, source="eia_news", collected="2026-11-19", url=None, **meta):
+        """Save one document and its passages; returns its snapshot ID."""
+        name = f"{source}:{number}"
+        url = url or f"https://www.eia.gov/todayinenergy/detail.php?id={number}"
+        doc = {"source": source, "url": url, "title": f"Article {number}", "published_on": published,
+               "paragraphs": list(texts),
+               "metadata": {"document_id": name, "document_type": "article", "updated_at": meta.pop("updated_at", None)}}
+        with closing(sqlite3.connect(self.archive)) as db:
+            store_article(db, doc, b"<html>", retrieved_at=f"{collected}T19:20:00+00:00")
+            snapshot, = db.execute("SELECT max(id) FROM snapshots").fetchone()
+        section = f"page-{meta['pdf_page']}." if "pdf_page" in meta else ""
+        self.passages += [Passage(f"{name}:{snapshot}:hash:{section}{n}", f"Article {number}\nEIA\n\n{text}", {
+            "document_id": name, "source_id": source, "snapshot_id": snapshot, "title": doc["title"],
+            "canonical_url": url, "published_on": published, "retrieved_at": f"{collected}T19:20:00+00:00", **meta})
+            for n, text in enumerate(texts, 1)]
+        return snapshot
+
+    def find(self):
+        save_corpus(public_corpus_path(self.archive), self.passages)
+        with closing(open_corpus(self.archive)) as db, closing(open_corpus(public_corpus_path(self.archive))) as corpus:
+            return find_candidates(db, corpus)
+
+
+class CandidateTests(ArchiveCase):
+    def test_a_candidate_shows_its_day_sentence_document_date_level_and_link(self):
+        snapshot = self.save(7, "2026-03-26", "Tankers waited.", CLOSURE)
+        candidate, = self.find()["candidates"]
+        self.assertRegex(candidate.pop("id"), r"^[0-9a-f]{10}$")
+        self.assertEqual(candidate, {
+            "day": "2026-03-02", "year_stated": False, "commodities": ["BREPUUS"],
+            "label": "The price increase followed Iran’s closure of the Strait of Hormuz on March 2",
+            "quote": CLOSURE, "passage_ref": f"P{snapshot}.2", "source_id": "eia_news",
+            "publisher": "U.S. Energy Information Administration (EIA), Today in Energy", "title": "Article 7",
+            "url": "https://www.eia.gov/todayinenergy/detail.php?id=7", "published_on": "2026-03-26",
+            "collected_on": "2026-11-19", "availability": "estimated"})
+
+    def test_an_outlook_s_report_is_named_by_its_month_and_linked_at_its_page(self):
+        self.save("jan26", "2026-01-13", OPEC, source="eia_steo", evidence_type="pdf_text", pdf_page=6,
+                  reference_period="2026-01", url="https://www.eia.gov/outlooks/steo/archives/jan26.pdf")
+        candidate, = self.find()["candidates"]
+        self.assertEqual((candidate["title"], candidate["url"], candidate["day"]),
+                         ("Short-Term Energy Outlook, January 2026",
+                          "https://www.eia.gov/outlooks/steo/archives/jan26.pdf#page=6", "2025-11-30"))
+
+    def test_the_level_is_the_copy_s_on_the_day_the_document_is_dated(self):
+        self.save(1, "2026-11-18", "On November 3, OPEC+ agreed to raise output.", collected="2026-11-18")
+        self.save(2, "2026-11-10", "On November 2, OPEC+ agreed to raise output.")
+        self.save(3, "2026-11-10", "On November 1, OPEC+ agreed to raise output.", updated_at="2026-11-12T09:00:00Z")
+        # These say so only in their own words: a line in the article, and a notice beside the outlook's report.
+        self.save(4, "2026-10-30", "On October 30, OPEC+ agreed to raise output.",
+                  "This TIE was updated on November 4 to clarify language.")
+        steo = dict(source="eia_steo", reference_period="2025-02")
+        self.save("feb25", "2025-02-11", "The January 10 announcement of sanctions on Russia's oil raised prices.",
+                  evidence_type="pdf_text", pdf_page=5, **steo)
+        self.save("notice", "2025-02-11", "Paragraph 24 · Notice: We reposted the February STEO report on Wednesday, "
+                  "February 12, at 10:00 a.m. to correct for an error in Table 3a.", **steo)
+        self.assertEqual({c["day"]: c["availability"] for c in self.find()["candidates"]}, {
+            "2026-11-03": "confirmed", "2026-11-02": "estimated", "2026-11-01": "unknown", "2026-10-30": "unknown",
+            "2025-01-10": "unknown"})
+
+    def test_only_the_text_of_outlooks_and_articles_is_read_and_events_before_2025_are_left_out(self):
+        self.save(1, "2026-03-26", CLOSURE, source="ofgem")
+        self.save("xlsx", "2026-03-26", CLOSURE, source="eia_steo", evidence_type="workbook")
+        self.save("table", "2026-03-26", CLOSURE, source="eia_steo", evidence_type="pdf_table")
+        self.save(2, "2025-01-13", "On December 26, 2024, Plaquemines LNG shipped its first cargo.")
+        self.assertEqual(self.find(), {"candidates": [], "unverified": 0})
+
+    def test_a_quote_its_passage_does_not_hold_is_not_listed_but_counted(self):
+        self.save(1, "2026-03-26", CLOSURE)
+        with patch("scripts.dated_events.candidates.quoted_in", return_value=False):
+            self.assertEqual(self.find(), {"candidates": [], "unverified": 1})
+
+    def test_a_sentence_repeated_in_one_document_is_listed_once(self):
+        self.save(1, "2026-03-26", CLOSURE, CLOSURE)
+        self.assertEqual(len(self.find()["candidates"]), 1)
+
+
+class ReviewTests(ArchiveCase):
+    def setUp(self):
+        super().setUp()
+        self.save(1, "2026-03-26", CLOSURE)
+        self.save(2, "2026-01-13", OPEC)
+        self.reviewed = self.folder / "reviewed.json"
+        self.reviewed.write_bytes(REVIEWED.read_bytes())
+
+    def test_nothing_is_approved_until_karim_says_so(self):
+        self.assertEqual(json.loads(REVIEWED.read_text()),
+                         {"format": "dated-events/1", "approved": [], "declined": []})
+
+    def test_a_yes_keeps_the_event_and_a_no_stops_it_waiting(self):
+        opec, closure = candidates = self.find()["candidates"]
+        self.assertEqual(waiting(candidates, read_reviewed(self.reviewed)), candidates)
+        approve(self.reviewed, closure, label="Strait of Hormuz closed")
+        decline(self.reviewed, opec)
+        reviewed = read_reviewed(self.reviewed)
+        self.assertEqual(reviewed["approved"], [{**closure, "label": "Strait of Hormuz closed"}])
+        self.assertEqual(reviewed["declined"], [{key: opec[key] for key in ("id", "day", "quote")}])
+        self.assertEqual(waiting(candidates, reviewed), [])
+        # Changing his mind moves it.
+        decline(self.reviewed, closure)
+        self.assertEqual(read_reviewed(self.reviewed)["approved"], [])
+
+    def test_a_file_edited_into_something_else_is_refused(self):
+        _, closure = self.find()["candidates"]
+        approve(self.reviewed, closure)
+        good = json.loads(self.reviewed.read_text())
+        for problem, change in (("no quote", {"quote": ""}), ("a bad day", {"day": "March 2"}),
+                                ("an unknown level", {"availability": "sure"}), ("another field", {"cause": "war"}),
+                                ("an unknown series", {"commodities": ["WTI"]})):
+            with self.subTest(problem), self.assertRaisesRegex(ValueError, closure["id"]):
+                self.reviewed.write_text(json.dumps({**good, "approved": [{**good["approved"][0], **change}]}))
+                read_reviewed(self.reviewed)
+
+    def test_the_command_lists_what_waits_and_records_the_answers_without_touching_the_archive(self):
+        opec, closure = self.find()["candidates"]
+        before = self.archive.read_bytes()
+        out = self.folder / "list.md"
+
+        def command(*args):
+            with redirect_stdout(io.StringIO()) as printed:
+                main(["--archive", str(self.archive), "--reviewed", str(self.reviewed), *args])
+            return printed.getvalue()
+
+        command("--out", str(out))
+        text = out.read_text()
+        for shown in (CLOSURE, OPEC, "2 March 2026", "26 March 2026", "estimated", closure["url"], closure["id"]):
+            self.assertIn(shown, text)
+        command("--approve", closure["id"], "--decline", opec["id"])
+        self.assertEqual([event["id"] for event in read_reviewed(self.reviewed)["approved"]], [closure["id"]])
+        command("--out", str(out))
+        self.assertNotIn(CLOSURE, out.read_text())
+        with self.assertRaises(SystemExit):
+            command("--approve", "0123456789")
+        self.assertEqual(self.archive.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,29 @@
+# Dated events
+
+A dated event is something that happened on a stated day, taken from EIA's own sentence and kept with that quote and link (`GLOSSARY.md`). `scripts/dated_events` finds them; only those Karim accepts may be shown.
+
+```bash
+uv run python -m scripts.dated_events --out list.md                     # what waits for an answer, as a readable list
+uv run python -m scripts.dated_events --approve ID ID --decline ID      # record answers
+uv run python -m scripts.dated_events --approve ID --label "Short name" # with another name than EIA's words
+```
+
+The command reads the archive and its public corpus (`--archive`, default `data/eia.sqlite3`) without changing either, and calls no model.
+
+## How an event is found
+
+`finder.py` reads the text of Short-Term Energy Outlook reports and Today in Energy articles, never workbooks, tables or notices. A sentence counts when it names a day, an oil or gas word and an event word (announced, sanctions, strike, closure, first cargo...). Each event word takes the day nearest it. Days that only mark a level, a week, a range, a price or a publication are left out, as are days after the document's date and events before 2025. A day without a year takes the one nearest the last month and year the sentence named before it, or the document's date; `year_stated` is then false. The lists lean towards finding too much, because every sentence waits for an answer. A sentence that names neither oil nor gas is missed, even when its neighbours do.
+
+Oil words make an event one for Brent (`BREPUUS`) and gas words one for US gas (`NGHHUUS`); it can be both.
+
+## What a candidate holds
+
+`id`, `day`, `year_stated`, `commodities`, `label`, `quote`, `passage_ref`, `source_id`, `publisher`, `title`, `url`, `published_on`, `collected_on`, `availability`. The quote is checked against its passage with the check answers use, and left out if it is not there. The ID comes from the day, the quote and the document's address, so it is the same in any archive; the passage ref is that of the archive that was read.
+
+`availability` is the level of that copy on the document's own date (`scripts/ingestion/availability.py`): confirmed, estimated or unknown. A document EIA says it reposted or updated later, in the article or in a notice beside the outlook, is unknown on that date. A page that shows an event at another date must work the level out for that date.
+
+## Answers
+
+`scripts/dated_events/reviewed.json` (format `dated-events/1`) is committed, so each answer has a history. `approved` holds each accepted event whole; `declined` holds the ID, day and quote of each refused one, so it is not listed again. Read it with `review.read_reviewed()`, which refuses an approved event that is not whole. A sentence EIA rewrites is a new event and waits again.
+
+The nightly run lists the candidates in `dated-event-candidates.json` beside the archive, which is in no bundle and no public file. The dashboard shows those without an answer.
