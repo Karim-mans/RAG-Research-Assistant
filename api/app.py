@@ -51,16 +51,16 @@ from scripts.rag_assistant.research_agent.utils.question_checks import feedback_
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import PUBLIC, named_index
 from scripts.retrieval.reader import Reader
-from scripts.sources.permissions import permissions
+from scripts.sources.permissions import TakenOff, WithheldText, permissions
 
-from .answer import answer_view, cited_passage, listable, run_titles, shared_view
+from .answer import answer_view, cited_passage, listable, may_show, run_titles, shared_view
 from .config import Settings, from_environment
 from .dashboard import add_dashboard
 from .events import EventStore, read_only_freshness
 from .investigations import current_inputs, keep_explanation, run_options, saved_explanation
 from .limits import INVESTIGATIONS_PER_MINUTE, LOOKUPS_PER_MINUTE, MCP_CALLS, DailyLimit, MinuteLimit, utc_today
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
-from .progress import Channel, Progress
+from .progress import Channel, Progress, StopWhenTakenOff
 from .provider import failure_kind
 from .forecasts import PublishedFiles, dates_shown, forecast_freshness, mount_forecasts
 from .served_forecasts import Outdated, ServedForecasts
@@ -73,11 +73,22 @@ logger = logging.getLogger(__name__)
 
 BUSY = "The assistant is busy answering other questions. Please try again shortly."
 FAILED = "Something went wrong while answering this question. Please try again later."
+NO_QUESTION = "No question has this ID."
 NO_SHARED_ANSWER = "No shared answer has this ID."
 NO_EXAMPLE = "No example answer is set."
 NO_PASSAGE = "This passage cannot be shown."
-NOT_SHOWN = "This data series is not shown on this site at present."
+# While one of EIA's data series is off the site, all text of EIA's reports is withheld (scripts/sources/permissions.py).
+NOT_SHOWN = ("This answer is not shown at present: a data series was taken off this site, and the answer may rest on EIA's "
+             "reports, which can state its figures.")
+UNAVAILABLE = ("EIA's reports are not available here at present, because a data series was taken off this site. Questions "
+               "are answered from the other publishers.")
+INVESTIGATIONS_PAUSED = ("Investigations are paused while a data series is not shown on this site, because their evidence "
+                         "comes from EIA's reports.")
+TAKEN_OFF = ("EIA's reports were taken off this site while this question was being answered, so it was stopped. It was not "
+             "counted against today's questions.")
 FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
+FEEDBACK_STOPPED = ("EIA's reports were taken off this site while this answer was being looked into, so that was stopped. "
+                    "The answer above is unchanged.")
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
 NO_CLARIFYING_QUESTION = "This question is not waiting for a reply."
@@ -93,7 +104,7 @@ MCP_SPEND_CAPPED = ("This archive's search has reached today's spending limit fo
 PROVIDER_DOWN = ("The language model the assistant relies on is not answering right now. Please try again later; "
                  "this question was not counted against today's.")
 # What a visitor reads when a run failed, by the kind of provider failure that stopped it (api/provider.py).
-FAILURE_MESSAGES = {"gateway_budget": SPEND_CAPPED, "provider_unavailable": PROVIDER_DOWN}
+FAILURE_MESSAGES = {"gateway_budget": SPEND_CAPPED, "provider_unavailable": PROVIDER_DOWN, "taken_off": TAKEN_OFF}
 
 
 MONTH = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
@@ -199,19 +210,38 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """What may be done with each data series, read for each request: switching one off needs no restart."""
         return permissions(settings.bundle_root)
 
-    def on_show(entry, series=None):
-        """Whether an answer may be shown: not one about the figures of a series taken off the site."""
-        series = series or allowed()
-        return entry.run is None or all(series.may("show", f["series_id"]) for f in entry.run.figures or ())
+    def withheld():
+        """The publishers whose text may not be shown or read now."""
+        return allowed().withheld_publishers()
+
+    def on_show(entry):
+        """Whether an entry's answer may be shown now (api/answer.py)."""
+        return entry.run is None or may_show(entry.run, withheld())
 
     def stored(ask_id):
         """A question's entry in the run store, or None if it has none or its answer may not be shown."""
         entry = store.get(ask_id)
         return entry if entry and on_show(entry) else None
 
+    def nothing_to_show(ask_id, message):
+        """The reply to an ID whose answer cannot be shown: that it is not shown at present, or else `message`."""
+        entry = store.get(ask_id)
+        hidden = entry and not on_show(entry)
+        return JSONResponse({"status": "not_shown" if hidden else "not_found", "message": NOT_SHOWN if hidden else message},
+                            status_code=404)
+
+    def while_shown(entry, events):
+        """An answer's events, ended early if it may no longer be shown."""
+        for event in events:
+            if not on_show(entry):
+                yield _sse("end", {"status": "failed", "message": NOT_SHOWN})
+                return
+            yield event
+
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
-    mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
-                               archive_reading(mcp_index), lambda *call: mcp_call(*call))
+    mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request),
+                               lambda: publisher_list(mcp_index, withheld=withheld),
+                               archive_reading(mcp_index, withheld=withheld), lambda *call: mcp_call(*call))
 
     @asynccontextmanager
     async def lifespan(app):
@@ -252,7 +282,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def open_mcp_once():
         # Built on the first MCP search, so a local API does not load the public index before it is needed.
         loaded = collection() if mcp_index is index else (open_collection or loaded_collection)(mcp_index)
-        return (mcp_search or archive_search)(mcp_index, loaded)
+        return mcp_search(mcp_index, loaded) if mcp_search else archive_search(mcp_index, loaded, withheld=withheld)
 
     def visitor(request: Request) -> str:
         """The anonymised ID of the visitor sending the request; the address itself is kept nowhere."""
@@ -296,7 +326,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         try:
             try:
                 saved = answer(question, index=index, collection=collection(), callbacks=[Progress(channel)],
-                               **options)
+                               withheld=withheld, **options)
             finally:
                 # The run's work is done: free its slot before the outcome can show, so a visitor who asks again the
                 # instant the answer appears is not told "busy" while the store and event log are still written.
@@ -310,10 +340,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # The visitor gets a plain message; the error, with the run's ID when it has one, goes to the log.
             run_id = getattr(error, "run_id", None)
             logger.error("Run %s (saved run %s) failed: %s", ask_id, run_id, traceback_without_message(error))
-            kind = failure_kind(error)
+            kind = "taken_off" if isinstance(error, TakenOff) else failure_kind(error)
             if kind:
-                # The provider, not the question, failed: the visitor did not get an answer, so it is handed back,
-                # before the failure shows, so a visitor who asks again at once finds it already returned.
+                # The provider or the switch, not the question, stopped it: the visitor did not get an answer, so it is
+                # handed back, before the failure shows, so a visitor who asks again at once finds it returned.
                 give_back(visitor, day)
             # The stored error starts with the kind, which picks the visitor's message (failed_message).
             store.fail(ask_id, f"{kind + ': ' if kind else ''}{type(error).__name__}: {error}", run_id)
@@ -383,7 +413,14 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def investigations():
         """Whether a forecast change can be investigated here, which the pages ask before they offer it."""
         directory = served_directory()
+        if withheld():
+            return {"available": False, "message": INVESTIGATIONS_PAUSED}
         return {"available": directory is not None and (directory / "index.json").is_file()}
+
+    @app.get("/api/notice")
+    def notice():
+        """What the Research Assistant cannot read at present, for its page to say; null with every series on."""
+        return {"message": UNAVAILABLE if withheld() else None}
 
     @app.post("/api/investigations", status_code=202)
     def investigate(body: ChangeRequest, request: Request):
@@ -410,10 +447,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         if wait := limit.take(who):
             return None, JSONResponse({"status": "busy", "message": TOO_MANY_INVESTIGATIONS.format(seconds=wait)},
                                       status_code=429, headers={"Retry-After": str(wait)})
+        if withheld():
+            # Nearly all of an investigation's evidence is EIA's, so none starts, whichever of its series is off.
+            return None, JSONResponse({"status": "paused", "message": INVESTIGATIONS_PAUSED}, status_code=404)
         change = Change(body.series_id, body.target_period, body.kind, body.from_edition, body.to_edition)
         try:
-            if not allowed().may("model", change.series_id):
-                raise NotInvestigable(NOT_SHOWN)
             investigation = prepare_investigation(change)
             # Only a change the served Explorer files list, with the archive's figures: a partial night can leave
             # the archive ahead of the files the page shows.
@@ -468,9 +506,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return continue_ask(ask_id, visitor(request), {"clarify": False}, None)
 
     def continue_ask(ask_id, who, options, reply):
-        entry = store.get(ask_id)
+        entry = stored(ask_id)
         if entry is None:
-            return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
+            return nothing_to_show(ask_id, NO_QUESTION)
         if entry.status != "finished" or entry.run.outcome != "needs_detail":
             return JSONResponse({"status": "refused", "message": NO_CLARIFYING_QUESTION}, status_code=409)
         if spend_cap.reached(today()):
@@ -499,7 +537,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def fetch(ask_id: str):
         entry = stored(ask_id)
         if entry is None:
-            return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
+            return nothing_to_show(ask_id, NO_QUESTION)
         if entry.status == "running":
             return JSONResponse({"id": ask_id, "status": "running"}, status_code=202)
         if entry.status == "failed":
@@ -514,7 +552,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """
         channel = channels.get(ask_id)
         if stored(ask_id) is None:
-            return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
+            return nothing_to_show(ask_id, NO_QUESTION)
         return StreamingResponse(events(ask_id, channel), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -522,15 +560,14 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         for event in channel.follow() if channel else ():
             yield _sse("progress", event) if event else ": keep-alive\n\n"
         entry = stored(ask_id)
-        if entry is None:  # its series was taken off the site while it ran
+        if entry is None:  # EIA's text was taken off the site while it ran
             yield _sse("end", {"status": "failed", "message": NOT_SHOWN})
             return
         if entry.status != "finished":
             yield _sse("end", {"status": "failed", "message": failed_message(entry.error)})
             return
         view = answer_view(entry.run)
-        yield from _answer_events(view)
-        yield _sse("end", {"status": "finished", "kind": view["kind"]})
+        yield from while_shown(entry, [*_answer_events(view), _sse("end", {"status": "finished", "kind": view["kind"]})])
 
     @app.get("/api/answers/{ask_id}")
     def shared(ask_id: str):
@@ -551,7 +588,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         """
         view = shared_view(stored(ask_id))
         if view is None:
-            return JSONResponse({"status": "not_found", "message": NO_SHARED_ANSWER}, status_code=404)
+            return nothing_to_show(ask_id, NO_SHARED_ANSWER)
         return {"id": ask_id, **view}
 
     @app.get("/api/runs/{ask_id}/citations/{ref}")
@@ -566,9 +603,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.post("/api/runs/{ask_id}/feedback", status_code=202)
     def give_feedback(ask_id: str, body: Reason, request: Request):
         """A thumbs-down with a reason: investigate the answer, and retry it once if the diagnosis allows."""
+        # Read before the entry: an answer taken off after this stops the investigation instead.
+        reading = WithheldText(withheld, steady=True)
         entry = stored(ask_id)
         if entry is None:
-            return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
+            return nothing_to_show(ask_id, NO_QUESTION)
         # A declined or out-of-scope question was never answered, so there is nothing to investigate; one waiting for
         # its clarifying question's reply has not been answered yet.
         if entry.status != "finished" or answer_view(entry.run)["kind"] in ("declined", "out_of_scope", "clarify"):
@@ -603,7 +642,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         channel = feedback_channels[feedback_id] = Channel()
         channel.add({"step": "start"})
         try:
-            threading.Thread(target=run_feedback, args=(feedback_id, who, ask_id, entry.run, body.reason, channel),
+            threading.Thread(target=run_feedback, args=(feedback_id, who, ask_id, entry.run, body.reason, channel, reading),
                              daemon=True).start()
         except BaseException:
             feedback_channels.pop(feedback_id, None)
@@ -612,7 +651,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             raise
         return {"id": feedback_id}
 
-    def run_feedback(feedback_id, who, ask_id, run, reason, channel):
+    def run_feedback(feedback_id, who, ask_id, run, reason, channel, reading):
+        """`reading` is what the investigation and its retry may not read: both stop if that grows."""
         run_id = run.run_id
         try:
             # The graph's investigate and retry steps, reading and saving runs in this store. No judge grades the
@@ -620,15 +660,16 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # serves both graphs: the retry's research graph also inherits the outer one, and LangChain only
             # leaves out a handler it already has when it is the same object.
             try:
-                progress = Progress(channel)
+                handlers = [Progress(channel), StopWhenTakenOff(reading)]
                 # A retry of a clarified question answers with the visitor's reply too.
                 # (A skipped one needs nothing: a retry, having a hint, never asks a clarifying question.)
                 with_reply = {"detail": run.detail_reply} if run.detail_reply else {}
-                ask = partial(answer, collection=collection(), callbacks=[progress], **with_reply)
-                workflow = pipeline(research_graph, investigator, index, runs=store, limits={}, ask=ask)
+                ask = partial(answer, collection=collection(), callbacks=handlers[:1], withheld=reading, **with_reply)
+                workflow = pipeline(research_graph, investigator, index.without(reading.publishers), runs=store,
+                                    limits={}, ask=ask)
                 # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
                 with tracing_context(enabled=False, parent=False):
-                    result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": [progress]})
+                    result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": handlers})
             finally:
                 # Freed before the outcome is stored, as for a question.
                 slots.release()
@@ -643,7 +684,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             event_store.record_feedback(who, ask_id, run, reason, investigation, outcome, retry_run_id)
         except Exception as error:
             logger.error("Feedback %s on run %s failed: %s", feedback_id, run_id, traceback_without_message(error))
-            store.fail_feedback(feedback_id, f"{type(error).__name__}: {error}")
+            # The stored error starts with the kind, as a run's does.
+            kind = "taken_off: " if isinstance(error, TakenOff) else ""
+            store.fail_feedback(feedback_id, f"{kind}{type(error).__name__}: {error}")
             event_store.record_feedback(who, ask_id, run, reason, None, "failed")
         finally:
             channel.close()
@@ -663,25 +706,35 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         for event in channel.follow() if channel else ():
             yield _sse("progress", event) if event else ": keep-alive\n\n"
         entry = store.feedback(feedback_id)
+        retried = entry["outcome"] == "retried"
+        # A retry hidden since is not replaced by the first answer, which the visitor has rejected.
+        if stored(entry["ask_id"]) is None or (retried and stored(entry["retry_id"]) is None):
+            yield _sse("end", {"status": "failed", "message": NOT_SHOWN})
+            return
         if entry["status"] != "finished":
-            yield _sse("end", {"status": "failed", "message": FEEDBACK_FAILED})
+            yield _sse("end", {
+                "status": "failed",
+                "message": FEEDBACK_STOPPED if (entry["error"] or "").startswith("taken_off: ") else FEEDBACK_FAILED})
             return
         # Only the stage, a fixed vocabulary, leaves the API; the investigator's own text stays in the store.
         diagnosis = (entry["investigation"] or {}).get("diagnosis") or {}
         yield _sse("diagnosis", {"stage": diagnosis.get("stage"), "outcome": entry["outcome"]})
-        retry = stored(entry["retry_id"]) if entry["outcome"] == "retried" else None
-        if retry:
-            yield from _answer_events({**answer_view(retry.run), "id": retry.id})
-        yield _sse("end", {"status": "finished", "outcome": entry["outcome"]})
+        end = _sse("end", {"status": "finished", "outcome": entry["outcome"]})
+        if not retried:
+            yield end
+            return
+        retry = store.get(entry["retry_id"])
+        yield from while_shown(retry, [*_answer_events({**answer_view(retry.run), "id": retry.id}), end])
 
     @app.get("/api/answers")
     def shared_list():
         """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
         (python -m api.shared remove): open to every visitor, capped or not."""
-        series = allowed()
+        left_out = withheld()
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
                              **run_titles(entry.run)}
-                            for entry in store.listed(lambda e: listable(e) and on_show(e, series), SHARED_LIST_LENGTH)]}
+                            for entry in store.listed(lambda e: listable(e) and may_show(e.run, left_out),
+                                                      SHARED_LIST_LENGTH)]}
 
     if published:
         mount_forecasts(app, published)

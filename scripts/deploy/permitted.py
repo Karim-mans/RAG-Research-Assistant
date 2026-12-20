@@ -46,9 +46,9 @@ def _kept(name, content, allowed):
     if name == "cards.json":
         return _cards(content, allowed)
     if name.startswith("report_"):
-        return content if _may_quote(allowed) else {}
+        return content if may_quote(allowed) else {}
     if name == "documents.json":
-        return content if _may_quote(allowed) else _without_summaries(content)
+        return content if may_quote(allowed) else _without_summaries(content)
     code = name.removesuffix(".json")
     if code not in {series.code for series in SERIES}:
         return content
@@ -75,8 +75,8 @@ def _cards(content, allowed):
         series_id = card.get("series_id")
         if not allowed.may("show", series_id):
             withheld.append(next((s.label for s in SERIES if s.code == series_id), "another series"))
-        elif card.get("investigation") and not allowed.may("model", series_id):
-            kept.append({**card, "investigation": None})
+        elif allowed.withheld_publishers():  # an explanation rests on EIA's text, whatever series it is about
+            kept.append({**card, "investigation": None, "explanation_ref": None})
         else:
             kept.append(card)
     return {**content, "cards": kept, **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
@@ -88,10 +88,11 @@ def _without_summaries(content):
                                       for group in content["publishers"]]}
 
 
-def _may_quote(allowed):
-    """Whether EIA's own text may be published. It is withheld whole while any series may not be quoted: a passage found
-    for one series, or a news summary, can state another's figures in words no rule would catch."""
-    return all(allowed.may("quote", each) for each in {*allowed.terms, *(series.code for series in SERIES)})
+def may_quote(allowed):
+    """Whether EIA's own text and other outlets' headlines may be published. They are withheld whole while any of EIA's
+    series may not be quoted: a passage found for one series, a news summary or a headline can state another's figures
+    in words no rule would catch. Other publishers' series have no say: their figures are not EIA's."""
+    return allowed.may_all_eia("quote")
 
 
 def _notices(index, allowed):

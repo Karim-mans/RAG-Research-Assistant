@@ -60,6 +60,8 @@ def dispatch(folder, run_id, trigger, *, index=None, agent=None, **comparison):
     key = [run_id, trigger, str(index.archive) if index else "", comparison]
     if index and index.name != FULL.name:
         key.append(index.name)
+    if index and index.withheld:  # never a diagnosis from when that text could be read
+        key.append(sorted(index.withheld))
     encoded = json.dumps(key, sort_keys=True, default=str)
     target = folder / "investigations" / (sha256(encoded.encode()).hexdigest() + ".json")
     target.parent.mkdir(parents=True, exist_ok=True)

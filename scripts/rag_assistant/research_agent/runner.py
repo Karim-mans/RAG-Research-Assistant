@@ -13,10 +13,11 @@ from scripts.indexing.embeddings import article_embedder
 from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.corpus import latest_reference_months
 from scripts.retrieval.dense import passage_count
-from scripts.retrieval.index import FULL
+from scripts.retrieval.index import FULL, served_without
 from scripts.retrieval.keyword import open_catalog
 from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages
 from scripts.security_patterns import evidence_for_model, redact_pii
+from scripts.sources.permissions import WithheldText, stop_if_taken_off
 
 from .agent import graph as research_graph
 from .utils import figures as checked_figures
@@ -63,7 +64,7 @@ def default_scope_check(client):
 
 def run_question(question, *, hint=None, index=None, collection=None, client=None, model=None, filters=None,
                  callbacks=(), graph=None, escalate=False, scope_check=None, as_of=None, detail=None, clarify=True,
-                 figures=None, reranker=None):
+                 figures=None, reranker=None, withheld=frozenset):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
@@ -95,6 +96,9 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
 
     `client` (an OpenAI client) and `reranker` (called as rerank.rerank_passages is) replace the defaults for every
     paid call of their kind, so a caller with a budget can refuse one before it is sent.
+
+    `withheld()` gives the publishers whose text may not be read now (scripts.sources.permissions). The run searches the
+    others, records those it could not read, and raises TakenOff if text it has read is withheld before a model call.
     """
     figures = checked_figures.as_figures(figures)
     cutoff = filters.published_through if filters else None
@@ -106,6 +110,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     escalation = escalation_model()
     retrying = bool(escalate and escalation)
     model = escalation if retrying else model or os.getenv("RAG_ANSWER_MODEL") or ANSWER_MODEL
+    withheld = WithheldText(withheld)
     seen = RetrievedContext()
     started = perf_counter()
     with agent_run(model) as run:
@@ -114,7 +119,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
                              [seen, *callbacks], scope_check or (default_scope_check(client) if check_scope_by_default else None), as_of, detail,
-                             clarify, figures, reranker or rerank_passages)
+                             clarify, figures, reranker or rerank_passages, withheld)
         except Exception as error:
             error.run_id = run.run_id
             raise
@@ -136,11 +141,12 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         rerank_model=RERANK_MODEL, rerank_calls=run.rerank_calls, rerank_search_units=run.rerank_search_units,
         rerank_ms=round(run.rerank_ms, 2), archive=str(index.archive.resolve()) if index else None,
         index=index.name if index else None, as_of=as_of.isoformat(),
-        figures=checked_figures.saved(figures), cutoff=cutoff, elapsed_seconds=round(perf_counter() - started, 3))
+        figures=checked_figures.saved(figures), cutoff=cutoff,
+        withheld=sorted(withheld.publishers) or None, elapsed_seconds=round(perf_counter() - started, 3))
 
 
 def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of, detail,
-            clarify, figures, reranker):
+            clarify, figures, reranker, withheld):
     key_setting = openai_endpoint()[1]
     if client is None and not os.getenv(key_setting):
         run.outcome = "configuration_error"
@@ -167,6 +173,7 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     # Without its keyword index (or its archive) an index is searched by vectors alone.
     keywords = index.keywords if index.archive.is_file() and index.keywords.is_file() else None
 
+    stop_if_taken_off(checked_figures.evidence(figures), withheld())
     # Started before the graph, so the check overlaps the first decision and search instead of delaying them.
     # The check reads the visitor's words (the question and any reply), without a retry's hint.
     scope = start_scope_check(scope_check, redact_pii(retry_prompt(question, detail=detail))) if scope_check else None
@@ -174,8 +181,9 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     cutoff = filters and filters.published_through and date.fromisoformat(filters.published_through)
     editions_on = min(as_of, cutoff) if cutoff else as_of
     context = AgentContext(collection, index.archive, client, run, keywords, filters, reranker, index.publishers,
-                           scope, as_of, clarify, latest_editions(keywords, editions_on, index.publishers),
-                           tuple(figures))
+                           scope, as_of, clarify,
+                           latest_editions(keywords, editions_on, served_without(index.publishers, withheld())),
+                           tuple(figures), withheld)
     # The figures join the evidence so a claim can cite them; the model reads them in the system prompt.
     start = {"messages": [HumanMessage(content=prompt)], "evidence": checked_figures.evidence(figures)}
     result = graph.with_config(callbacks=callbacks).invoke(start, context=context)

@@ -23,8 +23,8 @@ def passage_count(collection):
     return _counts[collection.id]
 
 
-def vector_hits(collection, query, limit, ids=None, query_embedding=None, *, source_id=None):
-    """Rank passages by cosine similarity, within the given passage IDs or publisher.
+def vector_hits(collection, query, limit, ids=None, query_embedding=None, *, source_id=None, without=frozenset()):
+    """Rank passages by cosine similarity, within the given passage IDs or publisher, or outside the publishers in `without`.
 
     Restricting by IDs is much faster in Chroma than a metadata filter, which scans every record's metadata.
     """
@@ -38,6 +38,8 @@ def vector_hits(collection, query, limit, ids=None, query_embedding=None, *, sou
         inputs["ids"] = ids
     elif source_id:
         inputs["where"] = {"source_id": source_id}
+    elif without:
+        inputs["where"] = {"source_id": {"$nin": sorted(without)}}
     response = collection.query(**inputs, n_results=count, include=["metadatas", "documents", "distances"])
     rows = zip(*(response[k][0] for k in ("ids", "documents", "metadatas", "distances")), strict=True)
     return [DenseHit(key, text, meta, vector_rank=i, cosine=1.0 - distance)

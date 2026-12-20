@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from scripts.gateway import reported_cost
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii, redact_tool_values
+from scripts.sources.permissions import stop_if_taken_off
 
 from . import question_checks, tools
 from .citations import render, screened
@@ -47,6 +48,9 @@ def needs_open_search(run, draft, ctx):
 def decide(state: State, runtime: Runtime[AgentContext]):
     """Search first, then let the model choose until it must finish."""
     run = runtime.context.run
+    # Every message goes to the model again, so a run that has read text taken off since cannot go on.
+    withheld = runtime.context.withheld()
+    stop_if_taken_off(state.get("evidence") or {}, withheld)
     required = None
     available = tools.TOOLS
     if run.retrievals == 0:
@@ -73,7 +77,7 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     try:
         with run.usage.measure_call(requested):
             prompt = instructions(as_of_date(runtime.context.as_of), runtime.context.latest_editions,
-                                  runtime.context.figures)
+                                  runtime.context.figures, withheld)
             system = SystemMessage(content=prompt)
             response = model.invoke([system, *messages], model=requested)
         # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).

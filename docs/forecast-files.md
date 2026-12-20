@@ -70,13 +70,38 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 `series on` puts the series back and `series status` lists them all. On the server, use `deploy/aws/site.sh series` (docs/aws.md).
 
 - **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
-- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
+- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any of EIA's series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
 - **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. The pages name what is not shown.
-- **Saved answers.** The API reads the decision on every request. It hides saved answers about a figure of a series that is off and refuses to investigate one; the nightly run writes no explanation for it.
+- **EIA's reports and articles.** While any of EIA's series may not be quoted or given to the model, all text of EIA's publishers (now `eia_steo` and `eia_news`) is withheld, whichever of its series is off, for the same reason as above (`Permissions.withheld_publishers`). A publisher counts as EIA's by its ID or name in `scripts/sources/publishers.py`, so one added later is withheld too, and a series as EIA's by the source it is listed under in `sources.json`. Another publisher's series withholds nothing here. The API and the MCP server read the decision on every request and during a run, so nothing restarts.
+- **The Research Assistant and the MCP search** search the other publishers. The withheld passages are left out before candidates are picked, so they never reach the reranker, the answer model or the investigator, and others take their place. A search of one of EIA's publishers, or a reading of its text by ref, is empty and says why. The Assistant's page says that EIA's reports are not available (`GET /api/notice`).
+- **Work already under way.** A run that has read EIA's text stops before its next model call. The visitor is told why and gets the question back. A run that has read none carries on without it. Feedback's investigation stops in the same way and says so; a stopped retry leaves the first answer.
+- **Saved answers.** An answer is hidden if its run was shown EIA's text, cited or not, or if its record does not say what it was shown, as with old runs. Its link says it is not shown at present. A retry after feedback is hidden too unless it was made while the text was withheld, because the investigator's hint may repeat what it read. Other answers stay, and an answer being streamed is checked again before each claim.
+- **Investigations.** Meanwhile none starts and the nightly run prepares no explanation, for any series. The Explorer and the cards say why and keep their charts.
+- **Switching on again** brings all of it back. A run made meanwhile records in `withheld` what it could not read, and is never reused as an explanation. Other runs do not have that field.
 
 **A page that is already open** keeps what it has drawn until it next loads data or the visitor comes back to it (the window regains focus), when it finds its version gone and starts again on the new one. Nothing can reach a page that stays in view untouched, a screenshot or a copy someone saved. Browsers and the web server's answers are never reused without asking again (`Cache-Control: no-cache`).
 
-**What the switch does not cover.** It covers the data series the pages publish, not EIA's documents: the Research Assistant and the MCP search still read its reports and articles, so their answers, and a saved explanation of another series, can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
+**What the switch does not cover.**
+
+- Answers on a page that is already open, and copies that visitors or callers of the MCP server kept.
+- A figure a visitor types into a question, or one the model states without a source.
+- Another publisher's own words: a CLEW or Ofgem text may mention a gas price.
+- Server images older than this rule. After a rollback to one, the Assistant and the MCP search read EIA's reports again, although the pages still leave the series out.
+- The owner's feedback export, behind the dashboard's password, which holds whole runs.
+- Text already sent to a model or the reranker when the series was taken off.
+- The nightly run's own preparation: it still summarises and embeds new EIA articles and ranks a new outlook's passages for the Explorer, so that everything is complete when the series is back. Publishing leaves that text out meanwhile, and no visitor, answer model or investigator receives it.
+
+A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
+
+## Headlines from other outlets
+
+The topic pages end with a strip of other outlets' headlines (`web/src/topic/Headlines.tsx`): title, outlet, time and a link, never article text or a picture. They are not evidence. They stay in files of their own, outside the archive, the search index, every bundle and everything given to a model (`tests/test_headlines.py` checks each).
+
+- **Outlets.** A source's `headlines` entry in `sources.json` names the outlet, its feed, a pattern every link must match whole, what the feed's times mean and the credit. Carbon Brief, EIA and GOV.UK have one. GOV.UK's pattern takes the energy department's pages under `/government/news/`, `speeches/`, `publications/` and `consultations/`, whatever their kind: guidance and letters filed under `publications/` appear (as "Guidance: …"), while pages under `/guidance/` or `/government/statistics/` do not. GOV.UK's feed gives only the time of an item's last change, so the page says "Updated".
+- **The switch.** No outlet is read or shown until it is switched on with `python -m scripts.deploy headlines on ID` (on the server `deploy/aws/site.sh headlines on ID`, see [aws.md](aws.md#headlines-from-other-outlets)). `headlines off` takes one down at once and the run stops asking it. The decision is `headlines-on.json` beside the bundles; no file, or one that cannot be read, means that every outlet is off.
+- **The nightly run** asks each outlet once for its feed (`scripts/headlines/feeds.py`) and keeps the newest three headlines of each. It refuses a reply over 3 MB, gives up after a minute, refuses a redirect to another host and an XML document type, and leaves out an entry without a full date, or whose link is not the outlet's own. A feed that fails sends a notice by email, keeps its last headlines and changes nothing else in the run.
+- **The public file** is `/api/headlines.json`: `{"format": "headlines/1", "outlets": [{"id", "outlet", "time", "credit", "refreshed_at", "headlines": [{"title", "url", "at"}]}]}`, beside the publications, so no rollback moves it. The page hides an outlet last read more than three days ago, and the whole strip when none is left.
+- **With a data series switched off** the strip is empty until no series is off, since a headline can state a price in words. A page that is already open reads the file again when its tab comes back into view, unless it read it less than a minute before, so an outlet switched off goes then; a page that stays in view keeps it until it is loaded again.
 
 ## When each section changed
 
@@ -185,7 +210,7 @@ or the deployment does not serve STEO, the dates are null and the map is empty.
 
 ### Investigating an Explorer point
 
-The page asks `GET /api/investigations`, which answers `{"available": true}` while forecast files are published. During
+The page asks `GET /api/investigations`, which answers `{"available": true}` while forecast files are published, or false with a message while EIA's text is withheld. During
 the nightly run the web server answers for the stopped API with status 503 and `{"status": "paused", "message": ...}`,
 and the page shows that message where the button would be. Any other failure shows as an error.
 Opening the chart starts no research. A visitor chooses a change, or reveals outcomes and chooses an error.

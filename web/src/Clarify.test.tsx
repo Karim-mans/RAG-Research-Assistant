@@ -35,6 +35,7 @@ async function askedForPlace(fetch: ReturnType<typeof vi.fn<Fetch>>) {
   const first = eventStream();
   fetch.mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(first.response);
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/notice" ? reply(200, { message: null }) :
     url === "/api/example" ? reply(404, { status: "not_found" }) : fetch(url, init));
   render(<App />);
   await userEvent.type(screen.getByLabelText(/your question/i), QUESTION);
