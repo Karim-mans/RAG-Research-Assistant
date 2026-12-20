@@ -49,7 +49,7 @@ import traceback
 import chromadb
 import tiktoken
 
-from scripts.daily import documents, forecasts
+from scripts.daily import documents, forecasts, sections
 from scripts.daily.checks import CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
@@ -115,6 +115,10 @@ class Paths:
         return self.archive.parent / "daily-runs"
 
 
+def timestamp():
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def new_version(paths, now):
     """A name for the run and its bundle, unused by any earlier run."""
     stem = f"daily-{now:%Y%m%dT%H%M%SZ}"
@@ -157,6 +161,8 @@ class Steps:
         self.added = {}
         self.coverage = None  # set once the new index is served
         self._chroma = None
+        self.checked_at = None  # when a source was last read
+        self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
 
     @property
@@ -181,6 +187,7 @@ class Steps:
                 failed[source] = f"{type(error).__name__}: {error}"
                 self.added[source] = {"error": failed[source]}
                 continue
+            self.checked_at = timestamp()
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
             if run.observations:
                 self.added[source]["observations"] = run.observations
@@ -238,6 +245,10 @@ class Steps:
         return Partial(found, problem) if problem else found
 
     @property
+    def served_files(self):
+        return self.paths.bundle_root / "current" / "forecasts"
+
+    @property
     def staging(self):
         return self.paths.bundle_root / f".staging-{self.version}"
 
@@ -263,9 +274,14 @@ class Steps:
                 problem = f"Explorer files not rebuilt, the served ones are kept: {type(error).__name__}: {error}"
                 shutil.rmtree(out, ignore_errors=True)
                 details = {"kept_previous": forecasts.keep_previous(self.paths.bundle_root / "current", out)}
+                self.not_rebuilt = {"explorer", "forecast_changes"}
             shutil.rmtree(out.with_name(out.name + ".partial"), ignore_errors=True)
             details["documents"] = documents.write_documents(
                 self.built(), out, self.today, self.registry, since=last_published(self.paths.records))
+            try:
+                self.changed = sections.write_change_dates(out, self.served_files, timestamp())
+            except Exception as error:  # only words on the pages: the index still switches
+                details["notice"] = f"When the pages' sections changed was not worked out ({type(error).__name__}: {error})."
             self.forecasts_sha256 = bundle.forecast_digest(self.staging)
             return Partial(details, problem) if problem else details
         except BaseException:
@@ -443,8 +459,23 @@ def run(steps, *, sleep=time.sleep):
         raise
     finally:
         if not busy:
+            write_status(steps, record)
             save(steps, record)
     return record
+
+
+def write_status(steps, record):
+    """Tell the pages how the run went for each section. A failure here is noted and changes nothing else."""
+    if not steps.paths.public:
+        return
+    try:
+        # By what is served, not by the run's status: one interrupted after its switch did publish.
+        published = bundle.status(steps.paths.bundle_root)["current"] == steps.version
+        sections.write_status(steps.paths.public, steps.served_files, added=steps.added, checked_at=steps.checked_at,
+                              published=published, changed=steps.changed,
+                              not_rebuilt=steps.not_rebuilt)
+    except Exception as error:
+        record["notice"] = f"The pages' status file was not written ({type(error).__name__}: {error})."
 
 
 def save(steps, record):

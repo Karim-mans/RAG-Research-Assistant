@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
-from scripts.deploy.publish import FORECASTS, POINTER, is_public, pointed
+from scripts.deploy.publish import FORECASTS, POINTER, STATUS, is_public, pointed
 from scripts.forecasts.file_format import BUDGETS, problems_in_index
 
 
@@ -59,6 +59,14 @@ def forecast_freshness(directory: Path | None) -> dict:
 
 
 def mount_forecasts(app, published: PublishedFiles):
+    @app.api_route(f"/api/{STATUS}", methods=["GET", "HEAD"])
+    def section_status():
+        """How the last nightly run went for each section of the pages (scripts/daily/sections.py)."""
+        path = published.public and published.public / STATUS
+        if not path or not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="application/json", headers={"Cache-Control": "no-store"})
+
     @app.get(f"/api/forecasts/{POINTER}")
     def pointer():
         if not (version := published.version()):

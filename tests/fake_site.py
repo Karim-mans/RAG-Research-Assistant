@@ -9,7 +9,8 @@ One cited answer is on the shared list from the start. Runs and events go to a t
 The Forecast Explorer's files are the frontend fixtures (web/src/forecast/fixtures), served at /api/forecasts/. The
 nightly step that prepares explanations has run on them with the same fake, so the first five cards open a saved one.
 A second bundle, "next", is installed beside them, and POST /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to
-the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts).
+the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a
+switch leaves the status file that the pages read for each section's state; a rollback leaves it as it is.
 """
 
 import argparse
@@ -33,8 +34,10 @@ from api.app import create_app
 from api.config import Settings
 from api.store import RunStore
 from scripts.daily.explanations import prepare_explanations
+from scripts.daily.run import DAILY_SOURCES, timestamp
+from scripts.daily.sections import SECTIONS, write_status
 from scripts.deploy import bundle, fixture
-from scripts.deploy.publish import FORECASTS, pointed, publish
+from scripts.deploy.publish import DATES, FORECASTS, pointed, publish
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -79,9 +82,16 @@ def install_next(bundles):
     shutil.copytree((bundles / "current").resolve(), directory)
     for path in (directory / FORECASTS).iterdir():
         text = re.sub(r'("(?:label|headline)": ?"[^"]+)"', r'\1, next publication"', path.read_text())
-        path.write_text(text.replace('"collected_on": "2026-04-08"', '"collected_on": "2026-05-08"'))
+        text = text.replace('"collected_on": "2026-04-08"', '"collected_on": "2026-05-08"')
+        path.write_text(text.replace("2026-04-08", "2026-05-08") if path.name == DATES else text)
     manifest = directory / "manifest.json"
     manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "version": "next"}))
+
+
+def nightly_status(bundles, public):
+    """The status file as a good run that has just ended leaves it."""
+    write_status(public, bundles / "current" / FORECASTS, added={source: {} for source in DAILY_SOURCES},
+                 checked_at=timestamp(), published=True, changed=set(SECTIONS))
 
 
 def add_switches(app, bundles, public):
@@ -89,6 +99,7 @@ def add_switches(app, bundles, public):
     def switch(version: str):
         bundle.switch(bundles, version)
         publish(bundles, public)
+        nightly_status(bundles, public)
 
     @app.post("/api/fake/rollback")
     def rollback():
@@ -123,6 +134,7 @@ def create_fake_app(folder: Path):
     assert not problem and all("answer" in card for card in prepared["cards"]), (problem, prepared)
     # Published as the server publishes them; investigations are checked against that copy.
     publish(bundles, folder / "public")
+    nightly_status(bundles, folder / "public")
     install_next(bundles)
     # Room for a visitor to use up today's questions at once without being told the site is busy.
     settings = Settings(archive=archive, run_store=store.path, index="public", bundle_root=bundles, max_runs=40,

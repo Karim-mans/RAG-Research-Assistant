@@ -21,6 +21,8 @@ function watch(page: Page) {
 }
 
 const chart = (page: Page, name: RegExp) => page.getByRole("group", { name });
+/** The line under New documents that says when the section last changed. */
+const documentsDate = (page: Page) => page.locator("#documents .section-date");
 const chooseBrent = (page: Page) => page.getByLabel("Series").selectOption("BREPUUS");
 
 /** Hold a data file back until the returned function is called. */
@@ -65,7 +67,7 @@ test("files requested while the pointer changes all come from one publication", 
   await documents.requested;
   await site(request, "switch/next");
   documents.release();
-  await expect(page.getByText("Collected 8 April 2026")).toBeVisible();
+  await expect(documentsDate(page)).toContainText("Last change 8 April 2026");
   await expect(page.locator(".move").first()).toBeVisible();
   await expect(page.locator("#moves")).not.toContainText(NEXT);
   expect(seen.versions.size).toBe(1);
@@ -78,11 +80,11 @@ test("files requested while the pointer changes all come from one publication", 
     for (let visit = 0; visit < 8; visit++) {
       seen.versions.clear();
       await page.reload();
-      await expect(page.getByText(/^Collected/)).toBeVisible();
+      await expect(documentsDate(page)).toContainText("Last change");
       await expect(page.locator(".move").first()).toBeVisible();
-      const collected = await page.getByText(/^Collected/).innerText();
+      const changed = await documentsDate(page).innerText();
       const headlines = await page.locator(".move h3").allInnerTexts();
-      expect(new Set(headlines.map(headline => NEXT.test(headline)))).toEqual(new Set([/May/.test(collected)]));
+      expect(new Set(headlines.map(headline => NEXT.test(headline)))).toEqual(new Set([/Last change 8 May/.test(changed)]));
       expect(seen.versions.size).toBe(1);
       await expect(page.getByRole("alert")).toHaveCount(0);
     }
@@ -105,7 +107,7 @@ test("pages open through a rollback keep their publication, and a new page shows
   await site(request, "rollback");
   cards.release();
   await expect(latest.locator(".move").first()).toContainText(NEXT);
-  await expect(latest.getByText("Collected 8 May 2026")).toBeVisible();
+  await expect(documentsDate(latest)).toContainText("Last change 8 May 2026");
   await chooseBrent(page);
   await expect(chart(page, /Brent.*next publication/)).toBeVisible();
   for (const { versions, problems } of seen) {
@@ -115,6 +117,11 @@ test("pages open through a rollback keep their publication, and a new page shows
   await page.reload();
   await expect(chart(page, /Brent/)).toBeVisible();
   await expect(page.getByRole("main")).not.toContainText(NEXT);
+  // The last run's status stays, but every section gives the date of the data it shows.
+  await latest.reload();
+  for (const line of [page.locator(".section-date"), documentsDate(latest), latest.locator("#moves .section-date")]) {
+    await expect(line).toContainText(/^Earlier version Last change 8 April 2026 · Last checked /);
+  }
 });
 
 test("a page whose publication was removed starts again from the current one, without an error", async ({ page, context, request }) => {
@@ -130,7 +137,7 @@ test("a page whose publication was removed starts again from the current one, wi
   await site(request, "forget");
   documents.release();
   // Both sections start again, not only the one whose file was gone.
-  await expect(latest.getByText("Collected 8 May 2026")).toBeVisible();
+  await expect(documentsDate(latest)).toContainText("Last change 8 May 2026");
   await expect(latest.locator(".move").first()).toContainText(NEXT);
   // The Explorer goes on at what the visitor had chosen.
   await chooseBrent(page);
