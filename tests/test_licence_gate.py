@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from scripts.ingestion.cli import SOURCES, main, refresh
-from scripts.sources.registry import LicenceError, public_publishers
+from scripts.sources.registry import LicenceError, official_publishers, public_publishers, sources
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +32,16 @@ class RegistryTests(unittest.TestCase):
             self.assertTrue(entry.get("licence", "").strip(), source_id)
             self.assertTrue(entry.get("credit", "").strip(), source_id)
             self.assertIsInstance(entry.get("public_index"), bool, source_id)
+
+    def test_every_source_says_whether_its_publisher_is_official_and_one_that_does_not_is_not(self):
+        for entry in sources():
+            self.assertIsInstance(entry.get("official"), bool, entry["id"])
+        self.assertEqual({entry["id"] for entry in sources()} - official_publishers(),
+                         {"clew", "eco", "carbon", "guardian", "reuters"})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_registry(tmp, {**licensed("a"), "official": True}, {**licensed("b"), "official": False},
+                                  licensed("c"), {**licensed("d"), "official": "yes"})
+            self.assertEqual(official_publishers(path), {"a"})
 
     def test_the_bank_of_england_is_kept_out_by_its_registry_entry(self):
         self.assertNotIn("boe", public_publishers(ROOT / "sources.json"))

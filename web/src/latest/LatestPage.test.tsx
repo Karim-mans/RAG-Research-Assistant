@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { openPublication } from "../publication";
 import { LatestPage } from "./LatestPage";
 
 const today = new Date().toISOString().slice(0, 10);
@@ -179,6 +180,26 @@ test.each([
 test("the Explorer link is a valid address whatever the card's Explorer link", async () => {
   openPage("saved", undefined, 200, undefined, { ...card, explorer: "https://elsewhere.example/" });
   expect(await screen.findByRole("link", { name: /Explore this change/ })).toHaveAttribute("href", "/forecasts?point=2027-01");
+});
+
+test.each([true, false])("documents left out are named, and no page says that there were none (others: %s)", async others => {
+  const run = { state: "updated", checked_at: today + "T03:30:00Z", changed_at: today + "T04:00:00Z" };
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/current.json") ? Response.json({ version: "one" }) :
+    url.endsWith("/status.json") ? Response.json({ format: "section-status/1", sections: { new_documents: run } }) :
+    url.endsWith("/sections.json") ? Response.json({ format: "section-dates/1", changed: { new_documents: run.changed_at } }) :
+    url.endsWith("/documents.json") ? Response.json({ format: "new-documents/1", collected_on: today, withheld: ["EIA"],
+      publishers: others ? [{ id: "ofgem", publisher: "Ofgem", credit: "Ofgem", documents: [
+        { title: "Price cap", published_on: null, url: "https://www.ofgem.gov.uk/a", summary: null }] }] : [] }) :
+    new Response(null, { status: 404 }));
+  openPublication();
+  render(<LatestPage />);
+  expect(await screen.findByText("New documents from EIA are not shown on this site at present.")).toBeVisible();
+  expect(screen.queryByText("No new documents in this run.")).toBeNull();
+  expect(screen.queryAllByRole("link", { name: /Price cap/ })).toHaveLength(others ? 1 : 0);
+  const date = await screen.findByText(/Last checked/);
+  // The last change was of a list this page does not show.
+  if (others) expect(date).toHaveTextContent(/Updated.*Last change/);
+  else expect(date).not.toHaveTextContent(/Updated|Last change/);
 });
 
 test("a broken forecast feed leaves dated documents readable without a stale badge", async () => {

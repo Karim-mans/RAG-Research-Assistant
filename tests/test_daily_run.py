@@ -33,7 +33,7 @@ from scripts.daily import checkout, cli, measure, report, run as daily, vector_s
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_api, eia_news, eia_steo, fed, ofgem, ons
+from scripts.ingestion.collectors import bls, boe_database, commons_library, desnz, eia_api, eia_news, eia_steo, fed, ofgem, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
@@ -86,7 +86,7 @@ def article(day, slug, text):
 
 
 MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
-           "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api}
+           "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api, "desnz": desnz}
 collect_observations = eia_api.collect  # the real collector, for the tests that fake the API instead
 
 
@@ -1339,7 +1339,7 @@ class NewDailySourcesTest(unittest.TestCase):
         with closing(sqlite3.connect(archive)) as db:
             prepare_database(db)
         self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served", root / "public")
-        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api")).patches():
+        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api", "desnz")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))

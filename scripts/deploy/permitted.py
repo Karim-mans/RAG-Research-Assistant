@@ -13,6 +13,8 @@ from scripts.forecasts.cards import one_per_place
 from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
 
 NOTICES = "series.json"
+# The files that list what publishers put out: the field that names an item's source, and the lists.
+EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
 UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
 
 
@@ -53,8 +55,8 @@ def _kept(name, content, allowed):
         return _cards(content, allowed)
     if name.startswith("report_"):
         return content if may_quote(allowed) else {}
-    if name == "documents.json":
-        return content if may_quote(allowed) else _without_summaries(content)
+    if name in EIA_ITEMS and not may_quote(allowed):
+        return _without_eia(content, *EIA_ITEMS[name], allowed)
     if name in OBSERVATION_FILES:
         return content if allowed.shows_observations(OBSERVATION_FILES[name].series_id) else None
     code = name.removesuffix(".json")
@@ -93,16 +95,19 @@ def _cards(content, allowed):
     return {**content, "cards": one_per_place(kept), **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
-def _without_summaries(content):
-    """The new documents' titles and links alone."""
-    return {**content, "publishers": [{**group, "documents": [{**each, "summary": None} for each in group["documents"]]}
-                                      for group in content["publishers"]]}
+def _without_eia(content, source, lists, allowed):
+    """The lists without EIA's items, and that they were left out: else the page would say that nothing is new. The whole
+    item goes, as its title can state a figure."""
+    kept = {name: [item for item in content[name] if item[source] in allowed.not_eia] for name in lists}
+    left_out = any(len(kept[name]) < len(content[name]) for name in lists)
+    return {**content, **kept, **({"withheld": ["EIA"]} if left_out else {})}
 
 
 def may_quote(allowed):
-    """Whether EIA's own text and other outlets' headlines may be published. They are withheld whole while any of EIA's
-    series may not be quoted: a passage found for one series, a news summary or a headline can state another's figures
-    in words no rule would catch. Other publishers' series have no say: their figures are not EIA's."""
+    """Whether EIA's own text, its items in the news and document lists, and other outlets' headlines may be published.
+    They are withheld while any of EIA's series may not be quoted: a passage found for one series, the title of an
+    article or a headline can state another's figures in words no rule would catch. Other publishers' series have no
+    say: their figures are not EIA's."""
     return allowed.may_all_eia("quote")
 
 
