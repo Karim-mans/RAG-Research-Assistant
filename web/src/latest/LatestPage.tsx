@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
+import { useInvestigations, type Investigations } from "../forecast/investigations";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Value, YearlyChange } from "../forecast/types";
 import { Explanation } from "./Explanation";
@@ -25,7 +26,7 @@ type Documents = { collected_on: string; publishers: {
 }[] };
 
 function useFeed<T>(name: string, format: string, list: string, date: string) {
-  const [feed, setFeed] = useState<{ data: T; live: boolean } | "loading" | "missing" | "failed">("loading");
+  const [feed, setFeed] = useState<{ data: T } | "loading" | "missing" | "failed">("loading");
   useEffect(() => {
     const controller = new AbortController();
     async function read() {
@@ -34,7 +35,7 @@ function useFeed<T>(name: string, format: string, list: string, date: string) {
       if (!response.ok) return setFeed("failed");
       const data = await response.json();
       if (data?.format !== format || !Array.isArray(data[list]) || typeof data[date] !== "string") return setFeed("failed");
-      setFeed({ data, live: response.headers.get("X-Investigations") === "available" });
+      setFeed({ data });
     }
     read().catch(() => { if (!controller.signal.aborted) setFeed("failed"); });
     return () => controller.abort();
@@ -90,7 +91,7 @@ export function CardLinks({ card, point }: { card: Card; point: string | null })
   );
 }
 
-export function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: boolean }) {
+export function Move({ card, investigations, fresh }: { card: Card; investigations: Investigations; fresh: boolean }) {
   const [point, select] = useState<string | null>(null);
   const units = unitFormat(card.unit);
   return (
@@ -110,7 +111,7 @@ export function Move({ card, live, fresh }: { card: Card; live: boolean; fresh: 
         <li><i className="current-line" />{monthName(card.to_edition, "short")}</li>
         {card.chart[1].history_through?.startsWith(card.year) && <li><i className="recorded" />History</li>}
       </ul>
-      <Explanation card={card} live={live} />
+      <Explanation card={card} investigations={investigations} />
       <CardLinks card={card} point={point} />
     </article>
   );
@@ -124,6 +125,7 @@ export function Status({ state, label }: { state: string; label: string }) {
 
 export function LatestPage() {
   const moves = useCards();
+  const investigations = useInvestigations();
   const docs = useFeed<Documents>("documents.json", "new-documents/1", "publishers", "collected_on");
   const today = new Date().toISOString().slice(0, 10);
   return (
@@ -140,7 +142,7 @@ export function LatestPage() {
             <p className="stamp">Updated {dayName(moves.data.built_at.slice(0, 10))} · {moves.data.built_at.slice(11, 16)} UTC</p>
             {!moves.data.cards.length ? <p>No annual changes above 2% in this outlook.</p> :
               <div className="move-grid">{moves.data.cards.map(card =>
-                <Move key={card.id} card={card} live={moves.live} fresh={card.new_today && moves.data.built_at.startsWith(today)} />
+                <Move key={card.id} card={card} investigations={investigations} fresh={card.new_today && moves.data.built_at.startsWith(today)} />
               )}</div>}
           </>}
         </section>
