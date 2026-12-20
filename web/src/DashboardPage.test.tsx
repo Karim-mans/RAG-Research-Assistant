@@ -39,6 +39,22 @@ const figures = {
                  ended_at: "2026-12-12T03:01:00+00:00", status: "failed", step: "collect",
                  reason: "RuntimeError: Collecting bls failed: HTTPError: 503", documents_added: 0,
                  passages_embedded: null, spend_usd: null, added: {} }],
+    measured_runs: [
+      { version: "daily-20261214T030000Z", started_at: "2026-12-14T03:00:00+00:00", status: "succeeded",
+        machine: { memory_bytes: 2e9, swap_bytes: 4.2e9 },
+        steps: [
+          { step: "backup", outcome: "ok", seconds: 4.23, peak_memory_bytes: 3e8, peak_swap_bytes: 0, least_free_bytes: 5.64e9 },
+          { step: "public_index", outcome: "ok", seconds: 1200, peak_memory_bytes: 1.72e9, peak_swap_bytes: 3.4e9,
+            least_free_bytes: 5.6e8 },
+        ] },
+      { version: "daily-20261213T030000Z", started_at: "2026-12-13T03:00:00+00:00", status: "interrupted",
+        machine: { memory_bytes: 2e9, swap_bytes: 4.2e9 },
+        steps: [
+          { step: "backup", outcome: "ok", seconds: 5, peak_memory_bytes: 3.1e8, peak_swap_bytes: null, least_free_bytes: 5.5e9,
+            unread: { peak_swap_bytes: "the kernel does not report the swap of a process" } },
+          { step: "public_index", outcome: "interrupted" },
+        ] },
+    ],
   },
   spend_cap: { day: "2026-12-11", cap_usd: 2, spent_usd: 0.5, reached: false },
   mcp: {
@@ -225,11 +241,37 @@ test("shows the last ingestion run, what it added per source, and recent failure
 });
 
 test("says when no ingestion run has been recorded", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, ingestion: { last: null, failures: [] } })));
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, ingestion: { last: null, failures: [], measured_runs: [] } })));
   render(<DashboardPage />);
   await signIn();
   expect(await screen.findByText("No ingestion run recorded yet.")).toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "Recent ingestion failures" })).not.toBeInTheDocument();
+});
+
+test("shows what each nightly step took in the last runs, side by side", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, figures)));
+  render(<DashboardPage />);
+  await signIn();
+  const rows = (name: string) => within(screen.getByRole("table", { name })).getAllByRole("row")
+    .map((row) => [...row.children].map((cell) => cell.textContent));
+  await screen.findByRole("table", { name: "Time per step" });
+  const header = ["Step", "2026-12-14 03:00", "2026-12-13 03:00 (interrupted)"];
+  expect(rows("Time per step")).toEqual([header, ["Backup", "4.2 s", "5 s"], ["Public index", "20 min", "Not finished"]]);
+  expect(rows("Peak memory per step")).toEqual([
+    header, ["Backup", "0.30 GB", "0.31 GB"], ["Public index", "1.72 GB", "Not finished"], ["Server's memory", "2.00 GB", "2.00 GB"]]);
+  expect(rows("Peak swap per step")).toEqual([
+    header, ["Backup", "0.00 GB", "Not read"], ["Public index", "3.40 GB", "Not finished"], ["Server's swap", "4.20 GB", "4.20 GB"]]);
+  expect(rows("Least memory and swap left per step")).toEqual([
+    header, ["Backup", "5.64 GB", "5.50 GB"], ["Public index", "0.56 GB", "Not finished"]]);
+  expect(screen.getByText("Not read: the kernel does not report the swap of a process.")).toBeInTheDocument();
+});
+
+test("shows no step tables before a run has been measured", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, ingestion: { ...figures.ingestion, measured_runs: [] } })));
+  render(<DashboardPage />);
+  await signIn();
+  await screen.findByRole("table", { name: "Last ingestion run" });
+  expect(screen.queryByRole("table", { name: "Time per step" })).not.toBeInTheDocument();
 });
 
 test("shows today's spend against the daily cap", async () => {

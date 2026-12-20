@@ -164,6 +164,26 @@ export type IngestionRun = {
   added: Record<string, { documents?: number; checked?: number; files?: number }>;
 };
 
+// What one step of a run took. A figure the machine does not report is null, with the reason in unread; a step that did
+// not run, or that the run was killed in, has none of them.
+export type MeasuredStep = {
+  step: string;
+  outcome: string;
+  seconds?: number;
+  peak_memory_bytes?: number | null;
+  peak_swap_bytes?: number | null;
+  least_free_bytes?: number | null;
+  unread?: Record<string, string>;
+};
+
+export type MeasuredRun = {
+  version: string | null;
+  started_at: string | null;
+  status: string;
+  machine: { memory_bytes: number | null; swap_bytes: number | null } | null;
+  steps: MeasuredStep[];
+};
+
 export type Dashboard = {
   outcome_kinds: string[];
   days: DashboardDay[];
@@ -171,7 +191,7 @@ export type Dashboard = {
   speed: { overall: Waits; steps: Record<string, Waits> };
   service: Service;
   routing: Routing;
-  ingestion: { last: IngestionRun | null; failures: IngestionRun[] };
+  ingestion: { last: IngestionRun | null; failures: IngestionRun[]; measured_runs: MeasuredRun[] };
   // Today's spend as the cap counts it (the gateway's when it is on); null when it cannot be read, which caps.
   spend_cap: { day: string; cap_usd: number; spent_usd: number | null; reached: boolean };
   feedback: FeedbackReview[];

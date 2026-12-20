@@ -9,7 +9,7 @@ Embeddings are counted with tiktoken, as Chroma sends the texts as they are. A s
 could cost (its input plus max_output_tokens) and charged what the provider reports, or that most if it reports
 nothing or the call fails. Its input is counted with the embedding model's tokenizer, an estimate; the provider's own
 count is what is charged. The run's summary client does not retry, so one call is one charge; Chroma's embedder may
-retry a batch it was charged for once. A run killed before it saves its record is not counted. Each of these can
+retry a batch it was charged for once. What a killed run spent in its last step is not counted. Each of these can
 pass the cap by at most a call or a run, which at about $0.005 a day is far below it.
 
 This is a stopgap for the self-hosted gateway (docs/gateway.md). Embeddings already go through it when RAG_GATEWAY_URL is
