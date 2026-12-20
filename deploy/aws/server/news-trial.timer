@@ -1,0 +1,12 @@
+# Switched on by hand (deploy/aws/site.sh news-trial-on), so it is not named rag-*: start.sh switches those on at
+# every start. 01:30 UTC: with two retries twenty minutes apart it ends before the 03:00 backup and the 03:30 daily
+# run. The trial itself stops asking after its seventh night; news-trial-off then removes the timer.
+[Unit]
+Description=Ask GDELT for the news-attention trial at 01:30 UTC
+
+[Timer]
+OnCalendar=*-*-* 01:30:00 UTC
+Persistent=false
+
+[Install]
+WantedBy=timers.target
