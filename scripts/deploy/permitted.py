@@ -89,8 +89,9 @@ def _without_summaries(content):
 
 
 def may_quote(allowed):
-    """Whether EIA's own text and other outlets' headlines may be published. They are withheld whole while any series may not be quoted: a passage found
-    for one series, a news summary or a headline can state another's figures in words no rule would catch."""
+    """Whether EIA's own text and other outlets' headlines may be published. They are withheld whole while any series
+    may not be quoted: a passage found for one series, a news summary or a headline can state another's figures in
+    words no rule would catch."""
     return all(allowed.may("quote", each) for each in {*allowed.terms, *(series.code for series in SERIES)})
 
 

@@ -26,6 +26,34 @@ export function openPublication() {
   pages.forEach(changed => changed());
 }
 
+// The files beside the publications are read again when the tab comes back into view, keeping the version: a page left
+// open overnight then tells of the night's run and drops an outlet switched off since, and a file that could not be read
+// is tried again. Not within a minute, so switching between tabs does not read them each time.
+const FRESH_MS = 60 * 1000;
+const lastRead: Record<string, { at: number; failed: boolean }> = {};
+const isStale = (path: string) => path in lastRead && (lastRead[path].failed || Date.now() - lastRead[path].at > FRESH_MS);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || ![STATUS, HEADLINES].some(isStale)) return;
+  current = {
+    ...current,
+    status: isStale(STATUS) ? beside(STATUS) : current.status,
+    headlines: isStale(HEADLINES) ? beside(HEADLINES) : current.headlines,
+  };
+  pages.forEach(changed => changed());
+});
+
+/** Reads one file beside the publications, once for the page, however many sections use it; once more after a failure. */
+function beside(path: string): Load {
+  let read: Promise<unknown> | undefined;
+  return () => read ??= fetch(path).then(response => {
+    if (!response.ok) throw new Error(`${path} could not be read: ${response.status}`);
+    return response.json();
+  }).then(
+    content => { lastRead[path] = { at: Date.now(), failed: false }; return content; },
+    error => { read = undefined; lastRead[path] = { at: Date.now(), failed: true }; throw error; },
+  );
+}
+
 // A publication is deleted at once when a series is taken off the site. A page open on it starts again when the visitor
 // comes back to it, or when it next needs a file, whichever is first; until then it keeps what it has drawn.
 for (const event of ["focus", "visibilitychange"]) {
@@ -49,15 +77,6 @@ async function readPointer(): Promise<string | null> {
   return version;
 }
 
-/** Reads one file beside the publications, once for the page, however many sections use it. */
-function once(path: string): Load {
-  let reply: Promise<unknown> | undefined;
-  return () => reply ??= fetch(path).then(response => {
-    if (!response.ok) throw new Error(`${path}: ${response.status}`);
-    return response.json();
-  });
-}
-
 function publication(): Publication {
   let opened: Promise<string | null> | undefined;
 
@@ -72,7 +91,7 @@ function publication(): Publication {
     if (response.status !== 404) return response;
     if (await readPointer() === version) return null;
     // The version is gone. Everything on the page is read again, so this answer is never waited for.
-    if (current === self) openPublication();
+    if (current.load === self.load) openPublication();
     return new Promise(() => {});
   }
 
@@ -83,8 +102,8 @@ function publication(): Publication {
       if (!response.ok) throw new Error(`${name}: ${response.status}`);
       return response.json();
     },
-    status: once(STATUS),
-    headlines: once(HEADLINES),
+    status: beside(STATUS),
+    headlines: beside(HEADLINES),
     has: async name => (await read(name, { method: "HEAD" }))?.ok ?? false,
   };
   return self;

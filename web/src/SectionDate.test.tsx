@@ -1,6 +1,7 @@
 // Each section of Home, Latest changes and the Explorer says when it last changed, when its sources were last checked and
 // how the last nightly run went for it. The dates come with the publication the page reads, the rest from the status file.
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { act } from "react";
 import { openPublication } from "./publication";
 import { Site } from "./Site";
 
@@ -14,7 +15,7 @@ const FILES: Record<string, object> = {
 
 /** The web server: `state` is what the last run left for every section, or null before there was a status file;
  * `changed` are the dates in the publication, or null in one from before there were any. */
-function serve(state: object | null, changed: string | null = CHANGED) {
+function serve(state: object | null, changed: string | null = CHANGED, open = true) {
   const entry = { state: "nothing_new", checked_at: CHECKED, changed_at: CHANGED, ...state };
   const all = <T,>(value: T) => ({ explorer: value, forecast_changes: value, new_documents: value });
   vi.stubGlobal("fetch", async (url: string) => {
@@ -25,7 +26,7 @@ function serve(state: object | null, changed: string | null = CHANGED) {
       url.startsWith("/api/forecasts/") ? FILES[name] ?? INDEX[`./forecast/fixtures/${name}`] : { available: false };
     return found ? Response.json(found) : new Response(null, { status: 404 });
   });
-  openPublication();
+  if (open) openPublication();
 }
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-20T09:00:00Z") }));
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, "", "/"); });
@@ -52,6 +53,7 @@ test.each(["/", "/forecasts"])("%s shows its section's date and state, and no bu
 
 test.each([
   ["partly_updated", "Partly updated Some of its sources could not be checked."],
+  ["partly_checked", "Partly checked Nothing new in the sources read; some could not be checked."],
   ["failed", "Update failed This is the last good version."],
 ])("a section that was %s says what that means", async (state, text) => {
   serve({ state });
@@ -88,4 +90,37 @@ test("without a status file or change dates, the section shows the date its file
   render(<Site path="/latest" />);
   const line = await (await section("Forecast changes")).findByText(/Last change/);
   expect(line).toHaveTextContent(/^Last change 20 December 2026$/);
+});
+
+/** The tab goes out of view and comes back `minutes` later. */
+function comeBack(minutes: number) {
+  vi.setSystemTime(Date.now() + minutes * 60 * 1000);
+  for (const state of ["hidden", "visible"]) {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state as DocumentVisibilityState);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  }
+}
+
+test("a page left open reads the status again when its tab comes back, and keeps its data", async () => {
+  serve({ state: "nothing_new" });
+  render(<Site path="/latest" />);
+  expect(await (await section("New documents")).findByText(/Last change/)).toHaveTextContent("Nothing new");
+  serve({ state: "updated", checked_at: "2026-12-21T03:52:00Z" }, CHANGED, false);  // the next night's run
+  const asked = vi.fn(fetch);
+  vi.stubGlobal("fetch", asked);
+  comeBack(23 * 60);
+  expect(await (await section("New documents")).findByText(/Last checked 21 December 2026/)).toHaveTextContent("Updated");
+  expect(asked.mock.calls.map(([url]) => url)).toEqual(["/api/status.json"]);
+});
+
+test("a status that could not be read is read again when the tab comes back", async () => {
+  serve({ state: "updated" });
+  const working = fetch;
+  vi.stubGlobal("fetch", async (url: string) => url === "/api/status.json" ? new Response(null, { status: 502 }) : working(url));
+  render(<Site path="/latest" />);
+  expect(await (await section("New documents")).findByText(/Last change/)).not.toHaveTextContent("Updated");
+  vi.stubGlobal("fetch", working);
+  comeBack(0);
+  const documents = await section("New documents");
+  await waitFor(() => expect(documents.getByText(/Last change/)).toHaveTextContent(/^Updated Last change/));
 });

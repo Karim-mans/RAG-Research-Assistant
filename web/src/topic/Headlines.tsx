@@ -1,5 +1,6 @@
 // Other outlets' headlines at the foot of a topic page: title, outlet, time and a link that opens the outlet. They are
 // not the site's own checked content, so they have a plain list of their own with no panel, and say so.
+import { useRef } from "react";
 import { dayName } from "../chart/model";
 import { useFile, usePublication } from "../publication";
 
@@ -13,8 +14,12 @@ const STALE_MS = 3 * 24 * 3600 * 1000;
 const moment = (at: string) => `${dayName(at.slice(0, 10))}, ${at.slice(11, 16)} UTC`;
 
 export function Headlines() {
-  const { data } = useFile<{ outlets: Outlet[] }>(usePublication().headlines, "headlines.json");
-  const outlets = (data?.outlets ?? []).filter((each) => Date.now() - Date.parse(each.refreshed_at) <= STALE_MS);
+  const { data, error } = useFile<{ outlets: Outlet[] }>(usePublication().headlines, "headlines.json");
+  // The strip stays while its file is read again, so it does not blink. A file that cannot be read takes it down: the
+  // file is deleted when nothing may be shown.
+  const last = useRef<Outlet[]>([]);
+  if (data !== undefined || error !== undefined) last.current = data?.outlets ?? [];
+  const outlets = last.current.filter((each) => Date.now() - Date.parse(each.refreshed_at) <= STALE_MS);
   if (!outlets.length) return null;
   const items = outlets.flatMap((each) => each.headlines.map((headline) => ({ ...headline, outlet: each.outlet, updated: each.time === "updated" })))
     .sort((a, b) => b.at.localeCompare(a.at));

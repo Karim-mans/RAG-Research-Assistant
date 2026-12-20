@@ -8,8 +8,9 @@ to where the web server reads them, and does the same for the publications kept;
 rollback do so too where RAG_API_PUBLIC_DIR names that folder, as it does in the API's container.
 series off ID --root DIR --public DIR takes a data series off every published file at once, series on ID puts it back, and
 series status lists them; the decision stays beside the bundles and holds for whatever is published later.
-headlines on|off ID --root DIR --public DIR has the next nightly run read another outlet's headlines for the topic pages,
-or takes them down at once (put on again, those of the last three days are back at once); headlines status lists the outlets. None is on until switched on.
+headlines on|off ID --root DIR --public DIR has the next nightly run read another outlet's headlines for the topic
+pages, or takes them down at once (put on again, those of the last three days are back at once); headlines status
+lists the outlets. None is on until switched on.
 The store is a folder for now; the private S3 bucket comes later. Nothing here calls a paid API, but
 Chroma rebuilds the collection's embedding function from its saved settings, which reads OPENAI_API_KEY.
 """
@@ -136,9 +137,10 @@ def change_headlines(parser, args, public):
                     strip.withdraw(public)
                     raise
         except OSError as error:
-            parser.exit(1, f"Not finished, so an outlet switched off may come back or still be shown. Run this again. {error}\n")
-        print("Saved. The next nightly run reads the outlet; headlines of the last three days are shown at once." if args.state == "on" else
-              "Saved, and its headlines are down.")
+            parser.exit(1, "Not finished, so an outlet switched off may come back or still be shown. Run this again. "
+                           f"{error}\n")
+        print("Saved. The next nightly run reads the outlet; headlines of the last three days are shown at once."
+              if args.state == "on" else "Saved, and its headlines are down.")
     on = strip.switched_on(args.root)
     for each in outlets.values():
         print(f"{each.id:<22}{'on' if each.id in on else 'off':<13}{each.outlet}")

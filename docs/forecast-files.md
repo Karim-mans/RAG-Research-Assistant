@@ -82,11 +82,11 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 
 The topic pages end with a strip of other outlets' headlines (`web/src/topic/Headlines.tsx`): title, outlet, time and a link, never article text or a picture. They are not evidence. They stay in files of their own, outside the archive, the search index, every bundle and everything given to a model (`tests/test_headlines.py` checks each).
 
-- **Outlets.** A source's `headlines` entry in `sources.json` names the outlet, its feed, a pattern every link must match whole, what the feed's times mean and the credit. Carbon Brief, EIA and GOV.UK (the energy department's news, speeches, publications and consultations) have one. GOV.UK's feed gives only the time of an item's last change, so the page says "Updated".
+- **Outlets.** A source's `headlines` entry in `sources.json` names the outlet, its feed, a pattern every link must match whole, what the feed's times mean and the credit. Carbon Brief, EIA and GOV.UK have one. GOV.UK's pattern takes the energy department's pages under `/government/news/`, `speeches/`, `publications/` and `consultations/`, whatever their kind: guidance and letters filed under `publications/` appear (as "Guidance: …"), while pages under `/guidance/` or `/government/statistics/` do not. GOV.UK's feed gives only the time of an item's last change, so the page says "Updated".
 - **The switch.** No outlet is read or shown until it is switched on with `python -m scripts.deploy headlines on ID` (on the server `deploy/aws/site.sh headlines on ID`, see [aws.md](aws.md#headlines-from-other-outlets)). `headlines off` takes one down at once and the run stops asking it. The decision is `headlines-on.json` beside the bundles; no file, or one that cannot be read, means that every outlet is off.
 - **The nightly run** asks each outlet once for its feed (`scripts/headlines/feeds.py`) and keeps the newest three headlines of each. It refuses a reply over 3 MB, gives up after a minute, refuses a redirect to another host and an XML document type, and leaves out an entry without a full date, or whose link is not the outlet's own. A feed that fails sends a notice by email, keeps its last headlines and changes nothing else in the run.
 - **The public file** is `/api/headlines.json`: `{"format": "headlines/1", "outlets": [{"id", "outlet", "time", "credit", "refreshed_at", "headlines": [{"title", "url", "at"}]}]}`, beside the publications, so no rollback moves it. The page hides an outlet last read more than three days ago, and the whole strip when none is left.
-- **With a data series switched off** the strip is empty until no series is off, since a headline can state a price in words. A page that is already open shows an outlet that was switched off until it is loaded again.
+- **With a data series switched off** the strip is empty until no series is off, since a headline can state a price in words. A page that is already open reads the file again when its tab comes back into view, unless it read it less than a minute before, so an outlet switched off goes then; a page that stays in view keeps it until it is loaded again.
 
 ## When each section changed
 
@@ -99,8 +99,9 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 |---|---|
 | `updated` | Its content changed. |
 | `nothing_new` | Its sources were read and nothing changed. |
-| `partly_updated` | One of its sources could not be read. |
-| `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index. The last good content stays. |
+| `partly_updated` | It changed, from the sources that could be read; one of its sources could not be. |
+| `partly_checked` | Nothing new in the sources that could be read; one of its sources could not be. |
+| `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index or publish its files (until a start publishes them, the dates are those of the files the pages still read). The last good content stays. |
 
 `checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, and the new documents on every other daily source. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
 

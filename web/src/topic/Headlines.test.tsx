@@ -1,6 +1,6 @@
 // The strip of other outlets' headlines on the topic pages, from the file that the web server hands out beside the
 // publications (scripts/headlines/strip.py).
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { openPublication } from "../publication";
 import { Site } from "../Site";
 
@@ -29,7 +29,7 @@ function serve(outlets: object[] | null) {
   return asked;
 }
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-20T09:00:00Z") }));
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 test.each(["/gas", "/electricity", "/renewables"])("%s ends with the headlines: title, outlet, time and a link to the outlet", async path => {
   serve([CARBON, GOVUK]);
@@ -71,6 +71,50 @@ async function expectNoStrip() {
   expect(screen.queryByRole("region", { name: NAME })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 }
+
+/** The tab goes out of view and comes back `minutes` later. */
+function comeBack(minutes: number) {
+  vi.setSystemTime(Date.now() + minutes * 60 * 1000);
+  for (const state of ["hidden", "visible"]) {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state as DocumentVisibilityState);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  }
+}
+
+test("a page left open drops an outlet switched off since when its tab comes back, without blinking", async () => {
+  serve([CARBON, GOVUK]);
+  render(<Site path="/gas" />);
+  const strip = await screen.findByRole("region", { name: NAME });
+  expect(strip).toHaveTextContent("Carbon Brief");
+  const working = fetch;
+  let answer = () => {};
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    if (url !== "/api/headlines.json") return working(url);
+    await new Promise<void>(resolve => { answer = resolve; });
+    return Response.json({ format: "headlines/1", outlets: [GOVUK] });
+  });
+  comeBack(0.5);
+  expect(asked).not.toContain("/api/headlines.json");  // read less than a minute ago
+  comeBack(2);
+  await waitFor(() => expect(asked).toContain("/api/headlines.json"));
+  expect(strip).toBeInTheDocument();
+  expect(strip).toHaveTextContent("Carbon Brief");
+  await act(async () => answer());
+  await waitFor(() => expect(strip).not.toHaveTextContent("Carbon Brief"));
+  expect(strip).toHaveTextContent("GOV.UK");
+});
+
+test("the strip goes when its file was deleted since, as when nothing may be shown", async () => {
+  serve([CARBON]);
+  render(<Site path="/gas" />);
+  const strip = await screen.findByRole("region", { name: NAME });
+  const working = fetch;
+  vi.stubGlobal("fetch", async (url: string) => url === "/api/headlines.json" ? new Response(null, { status: 404 }) : working(url));
+  comeBack(2);
+  await waitFor(() => expect(strip).not.toBeInTheDocument());
+});
 
 test("no page but the topic pages reads the headlines", async () => {
   const asked = serve([CARBON]);

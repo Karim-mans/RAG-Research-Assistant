@@ -65,7 +65,9 @@ class HeadlineNights(test_daily_run.DailyRunTest):
             "title": "What the Democratic Republic of the Congo’s 2035 climate pledge means for forests",
             "url": "https://www.carbonbrief.org/what-the-democratic-republic-of-the-congos-2035-climate-pledge-means-for-forests",
             "at": "2026-12-18T12:10:52Z"})
-        # GOV.UK's feed gives the time of the last change, and its statistics and guidance pages are no headlines.
+        # GOV.UK's feed gives the time of the last change. What counts is the folder of the link, not the kind in the
+        # title: guidance published under /government/publications/ is a headline, pages under /guidance/ or
+        # /government/statistics/ are not.
         self.assertEqual([h["title"] for h in found["desnz"]["headlines"]], [
             "Energy reforms to restore public control to bring down bills",
             "Correspondence: Open letter on Connections Reform Gate 2 Phase 2 reset",
