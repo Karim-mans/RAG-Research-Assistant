@@ -1,0 +1,11 @@
+[Unit]
+Description=One night of the news-attention trial (deploy/aws/server/news-trial.sh)
+After=docker.service
+Requires=docker.service
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/rag/site.env
+ExecStart=/bin/bash /opt/rag/server/news-trial.sh night
+TimeoutStartSec=1h

@@ -41,6 +41,7 @@ from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval.index import SearchIndex
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.sources.permissions import switch
 
 
 def cited_run():
@@ -268,6 +269,13 @@ class ApiTests(ApiCase):
         self.assertEqual(body["latest_observation"], "2026-04-09")
         self.assertEqual(body["observed_through"], dates)
         self.assertNotIn("file_name", body)
+        not_shown = body["not_shown"]
+        switch(settings["bundle_root"], ["RNGWHHD"], off=True)
+        body = client.get("/api/sources").json()
+        self.assertEqual(set(body["not_shown"]) - set(not_shown), {"NGHHUUS"})
+        self.assertNotIn("NGHHUUS", body["observed_through"])
+        switch(settings["bundle_root"], ["RNGWHHD"], off=False)
+        self.assertEqual(client.get("/api/sources").json()["observed_through"], dates)
 
         def unavailable(options):
             response = self.client(FakeAssistant(), **options).get("/api/sources")

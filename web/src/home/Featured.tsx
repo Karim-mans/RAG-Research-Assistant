@@ -36,7 +36,11 @@ function steps(card: Card): Step[] {
   ];
 }
 
-export function Featured({ card, investigations }: { card: Card; investigations: Investigations }) {
+export function Featured({ card, investigations, partial }: {
+  card: Card; investigations: Investigations;
+  /** Another series' changes are left out, so this may not be the biggest of all. */
+  partial?: boolean;
+}) {
   // Opens on the newer outlook, so both lines show before anyone presses a step.
   const [current, setCurrent] = useState(1);
   const [point, select] = useState<string | null>(null);
@@ -50,7 +54,7 @@ export function Featured({ card, investigations }: { card: Card; investigations:
   const recorded = card.chart[focus].history_through?.startsWith(card.year);
   return (
     <section className="latest featured" aria-labelledby="featured-heading">
-      <p className="stamp">Biggest change in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
+      <p className="stamp">Biggest change {partial && "shown here "}in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
       <h2 id="featured-heading">{card.headline}</h2>
       <Split card={card} />
       <ol className="story">

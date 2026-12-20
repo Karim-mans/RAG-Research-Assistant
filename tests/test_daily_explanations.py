@@ -19,6 +19,7 @@ from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.retrieval.index import archive_index
+from scripts.sources.permissions import switch
 from tests import test_daily_run as nightly
 from tests.test_api import citation_failure_run, cited_run, forecast_file, in_scope, refusal_run
 from tests.test_daily_run import TODAY, article, step
@@ -121,6 +122,15 @@ class ExplanationsTest(unittest.TestCase):
         self.assertEqual([c["outcome"] for c in detail["cards"]], ["reused", "reused"])
         self.assertEqual((detail["dollars"], detail["spent_earlier"]), (0, 0.01))
         self.assertEqual([c["explanation_ref"] for c in self.cards()], refs)
+
+    def test_nothing_is_paid_for_a_series_that_is_switched_off(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS", "BREPUUS"])
+        self.paths.bundle_root.mkdir(parents=True, exist_ok=True)
+        switch(self.paths.bundle_root, ["NGHHUUS"], off=True)
+        assistant = Assistant()
+        self.night(assistant)
+        self.assertTrue(assistant.calls)
+        self.assertEqual({figure.series_id for _, options in assistant.calls for figure in options["figures"]}, {"BREPUUS"})
 
     def test_the_editions_cap_holds_across_nights_and_the_index_still_switches(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)
