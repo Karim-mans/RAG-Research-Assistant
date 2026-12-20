@@ -1,4 +1,5 @@
 from contextlib import closing
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -7,7 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.ingestion.evidence import prepare_files
-from scripts.ingestion.storage import SCHEMA_VERSION, SOURCE_ASSETS_SQL, prepare_database
+from scripts.ingestion.storage import (SCHEMA_VERSION, SOURCE_ASSETS_SQL, prepare_database,
+                                       revert_observation_versions)
 
 
 class AssetMigrationTests(unittest.TestCase):
@@ -112,8 +114,9 @@ class SchemaTests(unittest.TestCase):
             prepare_database(db)
             self.assertEqual(self.objects(db), [
                 ("index", "snapshots_by_document"), ("index", "snapshots_by_url"), ("table", "document_summaries"),
-                ("table", "forecast_values"), ("table", "latest_observations"), ("table", "pdf_table_pages"),
-                ("table", "snapshots"), ("table", "source_assets"), ("table", "source_refresh_state"),
+                ("table", "forecast_values"), ("table", "latest_observations"),
+                ("table", "observation_versions"), ("table", "pdf_table_pages"), ("table", "snapshots"),
+                ("table", "source_assets"), ("table", "source_refresh_state"),
                 ("view", "document_metadata")])
 
     def test_version_five_archive_gains_only_the_forecast_tables(self):
@@ -123,6 +126,7 @@ class SchemaTests(unittest.TestCase):
             with db:
                 db.execute("DROP TABLE forecast_values")
                 db.execute("DROP TABLE latest_observations")
+                db.execute("DROP TABLE observation_versions")
                 db.execute("PRAGMA user_version = 5")
                 db.execute("INSERT INTO snapshots VALUES (1,'url','stamp','hash','{}',x'00')")
                 db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
@@ -132,11 +136,56 @@ class SchemaTests(unittest.TestCase):
                     for table in ("snapshots", "source_assets", "document_summaries")]
             self.assertEqual(prepare_database(db), 0)
             self.assertEqual(self.objects(db), sorted(before + [("table", "forecast_values"),
-                                                                ("table", "latest_observations")]))
+                                                                ("table", "latest_observations"),
+                                                                ("table", "observation_versions")]))
             self.assertEqual([db.execute(f"SELECT * FROM {table}").fetchall()
                               for table in ("snapshots", "source_assets", "document_summaries")], rows)
             self.assertEqual(db.execute("SELECT count(*) FROM forecast_values").fetchone()[0], 0)
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+
+    def test_version_six_archive_keeps_its_rows_and_its_values_become_first_versions(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            self.version_six(db)
+            before, rows = self.objects(db), self.rows(db)
+            started = datetime.now(timezone.utc).isoformat()
+            self.assertEqual(prepare_database(db), 0)
+            self.assertEqual(self.objects(db), sorted(before + [("table", "observation_versions")]))
+            self.assertEqual(self.rows(db), rows)
+            versions = db.execute("SELECT series_id, observed_on, frequency, value, request, first_seen "
+                                  "FROM observation_versions ORDER BY observed_on").fetchall()
+            self.assertEqual([v[:5] for v in versions], rows["latest_observations"])
+            # When they were really collected was never recorded, so they count from the upgrade.
+            self.assertTrue(all(started <= v[5] <= datetime.now(timezone.utc).isoformat() for v in versions), versions)
+
+    def test_the_way_back_leaves_a_version_six_archive_that_can_be_upgraded_again(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            self.version_six(db)
+            before, rows = self.objects(db), self.rows(db)
+            prepare_database(db)
+            revert_observation_versions(db)
+            self.assertEqual((self.objects(db), self.rows(db)), (before, rows))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            with self.assertRaisesRegex(ValueError, "version 6, not 7"):
+                revert_observation_versions(db)
+            prepare_database(db)
+            self.assertEqual(db.execute("SELECT count(*) FROM observation_versions").fetchone()[0], 2)
+
+    def version_six(self, db):
+        """An archive as it was before versions of a figure were kept, with a row in every kind of table."""
+        prepare_database(db)
+        with db:
+            db.execute("DROP TABLE observation_versions")
+            db.execute("PRAGMA user_version = 6")
+            db.execute("INSERT INTO snapshots VALUES (1,'url','stamp','hash','{}',x'00')")
+            db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
+            db.execute("INSERT INTO forecast_values VALUES "
+                       "('NGHHUUS','2026-11','2026-12',3.4,'forecast',7,'nov26_base.xlsx','2tab','D40')")
+            db.executemany("INSERT INTO latest_observations VALUES ('NGHHUUS',?,'daily',?,'request')",
+                           [("2026-12-10", 4.12), ("2026-12-11", 4.05)])
+
+    def rows(self, db):
+        return {table: db.execute(f"SELECT * FROM {table}").fetchall()
+                for table in ("snapshots", "source_assets", "forecast_values", "latest_observations")}
 
     def test_version_four_archive_gains_only_the_summaries_table(self):
         # The live archive is at version 4, so this is the upgrade the maintainer applies before summarizing.
