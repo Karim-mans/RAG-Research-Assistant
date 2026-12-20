@@ -294,13 +294,15 @@ class Steps:
     def write_news(self, out, details):
         """Stage the news list; what went wrong, or None. The index still switches without it, with the served list,
         and the next night takes over what this one would have listed (news.FAILED)."""
+        root = self.paths.bundle_root
         try:
+            served = bundle.served(root).corpus if bundle.status(root)["current"] else None
             details["news"] = news.write_news(self.built(), self.paths.archive, out, published_runs(self.paths.records),
-                                              self.today, self.registry, built_at=timestamp())
+                                              self.today, self.registry, served=served, built_at=timestamp())
         except Exception as error:
             (out / news.NEWS).unlink(missing_ok=True)
-            if (served := self.served_files / news.NEWS).is_file():
-                shutil.copyfile(served, out / news.NEWS)
+            if (kept := self.served_files / news.NEWS).is_file():
+                shutil.copyfile(kept, out / news.NEWS)
             details[news.FAILED] = True
             self.not_rebuilt = self.not_rebuilt | {"news"}
             return f"The news list was not rebuilt, the served one is kept: {type(error).__name__}: {error}"

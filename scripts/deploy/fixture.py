@@ -3,8 +3,8 @@
 python -m scripts.deploy.fixture ROOT installs it where the app serves its bundles (ROOT/index) with an empty stand-in
 for the full archive (ROOT/archive/eia.sqlite3). Nothing is embedded and no API is called, but its collection records
 the real index's OpenAI embedding function, so OPENAI_API_KEY must be set (any value). With --forecasts DIR the bundle
-also holds those Explorer files (web/src/forecast/fixtures), with the cards made from them, an empty document list, two
-invented news items and the date each section last changed.
+also holds those Explorer files (web/src/forecast/fixtures), with the cards made from them, an empty document list, an
+invented news list and the date each section last changed.
 """
 
 import argparse
@@ -23,9 +23,9 @@ from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 
 from . import bundle
-from .publish import DATES
+from .publish import DATES, NEWS
 
-NEWS = {"format": "news/1", "built_at": "2026-04-08T03:30:00Z", "recent": [], "new": [
+NEWS_LIST = {"format": "news/1", "built_at": "2026-04-08T03:30:00Z", "recent": [], "new": [
     {"source_id": "eia_news", "publisher": "EIA · Today in Energy", "title": "Storage ended winter above average",
      "url": "https://www.eia.gov/todayinenergy/detail.php?id=1", "published_on": "2026-04-07", "class": "new",
      "collected_on": "2026-04-08"},
@@ -78,7 +78,7 @@ def main(argv=None):
         write_cards(forecasts, forecasts)
         (forecasts / "documents.json").write_text(
             json.dumps({"format": "new-documents/1", "collected_on": "2026-04-08", "publishers": []}))
-        (forecasts / "news.json").write_text(json.dumps(NEWS))
+        (forecasts / NEWS).write_text(json.dumps(NEWS_LIST))
         (forecasts / DATES).write_text(
             json.dumps({"format": "section-dates/1", "changed": dict.fromkeys(SECTIONS, "2026-04-08T03:30:00Z")}))
     archive = root / "archive" / "eia.sqlite3"

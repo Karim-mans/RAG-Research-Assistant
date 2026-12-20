@@ -89,3 +89,11 @@ export function useFile<T>(load: Load, name: string | undefined): { data?: T; er
   }, [load, name]);
   return read?.load === load && read.name === name ? read.result : {};
 }
+
+/** One dated list of the publication, if it has the file in the format the page knows. */
+export function useFeed<T extends object>(name: string, format: string, list: keyof T, date: keyof T): { data: T } | "loading" | "missing" | "failed" {
+  const { data, error } = useFile<T & { format?: string }>(usePublication().load, name);
+  if (error) return error instanceof NotPublished ? "missing" : "failed";
+  if (data === undefined) return "loading";
+  return data?.format === format && Array.isArray(data[list]) && typeof data[date] === "string" ? { data } : "failed";
+}

@@ -132,11 +132,13 @@ revised text). `new` is this night's news; `recent` the ten most recent other it
 | `collected_late` | Anything else. Never in `new`. |
 
 - **Good night.** A run that served its index and a news list. A failed night moves nothing, so what it collected is news on
-  the next good one. For the class, a source that could not be read keeps its own older point. A revision collected
-  before any good night served the document is not one for the reader, so the document is classed by its date.
+  the next good one. A source that could not be read keeps its own older point until it is read again, so after a long outage
+  `new` can hold items that are weeks old, each with its date. A night that left a source out on purpose (paused) does move its point.
+  A text changed before any good night served the document is not `revised`: it is classed by its date.
+- **Files prepared late.** A file downloaded on a night that could not read it is news on the night that can.
 - **Days.** Publishers give a day, not a moment, so a document dated the (UTC) day of the previous night counts as new: that
   night did not find it.
-- **No date.** A document whose publisher gives no date is left out: BLS and ONS series downloads, an Ofgem file that states none,
+- **No date.** A document whose publisher gives no date is left out: BLS and ONS series downloads, an Ofgem file with no date on its page or in its text (a replacement takes the date of the copy before it),
   and the Bank of England Database, where the date is the day the collector found the values. So is one dated after the run.
   They stay in `documents.json`.
 - **Backfill.** Old documents collected at once are `collected_late`. On the first night ever there is nothing to be new since,

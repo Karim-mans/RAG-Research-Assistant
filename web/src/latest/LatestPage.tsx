@@ -5,7 +5,7 @@ import { useInvestigations, type Investigations } from "../forecast/investigatio
 import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Value, YearlyChange } from "../forecast/types";
 import { SectionDate } from "../SectionDate";
-import { NotPublished, useFile, usePublication } from "../publication";
+import { useFeed } from "../publication";
 import { Explanation } from "./Explanation";
 import "./latest.css";
 
@@ -26,14 +26,6 @@ type Document = { title: string; published_on: string | null; url: string; summa
 type Documents = { collected_on: string; publishers: {
   id: string; publisher: string; credit: string; documents: Document[];
 }[] };
-
-/** One dated list of the publication, if it has the file in the format the page knows. */
-export function useFeed<T extends object>(name: string, format: string, list: keyof T, date: keyof T): { data: T } | "loading" | "missing" | "failed" {
-  const { data, error } = useFile<T & { format?: string }>(usePublication().load, name);
-  if (error) return error instanceof NotPublished ? "missing" : "failed";
-  if (data === undefined) return "loading";
-  return data?.format === format && Array.isArray(data[list]) && typeof data[date] === "string" ? { data } : "failed";
-}
 
 /** The number cards, biggest change first. Home shows the first few of the same feed. */
 export const useCards = () => useFeed<Cards>("cards.json", "steo-cards/1", "cards", "built_at");

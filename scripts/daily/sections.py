@@ -18,8 +18,7 @@ import json
 import os
 from pathlib import Path
 
-from scripts.daily.news import NEWS
-from scripts.deploy.publish import DATES, STATUS
+from scripts.deploy.publish import DATES, NEWS, STATUS
 from scripts.forecasts.file_format import dump
 from scripts.sources.file_dates import DATED_BY_COLLECTION
 

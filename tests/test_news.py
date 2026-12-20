@@ -148,11 +148,7 @@ class NewsTest(test_daily_run.DailyRunTest):
 
     def test_an_undated_ofgem_file_takes_the_date_it_states_and_a_replacement_at_its_address_is_a_revision(self):
         def letter(digest, text):
-            doc = dated("ofgem", "Summary of changes", date(2026, 12, 1))
-            doc["published_on"] = None
-            doc["paragraphs"] = [text]
-            doc["metadata"].update(document_type="source_file", document_id=f"file:ofgem:{doc['url']}:{digest}")
-            return doc
+            return source_file("ofgem", "Summary of changes", digest, None, text)
 
         self.archived(letter("a", "Date: 27 November 2026\nThe cap falls."), 12)
         self.night(13)
@@ -160,11 +156,51 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.night(14)
         self.assertEqual(self.listed(), [("Summary of changes", "2026-12-13", "revised")])
 
+    def test_an_undated_replacement_keeps_the_date_of_the_copy_before_it(self):
+        self.archived(source_file("ofgem", "Cap levels", "a", date(2026, 11, 25), "The cap is 1,700 pounds."), 12)
+        self.night(13)
+        self.archived(source_file("ofgem", "Cap levels", "b", None, "The cap is 1,720 pounds."), 13)
+        self.night(14)
+        self.assertEqual(self.listed(), [("Cap levels", "2026-11-25", "revised")])
+
+    def test_a_file_that_could_only_be_prepared_a_night_after_its_download_is_news_then(self):
+        self.night(13)
+        self.collectors.fail = "eia_steo"
+        self.assertEqual(self.night(14)["status"], "partial")  # downloaded at 03:30, not readable yet
+        self.collectors.fail = None
+        self.archived(source_file("eia_steo", "dec26.pdf", "a", date(2026, 12, 13), "Prices rise."), 14, hour=3)
+        self.night(15)
+        self.assertEqual(self.listed(), [("Short-Term Energy Outlook, December 2026", "2026-12-13", "new")])
+        self.night(16)
+        self.assertEqual(self.listed(), [])
+
+    def test_a_backfill_of_a_source_that_later_nights_left_out_is_not_news(self):
+        self.night(9)
+        ordinary = self.steps
+        self.steps = lambda *args, **options: without(ordinary(*args, **options), "bls")
+        self.night(12)
+        self.archived(dated("bls", "CPI", date(2026, 12, 10)), 12)
+        self.night(13)
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(self.listed("recent"), [("CPI", "2026-12-10", "collected_late")])
+
+    def test_a_night_for_another_source_alone_does_not_move_the_point_of_one_that_failed(self):
+        self.night(12)
+        self.collectors.fail = "eia_news"
+        self.night(13)
+        ordinary = self.steps
+        self.steps = lambda *args, **options: without(ordinary(*args, **options), "eia_news")
+        self.night(14)
+        self.steps, self.collectors.fail = ordinary, None
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        self.night(15)
+        self.assertEqual(self.listed(), [("Article 1", "2026-12-12", "new")])
+
     def test_only_publishers_allowed_in_the_public_index_and_no_superseded_ons_edition_appear(self):
         self.night(13)
         self.archived(dated("boe", "Minutes", date(2026, 12, 13)), 13)
         corrected = dated("ons", "Bulletin before its correction", date(2026, 12, 13))
-        corrected["metadata"]["edition"] = "previous/v1"
+        corrected["url"] += "/previous/v1"
         self.archived(corrected, 13)
         self.archived(dated("fed", "Statement", date(2026, 12, 13)), 13)
         self.night(14)
@@ -207,6 +243,19 @@ def dated(source, title, day):
     doc = document(source, f"https://example.org/{source}/{title.replace(' ', '-')}", title, day, "release")
     doc["paragraphs"] = ["Henry Hub prices and interest rates."]
     return doc
+
+
+def source_file(source, title, digest, day, text):
+    """One downloaded revision of a file: each has a document ID of its own."""
+    doc = dated(source, title, day or date(2026, 12, 1))
+    doc.update(published_on=day and day.isoformat(), paragraphs=[text])
+    doc["metadata"].update(document_type="source_file", document_id=f"file:{source}:{doc['url']}:{digest}")
+    return doc
+
+
+def without(steps, source):
+    steps.sources = tuple(name for name in steps.sources if name != source)
+    return steps
 
 
 class SteoTitleTest(unittest.TestCase):

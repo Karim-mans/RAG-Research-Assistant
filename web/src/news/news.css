@@ -6,6 +6,7 @@
 .news ul { margin: 0; padding: 0; list-style: none; }
 .news li { padding: 12px 0 4px; border-top: 1px solid var(--rule); }
 .news .stamp { font-size: 14px; color: var(--soft); }
-.news .stamp strong { border: 1px solid currentColor; color: var(--focus); padding: 0 8px; border-radius: 999px; }
+.news .stamp strong { border: 1px solid currentColor; color: var(--focus); padding: 0 8px; border-radius: 999px;
+                     font-weight: 600; }
 .news a { display: inline-flex; align-items: center; min-height: 44px; color: var(--focus); font-weight: 600;
           text-underline-offset: 3px; }

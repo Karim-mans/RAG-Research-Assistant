@@ -37,8 +37,8 @@ def file_date(doc, dates):
 
 
 def publisher_date(doc):
-    """The day the publisher itself gives a document (YYYY-MM-DD), or None: never one inferred from another document or
-    from when the file was collected."""
+    """The day the publisher gives a document (YYYY-MM-DD), on the page it was published on or in its own text, or None:
+    never one the export worked out later from its cap period or from when it was collected (steps 3 to 5 above)."""
     if doc.get("source") in DATED_BY_COLLECTION:
         return None
     return doc.get("published_on") or stated_date(doc)

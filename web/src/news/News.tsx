@@ -1,7 +1,7 @@
 // What official publishers put out since the last good nightly run, from the ready-made news.json
 // (scripts/daily/news.py decides what is new, revised or only collected late).
 import { dayName } from "../chart/model";
-import { useFeed } from "../latest/LatestPage";
+import { useFeed } from "../publication";
 import { SectionDate } from "../SectionDate";
 import "./news.css";
 
@@ -11,8 +11,8 @@ type Item = {
 };
 type NewsFile = { built_at: string; new: Item[]; recent: Item[] };
 
-/** The same list on Home and on every topic page: items carry no topic yet. A page's own choice of items belongs here,
- * before the split into new and recent is shown, so that a topic with nothing new falls back to its own recent items. */
+/** The same list on Home and on every topic page: items carry no topic yet. A topic's own choice of
+ * items belongs here, on both lists. `recent` is the newest few of every subject, so it will then need some of each. */
 export function News() {
   const feed = useFeed<NewsFile>("news.json", "news/1", "new", "built_at");
   // An older publication has no such file, and the list takes no room until it is there.
@@ -32,7 +32,7 @@ function List({ new: fresh, recent, built_at }: NewsFile) {
     <>
       <SectionDate section="news" built={fresh.length ? built_at : null} />
       <p>Official releases on every subject this site follows.{" "}
-        {fresh.length > 0 && "Published or revised since the previous successful update."}</p>
+        {fresh.length > 0 && "Published or revised since the previous successful update of each source."}</p>
       {!fresh.length && <p>{recent.length
         ? "Nothing new was found in the last update. The most recent items:" : "No news has been collected yet."}</p>}
       <ul>
