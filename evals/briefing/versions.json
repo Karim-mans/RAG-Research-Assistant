@@ -23,7 +23,27 @@
     },
     "fingerprint": "42aee9aa2189ec253398e9b689cfd568a3b5d856366d02eae7c4be3e2b182049",
     "checked": {
-      "development": null,
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null
+    }
+  },
+  {
+    "version": 3,
+    "recorded_on": "2026-12-20",
+    "note": "One held-out day replaced, because earlier test code showed an entry of it",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "3e27ae3b7d8d94d128a97d0ca182bc4d4601c6ede19a7520bfee790f64d7af1a"
+    },
+    "fingerprint": "1e24dbce4acc18c785e8f77ea67ee5a17f6110c240af570d1718ff4b33102151",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
       "held_out": null
     }
   }

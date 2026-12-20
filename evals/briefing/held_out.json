@@ -331,79 +331,6 @@
       "quiet_test": "empty"
     },
     {
-      "cutoff": "2026-02-05",
-      "kinds": [
-        "storage_surprise",
-        "rate_decision"
-      ],
-      "why": "A record US gas withdrawal on the day the Bank of England holds rates by one vote.",
-      "items": [
-        {
-          "id": "record-withdrawal",
-          "topic": "gas",
-          "required": true,
-          "what": "US gas stocks fell by 360 billion cubic feet in the week ending 30 January 2026, the largest weekly withdrawal on record.",
-          "reason": "A record, as Winter Storm Fern raised demand and cut production.",
-          "facts": [
-            {
-              "fact": "US gas stocks fell by 360 billion cubic feet in the week ending 30 January 2026.",
-              "quotes": [
-                "Working natural gas stocks fell 360 billion cubic feet (Bcf) in the Lower 48 states for the week ending January 30, 2026"
-              ]
-            },
-            {
-              "fact": "It was the largest weekly withdrawal on record.",
-              "quotes": [
-                "the largest weekly net withdrawal reported in the history of the Weekly Natural Gas Storage Report"
-              ]
-            }
-          ],
-          "evidence": {
-            "publisher": "EIA, Today in Energy",
-            "reporting": "official",
-            "title": "Record natural gas stock withdrawals during week ending January 30, 2026",
-            "url": "https://www.eia.gov/todayinenergy/detail.php?id=67124",
-            "published_on": "2026-02-05",
-            "held": true,
-            "source": "eia_news",
-            "document_id": "eia_news:67124",
-            "availability": "estimated"
-          }
-        },
-        {
-          "id": "boe-hold",
-          "topic": "inflation_and_rates",
-          "required": true,
-          "what": "The Bank of England held Bank Rate at 3.75% by 5 votes to 4. Four members wanted a cut.",
-          "reason": "A rate decision one vote from going the other way. The archive has it, but the public site may not use Bank of England text, so it counts as not held.",
-          "facts": [
-            {
-              "fact": "Bank Rate was held at 3.75%, by 5 votes to 4.",
-              "quotes": [
-                "the Monetary Policy Committee voted by a majority of 5–4 to maintain Bank Rate at 3.75%"
-              ]
-            },
-            {
-              "fact": "Four members wanted a cut.",
-              "quotes": [
-                "Four members voted to reduce Bank Rate by 0.25 percentage points"
-              ]
-            }
-          ],
-          "evidence": {
-            "publisher": "Bank of England",
-            "reporting": "official",
-            "title": "Bank Rate maintained at 3.75% - February 2026",
-            "url": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/february-2026",
-            "published_on": "2026-02-05",
-            "held": false,
-            "checked_on": "2026-12-20",
-            "availability": "estimated"
-          }
-        }
-      ]
-    },
-    {
       "cutoff": "2026-03-20",
       "kinds": [
         "supply_shock",
@@ -572,6 +499,114 @@
             "held": true,
             "source": "bls",
             "document_id": "bls:cpi_04102026.htm",
+            "availability": "estimated"
+          }
+        }
+      ]
+    },
+    {
+      "cutoff": "2026-04-30",
+      "kinds": [
+        "storage_surprise",
+        "rate_decision",
+        "crowded"
+      ],
+      "why": "The US empties its oil reserve faster as Brent reaches its highest since 2022 and the Bank of England holds rates.",
+      "items": [
+        {
+          "id": "us-reserve-release",
+          "topic": "oil",
+          "required": true,
+          "what": "The US released 7.1 million barrels from its strategic oil reserve in the week ending 24 April 2026, the most in a week since October 2022. It has released 17.5 million since March.",
+          "reason": "A large stock draw, and the first sign of how fast the emergency release is going.",
+          "facts": [
+            {
+              "fact": "The US released 7.1 million barrels in the week ending 24 April 2026, the most in a week since October 2022.",
+              "quotes": [
+                "DOE released 7.1 million barrels in the week ending April 24, the most released since the week ending October 7, 2022"
+              ],
+              "reading": "The article is dated 30 April 2026."
+            },
+            {
+              "fact": "It has released 17.5 million barrels since March.",
+              "quotes": [
+                "Between the week ending March 20 and the week ending April 24, the U.S. Department of Energy (DOE) released a total of 17.5 million barrels of crude oil"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "EIA, Today in Energy",
+            "reporting": "official",
+            "title": "DOE has released 17.5 million barrels from the Strategic Petroleum Reserve since March",
+            "url": "https://www.eia.gov/todayinenergy/detail.php?id=67625",
+            "published_on": "2026-04-30",
+            "held": true,
+            "source": "eia_news",
+            "document_id": "eia_news:67625",
+            "availability": "estimated"
+          }
+        },
+        {
+          "id": "brent-above-120",
+          "topic": "oil",
+          "required": true,
+          "what": "Brent rose above $120 a barrel during the day, its highest since 2022, after reports that the US may extend its blockade of Iran's ports.",
+          "reason": "The highest oil price of the crisis so far. Other reports give a higher peak later in the day, so only \"above $120\" is required.",
+          "facts": [
+            {
+              "fact": "Brent rose above $120 a barrel, its highest since 2022.",
+              "quotes": [
+                "Oil price rises above $120 after reports of 'extended' Iran blockade",
+                "its highest price since 2022"
+              ]
+            },
+            {
+              "fact": "The rise followed reports that the US may extend its blockade of Iran's ports.",
+              "quotes": [
+                "after reports US is preparing to extend ongoing blockade of Iran's ports"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "Clean Energy Wire",
+            "reporting": "secondary",
+            "title": "In brief | 30 April ‘26",
+            "url": "https://www.cleanenergywire.org/news/brief-30-april-26",
+            "published_on": "2026-04-30",
+            "held": true,
+            "source": "clew",
+            "document_id": "clew:brief-30-april-26",
+            "availability": "estimated"
+          }
+        },
+        {
+          "id": "boe-hold-april",
+          "topic": "inflation_and_rates",
+          "required": true,
+          "what": "The Bank of England held Bank Rate at 3.75% by 8 votes to 1. One member wanted an increase.",
+          "reason": "A rate decision shaped by the energy shock. The archive has it, but the public site may not use Bank of England text, so it counts as not held.",
+          "facts": [
+            {
+              "fact": "Bank Rate was held at 3.75%, by 8 votes to 1.",
+              "quotes": [
+                "voted by a majority of 8–1 to maintain Bank Rate at 3.75%"
+              ]
+            },
+            {
+              "fact": "One member wanted an increase.",
+              "quotes": [
+                "One member voted to increase Bank Rate by 0.25 percentage points, to 4%"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "Bank of England",
+            "reporting": "official",
+            "title": "Bank Rate maintained at 3.75% - April 2026",
+            "url": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/april-2026",
+            "published_on": "2026-04-30",
+            "held": false,
+            "checked_on": "2026-12-20",
             "availability": "estimated"
           }
         }
