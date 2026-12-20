@@ -13,7 +13,7 @@ from scripts.forecasts.file_format import dump
 
 NOTICES = "series.json"
 INFLATION = "inflation.json"
-UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
+UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError)
 
 
 def permitted(files, allowed):
@@ -89,13 +89,28 @@ def _cards(content, allowed):
 
 
 def _inflation(content, allowed):
-    """Each country's part with the figures and the forecasts that may be shown, and nothing else it may hold."""
-    def shown(block):
-        return block if block and allowed.may("show", block["series_id"]) else None
+    """Each country's part with the figures and the forecasts that may be shown, field by field, so that nothing else
+    the file may come to hold is published."""
+    def block(part, name, fields):
+        held = part[name]
+        if not held or not allowed.may("show", held["series_id"]):
+            return None
+        return {field: held[field] for field in ("series_id", "unit", "url", *fields)}
 
-    return {"format": content["format"],
-            "parts": [{"country": part["country"], "figures": shown(part["figures"]),
-                       "forecasts": shown(part["forecasts"])} for part in content["parts"]]}
+    def figure(held):
+        return held and {"value": held["value"], "read_from": held["read_from"]}
+
+    parts = []
+    for part in content["parts"]:
+        if figures := block(part, "figures", ["values"]):
+            figures["values"] = [{field: month[field] for field in ("period", "value", "released_on", "url")}
+                                 for month in figures["values"]]
+        if forecasts := block(part, "forecasts", ["edition", "targets"]):
+            forecasts["targets"] = [{"period": target["period"],
+                                     **{each: figure(target[each]) for each in ("average", "lowest", "highest")}}
+                                    for target in forecasts["targets"]]
+        parts.append({"country": part["country"], "figures": figures, "forecasts": forecasts})
+    return {"format": content["format"], "parts": parts}
 
 
 def _without_summaries(content):

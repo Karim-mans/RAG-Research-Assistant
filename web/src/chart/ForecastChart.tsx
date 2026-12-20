@@ -100,7 +100,10 @@ export function ForecastChart({
     ...periods.map((p) => p.high ?? p.value),
   ));
   // Rates can fall below zero; the axis starts at zero otherwise.
-  const bottom = Math.min(0, ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...periods.map((p) => p.low ?? p.value));
+  const bottom = Math.min(
+    0, ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...revealed.map((p) => p.value), ...observed.map((o) => o.value),
+    ...periods.map((p) => p.low ?? p.value),
+  );
   const x = scaleLinear({ domain: [0, months.length - 1], range: [0, innerWidth] });
   const y = scaleLinear({ domain: [bottom, top], range: [innerHeight, 0], nice: true });
   const xOf = (month: string) => x(months.indexOf(month));

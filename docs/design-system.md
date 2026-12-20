@@ -74,7 +74,7 @@ One chart style for the whole site.
 | Earlier editions | `--earlier` solid line, 1.4 px | Other editions' forecasts, always drawn behind as context; named in the tooltip on hover |
 | Outcome | `--outcome` solid line, 3 px, filled dots | What happened, as the newest edition to record the month gives it; each dot names its edition and any different first-reported value, and a line under the toggle names the editions |
 | Latest observation | `--observed` open diamonds, no line | Provisional daily or weekly values from the publisher's data service; never joined to the outcome line |
-| Period forecast | `--forecast` open dot on a vertical range, its value beside it | An average forecast for a whole quarter, with the lowest and highest; drawn at the quarter's middle month, and no line joins two of them |
+| Period forecast | `--forecast` open dot on a vertical range, its value beside it | An average forecast for a whole quarter, with the lowest and highest; drawn at the quarter's middle month, and no line joins two of them. It has no tooltip and no arrow-key stop: its average is printed, and the page's table gives the range |
 | Edition marker | `--ink` dotted vertical line with the edition's name at its foot | The last month the edition in focus records as history |
 
 Forecast and outcome are close in lightness, so they always differ in line style too (dashed and thin against solid and thick).

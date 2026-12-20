@@ -65,7 +65,7 @@ class HmtForecastsTest(unittest.TestCase):
                           ("2027-Q4", "lowest", 1.795188564)])
         self.assertEqual(self.query("SELECT DISTINCT edition FROM yearly_forecasts ORDER BY 1"),
                          [("2010-01",), ("2018-06",), ("2019-01",), ("2026-10",), ("2026-11",)])
-        self.assertEqual((run.observations, run.added), (28, 0))
+        self.assertEqual((run.observations, run.added), (25, 0))
 
     def test_each_figure_says_which_row_of_which_file_it_was_read_from(self):
         self.collect()
@@ -79,7 +79,7 @@ class HmtForecastsTest(unittest.TestCase):
         # Between the rows kept, in a kept variable, as the file of every forecaster's figures writes them.
         self.site.raw += NAMED
         self.collect()
-        self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts"), [(28,)])
+        self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts"), [(25,)])
         with closing(sqlite3.connect(self.archive)) as db:
             everything = "\n".join(db.iterdump())
         self.assertIn("3.691560592", everything)
@@ -88,12 +88,12 @@ class HmtForecastsTest(unittest.TestCase):
         for kept_out in ("Example Bank", "98.7654", "City", "3.72998881"):  # nor an average of some of them
             self.assertNotIn(kept_out, everything)
 
-    def test_a_highest_and_lowest_that_leave_out_their_own_average_are_no_range_and_are_not_kept(self):
-        self.collect()  # in January 2019's edition both ends of 2018's range are 2.5 and its average is 2.32
+    def test_a_range_whose_ends_are_one_number_is_not_kept_nor_an_average_that_is_that_number_too(self):
+        self.collect()
+        # January 2019's edition: 2018 has 2.5 at both ends and an average of 2.32; 2019 has 2.3 three times, which
+        # may be one forecaster's figure.
         self.assertEqual(self.query("SELECT target_period, statistic, value FROM yearly_forecasts "
-                                    "WHERE edition='2019-01' AND target_period='2018-Q4'"),
-                         [("2018-Q4", "average", 2.323334125)])
-        self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts WHERE edition='2019-01'"), [(4,)])
+                                    "WHERE edition='2019-01'"), [("2018-Q4", "average", 2.323334125)])
 
     def test_the_file_that_names_every_forecaster_is_never_asked_for(self):
         self.collect()
@@ -108,7 +108,7 @@ class HmtForecastsTest(unittest.TestCase):
         self.assertEqual(self.collect().observations, 1)
         self.assertEqual(self.query("SELECT value FROM yearly_forecasts WHERE edition='2026-11' AND "
                                     "target_period='2026-Q4' AND statistic='average'"), [(3.7123,)])
-        self.assertEqual(self.query("SELECT count(*), count(DISTINCT sha256) FROM yearly_forecasts"), [(28, 1)])
+        self.assertEqual(self.query("SELECT count(*), count(DISTINCT sha256) FROM yearly_forecasts"), [(25, 1)])
 
     def test_a_file_that_is_not_as_expected_is_refused_and_the_saved_figures_stay(self):
         self.collect()
@@ -119,7 +119,7 @@ class HmtForecastsTest(unittest.TestCase):
                 ("no rows for", lines[0]),
                 ("no longer has 2 editions, 2010-01", lines[0] + b"".join(
                     x for x in lines[1:] if b",40179," not in x and b",43466," not in x)),
-                ("2 of the 10 averages lie outside", good.replace(b"Independent,3.691560592,CPI (Q4)", b"Independent,36.9,CPI (Q4)")),
+                ("outside its range", good.replace(b"Independent,3.691560592,CPI (Q4)", b"Independent,36.9,CPI (Q4)")),
                 ("repeats a figure or holds none", good.replace(b"Highest,4,CPI (Q4)", b"Highest,nan,CPI (Q4)")),
                 ("not the first day of a month", good.replace(b",46327,46327,", b",46328,46327,"))):
             with self.subTest(problem):
@@ -147,8 +147,8 @@ class HmtForecastsTest(unittest.TestCase):
             hmt_forecasts.dry_run(self.site)
         self.assertIn("4,216,180 bytes  Database of Average Forecasts for the UK Economy (read)", said.getvalue())
         self.assertIn("25,801,958 bytes  Database of Forecasts for the UK Economy (never downloaded)", said.getvalue())
-        self.assertIn("5 editions, 2010-01 to 2026-11; 28 figures would be kept.", said.getvalue())
-        self.assertIn("edition 2019-01, forecast for 2018-Q4", said.getvalue())
+        self.assertIn("5 editions, 2010-01 to 2026-11; 25 figures would be kept.", said.getvalue())
+        self.assertIn("edition 2019-01, forecast for 2019-Q4", said.getvalue())
         self.assertFalse(self.archive.exists())
 
 

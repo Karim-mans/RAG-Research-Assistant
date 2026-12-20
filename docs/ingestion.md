@@ -72,7 +72,7 @@ Only rows for the average (`Independent`), the highest and the lowest figure are
 
 The publication says that its averages and ranges "may be reproduced free of charge", accurately and not in a misleading context (November 2026, page 2). One forecaster's figures need that forecaster's permission as well as the Treasury's. GOV.UK's `robots.txt` allows both addresses.
 
-In 11 forecasts, from editions of 2018 and 2019, the file's highest and lowest are one number and the average lies outside them. That is no range, and may be one forecaster's figure, so only the average is kept. If more than a tenth of the averages are like that, the file has changed and is refused. So is one that has lost editions.
+In 14 forecasts, from editions of 2018 and 2019, the file's highest and lowest are one number. That is no range, and may be one forecaster's figure, so neither is kept; in three of them the average is that number too, and it goes as well. If more than a fifth of the ranges are like that, or any other average lies outside its range, the file has changed and is refused. So is one that has lost editions.
 
 ```sh
 uv run python -m scripts.ingestion.collectors.hmt_forecasts   # dry run: lists files, sizes and editions, saves nothing
@@ -81,7 +81,7 @@ uv run python -m scripts.ingestion hmt_forecasts
 
 Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. The nightly run does not collect this source yet.
 
-On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation, which gives 1,159 figures. The December 2026 edition was already out, but not yet in the file.
+On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation; 197 of them and 1,150 figures would be kept. The December 2026 edition was already out, but not yet in the file.
 
 ## Collect EIA articles
 

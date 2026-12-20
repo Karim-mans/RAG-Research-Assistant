@@ -19,6 +19,9 @@ const BANK_REPORT = "https://www.bankofengland.co.uk/monetary-policy-report/mone
 
 const percent = (value: number) => `${value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}%`;
 
+/** The year of a target such as "2026-Q4". */
+const yearOf = (target: ForecastTarget) => target.period.slice(0, 4);
+
 export function InflationPage({ load: given }: { load?: Load }) {
   const published = usePublication();
   const load = given ?? published.load;
@@ -54,7 +57,7 @@ function UkFigures({ figures, forecasts, credit }: { figures: InflationFigures; 
   const [month, setMonth] = useState<string | null>(null);
   const latest = figures.values[figures.values.length - 1];
   const targets = (forecasts?.targets ?? []).filter((t): t is ForecastTarget & { average: ForecastFigure } => t.average !== null);
-  const lastYear = Math.max(Number(latest.period.slice(0, 4)), ...targets.map((t) => Number(t.period.slice(0, 4))));
+  const lastYear = Math.max(Number(latest.period.slice(0, 4)), ...targets.map((t) => Number(yearOf(t))));
   return (
     <>
       <p className="latest-figure">
@@ -80,7 +83,7 @@ function UkFigures({ figures, forecasts, credit }: { figures: InflationFigures; 
         // Recent months only, from January of the year before the latest, as on the energy pages.
         range={{ from: `${Number(latest.period.slice(0, 4)) - 1}-01`, through: `${lastYear}-12` }}
         periods={targets.map((t) => ({
-          name: `Q4 ${t.period.slice(0, 4)}`, month: `${t.period.slice(0, 4)}-11`,
+          name: `Q4 ${yearOf(t)}`, month: `${yearOf(t)}-11`,
           value: t.average.value, low: t.lowest?.value ?? null, high: t.highest?.value ?? null,
         }))}
       />
@@ -109,7 +112,7 @@ function UkForecasts({ forecasts, credit }: { forecasts: InflationForecasts; cre
           <tbody>
             {forecasts.targets.map((target) => (
               <tr key={target.period}>
-                <th scope="row">October to December {target.period.slice(0, 4)}</th>
+                <th scope="row">October to December {yearOf(target)}</th>
                 {cell(target.average)}{cell(target.lowest)}{cell(target.highest)}
                 <td>{rowsRead(target)}</td>
               </tr>

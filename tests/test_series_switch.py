@@ -140,6 +140,14 @@ class SwitchOffTests(SeriesCase):
         for name in set(everything) - {"inflation.json", "series.json"}:  # EIA's report text and summaries among them
             self.assertEqual(files[name], everything[name], name)
 
+    def test_an_inflation_file_without_months_does_not_stop_the_energy_files(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
+        data = json.loads(path.read_text())
+        data["parts"][0]["figures"]["values"] = []
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertIn("index.json", self.published())
+
     def test_the_inflation_series_credits_say_how_far_they_go(self):
         self.assertIn("values through March 2026", self.notice("D7G7")["credit"])
         self.assertIn("March 2026 edition", self.notice("HMT_CPI_Q4")["credit"])
@@ -149,6 +157,8 @@ class SwitchOffTests(SeriesCase):
         data = json.loads(path.read_text())
         data["parts"][0]["figures"]["series_id"] = "UNREGISTERED"
         data["parts"][0]["later"] = {"value": 98.7654}
+        data["parts"][0]["forecasts"]["named"] = [{"Example Bank": 98.7654}]
+        data["parts"][0]["forecasts"]["targets"][0]["named"] = 98.7654
         path.write_text(json.dumps(data))
         self.run_command("publish")
         self.assertEqual(self.everywhere("98.7654"), [])

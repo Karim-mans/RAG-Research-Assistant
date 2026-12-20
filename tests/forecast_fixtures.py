@@ -20,6 +20,7 @@ from scripts.economy.inflation import write_inflation
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.files import write_files
 from scripts.ingestion.storage import prepare_database, store_article
+from scripts.sources.cpi import MONTHS as MONTH_NAMES
 from tests import test_forecast_values as reader
 from tests.test_forecast_values import steo_workbook
 
@@ -103,8 +104,7 @@ def fixture_archive(db):
 def uk_inflation(db):
     """UK inflation to March 2026, with the bulletins of 2026."""
     uri = "/economy/inflationandpriceindices/"
-    names = "January February March April May June July August September October November December".split()
-    months = [{"year": m[:4], "month": names[int(m[5:]) - 1], "value": f"{3.4 - 0.06 * n:.1f}"}
+    months = [{"year": m[:4], "month": MONTH_NAMES[int(m[5:]) - 1], "value": f"{3.4 - 0.06 * n:.1f}"}
               for n, m in enumerate(MONTHS[:15])]
     series = {"description": {"cdid": "D7G7", "unit": "%", "title": "CPI annual rate"},
               "uri": uri + "timeseries/d7g7/mm23", "months": months}

@@ -27,7 +27,7 @@ SOURCE = "hmt_forecasts"
 AVERAGES = "Database of Average Forecasts for the UK Economy"
 FILE_HOST = "assets.publishing.service.gov.uk"
 MAX_BYTES = 12_000_000  # about three times the file of November 2026
-MAX_BROKEN = 0.1  # the share of forecasts whose range may leave out its own average (11 of 395 in November 2026)
+MAX_SINGLE = 0.2  # the share of ranges whose two ends may be one number (14 of 395 in November 2026)
 
 # The file's own names, and what the archive calls them.
 SERIES = {"CPI (Q4)": "HMT_CPI_Q4"}
@@ -75,19 +75,23 @@ def parse(raw):
     return found
 
 
-def without_broken_ranges(figures):
-    """The figures without each highest and lowest that their own average lies outside, and the forecasts those were
-    for. The Treasury's file has 11, in editions of 2018 and 2019: both ends are one number, so they are no range and
-    may be one forecaster's figure. Many of them mean that the file has changed, and it is refused."""
-    def outside(key, value):
-        low, high = (figures.get((*key, each), (value,))[0] for each in ("lowest", "highest"))
-        return not low <= value <= high
-
-    averages = {key[:3]: value for key, (value, _) in figures.items() if key[3] == "average"}
-    broken = [key for key, value in averages.items() if outside(key, value)]
-    if len(broken) > len(averages) * MAX_BROKEN:
-        raise ValueError(f"{len(broken)} of the {len(averages)} averages lie outside their range, {broken[-1]} among them.")
-    return {key: each for key, each in figures.items() if key[:3] not in broken or key[3] == "average"}, broken
+def without_single_figures(figures):
+    """The figures without each range whose ends are one number, and the forecasts those were for. Such a range may be
+    one forecaster's figure, and so may an average that is the same number, which goes too. The Treasury's file has 14,
+    in editions of 2018 and 2019. Many more mean that the file has changed, and it is refused."""
+    kept, single = dict(figures), []
+    averages = [key[:3] for key in figures if key[3] == "average"]
+    for key in averages:
+        average, low, high = (figures.get((*key, each), (None,))[0] for each in ("average", "lowest", "highest"))
+        if low is not None and low == high:
+            single.append(key)
+            for each in ("lowest", "highest", *(["average"] if average == low else [])):
+                del kept[(*key, each)]
+        elif (low is not None and average < low) or (high is not None and average > high):
+            raise ValueError(f"The average for {key} is outside its range: {average} is not in {low} to {high}.")
+    if len(single) > len(averages) * MAX_SINGLE:
+        raise ValueError(f"{len(single)} of the {len(averages)} ranges are one number, {single[-1]} among them.")
+    return kept, single
 
 
 def editions(keys):
@@ -98,9 +102,10 @@ def save(db, figures, url, digest):
     """Make the table hold the file's figures, each with its place in this file. Returns how many values are new or
     revised. A file that has lost editions is refused, since it would take them from the archive."""
     read = {key: (value, url, digest, f"row {row}") for key, (value, row) in figures.items()}
-    saved = {tuple(key): tuple(rest) for *key, rest in (
-        (*row[:4], row[4:]) for row in db.execute("SELECT series_id, edition, target_period, statistic, value, url, "
-                                                  "sha256, locator FROM yearly_forecasts WHERE source_id = ?", (SOURCE,)))}
+    saved = {}
+    for row in db.execute("SELECT series_id, edition, target_period, statistic, value, url, sha256, locator "
+                          "FROM yearly_forecasts WHERE source_id = ?", (SOURCE,)):
+        saved[row[:4]] = row[4:]
     if saved == read:
         return 0
     if lost := editions(saved) - editions(read):
@@ -116,7 +121,7 @@ def save(db, figures, url, digest):
 def collect(run):
     url = averages_file(json.loads(run.read(endpoints(SOURCE)["Listing"])))
     raw = run.read(url)
-    figures, _ = without_broken_ranges(parse(raw))
+    figures, _ = without_single_figures(parse(raw))
     run.processed += len(editions(figures))
     run.files += 1
     run.observations += save(run.db, figures, url, sha256(raw).hexdigest())
@@ -129,11 +134,11 @@ def dry_run(read):
     for attachment in listing["details"]["attachments"]:
         use = "read" if attachment["url"] == url else "never downloaded"
         print(f"{attachment['file_size']:>12,} bytes  {attachment['title']} ({use})")
-    figures, broken = without_broken_ranges(parse(read(url)))
+    figures, single = without_single_figures(parse(read(url)))
     held = sorted(editions(figures))
     print(f"{len(held)} editions, {held[0]} to {held[-1]}; {len(figures):,} figures would be kept.")
-    for _, edition, target in broken:
-        print(f"Range left out, as its average lies outside it: edition {edition}, forecast for {target}.")
+    for _, edition, target in single:
+        print(f"Range left out, as its highest and lowest are one number: edition {edition}, forecast for {target}.")
 
 
 if __name__ == "__main__":

@@ -44,6 +44,8 @@ def uk_figures(db):
         if period >= FIRST_PERIOD:
             released_on, url = releases.get(period, (None, None))
             values.append({"period": period, "value": float(month["value"]), "released_on": released_on, "url": url})
+    if not values:
+        raise ValueError(f"The saved copy of {UK_CPI} has no month from {FIRST_PERIOD} on.")
     return {"series_id": UK_CPI, "unit": "%", "url": "https://www.ons.gov.uk" + series["uri"], "values": values}
 
 
