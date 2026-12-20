@@ -9,10 +9,13 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import UTC, date, datetime
 import io
 import json
+import mmap
 from pathlib import Path
 import random
 import sqlite3
+import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -27,7 +30,7 @@ import numpy as np
 from api.app import create_app
 from api.config import from_environment
 from api.sources import latest_releases
-from scripts.daily import checkout, cli, report, run as daily, vector_search
+from scripts.daily import checkout, cli, measure, report, run as daily, vector_search
 from scripts.deploy import bundle
 from scripts.ingestion import cli as ingestion_cli
 from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_api, eia_news, eia_steo, fed, ofgem, ons
@@ -673,6 +676,56 @@ class DailyRunTest(unittest.TestCase):
         (saved,) = self.paths.records.glob("*.json")
         self.assertEqual(json.loads(saved.read_text())["status"], "interrupted")
         self.assertIsNone(bundle.status(self.paths.bundle_root)["current"])
+
+    def test_every_step_that_ran_records_its_time_and_memory_failed_ones_included(self):
+        def embed():
+            raise OSError("no route")
+
+        record = self.run_daily(embed=embed)
+        ran, not_run = record["steps"][:6], record["steps"][6:]
+        self.assertEqual((ran[-1]["step"], ran[-1]["outcome"]), ("embed", "failed"))
+        for entry in ran:
+            self.assertGreaterEqual(entry["seconds"], 0)
+            self.assertGreater(entry["peak_memory_bytes"], 10_000_000)  # a Python process is larger than 10 MB
+            self.assertLess(entry["peak_memory_bytes"], record["machine"]["memory_bytes"])
+        for entry in not_run:
+            self.assertEqual(set(entry), {"step", "outcome"})
+        (saved,) = self.paths.records.glob("*.json")
+        self.assertEqual(json.loads(saved.read_text())["steps"], record["steps"])
+
+    def test_memory_a_step_took_and_gave_back_counts_towards_its_own_peak_only(self):
+        def collect():
+            with mmap.mmap(-1, 400_000_000) as block:
+                block.write(b"1" * 400_000_000)
+                time.sleep(0.2)  # several samples: an earlier test may have set a higher mark for the process
+            return {}
+
+        with patch.object(measure, "SAMPLE_SECONDS", 0.01):
+            record = self.run_daily(collect=collect)
+        before, during, after = (entry["peak_memory_bytes"] for entry in record["steps"][:3])
+        self.assertGreater(during - before, 300_000_000)
+        self.assertGreater(during - after, 100_000_000)  # summarizing loads the tokenizer
+
+    def test_a_figure_that_cannot_be_read_says_why_and_is_never_zero(self):
+        def unreadable():
+            raise OSError("no such file")
+
+        with patch.object(measure, "process_swap", unreadable):
+            record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded")
+        for entry in record["steps"]:
+            self.assertIsNone(entry["peak_swap_bytes"])
+            self.assertEqual(entry["unread"]["peak_swap_bytes"], "OSError: no such file")
+            self.assertGreater(entry["peak_memory_bytes"], 0)
+
+    def test_swap_and_the_memory_left_are_read_on_the_server_and_declared_unread_on_a_mac(self):
+        backup = self.run_daily()["steps"][0]
+        for figure in ("peak_swap_bytes", "least_free_bytes"):
+            if sys.platform == "linux":
+                self.assertIsInstance(backup[figure], int)
+            else:
+                self.assertIsNone(backup[figure])
+                self.assertIn("macOS", backup["unread"][figure])
 
     def test_the_archive_is_backed_up_before_collection_changes_it(self):
         backups_seen = []

@@ -54,6 +54,8 @@ That run left the prepared explanations off. It was also the first to write only
 
 A failed run was also seen to leave the site on its previous index: one stopped at its spend cap while embedding, and the site came back on the index it had before.
 
+Each nightly run now records the time, memory and swap of every step, shown on the dashboard ([usage](usage.md#what-each-step-took)). Sampling takes under 0.1 ms twice a second, about a second over a 90-minute run.
+
 ## Still to measure on the server
 
 - The explanations step, which has never run there.

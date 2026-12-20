@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { DashboardLocked, exportFeedback, fetchDashboard } from "./api";
+import { StepMeasurements } from "./StepMeasurements";
 import type { Dashboard } from "./types";
 
 // Dollars to four places: a question costs a fraction of a cent.
@@ -241,6 +242,7 @@ export function DashboardPage() {
               </tbody>
             </table>
           )}
+          {figures.ingestion.runs.length > 0 && <StepMeasurements runs={figures.ingestion.runs} />}
           <h2>MCP server</h2>
           {figures.mcp.days.length === 0 ? <p>No MCP calls recorded yet.</p> : (
             <table aria-label="MCP calls per day">

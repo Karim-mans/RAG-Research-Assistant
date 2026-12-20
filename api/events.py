@@ -345,7 +345,8 @@ def read_only_health(path: Path) -> list[dict]:
 def read_only_ingestion(path: Path) -> list[dict]:
     """Every daily ingestion run, oldest first, as the daily run's report step wrote it (scripts/daily/report.py) into
     its own table of this file; the store is opened read-only. Coverage is left out: the sources API reads it
-    (read_only_freshness). The columns are report.py's SCHEMA, and `added` is one of its JSON_COLUMNS."""
+    (read_only_freshness). The columns are report.py's SCHEMA, and `added` and `measurements` two of its JSON_COLUMNS;
+    measurements is None for a run from before they were kept."""
     if not Path(path).is_file():
         return []
     db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
@@ -354,13 +355,16 @@ def read_only_ingestion(path: Path) -> list[dict]:
         # No table until the first daily run has been recorded.
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingestion_runs'").fetchone():
             return []
+        # A store no run has written to since the measurements were added lacks their column.
+        measured = any(column[1] == "measurements" for column in db.execute("PRAGMA table_info(ingestion_runs)"))
         rows = [dict(row) for row in db.execute(
             "SELECT version, day, started_at, ended_at, status, step, reason, documents_added, passages_embedded, "
-            "spend_usd, added FROM ingestion_runs ORDER BY id")]
+            f"spend_usd, added, {'measurements' if measured else 'NULL AS measurements'} FROM ingestion_runs ORDER BY id")]
     finally:
         db.close()
     for row in rows:
         row["added"] = json.loads(row["added"]) if row["added"] else {}
+        row["measurements"] = json.loads(row["measurements"]) if row["measurements"] else None
     return rows
 
 
@@ -397,7 +401,8 @@ def read_only_mcp_calls(path: Path) -> list[dict]:
 def read_only_freshness(path: Path) -> tuple[dict | None, dict[str, str]]:
     """The last daily run (its day, finish time and status, nothing of its error) and, per publisher, the date
     collection has reached as the last successful run recorded it, the run whose index is served. A run that gave up
-    because another held the archive (busy) was never a run of its own and is skipped. A successful run whose coverage
+    because another held the archive (busy) was never a run of its own and is skipped, as is one with no end (still
+    going, or killed). A successful run whose coverage
     could not be read (run.py records the error instead) is passed over for the one before: collection dates only
     move forward, so its dates are a safe lower bound. The store is opened read-only; before the first run there is
     neither."""
@@ -408,6 +413,7 @@ def read_only_freshness(path: Path) -> tuple[dict | None, dict[str, str]]:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingestion_runs'").fetchone():
             return None, {}
         last = db.execute("SELECT day, ended_at, status FROM ingestion_runs WHERE status != 'busy' "
+                          "AND ended_at IS NOT NULL "
                           "ORDER BY id DESC LIMIT 1").fetchone()
         coverages = [json.loads(text) for (text,) in db.execute(
             "SELECT coverage FROM ingestion_runs WHERE status IN ('succeeded', 'partial') AND coverage IS NOT NULL "
