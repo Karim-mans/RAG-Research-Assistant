@@ -41,20 +41,47 @@ How far back the search reaches is therefore not measured. GDELT's own page cont
 
 ## The downloadable files
 
-Sizes are from the files' headers on 2026-12-20. No file was downloaded.
+GDELT also publishes its data as files. Measured on 2026-12-20 from the files' headers, GDELT's list of sizes and one day (16 December) read in full on the Mac and then deleted.
 
-| Files | Reach | Size | What they would give |
+| Files | Size | Fit |
+|---|---|---|
+| Daily knowledge graph, version 1 (`gkg/YYYYMMDD.gkg.csv.zip`) | One file a day, 15 to 31 MB in the week of 13 December 2026 | The only one small enough for the server |
+| 15-minute knowledge graph, version 2, English and translated | 17.5 MB for one quarter hour, so about 1.7 GB a day | Too much |
+| Temporary four-word phrases (`gdeltv5/weblegacy/ngrams/`) | 22 MB for one quarter hour, so about 2 GB a day | Matches our own wording, but too much. GDELT's stated replacement while its search is being moved ([2026-06-30](https://blog.gdeltproject.org/using-the-new-web-ngrams-dataset-to-find-relevant-coverage/)) |
+
+The daily file appears the next morning at about 07:00 UTC and covers English only. Each row groups articles by the people, places and themes in them, with every article's address, so distinct articles can be counted for a theme and in total.
+
+**What it would take.** Each file is read as a stream, keeping only a few counts per day.
+
+| | New weeks | Two years of history (20 December 2024 to 19 December 2026) |
+|---|---|---|
+| Download | 7 files, about 180 MB a week | 712 files, 21.6 GB, the largest 44 MB |
+| Download time on the Mac's connection | under a minute | about an hour (5.4 s for a 31 MB file) |
+| Processing on the Mac | about 25 s | about 40 minutes (3.5 s for a 31 MB file, 103 MB unpacked) |
+| Memory | 23 MB | 23 MB, because days are read one at a time |
+| Disk kept | the counts, a few kilobytes | the counts, well under 1 MB. At most one file on disk at a time |
+
+The server was not measured. Its processor is slower, but a week should still take minutes, not hours.
+
+**Gaps.** 18 days in a row, 14 June to 1 July 2025, have no file, so the weeks that touch them would be missing. Files go back to April 2013 (4,989 of them, 171 GB).
+
+**Do the figures make sense?** On 16 December the file held 89,107 distinct articles. The search counted 8,983 monitored articles for the same day in all languages, so it appears to answer from a small part of the news.
+
+| Theme | Articles on 16 December | Share | A dozen addresses looked at |
 |---|---|---|---|
-| Daily knowledge graph, version 1 (`gkg/YYYYMMDD.gkg.csv.zip`) | From 2013-04-01 (the oldest checked file exists) | 15 to 31 MB a day in the week of 13 December 2026 | One file a day, posted the next morning. Themes such as `ENV_OIL` and `ENV_NATURALGAS` and the article addresses, so distinct articles per theme and in total can be counted. Its themes are GDELT's own, not our wording. English only |
-| 15-minute knowledge graph, version 2 | From 2015 | 4.5 MB English and 13 MB translated for one quarter hour | The same kind of data, about 96 pairs of files a day: too much for the server |
-| Temporary four-word phrases (`gdeltv5/weblegacy/ngrams/`) | The file of 2026-07-01 exists | 22 MB for one quarter hour | GDELT's stated replacement while its search is being moved. Matches our own wording, but is also too much for the server |
+| `ECON_OILPRICE` | 1,027 | 1.15% | Mostly market news that mentions the oil price |
+| `ENV_OIL` | 2,521 | 2.83% | Too loose: includes skin care and a cold case |
+| `ENV_NATURALGAS` | 633 | 0.71% | Mostly energy and trade, with the same story on many sites |
+| `ECON_NATGASPRICE` | 57 | 0.06% | On topic, but few articles a day |
+| `ECON_GASOLINEPRICE` | 550 | 0.62% | Petrol, not natural gas |
 
-GDELT says its search is struggling under load and asks researchers to use the phrase files for the time being ([2026-06-30](https://blog.gdeltproject.org/using-the-new-web-ngrams-dataset-to-find-relevant-coverage/)).
+Only addresses were read, not articles, and only for one day. The search's oil share that day was 0.68%. The two sources count different things, so their figures must never be mixed in one history.
 
 ## Recommendation
 
-1. **Do not plan a backfill through the search.** It refused almost everything, and neither its reach nor its repeatability could be confirmed.
-2. **Run the seven nights anyway.** They are free, the server's address may be treated differently, and the overlapping windows answer whether figures repeat.
-3. **Try the daily knowledge graph file next, as the likely source for both history and new weeks.** It is a fixed file for each day, reaches back years, and is small enough to read one day at a time. At 15 to 31 MB a day, two years are roughly 18 GB to read once, on the Mac, keeping only the counts. Not yet known: whether its themes describe oil and gas news well, and how much memory a day takes. Opening one day's file would show both.
+1. **Run the seven nights.** They are free, the server's address may be treated differently, and the overlapping windows show whether past figures repeat.
+2. **Do not plan a backfill through the search.** It refused almost everything, and its reach could not be confirmed.
+3. **If the trial fails, use the daily files for both history and new weeks**, with `ECON_OILPRICE` for oil and `ENV_NATURALGAS` for gas as the starting choice. Even if it passes, the files may be the better source: they hold about ten times the articles, are fixed files rather than answers that may be refused, and give two years at once instead of a history that starts now.
+4. **Before choosing**, check about two weeks of files (about 350 MB) for how steady the shares are from day to day and between weekdays and weekends, and whether stories repeated across sites distort gas.
 
-If the files are used, the topic is defined by GDELT's themes instead of the wording above, and the history starts from them alone: figures from the two sources are not comparable.
+Nothing collects news attention permanently yet.
