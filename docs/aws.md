@@ -137,6 +137,16 @@ deploy/aws/site.sh rollback-bundle
 
 The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back usually needs no download. After a failed `bundle`, the previous one recorded is still the last good one before it, which the server may have removed; it is then downloaded again from the bucket. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
 
+## Taking a data series off the site
+
+```bash
+deploy/aws/site.sh series off RNGWHHD
+```
+
+This takes a series off every published file at once, with no deploy, index change or restart, and works during the nightly run. `deploy/aws/site.sh series status` lists the series and their IDs, and `series on ID` puts one back. Wait for it to say that every publication was replaced. If switching a series off fails part-way, it takes all forecast files down, so the Explorer says they are unavailable until you run it again; only a command killed outright can leave old files shown, and the next publish (or running it again) fixes that. What it covers, and what a page already open keeps showing, is in [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
+
+The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it.
+
 ## Alerts when the site is down
 
 The server reports one healthy minute to CloudWatch for each minute the site answers its health check. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the site down while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.

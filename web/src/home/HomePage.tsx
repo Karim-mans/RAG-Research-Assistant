@@ -2,7 +2,7 @@
 // reads ready-made files and asks whether investigations are available; a model runs only when a visitor asks or
 // investigates.
 import { useInvestigations } from "../forecast/investigations";
-import { Move, Status, useCards } from "../latest/LatestPage";
+import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
 import { SectionDate } from "../SectionDate";
 import { AskBox } from "./AskBox";
 import { Featured } from "./Featured";
@@ -35,14 +35,16 @@ function Changes() {
   if (!biggest) return (
     <>
       {date}
-      <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>
+      {data.withheld ? <Withheld names={data.withheld} /> :
+        <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>}
     </>
   );
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
       {date}
-      <Featured card={biggest} investigations={investigations} />
+      <Withheld names={data.withheld} />
+      <Featured card={biggest} investigations={investigations} partial={Boolean(data.withheld)} />
       {others.length > 0 && (
         <section className="latest" aria-labelledby="latest-heading">
           <h2 id="latest-heading">Latest changes</h2>
