@@ -162,6 +162,20 @@ uv run python -m evals.assistant.investigations --archive PATH --case brent-horm
 
 `--archive` needs the forecast values table. The cases are checked against it before anything paid runs, and a case that does not hold stops the command. A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key (`--pace 0` with a production key), and `--index NAME` answers from a named index. Saved runs, `results.jsonl` and `summary.json` go to `data/investigation-eval/<timestamp>/`.
 
+## The daily briefing's test days
+
+The daily briefing is judged on 20 past days chosen before it first ran ([`evals/briefing/`](../evals/briefing/)): 12 development days in `development.json`, which changes are made on, and eight held-out days in `held_out.json`, run once when the design is fixed. Each day has a cutoff and the developments a briefing of that day must mention, each with the reason, where it was published, whether our sources hold it, and the availability level of its evidence at the cutoff (`confirmed`, `estimated` or `unknown`). Quiet days list nothing. A correction published after the day is listed too, so a run can be checked for using it too early.
+
+The held-out lists stay out of development: nothing but the held-out pass calls `load_held_out`, and the check below names a held-out day only by its number. Do not open the file while changing the briefing.
+
+```sh
+uv run python -m evals.briefing
+uv run python -m evals.briefing --record "What changed and why"
+uv run python -m evals.briefing --approve NAME
+```
+
+The command reads the archive only and is free. It checks the split, each quote against the copy of the document that was available on the day, the dates and the availability levels, and that the files are those of the current version. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked the lists by hand. No paid run may use a version nobody has checked.
+
 ## Run the quality gate
 
 The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.
