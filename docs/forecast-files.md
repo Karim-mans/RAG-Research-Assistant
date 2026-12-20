@@ -78,6 +78,22 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 
 **What the switch does not cover.** It covers the data series the pages publish, not EIA's documents: the Research Assistant and the MCP search still read its reports and articles, so their answers, and a saved explanation of another series, can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
 
+## When each section changed
+
+There is no one "updated" date for the site: each section gives its own (`web/src/SectionDate.tsx`), from two small files that `scripts/daily/sections.py` writes.
+
+- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
+- `/api/status.json` sits beside the publications, so no switch or rollback moves it: `{"format": "section-status/1", "sections": {"explorer": {"state", "checked_at", "changed_at"}, ...}}`. Every run writes it as it ends, whatever its result.
+
+| `state` | Meaning |
+|---|---|
+| `updated` | Its content changed. |
+| `nothing_new` | Its sources were read and nothing changed. |
+| `partly_updated` | One of its sources could not be read. |
+| `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index. The last good content stays. |
+
+`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, and the new documents on every other daily source. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
+
 ## Fixtures
 
 `web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.

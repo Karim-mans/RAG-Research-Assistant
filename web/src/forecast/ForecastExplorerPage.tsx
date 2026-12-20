@@ -7,6 +7,7 @@ import { ForecastChart } from "../chart/ForecastChart";
 import { monthName } from "../chart/model";
 import type { Edition } from "../chart/types";
 import { AccuracyPanel } from "./AccuracyPanel";
+import { SectionDate } from "../SectionDate";
 import { useFile, usePublication, type Load } from "../publication";
 import { asChartEdition, asChartOutcome, unitFormat } from "./display";
 import { EditionReport } from "./EditionReport";
@@ -83,6 +84,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
           <p>Loading the forecast data…</p>
         ) : (
           <>
+            <SectionDate section="explorer" built={index.built_at} />
             <div className="chart-controls explorer-controls">
               <label className="field">
                 Series

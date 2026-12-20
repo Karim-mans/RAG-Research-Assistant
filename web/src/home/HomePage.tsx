@@ -3,6 +3,7 @@
 // investigates.
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
+import { SectionDate } from "../SectionDate";
 import { AskBox } from "./AskBox";
 import { Featured } from "./Featured";
 import "../chart/chart.css";
@@ -30,12 +31,18 @@ function Changes() {
   if (typeof feed === "string") return <Status state={feed} label="forecast changes" />;
   const { data } = feed;
   const [biggest, ...others] = data.cards;
-  if (!biggest) return data.withheld ? <Withheld names={data.withheld} /> : (
-    <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>
+  const date = <SectionDate section="forecast_changes" built={data.built_at} />;
+  if (!biggest) return (
+    <>
+      {date}
+      {data.withheld ? <Withheld names={data.withheld} /> :
+        <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>}
+    </>
   );
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
+      {date}
       <Withheld names={data.withheld} />
       <Featured card={biggest} investigations={investigations} partial={Boolean(data.withheld)} />
       {others.length > 0 && (

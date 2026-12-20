@@ -28,14 +28,16 @@ export function RevealNote({ outcomes, observed, seriesId, daily }: {
   );
 }
 
+/** Which edition the chart's data comes from, and the series' credit; when the section changed is said above it
+ * (SectionDate.tsx). */
 export function DataStamp({ index, file, credit }: { index: ForecastIndex; file: ForecastSeriesFile; credit?: string | null }) {
   const newest = index.editions.find((e) => e.edition === file.updated.edition);
-  const edition = file.updated.edition ? ` from the ${monthName(file.updated.edition)} edition` : "";
+  if (!file.updated.edition && !credit) return null;
   const released = newest ? ` (released ${dayName(newest.released_on)})` : "";
   return (
     <p className="data-stamp">
-      {`Data built ${dayName(index.built_at.slice(0, 10))}, ${index.built_at.slice(11, 16)} UTC,${edition}${released}.`}
-      {credit && ` ${credit}.`}
+      {file.updated.edition && `Newest data from the ${monthName(file.updated.edition)} edition${released}.`}
+      {credit && `${file.updated.edition ? " " : ""}${credit}.`}
     </p>
   );
 }
