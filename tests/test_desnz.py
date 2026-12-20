@@ -112,7 +112,7 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual({urlsplit(doc["url"]).path for doc in self.saved()}, own)
         # Three listing pages and one reply for each item it keeps: no attachment, picture or linked page.
         self.assertEqual(len(self.site.requested), 3 + 201)
-        self.assertIn("60 published by another body", self.printed.getvalue())
+        self.assertIn("60 not published by the department", self.printed.getvalue())
 
     def only(self, *links):
         """Let the listing hold these saved items alone, each under the time GOV.UK gives its last change."""
@@ -210,6 +210,14 @@ class CollectorTest(unittest.TestCase):
         self.site.largest_page = 0
         with self.assertRaisesRegex(ValueError, "ended at 0 of 261"):
             self.collect(date(2025, 1, 1), date(2026, 12, 20))
+
+    def test_an_entry_that_names_no_publishing_body_is_left_out_and_named(self):
+        nameless = listed_as(JACKDAW, "2026-10-23T16:30:25Z")
+        del nameless["primary_publishing_organisation"]  # GOV.UK's search leaves out a field that a result lacks
+        self.site.listed = [nameless, listed_as(BUDGET, "2025-11-27T17:03:03Z")]
+        self.assertEqual(self.collect(date(2025, 1, 1), date(2026, 12, 20)).processed, 1)
+        self.assertIn(JACKDAW, self.printed.getvalue())
+        self.assertNotIn(f"https://www.gov.uk/api/content{JACKDAW}", self.site.requested)
 
     def test_a_listing_that_no_longer_keeps_to_what_was_asked_stops_the_collection(self):
         good = listed_as(BUDGET, "2026-12-01T10:00:00Z")

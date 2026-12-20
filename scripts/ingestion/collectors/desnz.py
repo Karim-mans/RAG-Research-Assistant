@@ -86,8 +86,11 @@ def collect(run):
     earliest = run.reconcile_since or run.since
     # Read whole before any item, so that an item withdrawn meanwhile does not move another off the next page.
     listed = {result["link"]: result for result in listing(run, run.since - OVERLAP)}
-    own = [link for link, result in listed.items() if result["primary_publishing_organisation"] == [DEPARTMENT]]
-    print(f"desnz: {len(listed)} items listed, {len(listed) - len(own)} published by another body left out.")
+    own = [link for link, result in listed.items() if result.get("primary_publishing_organisation") == [DEPARTMENT]]
+    print(f"desnz: {len(listed)} items listed, {len(listed) - len(own)} not published by the department left out.")
+    for link, result in listed.items():  # GOV.UK's search leaves out a field that a result lacks
+        if not result.get("primary_publishing_organisation"):
+            print(f"desnz: left out, names no publishing body: {link}")
     for link in own:
         raw = item_reply(run, link)
         item = json.loads(raw) if raw else {}
