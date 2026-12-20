@@ -11,8 +11,21 @@ const GIVE_UP_MS = 10 * 60 * 1000;
 // or a finished run's answer, so the page starts again from either.
 const RECONNECTS = 3;
 
+/** Thrown when the web server answers for the API, stopped for the nightly update; its message says about when it is back. */
+export class Paused extends Error {}
+
+/** fetch, telling the nightly update apart from a failure (deploy/Caddyfile sends its reply). */
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  const response = await (init ? fetch(path, init) : fetch(path));
+  if (response.status === 503) {
+    const body = await response.clone().json().catch(() => null);
+    if (body?.status === "paused") throw new Paused(body.message);
+  }
+  return response;
+}
+
 export async function askQuestion(question: string): Promise<Asked> {
-  const asked = await fetch("/api/questions", {
+  const asked = await request("/api/questions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question }),
@@ -27,7 +40,7 @@ export async function askQuestion(question: string): Promise<Asked> {
  * same question then runs again under the same ID, followed like a new one. */
 export async function continueAsk(askId: string, reply: string | null): Promise<Asked> {
   const path = `/api/runs/${encodeURIComponent(askId)}/${reply === null ? "skip" : "reply"}`;
-  const sent = await fetch(path, {
+  const sent = await request(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     ...(reply === null ? {} : { body: JSON.stringify({ reply }) }),
@@ -43,7 +56,7 @@ export type Sent = { status: "sent"; id: string } | { status: "refused"; message
 
 /** Send a thumbs-down with its reason; the API answers with an ID to follow, or why it was not taken. */
 export async function sendFeedback(askId: string, reason: string): Promise<Sent> {
-  const sent = await fetch(`/api/runs/${encodeURIComponent(askId)}/feedback`, {
+  const sent = await request(`/api/runs/${encodeURIComponent(askId)}/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason }),
@@ -53,7 +66,8 @@ export async function sendFeedback(askId: string, reason: string): Promise<Sent>
   return { status: "sent", id: body.id };
 }
 
-/** Call `onEvent` for each event of the run until its end event; false if the stream never reached it. */
+/** Call `onEvent` for each event of the run until its end event; false if the stream never reached it. Throws Paused
+ * when the nightly update has stopped the API. */
 export function followRun(id: string, onEvent: (event: RunEvent) => void, retryMs = 2000): Promise<boolean> {
   return follow<RunEvent>(`/api/runs/${id}/events`, onEvent, retryMs);
 }
@@ -68,13 +82,14 @@ async function follow<E extends { event: string }>(path: string, onEvent: (event
   for (let attempt = 0; attempt <= RECONNECTS && !signal.aborted; attempt++) {
     if (attempt > 0) await wait(retryMs * attempt);
     try {
-      const response = await fetch(path, { signal });
+      const response = await request(path, { signal });
       if (!response.ok || !response.body) return false;
       for await (const event of readEvents<E>(response.body)) {
         onEvent(event);
         if (event.event === "end") return true;
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof Paused) throw error;
       // A network drop: try again.
     }
   }
@@ -114,7 +129,7 @@ export const fetchSharedAnswer = (id: string) => readShared(`/api/answers/${enco
 export const fetchExample = () => readShared("/api/example");
 
 async function readShared(path: string): Promise<SharedAnswer | null> {
-  const response = await fetch(path);
+  const response = await request(path);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Shared answer request failed with ${response.status}`);
   return response.json();
@@ -122,20 +137,27 @@ async function readShared(path: string): Promise<SharedAnswer | null> {
 
 /** A passage the answer `askId` cited by `ref`, or null if it cannot be shown (not cited, refused by the screen, or gone). */
 export async function fetchCitation(askId: string, ref: string): Promise<CitedPassage | null> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(askId)}/citations/${encodeURIComponent(ref)}`);
+  const response = await request(`/api/runs/${encodeURIComponent(askId)}/citations/${encodeURIComponent(ref)}`);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Citation request failed with ${response.status}`);
   return response.json();
 }
 
 export async function fetchSharedAnswers(): Promise<SharedListEntry[]> {
-  const response = await fetch("/api/answers");
+  const response = await request("/api/answers");
   if (!response.ok) throw new Error(`Shared answers request failed with ${response.status}`);
   return (await response.json()).answers;
 }
 
+/** Whether the site can investigate a forecast change. */
+export async function fetchInvestigations(): Promise<boolean> {
+  const response = await request("/api/investigations");
+  if (!response.ok) throw new Error(`Investigations request failed with ${response.status}`);
+  return (await response.json()).available;
+}
+
 export async function fetchSources(): Promise<SourcesResponse> {
-  const response = await fetch("/api/sources");
+  const response = await request("/api/sources");
   if (!response.ok) throw new Error(`Sources request failed with ${response.status}`);
   return response.json();
 }
@@ -145,7 +167,7 @@ export class DashboardLocked extends Error {}
 
 /** The dashboard's figures, or null if the password is refused. The password goes in a header, never in the URL. */
 export async function fetchDashboard(password: string): Promise<Dashboard | null> {
-  const response = await fetch("/api/dashboard", { headers: { "X-Dashboard-Password": password } });
+  const response = await request("/api/dashboard", { headers: { "X-Dashboard-Password": password } });
   if (response.status === 401) return null;
   if (response.status === 429) throw new DashboardLocked((await response.json()).message);
   if (!response.ok) throw new Error(`Dashboard request failed with ${response.status}`);
@@ -154,7 +176,7 @@ export async function fetchDashboard(password: string): Promise<Dashboard | null
 
 /** The feedback with its saved runs, as the export file's text. */
 export async function exportFeedback(password: string): Promise<Blob> {
-  const response = await fetch("/api/dashboard/feedback/export", { headers: { "X-Dashboard-Password": password } });
+  const response = await request("/api/dashboard/feedback/export", { headers: { "X-Dashboard-Password": password } });
   if (!response.ok) throw new Error(`Feedback export failed with ${response.status}`);
   return response.blob();
 }

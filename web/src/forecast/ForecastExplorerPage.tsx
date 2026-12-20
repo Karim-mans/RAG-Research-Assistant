@@ -12,6 +12,7 @@ import { EditionReport } from "./EditionReport";
 import { EditionChanges, EditionTimeline } from "./EditionTimeline";
 import { readView, resolveView, viewAddress } from "./explorerView";
 import { errorText, ForecastErrors } from "./ForecastErrors";
+import { useInvestigations } from "./investigations";
 import { DataStamp, RevealNote } from "./Notes";
 import { PointDetails } from "./PointDetails";
 import { ViewLink } from "./ViewLink";
@@ -26,13 +27,12 @@ export type Load = (name: string) => Promise<unknown>;
 export async function fetchForecastFile(name: string) {
   const response = await fetch(`/api/forecasts/${name}`);
   if (!response.ok) throw new Error(`${name}: ${response.status}`);
-  const data = await response.json();
-  if (name === "index.json" && data) data.canInvestigate = response.headers.get("X-Investigations") === "follow-up";
-  return data;
+  return response.json();
 }
 
 export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load }) {
-  const [index, setIndex] = useState<(ForecastIndex & { canInvestigate?: boolean }) | null>(null);
+  const [index, setIndex] = useState<ForecastIndex | null>(null);
+  const investigations = useInvestigations();
   const [requested, setView] = useState(readView);
   const [file, setFile] = useState<ForecastSeriesFile | null>(null);
   const [failed, setFailed] = useState(false);
@@ -175,7 +175,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                     selected={selected} onSelect={pick} />
                 ) : <p>No comparison available. The previous edition lacks this series.</p>)}
                 {selected && (
-                  <PointDetails canInvestigate={index.canInvestigate} format={units.format} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} linkedOutcome={view.outcome} />
+                  <PointDetails investigations={investigations} format={units.format} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} linkedOutcome={view.outcome} />
                 )}
                 <YearlyFigures file={file} edition={file.editions[focus]} range={range} format={units.mean} />
                 <EditionReport key={file.series.id + view.edition} edition={file.editions[focus]} load={load} />

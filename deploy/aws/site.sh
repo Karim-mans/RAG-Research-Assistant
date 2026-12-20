@@ -14,7 +14,7 @@
 #   deploy/aws/site.sh chroma          copy the Mac's vector store to the server's data disk once, for the daily run
 #   deploy/aws/site.sh daily-run [CAP] [allow-growth]
 #                                      run the daily ingestion now, with a spend cap in dollars (default 0.20); the
-#                                      site is down while it runs. allow-growth lets it pass the growth limits
+#                                      parts that need the API pause while it runs. allow-growth lets it pass the growth limits
 #   deploy/aws/site.sh daily-test-failure  a run that fails at once, to check the failure email arrives and the
 #                                      site comes back on its index (down for a few minutes); spends nothing
 #   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on

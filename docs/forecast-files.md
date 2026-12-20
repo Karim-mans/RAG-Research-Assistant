@@ -57,7 +57,7 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 ## On the site
 
-The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<file name>`. The API does not serve them yet: the nightly build will stage them in the bundle and serve them from there. Until it does, the page says the forecast data is not available, and its navigation tab stays off (`web/src/tabs.ts`); the page is still served at `/forecasts`, linked from nowhere, so the browser smoke test can open it. The nightly build switches the tab on once it serves real files. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
+The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` copies the served bundle's public files into the public folder, and the web server hands that folder out itself, so the pages work while the API is stopped. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. Without an index the page says the forecast data is not available and its navigation tab is hidden. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
 
 ## Fixtures
 
@@ -114,8 +114,7 @@ should never be interpreted as the reason for the whole annual move.
 
 For prepared explanations, explanation_ref must identify a public shared answer for the exact monthly investigation on the card. The client reads
 the first claim and links to the full answer. When no usable answer exists it can offer an explicit
-monthly investigation if cards.json carries X-Investigations: available. The server sets that
-header when the POST route is registered. Page loads never start investigations. A card's live investigation uses
+monthly investigation if GET /api/investigations says they are available (see "Investigating an Explorer point"). Page loads never start investigations. A card's live investigation uses
 the Explorer's investigation panel: the same notice that a new run uses a daily question, progress steps, and the
 server's own message when a request is refused, a run fails or the archive has no explanation.
 
@@ -150,8 +149,10 @@ or the deployment does not serve STEO, the dates are null and the map is empty.
 
 ### Investigating an Explorer point
 
-The index response advertises `X-Investigations: follow-up` on servers that support this flow.
-Opening the chart reads files only. A visitor chooses a change, or reveals outcomes and chooses an error.
+The page asks `GET /api/investigations`, which answers `{"available": true}` while forecast files are published. During
+the nightly run the web server answers for the stopped API with status 503 and `{"status": "paused", "message": ...}`,
+and the page shows that message where the button would be. Any other failure shows as an error.
+Opening the chart starts no research. A visitor chooses a change, or reveals outcomes and chooses an error.
 The page first posts the change to `/api/investigations/saved`, which returns the ID of its saved explanation or null
 and never starts a run (at most 60 looks a visitor a minute, counted apart from investigations). A saved explanation
 shows at once; otherwise the page offers the button.

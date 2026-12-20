@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { DashboardLocked, exportFeedback, fetchDashboard } from "./api";
+import { DashboardLocked, exportFeedback, fetchDashboard, Paused } from "./api";
 import { StepMeasurements } from "./StepMeasurements";
 import type { Dashboard } from "./types";
 
@@ -50,7 +50,7 @@ export function DashboardPage() {
       if (!read) setProblem("The password was not accepted.");
     } catch (error) {
       setFigures(null);
-      setProblem(error instanceof DashboardLocked ? error.message : "The dashboard could not be loaded. Please try again later.");
+      setProblem(error instanceof DashboardLocked || error instanceof Paused ? error.message : "The dashboard could not be loaded. Please try again later.");
     }
   }
 
