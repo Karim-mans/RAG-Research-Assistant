@@ -13,6 +13,7 @@ LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
 # Parameters answer "value"; every call is logged.
 # The optional EIA key is asked for with get-parameters; $FAKE/eia-key holds it once stored.
 FAKE_AWS = LOGGER + r'''
+[ -e "$FAKE/no-bundle-name" ] && [[ "$*" == *"/rag/bundle-version"* ]] && exit 254
 [ "$1 $2" = "ssm get-parameter" ] && echo value
 [ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/eia-api-key"* ]] && { cat "$FAKE/eia-key" 2>/dev/null || echo; }
 [ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/daily-explanations"* ]] \
@@ -44,6 +45,7 @@ class DailyScriptTests(unittest.TestCase):
         (self.fake / "bin").mkdir(parents=True)
         (self.data / "chroma").mkdir(parents=True)
         (self.data / "archive").mkdir()
+        (self.data / "index").mkdir()
         tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER}
         for name in ("systemctl", "flock", "swapon", "swapoff", "fallocate", "mkswap"):
             tools[name] = LOGGER
@@ -128,6 +130,23 @@ class DailyScriptTests(unittest.TestCase):
         result = self.run_daily(0)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.fake / "run-eia-key").read_text(), "")
+
+    def test_a_run_whose_ingestion_succeeded_but_whose_api_did_not_come_back_emails_and_fails(self):
+        (self.fake / "bin" / "systemctl").write_text(LOGGER + '[ "$1" = restart ] && exit 1\nexit 0\n')
+        result = self.run_daily(0)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        (email,) = self.emails()
+        self.assertIn("the API did not come back after the run", email)
+
+    def test_a_run_that_cannot_note_the_bundle_served_does_not_start(self):
+        (self.fake / "no-bundle-name").touch()
+        result = self.run_daily(0)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        (email,) = self.emails()
+        self.assertIn("Daily ingestion skipped: the served bundle could not be noted", email)
+        self.assertFalse([line for line in self.log() if line.startswith("docker")])  # the API was never stopped
+        self.assertNotIn("systemctl restart rag-assistant", self.log())
+        self.assertFalse((self.root / "daily.pid").exists())
 
 
 if __name__ == "__main__":

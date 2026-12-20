@@ -4,8 +4,8 @@
 # it found when it starts (--run-starts); its end (daily.sh) and every start (start.sh) then record the bundle served.
 # So a run killed outright, or a reboot in the middle of it, does not undo its switch. A name changed since (a new
 # bundle or a rollback from the Mac) wins. It fails, and the next call tries again, when the name cannot be recorded.
-# A run that could not note the name at its start still records the bundle it serves at its end (--run-ends), as the
-# Mac cannot change the name while a run is going; only a start after such a run is killed then goes back.
+# daily.sh does not start a run whose note could not be written. Should the note be missing at a run's end even so,
+# --run-ends still records the bundle served, as the Mac cannot change the name while a run is going.
 set -euo pipefail
 
 : "${RAG_PARAMETERS:?}"
