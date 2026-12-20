@@ -3,12 +3,11 @@
 from contextlib import closing
 from datetime import date
 import hashlib
-import json
 
-from scripts.daily.news import listable, listed_publishers
+from scripts.daily.news import listable, listed_publishers, saved
 from scripts.retrieval.corpus import open_corpus
-from scripts.sources.news_labels import REGIONS, TOPICS, labels, summary
-from scripts.sources.registry import REGISTRY, sources
+from scripts.sources.news_labels import REGIONS, TOPICS, labels, opening_words
+from scripts.sources.registry import REGISTRY
 
 SIZE = 50
 PER_PUBLISHER, PER_TOPIC, PER_REGION, SEVERAL, NONE = 2, 8, 8, 5, 5
@@ -24,7 +23,7 @@ def development(key):
     return int(digest(key)[:2], 16) % 2 == 0
 
 
-def candidates(archives, registry=REGISTRY):
+def real_documents(archives, registry=REGISTRY):
     """{key: document} for every document the news list could hold, with the rules' labels. The archives are only read;
     a document that two of them hold is taken from the first."""
     found = {}
@@ -32,8 +31,7 @@ def candidates(archives, registry=REGISTRY):
         with closing(open_corpus(path)) as db:
             for source, document, copies, published in listable(db, date.max, registry):
                 latest = copies[-1]
-                doc = json.loads(db.execute("SELECT document_json FROM snapshots WHERE id = ?", (latest["id"],)).fetchone()[0])
-                key, extract = f"{source}|{document}", summary(doc)
+                key, extract = f"{source}|{document}", opening_words(saved(db, latest))
                 found.setdefault(key, {
                     "key": key, "source_id": source, "publisher": latest["publisher"], "title": latest["shown_title"],
                     "published_on": published, "extract": extract, "link": latest["url"], "archive": path.name,
@@ -43,10 +41,9 @@ def candidates(archives, registry=REGISTRY):
 
 def groups(registry=REGISTRY):
     """(name, how many are needed, whether a document belongs) of each group the sample must hold enough of."""
-    named = {entry["id"] for entry in sources(registry)} & listed_publishers(registry)
     return [
         *((f"publisher {source}", PER_PUBLISHER, lambda item, source=source: item["source_id"] == source)
-          for source in sorted(named)),
+          for source in sorted(listed_publishers(registry))),
         *((f"topic {topic}", PER_TOPIC, lambda item, topic=topic: topic in item["topics"]) for topic in TOPICS),
         *((f"region {region}", PER_REGION, lambda item, region=region: item["region"] == region) for region in REGIONS),
         ("several topics", SEVERAL, lambda item: len(item["topics"]) > 1),

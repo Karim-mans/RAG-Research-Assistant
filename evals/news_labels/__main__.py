@@ -15,7 +15,7 @@ import sys
 from scripts.sources.news_labels import labels
 
 from .compare import compare, report, shortage
-from .sample import candidates, draw
+from .sample import draw, real_documents
 from .sheet import SheetError, build, fingerprint, read_filled, write_csv, write_json
 
 SHEET, PRIVATE, LABELS, RESULT = "sheet.json", "do-not-open-before-labelling.json", "labels.json", "comparison.json"
@@ -35,7 +35,7 @@ def sample(args):
     excluded = {key for each in earlier for key in each["excluded"]} | {
         item["key"] for each in earlier for item in each["items"]}
     attempt = 1 + max((each["attempt"] for each in earlier), default=0)
-    found = candidates(args.archive)
+    found = real_documents(args.archive)
     chosen, counts = draw(found, excluded, attempt)
     too_small = [group for group in counts if group["chosen"] < group["needed"]]
     sheet = build(chosen)

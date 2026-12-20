@@ -18,9 +18,9 @@ import json
 import os
 from pathlib import Path
 
+from scripts.daily.news import UNLISTED
 from scripts.deploy.publish import DATES, NEWS, STATUS
 from scripts.forecasts.file_format import dump
-from scripts.sources.file_dates import DATED_BY_COLLECTION
 
 
 def _read(path):
@@ -72,7 +72,7 @@ SECTIONS = {
     # Every source saves documents but EIA's data API, which gives the Explorer its latest observations.
     "new_documents": Section(_new_documents, lambda names: names - {"eia_api"}, ("documents.json", "collected_on")),
     # Publishers with no dates of their own never reach the list, so they say nothing about it.
-    "news": Section(_news, lambda names: names - {"eia_api"} - DATED_BY_COLLECTION, (NEWS, "built_at")),
+    "news": Section(_news, lambda names: names - UNLISTED, (NEWS, "built_at")),
 }
 
 

@@ -2,12 +2,12 @@
 
 An item has any of four topics, or none (then it is listed on Home only), and one region:
 
-1. Topics come from the title. Only when it names none are they taken from the summary: a title says what an item is
+1. Topics come from the title. Only when it names none are they taken from the opening words: a title says what an item is
    about, while an opening paragraph also mentions things in passing.
 2. The region is that of the place the title names first: the US, the UK, or "global" for any other country, several, or
    the world. So "U.S. coal exports to China fell" is US and "China, the United States and Japan hold most stocks" is
-   global. Between the US and the UK the publisher's own country wins. The summary is read the same way when the title
-   names no place; with none there either, the region is the publisher's own country.
+   global. Between the US and the UK the publisher's own country wins. The opening words are read the same way when the
+   title names no place; with none there either, the region is the publisher's own country.
 
 Coal, hydrogen and "clean energy" in general are no topic. Nuclear power and coal-fired power are electricity.
 """
@@ -31,7 +31,7 @@ HOME = {"eia_news": "us", "eia_steo": "us", "eia_weekly": "us", "bls": "us", "fe
 # open with a cover page. EIA's articles also have summaries written by a model: they are not used, because the labels
 # would then rest on a model's choice of words and not on the publisher's.
 OPENS_WITH_THE_NEWS = frozenset({"eia_news", "eia_weekly", "desnz"})
-SUMMARY_LENGTH = 500  # characters, so that a person checking the rules can be shown all they read
+OPENING_LENGTH = 500  # characters, so that a person checking the rules can be shown all they read
 NOTE_ABOUT_THE_ARTICLE = re.compile(r"(the|this)?\s*(TIE|article)\b.*\b(updated|corrected|reposted)\b", re.I)
 
 # Every edition of the outlook has a chapter on each topic, which its title does not say.
@@ -77,17 +77,17 @@ IS_ABOUT = {topic: re.compile(rf"\b({words})\b", re.I) for topic, words in WORDS
 NAMES = {region: re.compile(rf"\b({places})") for region, places in PLACES.items()}
 
 
-def summary(doc):
+def opening_words(doc):
     """The opening of a saved document that the rules read beside its title; empty for a publisher read by title."""
     if doc["source"] not in OPENS_WITH_THE_NEWS:
         return ""
     openings = (" ".join(text.split()) for text in doc.get("paragraphs") or [])
     text = next((text for text in openings if text and not NOTE_ABOUT_THE_ARTICLE.match(text)), "")
-    return text if len(text) <= SUMMARY_LENGTH else text[:SUMMARY_LENGTH - 2].rsplit(" ", 1)[0] + " …"
+    return text if len(text) <= OPENING_LENGTH else text[:OPENING_LENGTH - 2].rsplit(" ", 1)[0] + " …"
 
 
 def labels(source, title, text):
-    """{"topics": [...], "region": ...} of an item, from its title and its summary (see `summary`)."""
+    """{"topics": [...], "region": ...} of an item, from its title and its opening words."""
     return {"topics": list(COVERS.get(source) or topics_in(title) or topics_in(text)),
             "region": region_in(title, HOME[source]) or region_in(text, HOME[source]) or HOME[source]}
 

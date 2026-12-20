@@ -37,6 +37,8 @@ from scripts.sources.registry import official_publishers, public_publishers, pub
 from scripts.sources.steo import readable_title
 
 RECENT = 10  # what a quiet night shows, on Home and on each topic's page
+# Sources that give the list nothing: EIA's data API collects figures and no documents, and the others give no dates.
+UNLISTED = DATED_BY_COLLECTION | {"eia_api"}
 # In a night's record when its news list could not be built: the next one takes over what it would have listed.
 FAILED = "news_failed"
 
@@ -129,9 +131,8 @@ def newest_date(db, copies):
 
 
 def listed_publishers(registry):
-    """The publishers whose documents can be in the list: official, in the public index and with dates of their own.
-    EIA's data API collects figures and no documents."""
-    return (public_publishers(registry) & official_publishers(registry)) - DATED_BY_COLLECTION - {"eia_api"}
+    """The publishers whose documents can be in the list: official, in the public index and with dates of their own."""
+    return (public_publishers(registry) & official_publishers(registry)) - UNLISTED
 
 
 def listable(db, day, registry):
@@ -156,7 +157,7 @@ def listable(db, day, registry):
 
 def labelled(db, item, copy):
     # A publisher read by title alone needs no look at its document, and an outlook's workbook is a large one.
-    text = news_labels.summary(saved(db, copy)) if item["source_id"] in news_labels.OPENS_WITH_THE_NEWS else ""
+    text = news_labels.opening_words(saved(db, copy)) if item["source_id"] in news_labels.OPENS_WITH_THE_NEWS else ""
     return {**item, **news_labels.labels(item["source_id"], item["title"], text)}
 
 

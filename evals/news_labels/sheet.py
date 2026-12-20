@@ -72,25 +72,30 @@ def read_filled(path, sheet):
     if len(given) < len(rows) or set(given) - {str(item["number"]) for item in sheet["items"]}:
         problems.append("it has rows that are twice there or not of the sample")
     for item in sheet["items"]:
-        name, row = f"number {item['number']}", given.get(str(item["number"]))
-        if row is None:
-            problems.append(f"{name} is missing")
-            continue
-        if (row.get("title"), row.get("link")) != (item["title"], item["link"]):
-            problems.append(f"{name} is another item than in the sample")
+        row = given.get(str(item["number"]), {})
         topics, region = _topics(row.get("topics")), str(row.get("region") or "").strip().lower()
-        if topics is None:
-            problems.append(f"{name} has no topics (write none if it has none)")
-        elif not set(topics) <= set(TOPICS):
-            problems.append(f"{name} has topics other than {', '.join(TOPICS)} or none: {row['topics']}")
-        if not region:
-            problems.append(f"{name} has no region")
-        elif region not in REGIONS:
-            problems.append(f"{name} has a region other than {', '.join(REGIONS)}: {region}")
-        labelled.append({"number": item["number"], "topics": topics and [t for t in TOPICS if t in topics], "region": region})
+        problems += [f"number {item['number']} {problem}" for problem in _row_problems(item, row, topics, region)]
+        labelled.append({"number": item["number"], "topics": [t for t in TOPICS if t in (topics or ())], "region": region})
     if problems:
         raise SheetError(f"{path} cannot be compared: " + "; ".join(problems) + ".")
     return labelled
+
+
+def _row_problems(item, row, topics, region):
+    if not row:
+        return ["is missing"]
+    problems = []
+    if (row.get("title"), row.get("link")) != (item["title"], item["link"]):
+        problems.append("is another item than in the sample")
+    if topics is None:
+        problems.append("has no topics (write none if it has none)")
+    elif not set(topics) <= set(TOPICS):
+        problems.append(f"has topics other than {', '.join(TOPICS)} or none: {row['topics']}")
+    if not region:
+        problems.append("has no region")
+    elif region not in REGIONS:
+        problems.append(f"has a region other than {', '.join(REGIONS)}: {region}")
+    return problems
 
 
 def _topics(value):

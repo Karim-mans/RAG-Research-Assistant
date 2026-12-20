@@ -195,7 +195,7 @@ class LabelCheckTest(unittest.TestCase):
         other = self.sample("two", "--exclude", folder)
         self.refused(folder, self.fill(other), "another sample")
 
-    def test_his_labels_are_saved_first_and_cannot_be_changed_after_the_comparison(self):
+    def test_the_persons_labels_are_saved_first_and_cannot_be_changed_after_the_comparison(self):
         folder = self.sample()
         with patch("evals.news_labels.__main__.compare", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.run_command("compare", folder, self.fill(folder))
@@ -222,7 +222,7 @@ class LabelCheckTest(unittest.TestCase):
         self.assertIn("UK and US", self.printed)
 
     def test_a_topic_below_80_percent_fails_though_the_total_passes(self):
-        def change(items):  # he finds none of these about oil, where the rules do: a quarter of oil's, few of all
+        def change(items):  # the person finds these not about oil, where the rules do: a quarter of oil's, few of all
             oil = [item for item in items if "oil" in item["topics"]]
             for item in oil[:len(oil) // 4 + 1]:
                 item["topics"] = [topic for topic in item["topics"] if topic != "oil"]
