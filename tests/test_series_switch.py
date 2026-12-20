@@ -26,7 +26,8 @@ FIXTURES = Path(__file__).resolve().parents[1] / "web" / "src" / "forecast" / "f
 # Values put into the bundles that no other series holds: two daily Henry Hub prices, and a monthly forecast of it.
 DAILY, MONTHLY = ("3.1877", "3.0655"), "3.8722"
 REPORT = {"P1.page-1": "The Henry Hub spot price averages $3.8722 this year.", "P1.page-2": "Brent averages $70 a barrel.",
-          "P1.page-3": "It then rises to $3.8722 by winter."}
+          "P1.page-3": "Gas-fired plants then pay $3.8722/MMBtu by winter."}  # about generation, yet it holds the price
+NEWS = {"title": "Gas in April", "url": "https://www.eia.gov/a", "published_on": None, "summary": "It costs $3.8722."}
 
 
 def steo(files):
@@ -59,7 +60,8 @@ class SeriesCase(unittest.TestCase):
         (files / "report_2026_04.json").write_text(json.dumps(REPORT))
         write_cards(files, directory / "none")
         (files / "documents.json").write_text(json.dumps(
-            {"format": "new-documents/1", "collected_on": f"2026-04-0{len(version)}", "publishers": [], "from": version}))
+            {"format": "new-documents/1", "collected_on": f"2026-04-0{len(version)}", "publishers": [{"id": "eia_news", "documents": [NEWS]}],
+             "from": version}))
 
     def run_command(self, *arguments, registry=REGISTRY):
         said = io.StringIO()
@@ -100,12 +102,13 @@ class SwitchOffTests(SeriesCase):
         self.assertFalse(self.notice("RNGWHHD")["shown"])
 
     def test_an_outlook_series_leaves_its_own_file_the_cards_and_the_report_text_about_it(self):
-        self.assertEqual(self.everywhere(MONTHLY), ["NGHHUUS.json", "cards.json", "report_2026_04.json"])
+        self.assertEqual(self.everywhere(MONTHLY), ["NGHHUUS.json", "cards.json", "documents.json", "report_2026_04.json"])
         self.run_command("series", "off", "NGHHUUS")
         self.assertEqual([self.everywhere(value) for value in (MONTHLY, *DAILY)], [[], [], []])
         files = self.published()
         self.assertNotIn("NGHHUUS.json", files)
-        self.assertEqual(json.loads(files["report_2026_04.json"]), {"P1.page-2": REPORT["P1.page-2"]})
+        self.assertEqual(json.loads(files["report_2026_04.json"]), {})
+        self.assertEqual(json.loads(files["documents.json"])["publishers"][0]["documents"], [{**NEWS, "summary": None}])
         cards = json.loads(files["cards.json"])
         self.assertEqual(cards["withheld"], ["Henry Hub natural gas spot price"])
         self.assertNotIn("NGHHUUS", {card["series_id"] for card in cards["cards"]})
@@ -128,7 +131,7 @@ class SwitchOffTests(SeriesCase):
         self.run_command("series", "off", "RNGWHHD")
         self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
         renamed = self.pointer()["previous"]
-        self.assertIn('"from": "one"', self.published(renamed)["documents.json"])
+        self.assertEqual(json.loads(self.published(renamed)["documents.json"])["from"], "one")
         # Its 48 hours still count from when it was replaced, not from this command.
         self.assertEqual((self.forecasts / renamed).stat().st_mtime, 1_000)
 
@@ -163,7 +166,7 @@ class ItHoldsTests(SeriesCase):
         self.run_command("series", "off", "RNGWHHD")
         self.assertIn(DAILY[0], (self.root / "bundles/one/forecasts/NGHHUUS.json").read_text())
         self.run_command("rollback")
-        self.assertIn('"from": "one"', self.published()["documents.json"])
+        self.assertEqual(json.loads(self.published()["documents.json"])["from"], "one")
         self.assertEqual(self.everywhere(DAILY[0]), [])
 
     def test_neither_do_a_new_bundle_nor_a_start_with_an_empty_public_folder(self):
@@ -191,6 +194,18 @@ class ItHoldsTests(SeriesCase):
         (self.root / DECISIONS).mkdir()
         self.run_command("publish")
         self.assertEqual(self.everywhere(MONTHLY), [])
+
+
+class DamagedFileTests(SeriesCase):
+    def test_a_damaged_file_is_left_out_and_does_not_stop_the_switch(self):
+        files = self.root / "bundles/two/forecasts"
+        for name, damaged in (("index.json", '{"series": [{"label": "no id"}]}'), ("cards.json", '{"cards": [1]}'),
+                              ("documents.json", "[")):
+            (files / name).write_text(damaged)
+        said = self.run_command("series", "off", "RNGWHHD")
+        self.assertIn("cards.json cannot be read", said)
+        self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
+        self.assertTrue({"index.json", "cards.json", "documents.json"}.isdisjoint(self.published()))
 
 
 class RegistryTests(SeriesCase):
@@ -223,9 +238,9 @@ class RegistryTests(SeriesCase):
         self.run_command("publish", registry=self.registry(lambda e: None if e["id"] == "NGHHUUS" else e))
         self.assertEqual(self.everywhere(MONTHLY), [])
 
-    def test_report_text_is_published_only_for_series_that_may_be_quoted(self):
+    def test_no_report_text_is_published_while_a_series_may_not_be_quoted(self):
         self.run_command("publish", registry=self.registry(lambda e: {**e, "quote": e["id"] != "NGHHUUS"}))
-        self.assertEqual(list(json.loads(self.published()["report_2026_04.json"])), ["P1.page-2"])
+        self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
         self.assertIn("NGHHUUS.json", self.published())
 
     def test_a_card_offers_no_investigation_of_a_series_the_model_may_not_be_given(self):

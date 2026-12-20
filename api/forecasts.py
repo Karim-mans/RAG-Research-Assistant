@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from scripts.deploy.publish import FORECASTS, POINTER, is_public, pointed
 from scripts.forecasts.file_format import BUDGETS, problems_in_index
+from scripts.forecasts.series import SERIES
 
 
 class PublishedFiles:
@@ -36,7 +37,7 @@ class PublishedFiles:
 
 
 def forecast_freshness(directory: Path | None) -> dict:
-    """Read once per loaded bundle. A missing forecast index must not hide the publisher list."""
+    """Read once per loaded bundle, every series included (dates_shown leaves some out). A missing forecast index must not hide the publisher list."""
     unavailable = {"newest_edition": None, "latest_observation": None, "observed_through": {}}
     if directory is None:
         return unavailable
@@ -56,6 +57,13 @@ def forecast_freshness(directory: Path | None) -> dict:
         return unavailable
     return {"newest_edition": index["newest_edition"], "latest_observation": max(dates.values(), default=None),
             "observed_through": dates}
+
+
+def dates_shown(freshness: dict, allowed) -> dict:
+    """The dates for a visitor, and which series' observations are not shown."""
+    dates = {code: day for code, day in freshness["observed_through"].items() if allowed.shows_observations(code)}
+    return {**freshness, "latest_observation": max(dates.values(), default=None), "observed_through": dates,
+            "not_shown": [series.code for series in SERIES if not allowed.shows_observations(series.code)]}
 
 
 def mount_forecasts(app, published: PublishedFiles):

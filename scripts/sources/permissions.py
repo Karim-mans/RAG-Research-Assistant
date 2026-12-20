@@ -47,6 +47,12 @@ class Permissions:
         return bool(terms and terms.show and series_id not in self.off and getattr(terms, permission))
 
 
+    def shows_observations(self, series_id):
+        """Whether the latest observations in an outlook series' Explorer file may be shown."""
+        carried = [terms.id for terms in self.terms.values() if terms.explorer_series == series_id]
+        return self.may("show", series_id) and bool(carried) and all(self.may("show", each) for each in carried)
+
+
 def permissions(root=None, registry=REGISTRY):
     """The registry's terms and, where the bundles are served from `root`, the series switched off there."""
     terms = series_terms(registry)

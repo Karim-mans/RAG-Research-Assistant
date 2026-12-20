@@ -7,38 +7,38 @@ say about each series, its credit or that it is not shown.
 
 from datetime import date
 import json
-import re
 
 from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import dump
-from scripts.forecasts.selection import SELECTION
 
 NOTICES = "series.json"
+UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
 
 
 def permitted(files, allowed):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
     holds."""
-    data = {}
+    index, result = {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
             if not isinstance(content, dict):
                 raise ValueError("not an object")
-            data[name] = content
-        except (ValueError, RecursionError) as error:
-            print(f"{name} cannot be read, so it is not published: {error}", flush=True)
-    result = {}
-    unquoted = _unquoted(data, allowed)
-    for name, content in data.items():
-        if (kept := _kept(name, content, allowed, unquoted)) is not None:
-            result[name] = files[name] if kept == content else dump(kept).encode()
+            kept = _kept(name, content, allowed)
+            if name == "index.json":
+                _notices(index := kept, allowed)
+        except UNREADABLE as error:
+            print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
+            index = {} if name == "index.json" else index
+            continue
+        if kept is not None:
+            result[name] = raw if kept == content else dump(kept).encode()
     if result:
-        result[NOTICES] = dump(_notices(data.get("index.json", {}), allowed)).encode()
+        result[NOTICES] = dump(_notices(index, allowed)).encode()
     return result
 
 
-def _kept(name, content, allowed, unquoted):
+def _kept(name, content, allowed):
     """What may be shown of one file, or None for nothing."""
     if name == "index.json":
         return {**content, "series": [_without_hidden_day(entry, entry["id"], allowed) for entry in content["series"]]} \
@@ -46,26 +46,22 @@ def _kept(name, content, allowed, unquoted):
     if name == "cards.json":
         return _cards(content, allowed)
     if name.startswith("report_"):
-        return {ref: text for ref, text in content.items() if not unquoted(ref, text)}
+        return content if _may_quote(allowed) else {}
+    if name == "documents.json":
+        return content if _may_quote(allowed) else _without_summaries(content)
     code = name.removesuffix(".json")
     if code not in {series.code for series in SERIES}:
         return content
     if not allowed.may("show", code):
         return None
-    if content.get("latest_observations") and not _shows_observations(code, allowed):
+    if content.get("latest_observations") and not allowed.shows_observations(code):
         content = {**content, "latest_observations": []}
     return _without_hidden_day(content, code, allowed)
 
 
-def _shows_observations(code, allowed):
-    """Whether the latest observations in an outlook series' file may be shown."""
-    carried = [terms.id for terms in allowed.terms.values() if terms.explorer_series == code]
-    return allowed.may("show", code) and bool(carried) and all(allowed.may("show", each) for each in carried)
-
-
 def _without_hidden_day(entry, code, allowed):
     """An index entry or series file, with no last observation's day when its observations are not shown."""
-    if "updated" not in entry or _shows_observations(code, allowed):
+    if "updated" not in entry or allowed.shows_observations(code):
         return entry
     return {**entry, "updated": {**entry["updated"], "observed_through": None}}
 
@@ -86,17 +82,16 @@ def _cards(content, allowed):
     return {**content, "cards": kept, **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
-def _unquoted(data, allowed):
-    """Tells which report text is about a series that may not be quoted: a passage found for it, or one using its
-    words (a passage found for Brent can state Henry Hub too)."""
-    codes = [series.code for series in SERIES if not allowed.may("quote", series.code)]
-    refs = {passage["ref"] for code in codes for edition in data.get(f"{code}.json", {}).get("editions", ())
-            for passage in edition.get("passages", ())}
+def _without_summaries(content):
+    """The new documents' titles and links alone."""
+    return {**content, "publishers": [{**group, "documents": [{**each, "summary": None} for each in group["documents"]]}
+                                      for group in content["publishers"]]}
 
-    def unquoted(ref, text):
-        return ref in refs or any(all(re.search(word, str(text), re.IGNORECASE) for word in SELECTION[code].words)
-                                  for code in codes)
-    return unquoted
+
+def _may_quote(allowed):
+    """Whether EIA's own text may be published. It is withheld whole while any series may not be quoted: a passage found
+    for one series, or a news summary, can state another's figures in words no rule would catch."""
+    return all(allowed.may("quote", each) for each in {*allowed.terms, *(series.code for series in SERIES)})
 
 
 def _notices(index, allowed):
@@ -107,7 +102,7 @@ def _notices(index, allowed):
     for terms in allowed.terms.values():
         shown = allowed.may("show", terms.id)
         if terms.explorer_series:
-            shown = shown and _shows_observations(terms.explorer_series, allowed)
+            shown = shown and allowed.shows_observations(terms.explorer_series)
             day = updated.get(terms.explorer_series, {}).get("observed_through")
         else:
             day = released.get(updated.get(terms.id, {}).get("edition"))

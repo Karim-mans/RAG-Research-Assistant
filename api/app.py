@@ -40,6 +40,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
 from scripts.deploy.bundle import served_index
+from scripts.deploy.publish import FORECASTS
 from scripts.forecasts.investigation import KINDS, Change, NotInvestigable, prepare
 from scripts.gateway import metering
 from scripts.rag_assistant.graph import pipeline
@@ -61,7 +62,7 @@ from .limits import INVESTIGATIONS_PER_MINUTE, LOOKUPS_PER_MINUTE, MCP_CALLS, Da
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
-from .forecasts import PublishedFiles, forecast_freshness, mount_forecasts
+from .forecasts import PublishedFiles, dates_shown, forecast_freshness, mount_forecasts
 from .served_forecasts import Outdated, ServedForecasts
 from .sources import source_list
 from .spend import SpendCap, spend_meter
@@ -684,12 +685,14 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     if published:
         mount_forecasts(app, published)
-    forecast_dates = forecast_freshness(served_directory())
+    # From the bundle itself: the published copy may lack a series that is switched on again before the next restart.
+    forecast_dates = forecast_freshness(index.chroma.parent / FORECASTS if published else None)
 
     @app.get("/api/sources")
     def list_sources():
         last_run, collected = read_only_freshness(settings.event_store)
-        return {"sources": source_list(index, collected=collected), "last_run": last_run, **forecast_dates}
+        return {"sources": source_list(index, collected=collected), "last_run": last_run,
+                **dates_shown(forecast_dates, allowed())}
 
     def healthy():
         if not opening.acquire(blocking=False):

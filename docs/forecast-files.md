@@ -70,13 +70,13 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 `series on` puts the series back and `series status` lists them all. On the server, use `deploy/aws/site.sh series` (docs/aws.md).
 
 - **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
-- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations, and report text found for it or using its words. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
+- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
 - **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. The pages name what is not shown.
 - **Saved answers.** The API reads the decision on every request. It hides saved answers about a figure of a series that is off and refuses to investigate one; the nightly run writes no explanation for it.
 
 **A page that is already open** keeps what it has drawn until it next loads data or the visitor comes back to it (the window regains focus), when it finds its version gone and starts again on the new one. Nothing can reach a page that stays in view untouched, a screenshot or a copy someone saved. Browsers and the web server's answers are never reused without asking again (`Cache-Control: no-cache`).
 
-**What the switch does not cover.** It covers data series, not documents: the Research Assistant and the MCP search still read EIA's published reports and articles, which can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
+**What the switch does not cover.** It covers the data series the pages publish, not EIA's documents: the Research Assistant and the MCP search still read its reports and articles, so their answers, and a saved explanation of another series, can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
 
 ## Fixtures
 
