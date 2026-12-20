@@ -7,37 +7,46 @@ import { dayName, monthName } from "../chart/model";
 import { AccuracyPanel } from "../forecast/AccuracyPanel";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
-import { fetchForecastFile, type Load } from "../forecast/ForecastExplorerPage";
+import { isOff, notShown, readNotices } from "../forecast/notices";
 import type { ForecastIndex, ForecastSeriesFile, SeriesEdition } from "../forecast/types";
+import { usePublication, type Load } from "../publication";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 
 /** A series with the newest edition that holds it. */
 type Shown = { file: ForecastSeriesFile; edition: SeriesEdition };
 
+/** What the page shows, and the names of its series that were taken off the site. */
+type Read = { shown: Shown[]; off: string[] };
+
 /** The topic's series, in its order. One whose file is missing is left out; without the index there are none. */
-async function readSeries(topic: Topic, load: Load): Promise<Shown[]> {
-  const index = await load("index.json") as ForecastIndex;
+async function readSeries(topic: Topic, load: Load): Promise<Read> {
+  const [index, notices] = await Promise.all([load("index.json") as Promise<ForecastIndex>, readNotices(load)]);
   const read = await Promise.all(topic.series.map(async (id) => {
     const entry = index.series.find((s) => s.id === id);
-    const file = entry && await load(entry.file).catch(() => null) as ForecastSeriesFile | null;
+    if (!entry || isOff(notices, id)) return [];
+    const file = await load(entry.file).catch(() => null) as ForecastSeriesFile | null;
     const edition = file?.editions.find((e) => e.edition === file.updated.edition);
     return file && edition ? [{ file, edition }] : [];
   }));
-  return read.flat();
+  return { shown: read.flat(), off: notices.filter((n) => topic.series.includes(n.id) && !n.shown).map((n) => n.label) };
 }
 
-export function TopicPage({ topic, load = fetchForecastFile }: { topic: Topic; load?: Load }) {
-  const [shown, setShown] = useState<Shown[] | null>(null);
+export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load }) {
+  // Every file from one published version; a page whose version is gone reads them all again (publication.ts).
+  const published = usePublication();
+  const load = given ?? published.load;
+  const [read, setRead] = useState<Read | null>(null);
   useEffect(() => {
     let current = true;
-    setShown(null);
-    readSeries(topic, load).catch(() => []).then((series) => current && setShown(series));
+    setRead(null);
+    readSeries(topic, load).catch(() => ({ shown: [], off: [] })).then((series) => current && setRead(series));
     return () => { current = false; };
   }, [topic, load]);
 
-  if (!shown) return <TopicLayout topic={topic} charts={<p className="loading">Loading the forecast data…</p>} />;
-  if (!shown.length) return (
+  if (!read) return <TopicLayout topic={topic} charts={<p className="loading">Loading the forecast data…</p>} />;
+  const { shown, off } = read;
+  if (!shown.length && !off.length) return (
     <TopicLayout topic={topic} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>} />
   );
   return (
@@ -45,7 +54,8 @@ export function TopicPage({ topic, load = fetchForecastFile }: { topic: Topic; l
       topic={topic}
       charts={<>
         {shown.map((series) => <SeriesChart key={series.file.series.id} {...series} />)}
-        {shown.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
+        {off.map((label) => <p key={label} role="status">{notShown(label)}</p>)}
+        {shown.length + off.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
       </>}
       accuracy={shown.map(({ file }) => <SeriesAccuracy key={file.series.id} file={file} />)}
     />

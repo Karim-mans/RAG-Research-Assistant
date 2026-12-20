@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { useInvestigations, type Investigations } from "../forecast/investigations";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Value, YearlyChange } from "../forecast/types";
+import { SectionDate } from "../SectionDate";
+import { NotPublished, useFile, usePublication } from "../publication";
 import { Explanation } from "./Explanation";
 import "./latest.css";
 
@@ -19,28 +21,18 @@ export type Card = YearlyChange & {
   yearly_rule?: "mean" | "sum" | "december";
   chart: [Line, Line]; explorer: string; explanation_ref: string | null; investigation?: Investigation | null;
 };
-type Cards = { built_at: string; cards: Card[] };
+/** `withheld` names the series whose cards were left out because the series was taken off the site. */
+type Cards = { built_at: string; cards: Card[]; withheld?: string[] };
 type Document = { title: string; published_on: string | null; url: string; summary: string | null };
 type Documents = { collected_on: string; publishers: {
   id: string; publisher: string; credit: string; documents: Document[];
 }[] };
 
-function useFeed<T>(name: string, format: string, list: string, date: string) {
-  const [feed, setFeed] = useState<{ data: T } | "loading" | "missing" | "failed">("loading");
-  useEffect(() => {
-    const controller = new AbortController();
-    async function read() {
-      const response = await fetch("/api/forecasts/" + name, { signal: controller.signal });
-      if (response.status === 404) return setFeed("missing");
-      if (!response.ok) return setFeed("failed");
-      const data = await response.json();
-      if (data?.format !== format || !Array.isArray(data[list]) || typeof data[date] !== "string") return setFeed("failed");
-      setFeed({ data });
-    }
-    read().catch(() => { if (!controller.signal.aborted) setFeed("failed"); });
-    return () => controller.abort();
-  }, [name, format, list, date]);
-  return feed;
+function useFeed<T extends object>(name: string, format: string, list: keyof T, date: keyof T): { data: T } | "loading" | "missing" | "failed" {
+  const { data, error } = useFile<T & { format?: string }>(usePublication().load, name);
+  if (error) return error instanceof NotPublished ? "missing" : "failed";
+  if (data === undefined) return "loading";
+  return data?.format === format && Array.isArray(data[list]) && typeof data[date] === "string" ? { data } : "failed";
 }
 
 /** The number cards, biggest change first. Home shows the first few of the same feed. */
@@ -117,6 +109,10 @@ export function Move({ card, investigations, fresh }: { card: Card; investigatio
   );
 }
 
+export function Withheld({ names = [] }: { names?: string[] }) {
+  return names.length > 0 && <p role="status">Changes in these series are not shown on this site at present: {names.join(", ")}.</p>;
+}
+
 export function Status({ state, label }: { state: string; label: string }) {
   if (state === "loading") return <p role="status" className="loading">Loading {label}…</p>;
   if (state === "missing") return <p>No {label} are available for this release.</p>;
@@ -139,8 +135,9 @@ export function LatestPage() {
         <section id="moves">
           <h2>Forecast changes</h2>
           {typeof moves === "string" ? <Status state={moves} label="forecast changes" /> : <>
-            <p className="stamp">Updated {dayName(moves.data.built_at.slice(0, 10))} · {moves.data.built_at.slice(11, 16)} UTC</p>
-            {!moves.data.cards.length ? <p>No annual changes above 2% in this outlook.</p> :
+            <SectionDate section="forecast_changes" built={moves.data.built_at} />
+            <Withheld names={moves.data.withheld} />
+            {!moves.data.cards.length ? !moves.data.withheld && <p>No annual changes above 2% in this outlook.</p> :
               <div className="move-grid">{moves.data.cards.map(card =>
                 <Move key={card.id} card={card} investigations={investigations} fresh={card.new_today && moves.data.built_at.startsWith(today)} />
               )}</div>}
@@ -149,8 +146,10 @@ export function LatestPage() {
         <section id="documents">
           <h2>New documents</h2>
           {typeof docs === "string" ? <Status state={docs} label="new documents" /> : <>
-            <p className="stamp">{docs.data.publishers.length > 0 && docs.data.collected_on === today && <strong>New today</strong>}
-              Collected {dayName(docs.data.collected_on)}</p>
+            {docs.data.publishers.length > 0 && docs.data.collected_on === today &&
+              <p className="stamp"><strong>New today</strong></p>}
+            {/* The list is one night's arrivals, so the date of an empty one is not that of a change. */}
+            <SectionDate section="new_documents" built={docs.data.publishers.length ? docs.data.collected_on : null} />
             {!docs.data.publishers.length && <p>No new documents in this run.</p>}
             {docs.data.publishers.map(group => (
               <section className="document-publisher" key={group.id}>

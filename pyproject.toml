@@ -23,6 +23,7 @@ dependencies = [
     "numpy>=1.24,<3",
     "openai>=2,<3",
     "openpyxl>=3.1,<4",
+    "psutil>=7,<8",
     "pydantic>=2.7,<3",
     "pypdf>=6,<7",
     "pypdfium2>=5,<6",
@@ -41,7 +42,6 @@ dev = [
     "ipykernel>=7,<8",
     "ipython>=9,<10",
     "pandas>=2.1.4,<4",
-    "psutil>=7,<8",
 ]
 lint = ["ruff>=0.17.7,<0.18"]
 studio = ["langgraph-cli[inmem]>=0.4.43,<0.5"]

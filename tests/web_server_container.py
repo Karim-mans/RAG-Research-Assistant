@@ -15,7 +15,8 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = re.search(r"^FROM (caddy:\S+)", (ROOT / "deploy" / "proxy.Dockerfile").read_text(), re.M).group(1)
-FORECASTS = "/api/forecasts/"
+VERSION = "daily-20261220T033000Z-0123456789ab"
+FORECASTS = f"/api/forecasts/{VERSION}/"
 
 
 def docker(*args):
@@ -29,11 +30,17 @@ class WebServer(unittest.TestCase):
     def setUpClass(cls):
         cls.folder = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         cls.public = cls.folder / "public"
-        files = cls.public / "forecasts"
+        files = cls.public / "forecasts" / VERSION
         files.mkdir(parents=True)
+        (cls.public / "forecasts" / "current.json").write_text(json.dumps({"version": VERSION}))
+        # What a publish that is still copying, or was killed, has there.
+        (cls.public / "forecasts" / ".new").mkdir()
+        (cls.public / "forecasts" / ".new" / "index.json").write_text("private")
+        (cls.public / "forecasts" / "index.json").write_text("private")
         (cls.folder / "site").mkdir()
         (cls.folder / "site" / "index.html").write_text("<div id=root></div>")
-        for name in ("index.json", "cards.json", "documents.json", "NGHHUUS.json", "report_2026_03.json"):
+        for name in ("index.json", "cards.json", "documents.json", "series.json", "sections.json", "NGHHUUS.json",
+                     "report_2026_03.json"):
             (files / name).write_text(json.dumps({"file": name}))
         # Never put there by the publish step; here to show that the pattern refuses them even so.
         for name in ("manifest.json", "forecast-passages.json", "index.passages.sqlite3", "report_2026_13.json"):
@@ -74,18 +81,50 @@ class WebServer(unittest.TestCase):
 
 class WithoutApiTests(WebServer):
     def test_the_public_files_are_served_without_the_api(self):
-        for name in ("index.json", "cards.json", "documents.json", "NGHHUUS.json", "report_2026_03.json"):
+        for name in ("index.json", "cards.json", "documents.json", "series.json", "sections.json", "NGHHUUS.json",
+                     "report_2026_03.json"):
             status, headers, text = self.ask(FORECASTS + name)
             self.assertEqual((status, json.loads(text)), (200, {"file": name}))
             self.assertEqual(headers["Cache-Control"], "no-cache")
             self.assertEqual(headers["Content-Type"], "application/json")
             self.assertEqual(self.ask(FORECASTS + name, "HEAD")[0], 200)
 
+    def test_the_pointer_is_served_and_never_kept_by_a_browser(self):
+        status, headers, text = self.ask("/api/forecasts/current.json")
+        self.assertEqual((status, json.loads(text)), (200, {"version": VERSION}))
+        self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_the_status_of_the_last_run_is_served_afresh_and_only_at_its_own_address(self):
+        self.assertEqual(self.ask("/api/status.json")[0], 404)  # before the first nightly run
+        status_file = self.public / "status.json"
+        status_file.write_text('{"sections": {}}')
+        self.addCleanup(status_file.unlink)
+        for method in ("GET", "HEAD"):
+            status, headers, _ = self.ask("/api/status.json", method)
+            self.assertEqual((status, headers["Cache-Control"], headers["Content-Type"]),
+                             (200, "no-store", "application/json"))
+        self.assertEqual(json.loads(self.ask("/api/status.json")[2]), {"sections": {}})
+        self.assertEqual(self.ask("/api/forecasts/status.json")[0], 404)
+
+    def test_a_publication_made_while_the_server_runs_is_served_beside_the_one_before(self):
+        forecasts = self.public / "forecasts"
+        (forecasts / "next-1").mkdir()
+        (forecasts / "next-1" / "index.json").write_text('{"file": "next"}')
+        staged = forecasts / ".pointer"
+        staged.write_text('{"version": "next-1"}')
+        staged.replace(forecasts / "current.json")
+        self.assertEqual(json.loads(self.ask("/api/forecasts/current.json")[2]), {"version": "next-1"})
+        self.assertEqual(json.loads(self.ask("/api/forecasts/next-1/index.json")[2]), {"file": "next"})
+        self.assertEqual(json.loads(self.ask(FORECASTS + "index.json")[2]), {"file": "index.json"})
+        staged.write_text(json.dumps({"version": VERSION}))
+        staged.replace(forecasts / "current.json")
+
     def test_every_other_name_and_path_trick_is_not_found_with_or_without_the_nightly_run(self):
         tricks = ["manifest.json", "forecast-passages.json", "index.passages.sqlite3", "report_2026_13.json", "",
                   "nghhuus.json", "BREPUUS.json", "../eia.sqlite3", "%2e%2e/eia.sqlite3", "..%2feia.sqlite3",
                   "index.json/../../eia.sqlite3", "index.json%00", "index.json%0a", "./manifest.json",
-                  "../../../etc/passwd", "../paused"]
+                  "../../../etc/passwd", "../../paused", "../index.json", "../.new/index.json", "../%2enew/index.json",
+                  "../gone/index.json", "../current.json/index.json"]
         for running in (False, True):
             if running:
                 self.nightly_run()

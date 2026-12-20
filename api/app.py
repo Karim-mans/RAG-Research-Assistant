@@ -51,6 +51,7 @@ from scripts.rag_assistant.research_agent.utils.question_checks import feedback_
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import PUBLIC, named_index
 from scripts.retrieval.reader import Reader
+from scripts.sources.permissions import permissions
 
 from .answer import answer_view, cited_passage, listable, run_titles, shared_view
 from .config import Settings, from_environment
@@ -61,7 +62,7 @@ from .limits import INVESTIGATIONS_PER_MINUTE, LOOKUPS_PER_MINUTE, MCP_CALLS, Da
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
-from .forecasts import forecast_freshness, mount_forecasts
+from .forecasts import PublishedFiles, dates_shown, forecast_freshness, mount_forecasts
 from .served_forecasts import Outdated, ServedForecasts
 from .sources import source_list
 from .spend import SpendCap, spend_meter
@@ -75,6 +76,7 @@ FAILED = "Something went wrong while answering this question. Please try again l
 NO_SHARED_ANSWER = "No shared answer has this ID."
 NO_EXAMPLE = "No example answer is set."
 NO_PASSAGE = "This passage cannot be shown."
+NOT_SHOWN = "This data series is not shown on this site at present."
 FEEDBACK_FAILED = "Something went wrong while looking into this answer. The answer above is unchanged."
 NO_FEEDBACK = "Feedback can be given on a finished answer."
 FEEDBACK_GIVEN = "Feedback was already given on this answer."
@@ -187,10 +189,26 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     lookup_minute = MinuteLimit(LOOKUPS_PER_MINUTE)
     # The Explorer files the visitor sees, which every investigation must match (api/served_forecasts.py): the
     # published ones, else those beside the index.
-    forecast_dir = None
+    published = None
     if settings.bundle_root and "eia_steo" in index.publishers:
-        forecast_dir = (settings.public_dir or index.chroma.parent) / FORECASTS
-    served_forecasts = ServedForecasts(forecast_dir)
+        published = PublishedFiles(settings.public_dir, index.chroma.parent)
+    served_directory = published.directory if published else lambda: None
+    served_forecasts = ServedForecasts(served_directory)
+
+    def allowed():
+        """What may be done with each data series, read for each request: switching one off needs no restart."""
+        return permissions(settings.bundle_root)
+
+    def on_show(entry, series=None):
+        """Whether an answer may be shown: not one about the figures of a series taken off the site."""
+        series = series or allowed()
+        return entry.run is None or all(series.may("show", f["series_id"]) for f in entry.run.figures or ())
+
+    def stored(ask_id):
+        """A question's entry in the run store, or None if it has none or its answer may not be shown."""
+        entry = store.get(ask_id)
+        return entry if entry and on_show(entry) else None
+
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
                                archive_reading(mcp_index), lambda *call: mcp_call(*call))
@@ -364,7 +382,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.get("/api/investigations")
     def investigations():
         """Whether a forecast change can be investigated here, which the pages ask before they offer it."""
-        return {"available": forecast_dir is not None and (forecast_dir / "index.json").is_file()}
+        directory = served_directory()
+        return {"available": directory is not None and (directory / "index.json").is_file()}
 
     @app.post("/api/investigations", status_code=202)
     def investigate(body: ChangeRequest, request: Request):
@@ -393,6 +412,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                                       status_code=429, headers={"Retry-After": str(wait)})
         change = Change(body.series_id, body.target_period, body.kind, body.from_edition, body.to_edition)
         try:
+            if not allowed().may("model", change.series_id):
+                raise NotInvestigable(NOT_SHOWN)
             investigation = prepare_investigation(change)
             # Only a change the served Explorer files list, with the archive's figures: a partial night can leave
             # the archive ahead of the files the page shows.
@@ -476,7 +497,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @app.get("/api/runs/{ask_id}")
     def fetch(ask_id: str):
-        entry = store.get(ask_id)
+        entry = stored(ask_id)
         if entry is None:
             return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
         if entry.status == "running":
@@ -492,7 +513,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         A visitor who reconnects to a working run gets its steps so far and follows on; to a finished run, the answer.
         """
         channel = channels.get(ask_id)
-        if store.get(ask_id) is None:
+        if stored(ask_id) is None:
             return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
         return StreamingResponse(events(ask_id, channel), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -500,7 +521,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def events(ask_id, channel):
         for event in channel.follow() if channel else ():
             yield _sse("progress", event) if event else ": keep-alive\n\n"
-        entry = store.get(ask_id)
+        entry = stored(ask_id)
+        if entry is None:  # its series was taken off the site while it ran
+            yield _sse("end", {"status": "failed", "message": NOT_SHOWN})
+            return
         if entry.status != "finished":
             yield _sse("end", {"status": "failed", "message": failed_message(entry.error)})
             return
@@ -525,7 +549,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         Only a cited answer is shared: a refusal, a declined question, a citation failure, or a run still working
         or failed reads as not found, like an unknown ID.
         """
-        view = shared_view(store.get(ask_id))
+        view = shared_view(stored(ask_id))
         if view is None:
             return JSONResponse({"status": "not_found", "message": NO_SHARED_ANSWER}, status_code=404)
         return {"id": ask_id, **view}
@@ -533,7 +557,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.get("/api/runs/{ask_id}/citations/{ref}")
     def citation(ask_id: str, ref: str):
         """A passage the answer cited, for the citation viewer; the ref is only the request key."""
-        passage = cited_passage(store.get(ask_id), ref, index.publishers,
+        passage = cited_passage(stored(ask_id), ref, index.publishers,
                                 Reader(index.archive, index.keywords, index.publishers))
         if passage is None:
             return JSONResponse({"status": "not_found", "message": NO_PASSAGE}, status_code=404)
@@ -542,7 +566,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.post("/api/runs/{ask_id}/feedback", status_code=202)
     def give_feedback(ask_id: str, body: Reason, request: Request):
         """A thumbs-down with a reason: investigate the answer, and retry it once if the diagnosis allows."""
-        entry = store.get(ask_id)
+        entry = stored(ask_id)
         if entry is None:
             return JSONResponse({"status": "not_found", "message": "No question has this ID."}, status_code=404)
         # A declined or out-of-scope question was never answered, so there is nothing to investigate; one waiting for
@@ -645,7 +669,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         # Only the stage, a fixed vocabulary, leaves the API; the investigator's own text stays in the store.
         diagnosis = (entry["investigation"] or {}).get("diagnosis") or {}
         yield _sse("diagnosis", {"stage": diagnosis.get("stage"), "outcome": entry["outcome"]})
-        retry = store.get(entry["retry_id"]) if entry["outcome"] == "retried" else None
+        retry = stored(entry["retry_id"]) if entry["outcome"] == "retried" else None
         if retry:
             yield from _answer_events({**answer_view(retry.run), "id": retry.id})
         yield _sse("end", {"status": "finished", "outcome": entry["outcome"]})
@@ -654,18 +678,21 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def shared_list():
         """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
         (python -m api.shared remove): open to every visitor, capped or not."""
+        series = allowed()
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
                              **run_titles(entry.run)}
-                            for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
+                            for entry in store.listed(lambda e: listable(e) and on_show(e, series), SHARED_LIST_LENGTH)]}
 
-    if forecast_dir is not None:
-        mount_forecasts(app, forecast_dir)
-    forecast_dates = forecast_freshness(forecast_dir)
+    if published:
+        mount_forecasts(app, published)
+    # From the bundle itself: the published copy may lack a series that is switched on again before the next restart.
+    forecast_dates = forecast_freshness(index.chroma.parent / FORECASTS if published else None)
 
     @app.get("/api/sources")
     def list_sources():
         last_run, collected = read_only_freshness(settings.event_store)
-        return {"sources": source_list(index, collected=collected), "last_run": last_run, **forecast_dates}
+        return {"sources": source_list(index, collected=collected), "last_run": last_run,
+                **dates_shown(forecast_dates, allowed())}
 
     def healthy():
         if not opening.acquire(blocking=False):

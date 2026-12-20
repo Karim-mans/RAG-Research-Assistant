@@ -1,8 +1,8 @@
 import { useCallback, useState } from "react";
 import { CitationViewer } from "../CitationViewer";
 import { monthName } from "../chart/model";
+import type { Load } from "../publication";
 import type { Citation } from "../types";
-import type { Load } from "./ForecastExplorerPage";
 import type { SeriesEdition } from "./types";
 
 export function EditionReport({ edition, load }: { edition: SeriesEdition; load: Load }) {

@@ -57,7 +57,42 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 ## On the site
 
-The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` copies the served bundle's public files into the public folder, and the web server hands that folder out itself, so the pages work while the API is stopped. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. The Gas, Electricity and Renewables pages (`web/src/topic/`) read the same files: each series' newest edition and its accuracy. Without an index these pages say the forecast data is not available and their navigation tabs are hidden. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
+The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<version>/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` puts the served bundle's public files into the public folder, without the series that may not be shown (below), and the web server hands that folder out itself, so the pages work while the API is stopped. Each publication is complete in a folder named after its version before the small pointer `/api/forecasts/current.json` names it. A page reads the pointer once and takes every file from that version (`web/src/publication.ts`), so a switch or rollback never mixes two publications on one page. The current and the previous publication always stay, and any other for at least 48 hours after another took its place (except when a series is taken off). A page whose version is gone reads the pointer again and starts over. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. Without an index these pages say the forecast data is not available and their navigation tabs are hidden. The Gas, Electricity and Renewables pages (`web/src/topic/`) read the same files: each series' newest edition and its accuracy. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
+
+## Permissions and the off switch
+
+`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it.
+
+```bash
+uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
+```
+
+`series on` puts the series back and `series status` lists them all. On the server, use `deploy/aws/site.sh series` (docs/aws.md).
+
+- **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
+- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
+- **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. The pages name what is not shown.
+- **Saved answers.** The API reads the decision on every request. It hides saved answers about a figure of a series that is off and refuses to investigate one; the nightly run writes no explanation for it.
+
+**A page that is already open** keeps what it has drawn until it next loads data or the visitor comes back to it (the window regains focus), when it finds its version gone and starts again on the new one. Nothing can reach a page that stays in view untouched, a screenshot or a copy someone saved. Browsers and the web server's answers are never reused without asking again (`Cache-Control: no-cache`).
+
+**What the switch does not cover.** It covers the data series the pages publish, not EIA's documents: the Research Assistant and the MCP search still read its reports and articles, so their answers, and a saved explanation of another series, can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
+
+## When each section changed
+
+There is no one "updated" date for the site: each section gives its own (`web/src/SectionDate.tsx`), from two small files that `scripts/daily/sections.py` writes.
+
+- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
+- `/api/status.json` sits beside the publications, so no switch or rollback moves it: `{"format": "section-status/1", "sections": {"explorer": {"state", "checked_at", "changed_at"}, ...}}`. Every run writes it as it ends, whatever its result.
+
+| `state` | Meaning |
+|---|---|
+| `updated` | Its content changed. |
+| `nothing_new` | Its sources were read and nothing changed. |
+| `partly_updated` | One of its sources could not be read. |
+| `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index. The last good content stays. |
+
+`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, and the new documents on every other daily source. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
 
 ## Fixtures
 
@@ -66,7 +101,7 @@ The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`
 ## Latest changes number cards
 
 The nightly run writes `cards.json` after checking the series files and before hashing the staged directory.
-GET and HEAD use `/api/forecasts/cards.json`. Older releases without cards return 404. A quiet edition has an
+GET and HEAD use `/api/forecasts/<version>/cards.json`. Older releases without cards return 404. A quiet edition has an
 empty `cards` array. A failed write stops the switch. The standalone workbook export does not assign freshness.
 
 The `steo-cards/1` payload carries `built_at`, `newest_edition` and `cards`. The newest published edition is
@@ -84,7 +119,7 @@ The first build without a prior index is unbadged. An unchanged release date on 
 ## New documents
 
 The daily build writes `documents.json` in the same staged directory as the number cards, including when
-there are no STEO workbooks. GET and HEAD use `/api/forecasts/documents.json`. An older bundle may return 404.
+there are no STEO workbooks. GET and HEAD use `/api/forecasts/<version>/documents.json`. An older bundle may return 404.
 The Explorer availability probe still uses `index.json`. Document cards do not enable the Explorer.
 
 The `new-documents/1` payload names the run day in `collected_on` and groups `publishers` in registry order.

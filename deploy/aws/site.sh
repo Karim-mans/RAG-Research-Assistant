@@ -22,6 +22,13 @@
 #   deploy/aws/site.sh explanations-on let the nightly run prepare the Latest changes cards' explanations (paid, at
 #                                      most $0.25 per outlook edition); off until this is run
 #   deploy/aws/site.sh explanations-off stop preparing them; the rest of the nightly run is unchanged
+#   deploy/aws/site.sh series off|on|status [ID...]
+#                                      take data series off every page at once, put them back, or list them with their
+#                                      IDs; nothing restarts, and the decision holds until it is changed here
+#   deploy/aws/site.sh news-trial [plan|report]
+#                                      the news-attention trial: the request a night sends, or what each night got
+#   deploy/aws/site.sh news-trial-on   ask GDELT (free) at 01:30 UTC for seven nights; visitors see nothing of it
+#   deploy/aws/site.sh news-trial-off  stop asking; the record stays on the server
 #   deploy/aws/site.sh grow-disk       after the stack update that enlarged the data disk, make /data use the space
 #   deploy/aws/site.sh tunnel          open the private site at http://localhost:8080 until Ctrl-C
 #   deploy/aws/site.sh status          what is published, and the server's state
@@ -400,15 +407,41 @@ explanations() {  # explanations on|off: read by the next nightly run (deploy/aw
   echo "Prepared explanations are $1 from the next nightly run."
 }
 
+series() {  # series off|on|status [ID...]: see deploy/aws/server/series.sh
+  [[ "${1:-}" =~ ^(off|on|status)$ ]] || { echo "Usage: site.sh series off|on|status [ID...]" >&2; exit 2; }
+  [[ "$*" =~ ^[A-Za-z0-9_\ ]+$ ]] || { echo "A series ID has only letters, digits and underscores." >&2; exit 2; }
+  on_server "Data series $*" "bash /opt/rag/server/series.sh $*"
+}
+
+news_trial() {  # news_trial [plan|report]: neither asks GDELT anything.
+  [[ "${1:-report}" =~ ^(plan|report)$ ]] || { echo "Choose plan or report." >&2; exit 2; }
+  on_server "News-attention trial" "bash /opt/rag/server/news-trial.sh ${1:-report}"
+}
+
+news_trial_on() {
+  on_server "Switch on the news-attention trial" "cp /opt/rag/server/news-trial.service \
+    /opt/rag/server/news-trial.timer /etc/systemd/system/ && systemctl daemon-reload \
+    && systemctl enable --now news-trial.timer && systemctl list-timers news-trial.timer --no-pager"
+}
+
+news_trial_off() {
+  on_server "Switch off the news-attention trial" "systemctl disable --now news-trial.timer \
+    && systemctl stop news-trial.service"
+}
+
 case "${1:-}" in
   secrets|archive|bundle|images|restart|deploy|rollback|tunnel|status) load_outputs; "$@" ;;
   rollback-bundle) load_outputs; rollback_bundle ;;
   chroma) load_outputs; chroma ;;
   daily-run) load_outputs; shift; daily_run "$@" ;;
   daily-test-failure) load_outputs; daily_test_failure ;;
+  series) load_outputs; shift; series "$@" ;;
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;
+  news-trial) load_outputs; news_trial "${2:-}" ;;
+  news-trial-on) load_outputs; news_trial_on ;;
+  news-trial-off) load_outputs; news_trial_off ;;
   explanations-on) load_outputs; explanations on ;;
   explanations-off) load_outputs; explanations off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;

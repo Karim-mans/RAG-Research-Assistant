@@ -7,7 +7,7 @@ const PAUSED = /paused for the nightly update\. It should be back at about 05:05
 
 test.beforeEach(async ({ page }) => {
   if (process.env.SITE_URL) return;
-  await page.route(/\/api\/(?!forecasts\/)/, (route) => route.fulfill({ status: 503, json: {
+  await page.route(/\/api\/(?!forecasts\/|status\.json)/, (route) => route.fulfill({ status: 503, json: {
     status: "paused", message: "This part of the site is paused for the nightly update. It should be back at about 05:05 UTC." } }));
 });
 
@@ -33,7 +33,7 @@ test("the Explorer opens, changes series and edition, and says investigations ar
 test("Latest changes shows its cards and documents", async ({ page }) => {
   await page.goto("/latest");
   await expect(page.locator(".move").first().getByRole("group").first()).toBeVisible();
-  await expect(page.getByText(/^Collected/)).toBeVisible();
+  await expect(page.locator("#documents .section-date")).toContainText("Last change 8 April 2026");
   await expect(page.getByText(/^Loading/)).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });

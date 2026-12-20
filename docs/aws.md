@@ -137,6 +137,16 @@ deploy/aws/site.sh rollback-bundle
 
 The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back usually needs no download. After a failed `bundle`, the previous one recorded is still the last good one before it, which the server may have removed; it is then downloaded again from the bucket. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
 
+## Taking a data series off the site
+
+```bash
+deploy/aws/site.sh series off RNGWHHD
+```
+
+This takes a series off every published file at once, with no deploy, index change or restart, and works during the nightly run. `deploy/aws/site.sh series status` lists the series and their IDs, and `series on ID` puts one back. Wait for it to say that every publication was replaced. If switching a series off fails part-way, it takes all forecast files down, so the Explorer says they are unavailable until you run it again; only a command killed outright can leave old files shown, and the next publish (or running it again) fixes that. What it covers, and what a page already open keeps showing, is in [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
+
+The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it.
+
 ## Alerts when the site is down
 
 The server reports one healthy minute to CloudWatch for each minute the site answers its health check. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the site down while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
@@ -170,12 +180,13 @@ It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (no
 Each night at 03:30 UTC the server collects the daily sources into its own copy of the archive, rebuilds the indexes and serves the new public index if every check passes (`python -m scripts.daily`, run by `deploy/aws/server/daily.sh`). The server collects STEO and Ofgem workbooks and native PDF text. The Mac adds missing PDF tables from the archived files (docs/ingestion.md).
 
 - **Only part of the site works during the run.** Home, the Energy pages, the Forecast Explorer and Latest changes keep working, because the web server hands out their files itself. The Research Assistant, investigations, Shared Research and the MCP server say that they are paused and about when they are back: 95 minutes after the start (nights have taken 82 to 92). They come back once the API has loaded its index; the pages stay up meanwhile. The server has 2 GB of memory and the API uses most of it, so the API is stopped for the run, with 2 GB of extra swap on the data disk, and started again afterwards (Karim, 2026-12-15: try 2 GB first, upgrade to t4g.medium if a run fails).
-- **Forecast Explorer.** After the public index passes its checks, the forecasts step rebuilds the STEO values from archived workbooks. It writes checked JSON into the staged bundle and checks its digest again before activation. The manifest stays compatible with older API images. Every start of the site copies the served bundle's files to `/data/public`, where the web server reads them and the API checks investigations against them. Restart the site after a manual rollback. An older bundle without forecasts hides the Explorer's tab and the Energy menu. A missing workbook archive blocks replacement of an existing forecast bundle.
+- **Forecast Explorer.** After the public index passes its checks, the forecasts step rebuilds the STEO values from archived workbooks. It writes checked JSON into the staged bundle and checks its digest again before activation. The manifest stays compatible with older API images. The run then copies the served bundle's files to `/data/public`, where the web server reads them and the API checks investigations against them, and every start of the site does so too, which finishes a copy that was cut off. Pages already open keep the version they opened for at least 48 hours ([how](forecast-files.md#on-the-site)). Restart the site after a manual rollback. An older bundle without forecasts hides the Explorer's tab and the Energy menu. A missing workbook archive blocks replacement of an existing forecast bundle.
+- **Status of each section.** Whatever its result, a run ends by writing `/data/public/status.json`, from which the pages say whether each section was updated, had nothing new, was partly updated or failed. A killed run writes nothing, and the pages call a section late 36 hours after its last check ([how](forecast-files.md#when-each-section-changed)).
 - **Passage cache.** Keep `forecast-passages.json` beside the private archive. A compatible cache from the same archive avoids repeating the initial search. Without one, the first pass over 23 editions and six series could cost about $0.35. At the default cap this may take multiple nights. Each completed search is saved. When the cap stops the searches, the run ends as partial: the new index is served with the previous bundle's Explorer files, and the next night carries on from the saved searches. The server reads the existing Cohere parameter for reranking.
 - **Latest observations.** The run reads daily prices and weekly storage from EIA's data API, which is free but needs a key. Register at https://www.eia.gov/opendata/register.php (EIA emails the key), add it to the main checkout's `.env` as `EIA_API_KEY=...`, then run `deploy/aws/site.sh secrets`. The next run reads it; the site needs no restart. Without a stored key the run still updates everything else, ends as partial and emails that `EIA_API_KEY` is not set.
 - **Spend.** Query and document embeddings, reranking and summaries stop at `INGESTION_DAILY_CAP_USD`, $0.20 a day for the nightly run. Prepared explanations have a cap of their own, $0.25 for each STEO edition ([forecast files](forecast-files.md)), and are off until `deploy/aws/site.sh explanations-on` (`explanations-off` stops them; nothing else in the run changes). The night a new edition arrives, the run takes a few minutes longer while they are written.
 - **Growth limits.** Before anything is embedded, the run counts the passages that are new or changed since the served index. Above 5,000 it carries on and emails you; above 25,000, or 15,000 in one file, it stops as failed, names the largest files and spends nothing on embedding. An ordinary quarter's Ofgem files are about 12,000 passages and an outlook edition about 4,000. If the files do belong in the index, run once by hand with `deploy/aws/site.sh daily-run 1.00 allow-growth`; the spend cap still applies.
-- **A run that does not succeed emails you** through the same alert topic as the site-down alarm, with the step and the reason. A run killed before it could say why (137 is out of memory) still emails its exit status. A failed run leaves the previous index serving; a partial run (a source, the Explorer files or an explanation failed, the corpus grew a lot, or vector search lost one or two sampled passages) serves the new index and still emails.
+- **A run that does not succeed emails you** through the same alert topic as the site-down alarm, with the step and the reason. A run killed before it could say why (137 is out of memory) still emails its exit status, and the dashboard shows the step it was killed in with the time and memory of the steps before it ([usage](usage.md#what-each-step-took)). A failed run leaves the previous index serving; a partial run (a source, the Explorer files or an explanation failed, the corpus grew a lot, or vector search lost one or two sampled passages) serves the new index and still emails.
 - **No down email for the nightly stop.** While the run is going the heartbeat counts the site as healthy, so the `SiteDown` alarm stays quiet; a run that fails sends its own email.
 - **Deploys wait for the run.** A deploy, `bundle`, `restart` or rollback during the run is refused and changes nothing (the server answers with status 75); run it again once the run has ended and the site is back. A run that would start while a deploy is starting the site is skipped and emails you.
 - **BLS is left out of the nightly run** (paused by Karim, 2026-12-15) until its first real collection is approved. Its collector reads the monthly price indexes again, from BLS's data API, but no release text ([why](ingestion.md#collect-us-consumer-prices)). `PAUSED_SOURCES` in `scripts/daily/run.py` lists it. The archive keeps the CPI releases it has.
@@ -185,7 +196,7 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
   ```
   The next nightly run rebuilds the corpus and indexes from it.
 - **Disk.** At its peak a run needs about 24 GB on the data disk (vector store about 6 GB, corpus and keyword index about 2.4 GB, 7 archive copies about 3 GB, 2 GB of swap, two installed index bundles and the run's new one), so the disk is 40 GB (Karim, 2026-12-15: about $1.60 a month more than 20 GB).
-- **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before.
+- **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before. If the run is killed before it can do that, the next start does it (`deploy/aws/server/record-bundle.sh`).
 
 **Your steps, once the public index is live:**
 
@@ -215,6 +226,16 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
    deploy/aws/site.sh daily-on
    ```
    A replaced server does not keep this switch: run `daily-on` again on it.
+
+## News-attention trial
+
+For seven nights the server can ask GDELT, a free project that counts the world's news, how many articles mentioned oil. It decides whether GDELT is reliable enough to use ([what is asked and what is known so far](news-attention.md)). It runs at 01:30 UTC in a small container of its own, beside the running site: it holds no keys, reads no archive, costs nothing, and visitors see nothing of it. It ends before the 03:00 backup and the daily ingestion.
+
+```bash
+deploy/aws/site.sh news-trial plan
+```
+
+This shows the request a night would send, without sending it. `news-trial-on` starts the trial, `news-trial report` shows what each night got and, after the seventh, whether it passed (six usable nights of seven), and `news-trial-off` switches it off. A night the server was down is not counted: the trial runs until it has asked on seven nights. It then stops asking by itself. A replaced server does not keep the switch.
 
 ## Going public
 

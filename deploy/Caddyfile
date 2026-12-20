@@ -29,17 +29,32 @@
 
 	# The pages' data files, read from the public folder that the publish step fills (scripts/deploy/publish.py), so
 	# they are served while the API is stopped. That folder is all this server sees of the data disk, and only these
-	# forms of name are answered (scripts/deploy/publish.py lists the exact names).
+	# forms of name are answered (scripts/deploy/publish.py lists the exact names): the pointer, which is read afresh
+	# each time, and the files under the version it names. A version's name has no dot, so a copy still being made
+	# (.new) is never served.
 	handle_path /api/forecasts/* {
-		@public path_regexp ^/(index|cards|documents|[A-Z][A-Z0-9_]*|report_[0-9]{4}_(0[1-9]|1[0-2]))\.json$
+		root * /srv/public/forecasts
+		handle /current.json {
+			header Cache-Control no-store
+			file_server
+		}
+		@public path_regexp ^/[A-Za-z0-9-]+/(index|cards|documents|series|sections|[A-Z][A-Z0-9_]*|report_[0-9]{4}_(0[1-9]|1[0-2]))\.json$
 		handle @public {
-			root * /srv/public/forecasts
 			header Cache-Control no-cache
 			file_server
 		}
 		handle {
 			error 404
 		}
+	}
+
+	# How the last nightly run went for each section of the pages (scripts/daily/sections.py): one file beside the
+	# publications, since a rollback moves them and not it.
+	handle /api/status.json {
+		rewrite * /status.json
+		root * /srv/public
+		header Cache-Control no-store
+		file_server
 	}
 
 	# The API, and the MCP server it serves at /mcp (api/mcp.py); the page about that server, /mcp-server, is the site's.
