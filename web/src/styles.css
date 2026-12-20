@@ -22,29 +22,44 @@ button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor:
 .dashboard caption { text-align: left; padding: 0 0.75rem; }
 .dashboard .measurements td { white-space: nowrap; }
 /* The navigation bar: the site name on the left, the tabs on the right, the current tab underlined in the band blue.
-   Below 1180 px (the bar's width with every tab, plus room for a wider fallback font) the tabs sit behind the Menu
-   button and open as a full-width list. On a wide screen nothing in the bar wraps, so its height stays put while
-   fonts load and while the Explorer and Latest changes tabs appear. */
+   A menu's button looks like a tab with an arrow, and its list hangs below it. Below 1180 px the tabs sit behind the
+   Menu button and open as a full-width list, where a menu's pages open in place under its button. On a wide screen
+   nothing in the bar wraps, so its height stays put while fonts load and while the pages that need files appear. */
 .site-nav { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px;
             padding: 0 var(--gutter); background: var(--panel); border-bottom: 1px solid var(--rule);
             font-family: var(--font); }
 .site-name { padding: 12px 0; color: var(--ink); font-weight: 800; text-decoration: none; }
 .site-nav ul { display: flex; margin: 0; padding: 0; list-style: none; }
-.site-nav ul a { display: flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--ink);
-                 font-weight: 600; font-size: 15px; white-space: nowrap; text-decoration: none; border-bottom: 3px solid transparent; }
-.site-nav ul a[aria-current="page"] { border-bottom-color: var(--band); }
-.site-nav a:focus-visible, .menu-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.site-nav ul[hidden] { display: none; }
+.site-nav li a, .nav-group > button {
+  display: flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--ink);
+  font-weight: 600; font-size: 15px; white-space: nowrap; text-decoration: none; border-bottom: 3px solid transparent; }
+.nav-group { position: relative; }
+.nav-group > button { gap: 8px; background: none; border-width: 0 0 3px; border-radius: 0; }
+.nav-group > button::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0;
+                             transform: translateY(-2px) rotate(45deg); }
+.nav-group > button[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+.site-nav li [aria-current] { border-bottom-color: var(--band); }
+.site-nav a:focus-visible, .site-nav button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .menu-button { display: none; }
-@media (min-width: 1180px) { .site-name { white-space: nowrap; } }
+@media (min-width: 1180px) {
+  .site-name { white-space: nowrap; }
+  .nav-group > ul:not([hidden]) { position: absolute; top: 100%; left: 0; z-index: 5; display: block; min-width: 100%;
+                  padding: 8px; background: var(--panel); border: 1px solid var(--rule); border-radius: 2px;
+                  box-shadow: 0 8px 16px rgb(0 0 0 / 0.12); }
+  .nav-group:last-child > ul:not([hidden]) { left: auto; right: 0; } /* the last one would pass the screen's edge */
+}
 @media (max-width: 1179.98px) {
   .menu-button { display: block; min-height: 44px; padding: 0 16px; background: none; color: var(--ink);
                  border: 1px solid var(--rule); border-radius: 2px; font-weight: 600; }
-  .site-nav ul { display: none; }
-  .site-nav ul.open { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; display: block;
-                      padding: 8px var(--gutter); background: var(--panel); border-bottom: 1px solid var(--rule);
-                      box-shadow: 0 8px 16px rgb(0 0 0 / 0.12); }
-  .site-nav ul.open a { border-bottom: none; border-left: 3px solid transparent; }
-  .site-nav ul.open a[aria-current="page"] { border-left-color: var(--band); }
+  #site-tabs { display: none; }
+  #site-tabs.open { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; display: block;
+                    max-height: calc(100vh - 100%); overflow-y: auto;
+                    padding: 8px var(--gutter); background: var(--panel); border-bottom: 1px solid var(--rule);
+                    box-shadow: 0 8px 16px rgb(0 0 0 / 0.12); }
+  .site-nav li a, .nav-group > button { width: 100%; border-width: 0 0 0 3px; border-style: solid; border-color: transparent; }
+  .site-nav li [aria-current] { border-left-color: var(--band); }
+  .nav-group > ul:not([hidden]) { display: block; padding-left: 16px; }
 }
 
 .answer .checked-cell { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
