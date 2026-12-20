@@ -43,12 +43,12 @@ Every chart colour reaches at least 3:1 against both the page and a panel, the m
 
 - Spacing steps: 4, 8, 12, 16, 24, 32, 48 px. Page gutters `clamp(16px, 4vw, 40px)`; content up to 1240 px wide.
 - Corners: 2 px on buttons and panels (square, record-like); 999 px only on pills.
-- No shadows except the open mobile menu and dialogs.
+- No shadows except open menus and dialogs.
 - Touch targets at least 44 px; inputs 16 px so phones do not zoom.
 
 ## Components
 
-- **Navigation bar.** Site name on the left, tabs on the right; the current tab is marked with `aria-current="page"` and a 3 px `--band` underline. Below 1180 px the tabs collapse behind a "Menu" button that opens a full-width list; nothing in the bar wraps, so its height holds while fonts load and late tabs appear; the button carries `aria-expanded` and `aria-controls`, Escape closes the list and returns focus to the button, and choosing a tab closes it. Tabs for unfinished pages are not shown. The dashboard stays out of the navigation.
+- **Navigation bar.** Site name on the left, tabs on the right; the current tab is marked with `aria-current="page"` and a 3 px `--band` underline. Related pages share a menu (Energy, About): a button with `aria-expanded` and `aria-controls` that opens its list on a press, never on hover. Its button carries the underline when the current page is inside. One menu is open at a time; Escape closes it and returns focus to its button, and so do a press elsewhere, tabbing past its last page and choosing a page, without moving the focus. A menu is shown only once it has a page that works. Below 1180 px the tabs collapse behind a "Menu" button that opens a full-width list; nothing in the bar wraps, so its height holds while fonts load and late tabs appear; the button carries `aria-expanded` and `aria-controls`, Escape closes the list and returns focus to the button, and choosing a tab closes it; menus inside that list open in place, and the first Escape closes the menu, the second the list. Tabs for unfinished pages are not shown. The dashboard stays out of the navigation.
 - **Headline band.** Full-width `--band` field holding the page title and one-paragraph lede. One per page, at the top.
 - **Panel.** `--panel` ground, 1 px `--rule` border, 2 px corners, 16 px padding.
 - **Step list.** For a story told in order (the featured change): numbered buttons in a row on desktop, stacked on phones; the active step has a 1 px `--band` border (`--focus` at night).
@@ -96,7 +96,9 @@ The site's charts are built with [visx](https://airbnb.io/visx/) (`@visx/scale`,
 
 ## Pages and navigation
 
-Tab order: Home, Forecast Explorer, Latest changes, Research Assistant, Shared Research, Sources, How It Works, MCP.
+Tab order: Home, Energy (Gas, Electricity, Renewables), Forecast Explorer, Latest changes, Research Assistant, Shared Research, About (Sources, How It Works, MCP). Economy joins after Energy with its first page.
+
+The **topic pages** (`/gas`, `/electricity`, `/renewables`) share one layout (`web/src/topic/TopicLayout.tsx`): a sentence saying what the page answers, the charts, the briefing's items, news, forecast accuracy, then other outlets' headlines. A part with nothing to show takes no room. Each chart shows the newest outlook from the January of the year before it, credits EIA with the edition's date and opens the same view in the Forecast Explorer. Accuracy is the Explorer's own panel, one per series.
 
 The main page, at `/`, is a **Home page**: a featured change (chart and short story), the next three changes and an ask box that hands the question to the Research Assistant at `/ask`. The featured change is the first card of the Latest changes feed, the biggest move in the newest outlook, so it follows each edition by itself; where revised forecasts and newly recorded months both moved it, a line gives each part; where the feed names a saved explanation it shows at once, and a change without one offers a live investigation.
 
