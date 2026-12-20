@@ -12,7 +12,8 @@ function open(query: string, enabled = true, failed = false, file: unknown = ser
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     const answered = first?.(url);
     if (answered) return answered;
-    if (url.endsWith("index.json")) return Response.json(index, { headers: enabled ? { "X-Investigations": "follow-up" } : {} });
+    if (url.endsWith("index.json")) return Response.json(index);
+    if (url === "/api/investigations" && !options?.method) return Response.json({ available: enabled });
     if (url.endsWith("NGHHUUS.json")) return Response.json(file);
     if (url.endsWith("/investigations/saved")) return Response.json({ id: null });
     if (url.endsWith("/follow-up")) return followUp ? followUp() : Response.json({ message: "Daily limit reached." }, { status: 429 });
@@ -223,4 +224,22 @@ test("a terminal failure removes the resume shortcut", async () => {
   expect(await screen.findByText("Run stopped.")).toBeVisible();
   expect(screen.queryByText("Resume investigation")).toBeNull();
   expect(sessionStorage.length).toBe(0);
+});
+
+const paused = () => Response.json({ status: "paused",
+  message: "This part of the site is paused for the nightly update. It should be back at about 05:05 UTC." }, { status: 503 });
+
+test("during the nightly update the point keeps its figures and the investigation says it is paused", async () => {
+  const request = open("point=2026-04", true, false, series, null, url => url === "/api/investigations" ? paused() : undefined);
+  expect(await screen.findByText(/paused for the nightly update.*05:05 UTC/)).toHaveAttribute("role", "status");
+  expect(screen.getByLabelText("Edition")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
+  expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+});
+
+test("an investigation the nightly update interrupts says so and can be resumed", async () => {
+  open("point=2026-04", true, false, series, null, url => url.includes("/api/runs/") ? paused() : undefined);
+  await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));
+  expect(await screen.findByText(/paused for the nightly update/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Resume investigation" })).toBeEnabled();
 });

@@ -7,7 +7,7 @@ data/daily-runs/<version>.json. While the Mac has the archive checked out (scrip
 records the wait. Exits with status 1 if a step failed (the previous index keeps serving), 2 if another run holds
 the archive or a setting is missing, 3 if the run stopped at its spend cap (the previous index keeps serving), 4 if a
 check-out is stale (older than a day; reported, never broken). A partial run (a source, the Explorer files or an
-explanation failed, the new index served) alerts and exits 0.
+explanation failed, or vector search lost a passage or two; the new index served) alerts and exits 0.
 
 Set INGESTION_DAILY_CAP_USD to ingestion's daily spend cap in dollars (Karim set $0.20 on 2026-12-14). It has no
 default, so the run cannot spend without a limit; earlier runs the same day count against it.

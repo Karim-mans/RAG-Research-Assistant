@@ -8,10 +8,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# /srv/rag is the data volume: index bundles, the private archive, saved runs. Owned by the app's user so a new
-# named volume starts writable.
+# /srv/rag is the data volume: index bundles, the private archive, saved runs. /srv/public holds the files the web
+# server hands out. Owned by the app's user so a new named volume starts writable.
 RUN useradd --create-home --uid 1000 rag \
-    && install -d -o rag -g rag /srv/rag /srv/rag/index /srv/rag/archive /srv/rag/runs
+    && install -d -o rag -g rag /srv/rag /srv/rag/index /srv/rag/archive /srv/rag/runs /srv/public
 
 # Torch is only for PDF table extraction, which runs on the Mac, so it is left out of this image.
 COPY pyproject.toml uv.lock ./

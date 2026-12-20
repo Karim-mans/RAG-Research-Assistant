@@ -329,15 +329,15 @@
       "id": "bls",
       "public_index": true,
       "licence": "Public domain",
-      "credit": "Source: U.S. Bureau of Labor Statistics",
+      "credit": "Source: U.S. Bureau of Labor Statistics. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
       "series_ids": ["CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E"],
       "publisher": "US Bureau of Labor Statistics",
       "source_type": "Statistical releases",
-      "coverage": "US CPI-U, release commentary and item-level inflation indexes.",
+      "coverage": "US CPI-U monthly indexes: all items, energy, and all items less food and energy. CPI release text through October 2026.",
       "pilot_use": "Archived BLS releases and numeric series",
-      "archive_coverage": "CPI news archive lists January 2025 and earlier releases. October 2025 contains missing data due to the funding lapse.",
+      "archive_coverage": "CPI releases published January 2025 to November 2026; their text is no longer collected. Indexes from January 2024. October 2025 was never published, due to the funding lapse.",
       "publication_and_updates": "Keep the release timestamp and reference month separate. The series API returns current observations. Retain missing observations as missing.",
-      "public_use": "BLS generally permits public reuse of its material. Credit BLS and keep applicable third-party notices.",
+      "public_use": "BLS material is in the public domain. Credit BLS and keep applicable third-party notices. The API terms require the statement in the credit line.",
       "terms_url": "https://www.bls.gov/opub/copyright-information.htm",
       "access": [
         {
@@ -345,16 +345,16 @@
           "format": "RSS",
           "url": "https://www.bls.gov/feed/cpi.rss",
           "authentication": "No key",
-          "verification": "Publisher-listed feed. Local GET 403",
-          "usage": "Official BLS CPI RSS. Check access from the deployment host before making it a dependency."
+          "verification": "Local GET 403, again on 2026-12-19",
+          "usage": "Not collected: bls.gov refuses this client."
         },
         {
           "role": "Backfill",
           "format": "HTML",
           "url": "https://www.bls.gov/bls/news-release/cpi.htm",
           "authentication": "No key",
-          "verification": "Archive verified online. Local GET 403",
-          "usage": "Use permanent release links. The latest-release URL is overwritten each month."
+          "verification": "Archive verified online. Local GET 403, again on 2026-12-19",
+          "usage": "Not collected: bls.gov refuses this client. Use permanent release links to cite a release."
         },
         {
           "role": "Download archived releases",
@@ -362,14 +362,14 @@
           "url": "https://fraser.stlouisfed.org/title/consumer-price-index-6838?browse=2020s",
           "authentication": "No key",
           "verification": "Downloaded 22 BLS-issued PDFs from the St. Louis Fed archive and matched their issue dates to BLS.",
-          "usage": "Keep the BLS release URL, the FRASER file URL and the original PDF together."
+          "usage": "No longer collected: FRASER's terms of use forbid bots and scrapers (https://fraser.stlouisfed.org/terms-of-use, read 2026-12-19)."
         },
         {
           "role": "Check figures",
           "format": "JSON API",
           "url": "https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0",
-          "authentication": "No key for tested request",
-          "verification": "Direct GET 200, REQUEST_SUCCEEDED",
+          "authentication": "No key, up to 25 requests a day",
+          "verification": "Direct GET 200, REQUEST_SUCCEEDED, again on 2026-12-19",
           "usage": "Pass startyear and endyear for the requested period. CUUR0000SA0 is the US city average all-items CPI-U index, unadjusted. It is an index level. A year-on-year rate requires comparable observations."
         }
       ]
