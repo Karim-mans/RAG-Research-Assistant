@@ -1,0 +1,260 @@
+"""The server's scripts together (deploy/aws/server: start.sh, daily.sh, heartbeat.sh) against a fake `docker`, `aws`,
+`curl` and `systemctl`: a nightly run, a deploy, a new bundle and an API that will not start all leave the web server
+up, and the heartbeat says what is wrong. Nothing reaches AWS or starts a container; what the web server itself answers
+with the API stopped is checked in tests/web_server_container.py."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
+SERVER = DEPLOY / "aws" / "server"
+LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
+# Parameters are files under $FAKE/parameters; one that was never set reads as empty.
+FAKE_AWS = LOGGER + r'''
+arg() { local want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
+name=$(arg --name "$@")
+case "$1 $2" in
+  "ssm get-parameter") cat "$FAKE/parameters/${name##*/}" 2>/dev/null || echo value ;;
+  "ssm put-parameter") arg --value "$@" > "$FAKE/parameters/${name##*/}" ;;
+  "ssm get-parameters") [[ "$*" == *site-domain* ]] && echo None || echo ;;
+esac
+exit 0
+'''
+# A running container is a file $FAKE/running/SERVICE holding its image; every start and stop of one goes to
+# $FAKE/containers. `up` with no service named starts both, the API first. $FAKE/api-broken: the API never gets healthy.
+# $FAKE/proxy-broken: the web server does not start. `compose run` does to the disk what the command in it would.
+FAKE_DOCKER = LOGGER + r'''
+event() { echo "$*" >> "$FAKE/containers"; }
+start() {  # start SERVICE IMAGE FORCED
+  if [ -e "$FAKE/running/$1" ] && [ "$(cat "$FAKE/running/$1")" = "$2" ] && [ -z "$3" ]; then return; fi
+  event "start $1"
+  echo "$2" > "$FAKE/running/$1"
+}
+[ "$1" = login ] && cat > /dev/null
+[ "$1" = compose ] || exit 0
+command=$2; shift 2
+case "$command" in
+  stop|down|restart|rm)
+    [ $# -gt 0 ] || set -- api proxy
+    for service in "$@"; do event "$command $service"; rm -f "$FAKE/running/$service"; done ;;
+  up)
+    forced=; services=
+    while [ $# -gt 0 ]; do
+      case "$1" in --wait-timeout) shift ;; --force-recreate) forced=yes ;; -*) ;; *) services="$services $1" ;; esac
+      shift
+    done
+    for service in ${services:-api proxy}; do
+      if [ "$service" = api ]; then
+        if [ -e "$FAKE/api-broken" ]; then event "fail api"; rm -f "$FAKE/running/api"; exit 1; fi
+        start api "$RAG_API_IMAGE" "$forced"
+      elif [ -e "$FAKE/proxy-broken" ]; then event "fail proxy"; rm -f "$FAKE/running/proxy"; exit 1
+      else
+        start proxy "$RAG_PROXY_IMAGE" "$forced"
+      fi
+    done ;;
+  run)
+    serve() { mkdir -p "$RAG_DATA/index/bundles/$1"; ln -sfn "bundles/$1" "$RAG_DATA/index/current"; }
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        switch|install) serve "$2" ;;
+        publish)
+          version=$(basename "$(readlink "$RAG_DATA/index/current")")
+          mkdir -p "$RAG_PUBLIC/forecasts/$version"
+          echo '{}' > "$RAG_PUBLIC/forecasts/$version/index.json"
+          printf '{"version": "%s", "previous": null}' "$version" > "$RAG_PUBLIC/forecasts/current.json" ;;
+        scripts.daily) [ ! -e "$FAKE/night-bundle" ] || serve "$(cat "$FAKE/night-bundle")" ;;
+      esac
+      shift
+    done ;;
+esac
+exit 0
+'''
+# The web server: nothing answers without it; it serves the page and the public files, and passes the health check on.
+FAKE_CURL = LOGGER + r'''
+path=/${*: -1}; path=/${path#*://*/}
+[ -e "$FAKE/running/proxy" ] || { printf 000; exit 7; }
+case "$path" in
+  /api/health) [ -e "$FAKE/running/api" ] && printf 200 || printf 502 ;;
+  /api/forecasts/*) [ -s "$RAG_PUBLIC/forecasts/${path#/api/forecasts/}" ] && printf 200 || printf 404 ;;
+  /) [ -e "$FAKE/page-broken" ] && printf 404 || printf 200 ;;
+esac
+'''
+# `systemctl restart rag-assistant` is the start script, as on the server.
+FAKE_SYSTEMCTL = LOGGER + '[ "$*" != "restart rag-assistant" ] || exec bash "$SERVER/start.sh"\n'
+FAKE_INSTALL = '#!/bin/bash\nfor path in "$@"; do case "$path" in /*) mkdir -p "$path" ;; esac; done\n'
+
+
+class ServerTest(unittest.TestCase):
+    """A server already serving images "one" with bundle "v1"."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fake, self.data = self.root / "fake", self.root / "data"
+        self.public = self.data / "public"
+        for folder in ("bin", "parameters", "running"):
+            (self.fake / folder).mkdir(parents=True)
+        for folder in ("chroma", "archive", "store"):
+            (self.data / folder).mkdir(parents=True)
+        (self.data / "archive" / "eia.sqlite3").write_text("archive")
+        tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER, "curl": FAKE_CURL, "systemctl": FAKE_SYSTEMCTL,
+                 "install": FAKE_INSTALL}
+        for name in ("cp", "chown", "flock", "swapon", "swapoff", "fallocate", "mkswap"):
+            tools[name] = LOGGER
+        for name, text in tools.items():
+            (self.fake / "bin" / name).write_text(text)
+            (self.fake / "bin" / name).chmod(0o755)
+        self.publish(images="one", bundle="v1")
+        result = self.script("start.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.containers()  # what follows starts from here
+
+    def publish(self, *, images=None, bundle=None):
+        """What site.sh names in Parameter Store before it restarts the site."""
+        for name, value in (("image-tag", images), ("bundle-version", bundle)):
+            if value:
+                (self.fake / "parameters" / name).write_text(value + "\n")
+
+    def script(self, name):
+        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
+               "SERVER": str(SERVER), "RAG_BUCKET": "b", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
+               "RAG_PROXY_REPOSITORY": "r/proxy", "RAG_SITE_DATA": str(self.data), "RAG_DAILY_DATA": str(self.data),
+               "RAG_PUBLIC": str(self.public), "RAG_SITE_DOMAIN_FILE": str(self.root / "site-domain"),
+               "RAG_DAILY_PID_FILE": str(self.root / "daily.pid"), "RAG_DAILY_LOCK": str(self.root / "daily.lock")}
+        return subprocess.run(["bash", str(SERVER / name)], env=env, capture_output=True, text=True, timeout=60,
+                              check=False)
+
+    def containers(self):
+        """The starts and stops of containers since the last call."""
+        log = self.fake / "containers"
+        events = log.read_text().splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return events
+
+    def running(self):
+        return {path.name: path.read_text().strip() for path in (self.fake / "running").iterdir()}
+
+    def healthy_minutes(self):
+        """How many healthy minutes one heartbeat reports."""
+        log = self.fake / "log"
+        log.unlink(missing_ok=True)
+        result = self.script("heartbeat.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return sum(line.startswith("aws cloudwatch put-metric-data") for line in log.read_text().splitlines())
+
+    def assert_failed_not_paused(self):
+        """Visitors get the error, not a promised return, and the alarm hears nothing."""
+        self.assertFalse((self.public / "paused").exists())
+        self.assertEqual(self.healthy_minutes(), 0)
+
+    def break_the_api(self, broken=True):
+        flag = self.fake / "api-broken"
+        if broken:
+            flag.touch()
+        else:
+            flag.unlink()
+
+
+class StartTests(ServerTest):
+    def test_a_new_bundle_recreates_only_the_api(self):
+        self.publish(bundle="v2")
+        result = self.script("start.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.containers(), ["stop api", "start api"])
+
+    def test_the_web_server_starts_while_the_api_does_not(self):
+        (self.fake / "running" / "api").unlink()
+        (self.fake / "running" / "proxy").unlink()
+        self.break_the_api()
+        self.assertNotEqual(self.script("start.sh").returncode, 0)
+        self.assertEqual(self.running(), {"proxy": "r/proxy:one"})
+
+    def test_compose_itself_does_not_make_the_web_server_wait_for_the_api(self):
+        services = yaml.safe_load((DEPLOY / "compose.yaml").read_text())["services"]
+        self.assertNotIn("depends_on", services["proxy"])
+
+    def test_a_web_server_that_will_not_start_fails_the_start_but_not_the_new_bundle_s_api(self):
+        # A retry finds the bundle already switched, so it would leave an API still on the old one as it is.
+        (self.fake / "proxy-broken").touch()
+        self.publish(bundle="v2")
+        self.assertNotEqual(self.script("start.sh").returncode, 0)
+        self.assertEqual(self.containers(), ["stop api", "fail proxy", "start api"])
+
+    def test_an_api_that_will_not_start_leaves_the_web_server_up_and_the_next_start_recovers(self):
+        for change, undo in (({"images": "two"}, {"images": "one"}), ({"bundle": "v2"}, {"bundle": "v1"})):
+            with self.subTest(change=change):
+                self.publish(**change)  # a deploy or a new bundle
+                self.break_the_api()
+                self.assertNotEqual(self.script("start.sh").returncode, 0)
+                self.assertIn("proxy", self.running())
+                self.assert_failed_not_paused()
+                self.publish(**undo)  # the rollback, whose API will not start either
+                self.assertNotEqual(self.script("start.sh").returncode, 0)
+                self.assertEqual(self.running(), {"proxy": "r/proxy:one"})
+                self.assert_failed_not_paused()
+                self.break_the_api(False)
+                self.assertEqual(self.script("start.sh").returncode, 0)
+                self.assertEqual(self.running(), {"api": "r/api:one", "proxy": "r/proxy:one"})
+                self.assertEqual(json.loads((self.public / "forecasts" / "current.json").read_text())["version"], "v1")
+                self.assertNotIn("stop proxy", self.containers())
+                self.assertEqual(self.healthy_minutes(), 1)
+
+
+class NightlyRunTests(ServerTest):
+    def test_a_nightly_run_that_switches_the_bundle_stops_and_starts_only_the_api(self):
+        (self.fake / "night-bundle").write_text("v2")
+        result = self.script("daily.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.containers(), ["stop api", "start api"])
+        self.assertEqual(json.loads((self.public / "forecasts" / "current.json").read_text())["version"], "v2")
+
+    def test_an_api_that_will_not_start_after_the_run_leaves_the_web_server_up_and_the_pause_over(self):
+        self.break_the_api()
+        self.script("daily.sh")
+        self.assertEqual(self.containers(), ["stop api", "fail api"])
+        self.assertEqual(self.running(), {"proxy": "r/proxy:one"})
+        self.assert_failed_not_paused()
+
+
+class HeartbeatDuringTheRunTests(ServerTest):
+    """The API is stopped on purpose, so the heartbeat asks for what should still be there."""
+
+    def setUp(self):
+        super().setUp()
+        (self.fake / "running" / "api").unlink()
+        (self.root / "daily.pid").write_text(f"{os.getpid()}\n")
+
+    def test_the_minute_counts_while_the_pages_are_served(self):
+        self.assertEqual(self.healthy_minutes(), 1)
+        (self.root / "daily.pid").write_text(f"{os.getpid()} restarting\n")
+        self.assertEqual(self.healthy_minutes(), 1)
+
+    def test_a_dead_web_server_is_not_counted(self):
+        (self.fake / "running" / "proxy").unlink()
+        self.assertEqual(self.healthy_minutes(), 0)
+
+    def test_a_page_that_is_not_served_is_not_counted(self):
+        (self.fake / "page-broken").touch()
+        self.assertEqual(self.healthy_minutes(), 0)
+
+    def test_a_missing_data_file_is_not_counted(self):
+        index = self.public / "forecasts" / "v1" / "index.json"
+        index.rename(index.with_name("cards.json"))
+        self.assertEqual(self.healthy_minutes(), 0)
+        index.parent.rename(self.public / "forecasts" / "gone")
+        self.assertEqual(self.healthy_minutes(), 0)
+        (self.public / "forecasts" / "current.json").unlink()
+        self.assertEqual(self.healthy_minutes(), 0)
+
+    def test_a_bundle_with_no_forecast_files_still_counts(self):
+        (self.public / "forecasts" / "v1" / "index.json").unlink()
+        self.assertEqual(self.healthy_minutes(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

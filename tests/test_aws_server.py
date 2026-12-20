@@ -1,6 +1,6 @@
-"""While the daily run is going (deploy/aws/server/daily.sh), the site is stopped on purpose: the heartbeat counts it
-healthy so the SiteDown alarm stays quiet, and neither a restart sent from the Mac or GitHub nor a retried start
-brings the API up beside the run. Against a fake `aws`, `curl` and `systemctl`; nothing reaches AWS."""
+"""While the daily run is going (deploy/aws/server/daily.sh), the API is stopped on purpose: neither a restart sent from
+the Mac or GitHub nor a retried start brings it up beside the run, and the heartbeat leaves the run's pause alone (what
+it counts then is in tests/test_aws_start.py). Against a fake `aws`, `curl` and `systemctl`; nothing reaches AWS."""
 
 import os
 from pathlib import Path
@@ -57,7 +57,7 @@ class DailyRunGuardTests(unittest.TestCase):
     def run_bash(self, *args):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_DAILY_PID_FILE": str(self.pid_file), "RAG_SITE_DOMAIN_FILE": str(self.root / "no-domain"),
-               "RAG_PAUSED_FILE": str(self.root / "paused"),
+               "RAG_PUBLIC": str(self.root),
                "RAG_BUCKET": "b", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
                "RAG_PROXY_REPOSITORY": "r/proxy"}
         return subprocess.run(["bash", *args], env=env, capture_output=True, text=True, timeout=60, check=False)
@@ -68,16 +68,6 @@ class DailyRunGuardTests(unittest.TestCase):
 
     def metrics(self):
         return [line for line in self.log() if line.startswith("aws cloudwatch put-metric-data")]
-
-    def test_the_heartbeat_counts_the_site_healthy_while_the_daily_run_has_stopped_it(self):
-        self.daily_run_going()
-        self.assertEqual(self.run_bash(str(SERVER / "heartbeat.sh")).returncode, 0)
-        self.assertEqual(len(self.metrics()), 1)
-
-    def test_the_heartbeat_still_counts_the_site_healthy_while_the_run_restarts_it(self):
-        self.pid_file.write_text(f"{os.getpid()} restarting\n")
-        self.assertEqual(self.run_bash(str(SERVER / "heartbeat.sh")).returncode, 0)
-        self.assertEqual(len(self.metrics()), 1)
 
     def test_a_site_that_is_down_with_no_daily_run_is_not_counted(self):
         self.daily_run_ended()
