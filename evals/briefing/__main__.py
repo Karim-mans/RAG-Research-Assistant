@@ -11,10 +11,14 @@ from pathlib import Path
 import sys
 
 from evals.benchmarks.cases import ROOT, open_catalog
+from scripts.daily.run import DAILY_SOURCES, PAUSED_SOURCES
 
 from .checks import check_days, check_split
+from .coverage import coverage_groups
 from .reference import (
     HERE, approve, changed_files, current_version, load_development, read_days, record_version)
+
+NIGHTLY = set(DAILY_SOURCES) - set(PAUSED_SOURCES)
 
 
 def main(argv=None, folder=HERE):
@@ -32,7 +36,9 @@ def main(argv=None, folder=HERE):
         # The held-out days are only hashed here, so everyday work never reads them.
         number = current_version(folder)["version"]
         problems = [f"{name} differs from version {number}" for name in changed_files(folder)]
-        problems = problems or _archive_problems({"development": load_development(folder)[0]}, args.archive)
+        if not problems:
+            parts = {"development": load_development(folder)[0]}
+            problems = _archive_problems(parts, args.archive)
     if problems:
         print("\n".join(problems))
         return 1
@@ -40,6 +46,10 @@ def main(argv=None, folder=HERE):
         record_version(args.record, folder)
     if args.approve:
         approve(args.approve, folder)
+    for part, days in parts.items():
+        overall, archive, production = (len(group) for group in coverage_groups(days, NIGHTLY).values())
+        print(f"{part}: {overall} required entries, {archive} held by the archive, "
+              f"{production} from sources collected nightly")
     version = current_version(folder)
     checked = f"checked by {version['checked_by']}" if version["checked_by"] else "not checked by anyone yet"
     print(f"The lists hold: version {version['version']}, {checked}, fingerprint {version['fingerprint']}")

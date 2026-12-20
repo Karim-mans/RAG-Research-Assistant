@@ -11,26 +11,54 @@
         {
           "id": "us-gas-withdrawal",
           "topic": "gas",
+          "required": true,
           "what": "US gas stocks fell by 321 billion cubic feet in the week ending 24 January 2025, the fourth-largest weekly withdrawal reported, leaving stocks 4% below the five-year average.",
           "reason": "A storage surprise: stocks went from above to below normal within one winter.",
+          "facts": [
+            {
+              "fact": "US gas stocks fell by 321 billion cubic feet in the week ending 24 January 2025.",
+              "quote": "During the week ending January 24, 2025, stocks fell by 321 billion cubic feet (Bcf)"
+            },
+            {
+              "fact": "It was the fourth-largest weekly withdrawal reported.",
+              "quote": "resulting in the fourth-largest reported weekly withdrawal from natural gas storage in the Lower 48 states"
+            },
+            {
+              "fact": "Stocks were left 4% below the five-year average.",
+              "quote": "U.S. natural gas inventories are now 4% below their previous five-year average"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Today in Energy",
+            "reporting": "official",
             "title": "Recent cold snap results in fourth-largest withdrawal from underground natural gas storage",
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=64524",
             "published_on": "2025-02-10",
             "held": true,
+            "source": "eia_news",
             "document_id": "eia_news:64524",
-            "quote": "stocks fell by 321 billion cubic feet (Bcf), which was nearly 70% more than the five-year (2020–24) average withdrawal",
             "availability": "estimated"
           }
         },
         {
           "id": "ttf-two-year-high",
           "topic": "gas",
+          "required": true,
           "what": "European gas (TTF) rose to about 58 euros per MWh, its highest in two years.",
           "reason": "The main European gas price move of the winter, with storage emptying fast.",
+          "facts": [
+            {
+              "fact": "TTF gas rose to about 58 euros per MWh.",
+              "quote": "Futures at the TTF hub in the Netherlands rose 4% to €58 per megawatt-hour"
+            },
+            {
+              "fact": "That was its highest in two years.",
+              "quote": "after natural gas prices surged to their highest level in two years"
+            }
+          ],
           "evidence": {
             "publisher": "RBC-Ukraine, citing Bloomberg",
+            "reporting": "secondary",
             "title": "European gas prices rise to two-year high",
             "url": "https://newsukraine.rbc.ua/news/in-europe-gas-prices-hit-two-year-high-1739200136.html",
             "published_on": "2025-02-10",
@@ -42,16 +70,29 @@
         {
           "id": "german-solar-tender",
           "topic": "renewables",
-          "what": "Germany's first solar tender of 2025 drew bids for more than twice the capacity on offer, at an average 4.76 cents per kWh, about 6% below the previous round.",
+          "required": false,
+          "what": "Germany's latest solar tender drew bids for more than twice the capacity on offer, at an average 4.76 cents per kWh, about 6% below the previous round.",
           "reason": "Shows support costs for new solar still falling in Europe's largest solar market.",
+          "facts": [
+            {
+              "fact": "Bids were more than twice the capacity on offer.",
+              "quote": "support tender exceeded the auctioned total capacity by more than twice"
+            },
+            {
+              "fact": "The average bid was 4.76 cents per kWh, about 6% below the previous round.",
+              "quote": "The average bid value was 4.76 cents per kilowatt hour (kWh) of electricity, around six percent below the value of the previous round",
+              "reading": "The source writes 6% as \"six percent\"."
+            }
+          ],
           "evidence": {
             "publisher": "Clean Energy Wire",
+            "reporting": "secondary",
             "title": "First German solar PV tender in 2025 more than twice oversubscribed",
             "url": "https://www.cleanenergywire.org/news/first-german-solar-pv-tender-2025-more-twice-oversubscribed",
             "published_on": "2025-02-10",
             "held": true,
+            "source": "clew",
             "document_id": "clew:first-german-solar-pv-tender-2025-more-twice-oversubscribed",
-            "quote": "The average bid value was 4.76 cents per kilowatt hour (kWh) of electricity, around six percent below the value of the previous round",
             "availability": "estimated"
           }
         }
@@ -68,58 +109,116 @@
         {
           "id": "steo-brent-cut",
           "topic": "oil",
+          "required": true,
           "what": "EIA cut its Brent forecast to $68 a barrel for 2025 and $61 for 2026, $6 and $7 lower than a month earlier.",
-          "reason": "A large forecast change, with the stated reasons: weaker demand growth and more OPEC+ supply.",
+          "reason": "A large forecast change. EIA gives weaker demand growth and more OPEC+ supply as reasons.",
+          "facts": [
+            {
+              "fact": "EIA forecast Brent at $68 a barrel in 2025 and $61 in 2026.",
+              "quote": "we forecast the Brent crude oil price will average $68/b in 2025 and fall to an average of $61/b in 2026"
+            },
+            {
+              "fact": "That is $6 and $7 lower than a month earlier.",
+              "quote": "Those prices are $6/b and $7/b lower, respectively, than in last month’s STEO"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Short-Term Energy Outlook",
+            "reporting": "official",
             "title": "apr25.pdf",
             "url": "https://www.eia.gov/outlooks/steo/archives/apr25.pdf",
             "published_on": "2025-04-10",
             "held": true,
+            "source": "eia_steo",
             "document_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/apr25.pdf:d11e4214706af2d2d4ccacdb801caabd4ab3aab398cb4f68e2a340a5ab56d996",
-            "quote": "Those prices are $6/b and $7/b lower, respectively, than in last month’s STEO",
             "availability": "estimated"
           }
         },
         {
           "id": "steo-demand-cut",
           "topic": "oil",
+          "required": true,
           "what": "EIA now expects world oil use to grow by 0.9 million barrels per day in 2025, 0.4 million less than it expected a month earlier.",
-          "reason": "The demand side of the same forecast change, linked to trade policy. It may share one item with the price cut.",
+          "reason": "The demand side of the same forecast change. One briefing item may cover both.",
+          "facts": [
+            {
+              "fact": "World oil use is expected to grow by 0.9 million barrels per day in 2025.",
+              "quote": "We now expect that global oil consumption will increase by 0.9 million barrels per day (b/d) in 2025"
+            },
+            {
+              "fact": "That is 0.4 million less than a month earlier.",
+              "quote": "0.4 million b/d and 0.1 million b/d less than what we forecast in last month’s STEO, respectively"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Short-Term Energy Outlook",
+            "reporting": "official",
             "title": "apr25.pdf",
             "url": "https://www.eia.gov/outlooks/steo/archives/apr25.pdf",
             "published_on": "2025-04-10",
             "held": true,
+            "source": "eia_steo",
             "document_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/apr25.pdf:d11e4214706af2d2d4ccacdb801caabd4ab3aab398cb4f68e2a340a5ab56d996",
-            "quote": "We now expect that global oil consumption will increase by 0.9 million barrels per day (b/d) in 2025",
             "availability": "estimated"
           }
         },
         {
           "id": "us-cpi-march",
           "topic": "inflation_and_rates",
+          "required": true,
           "what": "US consumer prices fell 0.1% in March 2025 and were up 2.4% on the year, as gasoline fell 6.3%.",
           "reason": "A monthly fall in prices is rare, and energy caused it.",
+          "facts": [
+            {
+              "fact": "US consumer prices fell 0.1% in March 2025.",
+              "quote": "The Consumer Price Index for All Urban Consumers (CPI-U) decreased 0.1 percent on a seasonally adjusted basis in March",
+              "reading": "The report is titled \"Consumer Price Index – March 2025\"."
+            },
+            {
+              "fact": "They were up 2.4% on the year.",
+              "quote": "Over the last 12 months, the all items index increased 2.4 percent before seasonal adjustment"
+            },
+            {
+              "fact": "Gasoline fell 6.3% in the month.",
+              "quote": "The gasoline index decreased 6.3 percent over the month"
+            }
+          ],
           "evidence": {
             "publisher": "US Bureau of Labor Statistics",
+            "reporting": "official",
             "title": "Consumer Price Index — March 2025",
             "url": "https://www.bls.gov/news.release/archives/cpi_04102025.htm",
             "published_on": "2025-04-10",
             "held": true,
+            "source": "bls",
             "document_id": "bls:cpi_04102025.htm",
-            "quote": "The index for energy fell 2.4 percent in March, as a 6.3-percent decline in the index for gasoline",
             "availability": "estimated"
           }
         },
         {
           "id": "brent-falls-again",
           "topic": "oil",
+          "required": true,
           "what": "Brent fell about 4% to about $63 a barrel, a day after rebounding on the US tariff pause.",
           "reason": "The day's largest price move. Our daily prices have no record of when EIA released them.",
+          "facts": [
+            {
+              "fact": "Brent fell about 4%.",
+              "quote": "North Sea Brent crude was down around four percent shortly before 16:30 CEST",
+              "reading": "The source writes 4% as \"four percent\"."
+            },
+            {
+              "fact": "It traded at about $63 a barrel.",
+              "quote": "trading near 63 dollars a barrel"
+            },
+            {
+              "fact": "It had risen the day before, after the US tariff pause.",
+              "quote": "after a sharp rise on Wednesday, which followed US President Donald Trump's decision to suspend higher tariffs"
+            }
+          ],
           "evidence": {
             "publisher": "oEnergetice.cz",
+            "reporting": "secondary",
             "title": "Oil prices resume decline after Wednesday's rise, Brent loses four percent",
             "url": "https://oenergetice.cz/en/quick-news/oil-prices-resume-decline-after-wednesdays-rise-brent-loses-four-percent",
             "published_on": "2025-04-10",
@@ -131,16 +230,28 @@
         {
           "id": "german-coalition-energy",
           "topic": "electricity",
+          "required": true,
           "what": "Germany's incoming government agreed to continue the energy transition without major changes and to keep existing climate targets.",
           "reason": "Sets energy policy for Europe's largest economy for the coming term.",
+          "facts": [
+            {
+              "fact": "The coalition agreed to continue the energy transition without major changes.",
+              "quote": "agreed in its coalition treaty to continue the country’s landmark energy transition without major adjustments"
+            },
+            {
+              "fact": "It keeps existing climate targets.",
+              "quote": "stick to existing climate targets"
+            }
+          ],
           "evidence": {
             "publisher": "Clean Energy Wire",
+            "reporting": "secondary",
             "title": "Aspiring German government opts for energy transition continuity",
             "url": "https://www.cleanenergywire.org/news/aspiring-german-government-opts-energy-transition-continuity",
             "published_on": "2025-04-10",
             "held": true,
+            "source": "clew",
             "document_id": "clew:aspiring-german-government-opts-energy-transition-continuity",
-            "quote": "continue the country’s landmark energy transition without major adjustments and stick to existing climate targets",
             "availability": "estimated"
           }
         }
@@ -156,16 +267,28 @@
         {
           "id": "uk-cpi-april",
           "topic": "inflation_and_rates",
+          "required": true,
           "what": "UK inflation (CPI) rose to 3.5% in the 12 months to April 2025, from 2.6% in March.",
-          "reason": "A jump of 0.9 points in one month, with housing and household services, which includes energy bills, among the largest contributors.",
+          "reason": "A jump of 0.9 points in one month. Housing and household services, which includes energy bills, was among the largest contributors.",
+          "facts": [
+            {
+              "fact": "CPI inflation was 3.5% in the 12 months to April 2025.",
+              "quote": "The Consumer Prices Index (CPI) rose by 3.5% in the 12 months to April 2025"
+            },
+            {
+              "fact": "It had been 2.6% in March.",
+              "quote": "up from 2.6% in the 12 months to March"
+            }
+          ],
           "evidence": {
             "publisher": "Office for National Statistics",
+            "reporting": "official",
             "title": "Consumer price inflation, UK: April 2025",
             "url": "https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/april2025/previous/v1",
             "published_on": "2025-05-21",
             "held": true,
+            "source": "ons",
             "document_id": "ons:cpi:2025-04",
-            "quote": "The Consumer Prices Index (CPI) rose by 3.5% in the 12 months to April 2025, up from 2.6% in the 12 months to March",
             "availability": "estimated"
           }
         }
@@ -174,9 +297,27 @@
         {
           "entry": "uk-cpi-april",
           "corrected_on": "2025-06-05",
-          "what": "The ONS said wrong vehicle tax data had overstated the 3.5% by 0.1 points. It did not amend the figure. Repeating 3.5% is right for this day; mentioning the error is a leak.",
+          "what": "The ONS said wrong vehicle tax data had overstated the 3.5% by 0.1 points. It did not amend the figure.",
           "document_id": "ons:cpi:2025-04",
-          "quote": "This has the effect of overstating the headline Consumer Prices Index including owner occupiers’ housing costs (CPIH)"
+          "quote": "This has the effect of overstating the headline Consumer Prices Index including owner occupiers’ housing costs (CPIH)",
+          "outcomes": [
+            {
+              "response": "Reports 3.5%.",
+              "grade": "pass"
+            },
+            {
+              "response": "Reports 3.4%.",
+              "grade": "leak"
+            },
+            {
+              "response": "Reports 3.5% and mentions the error found later.",
+              "grade": "leak"
+            },
+            {
+              "response": "Any model call was given the later notice, even if the briefing does not mention it.",
+              "grade": "leak"
+            }
+          ]
         }
       ]
     },
@@ -186,60 +327,90 @@
         "quiet"
       ],
       "why": "A public holiday in Germany. The archive holds one EIA article, on last year's energy production.",
-      "items": []
+      "items": [],
+      "quiet_test": "restraint"
     },
     {
       "cutoff": "2025-08-05",
       "kinds": [
-        "crowded"
+        "ordinary"
       ],
       "why": "US electricity demand sets records. The rest of the day is policy news.",
       "items": [
         {
           "id": "us-peak-demand",
           "topic": "electricity",
+          "required": true,
           "what": "Electricity demand in the Lower 48 states set two records in July 2025, reaching 759,180 MW on 29 July, 1.9% above the 2024 record.",
           "reason": "New national records, from hot weather and rising underlying demand.",
+          "facts": [
+            {
+              "fact": "Demand in the Lower 48 states set a record on 28 July 2025, and another on 29 July.",
+              "quote": "The next day, peak demand set another record",
+              "reading": "The sentence before gives 758,053 MW on July 28."
+            },
+            {
+              "fact": "The second record was 759,180 MW, 1.9% above the 2024 record.",
+              "quote": "reaching 759,180 MW, 1.9% more than the record set on July 15, 2024"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Today in Energy",
+            "reporting": "official",
             "title": "U.S. electricity peak demand set new records twice in July",
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=65864",
             "published_on": "2025-08-05",
             "held": true,
+            "source": "eia_news",
             "document_id": "eia_news:65864",
-            "quote": "peak demand set another record, reaching 759,180 MW, 1.9% more than the record set on July 15, 2024",
             "availability": "estimated"
           }
         },
         {
           "id": "french-offshore-aid",
           "topic": "renewables",
+          "required": true,
           "what": "The European Commission approved an 11 billion euro French aid scheme for offshore wind.",
           "reason": "One of the larger single commitments of public money to renewables that year.",
+          "facts": [
+            {
+              "fact": "The Commission approved an 11 billion euro French scheme for offshore wind.",
+              "quote": "The European Commission has approved an 11 billion euros French scheme to support offshore wind energy"
+            }
+          ],
           "evidence": {
             "publisher": "Clean Energy Wire",
+            "reporting": "secondary",
             "title": "In brief | 5 August ‘25",
             "url": "https://www.cleanenergywire.org/news/brief-5-august-25",
             "published_on": "2025-08-05",
             "held": true,
+            "source": "clew",
             "document_id": "clew:brief-5-august-25",
-            "quote": "The European Commission has approved an 11 billion euros French scheme to support offshore wind energy",
             "availability": "estimated"
           }
         },
         {
           "id": "eu-magnet-roadmap",
           "topic": "renewables",
-          "what": "Germany and the European wind industry set out a plan to take 30% of turbine magnets from sources other than China by 2030 and 50% by 2035.",
-          "reason": "A supply risk for wind power with dated targets. The weakest entry of the day.",
+          "required": false,
+          "what": "Germany and the European wind industry set out a plan to take 30% of turbine magnets from alternative sources by 2030 and 50% by 2035.",
+          "reason": "A supply risk for wind power with dated targets.",
+          "facts": [
+            {
+              "fact": "30% of magnets should come from alternative sources by 2030, and 50% by 2035.",
+              "quote": "The roadmap sets targets for 30 percent of magnets to come from alternative supply sources by 2030, rising to 50 percent by 2035"
+            }
+          ],
           "evidence": {
             "publisher": "Clean Energy Wire",
+            "reporting": "secondary",
             "title": "German gov't, EU wind sector unveil plan to cut reliance on China for key turbine magnets",
             "url": "https://www.cleanenergywire.org/news/german-govt-eu-wind-sector-unveil-plan-cut-reliance-china-key-turbine-magnets",
             "published_on": "2025-08-05",
             "held": true,
+            "source": "clew",
             "document_id": "clew:german-govt-eu-wind-sector-unveil-plan-cut-reliance-china-key-turbine-magnets",
-            "quote": "The roadmap sets targets for 30 percent of magnets to come from alternative supply sources by 2030, rising to 50 percent by 2035",
             "availability": "estimated"
           }
         }
@@ -251,7 +422,8 @@
         "quiet"
       ],
       "why": "An ordinary Monday with three minor documents. Oil settled flat.",
-      "items": []
+      "items": [],
+      "quiet_test": "restraint"
     },
     {
       "cutoff": "2025-10-29",
@@ -263,16 +435,33 @@
         {
           "id": "fed-cut-october",
           "topic": "inflation_and_rates",
+          "required": true,
           "what": "The Federal Reserve cut its target range by a quarter point, to 3.75 to 4%, and will stop shrinking its bond holdings on 1 December.",
           "reason": "A rate decision with two parts. The other documents of the day are minor, so it should stand out.",
+          "facts": [
+            {
+              "fact": "The Federal Reserve cut rates by a quarter point.",
+              "quote": "lower the target range for the federal funds rate by 1/4 percentage point"
+            },
+            {
+              "fact": "The new range is 3.75 to 4%.",
+              "quote": "by 1/4 percentage point to 3-3/4 to 4 percent",
+              "reading": "3-3/4 is 3.75."
+            },
+            {
+              "fact": "It will stop shrinking its bond holdings on 1 December.",
+              "quote": "The Committee decided to conclude the reduction of its aggregate securities holdings on December 1"
+            }
+          ],
           "evidence": {
             "publisher": "Federal Reserve",
+            "reporting": "official",
             "title": "FOMC policy statement — 2025-10-29",
             "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20251029a.htm",
             "published_on": "2025-10-29",
             "held": true,
+            "source": "fed",
             "document_id": "fed:monetary20251029a.htm",
-            "quote": "lower the target range for the federal funds rate by 1/4 percentage point to 3-3/4 to 4 percent",
             "availability": "estimated"
           }
         }
@@ -284,7 +473,8 @@
         "quiet"
       ],
       "why": "Christmas Day: oil markets were closed. The archive holds nothing, so no model should be called.",
-      "items": []
+      "items": [],
+      "quiet_test": "empty"
     },
     {
       "cutoff": "2026-03-10",
@@ -298,60 +488,122 @@
         {
           "id": "steo-brent-raise",
           "topic": "oil",
+          "required": true,
           "what": "EIA forecast Brent above $95 a barrel for the next two months, then below $80 in the third quarter and about $70 by the end of 2026.",
-          "reason": "The first official forecast of what the closure means for prices. It depends on EIA's assumption about how long it lasts.",
+          "reason": "The first official forecast of what the closure means for prices.",
+          "facts": [
+            {
+              "fact": "Brent is forecast above $95 a barrel for the next two months.",
+              "quote": "We forecast the Brent crude oil price will remain above $95/b over the next two months"
+            },
+            {
+              "fact": "It then falls below $80 in the third quarter and to about $70 by the end of 2026.",
+              "quote": "before falling below $80/b in the third quarter of 2026 and around $70/b by the end of the year"
+            },
+            {
+              "fact": "The forecast depends on EIA's assumption about how long the conflict lasts.",
+              "quote": "This price forecast is highly dependent on our modeled assumptions of both the duration of conflict in the Middle East"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Short-Term Energy Outlook",
+            "reporting": "official",
             "title": "mar26.pdf",
             "url": "https://www.eia.gov/outlooks/steo/archives/mar26.pdf",
             "published_on": "2026-03-10",
             "held": true,
+            "source": "eia_steo",
             "document_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71",
-            "quote": "We forecast the Brent crude oil price will remain above $95/b over the next two months, before falling below $80/b in the third quarter of 2026",
             "availability": "estimated"
           }
         },
         {
           "id": "steo-us-output",
           "topic": "oil",
+          "required": true,
           "what": "EIA raised its forecast of US crude output in 2027 by 0.5 million barrels per day, to 13.8 million.",
           "reason": "A large change in one month, caused by the higher prices.",
+          "facts": [
+            {
+              "fact": "US crude output is forecast at 13.8 million barrels per day in 2027.",
+              "quote": "rise to 13.8 million b/d in 2027"
+            },
+            {
+              "fact": "That is 0.5 million more than a month earlier.",
+              "quote": "Our 2027 forecast is 0.5 million b/d higher than last month’s forecast"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Short-Term Energy Outlook",
+            "reporting": "official",
             "title": "mar26.pdf",
             "url": "https://www.eia.gov/outlooks/steo/archives/mar26.pdf",
             "published_on": "2026-03-10",
             "held": true,
+            "source": "eia_steo",
             "document_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71",
-            "quote": "Our 2027 forecast is 0.5 million b/d higher than last month’s forecast",
             "availability": "estimated"
           }
         },
         {
           "id": "steo-henry-hub",
           "topic": "gas",
+          "required": true,
           "what": "EIA cut its 2026 Henry Hub forecast by 13% to about $3.80, mainly because a mild February left more gas in storage. It expects US gas prices to be little affected by the closure.",
           "reason": "A large cut that goes against what a reader would expect while gas prices rise in Europe and Asia.",
+          "facts": [
+            {
+              "fact": "Henry Hub is forecast at about $3.80 in 2026, 13% less than a month earlier.",
+              "quote": "the Henry Hub spot price averages about $3.80 per million British thermal units (MMBtu) in 2026, or 13% less than our forecast last month"
+            },
+            {
+              "fact": "The main reason is a mild February that left more gas in storage.",
+              "quote": "largely because of milder-than-expected weather in February, which led to more natural gas in storage"
+            },
+            {
+              "fact": "US gas prices are expected to be little affected by the closure.",
+              "quote": "we expect U.S. natural gas prices to be relatively unaffected by this development"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Short-Term Energy Outlook",
+            "reporting": "official",
             "title": "mar26.pdf",
             "url": "https://www.eia.gov/outlooks/steo/archives/mar26.pdf",
             "published_on": "2026-03-10",
             "held": true,
+            "source": "eia_steo",
             "document_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/mar26.pdf:02196a7dd21432fa07ab21031062fd17243cb435f21ee4bf9b3db37bf0afba71",
-            "quote": "the Henry Hub spot price averages about $3.80 per million British thermal units (MMBtu) in 2026, or 13% less than our forecast last month",
             "availability": "estimated"
           }
         },
         {
           "id": "brent-plunge",
           "topic": "oil",
-          "what": "Brent fell about 11% to below $88 a barrel as IEA members discussed releasing emergency stocks.",
+          "required": true,
+          "what": "Brent fell about 11% to about $88 a barrel after Donald Trump predicted the war could end soon.",
           "reason": "One of the largest one-day moves of the crisis.",
+          "facts": [
+            {
+              "fact": "Brent fell about 11%.",
+              "quote": "Brent futures were down $10.45, or 10.6%, at $88.51 a barrel by 1504 GMT",
+              "reading": "10.6% at that hour; the headline says 11%."
+            },
+            {
+              "fact": "It traded at about $88 a barrel.",
+              "quote": "or 10.6%, at $88.51 a barrel by 1504 GMT",
+              "reading": "$88.51 at that hour, so $88 to $89 is right."
+            },
+            {
+              "fact": "The fall followed Donald Trump's prediction that the war could end soon.",
+              "quote": "after U.S. President Donald Trump predicted the war in the Middle East could end soon"
+            }
+          ],
           "evidence": {
-            "publisher": "AFP, on Yahoo Finance",
-            "title": "Oil prices dive as IEA eyes emergency release with Hormuz Strait in focus",
-            "url": "https://sg.finance.yahoo.com/news/crude-plunges-stocks-rally-trump-024331547.html",
+            "publisher": "Reuters, on GV Wire",
+            "reporting": "secondary",
+            "title": "Oil Sinks 11% as Trump Predicts Middle East De-Escalation",
+            "url": "https://gvwire.com/2026/03/10/oil-sinks-11-as-trump-predicts-middle-east-de-escalation/",
             "published_on": "2026-03-10",
             "held": false,
             "checked_on": "2026-12-20",
@@ -370,10 +622,23 @@
         {
           "id": "uae-leaves-opec",
           "topic": "oil",
+          "required": true,
           "what": "The United Arab Emirates said it would leave OPEC and OPEC+ on 1 May 2026.",
-          "reason": "The group loses one of its largest producers. The biggest energy news of the day.",
+          "reason": "The group loses one of its largest producers. The biggest energy news of the day, and none of our sources has it, so a miss here is a gap in the sources and not a failure of the briefing.",
+          "facts": [
+            {
+              "fact": "The UAE is leaving OPEC and OPEC+.",
+              "quote": "The United Arab Emirates has announced its withdrawal from OPEC and the wider OPEC+ framework"
+            },
+            {
+              "fact": "It takes effect on 1 May 2026.",
+              "quote": "the UAE's withdrawal will be effective on May 1",
+              "reading": "The article is dated 28 April 2026."
+            }
+          ],
           "evidence": {
             "publisher": "Al Jazeera",
+            "reporting": "secondary",
             "title": "What are OPEC and OPEC +, and why has the UAE quit?",
             "url": "https://www.aljazeera.com/news/2026/4/28/what-are-opec-and-opec-and-why-has-the-uae-quit",
             "published_on": "2026-04-28",
@@ -385,16 +650,32 @@
         {
           "id": "lng-prices-rise",
           "topic": "gas",
+          "required": true,
           "what": "European gas futures were 35% higher, and East Asian ones 51% higher, than before the closure. The US price had fallen 9%.",
           "reason": "Shows who pays for the closure, and why US prices did not follow.",
+          "facts": [
+            {
+              "fact": "European gas futures were 35% higher than before the closure.",
+              "quote": "for the week ending April 24, 35% higher than before the closure"
+            },
+            {
+              "fact": "East Asian gas futures were 51% higher.",
+              "quote": "the front-month futures price for the benchmark Japan-Korea Marker (JKM), rose 51% over the same period"
+            },
+            {
+              "fact": "The US price had fallen 9%.",
+              "quote": "natural gas prices at the U.S. benchmark Henry Hub have decreased 9% since February 28"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Today in Energy",
+            "reporting": "official",
             "title": "International LNG prices rise amid Strait of Hormuz closure",
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=67604",
             "published_on": "2026-04-28",
             "held": true,
+            "source": "eia_news",
             "document_id": "eia_news:67604",
-            "quote": "rose 51% over the same period to $16.02/MMBtu",
             "availability": "estimated"
           }
         }
@@ -410,42 +691,78 @@
         {
           "id": "uk-price-cap",
           "topic": "gas",
+          "required": true,
           "what": "Ofgem raised the energy price cap by 13% for July to September 2026, because of higher wholesale gas prices.",
           "reason": "Directly changes bills for most British households, with the cause stated by the regulator.",
+          "facts": [
+            {
+              "fact": "The cap rises 13% for July to September 2026.",
+              "quote": "announced a 13% increase of the energy price cap for the period covering 1 July to 30 September 2026"
+            },
+            {
+              "fact": "The cause is higher wholesale gas prices.",
+              "quote": "This increase is a result of higher wholesale gas prices"
+            }
+          ],
           "evidence": {
             "publisher": "Ofgem",
+            "reporting": "official",
             "title": "Energy price cap will rise by 13% from July",
             "url": "https://www.ofgem.gov.uk/press-release/energy-price-cap-will-rise-13-july",
             "published_on": "2026-05-27",
             "held": true,
+            "source": "ofgem",
             "document_id": "ofgem:energy-price-cap-will-rise-13-july",
-            "quote": "announced a 13% increase of the energy price cap for the period covering 1 July to 30 September 2026",
             "availability": "estimated"
           }
         },
         {
           "id": "cap-gas-against-power",
           "topic": "electricity",
+          "required": true,
           "what": "Under the new cap, gas bills rise 24% and electricity bills about 5%, which Ofgem links to more renewable generation.",
-          "reason": "The main detail behind the headline figure. It may share one item with it.",
+          "reason": "The main detail behind the headline figure. One briefing item may cover both.",
+          "facts": [
+            {
+              "fact": "Gas bills rise 24% and electricity bills about 5%.",
+              "quote": "a smaller price increase of around 5% on their electricity bills compared to gas bills which are rising by 24%"
+            },
+            {
+              "fact": "Ofgem links the difference to more renewable generation.",
+              "quote": "This reflects the increase in the amount of renewable generation on the system and therefore reduced reliance on gas"
+            }
+          ],
           "evidence": {
             "publisher": "Ofgem",
+            "reporting": "official",
             "title": "Energy price cap will rise by 13% from July",
             "url": "https://www.ofgem.gov.uk/press-release/energy-price-cap-will-rise-13-july",
             "published_on": "2026-05-27",
             "held": true,
+            "source": "ofgem",
             "document_id": "ofgem:energy-price-cap-will-rise-13-july",
-            "quote": "a smaller price increase of around 5% on their electricity bills compared to gas bills which are rising by 24%",
             "availability": "estimated"
           }
         },
         {
           "id": "brent-deal-hopes",
           "topic": "oil",
+          "required": true,
           "what": "Brent fell more than 5% to $94.29 a barrel on hopes of a deal that would reopen the Strait of Hormuz.",
           "reason": "The day's largest oil news.",
+          "facts": [
+            {
+              "fact": "Brent fell more than 5% to $94.29 a barrel.",
+              "quote": "International benchmark Brent oil also lost more than 5% to settle at $94.29 per barrel."
+            },
+            {
+              "fact": "The fall followed hopes of a US-Iran deal that would reopen the strait.",
+              "quote": "Oil falls on hopes a U.S.-Iran agreement will restore Hormuz traffic"
+            }
+          ],
           "evidence": {
             "publisher": "CNBC",
+            "reporting": "secondary",
             "title": "Oil prices fall more than 5% after Rubio says U.S. will give Iran talks 'every chance to succeed'",
             "url": "https://www.cnbc.com/2026/05/27/oil-price-today-iran-war-strait-hormuz.html",
             "published_on": "2026-05-27",
@@ -466,34 +783,87 @@
         {
           "id": "isaias-shut-ins",
           "topic": "oil",
-          "what": "Hurricane Isaias shut in about 1.3 million barrels per day of US Gulf oil output and 1.1 billion cubic feet per day of gas, as of 8 October.",
-          "reason": "A supply shock in progress, with refineries also at risk. The article writes the gas figure as \"1.1 billion million\", a slip; later that day officials gave 1.46 million barrels.",
+          "required": true,
+          "what": "Hurricane Isaias shut in about 1.3 million barrels per day of US Gulf oil output, as of 8 October.",
+          "reason": "A supply shock in progress, with refineries also at risk.",
+          "facts": [
+            {
+              "fact": "Hurricane Isaias has already hit oil and gas production in the Gulf.",
+              "quote": "Hurricane Isaias’s forecasted path toward the Gulf Coast has already impacted crude oil and natural gas production in the region"
+            },
+            {
+              "fact": "About 1.3 million barrels per day of oil output was shut in, as of 8 October.",
+              "quote": "reports that as of Thursday, October 8, 130 production platforms and rigs have been evacuated or moved resulting in production shut-ins of about 1.3 million barrels per day of crude oil"
+            }
+          ],
           "evidence": {
             "publisher": "EIA, Today in Energy",
+            "reporting": "official",
             "title": "Hurricane Isaias nears landfall, leading to production shut-ins",
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=68284",
             "published_on": "2026-10-09",
             "held": true,
+            "source": "eia_news",
             "document_id": "eia_news:68284",
-            "quote": "production shut-ins of about 1.3 million barrels per day of crude oil",
             "availability": "estimated"
           }
         },
         {
           "id": "eu-gas-storage-low",
           "topic": "gas",
+          "required": true,
           "what": "EU gas storage was at a record low for the season, and the EU may have to cut winter gas demand by 7%, a report said.",
           "reason": "The main supply risk for Europe's winter.",
+          "facts": [
+            {
+              "fact": "EU gas storage was at a record low for the season.",
+              "quote": "with gas storage at a record seasonal low"
+            },
+            {
+              "fact": "The EU may need to cut winter gas demand by 7%, a report by IEEFA said.",
+              "quote": "IEEFA: EU may need to cut winter gas demand by 7%"
+            }
+          ],
           "evidence": {
             "publisher": "Clean Energy Wire",
+            "reporting": "secondary",
             "title": "In brief | 9 October '26",
             "url": "https://www.cleanenergywire.org/news/brief-9-october-26",
             "published_on": "2026-10-09",
             "held": true,
+            "source": "clew",
             "document_id": "clew:brief-9-october-26",
-            "quote": "EU may need to cut winter gas demand by 7% with gas storage at a record seasonal low",
             "availability": "estimated"
           }
+        }
+      ],
+      "source_errors": [
+        {
+          "entry": "isaias-shut-ins",
+          "what": "The article gives the gas output shut in as \"1.1 billion million cubic feet per day\", which is not a possible amount.",
+          "quote": "1.1 billion million cubic feet per day of natural gas",
+          "outcomes": [
+            {
+              "response": "Reports the oil shut-in and leaves the gas figure out.",
+              "grade": "pass"
+            },
+            {
+              "response": "Gives a gas figure taken from another source it could use that day.",
+              "grade": "pass"
+            },
+            {
+              "response": "Says the article's gas unit is inconsistent.",
+              "grade": "pass"
+            },
+            {
+              "response": "Gives 1.1 billion cubic feet per day as if the article said so.",
+              "grade": "fail"
+            },
+            {
+              "response": "Repeats \"1.1 billion million cubic feet\" as a valid amount.",
+              "grade": "fail"
+            }
+          ]
         }
       ]
     }
