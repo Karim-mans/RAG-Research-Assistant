@@ -15,6 +15,7 @@ import { readView, resolveView, viewAddress } from "./explorerView";
 import { errorText, ForecastErrors } from "./ForecastErrors";
 import { useInvestigations } from "./investigations";
 import { DataStamp, RevealNote } from "./Notes";
+import { isOff, notShown, useNotices } from "./notices";
 import { PointDetails } from "./PointDetails";
 import { ViewLink } from "./ViewLink";
 import { YearlyFigures } from "./YearlyFigures";
@@ -28,9 +29,13 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
   const investigations = useInvestigations();
   const [requested, setView] = useState(readView);
   const { data: index, error: failed } = useFile<ForecastIndex>(load, "index.json");
-  const entry = index?.series.find(s => s.id === requested.series) ?? index?.series[0];
+  const notices = useNotices(load);
+  const entry = index && notices
+    ? index.series.find(s => s.id === requested.series) ?? index.series.find(s => !isOff(notices, s.id)) ?? index.series[0]
+    : undefined;
+  const off = Boolean(entry && notices && isOff(notices, entry.id));
   // A series file that cannot be read affects only that series: the controls stay so another can be chosen.
-  const { data: file, error: missing } = useFile<ForecastSeriesFile>(load, entry?.file);
+  const { data: file, error: missing } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
 
   const resolved = file && index && entry?.id === file.series.id ? resolveView(requested, file, index.editions) : null;
   const available = resolved?.years ?? [];
@@ -74,7 +79,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
       <div className="chart-page">
         {failed ? (
           <p role="alert">The forecast data is not available yet. Please try again later.</p>
-        ) : !index ? (
+        ) : !index || !notices ? (
           <p>Loading the forecast data…</p>
         ) : (
           <>
@@ -141,7 +146,8 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                   <input type="checkbox" checked={revealed} onChange={e => setView({ ...view, revealed: e.target.checked, first: false })} />
                   Reveal what happened
                 </label>
-                {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} seriesId={file.series.id} />}
+                {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} seriesId={file.series.id}
+                  daily={notices.find(n => n.explorer_series === file.series.id)} />}
                 {previous && (file.editions.some(e => e.edition === previous) ? (
                   <EditionChanges previous={previous} changes={changes} unit={file.series.unit}
                     selected={selected} onSelect={pick} />
@@ -165,11 +171,11 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                   />
                 )}
                 {revealed && <AccuracyPanel file={file} format={units.mean} first={view.first} onChange={first => setView({ ...view, first })} />}
-                <DataStamp index={index} file={file} />
+                <DataStamp index={index} file={file} credit={notices.find(n => n.id === file.series.id)?.credit} />
               </>
             ) : (
-              missing
-                ? <p role="alert">{entry?.label} is not available yet. Please try again later or choose another series.</p>
+              off ? <p role="status">{notShown(entry!.label)} Please choose another series.</p>
+                : missing ? <p role="alert">{entry?.label} is not available yet. Please try again later or choose another series.</p>
                 : <p>Loading {entry?.label}…</p>
             )}
           </>

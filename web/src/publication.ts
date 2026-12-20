@@ -22,6 +22,14 @@ export function openPublication() {
   pages.forEach(changed => changed());
 }
 
+// A publication is deleted at once when a series is taken off the site. A page open on it starts again when the visitor
+// comes back to it, or when it next needs a file, whichever is first; until then it keeps what it has drawn.
+for (const event of ["focus", "visibilitychange"]) {
+  window.addEventListener(event, () => {
+    if (document.visibilityState === "visible") current.has("index.json").catch(() => {});
+  });
+}
+
 /** The publication this page reads. Its `load` changes only when the page has to start again from another version. */
 export function usePublication() {
   return useSyncExternalStore(changed => { pages.add(changed); return () => { pages.delete(changed); }; }, () => current);

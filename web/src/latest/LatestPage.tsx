@@ -20,7 +20,8 @@ export type Card = YearlyChange & {
   yearly_rule?: "mean" | "sum" | "december";
   chart: [Line, Line]; explorer: string; explanation_ref: string | null; investigation?: Investigation | null;
 };
-type Cards = { built_at: string; cards: Card[] };
+/** `withheld` names the series whose cards were left out because the series was taken off the site. */
+type Cards = { built_at: string; cards: Card[]; withheld?: string[] };
 type Document = { title: string; published_on: string | null; url: string; summary: string | null };
 type Documents = { collected_on: string; publishers: {
   id: string; publisher: string; credit: string; documents: Document[];
@@ -107,6 +108,10 @@ export function Move({ card, investigations, fresh }: { card: Card; investigatio
   );
 }
 
+export function Withheld({ names = [] }: { names?: string[] }) {
+  return names.length > 0 && <p role="status">Changes in these series are not shown on this site at present: {names.join(", ")}.</p>;
+}
+
 export function Status({ state, label }: { state: string; label: string }) {
   if (state === "loading") return <p role="status" className="loading">Loading {label}…</p>;
   if (state === "missing") return <p>No {label} are available for this release.</p>;
@@ -130,7 +135,8 @@ export function LatestPage() {
           <h2>Forecast changes</h2>
           {typeof moves === "string" ? <Status state={moves} label="forecast changes" /> : <>
             <p className="stamp">Updated {dayName(moves.data.built_at.slice(0, 10))} · {moves.data.built_at.slice(11, 16)} UTC</p>
-            {!moves.data.cards.length ? <p>No annual changes above 2% in this outlook.</p> :
+            <Withheld names={moves.data.withheld} />
+            {!moves.data.cards.length ? !moves.data.withheld && <p>No annual changes above 2% in this outlook.</p> :
               <div className="move-grid">{moves.data.cards.map(card =>
                 <Move key={card.id} card={card} investigations={investigations} fresh={card.new_today && moves.data.built_at.startsWith(today)} />
               )}</div>}

@@ -72,7 +72,41 @@ test("reads only the index and the chosen series' file", async () => {
   await chart();
   await userEvent.selectOptions(screen.getByLabelText("Series"), "Brent crude oil spot price");
   await screen.findByRole("group", { name: /Brent crude oil spot price/ });
-  expect(read).toEqual(["index.json", "NGHHUUS.json", "BREPUUS.json"]);
+  expect(read).toEqual(["index.json", "series.json", "NGHHUUS.json", "BREPUUS.json"]);
+});
+
+const notice = (id: string, label: string, shown: boolean, explorer_series: string | null = null) => ({ id, label, shown,
+  explorer_series, download: false, credit: shown ? `Source: EIA, ${label} through 2 April 2026` : null });
+const withNotices = (...series: object[]) => (name: string) =>
+  name === "series.json" ? Promise.resolve({ format: "series-notices/1", series }) : fromFixtures(name);
+
+test("a series taken off the site says so, is not asked for, and the page opens on one that is shown", async () => {
+  const read: string[] = [];
+  const load = withNotices(notice("NGHHUUS", "Henry Hub natural gas spot price", false));
+  render(<ForecastExplorerPage load={(name) => (read.push(name), load(name))} />);
+  expect(await chart()).toHaveAccessibleName(/Brent/);
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Henry Hub natural gas spot price");
+  expect(await screen.findByRole("status")).toHaveTextContent("Henry Hub natural gas spot price is not shown on this site at present.");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(read).not.toContain("NGHHUUS.json");
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Brent crude oil spot price");
+  expect(await chart()).toBeInTheDocument();
+});
+
+test("the daily prices carry their dated credit, and say so when they are taken off the site", async () => {
+  const daily = "Daily Henry Hub natural gas spot price";
+  const { unmount } = render(<ForecastExplorerPage load={withNotices(notice("RNGWHHD", daily, true, "NGHHUUS"))} />);
+  await chart();
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  expect(screen.getByText(/through 2 April 2026\./)).toBeVisible();
+  unmount();
+  history.replaceState(null, "", "/forecasts");
+  const off = withNotices(notice("RNGWHHD", daily, false, "NGHHUUS"));
+  render(<ForecastExplorerPage load={async (name) => name === "NGHHUUS.json"
+    ? { ...await off(name) as ForecastSeriesFile, latest_observations: [] } : off(name)} />);
+  await chart();
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  expect(screen.getByText(new RegExp(`${daily} is not shown on this site at present`))).toBeVisible();
 });
 
 test("says so when the forecast files cannot be read", async () => {
@@ -323,7 +357,7 @@ describe("shared Explorer views", () => {
     const load = vi.fn(fromFixtures);
     render(<ForecastExplorerPage load={load} />);
     expect(await chart()).toHaveAccessibleName(/^April 2026 edition/);
-    expect(load.mock.calls).toEqual([["index.json"], ["NGHHUUS.json"]]);
+    expect(load.mock.calls).toEqual([["index.json"], ["series.json"], ["NGHHUUS.json"]]);
     expect(screen.getByLabelText("From")).toHaveValue("2025");
     expect(screen.getByLabelText("To")).toHaveValue("2027");
     expect(screen.getByLabelText("Reveal what happened")).not.toBeChecked();
@@ -433,7 +467,7 @@ test("a report opens its own saved passage on demand and closes on rewind", asyn
   render(<ForecastExplorerPage load={load} />);
   await chart();
   await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(3);
   expect(screen.getByRole("link", { name: /March 2026 report/ })).toHaveAttribute(
     "href", "https://www.eia.gov/outlooks/steo/archives/mar26.pdf");
   await userEvent.click(screen.getByRole("button", { name: "Passage 1 · PDF p. 5" }));
