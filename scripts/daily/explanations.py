@@ -190,11 +190,13 @@ class MeteredCollection:
         return self.collection.query(**inputs)
 
 
-def prepare_explanations(folder, archive, index, run_store, cap, *, answer, open_collection):
-    """Explain the staged cards' largest changes and link the answers. Returns (detail for the record, problem or
+def prepare_explanations(folder, archive, index, run_store, cap, *, answer, open_collection, allowed=None):
+    """Explain the staged cards' largest changes and link the answers. A series that `allowed` (its permissions) keeps
+    off the site or from the model is passed over, so nothing is paid for it. Returns (detail for the record, problem or
     None). Reaching the cap is a problem only on the night it happens, so the rest of the month brings no alerts."""
     payload = json.loads((folder / "cards.json").read_text(encoding="utf-8"))
-    cards = [card for card in payload["cards"] if card["investigation"]][:MAX_EXPLANATIONS]
+    cards = [card for card in payload["cards"] if card["investigation"]
+             and (allowed is None or allowed.may("model", card["series_id"]))][:MAX_EXPLANATIONS]
     if not cards:
         return {"cards": [], "dollars": 0}, None
     edition = payload["newest_edition"]
@@ -223,7 +225,7 @@ class Explainer:
 
     def __init__(self, folder, archive, index, store, spend, answer, open_collection):
         self.archive, self.index, self.store, self.spend = archive, index, store, spend
-        self.staged = ServedForecasts(folder)
+        self.staged = ServedForecasts(lambda: folder)
         self.answer, self.open_collection = answer, open_collection
         self.metered = None  # the clients that pay, opened for the first change that needs a run
 

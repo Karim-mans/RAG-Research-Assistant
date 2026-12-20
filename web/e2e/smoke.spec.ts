@@ -136,28 +136,66 @@ test("a visitor reaches every finished page through the navigation, on a phone t
   const menu = navigation.getByRole("button", { name: "Menu" });
   const tabs = TABS.filter((tab) => tab.on);
   const phone = info.project.name === "phone";
+  const groups = [...new Set(tabs.flatMap((tab) => tab.group ?? []))];
+  const single = tabs.filter((tab) => !tab.group);
   if (phone) await menu.click();
-  await expect(navigation.getByRole("link")).toHaveCount(tabs.length);
+  await expect(navigation.getByRole("link")).toHaveCount(single.length);
+  // A tap on the phone project, a mouse click on the desktop one.
+  const press = (name: string) => {
+    const button = navigation.getByRole("button", { name, exact: true });
+    return phone ? button.tap() : button.click();
+  };
+  for (const group of groups) {
+    const button = navigation.getByRole("button", { name: group, exact: true });
+    const pages = tabs.filter((tab) => tab.group === group);
+    await press(group);
+    // Opening one closes the other.
+    await expect(navigation.getByRole("link")).toHaveCount(single.length + pages.length);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    // By keyboard: into the list, then Escape back to its button.
+    await page.keyboard.press("Tab");
+    await expect(navigation.getByRole("link", { name: pages[0].label, exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+    await expect(button).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(navigation.getByRole("link", { name: pages[0].label, exact: true })).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
   if (phone) {
     await page.keyboard.press("Escape");
     await expect(menu).toHaveAttribute("aria-expanded", "false");
     await expect(menu).toBeFocused();
   }
   for (const tab of tabs) {
+    const link = navigation.getByRole("link", { name: tab.label, exact: true });
     if (phone) {
-      await expect(navigation.getByRole("link", { name: tab.label })).toBeHidden();
+      await expect(link).toBeHidden();
       await menu.click();
     } else {
       await expect(menu).toBeHidden();
     }
-    await navigation.getByRole("link", { name: tab.label }).click();
+    if (tab.group) await press(tab.group);
+    await link.click();
     await expect.poll(() => new URL(page.url()).pathname).toBe(tab.path);
-    await expect(navigation.getByRole("link", { name: tab.label, includeHidden: true })).toHaveAttribute("aria-current", "page");
+    await expect(navigation.getByRole("link", { name: tab.label, exact: true, includeHidden: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByRole("contentinfo")).toContainText("Not financial advice.");
   }
   // The dashboard is in no tab.
   await expect(navigation.getByRole("link", { name: /dashboard/i })).toHaveCount(0);
+});
+
+test("a topic page's chart opens the same series and month in the Explorer", async ({ page }, info) => {
+  await asVisitor(page, info, 18);
+  await page.goto("/electricity");
+  await expect(page.getByText("not the live state of the grid")).toBeVisible();
+  const generation = page.getByRole("region", { name: "Total US electricity generation", exact: true });
+  await generation.getByRole("button", { name: /^April 2026: .*, forecast$/ }).click();
+  await generation.getByRole("link", { name: /in the Forecast Explorer/ }).click();
+  await expect(page.getByLabel("Series")).toHaveValue("TSEOTWH");
+  await expect(page.getByRole("group", { name: /^April 2026 edition, Total US electricity generation/ })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("point")).toBe("2026-04");
 });
 
 test("the chart prototype answers taps and the edition timeline", async ({ page }, info) => {
@@ -183,7 +221,7 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   await asVisitor(page, info, 7);
   await page.goto("/forecasts");
   await expect(page.getByRole("group", { name: "April 2026 edition, Henry Hub natural gas spot price, dollars per million Btu" })).toBeVisible();
-  await expect(page.getByText(/^Data built 8 April 2026, 03:30 UTC, from the April 2026 edition/)).toBeVisible();
+  await expect(page.getByText(/^Newest data from the April 2026 edition/)).toBeVisible();
   await page.getByLabel("Series").selectOption({ label: "Working natural gas in storage, end of month" });
   await expect(page.getByRole("group", { name: /Working natural gas in storage/ })).toBeVisible();
   await page.getByText("Compare with other editions").click();
@@ -284,7 +322,7 @@ test("the peak label leaves electricity points underneath it selectable", async 
 
 test("rewind an edition, check a revision and open its saved evidence", async ({ page }, info) => {
   await asVisitor(page, info, 10);
-  await page.route("**/api/forecasts/report_2026_03.json", route =>
+  await page.route("**/api/forecasts/*/report_2026_03.json", route =>
     route.fulfill({ json: { "P2209.page-5.1": "Example from March" } }));
   await page.goto("/forecasts?series=NGHHUUS&from=2026&to=2026&reveal=1");
   await page.getByRole("slider", { name: "Edition timeline" }).press("ArrowLeft");
@@ -321,7 +359,7 @@ test("a latest change opens its two editions and selected year", async ({ page }
 
 test("a long timeline has intermediate labels and usable report and annual links", async ({ page }, info) => {
   await asVisitor(page, info, 13);
-  await page.route("**/api/forecasts/index.json", async route => {
+  await page.route("**/api/forecasts/*/index.json", async route => {
     const response = await route.fetch();
     if (route.request().method() === "HEAD") return route.fulfill({ response });
     const index = await response.json();

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { DashboardLocked, exportFeedback, fetchDashboard } from "./api";
+import { DashboardLocked, exportFeedback, fetchDashboard, Paused } from "./api";
+import { StepMeasurements } from "./StepMeasurements";
 import type { Dashboard } from "./types";
 
 // Dollars to four places: a question costs a fraction of a cent.
@@ -49,7 +50,7 @@ export function DashboardPage() {
       if (!read) setProblem("The password was not accepted.");
     } catch (error) {
       setFigures(null);
-      setProblem(error instanceof DashboardLocked ? error.message : "The dashboard could not be loaded. Please try again later.");
+      setProblem(error instanceof DashboardLocked || error instanceof Paused ? error.message : "The dashboard could not be loaded. Please try again later.");
     }
   }
 
@@ -241,6 +242,7 @@ export function DashboardPage() {
               </tbody>
             </table>
           )}
+          {figures.ingestion.measured_runs.length > 0 && <StepMeasurements runs={figures.ingestion.measured_runs} />}
           <h2>MCP server</h2>
           {figures.mcp.days.length === 0 ? <p>No MCP calls recorded yet.</p> : (
             <table aria-label="MCP calls per day">

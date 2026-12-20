@@ -2,20 +2,21 @@ import { monthName } from "./chart/model";
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSources } from "./api";
+import { LoadProblem } from "./LoadProblem";
 import type { SourcesResponse } from "./types";
 
 export function SourcesPage() {
   const [report, setReport] = useState<SourcesResponse | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
-    fetchSources().then(setReport, () => setFailed(true));
+    fetchSources().then(setReport, setError);
   }, []);
 
   return (
     <RecordPage title="Sources" intro="This independent project is free to use and not endorsed by any publisher listed here. Check the original release before relying on a figure.">
-      {failed && <p role="alert" className="notice">The list of sources could not be loaded. Please try again later.</p>}
-      {!report && !failed && <p role="status">Loading sources…</p>}
+      {error !== null && <LoadProblem error={error} otherwise="The list of sources could not be loaded. Please try again later." />}
+      {!report && error === null && <p role="status">Loading sources…</p>}
       {report && <Update run={report.last_run} />}
       {report && <ForecastDates report={report} />}
       {report && (
@@ -96,7 +97,8 @@ function ForecastDates({ report }: { report: SourcesResponse }) {
             return (
               <div key={code}>
                 <dt>{label} <span>· {frequency}</span></dt>
-                <dd>{day ? <time dateTime={day}>{longDate(day)}</time> : "None yet"}</dd>
+                <dd>{day ? <time dateTime={day}>{longDate(day)}</time>
+                  : report.not_shown?.includes(code) ? "Not shown on this site at present" : "None yet"}</dd>
               </div>
             );
           })}

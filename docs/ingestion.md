@@ -6,6 +6,8 @@ Run collector commands from the repository root. The [source inventory](../sourc
 
 Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index, its bundle and the site's Sources page read the same fields; the Sources API (`/api/sources`) also gives the date of each publisher's latest release in the index it serves, the date collection has reached as the last successful daily run recorded it (null for a publisher not collected on the server yet), and the last daily run's day, finish time and status (`last_run`, null before the first run; never its error). Both come from the daily runs table in the event store.
 
+An entry's `series` records what may be done with each data series on the pages; see [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
+
 ## Find a collector
 
 Each [collector module](../scripts/ingestion/collectors/) has the same name as its source ID. `eia_news.py` handles Today in Energy articles, `eia_steo.py` handles Short-Term Energy Outlook editions, and `ons.py` handles ONS inflation releases. The same command accepts every source listed by `--help`. This example collects Federal Reserve releases for January 2025.
@@ -39,6 +41,28 @@ uv run --env-file .env python -m scripts.ingestion eia_api
 ```
 
 EIA's weekly storage covers the Lower 48 states, while the outlook's end-of-month figure is the US total, which adds Alaska's working gas (27 billion cubic feet in January 2025, about 1%).
+
+## Collect US consumer prices
+
+`bls.py` reads three monthly US consumer price indexes (all items, energy, and all items less food and energy; not seasonally adjusted) from the Bureau of Labor Statistics' [public data API](https://www.bls.gov/developers/). It needs no key: each run makes three of the 25 requests a day allowed without one. Each series is one file holding every month from the year before coverage starts, so a yearly rate has its base. A file is saved again only when a figure or its footnote changes, and once each January, when the request gains a year.
+
+BLS published no index for October 2025, because of the lapse in government funding, and the API returns `-` for it. `monthly_values` reads such a month as `None`. Nothing fills it in, so the yearly rates for October 2025 and October 2026 are missing too.
+
+The text of the CPI release is not collected. Checked on 2026-12-19:
+
+| Place | What it carries | Can a script read it? | Terms |
+|---|---|---|---|
+| [bls.gov](https://www.bls.gov/bls/news-release/cpi.htm) | The release | No: every page, the feed and `robots.txt` answer 403 to this project's client. The refusal says automated programs must follow BLS's usage policy | [Public domain](https://www.bls.gov/opub/copyright-information.htm) |
+| [FRASER](https://fraser.stlouisfed.org/title/consumer-price-index-6838), St. Louis Fed | The release as PDF | The issue list does not answer; the PDFs do | Its [terms](https://fraser.stlouisfed.org/terms-of-use) forbid bots and scrapers and any use but personal, non-commercial use, so it is no longer read |
+| dol.gov, BLS's parent department | Not established | No: 403 | Not checked |
+| [Economic Indicators](https://www.govinfo.gov/app/collection/econi), Council of Economic Advisers, on govinfo.gov | Consumer price tables about a month later, without the release's commentary | Yes | US government work, no copyright |
+| [Joint Economic Committee](https://www.jec.senate.gov/) monthly inflation update | Its own summary, not the release | No: 403 | Not checked |
+
+Until one of these changes, a page about US inflation can show numbers only, and should say so. The CPI releases collected earlier stay in the archive and searchable.
+
+BLS's [API terms](https://www.bls.gov/developers/termsOfService.htm) ask for a statement that it cannot vouch for the data once retrieved, which the credit line in `sources.json` carries, and for the date the data were retrieved, which `source_assets` records.
+
+A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 KB each, 35 months in each with October 2025 blank. They make 72 passages of about 15,000 tokens, $0.0003 to embed. A second run saved nothing. Each month's new figures would add about the same again, since a changed file is a new snapshot.
 
 ## Collect EIA articles
 

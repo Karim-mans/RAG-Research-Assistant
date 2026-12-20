@@ -18,10 +18,12 @@ const answer = { id: "saved", claims: [{ statement: "Demand rose.", citations: [
   { title: "April report", ref: "P1", url: "https://www.eia.gov/report" }] }] };
 
 // The site's API as Home reads it. `cards` is the Latest changes feed, already in its own order, biggest first.
-function openHome(cards: object[] | number) {
+function openHome(cards: object[] | number, more: object = {}) {
   const request = vi.fn(async (url: string, _options?: RequestInit) => {
+    if (url.endsWith("/current.json")) return Response.json({ version: "one" });
     if (url.endsWith("/cards.json")) return typeof cards === "number" ? new Response(null, { status: cards }) :
-      Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards }, { headers: { "X-Investigations": "available" } });
+      Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards, ...more });
+    if (url === "/api/investigations") return Response.json({ available: true });
     if (url === "/api/answers/saved") return Response.json(answer);
     return new Response(null, { status: 404 });
   });
@@ -30,6 +32,13 @@ function openHome(cards: object[] | number) {
   return request;
 }
 afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+test.each([[[card], true], [[], false]])("a series taken off the site is named, and nothing claims to be the biggest of all", async (cards, featured) => {
+  openHome(cards, { withheld: ["Brent crude oil spot price"] });
+  expect(await screen.findByText(/not shown on this site at present: Brent crude oil spot price/)).toBeVisible();
+  expect(screen.queryByText(/No annual changes/)).toBeNull();
+  expect(Boolean(screen.queryByText(/^Biggest change shown here in the/))).toBe(featured);
+});
 
 test("the biggest change of the newest outlook is featured with its saved explanation, and no model is called", async () => {
   const request = openHome([card, smaller(1)]);

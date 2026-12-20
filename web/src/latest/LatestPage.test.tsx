@@ -25,11 +25,14 @@ const cited = () => stream(["progress", { step: "start" }], ["progress", { step:
   ["end", { status: "finished", kind: "answer" }]);
 
 function openPage(ref: string | null, result: object = { id: "saved", reused: true }, status = 200,
-  events: () => Response = cited, shown: object = card, found: string | null = null) {
-  const request = vi.fn(async (url: string, _options?: RequestInit) => {
+  events: () => Response = cited, shown: object = card, found: string | null = null,
+  availability: () => Response = () => Response.json({ available: true })) {
+  const request = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/current.json")) return Response.json({ version: "one" });
     if (url.endsWith("cards.json")) return Response.json({
       format: "steo-cards/1", built_at: today + "T03:00:00Z", cards: [{ ...shown, explanation_ref: ref }],
-    }, { headers: { "X-Investigations": "available" } });
+    });
+    if (url === "/api/investigations" && !options?.method) return availability();
     if (url.endsWith("documents.json")) return new Response(null, { status: 404 });
     if (url === "/api/investigations/saved") return Response.json({ id: found });
     if (url === "/api/investigations") return Response.json(result, { status });
@@ -59,7 +62,7 @@ test.each([true, false])("explicit click says it uses a question, sends the card
   const button = await screen.findByRole("button", { name: /Investigate the January 2027 revision/ });
   expect(screen.getByText(/A new investigation uses one daily question/)).toBeVisible();
   expect(screen.getByText(/Evidence through 7 April 2026/)).toBeVisible();
-  expect(request.mock.calls.some(([url]) => url === "/api/investigations")).toBe(false);
+  expect(request.mock.calls.some(([url, options]) => url === "/api/investigations" && options?.method === "POST")).toBe(false);
   await userEvent.click(button);
   expect(await screen.findByText("Demand rose.")).toBeVisible();
   expect(screen.getByText("January 2027 revision")).toBeVisible();
@@ -75,7 +78,7 @@ test("a card without a prepared explanation shows one a visitor has already save
   const request = openPage(null, undefined, 200, undefined, card, "saved");
   expect(await screen.findByText("Demand rose.")).toBeVisible();
   expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
-  expect(request.mock.calls.some(([url]) => url === "/api/investigations")).toBe(false);
+  expect(request.mock.calls.some(([url, options]) => url === "/api/investigations" && options?.method === "POST")).toBe(false);
 });
 
 test("a live investigation shows its progress steps", async () => {
@@ -162,7 +165,8 @@ test("the Explorer link is a valid address whatever the card's Explorer link", a
 });
 
 test("a broken forecast feed leaves dated documents readable without a stale badge", async () => {
-  vi.stubGlobal("fetch", async (url: string) => url.endsWith("cards.json") ? Response.json({}, { status: 500 }) :
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/current.json") ? Response.json({ version: "one" }) :
+    url.endsWith("cards.json") ? Response.json({}, { status: 500 }) :
     Response.json({ format: "new-documents/1", collected_on: "2025-04-07", publishers: [{
       id: "eia_news", publisher: "EIA", credit: "Source EIA", documents: [
         { title: "Gas stocks", published_on: "2025-04-06", url: "https://www.eia.gov/", summary: "Storage fell." },
@@ -174,4 +178,24 @@ test("a broken forecast feed leaves dated documents readable without a stale bad
   expect(screen.getByText(/Published 6 April 2025/)).toBeVisible();
   expect(screen.queryByText("New today")).toBeNull();
   expect(screen.getByText("Source EIA")).toBeVisible();
+});
+
+const paused = { status: "paused", message: "This part of the site is paused for the nightly update. It should be back at about 05:05 UTC." };
+
+test.each([null, "saved"])("during the nightly update the card keeps its chart and says its explanation is paused (%s)", async ref => {
+  const request = vi.fn(async (url: string, _options?: RequestInit) => url.endsWith("/current.json") ? Response.json({ version: "one" }) : url.endsWith("cards.json")
+    ? Response.json({ format: "steo-cards/1", built_at: today + "T03:00:00Z", cards: [{ ...card, explanation_ref: ref }] })
+    : url.startsWith("/api/forecasts/") ? new Response(null, { status: 404 }) : Response.json(paused, { status: 503 }));
+  vi.stubGlobal("fetch", request);
+  render(<LatestPage />);
+  expect(await screen.findByText(paused.message)).toHaveAttribute("role", "status");
+  expect(screen.getByRole("group", { name: /Gas price 2027/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("an API that fails at any other time is an error, not a pause", async () => {
+  openPage(null, {}, 200, cited, card, null, () => new Response(null, { status: 502 }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Investigations cannot be reached right now. Please try again later.");
+  expect(screen.queryByText(/nightly update/)).toBeNull();
 });

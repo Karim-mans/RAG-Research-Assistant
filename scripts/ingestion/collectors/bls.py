@@ -1,101 +1,66 @@
-"""Download CPI release PDFs and the series configured in the source inventory."""
+"""Monthly US consumer price indexes from the Bureau of Labor Statistics' public data API. No key is needed.
 
-from datetime import datetime
+Numbers only: no place that carries the text of the CPI release may be read by this collector, as docs/ingestion.md
+records. The release PDFs collected before 2026-12 stay in the archive.
+"""
+
 import json
 from pathlib import Path
 import re
-from urllib.error import HTTPError
 from urllib.parse import urljoin
 
-from ..common import clean_text, source_entry, parse_html
+from ..common import endpoints, source_entry
+from ..storage import asset_path
+
+# The most years the API returns for one request without a key.
+MAX_YEARS = 10
+# What BLS writes for a month it has no figure for, with a footnote that says why.
+NO_FIGURE = "-"
+INDEX_VALUE = re.compile(r"\d+(\.\d+)?")
 
 
-# Seconds between requests: FRASER's robots.txt asks for a crawl delay of 10.
-REQUEST_INTERVAL = 10
+def parse(raw, code):
+    """The one series in a reply. BLS answers a refused request with status 200 and its reason in `message`."""
+    payload = json.loads(raw)
+    items = (payload.get("Results") or {}).get("series") or []
+    if payload.get("status") != "REQUEST_SUCCEEDED" or [item["seriesID"] for item in items] != [code] \
+            or not items[0]["data"]:
+        raise ValueError(f"BLS returned no figures for {code}: {payload.get('status')} {payload.get('message')}")
+    return items[0]
 
-FRASER_FILES = "https://fraser.stlouisfed.org/files/docs/publications/bls/newsreleases/cpi/"
-MONTH = re.compile(r"\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b", re.I)
+
+def monthly_values(found):
+    """{YYYY-MM: index, or None where BLS published no figure}, as for October 2025, which is never filled in."""
+    values = {}
+    for item in found["data"]:
+        month = f"{item['year']}-{item['period'].removeprefix('M')}"
+        if item["value"] != NO_FIGURE and not INDEX_VALUE.fullmatch(item["value"]):
+            raise ValueError(f"BLS returned {item['value']!r} for {found['seriesID']} in {month}.")
+        values[month] = None if item["value"] == NO_FIGURE else float(item["value"])
+    return values
 
 
-def releases(run, urls):
-    archive = urls["Backfill"]
-    try:
-        page = parse_html(run.read(archive))
-    except HTTPError as error:
-        if error.code not in (403, 429):
-            raise
-    else:
-        found = set()
-        for link in page.xpath("//a[@href]"):
-            url = urljoin(archive, link.get("href"))
-            match = re.search(r"/archives/cpi_(\d{8})\.htm$", url)
-            if not match or url in found:
-                continue
-            found.add(url)
-            day = datetime.strptime(match[1], "%m%d%Y").date()
-            if run.includes(day):
-                yield day, url, urljoin(FRASER_FILES, f"cpi_{day:%Y%m%d}.pdf"), clean_text(link)
-        if found:
-            return
-
-    # FRASER lists reference months. Its individual catalogue records give publication dates.
-    base = urls["Download archived releases"].partition("?")[0]
-    seen = set()
-    for decade in range((run.since.year - 1) // 10 * 10, run.until.year + 1, 10):
-        directory = f"{base}?browse={decade}s"
-        items = parse_html(run.read(directory)).xpath('//a[@data-type="item" and @href]')
-        if not items:
-            raise ValueError(f"Missing FRASER issue list: {directory}")
-        for link in items:
-            title = clean_text(link)
-            period = MONTH.search(title)
-            if period:
-                reference = datetime.strptime(period[0], "%B %Y").date()
-                if reference.year < run.since.year - 1 or reference > run.until:
-                    continue
-            item_url = urljoin(directory, link.get("href"))
-            if item_url in seen:
-                continue
-            seen.add(item_url)
-            item = parse_html(run.read(item_url))
-            records = [json.loads(s) for s in item.xpath('//script[@type="application/ld+json"]/text()')]
-            info = next((r for r in records if isinstance(r, dict) and r.get("datePublished")), None)
-            if not info:
-                raise ValueError(f"Missing FRASER publication date: {item_url}")
-            day = datetime.strptime(info["datePublished"], "%B %d, %Y").date()
-            if not run.includes(day):
-                continue
-            pdf_url = item.xpath('string(//meta[@name="citation_pdf_url"]/@content)')
-            if not pdf_url:
-                raise ValueError(f"Missing PDF link: {item_url}")
-            pdf_url = urljoin(item_url, pdf_url).replace("stlouisfed.org//docs/", "stlouisfed.org/files/docs/")
-            yield day, urljoin(archive, f"/news.release/archives/cpi_{day:%m%d%Y}.htm"), pdf_url, title
+def saved_copy(run, url):
+    """The file last saved from this address, or None if there is none here."""
+    row = run.db.execute("SELECT local_path FROM source_assets WHERE source_id='bls' AND url=? "
+                         "ORDER BY retrieved_at DESC LIMIT 1", (url,)).fetchone()
+    path = asset_path(row[0], run.data_dir) if row else None
+    return path.read_bytes() if path and path.is_file() else None
 
 
 def collect(run):
-    source = source_entry("bls")
-    urls = {item["role"]: item["url"] for item in source["access"]}
-    for day, url, pdf_url, title in releases(run, urls):
-        try:
-            raw = run.read(pdf_url)
-        except HTTPError as error:
-            if error.code not in (404, 410):
-                raise
-            pdf_url = url.removesuffix(".htm") + ".pdf"
-            raw = run.read(pdf_url)
-        run.asset("bls", "cpi_release_pdf", pdf_url, raw, Path("research_sources/bls"),
-                  f"{day}.pdf", published_on=str(day), publisher_url=url,
-                  title=title or f"{source['publisher']} · {day}")
-        run.processed += 1
-
-    for code in source["series_ids"]:
-        # The unregistered BLS API permits up to ten years per request.
-        for start in range(run.since.year - 1, run.until.year + 1, 10):
-            end = min(start + 9, run.until.year)
-            url = urljoin(urls["Check figures"], code) + f"?startyear={start}&endyear={end}"
+    api = endpoints("bls")["Check figures"]
+    # An automatic run asks for the whole coverage again, since BLS can correct earlier months. The year before gives
+    # the first yearly rates their base.
+    first_year = (run.reconcile_since or run.since).year - 1
+    for code in source_entry("bls")["series_ids"]:
+        for start in range(first_year, run.until.year + 1, MAX_YEARS):
+            end = min(start + MAX_YEARS - 1, run.until.year)
+            url = urljoin(api, code) + f"?startyear={start}&endyear={end}"
             raw = run.read(url)
-            payload = json.loads(raw)
-            items = payload.get("Results", {}).get("series", [])
-            if payload.get("status") != "REQUEST_SUCCEEDED" or len(items) != 1 or items[0]["seriesID"] != code or not items[0]["data"]:
-                raise ValueError(f"Missing BLS series {code} for {start}–{end}")
-            run.asset("bls", "index_series", url, raw, Path("research_sources/bls"), code + ".json", series_id=code)
+            found = parse(raw, code)
+            run.processed += len(monthly_values(found))  # also refuses a figure that is not a number
+            # Every reply states how long it took, so the bytes differ even when no figure does.
+            saved = saved_copy(run, url)
+            if saved is None or parse(saved, code) != found:
+                run.asset("bls", "index_series", url, raw, Path("research_sources/bls"), code + ".json", series_id=code)
