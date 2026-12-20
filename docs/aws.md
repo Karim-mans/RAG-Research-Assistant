@@ -127,6 +127,8 @@ The server has room for only one copy of the API, so a deploy replaces the runni
 
 To roll back, open the `Deploy` workflow on GitHub, choose **Run workflow** and pick `rollback`: the server goes back to the images that ran before the last deploy. Running rollback again undoes it. From the Mac, `deploy/aws/site.sh rollback` does the same, and `deploy/aws/site.sh deploy` deploys the checked-out commit.
 
+**Rolling back past an archive upgrade.** A rollback changes the images, not the archive. A release that only knows schema version 7 keeps the site up on an archive at version 8, but its nightly run refuses that archive. So before going back to such a release, take the archive back to version 7 with the newer release's code ([command](ingestion.md#take-back-the-yearly-forecasts-table)), with a backup made and no nightly run under way. That release also does not know EIA's price index series (`CICPIUS`): if it is [switched off](forecast-files.md#permissions-and-the-off-switch), EIA's report text, withheld because of it, is published again after the rollback.
+
 Your steps, once:
 
 1. Update the stack with the new template (CloudFormation console, the stack, **Update**, replace the template with `deploy/aws/template.yaml`, keep every parameter). It adds the GitHub sign-in, the deploy role and the restart command, which are free, and changes nothing on the server. From then on `deploy/aws/site.sh restart` uses that restart command too.
