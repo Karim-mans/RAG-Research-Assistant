@@ -13,6 +13,7 @@ PUBLISHERS = {
     "ofgem": "Ofgem, Great Britain energy regulator",
     "clew": "Clean Energy Wire",
     "commons_library": "House of Commons Library, UK Parliament",
+    "desnz": "UK Department for Energy Security and Net Zero (DESNZ)",
 }
 
 # What each publisher's documents are, shown to the research agent in the search tool's schema. Kept apart from the
@@ -28,6 +29,7 @@ DESCRIPTIONS = {
     "ofgem": "GB energy price cap announcements, summaries of changes, cap levels and rate models",
     "clew": "Clean Energy Wire news and in-brief digests on Germany and Europe",
     "commons_library": "House of Commons Library briefings on UK Bank Rate, interest rates, inflation and monetary policy",
+    "desnz": "UK energy department news stories and press releases on energy policy, projects, auctions and household schemes",
 }
 SOURCE_IDS = tuple(PUBLISHERS)
 
