@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import shutil
 
+from scripts.ingestion.availability import observations_at
+
 from .accuracy import OUTCOMES, accuracy, forecast_errors
 from .changes import changes, weights, yearly_changes, yearly_figures
 from .file_format import FORMAT, YEARLY_LABELS, check_files, dump
@@ -95,11 +97,7 @@ def series_changes(rows):
 def latest_observations(db, series, recorded):
     """The data API's values for months after the last one any edition records as history; never outcomes."""
     after = max(recorded, default="")
-    return [{"date": day, "frequency": frequency, "value": value, "request": request}
-            for day, frequency, value, request in db.execute(
-                "SELECT observed_on, frequency, value, request FROM latest_observations WHERE series_id = ? "
-                "ORDER BY observed_on, frequency", (series.code,))
-            if day[:7] > after]
+    return [observation for observation in observations_at(db, series.code) if observation["date"][:7] > after]
 
 
 def series_errors(rows):
