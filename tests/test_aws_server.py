@@ -184,10 +184,29 @@ esac
         self.assertEqual(self.record().returncode, 0)
         self.assertEqual(self.named(), "two")
 
+    def test_a_run_that_could_not_note_the_name_still_records_its_switch_at_its_end(self):
+        self.serve("one")
+        (self.root / "bundle-version").rename(self.root / "hidden")  # the lookup at the run's start fails
+        self.assertNotEqual(self.record("--run-starts").returncode, 0)
+        (self.root / "hidden").rename(self.root / "bundle-version")
+        self.serve("two")
+        self.assertEqual(self.record("--run-ends").returncode, 0)
+        self.assertEqual((self.named(), self.named("previous-bundle-version")), ("two", "one"))
+
+    def test_without_a_note_only_a_run_s_end_records_what_is_served(self):
+        self.serve("one")
+        self.put("bundle-version", "two")  # asked for from the Mac; the start has yet to switch
+        self.assertEqual(self.record().returncode, 0)
+        self.assertEqual(self.named(), "two")
+        self.serve("two")
+        self.assertEqual(self.record("--run-ends").returncode, 0)  # nothing to change when they agree
+        self.assertEqual((self.named(), self.named("previous-bundle-version")), ("two", None))
+
     def test_the_start_records_before_it_reads_which_bundle_to_serve_and_the_run_notes_it_before_it_begins(self):
         start, daily = ((SERVER / name).read_text() for name in ("start.sh", "daily.sh"))
         self.assertLess(start.index("record-bundle.sh"), start.index("bundle_version=$(parameter bundle-version)"))
         self.assertLess(daily.index("record-bundle.sh\" \"$data\" --run-starts"), daily.index("docker compose run"))
+        self.assertIn('record-bundle.sh" "$data" --run-ends', daily)
 
 
 if __name__ == "__main__":

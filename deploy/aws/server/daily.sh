@@ -86,7 +86,7 @@ restore() {  # Whatever happened, the site comes back, started as at every boot 
   set +e  # a failed step here must not stop the restart at the end
   swapoff "$swap"
   # start.sh serves the bundle the parameter names, so a bundle the run switched to is recorded there first.
-  bash "$here/record-bundle.sh" "$data" || echo "Could not record the bundle served; the next start tries again." >&2
+  bash "$here/record-bundle.sh" "$data" --run-ends || echo "Could not record the bundle served; the next start tries again." >&2
   # Still counted healthy while the index loads (minutes), else the nightly restart would raise the down alarm.
   echo "$$ restarting" > "$pid_file"
   systemctl restart rag-assistant
@@ -97,7 +97,7 @@ restore() {  # Whatever happened, the site comes back, started as at every boot 
 trap restore EXIT
 
 bash "$here/record-bundle.sh" "$data" --run-starts \
-  || echo "Could not note the bundle named now: if this run is killed, the next start goes back to it." >&2
+  || echo "Could not note the bundle named now: the run's end records the bundle it serves, but if this run is killed, the next start goes back to the old one." >&2
 mkdir -p "$data/public"
 echo "$back" > "$paused"
 docker compose stop api
