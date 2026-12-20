@@ -31,12 +31,11 @@ def _read(path):
 
 
 def _explorer(folder):
-    """Every Explorer file but its build time, which moves each night."""
+    """The index, series and report files, but for the build time, which moves each night."""
     if not (index := _read(folder / "index.json")):
         return None
-    files = {path.name: _read(path) for path in folder.glob("*.json")
-             if path.name not in ("index.json", "cards.json", "documents.json", DATES)}
-    return {**files, "index.json": {**index, "built_at": None}}
+    names = [*(series["file"] for series in index["series"]), *(path.name for path in folder.glob("report_*.json"))]
+    return {**index, "built_at": None}, {name: _read(folder / name) for name in names}
 
 
 def _forecast_changes(folder):
@@ -57,8 +56,8 @@ class Section:
     content: Callable
     # The daily sources behind it, given every source of the run.
     sources: Callable
-    # The date of files from before there were change dates: (file, field).
-    built: tuple[str, str]
+    # Where files from before there were change dates say when they were made: (file, field).
+    built_field: tuple[str, str]
 
 
 SECTIONS = {
@@ -72,7 +71,7 @@ SECTIONS = {
 def change_dates(folder):
     """When each section in a bundle's folder last changed; None where nothing says."""
     folder, saved = Path(folder), _read(Path(folder) / DATES).get("changed", {})
-    return {name: saved.get(name) or (_read(folder / section.built[0]).get(section.built[1])
+    return {name: saved.get(name) or (_read(folder / section.built_field[0]).get(section.built_field[1])
                                       if section.content(folder) else None)
             for name, section in SECTIONS.items()}
 

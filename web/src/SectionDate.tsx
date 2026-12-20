@@ -25,10 +25,12 @@ const STATES: Record<string, [label: string, note?: string]> = {
 // One missed night plus a margin. A run that is killed writes nothing, so only its silence tells.
 const LATE_MS = 36 * 3600 * 1000;
 
-function state({ state, checked_at, changed_at }: Run, changed: string | null) {
+function shownState({ state, checked_at, changed_at }: Run, changed: string | null) {
   if (checked_at && Date.now() - Date.parse(checked_at) > LATE_MS) return "late";
   // The last run served something newer than what this page was given: it was rolled back since.
   if (changed && changed_at && changed < changed_at) return "earlier";
+  // A run killed after its switch left its data and no status, so the status is of the run before.
+  if (changed && (!changed_at || changed > changed_at)) return "updated";
   return state;
 }
 
@@ -42,7 +44,7 @@ export function SectionDate({ section, built }: { section: SectionName; built: s
   if (!settled) return <p className="section-date" aria-hidden="true">&nbsp;</p>;
   const changed = dates.data?.changed?.[section] ?? built;
   const run = status.data?.sections?.[section];
-  const [label, note] = (run && STATES[state(run, changed)]) ?? [];
+  const [label, note] = (run && STATES[shownState(run, changed)]) ?? [];
   const facts = [
     changed && `Last change ${dayName(changed.slice(0, 10))}`,
     run?.checked_at && `Last checked ${dayName(run.checked_at.slice(0, 10))}, ${run.checked_at.slice(11, 16)} UTC`,

@@ -133,6 +133,34 @@ daily.run(steps)
         self.assertEqual(ended.returncode, 137, ended.stderr)
         self.assertEqual((self.paths.public / "status.json").read_bytes(), before)
 
+    def test_a_night_interrupted_while_collecting_keeps_the_time_of_what_it_had_read(self):
+        good, ordinary = self.first_night(), daily.refresh
+
+        def refresh(source, *args, **options):
+            if source == "eia_steo":  # the second source, after EIA's news
+                raise KeyboardInterrupt
+            return ordinary(source, *args, **options)
+
+        with patch.object(daily, "refresh", refresh), self.assertRaises(KeyboardInterrupt):
+            self.night(15)
+        self.assertEqual(self.section("new_documents"), ("failed", "2026-12-15T03:30:00Z", good))
+        self.assertEqual(self.section("explorer"), ("failed", good, good))
+
+    def test_a_night_interrupted_after_its_switch_says_what_it_served(self):
+        self.first_night()
+        self.workbook("2026-12", "2026-12-08", [2.] * 13)
+        with patch.object(daily, "coverage", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.night(15)
+        self.assertEqual(self.section("explorer"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
+
+    def test_dates_that_cannot_be_compared_are_emailed_and_do_not_fail_the_night(self):
+        self.first_night()
+        served = self.paths.bundle_root / "current" / "forecasts"
+        (served / "sections.json").write_text('{"changed": []}')
+        record = self.night(15)
+        self.assertEqual(record["status"], "succeeded")
+        self.assertIn("sections changed was not worked out", report.alert(record)[1])
+
     def test_a_rollback_brings_back_the_dates_of_the_data_it_serves(self):
         good = self.first_night()
         self.workbook("2026-12", "2026-12-08", [2.] * 13)

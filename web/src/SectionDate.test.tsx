@@ -76,6 +76,13 @@ test("after a rollback the section shows the date of the data served, not of the
   expect(line).toHaveTextContent("Earlier version Last change 14 December 2026 · Last checked 20 December 2026, 03:52 UTC");
 });
 
+test("data newer than the last status, as after a run killed once it had switched, is not called failed or unchanged", async () => {
+  serve({ state: "failed", checked_at: "2026-12-19T03:52:00Z" }, "2026-12-20T04:40:00Z");
+  render(<Site path="/latest" />);
+  const line = await (await section("Forecast changes")).findByText(/Last change/);
+  expect(line).toHaveTextContent("Updated Last change 20 December 2026 · Last checked 19 December 2026, 03:52 UTC");
+});
+
 test("without a status file or change dates, the section shows the date its file was built", async () => {
   serve(null, null);
   render(<Site path="/latest" />);
