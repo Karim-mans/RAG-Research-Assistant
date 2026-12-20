@@ -85,6 +85,14 @@ Each run reads the whole file, whatever `--since` says, because the Treasury als
 
 On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation; 197 of them and 1,150 figures would be kept. The December 2026 edition was already out, but not yet in the file.
 
+To take an archive back to the schema version before `yearly_forecasts`, for a release that does not know the table, run the following with the newer code and nothing else using the archive. It drops the table and changes nothing else. The collected forecasts are lost, and the command prints how many; `hmt_forecasts` can collect them again for free. Back the archive up first.
+
+```sh
+uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_yearly_forecasts as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
+```
+
+It refuses an archive at any version but the one that added the table. Versions are taken back newest first, so to go back past an earlier one as well, such as the one that added `observation_versions`, take `yearly_forecasts` back before it.
+
 ## Collect EIA articles
 
 The EIA connector reads the Today in Energy feed and archive URLs from

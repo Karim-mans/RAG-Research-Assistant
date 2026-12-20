@@ -1,14 +1,17 @@
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from hashlib import sha256
+from io import StringIO
 import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from scripts.ingestion import storage
 from scripts.ingestion.evidence import prepare_files
 from scripts.ingestion.storage import (MIGRATIONS, SCHEMA_VERSION, SOURCE_ASSETS_SQL, _add_yearly_forecasts,
-                                       prepare_database)
+                                       prepare_database, revert_yearly_forecasts, schema_version)
 
 
 class AssetMigrationTests(unittest.TestCase):
@@ -157,6 +160,80 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual([db.execute(f"SELECT * FROM {table}").fetchall()
                               for table in ("snapshots", "forecast_values")], rows)
             self.assertEqual(db.execute("SELECT count(*) FROM yearly_forecasts").fetchone()[0], 0)
+
+    def test_the_way_back_from_yearly_forecasts_leaves_the_rest_and_can_be_upgraded_again(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            before = self.before_yearly_forecasts(db)
+            prepare_database(db)
+            upgraded = self.contents(db)
+            self.collect_yearly_forecasts(db)
+            self.assertIn("2 collected forecasts", self.take_back(db))
+            self.assertEqual(self.contents(db), before)
+            prepare_database(db)
+            self.assertEqual(self.contents(db), upgraded)
+
+    def test_the_way_back_refuses_any_other_version_and_changes_nothing(self):
+        after = MIGRATIONS.index(_add_yearly_forecasts) + 1
+        for version in (0, after - 1, after + 1):
+            with self.subTest(version=version), closing(sqlite3.connect(":memory:")) as db:
+                prepare_database(db)
+                self.collect_yearly_forecasts(db)
+                db.execute(f"PRAGMA user_version = {version}")
+                before = self.contents(db)
+                with self.assertRaisesRegex(ValueError, f"version {version}, not {after}"):
+                    self.take_back(db)
+                self.assertEqual(self.contents(db), before)
+
+    def test_a_way_back_that_fails_halfway_leaves_the_archive_as_it_was(self):
+        def refuse_a_new_version(action, name, value, *_):
+            setting = action == sqlite3.SQLITE_PRAGMA and name == "user_version" and value is not None
+            return sqlite3.SQLITE_DENY if setting else sqlite3.SQLITE_OK
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            self.collect_yearly_forecasts(db)
+            before = self.contents(db)
+            db.set_authorizer(refuse_a_new_version)  # the table is gone by the time the version is set
+            with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
+                self.take_back(db)
+            db.set_authorizer(None)
+            self.assertEqual(self.contents(db), before)
+
+    def test_the_way_back_follows_its_migration_to_a_later_version(self):
+        moved = (*MIGRATIONS[:-1], lambda db: 0, _add_yearly_forecasts)
+        with (patch.object(storage, "MIGRATIONS", moved), patch.object(storage, "SCHEMA_VERSION", len(moved)),
+              closing(sqlite3.connect(":memory:")) as db):
+            prepare_database(db)
+            self.take_back(db)
+            self.assertEqual(schema_version(db), len(moved) - 1)
+
+    def before_yearly_forecasts(self, db):
+        """An archive as it was before yearly forecasts, with a row in every table. Returns its contents."""
+        prepare_database(db)
+        with db:
+            db.execute("DROP TABLE yearly_forecasts")
+            db.execute(f"PRAGMA user_version = {MIGRATIONS.index(_add_yearly_forecasts)}")
+            db.execute("INSERT INTO snapshots VALUES (1,'url','stamp','hash','{}',x'00')")
+            db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
+            db.execute("INSERT INTO document_summaries VALUES (1,'hash','model','About gas.','stamp')")
+            db.execute("INSERT INTO forecast_values VALUES "
+                       "('NGHHUUS','2026-11','2026-12',3.4,'forecast',1,'nov26_base.xlsx','2tab','D40')")
+            db.execute("INSERT INTO latest_observations VALUES ('NGHHUUS','2026-12-10','daily',4.12,'request')")
+        return self.contents(db)
+
+    def collect_yearly_forecasts(self, db):
+        with db:
+            db.executemany("INSERT INTO yearly_forecasts VALUES ('hmt_forecasts','CPI','2026-11','2026-Q4',?,?,"
+                           "'https://example.org','aa','row 2','now')", [("average", 3.7), ("highest", 4.1)])
+
+    def contents(self, db):
+        """The version with the SQL of every table, index, view and row."""
+        return schema_version(db), list(db.iterdump())
+
+    def take_back(self, db):
+        with redirect_stdout(StringIO()) as output:
+            revert_yearly_forecasts(db)
+        return output.getvalue()
 
     def test_yearly_forecasts_take_years_and_fourth_quarters_and_no_figure_but_a_summary_one(self):
         insert = ("INSERT INTO yearly_forecasts (source_id, series_id, edition, target_period, statistic, value, url, "

@@ -281,6 +281,22 @@ def _add_yearly_forecasts(db):
     return 0
 
 
+def revert_yearly_forecasts(db):
+    """The way back from the version that added yearly_forecasts to the one before, for code that only knows that one.
+    The collected forecasts are lost; nothing else changes."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        before = MIGRATIONS.index(_add_yearly_forecasts)
+        if (version := schema_version(db)) != before + 1:
+            raise ValueError(f"The archive is at schema version {version}, not {before + 1}: "
+                             "yearly_forecasts cannot be taken back")
+        lost = db.execute("SELECT count(*) FROM yearly_forecasts").fetchone()[0]
+        db.execute("DROP TABLE yearly_forecasts")
+        db.execute(f"PRAGMA user_version = {before}")
+    print(f"The archive is back at schema version {before}. Dropped yearly_forecasts with {lost:,} collected forecasts; "
+          "hmt_forecasts can collect them again for free.")
+
+
 MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries,
               _add_forecast_tables, _add_yearly_forecasts)
 SCHEMA_VERSION = len(MIGRATIONS)
