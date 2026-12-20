@@ -6,6 +6,7 @@ model or index, only files.
 
     forecasts/current.json      the pointer: {"version": ..., "previous": ...}
     forecasts/<version>/<name>  one publication, complete before the pointer names it and never changed after
+    status.json                 how the last nightly run went for each section, written by the run itself
 
 A page reads the pointer once and takes every file from that version, so it never mixes two publications, whatever is
 switched, rolled back or killed meanwhile.
@@ -28,9 +29,11 @@ from . import bundle
 
 FORECASTS = "forecasts"
 POINTER = "current.json"
+DATES = "sections.json"  # when each section of the publication last changed (scripts/daily/sections.py)
+STATUS = "status.json"  # how the last nightly run went for each section, beside the publications: no switch moves it
 # How long a publication stays after another took its place, for the pages still open on it.
 KEPT_SECONDS = 48 * 3600
-_NAMES = {"index.json", "cards.json", "documents.json", *(f"{series.code}.json" for series in SERIES)}
+_NAMES = {"index.json", "cards.json", "documents.json", DATES, *(f"{series.code}.json" for series in SERIES)}
 
 
 def is_public(name):

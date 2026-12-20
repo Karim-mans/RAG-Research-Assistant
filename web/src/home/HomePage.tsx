@@ -3,6 +3,7 @@
 // investigates.
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards } from "../latest/LatestPage";
+import { SectionDate } from "../SectionDate";
 import { AskBox } from "./AskBox";
 import { Featured } from "./Featured";
 import "../chart/chart.css";
@@ -30,12 +31,17 @@ function Changes() {
   if (typeof feed === "string") return <Status state={feed} label="forecast changes" />;
   const { data } = feed;
   const [biggest, ...others] = data.cards;
+  const date = <SectionDate section="forecast_changes" built={data.built_at} />;
   if (!biggest) return (
-    <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>
+    <>
+      {date}
+      <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>
+    </>
   );
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
+      {date}
       <Featured card={biggest} investigations={investigations} />
       {others.length > 0 && (
         <section className="latest" aria-labelledby="latest-heading">

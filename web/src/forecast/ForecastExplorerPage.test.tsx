@@ -17,7 +17,7 @@ test("opens on Henry Hub's newest edition, with history and forecast told apart,
   expect(screen.getByRole("button", { name: "March 2026: $3.87, history" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "April 2026: $3.62, forecast" })).toBeInTheDocument();
   expect(screen.getByLabelText("Series")).toHaveDisplayValue("Henry Hub natural gas spot price");
-  expect(screen.getByText(/Data built 8 April 2026, 03:30 UTC, from the April 2026 edition \(released 7 April 2026\)/)).toBeInTheDocument();
+  expect(screen.getByText(/Newest data from the April 2026 edition \(released 7 April 2026\)/)).toBeInTheDocument();
 });
 
 test("choosing another series loads its file and shows its values in its own unit", async () => {
