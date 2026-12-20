@@ -1,19 +1,21 @@
 // What the Research Assistant page shows to explain the product: one worked example and how it works. Both stay small, since visitors
 // mostly arrive from a post that has already said what this is.
 import { useEffect, useState } from "react";
-import { fetchExample } from "./api";
+import { fetchExample, Paused } from "./api";
 import { AnswerView } from "./AnswerView";
 import { sharePath } from "./ShareLink";
 import type { SharedAnswer } from "./types";
 
-/** A real shared answer, chosen on the server (RAG_API_EXAMPLE_ANSWER); nothing is shown when none is set or it fails to load. */
+/** A real shared answer, chosen on the server (RAG_API_EXAMPLE_ANSWER); nothing is shown when none is set or it fails to load. During the nightly update its place says that the assistant is paused. */
 export function WorkedExample() {
   const [example, setExample] = useState<SharedAnswer | null>(null);
+  const [paused, setPaused] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchExample().then(setExample, () => setExample(null));
+    fetchExample().then(setExample, (error) => setPaused(error instanceof Paused ? error.message : null));
   }, []);
 
+  if (paused) return <p role="status" className="notice">{paused}</p>;
   if (!example) return null;
   return (
     <section className="example" aria-labelledby="example-heading">

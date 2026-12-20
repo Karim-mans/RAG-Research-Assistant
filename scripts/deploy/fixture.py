@@ -2,16 +2,20 @@
 
 python -m scripts.deploy.fixture ROOT installs it where the app serves its bundles (ROOT/index) with an empty stand-in
 for the full archive (ROOT/archive/eia.sqlite3). Nothing is embedded and no API is called, but its collection records
-the real index's OpenAI embedding function, so OPENAI_API_KEY must be set (any value).
+the real index's OpenAI embedding function, so OPENAI_API_KEY must be set (any value). With --forecasts DIR the bundle
+also holds those Explorer files (web/src/forecast/fixtures), with the cards made from them and an empty document list.
 """
 
 import argparse
+import json
 from pathlib import Path
+import shutil
 import sqlite3
 from tempfile import TemporaryDirectory
 
 import chromadb
 
+from scripts.forecasts.cards import write_cards
 from scripts.indexing.embeddings import article_embedder
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
@@ -50,11 +54,19 @@ def fixture_index(root, publishers=PASSAGES, embedding_function=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.deploy.fixture", description=__doc__)
     parser.add_argument("root", type=Path, help="The app's data folder")
-    root = parser.parse_args(argv).root
+    parser.add_argument("--forecasts", type=Path, help="Explorer files for the bundle to hold too")
+    args = parser.parse_args(argv)
+    root = args.root
     with TemporaryDirectory() as tmp:
         index = fixture_index(Path(tmp) / "built", PUBLIC, article_embedder())
         bundle.pack(index, bundle.FolderStore(Path(tmp) / "store"), "fixture")
         bundle.install(bundle.FolderStore(Path(tmp) / "store"), "fixture", root / "index")
+    if args.forecasts:
+        forecasts = root / "index" / "current" / "forecasts"
+        shutil.copytree(args.forecasts, forecasts)
+        write_cards(forecasts, forecasts)
+        (forecasts / "documents.json").write_text(
+            json.dumps({"format": "new-documents/1", "collected_on": "2026-04-08", "publishers": []}))
     archive = root / "archive" / "eia.sqlite3"
     archive.parent.mkdir(parents=True, exist_ok=True)
     sqlite3.connect(archive).close()

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { followRun } from "../api";
+import { followRun, Paused } from "../api";
 import { AnswerView } from "../AnswerView";
 import { dayName, monthName } from "../chart/model";
 import { Feedback } from "../Feedback";
 import { ShareLink } from "../ShareLink";
+import { LoadProblem } from "../LoadProblem";
+import { UNREACHABLE, type Investigations } from "./investigations";
 import { Steps } from "../Steps";
 import type { Answer, Step } from "../types";
 import type { ChangeKind, ForecastSeriesFile, SeriesEdition } from "./types";
@@ -21,8 +23,9 @@ export type Target = {
 
 /** Offers each change the page shows at the month. `linkedOutcome` is the edition of the outcome a shared explanation
  * compared the forecast with: that error is then offered first. */
-export function Investigate({ file, month, focus, comparisons, revealed, linkedOutcome }: {
+export function Investigate({ investigations, file, month, focus, comparisons, revealed, linkedOutcome }: {
   file: ForecastSeriesFile; month: string; focus: SeriesEdition; comparisons: SeriesEdition[]; revealed: boolean;
+  investigations: Investigations;
   linkedOutcome: string | null;
 }) {
   const [picked, select] = useState<number | null>(null);
@@ -52,6 +55,12 @@ export function Investigate({ file, month, focus, comparisons, revealed, linkedO
       add("forecast_error", edition, error.first_reported.edition, "Error vs first reported");
   }
   if (!choices.length) return null;
+  if (investigations.status === "unreachable") return (
+    <section className="investigate" aria-label="Investigation">
+      <LoadProblem error={investigations.error} otherwise={UNREACHABLE} />
+    </section>
+  );
+  if (investigations.status !== "available") return null;
   // Each new edition becomes the latest outcome's, so an older link falls back to the forecast's first error.
   const errors = choices.filter(({ target }) => target.kind === "forecast_error" && target.from_edition === focus.edition);
   const linked = linkedOutcome ? errors.find(({ target }) => target.to_edition === linkedOutcome) ?? errors[0] : undefined;
@@ -150,7 +159,8 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
       if (!ended || !answer) throw new Error();
       if (!onAnswer?.(id, answer)) show({ id, answer });
       if (kind === "followUp") edit("");
-    } catch {
+    } catch (error) {
+      if (error instanceof Paused) return warn(error.message);  // the run's ID is kept, to resume afterwards
       if (!id) return warn("Could not start the investigation. Your chart is still available.");
       // A dropped connection does not end the run: its ID is kept so Resume picks it up without another question.
       // Only a run the server no longer knows is forgotten, so a new investigation can be started.

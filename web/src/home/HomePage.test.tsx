@@ -21,7 +21,8 @@ const answer = { id: "saved", claims: [{ statement: "Demand rose.", citations: [
 function openHome(cards: object[] | number) {
   const request = vi.fn(async (url: string, _options?: RequestInit) => {
     if (url.endsWith("/cards.json")) return typeof cards === "number" ? new Response(null, { status: cards }) :
-      Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards }, { headers: { "X-Investigations": "available" } });
+      Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards });
+    if (url === "/api/investigations") return Response.json({ available: true });
     if (url === "/api/answers/saved") return Response.json(answer);
     return new Response(null, { status: 404 });
   });
