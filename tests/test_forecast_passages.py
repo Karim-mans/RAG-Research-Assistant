@@ -10,8 +10,9 @@ from unittest import mock
 
 from scripts.forecasts.__main__ import main, spend
 from scripts.forecasts.file_format import check_files
-from scripts.forecasts.passages import (SELECTION, Selection, edition_passages, edition_reports, estimate, find_passages,
+from scripts.forecasts.passages import (SELECTION, edition_passages, edition_reports, estimate, find_passages,
                                        report_links, ReportSearch, to_search)
+from scripts.forecasts.selection import Selection
 from scripts.forecasts.series import SERIES
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.retrieval.keyword import open_keyword_index

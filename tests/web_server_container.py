@@ -39,7 +39,7 @@ class WebServer(unittest.TestCase):
         (cls.public / "forecasts" / "index.json").write_text("private")
         (cls.folder / "site").mkdir()
         (cls.folder / "site" / "index.html").write_text("<div id=root></div>")
-        for name in ("index.json", "cards.json", "documents.json", "NGHHUUS.json", "report_2026_03.json"):
+        for name in ("index.json", "cards.json", "documents.json", "series.json", "NGHHUUS.json", "report_2026_03.json"):
             (files / name).write_text(json.dumps({"file": name}))
         # Never put there by the publish step; here to show that the pattern refuses them even so.
         for name in ("manifest.json", "forecast-passages.json", "index.passages.sqlite3", "report_2026_13.json"):
@@ -80,7 +80,7 @@ class WebServer(unittest.TestCase):
 
 class WithoutApiTests(WebServer):
     def test_the_public_files_are_served_without_the_api(self):
-        for name in ("index.json", "cards.json", "documents.json", "NGHHUUS.json", "report_2026_03.json"):
+        for name in ("index.json", "cards.json", "documents.json", "series.json", "NGHHUUS.json", "report_2026_03.json"):
             status, headers, text = self.ask(FORECASTS + name)
             self.assertEqual((status, json.loads(text)), (200, {"file": name}))
             self.assertEqual(headers["Cache-Control"], "no-cache")
