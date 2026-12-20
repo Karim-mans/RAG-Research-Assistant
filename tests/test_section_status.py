@@ -14,7 +14,8 @@ from unittest.mock import patch
 
 from scripts.daily import report, run as daily
 from scripts.deploy import bundle
-from scripts.deploy.publish import publish
+from scripts.deploy.publish import publish, publish_lock
+from scripts.sources.permissions import switch
 from tests import test_daily_run
 from tests.test_daily_run import article
 from tests.test_forecast_files import edition
@@ -192,6 +193,44 @@ daily.run(steps)
         self.assertEqual(self.night(15)["status"], "succeeded")
         self.assertEqual(self.section("explorer"), ("nothing_new", "2026-12-15T03:30:00Z", good))
         self.assertEqual(self.section("new_documents"), ("nothing_new", "2026-12-15T03:30:00Z", "2026-12-14"))
+
+    def test_measurements_section_dates_and_a_series_switched_off_hold_together_through_a_rollback(self):
+        good = self.first_night()
+        self.workbook("2026-12", "2026-12-08", [2.] * 13)
+        record = self.night(15)
+        self.assertEqual(record["status"], "succeeded")
+        for step in record["steps"]:  # every step says what it took
+            self.assertIn("seconds", step, step["step"])
+        status = (self.paths.public / "status.json").read_bytes()
+        published = self.publication()
+        self.assertIn("NGHHUUS.json", published)
+
+        with publish_lock(self.paths.bundle_root):
+            switch(self.paths.bundle_root, ["NGHHUUS"], off=True)
+        publish(self.paths.bundle_root, self.paths.public)
+        self.assert_off_with_dates(self.publication(), "2026-12-15T03:30:00Z")
+        bundle.rollback(self.paths.bundle_root)
+        publish(self.paths.bundle_root, self.paths.public)
+        self.assert_off_with_dates(self.publication(), good)  # the dates go back with the data, the switch holds
+        self.assertEqual((self.paths.public / "status.json").read_bytes(), status)  # moved by no rollback or switch
+
+        self.assertIn(self.night(16)["status"], ("succeeded", "partial"))
+        self.assert_off_with_dates(self.publication(), None)
+        self.assertEqual(self.status()["sections"]["explorer"]["checked_at"], "2026-12-16T03:30:00Z")
+
+    def publication(self):
+        """Every file of the publication a page opened now reads."""
+        forecasts = self.paths.public / "forecasts"
+        folder = forecasts / json.loads((forecasts / "current.json").read_text())["version"]
+        return {path.name: path.read_text() for path in folder.iterdir()}
+
+    def assert_off_with_dates(self, files, explorer_changed):
+        self.assertNotIn("NGHHUUS.json", files)
+        notice = next(entry for entry in json.loads(files["series.json"])["series"] if entry["id"] == "NGHHUUS")
+        self.assertFalse(notice["shown"])
+        changed = json.loads(files["sections.json"])["changed"]
+        if explorer_changed:
+            self.assertEqual(changed["explorer"], explorer_changed)
 
     def test_a_status_file_that_cannot_be_written_is_emailed_and_does_not_fail_the_night(self):
         (self.paths.public / "status.json").mkdir(parents=True)  # in the way of the file
