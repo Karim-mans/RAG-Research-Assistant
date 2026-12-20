@@ -50,7 +50,7 @@ class Permissions:
 def permissions(root=None, registry=REGISTRY):
     """The registry's terms and, where the bundles are served from `root`, the series switched off there."""
     terms = series_terms(registry)
-    return Permissions(terms, switched_off(root, terms) if root else frozenset())
+    return Permissions(terms, frozenset(_decisions(root, terms) if root else ()))
 
 
 def series_terms(registry=REGISTRY):
@@ -63,10 +63,6 @@ def series_terms(registry=REGISTRY):
             if all(isinstance(t, str) and t.strip() for t in texts) and all(isinstance(u, bool) for u in uses):
                 found[entry["id"]] = Terms(*texts, *uses, entry.get("explorer_series"))
     return found
-
-
-def switched_off(root, terms):
-    return frozenset(_decisions(root, terms))
 
 
 def switch(root, series_ids, *, off, registry=REGISTRY):

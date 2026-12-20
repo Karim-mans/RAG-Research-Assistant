@@ -52,7 +52,7 @@ def publish(root, public, *, registry=REGISTRY):
     publisher on the public index.
     """
     forecasts = Path(public) / FORECASTS
-    with publishing(root):
+    with publish_lock(root):
         source = bundle.served(root).archive.parent  # read here, like the decisions: both can change while this waits
         allowed = permissions(root, registry)
         outlook = "eia_steo" in public_publishers(registry)
@@ -74,7 +74,7 @@ def publish(root, public, *, registry=REGISTRY):
     return sorted(files)
 
 
-def publishing(root):
+def publish_lock(root):
     """Held while publishing, and while the decision a publication applies is changed."""
     return FileLock(str(Path(root) / ".publish.lock"))
 
@@ -138,7 +138,7 @@ def _put(forecasts, slug, files):
     return version
 
 
-def _write(path, content):
+def _write(path, content):  # apart so a test can make the disk fail
     path.write_bytes(content)
 
 

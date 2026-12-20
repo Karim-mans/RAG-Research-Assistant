@@ -3,8 +3,9 @@
 On the Mac: pack --archive data/public.sqlite3 --collection NAME --store DIR. Where the app runs:
 install VERSION --store DIR --root DIR; rollback --root DIR; switch VERSION --root DIR; status --root DIR;
 prune --root DIR, once the app has restarted on the current bundle, deletes all but current and previous;
-publish --root DIR --public DIR copies the served bundle's public files to where the web server reads them; install,
-switch and rollback do so too where RAG_API_PUBLIC_DIR names that folder, as it does in the API's container.
+publish --root DIR --public DIR writes the served bundle's public files, without the data series that may not be shown,
+to where the web server reads them, and does the same for the publications kept; install, switch and
+rollback do so too where RAG_API_PUBLIC_DIR names that folder, as it does in the API's container.
 series off ID --root DIR --public DIR takes a data series off every published file at once, series on ID puts it back, and
 series status lists them; the decision stays beside the bundles and holds for whatever is published later.
 The store is a folder for now; the private S3 bucket comes later. Nothing here calls a paid API, but
@@ -26,7 +27,7 @@ from scripts.sources.permissions import permissions, switch as switch_series
 from scripts.sources.registry import REGISTRY
 
 from . import bundle
-from .publish import publish, publishing
+from .publish import publish, publish_lock
 
 
 def main(argv=None):
@@ -44,7 +45,7 @@ def main(argv=None):
     install.add_argument("version")
     for action in (pack, install):
         action.add_argument("--store", type=Path, required=True, help="Bundle store folder")
-    to_public = actions.add_parser("publish", help="Copy the served bundle's public files for the web server")
+    to_public = actions.add_parser("publish", help="Put the served bundle's public files where the web server reads them")
     switch = actions.add_parser("switch", help="Serve an installed bundle")
     switch.add_argument("version")
     rollback = actions.add_parser("rollback", help="Serve the previous bundle again")
@@ -106,24 +107,29 @@ def main(argv=None):
 def change_series(parser, args, public):
     terms = permissions(args.root, args.registry).terms
     if args.state != "status":
-        if not args.ids or (unknown := sorted(set(args.ids) - set(terms))):
-            parser.error(f"{'Unknown series: ' + ', '.join(unknown) if args.ids else 'Name a series'}. "
-                         f"The series are {', '.join(terms)}.")
+        if not args.ids:
+            parser.error(f"Name a series. The series are {', '.join(terms)}.")
+        if unknown := sorted(set(args.ids) - set(terms)):
+            parser.error(f"Unknown series: {', '.join(unknown)}. The series are {', '.join(terms)}.")
         if not public:
             parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
-        started = perf_counter()
-        try:
-            with publishing(args.root):
-                switch_series(args.root, args.ids, off=args.state == "off", registry=args.registry)
-        except OSError as error:
-            parser.exit(1, f"The decision could not be saved, so nothing has changed: {error}\n")
-        try:
-            publish(args.root, public, registry=args.registry)
-        except (bundle.BundleError, OSError) as error:
-            parser.exit(1, f"The decision is saved, but the published files were not all replaced, so a series that is off "
-                           f"may still be shown. Run this again. {error}\n")
-        print(f"Saved, and every publication replaced in {perf_counter() - started:.1f} seconds.")
+        save_and_publish(parser, args, public)
     now = permissions(args.root, args.registry)
     for each in terms.values():
         state = "off" if each.id in now.off else "shown" if each.show else "not allowed"
         print(f"{each.id:<22}{state:<13}{each.label}")
+
+
+def save_and_publish(parser, args, public):
+    started = perf_counter()
+    try:
+        with publish_lock(args.root):
+            switch_series(args.root, args.ids, off=args.state == "off", registry=args.registry)
+    except OSError as error:
+        parser.exit(1, f"The decision could not be saved, so nothing has changed: {error}\n")
+    try:
+        publish(args.root, public, registry=args.registry)
+    except (bundle.BundleError, OSError) as error:
+        parser.exit(1, f"The decision is saved, but the published files were not all replaced, so a series that is off "
+                       f"may still be shown. Run this again. {error}\n")
+    print(f"Saved, and every publication replaced in {perf_counter() - started:.1f} seconds.")

@@ -1,5 +1,5 @@
 """What each tracked series is called in an outlook's report: how its passages are searched for (passages.py), and
-which text goes with a series that is taken off the site (scripts/deploy/permitted.py). No imports, so that publishing
+which text goes with a series that is taken off the site (scripts/deploy/permitted.py). No project imports, so that publishing
 needs none of the search's."""
 
 from typing import NamedTuple

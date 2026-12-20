@@ -41,7 +41,7 @@ def permitted(files, allowed):
 def _kept(name, content, allowed, unquoted):
     """What may be shown of one file, or None for nothing."""
     if name == "index.json":
-        return {**content, "series": [_dated(entry, entry["id"], allowed) for entry in content["series"]]} \
+        return {**content, "series": [_without_hidden_day(entry, entry["id"], allowed) for entry in content["series"]]} \
             if "series" in content else content
     if name == "cards.json":
         return _cards(content, allowed)
@@ -52,28 +52,30 @@ def _kept(name, content, allowed, unquoted):
         return content
     if not allowed.may("show", code):
         return None
-    if content.get("latest_observations") and not _observed(code, allowed):
+    if content.get("latest_observations") and not _shows_observations(code, allowed):
         content = {**content, "latest_observations": []}
-    return _dated(content, code, allowed)
+    return _without_hidden_day(content, code, allowed)
 
 
-def _observed(code, allowed):
+def _shows_observations(code, allowed):
     """Whether the latest observations in an outlook series' file may be shown."""
     carried = [terms.id for terms in allowed.terms.values() if terms.explorer_series == code]
     return allowed.may("show", code) and bool(carried) and all(allowed.may("show", each) for each in carried)
 
 
-def _dated(entry, code, allowed):
+def _without_hidden_day(entry, code, allowed):
     """An index entry or series file, with no last observation's day when its observations are not shown."""
-    if "updated" not in entry or _observed(code, allowed):
+    if "updated" not in entry or _shows_observations(code, allowed):
         return entry
     return {**entry, "updated": {**entry["updated"], "observed_through": None}}
 
 
 def _cards(content, allowed):
     """The cards of the series shown, and the names of the series whose cards were left out."""
+    if "cards" not in content:
+        return content
     kept, withheld = [], []
-    for card in content.get("cards", ()):
+    for card in content["cards"]:
         series_id = card.get("series_id")
         if not allowed.may("show", series_id):
             withheld.append(next((s.label for s in SERIES if s.code == series_id), "another series"))
@@ -81,8 +83,6 @@ def _cards(content, allowed):
             kept.append({**card, "investigation": None})
         else:
             kept.append(card)
-    if "cards" not in content:
-        return content
     return {**content, "cards": kept, **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
@@ -107,7 +107,7 @@ def _notices(index, allowed):
     for terms in allowed.terms.values():
         shown = allowed.may("show", terms.id)
         if terms.explorer_series:
-            shown = shown and _observed(terms.explorer_series, allowed)
+            shown = shown and _shows_observations(terms.explorer_series, allowed)
             day = updated.get(terms.explorer_series, {}).get("observed_through")
         else:
             day = released.get(updated.get(terms.id, {}).get("edition"))
