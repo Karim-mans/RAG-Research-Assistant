@@ -4,10 +4,10 @@
     "recorded_on": "2026-12-20",
     "note": "First lists, proposed for Karim's check",
     "files": {
-      "development.json": "e872fbcd0b8621b6eda9810b67c38fe0670d1f9b9bfc51b32a85c2b15da21f80",
-      "held_out.json": "3e21a2edb0a4629918c6a155a59d766a20bbb7712256f6dba56f421168dee4b2"
+      "development.json": "dff7962e738845063f0da9d3865a1377b0a4be627e7e8e5d06bb716bb375de5d",
+      "held_out.json": "6da9b76f78e8bffbfa9648a2f8e9ba0121e404669fd185359840a7a3349297dd"
     },
-    "fingerprint": "15f75d6cd72a493ca4b419a4bf763a80acadeeea7480ffa83f0aa5d70497ec24",
+    "fingerprint": "6dd2bb2c67886939cbc18de1aba7c24ab3c54648527d81cd653feb72799c0ad4",
     "checked_by": null,
     "checked_on": null
   }

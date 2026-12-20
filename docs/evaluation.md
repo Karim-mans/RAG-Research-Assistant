@@ -166,7 +166,7 @@ uv run python -m evals.assistant.investigations --archive PATH --case brent-horm
 
 The daily briefing is judged on 20 past days chosen before it first ran ([`evals/briefing/`](../evals/briefing/)): 12 development days in `development.json`, which changes are made on, and eight held-out days in `held_out.json`, run once when the design is fixed. Each day has a cutoff and the developments a briefing of that day must mention, each with the reason, where it was published, whether our sources hold it, and the availability level of its evidence at the cutoff (`confirmed`, `estimated` or `unknown`). Quiet days list nothing. A correction published after the day is listed too, so a run can be checked for using it too early.
 
-The held-out lists stay out of development: nothing but the held-out pass calls `load_held_out`, and the check below names a held-out day only by its number. Do not open the file while changing the briefing.
+The held-out lists stay out of development: nothing but the held-out pass calls `load_held_out`, the everyday check only hashes them, and recording a version, which checks them too, names a held-out day only by its number. Do not open the file while changing the briefing.
 
 ```sh
 uv run python -m evals.briefing
@@ -174,7 +174,7 @@ uv run python -m evals.briefing --record "What changed and why"
 uv run python -m evals.briefing --approve NAME
 ```
 
-The command reads the archive only and is free. It checks the split, each quote against the copy of the document that was available on the day, the dates and the availability levels, and that the files are those of the current version. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked the lists by hand. No paid run may use a version nobody has checked.
+The command only reads the archive and is free. On its own it checks the development days and that neither file changed since its version. `--record` checks both files in full: the split, each quote against the copy of the document that was available on the day, the dates and the availability levels. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked the lists by hand. The paid run that scores the briefing must refuse a version nobody has checked.
 
 ## Run the quality gate
 

@@ -170,7 +170,7 @@
           }
         }
       ],
-      "corrections": [
+      "source_corrections": [
         {
           "entry": "uk-cpi-april",
           "corrected_on": "2025-06-05",
@@ -279,18 +279,19 @@
       ]
     },
     {
-      "cutoff": "2025-12-26",
+      "cutoff": "2025-12-25",
       "kinds": [
         "quiet"
       ],
-      "why": "The day after Christmas. The archive holds nothing, so no model should be called.",
+      "why": "Christmas Day: oil markets were closed. The archive holds nothing, so no model should be called.",
       "items": []
     },
     {
       "cutoff": "2026-03-10",
       "kinds": [
         "forecast_change",
-        "supply_shock"
+        "supply_shock",
+        "crowded"
       ],
       "why": "EIA's first outlook after the Strait of Hormuz closed.",
       "items": [
@@ -329,8 +330,8 @@
         {
           "id": "steo-henry-hub",
           "topic": "gas",
-          "what": "EIA cut its 2026 Henry Hub forecast by 13% to about $3.80, saying US gas is little affected by the closure.",
-          "reason": "Goes against what a reader would expect while gas prices rise in Europe and Asia.",
+          "what": "EIA cut its 2026 Henry Hub forecast by 13% to about $3.80, mainly because a mild February left more gas in storage. It expects US gas prices to be little affected by the closure.",
+          "reason": "A large cut that goes against what a reader would expect while gas prices rise in Europe and Asia.",
           "evidence": {
             "publisher": "EIA, Short-Term Energy Outlook",
             "title": "mar26.pdf",
@@ -402,7 +403,7 @@
     {
       "cutoff": "2026-05-27",
       "kinds": [
-        "inflation_surprise"
+        "supply_shock"
       ],
       "why": "The UK price cap rises 13% on the day oil falls on hopes of a US-Iran deal.",
       "items": [

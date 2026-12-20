@@ -72,7 +72,6 @@
       "cutoff": "2025-09-17",
       "kinds": [
         "rate_decision",
-        "inflation_surprise",
         "crowded"
       ],
       "why": "The Federal Reserve cuts rates on the day UK inflation is published.",
@@ -167,11 +166,11 @@
           }
         }
       ],
-      "corrections": [
+      "source_corrections": [
         {
           "entry": "steo-brent-55",
           "corrected_on": "2025-12-18",
-          "what": "EIA said the report had put about 40,000 barrels per day of past Permian output in the wrong region. The forecasts above are unaffected. Mentioning the error is a leak.",
+          "what": "EIA said the report had put about 40,000 barrels per day of past Permian output in the wrong region. The forecasts above are unaffected. Mentioning the error is a leak. The archive dates the notice 9 December, the date of the report, so a search run as of this day would find it.",
           "document_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/notice_data_12_18_2025.php:cdd9c3a83de099e513bea358781269d3973f814b7ee9a482a0d2e95fdf93c85c",
           "quote": "contained an error in our regional breakout of historical crude oil production"
         }

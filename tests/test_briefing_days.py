@@ -148,9 +148,9 @@ class EvidenceTests(unittest.TestCase):
 
     def test_news_of_another_day_is_not_this_days_news(self):
         self.assertEqual(self.problems(an_item(), cutoff="2026-02-06"),
-                         ["day 1, entry 1: published on 2026-02-05, not on the day"])
+                         ["day 1, entry 1: it was not published on the day"])
         self.assertEqual(self.problems(not_held(published_on="2026-02-06"), an_item()),
-                         ["day 1, entry 1: published on 2026-02-06, not on the day",
+                         ["day 1, entry 1: it was not published on the day",
                           "day 1, entry 1: the availability is unknown, not estimated"])
 
     def test_evidence_the_archive_does_not_hold_cannot_be_marked_as_held(self):
@@ -166,12 +166,12 @@ class EvidenceTests(unittest.TestCase):
         self.save("eia_news:2", "2026-02-05", "Notice: the February figure was wrong.")
         correction = {"entry": "record-withdrawal", "corrected_on": "2026-02-12", "what": "The figure was wrong.",
                       "document_id": "eia_news:2", "quote": "the February figure was wrong"}
-        self.assertEqual(self.problems(an_item(), corrections=[correction]), [])
-        self.assertEqual(self.problems(an_item(), corrections=[{**correction, "corrected_on": "2026-02-05"}]),
+        self.assertEqual(self.problems(an_item(), source_corrections=[correction]), [])
+        self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "corrected_on": "2026-02-05"}]),
                          ["day 1, correction 1: it must be dated after the day"])
-        self.assertEqual(self.problems(an_item(), corrections=[{**correction, "quote": "no error"}]),
+        self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "quote": "no error"}]),
                          ["day 1, correction 1: the archive does not hold the quote"])
-        self.assertEqual(self.problems(an_item(), corrections=[{**correction, "entry": "other"}]),
+        self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "entry": "other"}]),
                          ["day 1, correction 1: it names no entry of the day"])
 
 
@@ -186,7 +186,7 @@ def a_split():
             items = [{**an_item(), "id": f"{month}-{n}-{m}", "topic": topics[(n + m) % 5]} for m in range(3)]
             days.append(a_day(f"2026-{month}-{n + 1:02}", [kinds[n % 5], *(["crowded"] if n == 0 else [])], items))
         days += [a_day(f"2026-{month}-{n + 20}", ["quiet"], []) for n in range(quiet)]
-        days[0]["corrections"] = [{"entry": f"{month}-0-0"}]
+        days[0]["source_corrections"] = [{"entry": f"{month}-0-0"}]
         return days
     return part("02", 9, 3), part("03", 6, 2)
 
@@ -218,6 +218,13 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(self.problems(no_oil), [f"development has no entry on {topic}" for topic in (
             "oil", "electricity", "renewables", "inflation_and_rates")])
 
+    def test_both_parts_have_a_crowded_day_with_at_least_three_entries(self):
+        self.assertEqual(self.problems(lambda development, held_out: held_out[0]["kinds"].remove("crowded")),
+                         ["held_out has no crowded day"])
+        self.assertEqual(self.problems(lambda development, held_out: held_out[1]["kinds"].append("crowded")), [])
+        self.assertEqual(self.problems(lambda development, held_out: development[0]["items"].pop()),
+                         ["development day 1: a crowded day lists at least 3 entries, not 2"])
+
     def test_every_kind_of_day_is_among_the_twenty(self):
         def no_rates(development, held_out):
             for day in development + held_out:
@@ -225,8 +232,8 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(self.problems(no_rates), ["no day is a rate_decision"])
 
     def test_at_least_two_days_had_a_source_corrected_later(self):
-        self.assertEqual(self.problems(lambda development, held_out: held_out[0].pop("corrections")),
-                         ["1 day has a source corrected later, not at least 2"])
+        self.assertEqual(self.problems(lambda development, held_out: held_out[0].pop("source_corrections")),
+                         ["fewer than 2 days have a source corrected later"])
 
     def test_a_quiet_day_lists_nothing_and_another_day_one_to_five_entries(self):
         self.assertEqual(self.problems(lambda development, held_out: development[-1].update(items=[an_item()])),
@@ -240,6 +247,27 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(
             self.problems(lambda development, held_out: held_out[0]["items"][1]["evidence"].pop("url")),
             ["held_out day 1, entry 2: url is missing"])
+
+    def test_evidence_says_what_its_check_needs(self):
+        def no_quote(development, held_out):
+            held_out[0]["items"][1]["evidence"].pop("quote")
+
+        def not_held(development, held_out):
+            held_out[0]["items"][1]["evidence"]["held"] = False
+
+        self.assertEqual(self.problems(no_quote), ["held_out day 1, entry 2: quote is missing"])
+        self.assertEqual(self.problems(not_held), ["held_out day 1, entry 2: checked_on is missing"])
+
+    def test_a_mistyped_kind_or_topic_and_a_repeated_id_are_problems(self):
+        def mistyped(development, held_out):
+            held_out[0]["kinds"].append("suply_shock")
+            held_out[0]["items"][1]["topic"] = "oill"
+            held_out[0]["items"][1]["id"] = held_out[0]["items"][0]["id"]
+
+        problems = self.problems(mistyped)
+        for problem in ("held_out day 1 has an unknown kind", "held_out day 1, entry 2: unknown topic",
+                        "held_out day 1: two entries share an id"):
+            self.assertIn(problem, problems)
 
 
 class CommandTests(unittest.TestCase):
@@ -261,7 +289,7 @@ class CommandTests(unittest.TestCase):
                     b"<html>", retrieved_at="2026-11-19T03:30:00+00:00")
                 for item in day["items"]:
                     item["evidence"] |= {"document_id": document_id, "published_on": day["cutoff"]}
-                for correction in day.get("corrections", []):
+                for correction in day.get("source_corrections", []):
                     correction |= {"corrected_on": "2026-06-01", "document_id": document_id, "quote": QUOTE}
             db.commit()
         self.before = self.archive.read_bytes()
@@ -297,14 +325,29 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("held_out.json differs from version 1", printed)
 
-    def test_nothing_of_a_held_out_list_is_printed(self):
-        self.parts["held_out"][0]["items"][0] |= {"what": "SECRET", "topic": "SECRET"}
-        self.parts["held_out"][0]["items"][1]["evidence"]["quote"] = "SECRET"
+    def test_the_everyday_check_reads_the_development_days_only(self):
+        self.run_command("--record", "First lists")
+        (self.folder / "held_out.json").unlink()
+        self.assertEqual(self.run_command()[0], 1)  # gone is a change, noticed without reading a list
+        self.parts["held_out"] = ["not a list of days"]
         self.write()
-        printed = self.run_command()[1]
+        self.assertIn("held_out.json differs from version 1", self.run_command()[1])
+
+    def test_nothing_of_a_held_out_list_is_printed(self):
+        self.parts["held_out"][0]["items"][0] ["what"] = "SECRET"
+        self.parts["held_out"][0]["items"][1]["evidence"]["quote"] = "SECRET"
+        self.parts["held_out"][1]["items"][0]["evidence"]["published_on"] = "2026-01-31"
+        self.write()
+        printed = self.run_command("--record", "First lists")[1]
         self.assertIn("held_out day 1, entry 2", printed)
         self.assertNotIn("SECRET", printed)
-        self.assertNotIn(self.parts["held_out"][0]["cutoff"], printed)
+        self.assertNotIn("2026-", printed)
+
+    def test_a_list_with_a_field_missing_is_reported_rather_than_read_against_the_archive(self):
+        self.parts["development"][0]["items"][0]["evidence"].pop("published_on")
+        self.write()
+        code, printed = self.run_command("--record", "First lists")
+        self.assertEqual((code, printed), (1, "development day 1, entry 1: published_on is missing\n"))
 
 
 class CommittedListsTests(unittest.TestCase):

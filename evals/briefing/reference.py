@@ -43,21 +43,23 @@ def current_version(folder=HERE):
 def changed_files(folder=HERE):
     """The names of the files that differ from the current version. Their contents are hashed, never parsed or shown."""
     recorded = current_version(folder)["files"]
-    return [name for name in (DEVELOPMENT, HELD_OUT) if _digest(folder / name) != recorded[name]]
+    return [name for name in (DEVELOPMENT, HELD_OUT)
+            if not (folder / name).exists() or _digest((folder / name).read_bytes()) != recorded[name]]
 
 
 def record_version(note, folder=HERE):
     """Add the two files as they are now as the next version, not yet checked by anyone."""
     versions = _versions(folder) if (folder / VERSIONS).exists() else []
-    files = {name: _digest(folder / name) for name in (DEVELOPMENT, HELD_OUT)}
+    files = {name: _digest((folder / name).read_bytes()) for name in (DEVELOPMENT, HELD_OUT)}
     versions.append({"version": len(versions) + 1, "recorded_on": _today(), "note": note, "files": files,
-                     "fingerprint": hashlib.sha256("".join(files.values()).encode()).hexdigest(),
+                     "fingerprint": _digest("".join(files.values()).encode()),
                      "checked_by": None, "checked_on": None})
     return _save(versions, folder)
 
 
 def approve(name, folder=HERE):
-    """Record who checked the current version. No paid run may use a version nobody has checked."""
+    """Record who checked the current version. The run that scores the briefing must refuse a version
+    whose `checked_by` is empty."""
     if changed := changed_files(folder):
         raise ReferenceChanged(f"{' and '.join(changed)} changed since the last version was recorded.")
     versions = _versions(folder)
@@ -76,14 +78,14 @@ def _save(versions, folder):
 
 def _load(name, folder):
     version, content = current_version(folder), (folder / name).read_bytes()
-    if hashlib.sha256(content).hexdigest() != version["files"][name]:
+    if _digest(content) != version["files"][name]:
         raise ReferenceChanged(f"{name} differs from version {version['version']} of the test days. Undo the change, "
                                "or record it as a new version.")
     return json.loads(content)["days"], version
 
 
-def _digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _digest(content):
+    return hashlib.sha256(content).hexdigest()
 
 
 def _today():
