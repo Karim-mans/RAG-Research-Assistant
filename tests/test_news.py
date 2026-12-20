@@ -207,6 +207,17 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.listed(), [("Statement", "2026-12-13", "new")])
         self.assertEqual(self.listed("recent"), [])
 
+    def test_an_independent_outlet_in_the_public_index_is_no_official_publisher(self):
+        self.night(13)
+        self.archived(dated("clew", "Outlet story", date(2026, 12, 13)), 13)
+        self.archived(dated("clew", "Older outlet story", date(2026, 11, 2)), 13)
+        self.night(14)
+        self.assertEqual((self.news()["new"], self.news()["recent"]), ([], []))
+        forecasts = self.paths.public / "forecasts"
+        version = json.loads((forecasts / "current.json").read_text())["version"]
+        documents = json.loads((forecasts / version / "documents.json").read_text())
+        self.assertEqual([(group["id"], len(group["documents"])) for group in documents["publishers"]], [("clew", 2)])
+
     def test_a_list_that_cannot_be_built_keeps_the_served_one_and_the_next_night_takes_over_its_news(self):
         self.night(12)
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]

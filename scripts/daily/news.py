@@ -1,6 +1,6 @@
 """The news list: what official publishers put out, by plain rules and no model.
 
-Every document in the public index gets one class, from the publisher's own date, its earlier copies and the moment
+Every document of an official publisher in the public index gets one class, from the publisher's own date, its earlier copies and the moment
 the archive first held it:
 
     revised         the publisher changed its text after a copy of it had been served
@@ -28,7 +28,7 @@ from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import open_catalog
 from scripts.sources.cpi import is_superseded
 from scripts.sources.file_dates import publisher_date
-from scripts.sources.registry import public_publishers, sources
+from scripts.sources.registry import official_publishers, public_publishers, sources
 from scripts.sources.steo import readable_title
 
 RECENT = 10  # what a quiet night shows
@@ -128,7 +128,8 @@ def news_items(db, shown, served, records, day, registry):
     `served` those of the index served until now, and `records` those of the earlier nights that served theirs."""
     db.row_factory = sqlite3.Row
     names = {entry["id"]: entry["publisher"] for entry in sources(registry)}
-    allowed, nights = public_publishers(registry), good_nights(records)
+    allowed = public_publishers(registry) & official_publishers(registry)
+    nights = good_nights(records)
     documents = {}
     for row in db.execute(COPIES):
         if row["source"] in allowed and not is_superseded(row["source"], row["url"]):

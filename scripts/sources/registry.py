@@ -8,6 +8,9 @@ Three fields per entry form the licence gate:
 
 A source may run on the server only with all three recorded and public display allowed, and the public index and
 its bundle hold only those sources. The Sources page reads the same fields.
+
+`official` says whether the publisher is a public body (a government department, regulator, central bank, statistics
+office or parliament) and not an outlet or a research group. The news list holds official publishers only.
 """
 
 import json
@@ -39,6 +42,11 @@ def public_publishers(registry=REGISTRY):
     """
     return frozenset(entry["id"] for entry in sources(registry)
                      if entry.get("public_index") is True and not missing_licence_fields(entry))
+
+
+def official_publishers(registry=REGISTRY):
+    """Publishers whose registry entry says "official": true. One that does not say is not taken for official."""
+    return frozenset(entry["id"] for entry in sources(registry) if entry.get("official") is True)
 
 
 def check_server_source(source, registry=REGISTRY):

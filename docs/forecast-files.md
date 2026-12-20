@@ -117,7 +117,9 @@ There is no separate generation call. The nightly forecasts step records the cou
 ## News
 
 `news.json` lists what official publishers put out (`scripts/daily/news.py`), by plain rules and no model. The nightly run writes it
-beside `documents.json`, from the archive and limited to what the public index holds. An older bundle has no such file
+beside `documents.json`, from the archive and limited to what the public index holds of official publishers: those with
+`"official": true` in `sources.json`. An independent outlet such as Clean Energy Wire stays in the index, in search and in
+`documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
 (404), and then the pages show no news section. Home and the topic pages show the same list, which says that it covers every
 subject: items carry no topic yet.
 

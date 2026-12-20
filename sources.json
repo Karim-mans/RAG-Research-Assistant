@@ -6,6 +6,7 @@
     {
       "id": "eia_news",
       "public_index": true,
+      "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Today in Energy",
@@ -38,6 +39,7 @@
     {
       "id": "clew",
       "public_index": true,
+      "official": false,
       "licence": "CC BY 4.0",
       "credit": "Clean Energy Wire, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
       "publisher": "Clean Energy Wire",
@@ -62,6 +64,7 @@
     {
       "id": "commons_library",
       "public_index": true,
+      "official": true,
       "licence": "Open Parliament Licence v3.0",
       "credit": "Contains Parliamentary information licensed under the Open Parliament Licence v3.0 (https://www.parliament.uk/site-information/copyright-parliament/open-parliament-licence/)",
       "publisher": "House of Commons Library",
@@ -86,6 +89,7 @@
     {
       "id": "desnz",
       "public_index": true,
+      "official": true,
       "publisher": "UK Department for Energy Security and Net Zero",
       "source_type": "Official announcements",
       "coverage": "UK energy policy, renewables auctions, security and industry announcements.",
@@ -116,6 +120,7 @@
     {
       "id": "eco",
       "public_index": true,
+      "official": false,
       "publisher": "Economics Observatory",
       "source_type": "Independent academic analysis",
       "coverage": "UK and international macroeconomics. Especially useful for explanations of inflation, rates and policy.",
@@ -146,6 +151,7 @@
     {
       "id": "eia_steo",
       "public_index": true,
+      "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Short-Term Energy Outlook",
@@ -170,6 +176,7 @@
     {
       "id": "eia_api",
       "public_index": true,
+      "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Open data API",
@@ -194,6 +201,7 @@
     {
       "id": "fed",
       "public_index": true,
+      "official": true,
       "licence": "Public domain unless marked otherwise",
       "credit": "Source: Board of Governors of the Federal Reserve System",
       "publisher": "Federal Reserve Board",
@@ -226,6 +234,7 @@
     {
       "id": "ons",
       "public_index": true,
+      "official": true,
       "licence": "Open Government Licence v3.0",
       "credit": "Office for National Statistics. Contains public sector information licensed under the Open Government Licence v3.0.",
       "series_ids": ["D7G7", "L55O"],
@@ -264,6 +273,7 @@
     {
       "id": "boe",
       "public_index": false,
+      "official": true,
       "licence": "Bank of England copyright; public reuse of minutes and summaries needs permission (Database series: Open Government Licence v3.0)",
       "credit": "Source: Bank of England",
       "publisher": "Bank of England",
@@ -304,6 +314,7 @@
     {
       "id": "boe_database",
       "public_index": true,
+      "official": true,
       "licence": "Open Government Licence v3.0",
       "credit": "Source: Bank of England Database, licensed under the Open Government Licence v3.0 (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). SONIA and/or SONIA Compounded Index data licensed under the Open Government Licence v3.0 and copyright the Governor and Company of the Bank of England.",
       "publisher": "Bank of England Database",
@@ -328,6 +339,7 @@
     {
       "id": "bls",
       "public_index": true,
+      "official": true,
       "licence": "Public domain",
       "credit": "Source: U.S. Bureau of Labor Statistics. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
       "series_ids": ["CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E"],
@@ -377,6 +389,7 @@
     {
       "id": "ofgem",
       "public_index": true,
+      "official": true,
       "licence": "Open Government Licence v3.0 except where stated",
       "credit": "Ofgem. Contains public sector information licensed under the Open Government Licence v3.0.",
       "publisher": "Ofgem",
@@ -409,6 +422,7 @@
     {
       "id": "carbon",
       "public_index": false,
+      "official": false,
       "publisher": "Carbon Brief",
       "source_type": "Independent journalism and analysis",
       "coverage": "UK climate and energy policy, electricity, fossil fuels and international climate policy.",
@@ -439,6 +453,7 @@
     {
       "id": "guardian",
       "public_index": false,
+      "official": false,
       "publisher": "The Guardian",
       "source_type": "General news publisher",
       "coverage": "Independent UK and US macro and energy coverage, including reaction to rate and inflation releases.",
@@ -469,6 +484,7 @@
     {
       "id": "reuters",
       "public_index": false,
+      "official": false,
       "publisher": "Reuters Connect",
       "source_type": "Licensed newswire",
       "coverage": "International breaking news, macroeconomic releases, commodities and market reaction.",
