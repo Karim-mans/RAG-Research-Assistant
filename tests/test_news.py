@@ -119,7 +119,7 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.night(13)
         self.collectors.fail = "eia_news"
         self.assertEqual(self.night(14)["status"], "partial")
-        self.assertEqual(self.section("news")[0], "partly_updated")
+        self.assertEqual(self.section("news")[0], "partly_checked")
         self.collectors.fail = None
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
         # The Federal Reserve was read on the 14th, so a statement of the 13th was already out by then.
