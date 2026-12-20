@@ -1,6 +1,7 @@
 // The strip of other outlets' headlines at the foot of the topic pages, and its switches. The headlines are two outlets'
 // own and one invented stand-in for EIA (tests/fixtures/headlines).
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, type APIRequestContext } from "@playwright/test";
+import { test } from "./visitor";
 
 const site = async (request: APIRequestContext, action: string) =>
   expect((await request.post(`/api/fake/${action}`)).ok()).toBe(true);
