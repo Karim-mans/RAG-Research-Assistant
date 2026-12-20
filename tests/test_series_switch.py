@@ -135,6 +135,13 @@ class SwitchOffTests(SeriesCase):
         # Its 48 hours still count from when it was replaced, not from this command.
         self.assertEqual((self.forecasts / renamed).stat().st_mtime, 1_000)
 
+    def test_with_a_damaged_pointer_an_old_publication_loses_the_values_too(self):
+        previous = self.pointer()["previous"]
+        os.utime(self.forecasts / previous, (1_000, 1_000))  # replaced long ago, yet a page may still be reading it
+        (self.forecasts / POINTER).write_text("")
+        self.run_command("series", "off", "RNGWHHD")
+        self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
+
     def test_an_unknown_name_changes_nothing_and_lists_the_names_there_are(self):
         before = self.pointer()
         with self.assertRaises(SystemExit) as stopped, redirect_stderr(io.StringIO()) as said:

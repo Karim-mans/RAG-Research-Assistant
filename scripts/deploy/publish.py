@@ -161,9 +161,14 @@ def _point(forecasts, version, renamed):
 
 
 def _expired(path):
-    """Whether nobody can have needed a publication for 48 hours: it is neither current nor previous."""
-    return (path.name not in pointed(path.parent.parent).values()
-            and path.stat().st_mtime < time.time() - KEPT_SECONDS)
+    """Whether nobody can have needed a publication for 48 hours: it is neither current nor previous. While a pointer is
+    there but cannot be read, none is: it cannot say which a page may still be reading, so each is kept and put under
+    the permissions of now."""
+    public = path.parent.parent
+    pointer = pointed(public)
+    if pointer["version"] is None and (public / FORECASTS / POINTER).exists():
+        return False
+    return path.name not in pointer.values() and path.stat().st_mtime < time.time() - KEPT_SECONDS
 
 
 def _prune(forecasts):
