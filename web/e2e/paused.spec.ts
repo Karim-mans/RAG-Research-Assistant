@@ -39,10 +39,11 @@ test("Latest changes shows its cards and documents", async ({ page }) => {
 });
 
 for (const path of ["/gas", "/electricity", "/renewables"]) {
-  test(`${path} shows its charts and forecast accuracy`, async ({ page }) => {
+  test(`${path} shows its charts, news and forecast accuracy`, async ({ page }) => {
     await page.goto(path);
     await expect(page.getByRole("group", { name: /^April 2026 edition, / }).first()).toBeVisible();
     await expect(page.getByRole("region", { name: /^Forecast accuracy: / }).first()).toBeVisible();
+    await expect(page.getByRole("region", { name: "News from official publishers" }).getByRole("listitem")).toHaveCount(2);
     await expect(page.getByRole("alert")).toHaveCount(0);
   });
 }

@@ -15,9 +15,10 @@
 9. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
    text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`), and its
    vector search reaches a sample of its passages (`vector_search.py`);
-10. forecasts: stage the checked Explorer files and the daily public document list under the same spend cap. If the
-   Explorer files cannot be built (a workbook fails its checks, a search fails or the cap is reached), the served
-   bundle's files are staged again instead, so the index still switches;
+10. forecasts: stage the checked Explorer files, the daily public document list and the news list (`news.py`),
+   under the same spend cap. If the Explorer files cannot be built (a workbook fails its checks, a search fails or
+   the cap is reached), the served bundle's files are staged again instead, so the index still switches. The served
+   news list is kept the same way;
 11. explanations: prepare the explanations the largest Latest changes cards open, under their own cap per edition
    (`explanations.py`). One that fails, or a cap that is reached, leaves its card without one; the index still
    switches;
@@ -55,7 +56,7 @@ import traceback
 import chromadb
 import tiktoken
 
-from scripts.daily import documents, forecasts, sections
+from scripts.daily import documents, forecasts, news, sections
 from scripts.daily.checks import CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
@@ -311,6 +312,8 @@ class Steps:
             shutil.rmtree(out.with_name(out.name + ".partial"), ignore_errors=True)
             details["documents"] = documents.write_documents(
                 self.built(), out, self.today, self.registry, since=last_published(self.paths.records))
+            if news_problem := self.write_news(out, details):
+                problem = "; ".join(filter(None, (problem, news_problem)))
             try:
                 self.changed = sections.write_change_dates(out, self.served_files, timestamp())
             except Exception as error:  # only words on the pages: the index still switches
@@ -320,6 +323,22 @@ class Steps:
         except BaseException:
             shutil.rmtree(self.staging, ignore_errors=True)
             raise
+
+    def write_news(self, out, details):
+        """Stage the news list; what went wrong, or None. The index still switches without it, with the served list,
+        and the next night takes over what this one would have listed (news.FAILED)."""
+        root = self.paths.bundle_root
+        try:
+            served = bundle.served(root).corpus if bundle.status(root)["current"] else None
+            details["news"] = news.write_news(self.built(), self.paths.archive, out, published_runs(self.paths.records),
+                                              self.today, self.registry, served=served, built_at=timestamp())
+        except Exception as error:
+            (out / news.NEWS).unlink(missing_ok=True)
+            if (kept := self.served_files / news.NEWS).is_file():
+                shutil.copyfile(kept, out / news.NEWS)
+            details[news.FAILED] = True
+            self.not_rebuilt = self.not_rebuilt | {"news"}
+            return f"The news list was not rebuilt, the served one is kept: {type(error).__name__}: {error}"
 
     def explanations(self):
         """Prepare the staged cards' explanations. Nothing that goes wrong here stops the switch."""
@@ -389,18 +408,23 @@ def clear_stale_staging(root):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def last_published(records):
-    """When the last run that served its index ended, or None before the first. Its record is saved before the next
-    run starts, so a run never counts itself."""
-    ended = []
+def published_runs(records):
+    """The records of the runs that served their index, in no order. A run's record is saved before the next run
+    starts, so a run never finds itself."""
+    found = []
     for path in Path(records).glob("*.json"):
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
         if record.get("status") in PUBLISHED and record.get("ended_at"):
-            ended.append(datetime.fromisoformat(record["ended_at"]))
-    return max(ended, default=None)
+            found.append(record)
+    return found
+
+
+def last_published(records):
+    """When the last run that served its index ended, or None before the first."""
+    return max((datetime.fromisoformat(record["ended_at"]) for record in published_runs(records)), default=None)
 
 
 def coverage(paths):
