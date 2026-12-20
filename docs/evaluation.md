@@ -178,10 +178,10 @@ The held-out lists stay out of development. The everyday check verifies the held
 ```sh
 uv run python -m evals.briefing
 uv run python -m evals.briefing --record "What changed and why"
-uv run python -m evals.briefing --approve NAME
+uv run python -m evals.briefing --approve development NAME
 ```
 
-The command only reads the archive and is free. On its own it checks the development days and that neither file changed since its version. `--record` checks both files in full: the split, each quote against the copy of the document that was available on the day, the dates and the availability levels. Quotes from pages outside the archive were copied by hand on their `checked_on` date and are not checked again. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked the lists by hand. The paid run that scores the briefing must refuse a version nobody has checked.
+The command only reads the archive and is free. On its own it checks the development days and that neither file changed since its version. `--record` checks both files in full: the split, each quote against the copy of the document that was available on the day, the dates and the availability levels. Quotes from pages outside the archive were copied by hand on their `checked_on` date and are not checked again. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked one list by hand, `development` or `held_out`. A list keeps its approval until it changes. The paid run that scores the briefing must refuse a list nobody has checked.
 
 ## Run the quality gate
 

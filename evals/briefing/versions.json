@@ -8,8 +8,10 @@
       "held_out.json": "6da9b76f78e8bffbfa9648a2f8e9ba0121e404669fd185359840a7a3349297dd"
     },
     "fingerprint": "6dd2bb2c67886939cbc18de1aba7c24ab3c54648527d81cd653feb72799c0ad4",
-    "checked_by": null,
-    "checked_on": null
+    "checked": {
+      "development": null,
+      "held_out": null
+    }
   },
   {
     "version": 2,
@@ -20,7 +22,9 @@
       "held_out.json": "4de79e9753d81e8c1d975616e098df5a1fab6bf66ee95a2975dc0cbdd98b2e17"
     },
     "fingerprint": "5a1ac1dce8a730dcb6a725824c10afc1d2e8c7dc0049b38b905f39bfb5927842",
-    "checked_by": null,
-    "checked_on": null
+    "checked": {
+      "development": null,
+      "held_out": null
+    }
   }
 ]

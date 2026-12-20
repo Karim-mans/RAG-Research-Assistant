@@ -63,16 +63,24 @@ class FrozenFilesTests(unittest.TestCase):
         self.assertEqual(json.loads((self.folder / "versions.json").read_text()), [first, second])
         self.assertEqual(load_development(self.folder)[0], [{"cutoff": "2026-03-03"}])
 
-    def test_a_version_counts_as_checked_only_once_someone_has_approved_exactly_it(self):
-        self.assertIsNone(current_version(self.folder)["checked_by"])
+    def test_each_list_is_approved_on_its_own_and_only_as_recorded(self):
+        self.assertEqual(current_version(self.folder)["checked"], {"development": None, "held_out": None})
         self.write("development", {"cutoff": "2026-03-03"})
         with self.assertRaises(ReferenceChanged):
-            approve("Karim", folder=self.folder)
+            approve("development", "Karim", folder=self.folder)
         record_version("Moved a day", folder=self.folder)
-        approve("Karim", folder=self.folder)
-        self.assertEqual(current_version(self.folder)["checked_by"], "Karim")
+        approve("development", "Karim", folder=self.folder)
+        checked = current_version(self.folder)["checked"]
+        self.assertEqual((checked["development"]["by"], checked["held_out"]), ("Karim", None))
+
+    def test_a_changed_list_loses_its_approval_and_an_unchanged_one_keeps_it(self):
+        approve("development", "Karim", folder=self.folder)
+        self.write("held_out", {"cutoff": "2026-03-10"})
+        self.assertEqual(record_version("Moved a day", folder=self.folder)["checked"]["development"]["by"], "Karim")
+        approve("held_out", "Karim", folder=self.folder)
         self.write("development", {"cutoff": "2026-03-04"})
-        self.assertIsNone(record_version("Moved it again", folder=self.folder)["checked_by"])
+        checked = record_version("Moved it again", folder=self.folder)["checked"]
+        self.assertEqual((checked["development"], checked["held_out"]["by"]), (None, "Karim"))
 
 
 QUOTE = "Stocks fell by 360 billion cubic feet, the largest weekly withdrawal on record."
@@ -424,6 +432,11 @@ class CommandTests(unittest.TestCase):
         printed = self.run_command("--record", "First lists")[1]
         self.assertIn("development: 27 required entries, 27 held by the archive, 27 from sources collected nightly",
                       printed)
+
+    def test_one_list_is_approved_by_name(self):
+        self.run_command("--record", "First lists")
+        printed = self.run_command("--approve", "development", "Karim")[1]
+        self.assertIn("development checked by Karim, held_out not checked by anyone yet", printed)
 
     def test_a_list_changed_since_its_version_is_reported(self):
         self.run_command("--record", "First lists")

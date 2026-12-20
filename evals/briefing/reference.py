@@ -12,6 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEVELOPMENT, HELD_OUT = "development.json", "held_out.json"
+PARTS = {"development": DEVELOPMENT, "held_out": HELD_OUT}
 VERSIONS = "versions.json"
 
 
@@ -33,7 +34,7 @@ def load_held_out(folder=HERE):
 def read_days(folder=HERE):
     """Both lists as they are, recorded or not, for checking them before a version is recorded."""
     return {part: json.loads((folder / name).read_bytes())["days"]
-            for part, name in (("development", DEVELOPMENT), ("held_out", HELD_OUT))}
+            for part, name in PARTS.items()}
 
 
 def current_version(folder=HERE):
@@ -48,22 +49,25 @@ def changed_files(folder=HERE):
 
 
 def record_version(note, folder=HERE):
-    """Add the two files as they are now as the next version, not yet checked by anyone."""
+    """Add the two files as they are now as the next version. A list that did not change keeps its approval."""
     versions = _versions(folder) if (folder / VERSIONS).exists() else []
     files = {name: _digest((folder / name).read_bytes()) for name in (DEVELOPMENT, HELD_OUT)}
+    last = versions[-1] if versions else {"files": {}}
+    checked = {part: last["checked"][part] if last["files"].get(name) == files[name] else None
+               for part, name in PARTS.items()}
     versions.append({"version": len(versions) + 1, "recorded_on": _today(), "note": note, "files": files,
                      "fingerprint": _digest("".join(files.values()).encode()),
-                     "checked_by": None, "checked_on": None})
+                     "checked": checked})
     return _save(versions, folder)
 
 
-def approve(name, folder=HERE):
-    """Record who checked the current version. The run that scores the briefing must refuse a version
-    whose `checked_by` is empty."""
+def approve(part, name, folder=HERE):
+    """Record who checked one list of the current version. The run that scores the briefing on a list must refuse it
+    while nobody has."""
     if changed := changed_files(folder):
         raise ReferenceChanged(f"{' and '.join(changed)} changed since the last version was recorded.")
     versions = _versions(folder)
-    versions[-1] |= {"checked_by": name, "checked_on": _today()}
+    versions[-1]["checked"][part] = {"by": name, "on": _today()}
     return _save(versions, folder)
 
 
