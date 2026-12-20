@@ -38,6 +38,31 @@ test("an open page drops a series taken off the site once the visitor comes back
   expect(problems).toEqual([]);
 });
 
+test("the assistant says what it cannot read, hides the answers that read it, and shows them again after", async ({ page, request }) => {
+  await page.goto("/answers/shared-example");
+  const answer = page.getByRole("article", { name: "Answer" });
+  await expect(answer).toBeVisible();
+  await site(request, "series/off/RNGWHHD");
+  await page.reload();
+  await expect(page.getByText(/answer is not shown at present/)).toBeVisible();
+  await expect(answer).toHaveCount(0);
+  await page.goto("/ask");
+  await expect(page.getByText(/EIA's reports are not available here at present/)).toBeVisible();
+  await expect(page.getByLabel("Your question")).toBeEnabled();
+  await page.goto("/latest");
+  await expect(page.getByText(/Investigations are paused/).first()).toBeVisible();
+  await expect(page.getByRole("group", { name: /edition, / }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /full investigation/ })).toHaveCount(0);
+  await site(request, "series/on/RNGWHHD");
+  await page.reload();
+  await expect(page.getByRole("link", { name: /full investigation/ }).first()).toBeVisible();
+  await expect(page.getByText(/Investigations are paused/)).toHaveCount(0);
+  await page.goto("/answers/shared-example");
+  await expect(answer).toBeVisible();
+  await page.goto("/ask");
+  await expect(page.getByText(/EIA's reports are not available here/)).toHaveCount(0);
+});
+
 test("the daily prices carry EIA's dated credit, and the chart stays when they are taken off", async ({ page, request }) => {
   await page.goto("/forecasts?series=NGHHUUS&reveal=1");
   await expect(page.getByText(/\(EIA\), daily values through \d+ \w+ 2026/)).toBeVisible();

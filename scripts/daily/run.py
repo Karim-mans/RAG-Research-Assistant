@@ -334,7 +334,8 @@ class Steps:
             index = public_index(self.paths.archive, self.registry)
             detail, problem = prepare_explanations(
                 self.staging / "forecasts", self.paths.archive, index, self.run_store, self.explanations_cap,
-                answer=self.assistant or run_question, allowed=permissions(self.paths.bundle_root, self.registry),
+                answer=self.assistant or run_question,
+                withheld=lambda: permissions(self.paths.bundle_root, self.registry).withheld_publishers(),
                 open_collection=lambda: self.chroma().get_collection(
                     index.collection, embedding_function=self.embedder or article_embedder()))
         except Exception as error:

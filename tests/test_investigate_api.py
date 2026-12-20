@@ -4,6 +4,7 @@ was given, and the forecast values come from tiny workbooks saved in the served 
 from contextlib import closing
 from dataclasses import asdict, replace
 from datetime import date
+from functools import partial
 import json
 import os
 import shutil
@@ -25,8 +26,9 @@ from scripts.forecasts.steo import one_per_edition, registered_workbooks
 from scripts.forecasts.investigation import Change, prepare
 from scripts.ingestion.storage import prepare_database
 from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
-from scripts.sources.permissions import switch
+from scripts.sources.permissions import permissions, switch
 from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, forecast_file, in_scope
+from tests.test_withheld_text import registry_with_another_publishers_series
 import tests.test_forecast_changes as changes_fixtures
 import tests.test_forecast_values as fixtures
 
@@ -145,12 +147,52 @@ class InvestigateTests(ApiCase):
         self.assertEqual([client.get(page).status_code for page in pages], [404] * 4)
         self.assertEqual(client.get("/api/answers").json()["answers"], [])
         self.assertEqual(client.post(f"/api/runs/{ask_id}/feedback", json={"reason": "Wrong month."}).status_code, 404)
-        for address in ("/api/investigations", "/api/investigations/saved"):
-            refused = client.post(address, json=REVISION)
-            self.assertEqual(refused.status_code, 404)
-            self.assertIn("not shown", refused.json()["message"])
+        self.assert_paused(client)
         switch(root, ["NGHHUUS"], off=False)
         self.assertEqual([client.get(page).status_code for page in pages], [200] * 4)
+
+    def assert_paused(self, client):
+        for address in ("/api/investigations", "/api/investigations/saved"):
+            refused = client.post(address, json=REVISION)
+            self.assertEqual((refused.status_code, refused.json()["status"]), (404, "paused"))
+            self.assertIn("not shown", refused.json()["message"])
+        button = client.get("/api/investigations").json()
+        self.assertFalse(button["available"])
+        self.assertIn("paused", button["message"])
+
+    def test_any_series_off_pauses_every_investigation_and_a_saved_one_is_reused_once_it_is_on(self):
+        assistant = FakeAssistant(investigated(cited_run(), "2026-04-07"))
+        client = self.client(assistant, **self.settings)
+        before = client.get("/api/investigations").json()
+        self.assertEqual(before, {"available": True})
+        ask_id = self.investigate(client, REVISION)["id"]
+        self.finished(client, ask_id)
+        switch(self.settings["bundle_root"], ["BREPUUS"], off=True)
+        self.assert_paused(client)
+        self.assertEqual(len(assistant.calls), 1)
+        switch(self.settings["bundle_root"], ["BREPUUS"], off=False)
+        self.assertEqual(client.get("/api/investigations").json(), before)
+        self.assertEqual(self.investigate(client, REVISION), {"id": ask_id, "reused": True})
+
+    def test_another_publishers_series_pauses_no_investigation_whether_it_is_on_or_off(self):
+        registry = registry_with_another_publishers_series(self.folder)
+        with patch("api.app.permissions", partial(permissions, registry=registry)):
+            client = self.client(FakeAssistant(), **self.settings)
+            for off in (False, True):
+                switch(self.settings["bundle_root"], ["UK_FORECAST"], off=off, registry=registry)
+                self.assertEqual(client.get("/api/investigations").json(), {"available": True})
+                self.assertIsNone(client.get("/api/notice").json()["message"])
+            switch(self.settings["bundle_root"], ["BREPUUS"], off=True, registry=registry)
+            self.assert_paused(client)
+
+    def test_an_answer_that_could_not_read_eias_reports_is_not_reused(self):
+        run = investigated(cited_run(), "2026-04-07")
+        assistant = FakeAssistant(replace(run, withheld=["eia_news", "eia_steo"]), replace(run, run_id="run-after"))
+        client = self.client(assistant, **self.settings)
+        self.finished(client, self.investigate(client, REVISION)["id"])
+        again = self.investigate(client, REVISION)
+        self.assertFalse(again["reused"])
+        self.stream(client, again["id"])  # to its end, so the test's folder is not removed under the run
 
     def test_a_forecast_error_runs_with_the_outcome_editions_release_date_as_cutoff(self):
         assistant = FakeAssistant(investigated(cited_run(), "2026-05-06"))

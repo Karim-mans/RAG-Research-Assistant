@@ -81,6 +81,16 @@ test("a card without a prepared explanation shows one a visitor has already save
   expect(request.mock.calls.some(([url, options]) => url === "/api/investigations" && options?.method === "POST")).toBe(false);
 });
 
+test.each(["saved", null])("while a data series is off a card keeps its chart and says why it has no explanation (%s)", async ref => {
+  const message = "Investigations are paused while a data series is not shown on this site.";
+  openPage(ref, undefined, 200, undefined, ref ? card : { ...card, investigation: null }, null,
+    () => Response.json({ available: false, message }));
+  expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+  expect(screen.queryByText("Demand rose.")).toBeNull();
+  expect(screen.getByRole("group", { name: /edition, / })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
+});
+
 test("a live investigation shows its progress steps", async () => {
   let finish: (response: Response) => void = () => {};
   openPage(null, { id: "saved", reused: false }, 202, () => new Response(new ReadableStream({
