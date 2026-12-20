@@ -71,3 +71,20 @@ test("a file in another format is reported and leaves the rest of the page", asy
   expect(await screen.findByText("Could not load the news. Please try again later.")).toBeVisible();
   expect(await screen.findByRole("region", { name: "Henry Hub natural gas spot price" })).toBeInTheDocument();
 });
+
+describe.each(["/", "/gas"])("on %s", path => {
+  test.each([
+    ["a null item", { new: [null], recent: [] }],
+    ["an item without fields", { new: [], recent: [{}] }],
+    ["a bad date", { new: [item("Gas storage fell", "19 December")], recent: [] }],
+    ["a day that does not exist", { new: [item("Gas storage fell", "2026-13-45")], recent: [] }],
+    ["no recent list", { new: [] }],
+  ])("a file with %s is reported and leaves the rest of the page", async (_, file) => {
+    serve(file);
+    render(<Site path={path} />);
+    expect(await screen.findByText("Could not load the news. Please try again later.")).toBeVisible();
+    expect(screen.queryByText(/Invalid Date/)).toBeNull();
+    expect(await screen.findByRole(path === "/" ? "textbox" : "region",
+      { name: path === "/" ? /question/i : "Henry Hub natural gas spot price" })).toBeInTheDocument();
+  });
+});

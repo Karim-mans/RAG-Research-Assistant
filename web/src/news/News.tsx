@@ -11,6 +11,14 @@ type Item = {
 };
 type NewsFile = { built_at: string; new: Item[]; recent: Item[] };
 
+const FIELDS = ["source_id", "publisher", "title", "url", "published_on", "class", "collected_on"] as const;
+// dayName shows other text as "Invalid Date", or as a day of some other year.
+const isDay = (day: string) => /^\d{4}-\d\d-\d\d$/.test(day) && !Number.isNaN(Date.parse(`${day}T12:00:00Z`));
+const isItem = (item: Item | null) =>
+  FIELDS.every(field => typeof item?.[field] === "string") && isDay(item!.published_on) && isDay(item!.collected_on);
+/** Whether both lists are as the format says: drawing a broken item would take the whole page down. */
+const isReadable = (file: NewsFile) => [file.new, file.recent].every(list => Array.isArray(list) && list.every(isItem));
+
 /** The same list on Home and on every topic page: items carry no topic yet. A topic's own choice of
  * items belongs here, on both lists. `recent` is the newest few of every subject, so it will then need some of each. */
 export function News() {
@@ -21,7 +29,8 @@ export function News() {
     <section className="news" aria-labelledby="news-heading">
       <h2 id="news-heading">News from official publishers</h2>
       {/* No alert or status role: those belong to the page's own figures, which can fail at the same time. */}
-      {feed === "failed" ? <p>Could not load the news. Please try again later.</p> : <List {...feed.data} />}
+      {feed === "failed" || !isReadable(feed.data)
+        ? <p>Could not load the news. Please try again later.</p> : <List {...feed.data} />}
     </section>
   );
 }
