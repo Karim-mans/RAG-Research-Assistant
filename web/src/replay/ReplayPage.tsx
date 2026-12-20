@@ -32,6 +32,7 @@ export function ReplayPage({ load: given }: { load?: Load }) {
   // An address for another series, or for none, says nothing about a step or an outcome of this one.
   const place = requested.series === entry?.id ? requested : { ...requested, step: null, revealed: false };
   const { data: file, error: missing } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
+  const found = file && index && resolveReplay(place, file, index.editions);
 
   let content;
   if (failed || (index && !offered.length)) {
@@ -48,11 +49,20 @@ export function ReplayPage({ load: given }: { load?: Load }) {
               {offered.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
           </label>
-          {file && <MonthPicker file={file} index={index} place={place} onChange={setPlace} />}
+          {found && (
+            <label className="field">
+              Month
+              <select value={found.month}
+                onChange={e => setPlace({ series: entry.id, month: e.target.value, step: null, revealed: false })}>
+                {found.months.map(month => <option key={month} value={month}>{monthName(month)}</option>)}
+              </select>
+            </label>
+          )}
         </div>
         {off ? <p role="status">{notShown(entry.label)} Please choose another series.</p>
           : missing ? <p role="alert">{entry.label} is not available yet. Please try again later or choose another series.</p>
-          : file ? <Replay file={file} index={index} place={place} onChange={setPlace} />
+          : file && found ? <Replay file={file} found={found} onChange={setPlace} />
+          : file ? <p role="status">No month of {entry.label} has been forecast by two editions yet.</p>
           : <p className="loading">Loading {entry.label}…</p>}
       </>
     );
@@ -68,41 +78,26 @@ export function ReplayPage({ load: given }: { load?: Load }) {
   );
 }
 
-type Part = { file: ForecastSeriesFile; index: ForecastIndex; place: Place; onChange: (place: Place) => void };
-
-function MonthPicker({ file, index, place, onChange }: Part) {
-  const found = resolveReplay(place, file, index.editions);
-  return found && (
-    <label className="field">
-      Month
-      <select value={found.month}
-        onChange={e => onChange({ series: file.series.id, month: e.target.value, step: null, revealed: false })}>
-        {found.months.map(month => <option key={month} value={month}>{monthName(month)}</option>)}
-      </select>
-    </label>
-  );
-}
-
-function Replay({ file, index, place, onChange }: Part) {
+function Replay({ file, found, onChange }: {
+  file: ForecastSeriesFile; found: NonNullable<ReturnType<typeof resolveReplay>>; onChange: (place: Place) => void;
+}) {
   const [playing, setPlaying] = useState(false);
-  const found = resolveReplay(place, file, index.editions);
+  const { month, steps, at, revealed } = found;
   const series = file.series.id;
-  const steps = found?.steps ?? [];
-  const at = found?.at ?? 0;
-  const last = at >= steps.length - 1;
-  const address = found && replayPath({ series, month: found.month, step: steps[at].edition.edition, revealed: found.revealed });
+  const last = at === steps.length - 1;
+  const address = replayPath({ series, month, step: steps[at].edition.edition, revealed });
   useEffect(() => {
     // Replacing keeps every step out of the visitor's Back history.
-    if (address && location.pathname === "/replay" && address !== location.pathname + location.search) {
+    if (location.pathname === "/replay" && address !== location.pathname + location.search) {
       history.replaceState(history.state, "", address);
     }
   }, [address]);
 
   function go(to: number, revealed = false) {
-    if (found && steps[to]) onChange({ series, month: found.month, step: steps[to].edition.edition, revealed });
+    if (steps[to]) onChange({ series, month, step: steps[to].edition.edition, revealed });
   }
-  // Another month or series starts at its first step and waits to be played.
-  useEffect(() => setPlaying(false), [series, found?.month]);
+  // Another month starts at its first step and waits to be played.
+  useEffect(() => setPlaying(false), [month]);
   useEffect(() => {
     if (!playing) return;
     if (last) return setPlaying(false);
@@ -110,8 +105,6 @@ function Replay({ file, index, place, onChange }: Part) {
     return () => clearTimeout(next);
   }, [playing, at, last]);
 
-  if (!found) return <p role="status">No month of {file.series.label} has been forecast by two editions yet.</p>;
-  const { month, revealed } = found;
   const { format, axis } = unitFormat(file.series.unit);
   const reached = steps.slice(0, at + 1);
   const step = steps[at];
@@ -131,9 +124,9 @@ function Replay({ file, index, place, onChange }: Part) {
       </div>
       <section className="replay-step" aria-label="This step">
         <p role="status" aria-label="Current step">
-          {name(step)}: <strong>{format(step.value.value)}</strong>{move(reached, at, format)}
+          {stepName(step)}: <strong>{format(step.value.value)}</strong>{moveText(reached, at, format)}
         </p>
-        {step.skipped.length > 0 && <p>{gap(step)}</p>}
+        {step.skipped.length > 0 && <p>{gapText(step)}</p>}
         <p className="source">
           Released {dayName(step.edition.released_on)}. Cell {step.value.cell} of <a href={step.edition.url}>{step.edition.file_name}</a>,
           from the EIA’s Short-Term Energy Outlook.
@@ -163,15 +156,15 @@ function Replay({ file, index, place, onChange }: Part) {
           const error = outcome && file.errors.find(e => e.edition === each.edition.edition && e.period === month);
           return (
             <li key={each.edition.edition} aria-current={i === at ? "step" : undefined}>
-              <p>{name(each)}, released {dayName(each.edition.released_on)}: <strong>{format(each.value.value)}</strong>{move(reached, i, format)}</p>
-              {each.skipped.length > 0 && <p>{gap(each)}</p>}
+              <p>{stepName(each)}, released {dayName(each.edition.released_on)}: <strong>{format(each.value.value)}</strong>{moveText(reached, i, format)}</p>
+              {each.skipped.length > 0 && <p>{gapText(each)}</p>}
               {error && <p>Error {errorText(error, file, format)}</p>}
               <StepLinks file={file} month={month} steps={reached} at={i} />
             </li>
           );
         })}
       </ol>
-      <p className="data-stamp">
+      <p className="replay-note">
         Each value is the one printed in that edition’s own workbook. The archive keeps one copy of each edition; where the EIA
         re-issued one, the step shows the re-issue, at the release date the EIA gives for it.
       </p>
@@ -179,10 +172,10 @@ function Replay({ file, index, place, onChange }: Part) {
   );
 }
 
-const name = ({ edition, reissued }: ReplayStep) => `${monthName(edition.edition)} edition${reissued ? ", re-issued" : ""}`;
+const stepName = ({ edition, reissued }: ReplayStep) => `${monthName(edition.edition)} edition${reissued ? ", re-issued" : ""}`;
 
 /** ", down $4.20 from the September 2025 edition", or nothing at the first step. */
-function move(steps: ReplayStep[], at: number, format: (value: number) => string) {
+function moveText(steps: ReplayStep[], at: number, format: (value: number) => string) {
   const size = steps[at].move;
   if (size === null) return "";
   const from = `from the ${monthName(steps[at - 1].edition.edition)} edition`;
@@ -192,7 +185,7 @@ function move(steps: ReplayStep[], at: number, format: (value: number) => string
   return `, ${size > 0 ? "up" : "down"} ${shown === format(0) ? "slightly" : shown} ${from}`;
 }
 
-function gap({ skipped }: ReplayStep) {
+function gapText({ skipped }: ReplayStep) {
   const names = new Intl.ListFormat("en-GB").format(skipped.map(edition => monthName(edition)));
   return skipped.length === 1 ? `The ${names} edition, released between them, does not give this month.`
     : `The ${names} editions, released between them, do not give this month.`;

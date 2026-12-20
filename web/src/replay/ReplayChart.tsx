@@ -80,7 +80,7 @@ export function ReplayChart({ reached, month, outcome, label, format, axis }: {
             <LinePath className="forecast" data={points} x={p => x(p.at)} y={p => y(p.value)} />
             {points.map(p => (
               <circle key={p.id} className="point forecast" cx={x(p.at)} cy={y(p.value)} r={p === current ? 6 : 3} role="img"
-                aria-label={`${p.name}: ${format(p.value)}`} />
+                aria-label={`${p.name}: ${format(p.value)}, forecast`} />
             ))}
             <text className="edition-label" aria-hidden="true" x={x(current.at) + (labelLeft ? -10 : 10)} y={y(current.value) - 10}
               textAnchor={labelLeft ? "end" : "start"}>{format(current.value)}</text>
