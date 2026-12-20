@@ -82,7 +82,20 @@ paused=$data/public/paused
 IFS=: read -r hour minute <<< "$(date -u +%H:%M)"
 back=$(( (10#$hour * 60 + 10#$minute + 95 + 4) / 5 * 5 % 1440 ))
 back=$(printf '%02d:%02d UTC' $((back / 60)) $((back % 60)))
+# The bundle named now, noted before anything stops: the run's end and the next start then record a switch it makes,
+# even if the run is killed. Without the note the run does not start, so no switch can be undone by a later start.
+if ! bash "$here/record-bundle.sh" "$data" --run-starts; then
+  body=$(mktemp)
+  printf 'The bundle the site serves could not be looked up at %s UTC, so the daily run did not start (a switch it made could be undone by the next start). The next one runs at 03:30 UTC, or start one with deploy/aws/site.sh daily-run.\n' \
+    "$(date -u +%H:%M)" > "$body"
+  email "Daily ingestion skipped: the served bundle could not be noted" "$body"
+  rm -f "$body" "$pid_file"
+  swapoff "$swap" || true
+  exit 2
+fi
+
 restore() {  # Whatever happened, the site comes back, started as at every boot (start.sh, with its real keys).
+  local code=$?
   set +e  # a failed step here must not stop the restart at the end
   swapoff "$swap"
   # start.sh serves the bundle the parameter names, so a bundle the run switched to is recorded there first.
@@ -92,12 +105,19 @@ restore() {  # Whatever happened, the site comes back, started as at every boot 
   systemctl restart rag-assistant
   local restarted=$?
   rm -f "$pid_file" "$paused"
-  return "$restarted"
+  if [ "$restarted" -ne 0 ]; then  # reported even after a run that succeeded, and the run then counts as failed
+    local body
+    body=$(mktemp)
+    printf 'The API did not start again after the daily run (systemctl restart rag-assistant exited %s), so the parts of the site that need it are down. Look with deploy/aws/site.sh status; docs/aws.md, "When the site is down".\n' \
+      "$restarted" > "$body"
+    email "Daily ingestion: the API did not come back after the run" "$body"
+    rm -f "$body"
+    [ "$code" -ne 0 ] || code=1
+  fi
+  exit "$code"
 }
 trap restore EXIT
 
-bash "$here/record-bundle.sh" "$data" --run-starts \
-  || echo "Could not note the bundle named now: the run's end records the bundle it serves, but if this run is killed, the next start goes back to the old one." >&2
 mkdir -p "$data/public"
 echo "$back" > "$paused"
 docker compose stop api

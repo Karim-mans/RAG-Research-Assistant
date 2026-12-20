@@ -17,6 +17,7 @@ const STATES: Record<string, [label: string, note?: string]> = {
   updated: ["Updated"],
   nothing_new: ["Nothing new"],
   partly_updated: ["Partly updated", "Some of its sources could not be checked."],
+  partly_checked: ["Partly checked", "Nothing new in the sources read; some could not be checked."],
   failed: ["Update failed", "This is the last good version."],
   late: ["Late", "Its sources have not been checked for more than 36 hours."],
   earlier: ["Earlier version"],
