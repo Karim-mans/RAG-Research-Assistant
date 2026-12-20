@@ -1,0 +1,9 @@
+/* The topic pages (Gas, Electricity, Renewables), in the tokens of docs/design-system.md. */
+.topic .topic-note { margin: 0 0 24px; padding: 16px; max-width: 68ch; background: var(--panel);
+                     border: 1px solid var(--rule); border-radius: 2px; }
+.topic-chart + .topic-chart { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--rule); }
+.topic-chart h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+.topic-chart .credit { margin: 12px 0 0; max-width: 68ch; font-size: 14px; color: var(--soft); }
+.topic-chart a { color: var(--forecast); text-underline-offset: 3px; }
+.topic-chart .credit a { padding-block: 12px; } /* a 44 px target without stretching its line */
+.topic-chart .open-explorer { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }

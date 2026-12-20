@@ -16,6 +16,8 @@ import { SiteFooter } from "./SiteFooter";
 import { SiteNav } from "./SiteNav";
 import { SourcesPage } from "./SourcesPage";
 import { currentTab, TABS } from "./tabs";
+import { TopicPage } from "./topic/TopicPage";
+import { TOPICS } from "./topic/topics";
 
 // Pages served only while their tab is on.
 const NEW_PAGES: Record<string, ReactNode> = {
@@ -28,6 +30,7 @@ function pageFor(path: string): ReactNode {
   if (path in NEW_PAGES && TABS.some((tab) => tab.on && tab.path === path)) return NEW_PAGES[path];
   if (path === "/") return <HomePage />;
   if (path === "/forecasts") return <ForecastExplorerPage />;
+  if (path in TOPICS) return <TopicPage topic={TOPICS[path]} />;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;
   if (path === "/privacy") return <PrivacyPage />;
@@ -44,7 +47,7 @@ function pageFor(path: string): ReactNode {
 
 // Every page inside one layout: the navigation bar above it and the footer below.
 export function Site({ path }: { path: string }) {
-  // Older bundles can still serve the assistant after rollback. Only link to an available Explorer.
+  // Older bundles can still serve the assistant after rollback. Only link to pages whose files it has.
   const [forecasts, setForecasts] = useState(false);
   const [latest, setLatest] = useState(false);
   const { has } = usePublication();
@@ -54,7 +57,8 @@ export function Site({ path }: { path: string }) {
     has("documents.json").catch(() => false).then(found => current && setLatest(found));
     return () => { current = false; };
   }, [has]);
-  const tabs = TABS.filter(tab => tab.on && (tab.path !== "/forecasts" || forecasts) && (tab.path !== "/latest" || latest));
+  const published = { "index.json": forecasts, "documents.json": latest };
+  const tabs = TABS.filter(tab => tab.on && (!tab.needs || published[tab.needs]));
   return (
     <>
       <SiteNav tabs={tabs} current={currentTab(path)} />
