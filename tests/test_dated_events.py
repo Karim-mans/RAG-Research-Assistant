@@ -248,11 +248,13 @@ class ReviewTests(ArchiveCase):
         self.save(1, "2026-03-26", CLOSURE)
         self.save(2, "2026-01-13", OPEC)
         self.reviewed = self.folder / "reviewed.json"
-        self.reviewed.write_bytes(REVIEWED.read_bytes())
+        self.reviewed.write_text(json.dumps({"format": "dated-events/1", "approved": [], "declined": []}))
 
-    def test_nothing_is_approved_until_karim_says_so(self):
-        self.assertEqual(json.loads(REVIEWED.read_text()),
-                         {"format": "dated-events/1", "approved": [], "declined": []})
+    def test_karim_s_answers_are_whole_given_once_and_rest_on_no_copy_of_unknown_availability(self):
+        reviewed = read_reviewed(REVIEWED)
+        answered = [event["id"] for event in (*reviewed["approved"], *reviewed["declined"])]
+        self.assertEqual(len(answered), len(set(answered)))
+        self.assertNotIn("unknown", {event["availability"] for event in reviewed["approved"]})
 
     def test_a_yes_keeps_the_event_and_a_no_stops_it_waiting(self):
         opec, closure = candidates = self.find()["candidates"]
