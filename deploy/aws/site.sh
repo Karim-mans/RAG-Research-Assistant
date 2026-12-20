@@ -16,7 +16,7 @@
 #                                      run the daily ingestion now, with a spend cap in dollars (default 0.20); the
 #                                      parts that need the API pause while it runs. allow-growth lets it pass the growth limits
 #   deploy/aws/site.sh daily-test-failure  a run that fails at once, to check the failure email arrives and the
-#                                      site comes back on its index (down for a few minutes); spends nothing
+#                                      API comes back on its index (paused for a few minutes); spends nothing
 #   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on
 #   deploy/aws/site.sh daily-off       stop the nightly run
 #   deploy/aws/site.sh explanations-on let the nightly run prepare the Latest changes cards' explanations (paid, at
@@ -133,7 +133,7 @@ bundle() {  # bundle [VERSION]: publish a bundle already packed into the store, 
   serve_bundle "$version"
 }
 
-# Like a deploy: the API restarts onto the new bundle (the site is down while it loads), and if it never passes its
+# Like a deploy: the API restarts onto the new bundle (the pages stay up meanwhile), and if it never passes its
 # health check the bundle that was running, still installed on the server, is served again.
 serve_bundle() {
   local version=$1 running images
@@ -156,9 +156,9 @@ serve_bundle() {
     return 1
   fi
   if [ -n "$running" ] && [ "$running" != "$version" ]; then
-    echo "The site never became healthy on bundle $version; going back to $running." >&2
+    echo "The API never became healthy on bundle $version; going back to $running." >&2
     printf %s "$running" | put_parameter bundle-version String
-    restart || echo "The previous bundle did not start either; the site is down." >&2
+    restart || echo "The API did not start on the previous bundle either; only the pages are up." >&2
   fi
   return 1
 }
@@ -252,8 +252,8 @@ restart() {
   return 1
 }
 
-# The server has room for one copy of the API, so a deploy replaces the running containers: the site is down while
-# the new ones load the index. If they never pass their health check (start.sh waits up to 20 minutes), the images
+# The server has room for one copy of the API, so a deploy replaces the running containers: the pages are away for
+# seconds, the API until it has loaded the index. If it never passes its health check (start.sh waits up to 20 minutes), the images
 # and server files that were running are started again and the deploy fails.
 deploy() {
   local running
@@ -285,7 +285,7 @@ deploy() {
     echo "The new images never became healthy; going back to $running." >&2
     printf %s "$running" | put_parameter image-tag String
     server_files "$running"
-    restart || echo "The previous images did not start either; the site is down." >&2
+    restart || echo "The previous images did not become healthy either; at most the pages are up." >&2
   fi
   return 1
 }
