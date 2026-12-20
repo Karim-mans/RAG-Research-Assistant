@@ -160,12 +160,14 @@ class Collection:
     # window was asked for with --since, which stays bounded.
     reconcile_since: date | None = None
 
-    def includes(self, day):
-        return self.since <= day <= self.until
+    def includes(self, day, since=None):
+        """Whether the day is in the window, or in one that starts at `since` instead."""
+        return (since or self.since) <= day <= self.until
 
-    def save(self, doc, raw, unrevised=()):
-        """Store the page; `unrevised` names fields whose change alone is not a publisher revision (store_article)."""
-        if not self.includes(date.fromisoformat(doc["published_on"])):
+    def save(self, doc, raw, unrevised=(), since=None):
+        """Store the page; `unrevised` names fields whose change alone is not a publisher revision (store_article).
+        `since` reaches back before the window, for a publisher that changes a document and keeps its first date."""
+        if not self.includes(date.fromisoformat(doc["published_on"]), since):
             raise ValueError(f"Release outside collection window: {doc['url']}")
         if not (doc["paragraphs"] or doc["tables"] or doc["visuals"]):
             raise ValueError(f"No source content at {doc['url']}")

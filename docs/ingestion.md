@@ -81,6 +81,40 @@ A change in extracted content creates a new snapshot with the retrieved HTML and
 retrieval time. Compare that time with the article's publication date when establishing
 which version was available for a historical answer.
 
+## Collect EIA's weekly reports
+
+`eia_weekly.py` reads the highlights of the Weekly Petroleum Status Report and the summary of the Weekly Natural Gas Storage Report. **It was written without seeing either page**: EIA refused this project's requests on 2026-12-20 and no saved copy existed. Its tests use made-up pages, so they prove what it does with the form described here and not that EIA's pages have it. It stays out of the nightly run (`PAUSED_SOURCES` in `scripts/daily/run.py`) until a dry run has been read and the first collection approved.
+
+- **Taken:** the paragraphs of the petroleum report's `highlights.pdf`, up to its first table, and the storage report's summary paragraph. The list `ALLOWED` in the collector names every address it may read.
+- **Left out:** all tables, spreadsheets, CSV files, charts and pictures, and the full petroleum report. Any other longer paragraph on the storage page, such as a note on a reclassification, is printed as left out. The original reply, tables included, is kept in the archive as for every source, but is not indexed.
+- **Dates:** a report is dated by the release date its page states. Each week is a document of its own, named by the Friday it ended on.
+- **Corrections:** every run reads both current reports again, so one corrected before the next report comes out is saved as a new copy of the same document, which the news list shows as revised. A later correction, or one to the tables alone, is not seen.
+- **Past weeks:** petroleum reports come from the report's archive. No archive of the storage report's text is known, so one starts with the first collection. A week in which it could not be read is lost, and the run that saves the next report says so once, as an error. A petroleum report missing between two others, or a current page that stays the same for more than 14 days, is an error too. A petroleum week that the current page skipped is fetched from the archive. One already saved is not fetched from there again.
+- **Links:** both current addresses show a new report each week, so the link of an older citation leads to the latest one. Reports read from the petroleum archive have a lasting address.
+
+A page in any other form stops the collection with an error that quotes what it saw, and nothing of that report is saved. The other report still is. What the collector supposes, none of it checked against a live page:
+
+| Supposed | Where from |
+|---|---|
+| The current reports are at `www.eia.gov/petroleum/supply/weekly/` and `ir.eia.gov/ngs/ngs.html` | Links in Today in Energy articles in the archive |
+| The petroleum page links to one `pdf/highlights.pdf`, and its archive at `archive/` links to `YYYY/YYYY_MM_DD/wpsr_YYYY_MM_DD.php`, all past editions on one page, each with the same file under its own folder | General knowledge |
+| Each page states "week ending" and "Release Date" or "Released" once each, as "December 11, 2026" or "Dec. 11, 2026"; "Next Release" comes with a capital | General knowledge |
+| A week ends on a Friday and its report comes out within 14 days; two petroleum releases are at most 14 days apart | General knowledge |
+| The highlights open with "U.S. crude oil refinery inputs averaged", name the week in the first paragraph, and stand before the tables, with no written line after them, and no heading or page footer inside | General knowledge |
+| The storage page is HTML with a `<p>` that opens with "Working gas in storage was" and says "as of Friday," with the date | General knowledge |
+| The text is EIA's own and in the public domain | EIA's reuse page, as recorded in `sources.json` for its other publications |
+
+### Dry run
+
+Once EIA answers this project's client again, run the first command. It asks for the current reports and about two past editions. When its output looks right, run the second for the whole period since January 2025: about two requests for each weekly petroleum report, one a second. Both save into a new folder and only read the corpus of the archive they compare with. `--beside` names that archive.
+
+```sh
+uv run python -m scripts.daily.dry_run eia_weekly --since $(date -v-21d +%F) --folder /tmp/eia-weekly-recent --beside data/eia.sqlite3
+uv run python -m scripts.daily.dry_run eia_weekly --folder /tmp/eia-weekly-all --beside data/eia.sqlite3
+```
+
+It lists each file with its size, the documents by date, their passages, tokens and embedding cost, the nightly growth limits, and what each publisher already holds. It keeps every page and file it received in `replies/`, numbered as listed, also when the collection then fails, and names an address that was refused. If a page has another form, correct the block of constants at the top of the collector, or the two functions that cut out the text. Then replace the made-up pages in `tests/test_eia_weekly.py` with the saved replies, the archive's whole listing included. The command works for any other source that stores documents.
+
 ## Document metadata
 
 The SQLite view `document_metadata` returns one row per saved snapshot. Future

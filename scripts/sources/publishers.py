@@ -11,6 +11,7 @@ PUBLISHERS = {
     "ofgem": "Ofgem, Great Britain energy regulator",
     "clew": "Clean Energy Wire",
     "commons_library": "House of Commons Library, UK Parliament",
+    "eia_weekly": "U.S. Energy Information Administration (EIA), weekly petroleum and natural gas storage reports",
 }
 
 # What each publisher's documents are, shown to the research agent in the search tool's schema. Kept apart from the
@@ -26,6 +27,7 @@ DESCRIPTIONS = {
     "ofgem": "GB energy price cap announcements, summaries of changes, cap levels and rate models",
     "clew": "Clean Energy Wire news and in-brief digests on Germany and Europe",
     "commons_library": "House of Commons Library briefings on UK Bank Rate, interest rates, inflation and monetary policy",
+    "eia_weekly": "highlights of the Weekly Petroleum Status Report and summaries of the Weekly Natural Gas Storage Report, one document a week",
 }
 SOURCE_IDS = tuple(PUBLISHERS)
 
