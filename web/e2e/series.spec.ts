@@ -11,6 +11,7 @@ test.beforeEach(({ request }) => site(request, "switch/fixture"));
 test.afterEach(async ({ request }) => {
   await site(request, "series/on/NGHHUUS");
   await site(request, "series/on/RNGWHHD");
+  await site(request, "series/on/HMT_CPI_Q4");
 });
 
 test("an open page drops a series taken off the site once the visitor comes back, and shows it again after", async ({ page, request }) => {
@@ -45,4 +46,27 @@ test("the daily prices carry EIA's dated credit, and the chart stays when they a
   await expect(page.getByText(/Daily Henry Hub natural gas spot price is not shown on this site at present/)).toBeVisible();
   await expect(chart(page, /Henry Hub/)).toBeVisible();
   await expect(page.getByText(/daily values through/)).toHaveCount(0);
+});
+
+test("the Inflation page opens from the Economy menu, and its forecasts can be taken off without touching the energy pages", async ({ page, request }) => {
+  const problems: string[] = [];
+  page.on("pageerror", error => problems.push(error.message));
+  await page.goto("/");
+  const menu = page.getByRole("button", { name: "Menu" });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("button", { name: "Economy" }).click();
+  await page.getByRole("link", { name: "Inflation" }).click();
+  await expect(page).toHaveURL(/\/inflation$/);
+  await expect(chart(page, /UK inflation/)).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Forecast for Q4 2026: average 2\.4%/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "released on 7 April 2026" })).toHaveAttribute("href", /ons\.gov\.uk/);
+  await expect(page.getByText(/not the government’s own forecasts/)).toBeVisible();
+  await site(request, "series/off/HMT_CPI_Q4");
+  await page.reload();
+  await expect(page.getByText(/Independent forecasts of UK inflation is not shown on this site at present/)).toBeVisible();
+  await expect(chart(page, /UK inflation/)).toBeVisible();
+  await expect(page.getByRole("table")).toHaveCount(0);
+  await page.goto("/gas");
+  await expect(chart(page, /Henry Hub/)).toBeVisible();
+  expect(problems).toEqual([]);
 });

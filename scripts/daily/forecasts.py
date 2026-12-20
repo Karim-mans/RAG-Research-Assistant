@@ -9,6 +9,7 @@ import sqlite3
 import tiktoken
 
 from scripts.daily.spend import MeteredEmbeddings
+from scripts.economy import inflation
 from scripts.forecasts import build_forecast_values, passages
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import dump
@@ -64,6 +65,21 @@ def build(steps, out):
                     passages=passages.edition_passages(cache), reports=passages.report_links(cache), texts=texts)
         write_cards(out, steps.served_files)
         return {"editions": len(editions), "rows": result["rows"], "missing": result["missing"], "searches": count}
+
+
+def build_inflation(steps, out):
+    """Stage the Inflation page's file, whatever became of the Explorer's. If it cannot be built, the served one is
+    staged again; returns what went wrong, or None."""
+    out.mkdir(exist_ok=True)
+    try:
+        with closing(sqlite3.connect(steps.paths.archive)) as db:
+            inflation.write_inflation(db, out)
+    except Exception as error:
+        served = steps.served_files / inflation.FILE
+        if served.is_file():
+            shutil.copyfile(served, out / inflation.FILE)
+        return f"Inflation page not rebuilt, the served one is kept: {type(error).__name__}: {error}"
+    return None
 
 
 def keep_previous(current, out):

@@ -61,7 +61,7 @@ The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`
 
 ## Permissions and the off switch
 
-`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it.
+`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it. The Inflation page's two series, `D7G7` (ONS) and `HMT_CPI_Q4` (HM Treasury), each take only their own block out of `inflation.json`.
 
 ```bash
 uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
@@ -70,7 +70,7 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 `series on` puts the series back and `series status` lists them all. On the server, use `deploy/aws/site.sh series` (docs/aws.md).
 
 - **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
-- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
+- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any of EIA's series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
 - **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. The pages name what is not shown.
 - **Saved answers.** The API reads the decision on every request. It hides saved answers about a figure of a series that is off and refuses to investigate one; the nightly run writes no explanation for it.
 
@@ -82,7 +82,7 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 
 There is no one "updated" date for the site: each section gives its own (`web/src/SectionDate.tsx`), from two small files that `scripts/daily/sections.py` writes.
 
-- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
+- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ..., "inflation": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
 - `/api/status.json` sits beside the publications, so no switch or rollback moves it: `{"format": "section-status/1", "sections": {"explorer": {"state", "checked_at", "changed_at"}, ...}}`. Every run writes it as it ends, whatever its result.
 
 | `state` | Meaning |
@@ -93,11 +93,24 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 | `partly_checked` | Nothing new in the sources that could be read; one of its sources could not be. |
 | `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index or publish its files (until a start publishes them, the dates are those of the files the pages still read). The last good content stays. |
 
-`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, and the new documents on every other daily source. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
+`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, the new documents on every other daily source, and the Inflation page on the ONS and, once it is collected nightly, the Treasury. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
+
+## The Inflation page's file
+
+The nightly run writes `inflation.json` beside the Explorer's files (`scripts/economy/inflation.py`), whatever becomes of those. If it cannot be built, the served one is staged again and the run is partial. Without an ONS series in the archive there is no file, and the page stays out of the navigation. It is a file of its own because `index.json` refuses fields it does not know.
+
+`{"format": "inflation/1", "parts": [...]}` has one part per country (only `uk` so far): `country`, `figures` and `forecasts`. Either block is null when the archive lacks it or it may not be shown; `series.json` tells which. Publishing passes on only these fields.
+
+| Field | Meaning |
+|---|---|
+| `figures` | The official series: `series_id`, `unit`, `url` (the publisher's page) and `values` from January 2010, `{period, value, released_on, url}`. The last two are the release that gave the month, null for a month whose release the archive does not hold. They are read from the newest saved copy of the ONS series D7G7 and from its bulletins. |
+| `forecasts` | The newest edition held: `series_id`, `unit`, `edition` (YYYY-MM), `url` (the file read) and `targets`. Each target has its `period` (`YYYY-Q4`) and an `average`, `lowest` and `highest`, each `{value, read_from}` or null. `read_from` is the row in that file. |
+
+The Treasury's forecasts are averages and ranges of independent ones. They come from the archive's `yearly_forecasts` table, which can hold no single forecaster's figure ([ingestion.md](ingestion.md#collect-the-treasurys-forecasts)).
 
 ## Fixtures
 
-`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
+`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations, one Table 2 figure, and UK inflation with collected forecasts. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
 
 ## Latest changes number cards
 

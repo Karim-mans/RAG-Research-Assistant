@@ -64,6 +64,25 @@ BLS's [API terms](https://www.bls.gov/developers/termsOfService.htm) ask for a s
 
 A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 KB each, 35 months in each with October 2025 blank. They make 72 passages of about 15,000 tokens, $0.0003 to embed. A second run saved nothing. Each month's new figures would add about the same again, since a changed file is a new snapshot.
 
+## Collect the Treasury's forecasts
+
+`hmt_forecasts.py` reads what independent forecasters expected UK inflation to be in the fourth quarter, from HM Treasury's monthly [Forecasts for the UK economy](https://www.gov.uk/government/collections/data-forecasts). GOV.UK [lists two files](https://www.gov.uk/government/statistics/database-of-forecasts-for-the-uk-economy). One holds every forecaster's figures and is never downloaded. The other holds the averages of every edition since January 2010 and is the only file read.
+
+Only rows for the average (`Independent`), the highest and the lowest figure are kept. Every other row, a named forecaster's included, is dropped while reading. The spreadsheet itself is not saved: each figure records the file's address, its digest and its row. The `yearly_forecasts` table refuses any statistic but an average, median, highest or lowest. The values are not snapshots, so they are neither indexed nor searched.
+
+The publication says that its averages and ranges "may be reproduced free of charge", accurately and not in a misleading context (November 2026, page 2). One forecaster's figures need that forecaster's permission as well as the Treasury's. GOV.UK's `robots.txt` allows both addresses.
+
+In 11 forecasts, from editions of 2018 and 2019, the file's highest and lowest are one number and the average lies outside them. That is no range, and may be one forecaster's figure, so only the average is kept. If more than a tenth of the averages are like that, the file has changed and is refused. So is one that has lost editions.
+
+```sh
+uv run python -m scripts.ingestion.collectors.hmt_forecasts   # dry run: lists files, sizes and editions, saves nothing
+uv run python -m scripts.ingestion hmt_forecasts
+```
+
+Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. The nightly run does not collect this source yet.
+
+On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation, which gives 1,159 figures. The December 2026 edition was already out, but not yet in the file.
+
 ## Collect EIA articles
 
 The EIA connector reads the Today in Energy feed and archive URLs from

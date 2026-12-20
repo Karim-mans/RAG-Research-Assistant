@@ -26,6 +26,7 @@ PERMISSIONS = ("show", "download", "quote", "model")
 
 @dataclass(frozen=True)
 class Terms:
+    source: str  # the publisher's id in the registry
     id: str
     label: str
     credit: str
@@ -67,7 +68,7 @@ def series_terms(registry=REGISTRY):
             texts = [entry.get(field) for field in ("id", "label", "credit")]
             uses = [entry.get(use) for use in PERMISSIONS]
             if all(isinstance(t, str) and t.strip() for t in texts) and all(isinstance(u, bool) for u in uses):
-                found[entry["id"]] = Terms(*texts, *uses, entry.get("explorer_series"))
+                found[entry["id"]] = Terms(source["id"], *texts, *uses, entry.get("explorer_series"))
     return found
 
 

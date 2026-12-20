@@ -1,0 +1,10 @@
+/* The Inflation page, in the tokens of docs/design-system.md. */
+.country > p { max-width: 68ch; }
+.country h3 { margin: 32px 0 8px; font-size: 17px; font-weight: 600; }
+.country .latest-figure { font-size: 20px; line-height: 1.4; }
+.forecast-table { overflow-x: auto; margin: 16px 0; } /* on a phone the table scrolls, not the page */
+.forecast-table table { border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.forecast-table caption { margin-bottom: 8px; text-align: left; color: var(--soft); }
+.forecast-table th, .forecast-table td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--rule); text-align: left; }
+.forecast-table th { font-weight: 600; }
+.forecast-table td:last-child { color: var(--soft); }

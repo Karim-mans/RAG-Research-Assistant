@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 
+from scripts.deploy.permitted import INFLATION
 from scripts.deploy.publish import DATES, STATUS
 from scripts.forecasts.file_format import dump
 
@@ -50,21 +51,27 @@ def _new_documents(folder):
     return _read(folder / "documents.json").get("publishers") or None
 
 
+def _inflation(folder):
+    return _read(folder / INFLATION) or None
+
+
 @dataclass(frozen=True)
 class Section:
     # What the section shows, to compare with what was served before; None when it has nothing.
     content: Callable
     # The daily sources behind it, given every source of the run.
     sources: Callable
-    # Where files from before there were change dates say when they were made: (file, field).
-    built_field: tuple[str, str]
+    # Where files from before there were change dates say when they were made: (file, field). None for a newer section.
+    built_field: tuple[str, str] | None = None
 
 
 SECTIONS = {
     "explorer": Section(_explorer, lambda names: names & {"eia_steo", "eia_api"}, ("index.json", "built_at")),
     "forecast_changes": Section(_forecast_changes, lambda names: names & {"eia_steo"}, ("cards.json", "built_at")),
-    # Every source saves documents but EIA's data API, which gives the Explorer its latest observations.
-    "new_documents": Section(_new_documents, lambda names: names - {"eia_api"}, ("documents.json", "collected_on")),
+    # Every source saves documents but EIA's data API, which gives the Explorer its latest observations, and the
+    # Treasury's collected forecasts.
+    "new_documents": Section(_new_documents, lambda names: names - {"eia_api", "hmt_forecasts"}, ("documents.json", "collected_on")),
+    "inflation": Section(_inflation, lambda names: names & {"ons", "hmt_forecasts"}),
 }
 
 
@@ -72,7 +79,7 @@ def change_dates(folder):
     """When each section in a bundle's folder last changed; None where nothing says."""
     folder, saved = Path(folder), _read(Path(folder) / DATES).get("changed", {})
     return {name: saved.get(name) or (_read(folder / section.built_field[0]).get(section.built_field[1])
-                                      if section.content(folder) else None)
+                                      if section.built_field and section.content(folder) else None)
             for name, section in SECTIONS.items()}
 
 

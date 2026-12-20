@@ -33,6 +33,7 @@ test("the navigation groups the energy pages under Energy and the site's own pag
   expect(await openBar()).toEqual([
     ["Home", "/"],
     ["Energy", [["Gas", "/gas"], ["Electricity", "/electricity"], ["Renewables", "/renewables"]]],
+    ["Economy", [["Inflation", "/inflation"]]],
     ["Forecast Explorer", "/forecasts"],
     ["Latest changes", "/latest"],
     ["Research Assistant", "/ask"],
@@ -79,7 +80,7 @@ test("a menu opens from the keyboard, and Escape closes it and puts focus back o
   await userEvent.tab();
   expect(energy).toHaveAttribute("aria-expanded", "true");
   await userEvent.tab();
-  expect(within(navigation()).getByRole("link", { name: "Forecast Explorer" })).toHaveFocus();
+  expect(within(navigation()).getByRole("button", { name: "Economy" })).toHaveFocus();
   expect(energy).toHaveAttribute("aria-expanded", "false");
 });
 

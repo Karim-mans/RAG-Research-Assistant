@@ -11,10 +11,13 @@
 .ledger .earlier { fill: none; stroke: var(--earlier); stroke-width: 1.4; }
 .ledger .outcome { fill: none; stroke: var(--outcome); stroke-width: 3; }
 .ledger .observed { fill: none; stroke: var(--observed); stroke-width: 2; }
+.ledger .period-forecast path { fill: none; stroke: var(--forecast); stroke-width: 2; }
+.ledger .period-forecast circle { fill: var(--panel); stroke: var(--forecast); stroke-width: 2.5; }
+.chart .period-forecast text { fill: var(--ink); font-size: 13px; font-weight: 600; }
 .ledger .edition-marker { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 4; }
 .chart .edition-label { fill: var(--ink); font-size: 13px; font-weight: 600; }
 /* Labels drawn over the lines keep a halo in the page colour so the lines never run through the words. */
-.chart .edition-label, .chart .callout text { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.chart .edition-label, .chart .callout text, .chart .period-forecast text { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 .chart .hit { fill: transparent; cursor: crosshair; }
 /* A point is a whole ring: it takes the class of its line (.forecast), but not that line's dashes. */
 .chart .point { cursor: pointer; stroke-width: 2; stroke-dasharray: none; }

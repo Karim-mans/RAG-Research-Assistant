@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.ingestion.evidence import prepare_files
-from scripts.ingestion.storage import SCHEMA_VERSION, SOURCE_ASSETS_SQL, prepare_database
+from scripts.ingestion.storage import (MIGRATIONS, SCHEMA_VERSION, SOURCE_ASSETS_SQL, _add_yearly_forecasts,
+                                       prepare_database)
 
 
 class AssetMigrationTests(unittest.TestCase):
@@ -114,7 +115,7 @@ class SchemaTests(unittest.TestCase):
                 ("index", "snapshots_by_document"), ("index", "snapshots_by_url"), ("table", "document_summaries"),
                 ("table", "forecast_values"), ("table", "latest_observations"), ("table", "pdf_table_pages"),
                 ("table", "snapshots"), ("table", "source_assets"), ("table", "source_refresh_state"),
-                ("view", "document_metadata")])
+                ("table", "yearly_forecasts"), ("view", "document_metadata")])
 
     def test_version_five_archive_gains_only_the_forecast_tables(self):
         # The live archive is at version 5: the forecast tables arrive empty and nothing already saved changes.
@@ -123,6 +124,7 @@ class SchemaTests(unittest.TestCase):
             with db:
                 db.execute("DROP TABLE forecast_values")
                 db.execute("DROP TABLE latest_observations")
+                db.execute("DROP TABLE yearly_forecasts")
                 db.execute("PRAGMA user_version = 5")
                 db.execute("INSERT INTO snapshots VALUES (1,'url','stamp','hash','{}',x'00')")
                 db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
@@ -132,11 +134,44 @@ class SchemaTests(unittest.TestCase):
                     for table in ("snapshots", "source_assets", "document_summaries")]
             self.assertEqual(prepare_database(db), 0)
             self.assertEqual(self.objects(db), sorted(before + [("table", "forecast_values"),
-                                                                ("table", "latest_observations")]))
+                                                                ("table", "latest_observations"),
+                                                                ("table", "yearly_forecasts")]))
             self.assertEqual([db.execute(f"SELECT * FROM {table}").fetchall()
                               for table in ("snapshots", "source_assets", "document_summaries")], rows)
             self.assertEqual(db.execute("SELECT count(*) FROM forecast_values").fetchone()[0], 0)
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+
+    def test_the_archive_before_yearly_forecasts_gains_only_their_table(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            with db:
+                db.execute("DROP TABLE yearly_forecasts")
+                db.execute(f"PRAGMA user_version = {MIGRATIONS.index(_add_yearly_forecasts)}")
+                db.execute("INSERT INTO snapshots VALUES (1,'url','stamp','hash','{}',x'00')")
+                db.execute("INSERT INTO forecast_values VALUES "
+                           "('NGHHUUS','2026-11','2026-12',3.4,'forecast',1,'nov26_base.xlsx','2tab','D40')")
+            before = self.objects(db)
+            rows = [db.execute(f"SELECT * FROM {table}").fetchall() for table in ("snapshots", "forecast_values")]
+            prepare_database(db)
+            self.assertEqual(self.objects(db), sorted(before + [("table", "yearly_forecasts")]))
+            self.assertEqual([db.execute(f"SELECT * FROM {table}").fetchall()
+                              for table in ("snapshots", "forecast_values")], rows)
+            self.assertEqual(db.execute("SELECT count(*) FROM yearly_forecasts").fetchone()[0], 0)
+
+    def test_yearly_forecasts_take_years_and_fourth_quarters_and_no_figure_but_a_summary_one(self):
+        insert = ("INSERT INTO yearly_forecasts (source_id, series_id, edition, target_period, statistic, value, url, "
+                  "sha256, locator, retrieved_at) VALUES ('source','CPI',?,?,?,?,'https://example.org','aa','row 2','now')")
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            db.execute(insert, ("2026-11", "2026-Q4", "average", 3.7))
+            db.execute(insert, ("2026-11", "2026", "median", 3.0))
+            for args in [("2026-11", "2026-Q4", "average", 3.8), ("2026-11", "2026-Q3", "average", 3.7),
+                         ("2026-11", "2026-12", "average", 3.7), ("Nov 2026", "2027-Q4", "average", 3.7),
+                         ("2026-11", "2027-Q4", "Example Bank", 3.7), ("2026-11", "2027-Q4", "average", None),
+                         ("2026-11", "2027-Q4", "average", "n/a")]:
+                with self.subTest(args=args), self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(insert, args)
+            self.assertEqual(db.execute("SELECT count(*) FROM yearly_forecasts").fetchone()[0], 2)
 
     def test_version_four_archive_gains_only_the_summaries_table(self):
         # The live archive is at version 4, so this is the upgrade the maintainer applies before summarizing.

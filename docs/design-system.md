@@ -74,6 +74,7 @@ One chart style for the whole site.
 | Earlier editions | `--earlier` solid line, 1.4 px | Other editions' forecasts, always drawn behind as context; named in the tooltip on hover |
 | Outcome | `--outcome` solid line, 3 px, filled dots | What happened, as the newest edition to record the month gives it; each dot names its edition and any different first-reported value, and a line under the toggle names the editions |
 | Latest observation | `--observed` open diamonds, no line | Provisional daily or weekly values from the publisher's data service; never joined to the outcome line |
+| Period forecast | `--forecast` open dot on a vertical range, its value beside it | An average forecast for a whole quarter, with the lowest and highest; drawn at the quarter's middle month, and no line joins two of them |
 | Edition marker | `--ink` dotted vertical line with the edition's name at its foot | The last month the edition in focus records as history |
 
 Forecast and outcome are close in lightness, so they always differ in line style too (dashed and thin against solid and thick).
@@ -98,9 +99,11 @@ The site's charts are built with [visx](https://airbnb.io/visx/) (`@visx/scale`,
 
 ## Pages and navigation
 
-Tab order: Home, Energy (Gas, Electricity, Renewables), Forecast Explorer, Latest changes, Research Assistant, Shared Research, About (Sources, How It Works, MCP). Economy joins after Energy with its first page.
+Tab order: Home, Energy (Gas, Electricity, Renewables), Economy (Inflation), Forecast Explorer, Latest changes, Research Assistant, Shared Research, About (Sources, How It Works, MCP).
 
 The **topic pages** (`/gas`, `/electricity`, `/renewables`) share one layout (`web/src/topic/TopicLayout.tsx`): a sentence saying what the page answers, the charts, the briefing's items, news, forecast accuracy, then other outlets' headlines. A part with nothing to show takes no room. Each chart shows the newest outlook from the January of the year before it, credits EIA with the edition's date and opens the same view in the Forecast Explorer. Accuracy is the Explorer's own panel, one per series.
+
+**Inflation** (`/inflation`) uses the same layout with one part per country (only the UK so far): the latest rate with its month and release, what it measures, a chart of one country's one measure, then who made the forecasts and a table giving each one's place in the publisher's file. It links to the Bank of England's report and shows none of its forecasts.
 
 The main page, at `/`, is a **Home page**: a featured change (chart and short story), the next three changes and an ask box that hands the question to the Research Assistant at `/ask`. The featured change is the first card of the Latest changes feed, the biggest move in the newest outlook, so it follows each edition by itself; where revised forecasts and newly recorded months both moved it, a line gives each part; where the feed names a saved explanation it shows at once, and a change without one offers a live investigation. With a data series taken off the site, the stamp reads "Biggest change shown here", since a hidden one may be larger.
 

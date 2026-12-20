@@ -6,7 +6,7 @@ import "./topic.css";
 
 /** The one order every topic page has. A part with nothing to show takes no room. */
 export function TopicLayout({ topic, charts, briefing, news, accuracy, headlines }: {
-  topic: Topic;
+  topic: Pick<Topic, "title" | "opening" | "note">;
   charts: ReactNode;
   /** The briefing's items about this topic. */
   briefing?: ReactNode;

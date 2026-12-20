@@ -41,3 +41,12 @@ export function dayName(day: string) {
 export function dollars(value: number) {
   return `$${value.toFixed(2)}`;
 }
+
+/** Every month from the first to the last, as YYYY-MM. */
+export function monthsBetween(first: string, last: string) {
+  const index = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1;
+  return Array.from({ length: index(last) - index(first) + 1 }, (_, i) => {
+    const month = index(first) + i;
+    return `${Math.floor(month / 12)}-${String(month % 12 + 1).padStart(2, "0")}`;
+  });
+}

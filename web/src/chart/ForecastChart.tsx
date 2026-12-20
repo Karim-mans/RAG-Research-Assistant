@@ -6,8 +6,8 @@ import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
-import { dayName, dollars, kind, lines, monthName, outcomes } from "./model";
-import type { Edition, Observation, Outcome } from "./types";
+import { dayName, dollars, kind, lines, monthName, monthsBetween, outcomes } from "./model";
+import type { Edition, Observation, Outcome, PeriodForecast } from "./types";
 
 interface Props {
   height?: number;
@@ -24,6 +24,10 @@ interface Props {
   error?: (edition: string, month: string) => string | null;
   /** Provisional values after the newest edition's history; none in the prototype's sample. */
   observations?: Observation[];
+  /** Forecasts for whole periods, each drawn as one mark with its range: no line joins them, since none was forecast. */
+  periods?: PeriodForecast[];
+  /** What the line is, when it is no edition of an outlook: it then has no edition marker. */
+  name?: string;
   /** Names the series and its unit, for screen readers. */
   unit: string;
   selected: string | null;
@@ -62,7 +66,7 @@ function useWidth(fallback = 720) {
 
 export function ForecastChart({
   editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
-  height = 380, format = dollars, axis = (v) => `$${v}`, range,
+  periods = [], name, height = 380, format = dollars, axis = (v) => `$${v}`, range,
 }: Props) {
   const chartId = useId();
   const moved = useRef(false);
@@ -77,7 +81,9 @@ export function ForecastChart({
   const newest = editions[editions.length - 1];
   const shown = (month: string) => !range || (month >= range.from && month <= range.through);
   const within = <T extends { month: string }>(list: T[]) => list.filter((p) => shown(p.month));
-  const months = [...new Set(editions.flatMap((e) => e.points.map((p) => p.month)))].filter(shown).sort();
+  const known = [...new Set(editions.flatMap((e) => e.points.map((p) => p.month)))].filter(shown).sort();
+  // Forecasts for whole periods lie months apart, so the axis runs through every month up to the end of the range.
+  const months = periods.length && range && known.length ? monthsBetween(known[0], range.through) : known;
   const narrow = width < 520;
   const innerWidth = width - MARGIN.left - MARGIN.right;
   const innerHeight = height - MARGIN.top - MARGIN.bottom;
@@ -91,9 +97,12 @@ export function ForecastChart({
   }
   const top = Math.ceil(Math.max(
     ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...revealed.map((p) => p.value), ...observed.map((o) => o.value),
+    ...periods.map((p) => p.high ?? p.value),
   ));
+  // Rates can fall below zero; the axis starts at zero otherwise.
+  const bottom = Math.min(0, ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...periods.map((p) => p.low ?? p.value));
   const x = scaleLinear({ domain: [0, months.length - 1], range: [0, innerWidth] });
-  const y = scaleLinear({ domain: [0, top], range: [innerHeight, 0], nice: true });
+  const y = scaleLinear({ domain: [bottom, top], range: [innerHeight, 0], nice: true });
   const xOf = (month: string) => x(months.indexOf(month));
   // A daily observation sits at its day within the month, so it is not mistaken for a monthly value.
   const xOfDay = (date: string) => x(months.indexOf(date.slice(0, 7)) + (Number(date.slice(8, 10)) - 15) / 30);
@@ -175,7 +184,7 @@ export function ForecastChart({
   const tipError = tip && tipEdition && showOutcome ? error?.(tipEdition.id, tip.month) ?? null : null;
   const tipLines = tip && tipEdition ? tooltipLines(
     `${monthName(tip.month, "short")}: ${format(tip.value)}`,
-    `${kind(tipEdition, tip.month)} in ${monthName(tipEdition.id, "short")} edition`,
+    name ?? `${kind(tipEdition, tip.month)} in ${monthName(tipEdition.id, "short")} edition`,
     tipError && `error ${tipError}`,
     innerWidth,
   ) : null;
@@ -185,7 +194,7 @@ export function ForecastChart({
     .map((p) => ({ left: xOf(p.month) - 4, right: xOf(p.month) + 4, top: y(p.value) - 4, bottom: y(p.value) + 4 })) : [];
   const tipBox = tip && tipLines ? placeTooltip(xOf(tip.month), y(tip.value), innerWidth, innerHeight, tipLines,
     showOutcome ? callout : null, monthPoints) : null;
-  const markerX = edition.lastHistory && shown(edition.lastHistory) ? xOf(edition.lastHistory) : null;
+  const markerX = !name && edition.lastHistory && shown(edition.lastHistory) ? xOf(edition.lastHistory) : null;
   const editionName = narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`;
   // The name stands right of its marker, or left of it where the chart's edge would cut it off (13 px semibold).
   const nameFits = markerX !== null && markerX + 6 + editionName.length * 7.6 <= innerWidth + MARGIN.right;
@@ -197,7 +206,7 @@ export function ForecastChart({
         width={width}
         height={height}
         role="group"
-        aria-label={`${edition.name} edition, ${unit}`}
+        aria-label={`${name ?? `${edition.name} edition`}, ${unit}`}
         // Hover is read over the whole plot, the points included, so moving onto a dot keeps its tooltip.
         onPointerMove={(e) => setHovered(nearest(e))}
         onPointerLeave={() => setHovered(null)}
@@ -236,6 +245,7 @@ export function ForecastChart({
               role="img"
             />
           ))}
+          {periods.map((p) => <PeriodMark key={p.name} forecast={p} x={xOf(p.month)} y={y} right={innerWidth} format={format} />)}
           {markerX !== null && (
             <>
               <line className="edition-marker" x1={markerX} x2={markerX} y1={0} y2={innerHeight} />
@@ -292,6 +302,21 @@ export function ForecastChart({
         </Group>
       </svg>
     </div>
+  );
+}
+
+function PeriodMark({ forecast: { name, value, low, high }, x, y, right, format }: {
+  forecast: PeriodForecast; x: number; y: (value: number) => number; right: number; format: (value: number) => string;
+}) {
+  const range = low !== null && high !== null ? { low, high } : null;
+  const label = `Forecast for ${name}: average ${format(value)}` + (range ? `, lowest ${format(range.low)}, highest ${format(range.high)}` : "");
+  return (
+    <g className="period-forecast" role="img" aria-label={label}>
+      {range && <path d={`M${x - 5},${y(range.high)}h10m-5,0V${y(range.low)}m-5,0h10`} />}
+      <circle cx={x} cy={y(value)} r={4.5} />
+      {/* Beside the mark, on the side with room for it. */}
+      <text x={x + 60 > right ? x - 10 : x + 10} y={y(value) + 4} textAnchor={x + 60 > right ? "end" : "start"}>{format(value)}</text>
+    </g>
   );
 }
 

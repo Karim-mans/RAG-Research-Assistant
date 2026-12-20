@@ -5,6 +5,7 @@ import { DashboardPage } from "./DashboardPage";
 import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
 import { HomePage } from "./home/HomePage";
 import { HowItWorksPage } from "./HowItWorksPage";
+import { InflationPage } from "./inflation/InflationPage";
 import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
 import { PrivacyPage } from "./PrivacyPage";
@@ -31,6 +32,7 @@ function pageFor(path: string): ReactNode {
   if (path === "/") return <HomePage />;
   if (path === "/forecasts") return <ForecastExplorerPage />;
   if (path in TOPICS) return <TopicPage topic={TOPICS[path]} />;
+  if (path === "/inflation") return <InflationPage />;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;
   if (path === "/privacy") return <PrivacyPage />;
@@ -50,14 +52,16 @@ export function Site({ path }: { path: string }) {
   // Older bundles can still serve the assistant after rollback. Only link to pages whose files it has.
   const [forecasts, setForecasts] = useState(false);
   const [latest, setLatest] = useState(false);
+  const [inflation, setInflation] = useState(false);
   const { has } = usePublication();
   useEffect(() => {
     let current = true;
     has("index.json").catch(() => false).then(found => current && setForecasts(found));
     has("documents.json").catch(() => false).then(found => current && setLatest(found));
+    has("inflation.json").catch(() => false).then(found => current && setInflation(found));
     return () => { current = false; };
   }, [has]);
-  const published = { "index.json": forecasts, "documents.json": latest };
+  const published = { "index.json": forecasts, "documents.json": latest, "inflation.json": inflation };
   const tabs = TABS.filter(tab => tab.on && (!tab.needs || published[tab.needs]));
   return (
     <>

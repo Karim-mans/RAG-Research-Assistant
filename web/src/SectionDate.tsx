@@ -4,7 +4,7 @@ import { dayName } from "./chart/model";
 import { useFile, usePublication } from "./publication";
 
 /** A section's name in both files (SECTIONS in scripts/daily/sections.py). */
-type SectionName = "explorer" | "forecast_changes" | "new_documents";
+type SectionName = "explorer" | "forecast_changes" | "new_documents" | "inflation";
 
 // The publication's own dates, which a rollback brings back with the data.
 type ChangeDates = { format: string; changed: Record<string, string | null> };
@@ -36,7 +36,7 @@ function shownState({ state, checked_at, changed_at }: Run, changed: string | nu
 }
 
 /** `built` is the date of the section's own file, for a publication from before there were change dates. */
-export function SectionDate({ section, built }: { section: SectionName; built: string | null }) {
+export function SectionDate({ section, built = null }: { section: SectionName; built?: string | null }) {
   const publication = usePublication();
   const dates = useFile<ChangeDates>(publication.load, "sections.json");
   const status = useFile<Status>(publication.status, "status.json");

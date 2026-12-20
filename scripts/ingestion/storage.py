@@ -86,6 +86,19 @@ LATEST_OBSERVATIONS_SQL = """CREATE TABLE IF NOT EXISTS latest_observations (
     value REAL NOT NULL CHECK (typeof(value) = 'real'), request TEXT NOT NULL,
     PRIMARY KEY(series_id, frequency, observed_on))"""
 
+# Forecasts for a whole year (YYYY) or its fourth quarter (YYYY-Q4) that a publisher gives as a summary of many views:
+# an average or median with a range. The statistic is checked, so one forecaster's own figure, which may not be
+# reproduced, has no place to go. Where the figure was read is the file's address, its digest and the place in it.
+YEARLY_FORECASTS_SQL = """CREATE TABLE IF NOT EXISTS yearly_forecasts (
+    source_id TEXT NOT NULL, series_id TEXT NOT NULL,
+    edition TEXT NOT NULL CHECK (edition GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'),
+    target_period TEXT NOT NULL CHECK (target_period GLOB '[0-9][0-9][0-9][0-9]'
+                                       OR target_period GLOB '[0-9][0-9][0-9][0-9]-Q4'),
+    statistic TEXT NOT NULL CHECK (statistic IN ('average', 'median', 'highest', 'lowest')),
+    value REAL NOT NULL CHECK (typeof(value) = 'real'),
+    url TEXT NOT NULL, sha256 TEXT NOT NULL, locator TEXT NOT NULL, retrieved_at TEXT NOT NULL,
+    PRIMARY KEY(source_id, series_id, edition, target_period, statistic))"""
+
 
 def store_article(db, document, raw, *, retrieved_at=None, unrevised=()):
     """Save a snapshot unless it matches the latest one of its document; True if saved. Fields in `unrevised` are
@@ -262,8 +275,14 @@ def _add_forecast_tables(db):
     return 0
 
 
+def _add_yearly_forecasts(db):
+    """Forecasts for a year or its fourth quarter, for the Economy pages. The table arrives empty."""
+    db.execute(YEARLY_FORECASTS_SQL)
+    return 0
+
+
 MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries,
-              _add_forecast_tables)
+              _add_forecast_tables, _add_yearly_forecasts)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

@@ -1,0 +1,140 @@
+"""Average, highest and lowest independent forecast of UK inflation, as HM Treasury collects them each month.
+
+"Forecasts for the UK economy" compares forecasts by banks and research groups. Its averages and ranges may be
+reproduced; one forecaster's figures may not without that forecaster's permission (sources.json). GOV.UK lists two files:
+every forecaster's figures, which is never downloaded, and the averages of every edition since January 2010, read here.
+Only its rows for an average, a highest and a lowest figure are kept. Any other row, a named forecaster's included, is
+dropped while reading, and the file itself is not saved: each figure records the file's address, digest and row.
+
+The values go to the archive's yearly_forecasts table, not to snapshots, so they are neither indexed nor searched. The
+one file holds every edition and the Treasury corrects earlier ones in it, so each run reads it whole, whatever window
+was asked for, and writes only when the file is not the one read last.
+
+python -m scripts.ingestion.collectors.hmt_forecasts is a free dry run: it lists the files, sizes and editions and
+saves nothing.
+"""
+
+import csv
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+import json
+import math
+from urllib.parse import urlsplit
+
+from ..common import endpoints, fetch, paced
+
+SOURCE = "hmt_forecasts"
+AVERAGES = "Database of Average Forecasts for the UK Economy"
+FILE_HOST = "assets.publishing.service.gov.uk"
+MAX_BYTES = 12_000_000  # about three times the file of November 2026
+MAX_BROKEN = 0.1  # the share of forecasts whose range may leave out its own average (11 of 395 in November 2026)
+
+# The file's own names, and what the archive calls them.
+SERIES = {"CPI (Q4)": "HMT_CPI_Q4"}
+STATISTICS = {"Independent": "average", "Highest": "highest", "Lowest": "lowest"}
+COLUMNS = ["date_forecasted", "date_publication", "date_submission", "forecaster", "value", "variable", "table_number"]
+
+REQUEST_INTERVAL = 2  # seconds between requests to GOV.UK
+
+
+def averages_file(listing):
+    """The address of the file of averages, the one attachment that may be read."""
+    files = [a for a in listing["details"]["attachments"]
+             if a["title"] == AVERAGES and a["content_type"] == "text/csv" and urlsplit(a["url"]).hostname == FILE_HOST]
+    if len(files) != 1:
+        raise ValueError(f"GOV.UK lists {len(files)} CSV files titled {AVERAGES!r}, not one.")
+    if files[0]["file_size"] > MAX_BYTES:
+        raise ValueError(f"The file of averages is listed at {files[0]['file_size']:,} bytes, over {MAX_BYTES:,}.")
+    return files[0]["url"]
+
+
+def edition_month(serial):
+    """The edition's month from the day number a spreadsheet writes for its first day."""
+    day = date(1899, 12, 30) + timedelta(days=int(serial))
+    if day.day != 1 or not date(2010, 1, 1) <= day <= date.today():
+        raise ValueError(f"{serial} is not the first day of a month in which an edition came out.")
+    return f"{day:%Y-%m}"
+
+
+def parse(raw):
+    """{(series, edition, target period, statistic): (value, row)} for the rows kept. Row 1 is the header."""
+    reader = csv.reader(raw.decode("cp1252").splitlines())
+    if (header := next(reader, None)) != COLUMNS:
+        raise ValueError(f"The file of averages has other columns: {header}")
+    found = {}
+    for row in reader:
+        target, published, _, who, value, variable, _ = row
+        if variable not in SERIES or who not in STATISTICS:
+            continue
+        key = SERIES[variable], edition_month(published), f"{int(target)}-Q4", STATISTICS[who]
+        if key in found or not math.isfinite(float(value)):
+            raise ValueError(f"Row {reader.line_num} of the file of averages repeats a figure or holds none: {value}")
+        found[key] = float(value), reader.line_num
+    if not found:
+        raise ValueError(f"The file of averages has no rows for {', '.join(SERIES)}.")
+    return found
+
+
+def without_broken_ranges(figures):
+    """The figures without each highest and lowest that their own average lies outside, and the forecasts those were
+    for. The Treasury's file has 11, in editions of 2018 and 2019: both ends are one number, so they are no range and
+    may be one forecaster's figure. Many of them mean that the file has changed, and it is refused."""
+    def outside(key, value):
+        low, high = (figures.get((*key, each), (value,))[0] for each in ("lowest", "highest"))
+        return not low <= value <= high
+
+    averages = {key[:3]: value for key, (value, _) in figures.items() if key[3] == "average"}
+    broken = [key for key, value in averages.items() if outside(key, value)]
+    if len(broken) > len(averages) * MAX_BROKEN:
+        raise ValueError(f"{len(broken)} of the {len(averages)} averages lie outside their range, {broken[-1]} among them.")
+    return {key: each for key, each in figures.items() if key[:3] not in broken or key[3] == "average"}, broken
+
+
+def editions(keys):
+    return {edition for _, edition, *_ in keys}
+
+
+def save(db, figures, url, digest):
+    """Make the table hold the file's figures, each with its place in this file. Returns how many values are new or
+    revised. A file that has lost editions is refused, since it would take them from the archive."""
+    read = {key: (value, url, digest, f"row {row}") for key, (value, row) in figures.items()}
+    saved = {tuple(key): tuple(rest) for *key, rest in (
+        (*row[:4], row[4:]) for row in db.execute("SELECT series_id, edition, target_period, statistic, value, url, "
+                                                  "sha256, locator FROM yearly_forecasts WHERE source_id = ?", (SOURCE,)))}
+    if saved == read:
+        return 0
+    if lost := editions(saved) - editions(read):
+        raise ValueError(f"The file of averages no longer has {len(lost)} editions, {min(lost)} among them.")
+    now = datetime.now(timezone.utc).isoformat()
+    with db:
+        db.execute("DELETE FROM yearly_forecasts WHERE source_id = ?", (SOURCE,))
+        db.executemany("INSERT INTO yearly_forecasts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       [(SOURCE, *key, *rest, now) for key, rest in read.items()])
+    return sum(key not in saved or saved[key][0] != value for key, (value, *_) in read.items())
+
+
+def collect(run):
+    url = averages_file(json.loads(run.read(endpoints(SOURCE)["Listing"])))
+    raw = run.read(url)
+    figures, _ = without_broken_ranges(parse(raw))
+    run.processed += len(editions(figures))
+    run.files += 1
+    run.observations += save(run.db, figures, url, sha256(raw).hexdigest())
+
+
+def dry_run(read):
+    """Print what GOV.UK lists and what would be kept. Nothing is saved."""
+    listing = json.loads(read(endpoints(SOURCE)["Listing"]))
+    url = averages_file(listing)
+    for attachment in listing["details"]["attachments"]:
+        use = "read" if attachment["url"] == url else "never downloaded"
+        print(f"{attachment['file_size']:>12,} bytes  {attachment['title']} ({use})")
+    figures, broken = without_broken_ranges(parse(read(url)))
+    held = sorted(editions(figures))
+    print(f"{len(held)} editions, {held[0]} to {held[-1]}; {len(figures):,} figures would be kept.")
+    for _, edition, target in broken:
+        print(f"Range left out, as its average lies outside it: edition {edition}, forecast for {target}.")
+
+
+if __name__ == "__main__":
+    dry_run(paced(fetch, REQUEST_INTERVAL))

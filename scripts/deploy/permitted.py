@@ -12,13 +12,14 @@ from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import dump
 
 NOTICES = "series.json"
+INFLATION = "inflation.json"
 UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
 
 
 def permitted(files, allowed):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
     holds."""
-    index, result = {}, {}
+    index, inflation, result = {}, {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
@@ -26,15 +27,18 @@ def permitted(files, allowed):
                 raise ValueError("not an object")
             kept = _kept(name, content, allowed)
             if name == "index.json":
-                _notices(index := kept, allowed)
+                _notices(index := kept, {}, allowed)
+            if name == INFLATION:
+                _notices({}, inflation := kept, allowed)
         except UNREADABLE as error:
             print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
             index = {} if name == "index.json" else index
+            inflation = {} if name == INFLATION else inflation
             continue
         if kept is not None:
             result[name] = raw if kept == content else dump(kept).encode()
     if result:
-        result[NOTICES] = dump(_notices(index, allowed)).encode()
+        result[NOTICES] = dump(_notices(index, inflation, allowed)).encode()
     return result
 
 
@@ -45,6 +49,8 @@ def _kept(name, content, allowed):
             if "series" in content else content
     if name == "cards.json":
         return _cards(content, allowed)
+    if name == INFLATION:
+        return _inflation(content, allowed)
     if name.startswith("report_"):
         return content if _may_quote(allowed) else {}
     if name == "documents.json":
@@ -82,6 +88,16 @@ def _cards(content, allowed):
     return {**content, "cards": kept, **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
+def _inflation(content, allowed):
+    """Each country's part with the figures and the forecasts that may be shown, and nothing else it may hold."""
+    def shown(block):
+        return block if block and allowed.may("show", block["series_id"]) else None
+
+    return {"format": content["format"],
+            "parts": [{"country": part["country"], "figures": shown(part["figures"]),
+                       "forecasts": shown(part["forecasts"])} for part in content["parts"]]}
+
+
 def _without_summaries(content):
     """The new documents' titles and links alone."""
     return {**content, "publishers": [{**group, "documents": [{**each, "summary": None} for each in group["documents"]]}
@@ -90,12 +106,20 @@ def _without_summaries(content):
 
 def _may_quote(allowed):
     """Whether EIA's own text may be published. It is withheld whole while any series may not be quoted: a passage found
-    for one series, or a news summary, can state another's figures in words no rule would catch."""
-    return all(allowed.may("quote", each) for each in {*allowed.terms, *(series.code for series in SERIES)})
+    for one series, or a news summary, can state another's figures in words no rule would catch. Other publishers'
+    series have no say: their figures are not EIA's."""
+    eia = {terms.id for terms in allowed.terms.values() if terms.source.startswith("eia_")}
+    return all(allowed.may("quote", each) for each in {*eia, *(series.code for series in SERIES)})
 
 
-def _notices(index, allowed):
+def _notices(index, inflation, allowed):
     """Each registered series: whether it is shown and, if so, its credit with the date its values go to."""
+    reached = {}  # the Inflation page's series go to a month, not a day
+    for part in inflation.get("parts", ()):
+        if figures := part["figures"]:
+            reached[figures["series_id"]] = _month(figures["values"][-1]["period"])
+        if forecasts := part["forecasts"]:
+            reached[forecasts["series_id"]] = _month(forecasts["edition"])
     released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []
@@ -106,11 +130,16 @@ def _notices(index, allowed):
             day = updated.get(terms.explorer_series, {}).get("observed_through")
         else:
             day = released.get(updated.get(terms.id, {}).get("edition"))
+        until = _day(day) if day else reached.get(terms.id)
         notices.append({"id": terms.id, "label": terms.label, "explorer_series": terms.explorer_series, "shown": shown,
                         "download": shown and terms.download,
-                        "credit": terms.credit.replace("{date}", _day(day)) if shown and day else None})
+                        "credit": terms.credit.replace("{date}", until) if shown and until else None})
     return {"format": "series-notices/1", "series": notices}
 
 
 def _day(day):
     return f"{date.fromisoformat(day):%-d %B %Y}"
+
+
+def _month(month):
+    return f"{date.fromisoformat(month + '-01'):%B %Y}"

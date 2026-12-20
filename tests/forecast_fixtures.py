@@ -2,12 +2,13 @@
 
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
 forecasts after it, a corrected history month, a series one edition lacks, daily and weekly latest observations and
-one reported Table 2 figure. Some editions list invented report passages (refs, page locators and links shaped
+one reported Table 2 figure, and UK inflation with the Treasury's collected forecasts for the Inflation page. Some editions list invented report passages (refs, page locators and links shaped
 like the real ones); one edition of a series lists none, as before its report is searched. Rewrite the files after a format change with `python -m tests.forecast_fixtures`; a
 test fails while they differ from what the builder writes.
 """
 
 from contextlib import closing
+import json
 import math
 from pathlib import Path
 import shutil
@@ -15,9 +16,10 @@ import sqlite3
 import tempfile
 import unittest
 
+from scripts.economy.inflation import write_inflation
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.files import write_files
-from scripts.ingestion.storage import prepare_database
+from scripts.ingestion.storage import prepare_database, store_article
 from tests import test_forecast_values as reader
 from tests.test_forecast_values import steo_workbook
 
@@ -98,12 +100,43 @@ def fixture_archive(db):
                    "'2026', 3.71, 'PDF p.31, Table 2, Henry Hub Spot, 2026')")
 
 
+def uk_inflation(db):
+    """UK inflation to March 2026, with the bulletins of 2026."""
+    uri = "/economy/inflationandpriceindices/"
+    names = "January February March April May June July August September October November December".split()
+    months = [{"year": m[:4], "month": names[int(m[5:]) - 1], "value": f"{3.4 - 0.06 * n:.1f}"}
+              for n, m in enumerate(MONTHS[:15])]
+    series = {"description": {"cdid": "D7G7", "unit": "%", "title": "CPI annual rate"},
+              "uri": uri + "timeseries/d7g7/mm23", "months": months}
+    url = "https://www.ons.gov.uk" + uri
+    store_article(db, {"source": "ons", "title": "D7G7", "url": url + "timeseries/d7g7/mm23/data", "published_on": None,
+                       "metadata": {"document_id": "file:ons:d7g7", "document_type": "source_file"}},
+                  json.dumps(series).encode())
+    for month, day in (("January", "2026-02-18"), ("February", "2026-03-25"), ("March", "2026-04-07")):
+        store_article(db, {"source": "ons", "title": f"Consumer price inflation, UK: {month} 2026", "published_on": day,
+                           "url": url + f"bulletins/consumerpriceinflation/{month.lower()}2026",
+                           "metadata": {"document_id": f"ons:{month}", "document_type": "statistical_bulletin"}}, b"")
+
+
+def treasury_forecasts(db):
+    """The Treasury's March 2026 edition."""
+    with db:
+        db.executemany("INSERT INTO yearly_forecasts VALUES ('hmt_forecasts', 'HMT_CPI_Q4', '2026-03', ?, ?, ?, "
+                       "'https://assets.publishing.service.gov.uk/media/a/averages.csv', 'f1', ?, '2026-04-07')",
+                       [("2026-Q4", "average", 2.42, "row 12"), ("2026-Q4", "highest", 3.4, "row 10"),
+                        ("2026-Q4", "lowest", 1.9, "row 14"), ("2027-Q4", "average", 2.08, "row 22"),
+                        ("2027-Q4", "highest", 3.1, "row 20"), ("2027-Q4", "lowest", 1.3, "row 24")])
+
+
 def write_fixtures(out):
     with closing(sqlite3.connect(":memory:")) as db:
         fixture_archive(db)
+        uk_inflation(db)
+        treasury_forecasts(db)
         write_files(db, out, built_at=BUILT_AT, passages=passages(),
                     reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
                              for edition, (_, name) in REPORTS.items()})
+        write_inflation(db, out)
 
 
 if __name__ == "__main__":

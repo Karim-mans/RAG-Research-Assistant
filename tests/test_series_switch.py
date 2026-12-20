@@ -15,6 +15,7 @@ from unittest.mock import patch
 from scripts.deploy import bundle
 from scripts.deploy.cli import main
 from scripts.deploy.publish import POINTER, is_public
+from scripts.economy.inflation import UK_CPI, UK_FORECASTS
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import problems_in_index, problems_in_series_file
 from scripts.forecasts.series import SERIES
@@ -24,6 +25,7 @@ from scripts.sources.registry import REGISTRY
 
 FIXTURES = Path(__file__).resolve().parents[1] / "web" / "src" / "forecast" / "fixtures"
 # Values put into the bundles that no other series holds: two daily Henry Hub prices, and a monthly forecast of it.
+UK_RATE, UK_AVERAGE = "3.1417", "2.7183"  # UK inflation in one month, and an average forecast of it
 DAILY, MONTHLY = ("3.1877", "3.0655"), "3.8722"
 REPORT = {"P1.page-1": "The Henry Hub spot price averages $3.8722 this year.", "P1.page-2": "Brent averages $70 a barrel.",
           "P1.page-3": "Gas-fired plants then pay $3.8722/MMBtu by winter."}  # about generation, yet it holds the price
@@ -57,6 +59,11 @@ class SeriesCase(unittest.TestCase):
             observation["value"] = float(value)
         data["editions"][-1]["passages"] = [{"ref": "P1.page-3", "locator": "page 3", "url": "https://www.eia.gov/r"}]
         henry_hub.write_text(json.dumps(data))
+        inflation = files / "inflation.json"
+        data = json.loads(inflation.read_text())
+        data["parts"][0]["figures"]["values"][-1]["value"] = float(UK_RATE)
+        data["parts"][0]["forecasts"]["targets"][0]["average"]["value"] = float(UK_AVERAGE)
+        inflation.write_text(json.dumps(data))
         (files / "report_2026_04.json").write_text(json.dumps(REPORT))
         write_cards(files, directory / "none")
         (files / "documents.json").write_text(json.dumps(
@@ -114,6 +121,38 @@ class SwitchOffTests(SeriesCase):
         self.assertNotIn("NGHHUUS", {card["series_id"] for card in cards["cards"]})
         self.assertNotEqual(cards["cards"], [])
         self.assertEqual(problems_in_index(json.loads(files["index.json"])), [])
+
+    def test_a_uk_inflation_series_leaves_the_inflation_file_and_takes_no_energy_content_with_it(self):
+        def uk():
+            return json.loads(self.published()["inflation.json"])["parts"][0]
+
+        everything = self.published()
+        self.assertEqual(self.everywhere(UK_RATE), ["inflation.json"])
+        self.assertEqual(self.everywhere(UK_AVERAGE), ["inflation.json"])
+        self.run_command("series", "off", "HMT_CPI_Q4")
+        self.assertEqual((self.everywhere(UK_AVERAGE), self.everywhere(UK_RATE)), ([], ["inflation.json"]))
+        self.assertIsNone(uk()["forecasts"])
+        self.assertFalse(self.notice("HMT_CPI_Q4")["shown"])
+        self.run_command("series", "off", "D7G7")
+        self.assertEqual(self.everywhere(UK_RATE), [])
+        self.assertEqual(uk(), {"country": "uk", "figures": None, "forecasts": None})
+        files = self.published()
+        for name in set(everything) - {"inflation.json", "series.json"}:  # EIA's report text and summaries among them
+            self.assertEqual(files[name], everything[name], name)
+
+    def test_the_inflation_series_credits_say_how_far_they_go(self):
+        self.assertIn("values through March 2026", self.notice("D7G7")["credit"])
+        self.assertIn("March 2026 edition", self.notice("HMT_CPI_Q4")["credit"])
+
+    def test_a_part_of_the_inflation_file_that_no_series_vouches_for_is_not_published(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
+        data = json.loads(path.read_text())
+        data["parts"][0]["figures"]["series_id"] = "UNREGISTERED"
+        data["parts"][0]["later"] = {"value": 98.7654}
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertEqual(self.everywhere("98.7654"), [])
+        self.assertIsNone(json.loads(self.published()["inflation.json"])["parts"][0]["figures"])
 
     def test_switching_on_again_restores_every_file_as_it_was(self):
         before = self.pointer()
@@ -242,7 +281,8 @@ class RegistryTests(SeriesCase):
 
     def test_every_series_the_site_publishes_has_an_entry_with_its_credit_and_permissions(self):
         allowed = permissions()
-        self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS})
+        self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS}
+                         | {UK_CPI, UK_FORECASTS[1]})
         self.assertEqual({t.explorer_series: t.id for t in allowed.terms.values() if t.explorer_series},
                          {f.series_id: f.api_series for f in FEEDS})
         for series in SERIES:
