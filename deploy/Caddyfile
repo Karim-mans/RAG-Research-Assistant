@@ -57,6 +57,15 @@
 		file_server
 	}
 
+	# Other outlets' headlines (scripts/headlines/strip.py), beside the publications too: no rollback moves them, and an
+	# outlet that is switched off is gone from the next answer.
+	handle /api/headlines.json {
+		rewrite * /headlines.json
+		root * /srv/public
+		header Cache-Control no-store
+		file_server
+	}
+
 	# The API, and the MCP server it serves at /mcp (api/mcp.py); the page about that server, /mcp-server, is the site's.
 	@api path /api/* /mcp
 	handle @api {

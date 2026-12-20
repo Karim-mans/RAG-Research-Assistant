@@ -11,7 +11,8 @@ nightly step that prepares explanations has run on them with the same fake, so t
 A second bundle, "next", is installed beside them, and POST /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to
 the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a
 switch leaves the status file that the pages read for each section's state; a rollback leaves it as it is.
-/api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts).
+/api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts), and /api/fake/headlines/off/<ID> an
+outlet of the headline strip, which holds the headlines of tests/fixtures/headlines (web/e2e/headlines.spec.ts).
 """
 
 import argparse
@@ -39,6 +40,7 @@ from scripts.daily.run import DAILY_SOURCES, timestamp
 from scripts.daily.sections import SECTIONS, write_status
 from scripts.deploy import bundle, fixture
 from scripts.deploy.publish import DATES, FORECASTS, pointed, publish
+from scripts.headlines import strip
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -49,6 +51,7 @@ from tests.test_api import cited_run, retry_run, with_steps
 # Long enough for the page to show its progress steps before the answer replaces them.
 THINKING_SECONDS = 1.5
 SHARED_QUESTION = "How much gas was in US storage in February?"
+FEEDS = Path(__file__).resolve().parent / "fixtures" / "headlines"
 FORECAST_FIXTURES = Path(__file__).resolve().parent.parent / "web" / "src" / "forecast" / "fixtures"
 
 
@@ -96,6 +99,15 @@ def nightly_status(bundles, public):
                  checked_at=timestamp(), published=True, changed=set(SECTIONS))
 
 
+def read_headlines(bundles):
+    """Every outlet switched on, and its feed read as the nightly run does."""
+    feeds = {outlet.feed: (FEEDS / f"{outlet.id}.xml").read_bytes() for outlet in strip.outlets().values()}
+    strip.switch(bundles, strip.outlets(), on=True, now=timestamp())
+    found, failed = strip.refresh(strip.outlets(), timestamp(), read=feeds.__getitem__)
+    assert not failed, failed
+    strip.save(bundles, found)
+
+
 def add_switches(app, bundles, public):
     @app.post("/api/fake/switch/{version}")
     def switch(version: str):
@@ -112,6 +124,11 @@ def add_switches(app, bundles, public):
     def series(state: str, series_id: str):
         """Take a data series off the site or put it back, as `python -m scripts.deploy series` does."""
         switch_series(bundles, [series_id], off=state == "off")
+        publish(bundles, public)
+
+    @app.post("/api/fake/headlines/{state}/{outlet}")
+    def headlines(state: str, outlet: str):
+        strip.switch(bundles, [outlet], on=state == "on", now=timestamp())
         publish(bundles, public)
 
     @app.post("/api/fake/forget")
@@ -141,6 +158,7 @@ def create_fake_app(folder: Path):
             answer=partial(answer, thinking=0), open_collection=lambda: "fake collection")
     assert not problem and all("answer" in card for card in prepared["cards"]), (problem, prepared)
     # Published as the server publishes them; investigations are checked against that copy.
+    read_headlines(bundles)
     publish(bundles, folder / "public")
     nightly_status(bundles, folder / "public")
     install_next(bundles)
