@@ -1,6 +1,6 @@
-"""While the daily run is going (deploy/aws/server/daily.sh), the site is stopped on purpose: the heartbeat counts it
-healthy so the SiteDown alarm stays quiet, and neither a restart sent from the Mac or GitHub nor a retried start
-brings the API up beside the run. Against a fake `aws`, `curl` and `systemctl`; nothing reaches AWS."""
+"""While the daily run is going (deploy/aws/server/daily.sh), the API is stopped on purpose: neither a restart sent from
+the Mac or GitHub nor a retried start brings it up beside the run, and the heartbeat leaves the run's pause alone (what
+it counts then is in tests/test_aws_start.py). Against a fake `aws`, `curl` and `systemctl`; nothing reaches AWS."""
 
 import os
 from pathlib import Path
@@ -16,6 +16,24 @@ DEPLOY = Path(__file__).resolve().parents[1] / "deploy" / "aws"
 SERVER = DEPLOY / "server"
 FAKE_LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
 FAKE_CURL = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n[ -e "$FAKE/site-up" ] && echo 200 || echo 000\n'
+
+
+class SeriesScriptTests(unittest.TestCase):
+    def test_the_off_switch_runs_beside_the_site_and_stops_or_restarts_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder)
+            for name, text in (("aws", "#!/bin/bash\necho tag-1\n"), ("systemctl", FAKE_LOGGER),
+                               ("docker", FAKE_LOGGER + 'echo "$RAG_API_IMAGE $RAG_PUBLIC" >> "$FAKE/log"\n')):
+                (fake / name).write_text(text)
+                (fake / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "FAKE": folder, "RAG_PARAMETERS": "/rag",
+                   "RAG_API_REPOSITORY": "r/api", "RAG_PROXY_REPOSITORY": "r/proxy"}
+            result = subprocess.run(["bash", str(SERVER / "series.sh"), "off", "RNGWHHD"], env=env, check=False,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((fake / "log").read_text().splitlines(), [
+                "docker compose run --rm --no-deps -T api python -m scripts.deploy series off RNGWHHD "
+                "--root /srv/rag/index --public /srv/public", "r/api:tag-1 /data/public"])
 
 
 class DailyRunGuardTests(unittest.TestCase):
@@ -39,7 +57,7 @@ class DailyRunGuardTests(unittest.TestCase):
     def run_bash(self, *args):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_DAILY_PID_FILE": str(self.pid_file), "RAG_SITE_DOMAIN_FILE": str(self.root / "no-domain"),
-               "RAG_PAUSED_FILE": str(self.root / "paused"),
+               "RAG_PUBLIC": str(self.root),
                "RAG_BUCKET": "b", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
                "RAG_PROXY_REPOSITORY": "r/proxy"}
         return subprocess.run(["bash", *args], env=env, capture_output=True, text=True, timeout=60, check=False)
@@ -50,16 +68,6 @@ class DailyRunGuardTests(unittest.TestCase):
 
     def metrics(self):
         return [line for line in self.log() if line.startswith("aws cloudwatch put-metric-data")]
-
-    def test_the_heartbeat_counts_the_site_healthy_while_the_daily_run_has_stopped_it(self):
-        self.daily_run_going()
-        self.assertEqual(self.run_bash(str(SERVER / "heartbeat.sh")).returncode, 0)
-        self.assertEqual(len(self.metrics()), 1)
-
-    def test_the_heartbeat_still_counts_the_site_healthy_while_the_run_restarts_it(self):
-        self.pid_file.write_text(f"{os.getpid()} restarting\n")
-        self.assertEqual(self.run_bash(str(SERVER / "heartbeat.sh")).returncode, 0)
-        self.assertEqual(len(self.metrics()), 1)
 
     def test_a_site_that_is_down_with_no_daily_run_is_not_counted(self):
         self.daily_run_ended()

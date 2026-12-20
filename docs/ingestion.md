@@ -6,6 +6,8 @@ Run collector commands from the repository root. The [source inventory](../sourc
 
 Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). `official` says whether the publisher is a public body; only those appear in the site's news list. The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index, its bundle and the site's Sources page read the same fields; the Sources API (`/api/sources`) also gives the date of each publisher's latest release in the index it serves, the date collection has reached as the last successful daily run recorded it (null for a publisher not collected on the server yet), and the last daily run's day, finish time and status (`last_run`, null before the first run; never its error). Both come from the daily runs table in the event store.
 
+An entry's `series` records what may be done with each data series on the pages; see [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
+
 ## Find a collector
 
 Each [collector module](../scripts/ingestion/collectors/) has the same name as its source ID. `eia_news.py` handles Today in Energy articles, `eia_steo.py` handles Short-Term Energy Outlook editions, and `ons.py` handles ONS inflation releases. The same command accepts every source listed by `--help`. This example collects Federal Reserve releases for January 2025.
@@ -61,6 +63,21 @@ Until one of these changes, a page about US inflation can show numbers only, and
 BLS's [API terms](https://www.bls.gov/developers/termsOfService.htm) ask for a statement that it cannot vouch for the data once retrieved, which the credit line in `sources.json` carries, and for the date the data were retrieved, which `source_assets` records.
 
 A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 KB each, 35 months in each with October 2025 blank. They make 72 passages of about 15,000 tokens, $0.0003 to embed. A second run saved nothing. Each month's new figures would add about the same again, since a changed file is a new snapshot.
+
+## Collect UK energy department announcements
+
+`desnz.py` reads the news stories and press releases of the Department for Energy Security and Net Zero from GOV.UK. The search API lists what is tagged with the department and the Content API gives each item's text. It is left out of the nightly run until its first collection is approved (`PAUSED_SOURCES` in `scripts/daily/run.py`).
+
+- **Taken:** the title, summary line, body text, tables and link addresses of items whose publishing body is the department itself.
+- **Left out:** items another body published and only tagged with the department, anything but English news, withdrawn items, attachments, pictures with their captions, and linked pages. An entry that names no publishing body is left out too. The run prints how many listed items are not the department's own, and the address of any that names no body or is skipped for another reason.
+- **Dates:** an item keeps the London day it was first published. GOV.UK updates an item in place and lists it again under the time of the update, so a nightly run saves the changed text as a new copy of the same document, which the news list shows as revised if its words changed. A new time with the same words, as when a translation is added, also saves a copy, but is no news: the copy records the new time, and it has happened to one of the 201 items in two years. An edit that GOV.UK does not give a new time is not seen. Each run looks back seven days before its window, because the department can give an item an earlier time than the moment it appeared. An explicit `--since` takes only items first published in the window.
+- **Third-party material:** GOV.UK has no field that marks it. Its [terms](https://www.gov.uk/help/terms-conditions) say that it usually credits the copyright holder of content outside the Open Government Licence, so an item whose text carries such a notice is left out. None of the 261 items listed since January 2025 has one, so the rule has met no real case. Credits on pictures do occur, and no picture is taken. Quotes from companies inside a press release are kept.
+
+Checked on 2026-12-20: `robots.txt` allows both APIs (it bars `/search/all` and print pages), and the [reuse page](https://www.gov.uk/help/reuse-govuk-content) allows scraping within it. The Content API allows ten requests a second and the collector makes one. The search API is unsupported and may change without notice, so a listing holding anything but news, or ending early, stops the collection.
+
+A dry run into an empty throwaway archive on 2026-12-20 listed 261 items from 2025-01-01, left out 60 from other bodies and saved 201 (2 to 16 a month) from 4.6 MB of replies, in about three and a half minutes. They make 1,614 passages of about 387,000 tokens, $0.008 to embed, which is 0.7% of the public index and under the growth limits. About two new items come out in an ordinary week, which add about 16 passages; the fullest week had six.
+
+Nearly all of them concern energy: about 189 of the 201, or 1.8 a week. 183 name an energy word in their title or summary; the other 18 were read by title and summary, and six are about energy too. The remaining 12 are climate diplomacy, appointments and the like. Of the 60 items left out, 53 also name an energy word, including the Treasury's and Number 10's on household bills.
 
 ## Collect EIA articles
 

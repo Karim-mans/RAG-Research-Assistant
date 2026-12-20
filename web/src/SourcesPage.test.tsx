@@ -139,6 +139,17 @@ test("a price observation never supplies a missing storage date", async () => {
   expect(within(panel).getByText("9 April 2026")).toBeVisible();
 });
 
+test("a series taken off the site is said to be not shown, not to have no observations", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, {
+    sources: [], newest_edition: "2026-04", latest_observation: "2026-04-09",
+    observed_through: { BREPUUS: "2026-04-09" }, not_shown: ["NGHHUUS"],
+  })));
+  render(<SourcesPage />);
+  const panel = await screen.findByRole("region", { name: "Forecast data" });
+  expect(within(panel).getByText(/Henry Hub natural gas/).nextElementSibling).toHaveTextContent("Not shown on this site at present");
+  expect(within(panel).getAllByText("None yet")).toHaveLength(1);
+});
+
 test("a release without forecasts keeps publisher information available", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, {
     sources: [ons], newest_edition: null, latest_observation: null, observed_through: {},

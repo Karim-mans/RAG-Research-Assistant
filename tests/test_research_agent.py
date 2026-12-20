@@ -28,6 +28,7 @@ from scripts.retrieval.reader import Reader
 from scripts.retrieval.index import SearchIndex, archive_index
 from scripts.retrieval.rerank import RerankError, rerank_passages
 from scripts.retrieval.search import SearchRequest, Shown
+from tests.offline_search import passage, tiny_index
 
 # No archive or keyword index on disk, so searches use the test's collection alone.
 NO_ARCHIVE = archive_index(Path("missing.sqlite3"))
@@ -282,14 +283,16 @@ class AgentTests(unittest.TestCase):
         from dataclasses import replace
 
         self.mock_model()
-        self.invoke.side_effect = [first_search(query="Bank Rate", source_id="boe"),
-                                   response("finish_answer", claims=[], limitation="No evidence.")]
+        give_up = response("finish_answer", claims=[], limitation="No evidence.")
+        self.invoke.side_effect = [first_search(query="Bank Rate", source_id="boe"), give_up,
+                                   response("search_articles", query="Bank Rate"), give_up]
         index = replace(NO_ARCHIVE, publishers=frozenset({"boe_database", "fed"}))
         result = run_question("What is Bank Rate?", collection=self.collection, index=index)
         search = result.trace[0]
         self.assertIn("Search needs a different publisher.", search)
-        self.collection.query.assert_not_called()
-        self.assertEqual(result.searches, {})
+        # Only the open search asked for before giving up was run: the refused one cost nothing and is not filed.
+        self.collection.query.assert_called_once()
+        self.assertEqual(list(result.searches), ["search-2"])
 
     def test_the_saved_run_times_each_model_call_and_search(self):
         self.mock_model()
@@ -464,6 +467,60 @@ class AgentTests(unittest.TestCase):
         self.assertIn(OPEN_SEARCH.format(scope="eia_steo"), str(seen[2][-1].content))
         self.assertEqual(self.llm.bind_tools.call_args_list[2].kwargs["tool_choice"], "search_articles")
         self.assertEqual(result.actual_answer, INSUFFICIENT)
+
+    def after_a_refused_search(self, refused, *steps):
+        """Run a scripted model whose first search names a publisher the index turns away. The index serves Ofgem and
+        the energy department but holds an Ofgem document only, which has the answer."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        keywords, collection = tiny_index(root, [passage("ofgem", 2, 1, "The price cap falls in January.")])
+        index = SearchIndex("public", root / "archive.sqlite3", keywords, "passages", root / "chroma",
+                            frozenset({"desnz", "ofgem"}))
+        sqlite3.connect(index.archive).close()  # without its archive, an index is searched by vectors alone
+        self.mock_model()
+        seen, script = [], iter([first_search(query="price cap", source_id=refused), *steps])
+
+        def decide(messages, **kwargs):
+            seen.append(messages)
+            return next(script)
+
+        self.invoke.side_effect = decide
+        with self.assertLogs(monitoring.logger) as log:
+            result = run_question("What happens to the price cap?", collection=collection, index=index)
+        self.assertEqual(list(script), [])
+        return result, json.loads(log.records[0].getMessage()), seen
+
+    def check_open_search_after(self, refused, reply):
+        from scripts.rag_assistant.research_agent.utils.nodes import OPEN_SEARCH
+
+        claim = {"statement": "The price cap falls in January.", "ref": "P2.1", "quote": "The price cap falls in January."}
+        result, summary, seen = self.after_a_refused_search(
+            refused, response("finish_answer", claims=[], limitation="Nothing was found."),
+            response("search_articles", query="price cap"), response("finish_answer", claims=[claim], limitation=None))
+        self.assertIn(reply, str(seen[1][-1].content))
+        self.assertIn(OPEN_SEARCH.format(scope=refused), str(seen[2][-1].content))
+        self.assertEqual(self.llm.bind_tools.call_args_list[2].kwargs["tool_choice"], "search_articles")
+        self.assertEqual((summary["search_nudges"], summary["retrievals"], summary["outcome"]), (1, 2, "cited_answer"))
+        self.assertIn("The price cap falls in January. [P2.1]", result.actual_answer)
+        # A refused search was never run, so the saved run lists the open one alone.
+        self.assertEqual([(key, log["source_id"]) for key, log in result.searches.items()], [("search-2", None)])
+
+    def test_a_search_turned_away_for_an_empty_publisher_gets_an_open_search_before_giving_up(self):
+        self.check_open_search_after("desnz", "holds no documents from desnz yet")
+
+    def test_a_search_turned_away_for_a_publisher_not_served_gets_an_open_search_before_giving_up(self):
+        self.check_open_search_after("boe", "does not serve boe")
+
+    def test_a_refused_search_followed_by_one_that_ran_is_treated_as_before(self):
+        from scripts.rag_assistant.research_agent.utils.nodes import OPEN_SEARCH
+
+        give_up = response("finish_answer", claims=[], limitation="Nothing was found.")
+        _, summary, _ = self.after_a_refused_search("boe", response("search_articles", query="price cap"), give_up)
+        self.assertEqual((summary["search_nudges"], summary["outcome"]), (0, "insufficient_evidence"))
+        _, summary, seen = self.after_a_refused_search(
+            "boe", response("search_articles", query="price cap", source_id="ofgem"), give_up,
+            response("search_articles", query="cap"), give_up)
+        self.assertEqual(summary["search_nudges"], 1)
+        self.assertIn(OPEN_SEARCH.format(scope="ofgem"), str(seen[3][-1].content))
 
     def test_a_cited_answer_with_a_gap_is_left_to_review(self):
         self.mock_model()
@@ -645,20 +702,23 @@ class AgentTests(unittest.TestCase):
         self.assertIsNone(result.cited)
 
 
+NO_KEYWORDS = Path("no-keyword-index")  # a path nothing was built at
+
+
 class SearchToolTests(unittest.TestCase):
     """The search tool only translates: the search module checks the request, searches and writes the log entry."""
 
     def setUp(self):
         self.run, self.calls = monitoring.AgentRun("test"), []
         self.run.retrievals = 1  # the search node counts the first search before the tool runs
-        ctx = SimpleNamespace(collection="collection", keywords="keywords", filters=None, reranker="reranker", run=self.run,
+        ctx = SimpleNamespace(collection="collection", keywords=NO_KEYWORDS, filters=None, reranker="reranker", run=self.run,
                               publishers=None)
         state = {"messages": [HumanMessage("Compare A with B?"), AIMessage("Searching.")]}
         self.config = {"configurable": {"research_context": ctx, "research_state": state}}
         self.enterContext(patch.object(tools, "shown_passages", side_effect=self.search_module))
 
     def search_module(self, collection, request, keywords, filters, *, question, multi_part, reranker, run):
-        self.assertEqual((collection, keywords, filters, reranker, run), ("collection", "keywords", None, "reranker", self.run))
+        self.assertEqual((collection, keywords, filters, reranker, run), ("collection", NO_KEYWORDS, None, "reranker", self.run))
         self.calls.append((request, question, multi_part))
         if request.query == "bad months":
             return Shown({}, {}, {}, [], ["Use reference months as YYYY-MM."], {}, declined="Search needs different parameters.")
@@ -692,6 +752,28 @@ class SearchToolTests(unittest.TestCase):
         result = tools.search_archive(self.config, Search(query="Bank Rate", source_id="boe"))
         self.assertEqual(result.message, "This index does not serve boe. Valid source_id values: boe_database, fed.")
         self.assertEqual(self.calls, [])
+
+    def test_a_search_for_a_served_publisher_with_no_documents_yet_says_so_and_searches_nothing(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        keywords, _ = tiny_index(root, [passage("fed", 1, 1, "Rates were held."), passage("ofgem", 2, 1, "The cap fell.")])
+        ctx = self.config["configurable"]["research_context"]
+        ctx.keywords = keywords
+        for served in (frozenset({"desnz", "eia_api", "fed", "ofgem"}), None):  # the public index and the full one
+            ctx.publishers = served
+            result = tools.search_archive(self.config, Search(query="clean energy", source_id="desnz"))
+            self.assertEqual(tuple(result), ("Search needs a different publisher.", None,
+                             "This index holds no documents from desnz yet. Valid source_id values: fed, ofgem."))
+        ctx.publishers = frozenset({"desnz", "fed"})
+        result = tools.search_archive(self.config, Search(query="cap", source_id="ofgem"))
+        self.assertEqual(result.message, "This index does not serve ofgem. Valid source_id values: fed.")
+        self.assertEqual((self.calls, self.run.searches), ([], {}))
+
+    def test_without_a_keyword_index_a_publisher_is_searched_as_asked(self):
+        for keywords in (NO_KEYWORDS, None):
+            self.config["configurable"]["research_context"].keywords = keywords
+            with patch.object(tools, "shown_passages", side_effect=lambda *args, **options: Shown({}, {}, {}, [], [], {})) as search:
+                tools.search_archive(self.config, Search(query="clean energy", source_id="desnz"))
+            search.assert_called_once()
 
     def test_a_single_search_passes_the_request_and_the_runs_flag(self):
         result = tools.search_archive(self.config, Search(query="prices", source_id="bls", reference_months=["2025-03"]))

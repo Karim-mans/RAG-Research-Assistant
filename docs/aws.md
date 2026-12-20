@@ -21,13 +21,13 @@ The template `deploy/aws/template.yaml` describes every AWS piece, and CloudForm
 | GitHub sign-in | IAM OIDC provider | Lets AWS accept the short-lived token GitHub hands each workflow run, so no AWS key is stored in GitHub. |
 | Deploy permissions | IAM role `DeployRole` | What a deploy from GitHub may do: only runs on `main` of this repository may take it, and it can push images, upload the server's start-up files, set which images run and restart the site. It cannot read the keys, the bundles or the archive. |
 | Restart command | Systems Manager document `RestartSite` | The one command a deploy may send the server: restart the site's service. Without it, a deploy could run any command on the server. |
-| Heartbeat | systemd timer on the server | Every minute it calls the site's health check through the proxy and, if the site answers, counts one healthy minute in CloudWatch (`deploy/aws/server/heartbeat.sh`). |
+| Heartbeat | systemd timer on the server | Every minute it calls the API's health check through the proxy (during the nightly run, a page and a data file instead) and, if they answer, counts one healthy minute in CloudWatch (`deploy/aws/server/heartbeat.sh`). |
 | Daily backup | systemd timer on the server | At 03:00 UTC it copies visitors' saved runs and feedback, and the question log, into the bucket as `backups/DAY/runs.tar.gz` (`deploy/aws/server/backup.sh`). The bucket deletes them after 7 days: each already holds up to 90 days of questions, so nothing outlives the 90-day retention rule by more than a week. |
 | Alarms | CloudWatch alarms `SiteDown`, `BackupMissing` and `ServerFailing` | `SiteDown` goes off when no healthy minute has arrived for 10 minutes: a stopped container, a stopped proxy and a dead server all look the same, because each sends nothing. `BackupMissing` goes off when no backup has arrived for 26 hours. `ServerFailing` goes off when AWS's own checks of the machine fail (a hung server or failing hardware). |
 | Alert email | SNS topic `Alerts` | Emails you when an alarm goes off and again when it clears. |
 | Bucket | S3 | Private files: index bundles (`bundles/VERSION/`), the archive (`archive/`), the server's start-up files (`server/`) and the daily backups (`backups/`). It is encrypted, versioned and accepts HTTPS only. |
 
-**How the server starts.** On its first boot the server installs Docker, formats and mounts the data disk, and installs a service called `rag-assistant`. At every boot that service fetches `server/` from the bucket and runs `deploy/aws/server/start.sh`. The script reads which image tag and which index bundle to serve from Parameter Store, fetches anything missing, installs the bundle (which is checked against its manifest first), and starts the containers. Until the start-up files, the images, the bundle and the keys are all published, it fails and the service retries every two minutes, so the server comes up on its own once the last of the steps below is done.
+**How the server starts.** On its first boot the server installs Docker, formats and mounts the data disk, and installs a service called `rag-assistant`. At every boot that service fetches `server/` from the bucket and runs `deploy/aws/server/start.sh`. The script reads which image tag and which index bundle to serve from Parameter Store, fetches anything missing, installs the bundle (which is checked against its manifest first), copies the pages' data files to where the web server reads them, and starts the web server and then the API. The web server does not wait for the API, so the pages are up even if the API never starts. Until the start-up files, the images, the bundle and the keys are all published, it fails and the service retries every two minutes, so the server comes up on its own once the last of the steps below is done.
 
 ## Cost
 
@@ -106,13 +106,28 @@ If Docker's push fails with `EOF` or an upload with `socket is closed`, the Mac'
 
 `deploy/aws/site.sh status` shows the published image and bundle, whether each key is stored (never its value), and whether the server is running.
 
+## What stays up without the API
+
+The web server (the proxy container) starts on its own and is stopped by nothing but a deploy, which replaces it in seconds. The API is the slow part: it loads the index for minutes at every start, and is stopped for the whole nightly run.
+
+| While the API is | Home, Energy pages, Forecast Explorer, Latest changes | Research Assistant, Shared Research, investigations, MCP server |
+| --- | --- | --- |
+| stopped for the nightly run | up | paused, with about when they are back |
+| stopped for a deploy, a new bundle or a rollback | up, apart from the seconds in which a deploy replaces the web server | an error |
+| started but still loading its index, after either | up | shared answers work; a question, an investigation or an MCP search waits until the index is loaded |
+| unable to start | up | an error; after a nightly run, the pause first, until the start gives up (20 minutes at most) |
+
+What this does not cover: the pages are down whenever the server, Docker, the web server or the data disk is. A deploy whose new web server does not start takes them down until the previous images are back. One that starts but serves nothing is not noticed by the deploy, only by the alarm; run `deploy/aws/site.sh rollback` then. The Sources page opens, but its lists come from the API.
+
 ## Automatic deploys from GitHub
 
 After each merge to `main`, once the offline tests have passed, the `Deploy` workflow (`.github/workflows/deploy.yml`) runs `deploy/aws/site.sh deploy` on a GitHub ARM machine (free for a public repository): it builds both images, pushes them, uploads the server's start-up files, and asks the server through Session Manager's run command to restart onto them. A merge that changes nothing the site runs (only evals, docs or tests; the list is `SITE_FILES` in `site.sh`) is not deployed. Release tags are not deployed.
 
-The server has room for only one copy of the API, so a deploy stops the running containers and starts the new ones: **the site is down while the new API loads its index** (about a minute measured on the Mac). If the new containers never pass their health check (the start script waits up to 20 minutes), the server is restarted onto the images and start-up files that were running and the workflow fails, so a failed deploy shows as a red run on GitHub. If GitHub's run is cut off before it can do that, the server keeps retrying the new images every two minutes; run `rollback` then. A commit older than the one being served is never deployed (tests for two merges can finish out of order).
+The server has room for only one copy of the API, so a deploy replaces the running containers one after the other. **The pages are away for seconds**, while the web server is replaced. **What needs the API is away or slow until the new API has loaded its index**, which takes minutes ([what stays up](#what-stays-up-without-the-api)). If the new API never passes its health check (the start script waits up to 20 minutes), the server is restarted onto the images and start-up files that were running and the workflow fails, so a failed deploy shows as a red run on GitHub. If GitHub's run is cut off before it can do that, the server keeps retrying the new images every two minutes; run `rollback` then. A commit older than the one being served is never deployed (tests for two merges can finish out of order).
 
 To roll back, open the `Deploy` workflow on GitHub, choose **Run workflow** and pick `rollback`: the server goes back to the images that ran before the last deploy. Running rollback again undoes it. From the Mac, `deploy/aws/site.sh rollback` does the same, and `deploy/aws/site.sh deploy` deploys the checked-out commit.
+
+Once a new publisher's documents are in the index, a release from before that publisher was allowed in the public index refuses to start on it, so going back that far means first rolling the index back to a bundle without them ([below](#switching-the-live-index)).
 
 Your steps, once:
 
@@ -127,7 +142,7 @@ The index the site searches is a *bundle*: the public passages, keyword index an
 deploy/aws/site.sh bundle
 ```
 
-It packs the current public index into a new version named after the time (about 35 minutes), uploads it, marks it as the one to serve, and restarts the site onto it. The server downloads it, checks every file against the manifest, and switches only if all of them match. The site is down while the server unpacks and checks the new bundle and the API loads it, about 10 minutes: the API is stopped before the unpacking, because beside a running API the 2 GB server runs out of memory. If the site does not come up healthy on the new bundle, the command puts back the bundle that was serving and fails. The manifest is uploaded last and the switch is made only after both uploads succeed, so a broken or half-finished upload is never served.
+It packs the current public index into a new version named after the time (about 35 minutes), uploads it, marks it as the one to serve, and restarts the site onto it. The server downloads it, checks every file against the manifest, and switches only if all of them match. Only the API restarts; the web server keeps running and serves the new bundle's pages as soon as the switch is made. The API is away while the server unpacks and checks the new bundle and loads it, about 10 minutes: it is stopped before the unpacking, because beside a running API the 2 GB server runs out of memory. If the API does not come up healthy on the new bundle, the command puts back the bundle that was serving and fails. The manifest is uploaded last and the switch is made only after both uploads succeed, so a broken or half-finished upload is never served.
 
 To go back to the bundle that was serving before:
 
@@ -137,9 +152,19 @@ deploy/aws/site.sh rollback-bundle
 
 The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back usually needs no download. After a failed `bundle`, the previous one recorded is still the last good one before it, which the server may have removed; it is then downloaded again from the bucket. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
 
+## Taking a data series off the site
+
+```bash
+deploy/aws/site.sh series off RNGWHHD
+```
+
+This takes a series off every published file at once, with no deploy, index change or restart, and works during the nightly run. `deploy/aws/site.sh series status` lists the series and their IDs, and `series on ID` puts one back. Wait for it to say that every publication was replaced. If switching a series off fails part-way, it takes all forecast files down, so the Explorer says they are unavailable until you run it again; only a command killed outright can leave old files shown, and the next publish (or running it again) fixes that. While any series is off, EIA's items also leave the news list and the new documents, since a title can state a figure. What it covers, and what a page already open keeps showing, is in [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
+
+The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it.
+
 ## Alerts when the site is down
 
-The server reports one healthy minute to CloudWatch for each minute the site answers its health check. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the site down while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
+The server reports one healthy minute to CloudWatch for each minute the API answers its health check through the web server. During the nightly run, which stops the API, it asks for the home page and one data file instead. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the API away while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
 
 Your steps, once:
 
@@ -149,7 +174,7 @@ Your steps, once:
 
 To try it: stop the API on the server (`aws ssm start-session --target SERVER_ID`, then `sudo docker stop $(sudo docker ps -qf name=api)`), wait for the email (about 16 minutes), and then `sudo systemctl restart rag-assistant` and wait for the "OK" email. The alarm's history is in the CloudWatch console under **Alarms**.
 
-**When the site is down:** `deploy/aws/site.sh status` shows whether the server is running and what it is meant to serve. On the server, `sudo journalctl -u rag-assistant -n 50` shows the start script's last output, and `sudo docker compose ls` and `sudo docker ps` show the containers. `deploy/aws/site.sh restart` restarts the site; `rollback` serves the images that ran before the last deploy. If `ServerFailing` went off, stop and start the server in the EC2 console, which moves it to healthy hardware (the data disk is kept).
+**When the site is down:** the alarm also goes off when only the API is down, so open the site first: if the pages load, the web server is fine. `deploy/aws/site.sh status` shows whether the server is running and what it is meant to serve. On the server, `sudo journalctl -u rag-assistant -n 50` shows the start script's last output, and `sudo docker compose ls` and `sudo docker ps` show the containers. `deploy/aws/site.sh restart` restarts the site; `rollback` serves the images that ran before the last deploy. If `ServerFailing` went off, stop and start the server in the EC2 console, which moves it to healthy hardware (the data disk is kept).
 
 ## Daily backup
 
@@ -177,10 +202,11 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 - **Spend.** Query and document embeddings, reranking and summaries stop at `INGESTION_DAILY_CAP_USD`, $0.20 a day for the nightly run. Prepared explanations have a cap of their own, $0.25 for each STEO edition ([forecast files](forecast-files.md)), and are off until `deploy/aws/site.sh explanations-on` (`explanations-off` stops them; nothing else in the run changes). The night a new edition arrives, the run takes a few minutes longer while they are written.
 - **Growth limits.** Before anything is embedded, the run counts the passages that are new or changed since the served index. Above 5,000 it carries on and emails you; above 25,000, or 15,000 in one file, it stops as failed, names the largest files and spends nothing on embedding. An ordinary quarter's Ofgem files are about 12,000 passages and an outlook edition about 4,000. If the files do belong in the index, run once by hand with `deploy/aws/site.sh daily-run 1.00 allow-growth`; the spend cap still applies.
 - **A run that does not succeed emails you** through the same alert topic as the site-down alarm, with the step and the reason. A run killed before it could say why (137 is out of memory) still emails its exit status, and the dashboard shows the step it was killed in with the time and memory of the steps before it ([usage](usage.md#what-each-step-took)). A failed run leaves the previous index serving; a partial run (a source, the Explorer files or an explanation failed, the corpus grew a lot, or vector search lost one or two sampled passages) serves the new index and still emails.
-- **No down email for the nightly stop.** While the run is going the heartbeat counts the site as healthy, so the `SiteDown` alarm stays quiet; a run that fails sends its own email.
+- **No down email for the nightly stop.** While the run is going, and until the API is back, the heartbeat checks that the home page and one data file are served. The `SiteDown` alarm stays quiet if they are, and goes off if the web server dies in the night. A run that fails sends its own email. If the API does not come back after the run, the pause ends, the parts that need it show an error, and the alarm goes off.
 - **Deploys wait for the run.** A deploy, `bundle`, `restart` or rollback during the run is refused and changes nothing (the server answers with status 75); run it again once the run has ended and the site is back. A run that would start while a deploy is starting the site is skipped and emails you.
 - **EIA's weekly petroleum and gas storage reports are left out of the nightly run** until a dry run has checked their collector against the real pages and their first collection is approved ([what to run](ingestion.md#collect-eias-weekly-reports)). The Sources page already lists them, with no release yet.
 - **BLS is left out of the nightly run** (paused by Karim, 2026-12-15) until its first real collection is approved. Its collector reads the monthly price indexes again, from BLS's data API, but no release text ([why](ingestion.md#collect-us-consumer-prices)). `PAUSED_SOURCES` in `scripts/daily/run.py` lists it. The archive keeps the CPI releases it has.
+- **The UK energy department's announcements are left out too**, until their first collection is approved ([what it would take](ingestion.md#collect-uk-energy-department-announcements)). The Sources page already lists the department, with no release yet. Until then a search of it, by the Research Assistant or over MCP, says that the index holds nothing from it and names the publishers that can be searched.
 - **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. To bring an archive back (not during a run), put a day's copy in place on the server, then restart the site from the Mac with `deploy/aws/site.sh restart`:
   ```bash
   sudo bash -c 'set -a; . /opt/rag/site.env; aws s3 cp s3://$RAG_BUCKET/backups/2026-12-15/eia.sqlite3 /data/archive/.eia.restore && chown 1000:1000 /data/archive/.eia.restore && mv /data/archive/.eia.restore /data/archive/eia.sqlite3'
@@ -203,7 +229,7 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
    ```bash
    deploy/aws/site.sh chroma
    ```
-3. **Check the failure email** (spends nothing; the site is down for a few minutes while the API restarts). Expect an email titled "Daily ingestion stopped without a report":
+3. **Check the failure email** (spends nothing; the parts that need the API pause for a few minutes while it restarts). Expect an email titled "Daily ingestion stopped without a report":
    ```bash
    deploy/aws/site.sh daily-test-failure
    ```

@@ -58,6 +58,49 @@ test("with no items at all it says so", async () => {
   expect((await news()).getByText("No news has been collected yet.")).toBeVisible();
 });
 
+describe("with EIA's items left out, as a data series is off the site", () => {
+  const LEFT_OUT = "News from EIA is not shown on this site at present.";
+  const other = { ...item("Price cap", "2026-12-01"), source_id: "ofgem", publisher: "Ofgem" };
+
+  test("it says so beside the other publishers' news", async () => {
+    serve({ new: [other], recent: [], withheld: ["EIA"] });
+    render(<Site path="/" />);
+    const section = await news();
+    expect(section.getByText(LEFT_OUT)).toBeVisible();
+    expect(section.getAllByRole("listitem")).toHaveLength(1);
+    expect(await section.findByText(/Last checked/)).toHaveTextContent("Last change 20 December 2026");
+  });
+
+  test.each([[[other], 1], [[], 0]])("with nothing else new it neither says that nothing was found nor dates a change it does not show", async (recent, shown) => {
+    serve({ new: [], recent, withheld: ["EIA"] });
+    render(<Site path="/gas" />);
+    const section = await news();
+    expect(section.getByText(LEFT_OUT)).toBeVisible();
+    expect(section.queryByText(/Nothing new|No news has been collected/)).toBeNull();
+    expect(section.queryAllByText("The most recent items from other publishers:")).toHaveLength(shown);
+    expect(section.queryAllByRole("listitem")).toHaveLength(shown);
+    expect(await section.findByText(/Last checked/)).not.toHaveTextContent("Last change");
+  });
+});
+
+test.each(["/gas", "/renewables"])("%s lists the news while its forecast files load, without them, and with its series off", async path => {
+  serve({ new: [item("Gas storage fell", "2026-12-19")], recent: [] });
+  const site = globalThis.fetch;
+  const ids = ["NGHHUUS", "NGWGPUS", "RTEPGEN_US"];
+  for (const index of ["pending", "missing", "off"]) {
+    vi.stubGlobal("fetch", (url: string) => url.endsWith("/series.json") && index === "off"
+      ? Promise.resolve(Response.json({ series: ids.map(id => ({ id, label: id, shown: false })) }))
+      : !url.endsWith("/index.json") || index === "off" ? site(url)
+      : index === "pending" ? new Promise(() => {}) : Promise.resolve(new Response(null, { status: 404 })));
+    openPublication();
+    const { unmount } = render(<Site path={path} />);
+    expect((await news()).getByRole("link", { name: /Gas storage fell/ })).toBeVisible();
+    if (index === "off") expect((await screen.findAllByText(/is not shown on this site at present/)).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("group", { name: /edition, / })).toHaveLength(0);
+    unmount();
+  }
+});
+
 test.each(["/", "/gas"])("%s from an older publication, without the file, works and has no news section", async path => {
   serve(null);
   render(<Site path={path} />);

@@ -11,8 +11,10 @@ import unittest
 from unittest.mock import patch
 
 from scripts.daily import run as daily
+from scripts.deploy.publish import publish
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import store_article
+from scripts.sources.permissions import switch
 from scripts.sources.steo import readable_title
 from tests import test_daily_run, test_section_status
 
@@ -117,7 +119,7 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.night(13)
         self.collectors.fail = "eia_news"
         self.assertEqual(self.night(14)["status"], "partial")
-        self.assertEqual(self.section("news")[0], "partly_updated")
+        self.assertEqual(self.section("news")[0], "partly_checked")
         self.collectors.fail = None
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
         # The Federal Reserve was read on the 14th, so a statement of the 13th was already out by then.
@@ -233,6 +235,31 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.section("new_documents")[0], "updated")
         self.night(15)
         self.assertEqual(self.listed(), [("Article 2", "2026-12-13", "new")])
+
+    def test_a_night_with_a_series_off_publishes_no_item_by_eia_and_compares_with_the_whole_list(self):
+        bundled = self.paths.bundle_root / "current" / "forecasts" / "news.json"
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        self.night(14)
+        switch(self.paths.bundle_root, ["RNGWHHD"], off=True)
+        self.collectors.articles = [article(date(2026, 12, 14), "2", "Brent prices fell.")]
+        self.night(15)
+        self.assertEqual((self.news()["new"], self.news()["recent"], self.news()["withheld"]), ([], [], ["EIA"]))
+        whole = json.loads(bundled.read_text())
+        self.assertEqual([[item["title"] for item in whole[part]] for part in ("new", "recent")], [["Article 2"], ["Article 1"]])
+        self.assertNotIn("withheld", whole)
+        self.assertEqual(self.section("news"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
+        # A quiet night compares with the list as it was built, so what the filter took out is no change.
+        self.night(16)
+        self.assertEqual(self.section("news"), ("nothing_new", "2026-12-16T03:30:00Z", "2026-12-15T03:30:00Z"))
+        self.assertEqual(self.section("new_documents"), ("nothing_new", "2026-12-16T03:30:00Z", "2026-12-15T03:30:00Z"))
+        # Nor is one whose list could not be built: it keeps the whole one, not the one visitors were given.
+        with patch("scripts.daily.news.open_catalog", side_effect=OSError("damaged")):
+            self.night(17)
+        self.assertEqual(len(json.loads(bundled.read_text())["recent"]), 2)
+        switch(self.paths.bundle_root, ["RNGWHHD"], off=False)
+        publish(self.paths.bundle_root, self.paths.public)
+        self.assertEqual(self.listed("recent"), [("Article 2", "2026-12-14", "new"), ("Article 1", "2026-12-13", "new")])
 
     def test_the_section_is_dated_by_its_last_news(self):
         self.night(13)

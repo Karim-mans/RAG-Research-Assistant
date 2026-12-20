@@ -1,6 +1,7 @@
 // What official publishers put out since the last good nightly run, from the ready-made news.json
 // (scripts/daily/news.py decides what is new, revised or only collected late).
 import { dayName } from "../chart/model";
+import { notShown } from "../forecast/notices";
 import { useFeed } from "../publication";
 import { SectionDate } from "../SectionDate";
 import "./news.css";
@@ -9,7 +10,8 @@ type Item = {
   source_id: string; publisher: string; title: string; url: string; published_on: string;
   class: "new" | "revised" | "collected_late"; collected_on: string;
 };
-type NewsFile = { built_at: string; new: Item[]; recent: Item[] };
+/** `withheld` names the publishers whose items were left out because a data series was taken off the site. */
+type NewsFile = { built_at: string; new: Item[]; recent: Item[]; withheld?: string[] };
 
 const FIELDS = ["source_id", "publisher", "title", "url", "published_on", "class", "collected_on"] as const;
 // dayName shows other text as "Invalid Date", or as a day of some other year.
@@ -35,15 +37,18 @@ export function News() {
   );
 }
 
-function List({ new: fresh, recent, built_at }: NewsFile) {
+function List({ new: fresh, recent, built_at, withheld }: NewsFile) {
   const items = fresh.length ? fresh : recent;
   return (
     <>
-      <SectionDate section="news" built={fresh.length ? built_at : null} />
+      <SectionDate section="news" built={fresh.length ? built_at : null} hidden={Boolean(withheld) && !fresh.length} />
       <p>Official releases on every subject this site follows.{" "}
         {fresh.length > 0 && "Published or revised since the previous successful update of each source."}</p>
-      {!fresh.length && <p>{recent.length
+      {withheld && <p>{notShown(`News from ${withheld.join(", ")}`)}</p>}
+      {!fresh.length && !withheld && <p>{recent.length
         ? "Nothing new was found in the last update. The most recent items:" : "No news has been collected yet."}</p>}
+      {/* What was left out may have been new, so this claims nothing about the last update. */}
+      {!fresh.length && withheld && recent.length > 0 && <p>The most recent items from other publishers:</p>}
       <ul>
         {items.map((item) => (
           <li key={item.url}>

@@ -24,6 +24,45 @@ export function openPublication() {
   pages.forEach(changed => changed());
 }
 
+/** Read the status again, keeping the version: a page left open overnight then tells of the night's run, and one whose
+ * status could not be read tries again. Done when the tab comes back into view (below). */
+export function refreshStatus() {
+  current = { ...current, status: statusReader() };
+  pages.forEach(changed => changed());
+}
+
+// A minute, so switching between tabs does not read it each time.
+const STATUS_FRESH_MS = 60 * 1000;
+let statusRead = { at: 0, failed: false };
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && (statusRead.failed || Date.now() - statusRead.at > STATUS_FRESH_MS)) {
+      refreshStatus();
+    }
+  });
+}
+
+/** Read once for the page, however many sections it has; once more after a failure. */
+function statusReader(): Load {
+  let read: Promise<unknown> | undefined;
+  return () => read ??= fetch(STATUS).then(response => {
+    if (!response.ok) throw new Error(`The status could not be read: ${response.status}`);
+    return response.json();
+  }).then(
+    status => { statusRead = { at: Date.now(), failed: false }; return status; },
+    error => { read = undefined; statusRead = { at: Date.now(), failed: true }; throw error; },
+  );
+}
+
+
+// A publication is deleted at once when a series is taken off the site. A page open on it starts again when the visitor
+// comes back to it, or when it next needs a file, whichever is first; until then it keeps what it has drawn.
+for (const event of ["focus", "visibilitychange"]) {
+  window.addEventListener(event, () => {
+    if (document.visibilityState === "visible") current.has("index.json").catch(() => {});
+  });
+}
+
 /** The publication this page reads. Its `load` changes only when the page has to start again from another version. */
 export function usePublication() {
   return useSyncExternalStore(changed => { pages.add(changed); return () => { pages.delete(changed); }; }, () => current);
@@ -41,7 +80,6 @@ async function readPointer(): Promise<string | null> {
 
 function publication(): Publication {
   let opened: Promise<string | null> | undefined;
-  let status: Promise<unknown> | undefined;
 
   /** The file's response, or null if this version has no such file. */
   async function read(name: string, init?: RequestInit): Promise<Response | null> {
@@ -54,7 +92,7 @@ function publication(): Publication {
     if (response.status !== 404) return response;
     if (await readPointer() === version) return null;
     // The version is gone. Everything on the page is read again, so this answer is never waited for.
-    if (current === self) openPublication();
+    if (current.load === self.load) openPublication();
     return new Promise(() => {});
   }
 
@@ -65,11 +103,7 @@ function publication(): Publication {
       if (!response.ok) throw new Error(`${name}: ${response.status}`);
       return response.json();
     },
-    /** Read once for the page, however many sections it has. */
-    status: () => status ??= fetch(STATUS).then(response => {
-      if (!response.ok) throw new Error(`The status could not be read: ${response.status}`);
-      return response.json();
-    }),
+    status: statusReader(),
     has: async name => (await read(name, { method: "HEAD" }))?.ok ?? false,
   };
   return self;
