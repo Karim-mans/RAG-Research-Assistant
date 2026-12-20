@@ -95,7 +95,7 @@ class SwitchableApi(ApiCase):
         ids = []
         for _ in runs:
             ids.append(self.ask(client))
-            self.finished(client, ids[-1])
+            self.stream(client, ids[-1])  # to its end, so the test's folder is not removed under a run
         return client, ids
 
 
@@ -143,7 +143,7 @@ class AnswerTests(SwitchableApi):
         self.assertEqual(len(self.assistant.calls), 2)
         self.assistant.runs.append(without_eia())
         self.assertEqual(client.post(f"/api/runs/{plain}/reply", json={"reply": "The UK"}).status_code, 202)
-        self.assertEqual(self.finished(client, plain).status_code, 200)
+        self.assertEqual(self.stream(client, plain)[-1][1]["status"], "finished")
 
     def test_an_unknown_id_is_still_unknown(self):
         client, _ = self.answered(citing_eia())
@@ -189,7 +189,8 @@ class AnswerTests(SwitchableApi):
         client = self.client(stopped, **self.settings)
         with patch("api.app.logger"):
             ask_id = self.ask(client)
-            reply = self.finished(client, ask_id).json()
+            self.stream(client, ask_id)
+            reply = client.get(f"/api/runs/{ask_id}").json()
         self.assertEqual(reply["status"], "failed")
         self.assertIn("taken off this site", reply["message"])
         self.assertIn("not counted", reply["message"])

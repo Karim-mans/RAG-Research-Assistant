@@ -177,7 +177,9 @@ class InvestigateTests(ApiCase):
         assistant = FakeAssistant(replace(run, withheld=["eia_news", "eia_steo"]), replace(run, run_id="run-after"))
         client = self.client(assistant, **self.settings)
         self.finished(client, self.investigate(client, REVISION)["id"])
-        self.assertFalse(self.investigate(client, REVISION)["reused"])
+        again = self.investigate(client, REVISION)
+        self.assertFalse(again["reused"])
+        self.stream(client, again["id"])  # to its end, so the test's folder is not removed under the run
 
     def test_a_forecast_error_runs_with_the_outcome_editions_release_date_as_cutoff(self):
         assistant = FakeAssistant(investigated(cited_run(), "2026-05-06"))
