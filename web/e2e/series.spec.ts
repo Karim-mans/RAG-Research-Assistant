@@ -28,7 +28,9 @@ test("an open page drops a series taken off the site once the visitor comes back
   await expect(chart(page, /Brent/)).toBeVisible();
   for (const path of ["/", "/latest", "/gas"]) {
     await page.goto(path);
-    await expect(page.getByText(/not shown on this site at present/)).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: /not shown on this site at present/ })).toBeVisible();
+    // A title can state the price too, so EIA's news goes with the series. The fixture has no new documents.
+    if (path !== "/latest") await expect(page.getByText("News from EIA is not shown on this site at present.")).toBeVisible();
     await expect(page.getByRole("group", { name: /edition, / }).first()).toBeVisible();
     await expect(chart(page, /Henry Hub/)).toHaveCount(0);
     await expect(page.getByRole("alert")).toHaveCount(0);

@@ -89,7 +89,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.section("explorer"), ("partly_checked", tonight, good))  # its daily prices: nothing new
         self.assertEqual(self.section("new_documents"), ("partly_updated", tonight, tonight))
         self.assertEqual(self.shown_dates(),
-                         {"explorer": good, "forecast_changes": good, "new_documents": tonight})
+                         {"explorer": good, "forecast_changes": good, "new_documents": tonight, "news": tonight})
 
     def test_explorer_files_that_cannot_be_built_fail_their_sections_and_not_the_documents(self):
         good, tonight = self.first_night(), "2026-12-15T03:30:00Z"
@@ -182,7 +182,7 @@ daily.run(steps)
         bundle.rollback(self.paths.bundle_root)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.shown_dates(),
-                         {"explorer": good, "forecast_changes": good, "new_documents": good})
+                         {"explorer": good, "forecast_changes": good, "new_documents": good, "news": None})
         # The status still tells of the last run, so a page can see that it was given older data.
         self.assertEqual(self.section("explorer"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
 

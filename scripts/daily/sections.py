@@ -18,8 +18,9 @@ import json
 import os
 from pathlib import Path
 
-from scripts.deploy.publish import DATES, STATUS
+from scripts.deploy.publish import DATES, NEWS, STATUS
 from scripts.forecasts.file_format import dump
+from scripts.sources.file_dates import DATED_BY_COLLECTION
 
 
 def _read(path):
@@ -50,6 +51,11 @@ def _new_documents(folder):
     return _read(folder / "documents.json").get("publishers") or None
 
 
+def _news(folder):
+    """As with the new documents: only an item of tonight changes it."""
+    return _read(folder / NEWS).get("new") or None
+
+
 @dataclass(frozen=True)
 class Section:
     # What the section shows, to compare with what was served before; None when it has nothing.
@@ -65,6 +71,8 @@ SECTIONS = {
     "forecast_changes": Section(_forecast_changes, lambda names: names & {"eia_steo"}, ("cards.json", "built_at")),
     # Every source saves documents but EIA's data API, which gives the Explorer its latest observations.
     "new_documents": Section(_new_documents, lambda names: names - {"eia_api"}, ("documents.json", "collected_on")),
+    # Publishers with no dates of their own never reach the list, so they say nothing about it.
+    "news": Section(_news, lambda names: names - {"eia_api"} - DATED_BY_COLLECTION, (NEWS, "built_at")),
 }
 
 
