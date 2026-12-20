@@ -57,7 +57,7 @@ Every chart colour reaches at least 3:1 against both the page and a panel, the m
 - **Forecast errors.** Once revealed, a table of each drawn forecast that has an outcome: edition, target month, months ahead, forecast, outcome with its edition, and error (forecast minus outcome, with its percentage; also against the first-reported outcome where that differs). On a phone each row becomes a block of labelled lines. The tooltip of such a point gives its error too.
 - **Point details.** A panel that answers a click on a point: value and unit, kind (history or forecast in this edition), edition with its modelling date, workbook file and cell, outcome and forecast error when there is one, and a link to EIA's file.
 - **Quote.** EIA's own words in a block with a 3 px left rule in `--outcome`, followed by the report, page and a link.
-- **Section date.** One 14 px `--soft` line at the top of every section with data of its own: the state in `--ink` (Updated, Nothing new, Partly updated, Update failed, Late, Earlier version), a short reason where it needs one, then "Last change" and "Last checked". It keeps its place while it loads. No page carries one date for the whole site.
+- **Section date.** One 14 px `--soft` line at the top of every section with data of its own: the state in `--ink` (Updated, Nothing new, Partly updated, Partly checked, Update failed, Late, Earlier version), a short reason where it needs one, then "Last change" and "Last checked". It keeps its place while it loads. No page carries one date for the whole site.
 - **Notices** (privacy, "not financial advice", evidence gaps): a panel with a `--rule` border; never a coloured alarm box. The privacy notice and the "not financial advice" line stay where they are today.
 
 ## Charts
