@@ -195,7 +195,8 @@ class MeteredCollection:
 def prepare_explanations(folder, archive, index, run_store, cap, *, answer, open_collection, withheld=frozenset):
     """Explain the staged cards' largest changes and link the answers. While any publisher's text is
     withheld (`withheld()`), saved answers are still linked, for when it is back, but none is prepared or paid for.
-    Returns (detail for the record, problem or None). Reaching the cap is a problem only on the night it happens, so the rest of the month brings no alerts."""
+    Returns (detail for the record, problem or None). Reaching the cap is a problem only on the night it
+    happens, so the rest of the month brings no alerts."""
     payload = json.loads((folder / "cards.json").read_text(encoding="utf-8"))
     cards = [card for card in payload["cards"] if card["investigation"]][:MAX_EXPLANATIONS]
     if not cards:

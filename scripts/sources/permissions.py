@@ -24,12 +24,11 @@ from pathlib import Path
 
 from scripts.forecasts.series import SERIES
 
+from .publishers import eia_publishers
 from .registry import REGISTRY, public_publishers, sources
 
 DECISIONS = "series-off.json"
 PERMISSIONS = ("show", "download", "quote", "model")
-# The publishers whose text can state the figures of any data series: EIA's articles and its outlook.
-EIA_TEXT = frozenset({"eia_news", "eia_steo"})
 
 
 @dataclass(frozen=True)
@@ -60,7 +59,7 @@ class Permissions:
 
     def withheld_publishers(self):
         """The publishers whose text no visitor, model or reranker may be given now."""
-        return frozenset() if self.may_all("quote") and self.may_all("model") else EIA_TEXT
+        return frozenset() if self.may_all("quote") and self.may_all("model") else eia_publishers()
 
     def shows_observations(self, series_id):
         """Whether the latest observations in an outlook series' Explorer file may be shown."""

@@ -1,5 +1,7 @@
 """Publisher names written into passage headings, so keyword and dense search can match a publisher by name."""
 
+import re
+
 PUBLISHERS = {
     "eia_news": "U.S. Energy Information Administration (EIA), Today in Energy",
     "eia_steo": "U.S. Energy Information Administration (EIA), Short-Term Energy Outlook",
@@ -28,6 +30,13 @@ DESCRIPTIONS = {
     "commons_library": "House of Commons Library briefings on UK Bank Rate, interest rates, inflation and monetary policy",
 }
 SOURCE_IDS = tuple(PUBLISHERS)
+
+
+def eia_publishers():
+    """EIA's publishers, whose text can state the figures of any data series (permissions.py). Told by ID or name, so
+    one added later is included without a list to edit."""
+    return frozenset(source_id for source_id, name in PUBLISHERS.items()
+                     if source_id.startswith("eia") or re.search(r"\bEIA\b|Energy Information Administration", name))
 
 
 def source_id_help():

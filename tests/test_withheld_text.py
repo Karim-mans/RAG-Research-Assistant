@@ -15,7 +15,8 @@ from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import SearchIndex
 from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.sources.permissions import TakenOff, WithheldText, permissions, switch
-from scripts.sources.registry import REGISTRY
+from scripts.sources.publishers import PUBLISHERS
+from scripts.sources.registry import REGISTRY, sources
 from tests.offline_search import PretendReranker, passage, tiny_index
 from tests.test_checked_figures import FIGURES
 from tests.test_cutoff import response
@@ -65,6 +66,23 @@ class WhatIsWithheldTests(unittest.TestCase):
             self.assertEqual(permissions(root).withheld_publishers(), frozenset())
             (Path(root) / "series-off.json").write_text("{")
             self.assertEqual(permissions(root).withheld_publishers(), EIA)
+
+    def test_an_eia_publisher_added_later_is_withheld_with_no_list_to_edit_and_others_stay_readable(self):
+        added = {"eia_weekly": "Weekly petroleum status and gas storage reports",
+                 "gas_storage": "U.S. Energy Information Administration (EIA), Weekly Natural Gas Storage Report",
+                 "desnz": "UK Department for Energy Security and Net Zero (DESNZ)"}
+        with tempfile.TemporaryDirectory() as root, patch.dict(PUBLISHERS, added):
+            self.assertEqual(permissions(root).withheld_publishers(), frozenset())
+            switch(root, ["BREPUUS"], off=True)
+            self.assertEqual(permissions(root).withheld_publishers(), EIA | {"eia_weekly", "gas_storage"})
+
+    def test_every_eia_source_in_the_registry_but_its_data_api_is_withheld(self):
+        # A source with documents but no name in PUBLISHERS would be searched without being withheld.
+        eias = {entry["id"] for entry in sources() if "eia.gov" in json.dumps(entry["access"])}
+        self.assertLessEqual(EIA, eias)
+        with tempfile.TemporaryDirectory() as root:
+            switch(root, ["BREPUUS"], off=True)
+            self.assertEqual(permissions(root).withheld_publishers(), eias - {"eia_api"})  # it holds no documents
 
     def test_it_is_withheld_while_a_series_may_not_be_quoted_or_given_to_the_model_or_has_no_entry(self):
         for change in ({"quote": False}, {"model": False}, None):
