@@ -67,8 +67,8 @@ A file may be at most 96 KB and 16 KB gzipped; a year of daily prices adds about
 **WTI is on hold.** Its past searches, one for each of the 23 editions, are not approved: at most 23 x $0.0025 = $0.0575, plus a fraction of a cent for the query embeddings. While `searches_on_hold=True` stands on its line in `scripts/forecasts/series.py`, the nightly build makes none of them. WTI's file then lists no passages, as for any report not searched yet, and everything else is built. The rest is done with the command above, which covers every series whatever is on hold:
 
 1. Without `--paid` it prints the estimate and pays nothing. It counts every search still to make, so with a cache that is out of date for other series the total is more than WTI's.
-2. With `--paid`, once approved, it makes the searches and saves them in the cache. The next nightly build shows them.
-3. To release the hold, delete `searches_on_hold=True` from WTI's line. The nightly build then searches what is missing, and each new edition, within its daily cap.
+2. With `--paid` it makes every search it counted, for all series, and no cap applies to it. So once WTI's searches are approved, use it only when the estimate counts WTI's alone (`1 series`, 23 searches or fewer); otherwise go to step 3. It saves them in the cache it is given, and the nightly run reads the one beside its own archive.
+3. To release the hold, delete `searches_on_hold=True` from WTI's line. The nightly run then makes WTI's missing searches, and those of each new edition, with any other series' that are out of date, each counted under its daily cap before it is sent. If the cap stops them, the previous Explorer files stay and the next night carries on. In the same change, correct this section and *Passage cache* in [aws.md](aws.md), and the test of the hold in `tests/test_daily_run.py`.
 
 The report's "crude oil prices" are Brent's, so a WTI passage must name WTI or West Texas Intermediate and a price. Table notes and captions that do so (data sources, futures prices) are left out. Reports that mention WTI only there keep no passage.
 
