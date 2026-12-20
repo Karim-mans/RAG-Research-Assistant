@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { followFeedback, sendFeedback } from "./api";
+import { followFeedback, Paused, sendFeedback } from "./api";
 import { AnswerView } from "./AnswerView";
 import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
@@ -68,8 +68,8 @@ export function Feedback({ askId, retryMs }: { askId: string; retryMs?: number }
       }
       setSent(true);
       if (!(await followFeedback(answer.id, show, retryMs))) setNotice(UNREACHABLE);
-    } catch {
-      setNotice(UNREACHABLE);
+    } catch (error) {
+      setNotice(error instanceof Paused ? error.message : UNREACHABLE);
     } finally {
       setSteps([]);
       setSending(false);

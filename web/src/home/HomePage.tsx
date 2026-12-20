@@ -1,6 +1,9 @@
 // The site's front page: the newest outlook's biggest change, the next three, and a box to ask a question. Opening it
-// reads ready-made files only; a model runs only when a visitor asks or investigates.
-import { Move, Status, useCards } from "../latest/LatestPage";
+// reads ready-made files and asks whether investigations are available; a model runs only when a visitor asks or
+// investigates.
+import { useInvestigations } from "../forecast/investigations";
+import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
+import { SectionDate } from "../SectionDate";
 import { AskBox } from "./AskBox";
 import { Featured } from "./Featured";
 import "../chart/chart.css";
@@ -24,22 +27,30 @@ export function HomePage() {
 
 function Changes() {
   const feed = useCards();
+  const investigations = useInvestigations();
   if (typeof feed === "string") return <Status state={feed} label="forecast changes" />;
-  const { data, live } = feed;
+  const { data } = feed;
   const [biggest, ...others] = data.cards;
+  const date = <SectionDate section="forecast_changes" built={data.built_at} />;
   if (!biggest) return (
-    <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>
+    <>
+      {date}
+      {data.withheld ? <Withheld names={data.withheld} /> :
+        <p>No annual changes above 2% in the newest outlook. Every edition is in the <a href="/forecasts">Forecast Explorer</a>.</p>}
+    </>
   );
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
-      <Featured card={biggest} live={live} />
+      {date}
+      <Withheld names={data.withheld} />
+      <Featured card={biggest} investigations={investigations} partial={Boolean(data.withheld)} />
       {others.length > 0 && (
         <section className="latest" aria-labelledby="latest-heading">
           <h2 id="latest-heading">Latest changes</h2>
           <div className="move-grid">
             {others.slice(0, 3).map((card) => (
-              <Move key={card.id} card={card} live={live} fresh={card.new_today && data.built_at.startsWith(today)} />
+              <Move key={card.id} card={card} investigations={investigations} fresh={card.new_today && data.built_at.startsWith(today)} />
             ))}
           </div>
           <a href="/latest">All latest changes and new documents →</a>

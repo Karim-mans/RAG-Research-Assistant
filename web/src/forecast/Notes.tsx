@@ -1,10 +1,15 @@
 import { dayName, monthName } from "../chart/model";
 import type { Outcome as ChartOutcome } from "../chart/types";
 import type { ForecastIndex, ForecastSeriesFile } from "./types";
+import { notShown, type SeriesNotice } from "./notices";
 import { OBSERVATION_SCOPE } from "./observations";
 
 // Says in words which edition each shown outcome comes from, so the red line is labelled without hovering.
-export function RevealNote({ outcomes, observed, seriesId }: { outcomes: ChartOutcome[]; observed: boolean; seriesId?: string }) {
+export function RevealNote({ outcomes, observed, seriesId, daily }: {
+  outcomes: ChartOutcome[]; observed: boolean; seriesId?: string;
+  /** What is said about the series the latest observations belong to. */
+  daily?: SeriesNotice;
+}) {
   const scope = seriesId ? OBSERVATION_SCOPE[seriesId] : undefined;
   const editions = [...new Set(outcomes.map((o) => o.edition))].sort().map((e) => monthName(e));
   const recorded = editions.length === 1
@@ -17,17 +22,22 @@ export function RevealNote({ outcomes, observed, seriesId }: { outcomes: ChartOu
       {corrected > 0 && ` ${corrected === 1 ? "One month was" : `${corrected} months were`} first reported with another value; a forecast of such a month is scored against both.`}
       {observed && " Latest observations from EIA’s data API are provisional and are not scored."}
       {observed && scope && ` ${scope.note}`}
+      {observed && daily?.credit && ` ${daily.credit}.`}
+      {daily && !daily.shown && ` ${notShown(daily.label)}`}
     </p>
   );
 }
 
-export function DataStamp({ index, file }: { index: ForecastIndex; file: ForecastSeriesFile }) {
+/** Which edition the chart's data comes from, and the series' credit; when the section changed is said above it
+ * (SectionDate.tsx). */
+export function DataStamp({ index, file, credit }: { index: ForecastIndex; file: ForecastSeriesFile; credit?: string | null }) {
   const newest = index.editions.find((e) => e.edition === file.updated.edition);
-  const edition = file.updated.edition ? ` from the ${monthName(file.updated.edition)} edition` : "";
+  if (!file.updated.edition && !credit) return null;
   const released = newest ? ` (released ${dayName(newest.released_on)})` : "";
   return (
     <p className="data-stamp">
-      {`Data built ${dayName(index.built_at.slice(0, 10))}, ${index.built_at.slice(11, 16)} UTC,${edition}${released}.`}
+      {file.updated.edition && `Newest data from the ${monthName(file.updated.edition)} edition${released}.`}
+      {credit && `${file.updated.edition ? " " : ""}${credit}.`}
     </p>
   );
 }

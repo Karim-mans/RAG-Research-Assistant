@@ -71,7 +71,11 @@ jobs:
       - name: Build the API and proxy images
         run: docker compose build
       - name: Install the fixture index on the data volume
-        run: docker compose run --rm --no-deps api python -m scripts.deploy.fixture /srv/rag
+        run: >-
+          docker compose run --rm --no-deps --volume ./web/src/forecast/fixtures:/fixtures:ro api
+          python -m scripts.deploy.fixture /srv/rag --forecasts /fixtures
+      - name: Publish the pages' files for the web server
+        run: docker compose run --rm --no-deps api python -m scripts.deploy publish --root /srv/rag/index --public /srv/public
       - name: Start and wait for the index to load
         run: docker compose up --wait --wait-timeout 240
       - name: Check the page and health check through the proxy, and that only the proxy publishes ports
@@ -79,6 +83,17 @@ jobs:
           curl -fsS --retry 5 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/api/health | grep -q '"status":"ok"'
           curl -fsS --retry 5 --retry-all-errors --retry-delay 2 http://127.0.0.1:8080/ | grep -q '<div id="root">'
           docker compose ps --format json | jq -s -e 'all(.[]; .Service == "proxy" or all(.Publishers[]?; .PublishedPort == 0))'
+      - name: Check the web server's own settings with no API
+        run: python3 -m unittest tests.web_server_container
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Stop the API as the nightly run does, then open the pages in a browser
+        run: |
+          echo "05:05 UTC" | docker compose run --rm --no-deps -T api sh -c 'cat > /srv/public/paused'
+          docker compose stop api
+          npm ci --prefix web
+          cd web && SITE_URL=http://127.0.0.1:8080 npx playwright test paused.spec.ts --trace off
       - name: Show container logs on failure
         if: failure()
         run: docker compose logs

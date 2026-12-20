@@ -36,8 +36,27 @@ Building the forecast values and the Explorer files from a copy of the archive t
 
 `tests/test_daily_run.py` forces the forecast step to fail, then the card step, then a file changed after it was checked. Each time the API goes on serving the same Explorer files as before. It then rolls back to the earlier bundle and reads the earlier edition's files from the API. This uses the real switch and rollback code on a small archive, not the server.
 
+## On the server
+
+Measured on the live server (t4g.small, 2 GB of memory) on 18 December 2026.
+
+| What | Result |
+| --- | --- |
+| Nightly run, 16 to 18 December (three runs, before the Explorer) | 82 to 92 min |
+| Whole run with the Explorer's first build, 15,213 new passages | 69 min; the site was down for about 71 |
+| Its longest steps | switch 23 min, public index 20 min, forecasts 15 min, embed 6 min |
+| Its peak memory, RAM and swap together | 5.2 GB, while building the public index |
+| Least swap left free during it | 560 MB of about 4.2 GB |
+| Its cost | $0.42, of which $0.36 was the Explorer's first report searches, which are saved |
+| Index rollback and back (`deploy/aws/site.sh rollback-bundle`) | 85 s and 86 s |
+
+That run left the prepared explanations off. It was also the first to write only new passages to the public index, a step that had taken about an hour on earlier nights. Memory is the tightest limit: it fits, with little to spare, and the index grows with each Ofgem quarter and outlook edition. The larger server (t4g.medium) is the next step if a run is ever killed for memory.
+
+A failed run was also seen to leave the site on its previous index: one stopped at its spend cap while embedding, and the site came back on the index it had before.
+
+Each nightly run now records the time, memory and swap of every step, shown on the dashboard ([usage](usage.md#what-each-step-took)). Sampling takes under 0.1 ms twice a second, about a second over a 90-minute run.
+
 ## Still to measure on the server
 
-- The length and peak memory of a whole nightly run, and of its explanations step, which has never run there.
-- How long the site takes to come back after the run, and one rollback of the index (`deploy/aws/site.sh rollback-bundle`).
+- The explanations step, which has never run there.
 - The time of a live investigation there.

@@ -1,0 +1,228 @@
+"""The public folder: the files of the served bundle that the web server hands out itself, with no API.
+
+The web server sees this folder and no other part of the data disk, so only what is copied here can be reached from
+outside. The API reads the same copy, so an investigation is checked against what the visitor sees. Copying takes no
+model or index, only files.
+
+    forecasts/current.json      the pointer: {"version": ..., "previous": ...}
+    forecasts/<version>/<name>  one publication, complete before the pointer names it and never changed after
+    status.json                 how the last nightly run went for each section, written by the run itself
+
+A page reads the pointer once and takes every file from that version, so it never mixes two publications, whatever is
+switched, rolled back or killed meanwhile.
+
+Every call applies the permissions of each data series (scripts/sources/permissions.py) to every publication kept, not
+only the newest. One that held more than it may is replaced by a copy under another name and deleted at once, and a page
+open on it starts again from the current one.
+"""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import time
+
+from filelock import FileLock
+
+from scripts.forecasts import SERIES
+from scripts.sources.permissions import permissions
+from scripts.sources.registry import REGISTRY, public_publishers
+
+from . import bundle
+from .permitted import NOTICES, permitted
+
+FORECASTS = "forecasts"
+POINTER = "current.json"
+DATES = "sections.json"  # when each section of the publication last changed (scripts/daily/sections.py)
+STATUS = "status.json"  # how the last nightly run went for each section, beside the publications: no switch moves it
+# How long a publication stays after another took its place, for the pages still open on it.
+KEPT_SECONDS = 48 * 3600
+_NAMES = {"index.json", "cards.json", "documents.json", NOTICES, DATES, *(f"{series.code}.json" for series in SERIES)}
+
+
+def is_public(name):
+    """Whether a bundle's forecast file may be read from outside, by its name (deploy/Caddyfile has the pattern)."""
+    return name in _NAMES or re.fullmatch(r"report_[0-9]{4}_(0[1-9]|1[0-2])\.json", name) is not None
+
+
+def publish(root, public, *, registry=REGISTRY):
+    """Publish the files of the bundle served under root, and return their names.
+
+    Killed at any moment, it leaves the pointer at one complete publication, and the next call finishes the job. A
+    bundle without forecast files gives an empty publication, as does a registry that no longer lets the outlook's
+    publisher on the public index.
+    """
+    forecasts = Path(public) / FORECASTS
+    with publish_lock(root):
+        source = bundle.served(root).archive.parent  # read here, like the decisions: both can change while this waits
+        allowed = permissions(root, registry)
+        outlook = "eia_steo" in public_publishers(registry)
+
+        def allow(files):
+            return permitted(files, allowed) if outlook else {}
+
+        def files_of(folder):
+            return allow(_read(folder))
+
+        forecasts.mkdir(parents=True, exist_ok=True)
+        for leftover in forecasts.glob(".*"):  # from a publish that was killed
+            _delete(leftover)
+        _permit_loose(forecasts, allow)
+        renamed = _permit_kept(root, forecasts, files_of)
+        files = files_of(source / FORECASTS)
+        version = _put(forecasts, _slug(source.name), files)
+        _point(forecasts, version, renamed)
+        for old, new in renamed.items():
+            if old != new:
+                _delete(forecasts / old)
+        _prune(forecasts)
+    return sorted(files)
+
+
+def withdraw(root, public):
+    """Take every publication out of reach: the pages then say the forecasts are unavailable until the next publish.
+    For when a series was switched off and its files could not all be replaced, so none stays public. Renaming needs no
+    free space; the folder is then deleted."""
+    forecasts = Path(public) / FORECASTS
+    with publish_lock(root):
+        if forecasts.exists():
+            withdrawn = forecasts.with_name(f".withdrawn-{FORECASTS}-{time.time_ns()}")
+            forecasts.rename(withdrawn)
+            shutil.rmtree(withdrawn, ignore_errors=True)
+
+
+def publish_lock(root):
+    """Held while publishing, and while the decision a publication applies is changed."""
+    return FileLock(str(Path(root) / ".publish.lock"))
+
+
+def pointed(public):
+    """The pointer's {"version", "previous"}; both None before the first publication."""
+    try:
+        pointer = json.loads((Path(public) / FORECASTS / POINTER).read_text(encoding="utf-8"))
+        return {"version": pointer["version"], "previous": pointer["previous"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"version": None, "previous": None}
+
+
+def _slug(bundle_version):
+    """A bundle's name as publications of it begin."""
+    return re.sub("[^A-Za-z0-9]+", "-", bundle_version)
+
+
+def _read(folder):
+    """A folder's public files, name to bytes. The notices are written afresh for each publication."""
+    if not folder.is_dir() or folder.is_symlink():
+        return {}
+    return {path.name: path.read_bytes() for path in sorted(folder.iterdir())
+            if is_public(path.name) and path.name != NOTICES and path.is_file() and not path.is_symlink()}
+
+
+def _permit_kept(root, forecasts, files_of):
+    """Put every publication still kept under the permissions of now, and return each one's name and its new one, which
+    is the same when nothing changed. It is made again from its bundle, so a series switched on comes back; once that
+    bundle is gone, from its own files."""
+    bundles = {_slug(path.name): path / FORECASTS for path in (Path(root) / "bundles").iterdir()}
+    renamed = {}
+    for path in [path for path in forecasts.iterdir() if path.is_dir() and not _expired(path)]:
+        slug = path.name.rpartition("-")[0] or path.name
+        replaced_at = path.stat()
+        renamed[path.name] = _put(forecasts, slug, files_of(bundles.get(slug, path)))
+        if renamed[path.name] != path.name:  # its 48 hours go on counting
+            os.utime(forecasts / renamed[path.name], (replaced_at.st_atime, replaced_at.st_mtime))
+    return renamed
+
+
+def _permit_loose(forecasts, allow):
+    """Put the files of a release from before there were versions under the permissions of now too: its web server
+    reads them until they are cleared, 48 hours after the first publication. Each is replaced in one step."""
+    loose = {path.name: path.read_bytes() for path in forecasts.iterdir()
+             if path.is_file() and path.name != POINTER and not path.name.startswith(".")}
+    if not loose:
+        return
+    kept = allow(loose)
+    for name, content in loose.items():
+        path = forecasts / name
+        if name not in kept:
+            path.unlink()
+        elif kept[name] != content:
+            staged = forecasts / f".loose-{name}"
+            _write(staged, kept[name])
+            shutil.copystat(path, staged)  # its 48 hours go on counting
+            os.replace(staged, path)
+
+
+def _digest(files):
+    lines = [f"{name} {sha256(files[name]).hexdigest()}" for name in sorted(files)]
+    return sha256("\n".join(lines).encode()).hexdigest()
+
+
+def _put(forecasts, slug, files):
+    """Make sure these files are published, and return their version. It is named after its content too: the same files
+    are the same version, and other files never reuse a name."""
+    version = f"{slug}-{_digest(files)[:12]}"
+    target = forecasts / version
+    if target.is_dir():
+        if {path.name: path.read_bytes() for path in target.iterdir()} == files:
+            return version
+        _delete(target)  # damaged since, by a power cut say
+    staged = forecasts / ".new"
+    staged.mkdir()
+    for name, content in files.items():
+        _write(staged / name, content)
+    staged.rename(target)
+    return version
+
+
+def _write(path, content):  # apart so a test can make the disk fail
+    path.write_bytes(content)
+
+
+def _point(forecasts, version, renamed):
+    """Name the version in the pointer, in one step. The publications it named may have new names."""
+    before = pointed(forecasts.parent)
+    served, previous = (renamed.get(name, name) for name in before.values())
+    if served != version:
+        for path in forecasts.iterdir():
+            # Its 48 hours count from now. If the pointer cannot say which it was, every publication's do.
+            if path.is_dir() and path.name == (served or path.name):
+                os.utime(path)
+        previous = served
+    pointer = {"version": version, "previous": previous}
+    if pointer == before:
+        return
+    staged = forecasts / ".pointer"
+    staged.write_text(json.dumps(pointer))
+    os.replace(staged, forecasts / POINTER)
+
+
+def _expired(path):
+    """Whether nobody can have needed a publication for 48 hours: it is neither current nor previous. While a pointer is
+    missing or cannot be read, no publication is: it cannot say which a page may still be reading, so each is kept and
+    put under the permissions of now."""
+    pointer = pointed(path.parent.parent)
+    if pointer["version"] is None and path.is_dir():
+        return False
+    return path.name not in pointer.values() and path.stat().st_mtime < time.time() - KEPT_SECONDS
+
+
+def _prune(forecasts):
+    """Delete the publications whose time is over. That includes the files of a release from before there were versions,
+    which its web server reads until a deploy has replaced it."""
+    for path in list(forecasts.iterdir()):
+        if path.name != POINTER and _expired(path):
+            _delete(path)
+
+
+def _delete(path):
+    """Take a folder out of reach in one step before deleting it, so no page finds half of one."""
+    if path.is_dir() and not path.name.startswith("."):
+        hidden = path.with_name(f".old-{path.name}")
+        path.rename(hidden)
+        path = hidden
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()

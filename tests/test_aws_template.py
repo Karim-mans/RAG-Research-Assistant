@@ -88,7 +88,7 @@ class TemplateTests(unittest.TestCase):
         prefix = "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}"
         self.assertEqual(statement["Resource"], [f"{prefix}/bundle-version", f"{prefix}/previous-bundle-version"])
         # Otherwise the next start (start.sh) would switch back to the bundle the parameter names.
-        self.assertIn("put_parameter bundle-version", (DEPLOY / "server" / "daily.sh").read_text())
+        self.assertIn("put_parameter bundle-version", (DEPLOY / "server" / "record-bundle.sh").read_text())
 
     def test_the_server_may_read_the_vector_store_uploaded_for_the_daily_run(self):
         (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"]) if _actions(s) == ["s3:GetObject"]]
@@ -208,6 +208,34 @@ class ServerFileTests(unittest.TestCase):
         script = (DEPLOY / "server" / "start.sh").read_text()
         self.assertLess(script.index("docker compose stop api"), script.index("scripts.deploy install"))
         self.assertLess(script.index('rm -rf "${data:?}"/index/.incoming-*'), script.index("bundle.tar"))
+
+    def test_the_pages_files_are_published_from_the_chosen_bundle_before_the_site_starts(self):
+        script = (DEPLOY / "server" / "start.sh").read_text()
+        publish = script.index("scripts.deploy publish --root /srv/rag/index --public /srv/public")
+        self.assertLess(script.index("scripts.deploy install"), publish)
+        self.assertLess(publish, script.index("docker compose up"))
+        # With no earlier files to fall back on, the start fails, so a deploy goes back to the release before.
+        self.assertIn('[ -s "$data/public/forecasts/current.json" ]', script[publish:script.index("docker compose up")])
+        # The switch and the install leave publishing to that step: one that failed inside them would stop the start
+        # after the switch, and the retry, seeing nothing to switch, would leave the API on its old bundle.
+        for command in ("scripts.deploy switch", "scripts.deploy install"):
+            before = script[:script.index(command)]
+            self.assertIn("-e RAG_API_PUBLIC_DIR= api", before[before.rindex("docker compose run"):])
+
+    def test_the_mark_of_a_killed_nightly_run_is_cleared_before_the_start_script_can_wait_on_anything(self):
+        script = (DEPLOY / "server" / "start.sh").read_text()
+        clear = script.index('rm -f "$data/public/paused"')
+        self.assertLess(script.index("--not-restarting"), clear)
+        self.assertLess(clear, script.index("parameter image-tag"))
+
+    def test_the_web_server_sees_the_public_folder_and_nothing_else_of_the_data_disk(self):
+        services = yaml.safe_load((DEPLOY.parent / "compose.yaml").read_text())["services"]
+        shared = "${RAG_PUBLIC:-rag-public}:/srv/public"
+        self.assertEqual(services["proxy"]["volumes"], [f"{shared}:ro", "caddy-data:/data", "caddy-config:/config"])
+        self.assertIn(shared, services["api"]["volumes"])
+        self.assertEqual(services["api"]["environment"]["RAG_API_PUBLIC_DIR"], "/srv/public")
+        for script in ("start.sh", "daily.sh"):  # the folder itself, not a volume Docker would make
+            self.assertIn("RAG_PUBLIC=$data/public", (DEPLOY / "server" / script).read_text())
 
     def test_only_the_running_and_the_rollback_images_are_kept(self):
         # Each deploy pulls about 1.2 GB onto a 16 GB system disk; a dangling-only prune let it fill (2026-12-15).

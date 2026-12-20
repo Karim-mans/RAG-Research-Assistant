@@ -156,6 +156,62 @@
       "publication_and_updates": "Use the release date in the archive. Preserve the edition, original workbook, source cell, units and report page.",
       "public_use": "Credit EIA and release date. Inspect table footnotes for externally licensed series or graphics before reusing those items.",
       "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "series": [
+        {
+          "id": "NGHHUUS",
+          "label": "Henry Hub natural gas spot price",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "BREPUUS",
+          "label": "Brent crude oil spot price",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "TSEOTWH",
+          "label": "Total US electricity generation",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "RTEPGEN_US",
+          "label": "Renewable generation in the power sector",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "NGWGPUS",
+          "label": "Working natural gas in storage, end of month",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "ELCOTWH",
+          "label": "US electricity consumption",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        }
+      ],
       "access": [
         {
           "role": "Discover and backfill",
@@ -180,6 +236,40 @@
       "publication_and_updates": "Values are provisional and can be revised. Never use them as outcomes or in forecast errors or accuracy.",
       "public_use": "Credit EIA. Do not use the EIA logo or imply endorsement.",
       "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "series": [
+        {
+          "id": "RNGWHHD",
+          "label": "Daily Henry Hub natural gas spot price",
+          "explorer_series": "NGHHUUS",
+          "credit": "Source: U.S. Energy Information Administration (EIA), daily values through {date}",
+          "show": true,
+          "download": false,
+          "quote": true,
+          "model": true,
+          "note": "EIA names Refinitiv as the source of its spot prices. Its reuse page allows its data with a dated credit but warns that licensed third-party material may need permission; no page settles this series by name. Shown with the dated credit (Karim, 2026-12-18)."
+        },
+        {
+          "id": "RBRTE",
+          "label": "Daily Brent crude oil spot price",
+          "explorer_series": "BREPUUS",
+          "credit": "Source: U.S. Energy Information Administration (EIA), daily values through {date}",
+          "show": true,
+          "download": false,
+          "quote": true,
+          "model": true,
+          "note": "EIA names Refinitiv as the source of its spot prices. Its reuse page allows its data with a dated credit but warns that licensed third-party material may need permission; no page settles this series by name. Shown with the dated credit (Karim, 2026-12-18)."
+        },
+        {
+          "id": "NW2_EPG0_SWO_R48_BCF",
+          "label": "Weekly working gas in storage, Lower 48 states",
+          "explorer_series": "NGWGPUS",
+          "credit": "Source: U.S. Energy Information Administration (EIA), weekly values through {date}",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        }
+      ],
       "access": [
         {
           "role": "API",
@@ -329,15 +419,15 @@
       "id": "bls",
       "public_index": true,
       "licence": "Public domain",
-      "credit": "Source: U.S. Bureau of Labor Statistics",
+      "credit": "Source: U.S. Bureau of Labor Statistics. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
       "series_ids": ["CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E"],
       "publisher": "US Bureau of Labor Statistics",
       "source_type": "Statistical releases",
-      "coverage": "US CPI-U, release commentary and item-level inflation indexes.",
+      "coverage": "US CPI-U monthly indexes: all items, energy, and all items less food and energy. CPI release text through October 2026.",
       "pilot_use": "Archived BLS releases and numeric series",
-      "archive_coverage": "CPI news archive lists January 2025 and earlier releases. October 2025 contains missing data due to the funding lapse.",
+      "archive_coverage": "CPI releases published January 2025 to November 2026; their text is no longer collected. Indexes from January 2024. October 2025 was never published, due to the funding lapse.",
       "publication_and_updates": "Keep the release timestamp and reference month separate. The series API returns current observations. Retain missing observations as missing.",
-      "public_use": "BLS generally permits public reuse of its material. Credit BLS and keep applicable third-party notices.",
+      "public_use": "BLS material is in the public domain. Credit BLS and keep applicable third-party notices. The API terms require the statement in the credit line.",
       "terms_url": "https://www.bls.gov/opub/copyright-information.htm",
       "access": [
         {
@@ -345,16 +435,16 @@
           "format": "RSS",
           "url": "https://www.bls.gov/feed/cpi.rss",
           "authentication": "No key",
-          "verification": "Publisher-listed feed. Local GET 403",
-          "usage": "Official BLS CPI RSS. Check access from the deployment host before making it a dependency."
+          "verification": "Local GET 403, again on 2026-12-19",
+          "usage": "Not collected: bls.gov refuses this client."
         },
         {
           "role": "Backfill",
           "format": "HTML",
           "url": "https://www.bls.gov/bls/news-release/cpi.htm",
           "authentication": "No key",
-          "verification": "Archive verified online. Local GET 403",
-          "usage": "Use permanent release links. The latest-release URL is overwritten each month."
+          "verification": "Archive verified online. Local GET 403, again on 2026-12-19",
+          "usage": "Not collected: bls.gov refuses this client. Use permanent release links to cite a release."
         },
         {
           "role": "Download archived releases",
@@ -362,14 +452,14 @@
           "url": "https://fraser.stlouisfed.org/title/consumer-price-index-6838?browse=2020s",
           "authentication": "No key",
           "verification": "Downloaded 22 BLS-issued PDFs from the St. Louis Fed archive and matched their issue dates to BLS.",
-          "usage": "Keep the BLS release URL, the FRASER file URL and the original PDF together."
+          "usage": "No longer collected: FRASER's terms of use forbid bots and scrapers (https://fraser.stlouisfed.org/terms-of-use, read 2026-12-19)."
         },
         {
           "role": "Check figures",
           "format": "JSON API",
           "url": "https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0",
-          "authentication": "No key for tested request",
-          "verification": "Direct GET 200, REQUEST_SUCCEEDED",
+          "authentication": "No key, up to 25 requests a day",
+          "verification": "Direct GET 200, REQUEST_SUCCEEDED, again on 2026-12-19",
           "usage": "Pass startyear and endyear for the requested period. CUUR0000SA0 is the US city average all-items CPI-U index, unadjusted. It is an index level. A year-on-year rate requires comparable observations."
         }
       ]

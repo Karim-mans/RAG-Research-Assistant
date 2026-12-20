@@ -15,7 +15,8 @@ from api.app import CAPPED
 from api.events import EventStore
 from api.store import RunStore
 from api.limits import DAILY_QUESTIONS, INVESTIGATIONS_PER_MINUTE
-from scripts.deploy.bundle import served
+from scripts.deploy.bundle import served, switch as switch_bundle
+from scripts.deploy.publish import publish
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.changes import changes
 from scripts.forecasts.files import series_changes
@@ -24,7 +25,8 @@ from scripts.forecasts.steo import one_per_edition, registered_workbooks
 from scripts.forecasts.investigation import Change, prepare
 from scripts.ingestion.storage import prepare_database
 from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
-from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, in_scope
+from scripts.sources.permissions import switch
+from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, forecast_file, in_scope
 import tests.test_forecast_changes as changes_fixtures
 import tests.test_forecast_values as fixtures
 
@@ -127,6 +129,28 @@ class InvestigateTests(ApiCase):
         # The prepared question names the change and its cutoff.
         for words in ("Henry Hub", "April 2026", "March 2026", "4.5", "5.0", "7 April 2026"):
             self.assertIn(words, question)
+
+    def test_a_series_switched_off_takes_its_investigations_and_their_answers_with_it_without_a_restart(self):
+        root = self.settings["bundle_root"]
+        answer = replace(investigated(cited_run(), "2026-04-07"), figures=[{"series_id": "NGHHUUS", "value": 4.5}])
+        client = self.client(FakeAssistant(answer), **self.settings)
+        ask_id = self.investigate(client, REVISION)["id"]
+        self.finished(client, ask_id)
+        ref = client.get(f"/api/answers/{ask_id}").json()["claims"][0]["citations"][0]["ref"]
+        pages = [f"/api/answers/{ask_id}", f"/api/runs/{ask_id}", f"/api/runs/{ask_id}/events",
+                 f"/api/runs/{ask_id}/citations/{ref}"]
+        self.assertEqual([client.get(page).status_code for page in pages], [200] * 4)
+        self.assertEqual(len(client.get("/api/answers").json()["answers"]), 1)
+        switch(root, ["NGHHUUS"], off=True)
+        self.assertEqual([client.get(page).status_code for page in pages], [404] * 4)
+        self.assertEqual(client.get("/api/answers").json()["answers"], [])
+        self.assertEqual(client.post(f"/api/runs/{ask_id}/feedback", json={"reason": "Wrong month."}).status_code, 404)
+        for address in ("/api/investigations", "/api/investigations/saved"):
+            refused = client.post(address, json=REVISION)
+            self.assertEqual(refused.status_code, 404)
+            self.assertIn("not shown", refused.json()["message"])
+        switch(root, ["NGHHUUS"], off=False)
+        self.assertEqual([client.get(page).status_code for page in pages], [200] * 4)
 
     def test_a_forecast_error_runs_with_the_outcome_editions_release_date_as_cutoff(self):
         assistant = FakeAssistant(investigated(cited_run(), "2026-05-06"))
@@ -435,6 +459,47 @@ class InvestigateTests(ApiCase):
         response = client.post("/api/investigations", json=REVISION)
         self.assertEqual((response.status_code, response.json()["status"]), (404, "unknown_change"))
         self.assertEqual(assistant.calls, [])
+
+    def test_investigations_are_checked_against_the_published_files_the_visitor_sees(self):
+        # The bundle serves what the web server has not published yet: the visitor sees the published files.
+        public = self.archive.path.parent.parent / "public"
+        publish(self.settings["bundle_root"], public)
+        shutil.rmtree(self.archive.forecasts)
+        client = self.client(FakeAssistant(investigated(cited_run(), "2026-04-07")), **self.settings, public_dir=public)
+        self.assertEqual(forecast_file(client, "index.json").json()["series"][0]["id"], "NGHHUUS")
+        self.finished(client, self.investigate(client, REVISION)["id"])
+        shutil.rmtree(public / "forecasts")
+        self.assertEqual(client.post("/api/investigations", json=REVISION).status_code, 404)
+
+    def test_a_page_open_through_a_switch_reads_its_own_version_and_a_new_page_the_new_one(self):
+        public = self.archive.path.parent.parent / "public"
+        publish(self.settings["bundle_root"], public)
+        client = self.client(FakeAssistant(cited_run()), **self.settings, public_dir=public)
+        self.assertEqual(client.get("/api/status.json").status_code, 404)  # before the first nightly run
+        (public / "status.json").write_text('{"sections": {}}')
+        status = client.get("/api/status.json")
+        self.assertEqual((status.json(), status.headers["cache-control"]), ({"sections": {}}, "no-store"))
+        pointer = client.get("/api/forecasts/current.json")
+        self.assertEqual(pointer.headers["Cache-Control"], "no-store")
+        opened = f"/api/forecasts/{pointer.json()['version']}/index.json"
+        before = client.get(opened).json()
+        bundles = self.settings["bundle_root"] / "bundles"
+        shutil.copytree((bundles.parent / "current").resolve(), bundles / "next")
+        (bundles / "next/forecasts/index.json").write_text('{"newer": true}')
+        switch_bundle(bundles.parent, "next")
+        publish(bundles.parent, public)
+        self.assertEqual(client.get(opened).json(), before)
+        self.assertEqual(client.head(opened).status_code, 200)
+        self.assertEqual(forecast_file(client, "index.json").json(), {"newer": True})
+        for address in ("gone/index.json", "%2e%2e/index.json", ".new/index.json", "index.json", "current.json/index.json"):
+            self.assertEqual(client.get(f"/api/forecasts/{address}").status_code, 404, address)
+
+    def test_the_api_says_whether_investigations_are_available_and_the_data_files_do_not(self):
+        client = self.client(FakeAssistant(cited_run()), **self.settings)
+        self.assertEqual(client.get("/api/investigations").json(), {"available": True})
+        self.assertNotIn("X-Investigations", forecast_file(client, "index.json").headers)
+        shutil.rmtree(self.archive.forecasts)
+        self.assertEqual(client.get("/api/investigations").json(), {"available": False})
 
     def test_an_archive_without_the_forecast_values_table_answers_unknown_change_not_a_server_error(self):
         follow_up = {**REVISION, "expected_cells": displayed(self.settings, REVISION),

@@ -22,6 +22,7 @@ exit 0
 # `docker compose run` is the run itself: it exits with $FAKE/run-status and, if $FAKE/takes-backup exists, leaves
 # the archive copy its backup step makes.
 FAKE_DOCKER = LOGGER + r'''
+[ "$2" = stop ] && cat "$RAG_DATA/public/paused" > "$FAKE/paused-at-stop"
 if [ "$2" = run ]; then
   printf %s "$EIA_API_KEY" > "$FAKE/run-eia-key"
   echo "$*" > "$FAKE/run-arguments"
@@ -106,6 +107,22 @@ class DailyScriptTests(unittest.TestCase):
         self.assertIn("RAG_DAILY_ALLOW_GROWTH=off", (self.fake / "run-arguments").read_text())
         self.run_daily(0, RAG_DAILY_ALLOW_GROWTH="on")
         self.assertIn("RAG_DAILY_ALLOW_GROWTH=on", (self.fake / "run-arguments").read_text())
+
+    def test_the_web_server_is_told_about_when_the_run_ends_until_the_site_is_back(self):
+        (self.fake / "bin" / "date").write_text(
+            '#!/bin/bash\n[ "$*" = "-u +%H:%M" ] && { cat "$FAKE/clock"; exit; }\nexec /bin/date "$@"\n')
+        (self.fake / "bin" / "date").chmod(0o755)
+        # The restart sees the mark still there: the site is not back before it ends.
+        (self.fake / "bin" / "systemctl").write_text(
+            LOGGER + '[ "$1" = restart ] && cp "$RAG_DATA/public/paused" "$FAKE/paused-at-restart"\nexit 0\n')
+        for started, returns in (("03:30", "05:05 UTC"), ("08:09", "09:45 UTC"), ("23:02", "00:40 UTC")):
+            for status in (0, 1):
+                with self.subTest(started=started, status=status):
+                    (self.fake / "clock").write_text(started)
+                    self.assertEqual(self.run_daily(status).returncode, status)
+                    for moment in ("paused-at-stop", "paused-at-restart"):
+                        self.assertEqual((self.fake / moment).read_text(), returns + "\n")
+                    self.assertFalse((self.data / "public" / "paused").exists())
 
     def test_a_run_goes_ahead_without_an_eia_key_so_it_can_report_it(self):
         result = self.run_daily(0)
