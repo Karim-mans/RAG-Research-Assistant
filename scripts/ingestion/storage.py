@@ -86,6 +86,16 @@ LATEST_OBSERVATIONS_SQL = """CREATE TABLE IF NOT EXISTS latest_observations (
     value REAL NOT NULL CHECK (typeof(value) = 'real'), request TEXT NOT NULL,
     PRIMARY KEY(series_id, frequency, observed_on))"""
 
+# Every value a latest observation has had, each with the UTC time the archive first held it. latest_observations keeps
+# the current value alone, so a revision replaces the row there and adds one here. availability.py reads this table.
+OBSERVATION_VERSIONS_SQL = """CREATE TABLE IF NOT EXISTS observation_versions (
+    series_id TEXT NOT NULL,
+    observed_on TEXT NOT NULL CHECK (observed_on GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'),
+    frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly')),
+    value REAL NOT NULL CHECK (typeof(value) = 'real'), request TEXT NOT NULL,
+    first_seen TEXT NOT NULL CHECK (first_seen GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T*'),
+    PRIMARY KEY(series_id, frequency, observed_on, first_seen))"""
+
 # Forecasts for a whole year (YYYY) or its fourth quarter (YYYY-Q4) that a publisher gives as a summary of many views:
 # an average or median with a range. The statistic is checked, so one forecaster's own figure, which may not be
 # reproduced, has no place to go. Where the figure was read is the file's address, its digest and the place in it.
@@ -275,15 +285,36 @@ def _add_forecast_tables(db):
     return 0
 
 
+def _add_observation_versions(db):
+    """Version 7: every version of a daily or weekly value. The archive never recorded when it collected the values it
+    already has, so they count as first seen now: later than the truth, never earlier."""
+    db.execute(OBSERVATION_VERSIONS_SQL)
+    db.execute("INSERT INTO observation_versions SELECT series_id, observed_on, frequency, value, request, ? "
+               "FROM latest_observations", (datetime.now(timezone.utc).isoformat(),))
+    return 0
+
+
+def revert_observation_versions(db):
+    """The way back from version 7 to 6, for code that only knows version 6. The kept versions are lost; every current
+    value stays in latest_observations. An archive at version 8 goes back through revert_yearly_forecasts first."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if (version := schema_version(db)) != 7:
+            raise ValueError(f"The archive is at schema version {version}, not 7: "
+                             "observation_versions cannot be taken back")
+        db.execute("DROP TABLE observation_versions")
+        db.execute("PRAGMA user_version = 6")
+
+
 def _add_yearly_forecasts(db):
-    """Forecasts for a year or its fourth quarter, for the Economy pages. The table arrives empty."""
+    """Version 8: forecasts for a year or its fourth quarter, for the Economy pages. The table arrives empty."""
     db.execute(YEARLY_FORECASTS_SQL)
     return 0
 
 
 def revert_yearly_forecasts(db):
-    """The way back from the version that added yearly_forecasts to the one before, for code that only knows that one.
-    The collected forecasts are lost; nothing else changes."""
+    """The way back from the version that added yearly_forecasts (8) to the one before, for code that only knows that
+    one. The collected forecasts are lost; nothing else changes."""
     with db:
         db.execute("BEGIN IMMEDIATE")
         before = MIGRATIONS.index(_add_yearly_forecasts)
@@ -298,7 +329,7 @@ def revert_yearly_forecasts(db):
 
 
 MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries,
-              _add_forecast_tables, _add_yearly_forecasts)
+              _add_forecast_tables, _add_observation_versions, _add_yearly_forecasts)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

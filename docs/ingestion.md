@@ -32,7 +32,7 @@ Downloaded files are registered in the SQLite `source_assets` table. Each row id
 
 ## Collect latest observations
 
-`eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows them as provisional values and they never count as outcomes, errors or accuracy. Each run reads a series from its last saved day, checks that value again and replaces it if EIA revised it. An explicit `--since` checks everything from that day.
+`eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows them as provisional values and they never count as outcomes, errors or accuracy. Each run reads a series from 30 days before its last saved day, checks those values again and replaces any that EIA revised. A revision to an older value is seen only with an explicit `--since`, which checks everything from that day. The `observation_versions` table keeps every value a date has had, each with the UTC time it was first seen.
 
 The API needs a free key in `EIA_API_KEY`. Without one the command stops before any request. The saved request and every error leave the key out.
 
@@ -85,13 +85,15 @@ Each run reads the whole file, whatever `--since` says, because the Treasury als
 
 On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation; 197 of them and 1,150 figures would be kept. The December 2026 edition was already out, but not yet in the file.
 
-To take an archive back to the schema version before `yearly_forecasts`, for a release that does not know the table, run the following with the newer code and nothing else using the archive. It drops the table and changes nothing else. The collected forecasts are lost, and the command prints how many; `hmt_forecasts` can collect them again for free. Back the archive up first.
+### Take back the yearly forecasts table
+
+To take an archive back from version 8 to 7, for a release that only knows version 7, run the following with the newer code and nothing else using the archive. It drops the table and changes nothing else. The collected forecasts are lost, and the command prints how many; `hmt_forecasts` can collect them again for free. Back the archive up first.
 
 ```sh
 uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_yearly_forecasts as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
 ```
 
-It refuses an archive at any version but the one that added the table. Versions are taken back newest first, so to go back past an earlier one as well, such as the one that added `observation_versions`, take `yearly_forecasts` back before it.
+It refuses an archive at any version but 8. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
 
 ## Collect EIA articles
 
@@ -145,6 +147,27 @@ FROM document_metadata ORDER BY published_on DESC;
 SELECT m.document_id, m.title
 FROM document_metadata AS m, json_each(m.publisher_tags) AS tag
 WHERE tag.value = 'natural gas';
+```
+
+## What was available on a past day
+
+[availability.py](../scripts/ingestion/availability.py) says how sure the archive is that a document copy or a daily or weekly value was available on a past day (days are UTC):
+
+| Level | Meaning |
+| --- | --- |
+| `confirmed` | The archive held this copy or value on that day. |
+| `estimated` | It was collected later, but its publisher's date is that day or earlier and nothing shows a later edit. |
+| `unknown` | It has no reliable date, or there are signs that it changed after that day. Never treat it as available. |
+
+- `snapshot_availability(db, snapshot_id, day)` gives the level of one saved copy. A changed copy counts only from the day it was collected, whatever date it carries. So does a copy with an update or a correction notice dated after the day. Files collected from the same address are copies of one document.
+- `document_at(db, document_id, day)` gives the newest copy available by then, with its level, and `observations_at(db, series_id, day)` each value as it was then. For a day before an ONS correction, that is the superseded edition the ONS keeps. If nothing shows that any copy or value was available, they return the first one as `unknown`. Without a day they return what is current.
+- Only dates in the snapshot itself count. The dates the index works out for undated Ofgem files ([indexing](indexing.md)) are not used here, so those files are `unknown` before they were collected.
+- EIA's data service gives no release date for a value, so a value is never `estimated`. Values saved before schema version 7 count from the moment of the upgrade, since the archive had not recorded when it collected them.
+
+To take an archive back from version 7 to 6, for a release that only knows version 6, run the following with the newer code and nothing else using the archive. It drops the kept versions and leaves every current value in place. Back the archive up first. It refuses an archive at version 8, which must have [`yearly_forecasts` taken back](#take-back-the-yearly-forecasts-table) first.
+
+```sh
+uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_observation_versions as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
 ```
 
 ## Chart evidence

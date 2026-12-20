@@ -7,7 +7,7 @@ and December 2026 and the prices are invented.
 """
 
 from contextlib import closing, redirect_stdout
-from datetime import date
+from datetime import date, datetime, timezone
 import io
 import json
 from pathlib import Path
@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from scripts.forecasts.files import write_files
 from scripts.ingestion import cli
+from scripts.ingestion.collectors import eia_api
 from tests.forecast_fixtures import fixture_archive
 
 KEY = "fake-key-for-tests"
@@ -82,7 +83,7 @@ class EiaApiTest(unittest.TestCase):
             ("NGWGPUS", "2026-12-11", "weekly", 3756.0)])
         self.assertEqual((run.observations, run.added), (7, 0))
 
-    def test_the_next_run_reads_from_the_last_day_saved_and_adds_only_what_is_new_or_revised(self):
+    def test_the_next_run_reads_the_last_thirty_days_again_and_adds_only_what_is_new_or_revised(self):
         self.collect(date(2026, 12, 11))
         self.assertEqual({query["start"][0] for query in self.api.requested}, {"2025-01-01"})
         first_requests = dict(self.saved("series_id || observed_on, request"))
@@ -90,7 +91,7 @@ class EiaApiTest(unittest.TestCase):
         self.api.rows["RBRTE"]["2026-12-11"] = "63.1"  # revised
 
         run = self.collect(date(2026, 12, 15))
-        self.assertEqual([query["start"][0] for query in self.api.requested], ["2026-12-11"] * 3)
+        self.assertEqual([query["start"][0] for query in self.api.requested], ["2026-11-11"] * 3)
         self.assertEqual(run.observations, 2)
         self.assertIn(("BREPUUS", "2026-12-11", "daily", 63.1), self.saved())
         self.assertIn(("NGHHUUS", "2026-12-14", "daily", 3.98), self.saved())
@@ -98,6 +99,27 @@ class EiaApiTest(unittest.TestCase):
         requests = dict(self.saved("series_id || observed_on, request"))
         self.assertEqual(requests["NGHHUUS2026-12-11"], first_requests["NGHHUUS2026-12-11"])
         self.assertIn("end=2026-12-15", requests["BREPUUS2026-12-11"])
+
+    def test_a_revised_value_adds_a_version_with_the_day_first_seen_and_keeps_the_old_one(self):
+        def collect_on(day):
+            with patch.object(eia_api, "datetime") as clock:
+                clock.now.return_value = datetime(2026, 12, day, 3, 30, tzinfo=timezone.utc)
+                return self.collect(date(2026, 12, 11))
+
+        collect_on(12)
+        self.api.rows["RBRTE"]["2026-12-11"] = "63.1"
+        collect_on(13)
+        collect_on(14)  # nothing changed
+        self.api.rows["RBRTE"]["2026-12-10"] = "63.5"  # a day before the last one saved
+        self.api.rows["RBRTE"]["2026-12-11"] = "62.95"  # back to the first value: a version of its own
+        collect_on(15)
+        with closing(sqlite3.connect(self.archive)) as db:
+            versions = db.execute("SELECT observed_on, value, substr(first_seen, 1, 10) FROM observation_versions "
+                                  "WHERE series_id = 'BREPUUS' ORDER BY observed_on, first_seen").fetchall()
+        self.assertEqual(versions, [("2026-12-10", 63.4, "2026-12-12"), ("2026-12-10", 63.5, "2026-12-15"),
+                                    ("2026-12-11", 62.95, "2026-12-12"),
+                                    ("2026-12-11", 63.1, "2026-12-13"), ("2026-12-11", 62.95, "2026-12-15")])
+        self.assertIn(("BREPUUS", "2026-12-11", "daily", 62.95), self.saved())
 
     def test_an_explicit_start_reads_again_from_that_day(self):
         self.collect(date(2026, 12, 11))
