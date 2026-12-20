@@ -41,7 +41,7 @@ How far back the search reaches is therefore not measured. GDELT's own page cont
 
 ## The downloadable files
 
-GDELT also publishes its data as files. Measured on 2026-12-20 from the files' headers, GDELT's list of sizes and one day (16 December) read in full on the Mac and then deleted.
+GDELT also publishes its data as files. Measured on 2026-12-20 from the files' headers, GDELT's list of sizes, and files read on the Mac and then deleted.
 
 | Files | Size | Fit |
 |---|---|---|
@@ -57,8 +57,8 @@ The daily file appears the next morning at about 07:00 UTC and covers English on
 |---|---|---|
 | Download | 7 files, about 180 MB a week | 712 files, 21.6 GB, the largest 44 MB |
 | Download time on the Mac's connection | under a minute | about an hour (5.4 s for a 31 MB file) |
-| Processing on the Mac | about 25 s | about 40 minutes (3.5 s for a 31 MB file, 103 MB unpacked) |
-| Memory | 23 MB | 23 MB, because days are read one at a time |
+| Processing on the Mac, with stories grouped | under a minute | about an hour and a half (3 to 13 s a file on a busy Mac) |
+| Memory | 53 MB | 53 MB, because days are read one at a time |
 | Disk kept | the counts, a few kilobytes | the counts, well under 1 MB. At most one file on disk at a time |
 
 The server was not measured. Its processor is slower, but a week should still take minutes, not hours.
@@ -77,11 +77,33 @@ The server was not measured. Its processor is slower, but a week should still ta
 
 Only addresses were read, not articles, and only for one day. The search's oil share that day was 0.68%. The two sources count different things, so their figures must never be mixed in one history.
 
+### Two weeks compared, 6 to 19 December 2026
+
+Fourteen files (362 MB) were counted on the Mac one at a time and each was deleted before the next. Only counts per day were kept. Articles are distinct addresses. A story is a group of articles whose addresses carry the same headline words, or which GDELT itself put in one row. In the large groups checked for one day, 95% or more of the articles were alike.
+
+| Category | Weekday share of articles | Weekday share of stories | Weekend against weekday | Repeats |
+|---|---|---|---|---|
+| Oil price (`ECON_OILPRICE`) | 1.21% (0.89 to 1.54) | 1.14% (0.93 to 1.41) | 0.59 of articles, 0.67 of stories | 40% |
+| Oil, broad (`ENV_OIL`) | 3.07% (2.49 to 3.83) | 3.17% (2.78 to 3.78) | 0.86, 0.88 | 35% |
+| Natural gas (`ENV_NATURALGAS`) | 0.72% (0.47 to 1.22) | 0.74% (0.59 to 0.85) | 0.66, 0.74 | 35% |
+| Liquefied gas (`WB_1751_LIQUEFIED_NATURAL_GAS`) | 0.17% (0.11 to 0.24) | 0.18% (0.12 to 0.24) | 0.79, 0.79 | 34% |
+| Natural gas price (`ECON_NATGASPRICE`) | 0.06% (0.04 to 0.15) | 0.07% (0.04 to 0.10) | 0.35, 0.52 | 34% |
+
+Repeats are the articles beyond the first of each story. Across all news they are 38%.
+
+- **Syndication can invent a gas spike.** On 10 December gas jumped to 1.22% of articles. Nearly half of those (504 of 1,060) were one story about a household gas explosion, carried by 504 outlets. Counted as stories, the same day was an ordinary 0.67%. Across weekdays, counting stories cuts the day-to-day variation of gas from 29% to 11%. Oil hardly changes, from 15% to 13%.
+- **Weekends are lower for both, beyond the smaller volume** (about 44,000 articles a day against 83,000). Whole weeks from Monday to Sunday always hold the same mix, so they can be compared. Single days cannot.
+- **Week to week:** stories about the oil price were 0.99% of the week of 7 December and 1.19% of the six days from 14 December. Gas went from 0.67% to 0.77%. Two weeks cannot say how large a normal change is.
+- **The categories are loose.** Only 31% of oil price addresses and 48% of natural gas addresses contain a word about oil, gas or energy. That is a lower bound, since a headline need not name the topic, but many are stock market reports that mention the oil price in passing. The explosion story shows that the gas category is not only about the energy market.
+- **The two categories are distinct enough:** 12% of oil price articles are also in a gas category.
+- **The search tells a different story.** On the 12 days both cover, its oil share and the files' oil price share do not move together (correlation 0.03). The search counted only 1,545 to 8,983 articles a day, so its daily share is probably mostly noise.
+
 ## Recommendation
 
 1. **Run the seven nights.** They are free, the server's address may be treated differently, and the overlapping windows show whether past figures repeat.
 2. **Do not plan a backfill through the search.** It refused almost everything, and its reach could not be confirmed.
-3. **If the trial fails, use the daily files for both history and new weeks**, with `ECON_OILPRICE` for oil and `ENV_NATURALGAS` for gas as the starting choice. Even if it passes, the files may be the better source: they hold about ten times the articles, are fixed files rather than answers that may be refused, and give two years at once instead of a history that starts now.
-4. **Before choosing**, check about two weeks of files (about 350 MB) for how steady the shares are from day to day and between weekdays and weekends, and whether stories repeated across sites distort gas.
+3. **Prefer the daily files even if the trial passes.** They hold about ten times the articles, are fixed files rather than answers that may be refused, and give two years at once. The trial still shows how steady the search's answers are.
+4. **Count stories, not articles**, over whole weeks, with `ECON_OILPRICE` for oil and `ENV_NATURALGAS` for gas. Leave out `ENV_OIL` (too broad) and `ECON_NATGASPRICE` (too few).
+5. **Describe the figure as news that mentions oil prices or natural gas**, not news about them.
 
 Nothing collects news attention permanently yet.
