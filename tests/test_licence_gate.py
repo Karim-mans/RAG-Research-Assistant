@@ -46,6 +46,11 @@ class RegistryTests(unittest.TestCase):
     def test_the_bank_of_england_is_kept_out_by_its_registry_entry(self):
         self.assertNotIn("boe", public_publishers(ROOT / "sources.json"))
 
+    def test_carbon_briefs_licence_is_recorded_and_its_text_stays_out_of_the_public_index(self):
+        carbon = next(s for s in json.loads((ROOT / "sources.json").read_text())["sources"] if s["id"] == "carbon")
+        self.assertEqual(carbon["licence"], "CC BY-NC-ND 4.0")
+        self.assertNotIn("carbon", public_publishers(ROOT / "sources.json"))
+
     def test_the_commons_library_briefings_may_be_shown_publicly(self):
         self.assertIn("commons_library", public_publishers(ROOT / "sources.json"))
 

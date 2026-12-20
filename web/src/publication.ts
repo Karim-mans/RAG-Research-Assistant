@@ -4,8 +4,10 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 const FILES = "/api/forecasts/";
-// How the last nightly run went for each section (SectionDate.tsx): beside the publications, so in none of them.
+// Beside the publications, so in none of them: how the last nightly run went for each section (SectionDate.tsx), and
+// other outlets' headlines (topic/Headlines.tsx).
 const STATUS = "/api/status.json";
+const HEADLINES = "/api/headlines.json";
 
 /** Reads one data file by name. */
 export type Load = (name: string) => Promise<unknown>;
@@ -13,7 +15,7 @@ export type Load = (name: string) => Promise<unknown>;
 /** Thrown when the publication holds no such file: an older bundle lacks some. */
 export class NotPublished extends Error {}
 
-type Publication = { load: Load; status: Load; has: (name: string) => Promise<boolean> };
+type Publication = { load: Load; status: Load; headlines: Load; has: (name: string) => Promise<boolean> };
 
 let current = publication();
 const pages = new Set<() => void>();
@@ -24,36 +26,33 @@ export function openPublication() {
   pages.forEach(changed => changed());
 }
 
-/** Read the status again, keeping the version: a page left open overnight then tells of the night's run, and one whose
- * status could not be read tries again. Done when the tab comes back into view (below). */
-export function refreshStatus() {
-  current = { ...current, status: statusReader() };
+// The files beside the publications are read again when the tab comes back into view, keeping the version: a page left
+// open overnight then tells of the night's run and drops an outlet switched off since, and a file that could not be read
+// is tried again. Not within a minute, so switching between tabs does not read them each time.
+const FRESH_MS = 60 * 1000;
+const lastRead: Record<string, { at: number; failed: boolean }> = {};
+const isStale = (path: string) => path in lastRead && (lastRead[path].failed || Date.now() - lastRead[path].at > FRESH_MS);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || ![STATUS, HEADLINES].some(isStale)) return;
+  current = {
+    ...current,
+    status: isStale(STATUS) ? beside(STATUS) : current.status,
+    headlines: isStale(HEADLINES) ? beside(HEADLINES) : current.headlines,
+  };
   pages.forEach(changed => changed());
-}
+});
 
-// A minute, so switching between tabs does not read it each time.
-const STATUS_FRESH_MS = 60 * 1000;
-let statusRead = { at: 0, failed: false };
-if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && (statusRead.failed || Date.now() - statusRead.at > STATUS_FRESH_MS)) {
-      refreshStatus();
-    }
-  });
-}
-
-/** Read once for the page, however many sections it has; once more after a failure. */
-function statusReader(): Load {
+/** Reads one file beside the publications, once for the page, however many sections use it; once more after a failure. */
+function beside(path: string): Load {
   let read: Promise<unknown> | undefined;
-  return () => read ??= fetch(STATUS).then(response => {
-    if (!response.ok) throw new Error(`The status could not be read: ${response.status}`);
+  return () => read ??= fetch(path).then(response => {
+    if (!response.ok) throw new Error(`${path} could not be read: ${response.status}`);
     return response.json();
   }).then(
-    status => { statusRead = { at: Date.now(), failed: false }; return status; },
-    error => { read = undefined; statusRead = { at: Date.now(), failed: true }; throw error; },
+    content => { lastRead[path] = { at: Date.now(), failed: false }; return content; },
+    error => { read = undefined; lastRead[path] = { at: Date.now(), failed: true }; throw error; },
   );
 }
-
 
 // A publication is deleted at once when a series is taken off the site. A page open on it starts again when the visitor
 // comes back to it, or when it next needs a file, whichever is first; until then it keeps what it has drawn.
@@ -103,7 +102,8 @@ function publication(): Publication {
       if (!response.ok) throw new Error(`${name}: ${response.status}`);
       return response.json();
     },
-    status: statusReader(),
+    status: beside(STATUS),
+    headlines: beside(HEADLINES),
     has: async name => (await read(name, { method: "HEAD" }))?.ok ?? false,
   };
   return self;

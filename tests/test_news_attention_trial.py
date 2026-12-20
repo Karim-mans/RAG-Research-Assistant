@@ -45,7 +45,7 @@ class FakeGdelt:
     def __call__(self, request, timeout):
         self.queries.append(parse_qs(urlsplit(request.full_url).query))
         reply = self.replies.pop(0)
-        if isinstance(reply, Exception):
+        if isinstance(reply, BaseException):
             raise reply
         status, body = reply
         if status != 200:
@@ -78,7 +78,8 @@ class NewsAttentionTrialTest(unittest.TestCase):
         return self.run_command("night")
 
     def records(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines() if line]
+        """Each request's record, as the trial reads them back."""
+        return [record for records in trial.saved_nights(self.log).values() for record in records]
 
     def test_a_refused_night_is_asked_again_twice_spaced_apart_and_every_refusal_is_recorded(self):
         self.night(REFUSED, REFUSED, REFUSED)
@@ -144,6 +145,16 @@ class NewsAttentionTrialTest(unittest.TestCase):
         self.run_command("night")
         self.assertEqual(len(self.records()), 3)
         self.assertEqual(self.waits, [1200, 1200])
+
+    def test_a_request_killed_before_its_answer_still_counts_as_one_of_the_night_s_three(self):
+        for _ in range(trial.ATTEMPTS):
+            self.gdelt.replies = [KeyboardInterrupt()]  # killed while waiting for GDELT's answer
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_command("night")
+        self.assertIn("already asked", self.night(COMPLETE))
+        self.assertEqual(len(self.gdelt.queries), trial.ATTEMPTS)
+        self.assertEqual([record["outcome"] for record in self.records()], ["interrupted"] * trial.ATTEMPTS)
+        self.assertIn("1 of 7 nights so far, 0 usable", self.run_command("report"))
 
     def test_a_record_cut_off_while_it_was_written_does_not_stop_the_trial(self):
         self.night(COMPLETE)
