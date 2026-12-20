@@ -75,10 +75,10 @@ from scripts.sources.registry import REGISTRY, public_publishers
 # Bank of England Database and EIA's data API that is one download per series, for the Commons Library a few feed pages.
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
-                 "eia_api")
-# Left out of the nightly run until its first real collection is approved: the collector reads the monthly price
-# indexes again, but not the release text (docs/ingestion.md). `--sources bls` collects it by hand.
-PAUSED_SOURCES = ("bls",)
+                 "desnz", "eia_api")
+# Left out of the nightly run until the first real collection of each is approved; `--sources bls` collects one by
+# hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
+PAUSED_SOURCES = ("bls", "desnz")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "switch")
