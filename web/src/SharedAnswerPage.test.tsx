@@ -76,6 +76,15 @@ test("an unknown, unfinished or unshared ID shows a not-found page", async () =>
   expect(screen.getByRole("link", { name: /ask your own question/i })).toHaveAttribute("href", "/ask");
 });
 
+test("an answer hidden while a data series is off says it is not shown at present, not that its link is wrong", async () => {
+  const message = "This answer is not shown at present.";
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(404, { status: "not_shown", message })));
+  render(<SharedAnswerPage id="ask-1" />);
+  expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+  expect(screen.queryByRole("heading", { name: /answer not found/i })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("an unreachable API shows an error rather than not found", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(500, {})));
   render(<SharedAnswerPage id="ask-1" />);

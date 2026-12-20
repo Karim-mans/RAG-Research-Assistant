@@ -4,6 +4,8 @@ The instructions describe how to search, read and cite, not which publisher or r
 question. Source-specific handling belongs in indexing and in scripts/sources/.
 """
 
+from scripts.sources.permissions import withheld_note
+
 from . import figures as checked_figures
 
 INSTRUCTIONS = """You are an energy and economic research assistant answering from indexed documents, tables, workbooks and published series.
@@ -74,16 +76,24 @@ month: {editions}. For "now" or "latest", search that month in reference_months.
 month both have."""
 
 
-def instructions(as_of, latest_editions=None, figures=()):
+# Added while one of EIA's data series is off the site (scripts/sources/permissions.py).
+WITHHELD_NOTE = """{note} Do not search those publishers. If the question needs them, say in limitation that their reports
+are not available at present, not that the archive lacks them."""
+
+
+def instructions(as_of, latest_editions=None, figures=(), withheld=frozenset()):
     """The research agent's system prompt for a run that assumes `as_of` (a date) is today.
 
     `latest_editions` maps a source ID to its latest edition month on that date (corpus.latest_reference_months).
     Checked figures handed in to the run (figures.CheckedFigure) are stated last, apart from retrieved text.
+    `withheld` are the publishers whose text the run may not read.
     """
     prompt = INSTRUCTIONS + "\n" + AS_OF_NOTE.format(day=f"{as_of.day} {as_of:%B %Y}", iso=as_of.isoformat())
     if latest_editions:
         editions = ", ".join(f"{source} {month}" for source, month in latest_editions.items())
         prompt += "\n" + LATEST_NOTE.format(editions=editions)
+    if withheld:
+        prompt += "\n" + WITHHELD_NOTE.format(note=withheld_note(withheld))
     if figures:
         prompt += "\n" + checked_figures.note(figures)
     return prompt

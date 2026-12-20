@@ -17,6 +17,13 @@
       "publication_and_updates": "RSS pubDate includes a zone. Use the archive and page date to resolve missing links. Keep article corrections as new snapshots.",
       "public_use": "Credit EIA and publication date for eligible EIA text. Exclude separately credited third-party content and photos.",
       "terms_url": "https://www.eia.gov/todayinenergy/about.php",
+      "headlines": {
+        "outlet": "EIA",
+        "feed": "https://www.eia.gov/rss/todayinenergy.xml",
+        "link": "https://www\\.eia\\.gov/todayinenergy/detail\\.php\\?id=\\d+",
+        "time": "published",
+        "credit": "Source: U.S. Energy Information Administration (EIA)."
+      },
       "access": [
         {
           "role": "Discover",
@@ -98,6 +105,13 @@
       "publication_and_updates": "Search public_timestamp can reflect an update. Read first_published_at, public_updated_at and change history on each content item.",
       "public_use": "Reuse eligible Crown text under OGL v3.0 with attribution. Check item-specific exclusions and third-party material.",
       "terms_url": "https://www.gov.uk/help/terms-conditions",
+      "headlines": {
+        "outlet": "GOV.UK",
+        "feed": "https://www.gov.uk/government/organisations/department-for-energy-security-and-net-zero.atom",
+        "link": "https://www\\.gov\\.uk/government/(news|speeches|publications|consultations)/[a-z0-9-]+",
+        "time": "updated",
+        "credit": "Contains public sector information licensed under the Open Government Licence v3.0."
+      },
       "access": [
         {
           "role": "Discover and backfill",
@@ -513,14 +527,22 @@
       "id": "carbon",
       "public_index": false,
       "official": false,
+      "licence": "CC BY-NC-ND 4.0",
       "publisher": "Carbon Brief",
       "source_type": "Independent journalism and analysis",
       "coverage": "UK climate and energy policy, electricity, fossil fuels and international climate policy.",
       "pilot_use": "Discover by link",
       "archive_coverage": "A January 2025 analysis is publicly indexed. Use the site archive or topics for older stories. Keep RSS for new items.",
       "publication_and_updates": "RSS pubDate includes an offset. Cross-check the canonical page for corrections before showing a historical version.",
-      "public_use": "Record public links and metadata. Site membership terms reserve content rights. A general permission for this public full-text index was not verified.",
+      "public_use": "Titles with links only, as headlines. The site states that its content is under a Creative Commons licence, CC BY-NC-ND 4.0: unadapted material may be reproduced in full for non-commercial use, credited 'Carbon Brief' with a link to the article; commercial use needs permission (read 2026-12-20). No derivatives, so nothing is written from its text, and it is not indexed or given to a model.",
       "terms_url": "https://www.carbonbrief.org/carbon-brief-membership-terms-of-service",
+      "headlines": {
+        "outlet": "Carbon Brief",
+        "feed": "https://www.carbonbrief.org/feed",
+        "link": "https://(www|interactive)\\.carbonbrief\\.org/[!-\\[\\]-~]+",
+        "time": "published",
+        "credit": "Carbon Brief, published under CC BY-NC-ND 4.0 (https://creativecommons.org/licenses/by-nc-nd/4.0/)."
+      },
       "access": [
         {
           "role": "Discover",

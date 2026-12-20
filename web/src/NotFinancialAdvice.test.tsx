@@ -31,6 +31,7 @@ test("a fresh answer carries the not-financial-advice line", async () => {
   // The Research Assistant page also asks for its worked example; this test has none.
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     url.startsWith("/api/forecasts/") ? reply(404, {}) :
+    url === "/api/notice" ? reply(200, { message: null }) :
     url === "/api/example" ? reply(404, { status: "not_found" }) : ask(url, init));
   render(<Site path="/ask" />);
   await userEvent.type(screen.getByLabelText(/your question/i), answer.question);

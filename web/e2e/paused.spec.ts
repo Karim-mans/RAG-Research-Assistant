@@ -7,7 +7,7 @@ const PAUSED = /paused for the nightly update\. It should be back at about 05:05
 
 test.beforeEach(async ({ page }) => {
   if (process.env.SITE_URL) return;
-  await page.route(/\/api\/(?!forecasts\/|status\.json)/, (route) => route.fulfill({ status: 503, json: {
+  await page.route(/\/api\/(?!forecasts\/|status\.json|headlines\.json)/, (route) => route.fulfill({ status: 503, json: {
     status: "paused", message: "This part of the site is paused for the nightly update. It should be back at about 05:05 UTC." } }));
 });
 
