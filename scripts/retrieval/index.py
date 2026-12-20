@@ -5,7 +5,7 @@ without Bank of England passages, is chosen once and every step of a run (search
 investigation, retry) uses it.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from scripts.indexing.embeddings import COLLECTION
@@ -28,6 +28,17 @@ class SearchIndex:
     # The publishers whose documents it may show, or None for all. The public index reads the full archive,
     # so lookups by reference check `serves` before opening a document.
     publishers: frozenset[str] | None = None
+    # Of those it would serve, the ones left out for now (scripts.sources.permissions); `publishers` lacks them too.
+    withheld: frozenset[str] = frozenset()
+
+    def without(self, withheld: frozenset[str]) -> "SearchIndex":
+        """This index for work that may not read these publishers."""
+        return replace(self, publishers=served_without(self.publishers, withheld), withheld=withheld) if withheld else self
+
+
+def served_without(publishers: frozenset[str] | None, withheld: frozenset[str]) -> frozenset[str] | None:
+    """The publishers an index serves (None: all) apart from those withheld now."""
+    return (frozenset(SOURCE_IDS) if publishers is None else publishers) - withheld if withheld else publishers
 
 
 def serves(publishers: frozenset[str] | None, publisher: str | None) -> bool:

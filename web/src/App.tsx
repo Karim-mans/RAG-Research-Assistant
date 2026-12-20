@@ -1,7 +1,7 @@
 import "./research.css";
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState, type FormEvent } from "react";
-import { askQuestion, continueAsk, followRun, Paused, type Asked } from "./api";
+import { askQuestion, continueAsk, fetchNotice, followRun, Paused, type Asked } from "./api";
 import { AnswerView } from "./AnswerView";
 import { Clarify } from "./Clarify";
 import { Feedback } from "./Feedback";
@@ -10,6 +10,7 @@ import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
 import { HowItWorks, WorkedExample } from "./Explainer";
 import { takeQuestion } from "./home/AskBox";
+import { usePublication } from "./publication";
 
 const UNREACHABLE = "The assistant could not be reached. Please try again.";
 
@@ -51,6 +52,13 @@ export function App({ retryMs }: { retryMs?: number }) {
       if (!["declined", "out_of_scope", "clarify"].includes(event.data.kind)) setFeedbackId(id);
     }
   }
+
+  // What the assistant cannot read at present, asked again when a data series goes off or on while the page is open.
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const { load } = usePublication();
+  useEffect(() => {
+    fetchNotice().then(setUnavailable, () => setUnavailable(null));
+  }, [load]);
 
   // A question typed on Home is asked as soon as this page opens.
   useEffect(() => {
@@ -108,6 +116,7 @@ export function App({ retryMs }: { retryMs?: number }) {
       title="Energy and economics research assistant"
       intro="Ask about energy and economic releases from EIA, BLS, ONS, the Federal Reserve and Ofgem. Every claim cites its source."
     >
+      {unavailable && <p role="status" className="notice">{unavailable}</p>}
       <form onSubmit={submit}>
         <label htmlFor="question">Your question</label>
         <textarea id="question" rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} />

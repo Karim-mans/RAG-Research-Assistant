@@ -26,6 +26,8 @@ export function Explanation({ card, investigations }: { card: Card; investigatio
     fetchSharedAnswer(card.explanation_ref).then(setAnswer, () => setAnswer(null)).finally(() => setBusy(false));
   }, [card.explanation_ref]);
 
+  // Before the rest: an explanation read before the pause is not shown either.
+  if (investigations.status === "paused") return <p className="explanation" role="status">{investigations.message}</p>;
   const claim = answer?.claims[0];
   if (answer && claim) return <div className="explanation">
     {card.investigation && <strong>{monthName(card.investigation.target_period)} {card.investigation.kind}</strong>}

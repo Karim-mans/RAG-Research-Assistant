@@ -158,9 +158,19 @@ The server keeps the current and the previous bundle installed (about 3.8 GB eac
 deploy/aws/site.sh series off RNGWHHD
 ```
 
-This takes a series off every published file at once, with no deploy, index change or restart, and works during the nightly run. `deploy/aws/site.sh series status` lists the series and their IDs, and `series on ID` puts one back. Wait for it to say that every publication was replaced. If switching a series off fails part-way, it takes all forecast files down, so the Explorer says they are unavailable until you run it again; only a command killed outright can leave old files shown, and the next publish (or running it again) fixes that. While any series is off, EIA's items also leave the news list and the new documents, since a title can state a figure. What it covers, and what a page already open keeps showing, is in [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
+This takes a series off every published file at once, with no deploy, index change or restart, and works during the nightly run. `deploy/aws/site.sh series status` lists the series and their IDs, and `series on ID` puts one back. Wait for it to say that every publication was replaced. If switching a series off fails part-way, it takes all forecast files down, so the Explorer says they are unavailable until you run it again; only a command killed outright can leave old files shown, and the next publish (or running it again) fixes that. While any of EIA's series is off, the Research Assistant and the MCP search leave out EIA's reports and articles, the saved answers that read them are hidden, and investigations are paused; EIA's items also leave the news list and the new documents, since a title can state a figure. Switching it on again restores them. What the switch covers, its limits, and what a page already open keeps showing, are in [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
 
-The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it.
+The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it; images built before it covered the Assistant would answer from EIA's reports again, and images built before the news list would show EIA's titles in the new documents again.
+
+## Headlines from other outlets
+
+The topic pages can end with headlines from Carbon Brief, EIA and GOV.UK ([what is shown](forecast-files.md#headlines-from-other-outlets)). Each outlet is off until you switch it on:
+
+```bash
+deploy/aws/site.sh headlines on carbon desnz
+```
+
+The next nightly run reads their feeds and the strip appears. `headlines status` lists the outlets with their IDs, and `headlines off carbon` takes one down at once, with no deploy or restart; switched on again, headlines read in the last three days are back at once. EIA (`eia_news`) refuses the project's reader at present, so switching it on would only bring a notice by email each night. Carbon Brief's licence is for non-commercial use. The decision is the file `/data/index/headlines-on.json`, which is not in the daily backup: on a new data disk every outlet is off.
 
 ## Alerts when the site is down
 

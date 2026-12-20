@@ -19,7 +19,7 @@ from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.retrieval.index import archive_index
-from scripts.sources.permissions import switch
+from scripts.sources.permissions import TakenOff, switch
 from tests import test_daily_run as nightly
 from tests.test_api import citation_failure_run, cited_run, forecast_file, in_scope, refusal_run
 from tests.test_daily_run import TODAY, article, step
@@ -123,14 +123,59 @@ class ExplanationsTest(unittest.TestCase):
         self.assertEqual((detail["dollars"], detail["spent_earlier"]), (0, 0.01))
         self.assertEqual([c["explanation_ref"] for c in self.cards()], refs)
 
-    def test_nothing_is_paid_for_a_series_that_is_switched_off(self):
-        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS", "BREPUUS"])
+    def switch(self, off):
         self.paths.bundle_root.mkdir(parents=True, exist_ok=True)
-        switch(self.paths.bundle_root, ["NGHHUUS"], off=True)
-        assistant = Assistant()
-        self.night(assistant)
-        self.assertTrue(assistant.calls)
-        self.assertEqual({figure.series_id for _, options in assistant.calls for figure in options["figures"]}, {"BREPUUS"})
+        switch(self.paths.bundle_root, ["NGHHUUS"], off=off)
+
+    def test_none_is_prepared_or_paid_for_while_any_series_is_off_and_the_night_after_prepares_them(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS", "BREPUUS"])
+        self.switch(off=True)
+        paused, after = Assistant(), Assistant()
+        record = self.night(paused)
+        detail = step(record, "explanations")["detail"]
+        self.assertEqual((record["status"], paused.calls, detail["dollars"]), ("succeeded", [], 0))
+        self.assertEqual({card["outcome"] for card in detail["cards"]}, {explanations.PAUSED})
+        self.assertTrue(all(card["explanation_ref"] is None and card["investigation"] is None for card in self.cards()))
+        self.switch(off=False)
+        self.night(after)
+        self.assertTrue(after.calls)
+        self.assertTrue(any(card["explanation_ref"] for card in self.cards()))
+
+    def test_a_saved_explanation_is_linked_again_after_a_night_with_a_series_off(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant())
+        refs = [card["explanation_ref"] for card in self.cards()]
+        self.assertTrue(all(refs))
+        self.switch(off=True)
+        self.night(Assistant())
+        self.assertEqual([card for card in self.cards() if card["explanation_ref"]], [])
+        self.switch(off=False)
+        again = Assistant()
+        self.night(again)
+        self.assertEqual((again.calls, [card["explanation_ref"] for card in self.cards()]), ([], refs))
+
+    def test_a_switch_while_one_is_prepared_stops_it_and_counts_no_failure(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+
+        def stopped(question, **options):
+            self.assertEqual(options["withheld"](), frozenset())
+            self.switch(off=True)
+            self.assertEqual(options["withheld"](), {"eia_news", "eia_steo", "eia_weekly"})
+            raise TakenOff("Text from eia_news is not available.")
+
+        detail = step(self.night(stopped), "explanations")["detail"]
+        self.assertEqual({card["outcome"] for card in detail["cards"]}, {explanations.PAUSED})
+        self.switch(off=False)
+        again = Assistant()
+        self.night(again)
+        self.assertTrue(again.calls)
+
+    def test_an_answer_made_without_eias_text_is_never_kept_as_the_explanation(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant(replace(in_scope(cited_run()), withheld=["eia_news", "eia_steo", "eia_weekly"])))
+        again = Assistant()
+        self.night(again)
+        self.assertTrue(again.calls)  # not reused
 
     def test_the_editions_cap_holds_across_nights_and_the_index_still_switches(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)

@@ -270,6 +270,22 @@ class SeriesTests(SiteTest):
         self.assertEqual(self.log(), [])
 
 
+class HeadlinesTests(SiteTest):
+    """`site.sh headlines on|off ID`: the series command's script, for an outlet of the headline strip."""
+
+    def test_one_command_switches_an_outlet_and_restarts_nothing(self):
+        result = self.site("headlines", "off", "carbon")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (sent,) = self.log()
+        self.assertIn("bash /opt/rag/server/series.sh headlines off carbon", sent)
+
+    def test_anything_but_a_state_and_outlet_ids_is_refused_before_it_reaches_the_server(self):
+        for arguments in ((), ("of", "carbon"), ("off", "carbon; reboot")):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.site("headlines", *arguments).returncode, 2)
+        self.assertEqual(self.log(), [])
+
+
 class SiteFilesTests(unittest.TestCase):
     def test_everything_the_images_copy_counts_as_a_change_to_the_site(self):
         # A path copied into an image but missing from SITE_FILES would be changed without a deploy.

@@ -8,7 +8,7 @@ from langchain_core.tools import tool
 
 from scripts.retrieval import refs
 from scripts.retrieval.corpus import page_table_passages
-from scripts.retrieval.index import searchable_publishers, serves
+from scripts.retrieval.index import searchable_publishers, served_without, serves
 from scripts.retrieval.keyword import open_catalog
 from scripts.retrieval.reader import Reader
 from scripts.retrieval.search import SearchRequest, evidence_record, shown_passages
@@ -67,20 +67,23 @@ def search_archive(config, request):
                      if isinstance(m, HumanMessage) and isinstance(m.content, str)), "")
     key = f"search-{ctx.run.retrievals}"
     # The publisher enum lists every archive publisher. The public index leaves some out (boe, but not boe_database),
-    # and one awaiting its first collection has no documents yet. The search module answers an unknown ID.
-    if request.source_id in SOURCE_IDS:
+    # and one awaiting its first collection has no documents yet. The search module answers an unknown ID, and one whose
+    # text is withheld now. Only publishers with documents are named: the index also credits EIA's data API.
+    withheld = ctx.withheld()
+    if request.source_id in SOURCE_IDS and request.source_id not in withheld:
         searchable = searchable_publishers(ctx.keywords, ctx.publishers)
         if request.source_id not in searchable:
             ctx.run.turned_away.append(request.source_id)
             reason = (f"This index holds no documents from {request.source_id} yet."
                       if serves(ctx.publishers, request.source_id) else f"This index does not serve {request.source_id}.")
+            valid = ", ".join(sorted(p for p in searchable if p not in withheld))
             return EvidenceResult("Search needs a different publisher.",
-                                  message=f"{reason} Valid source_id values: {', '.join(sorted(searchable))}.")
+                                  message=f"{reason} Valid source_id values: {valid}.")
     try:
         shown = shown_passages(ctx.collection, SearchRequest(request.query, request.source_id,
                                                              tuple(request.reference_months)),
                                ctx.keywords, ctx.filters, question=question, multi_part=ctx.run.multi_part,
-                               reranker=ctx.reranker, run=ctx.run)
+                               reranker=ctx.reranker, run=ctx.run, withheld=ctx.withheld)
     except Exception as error:
         # A search that fails after the open-search nudge is still saved with the run.
         if getattr(error, "search_log", None) is not None:
@@ -99,7 +102,8 @@ def shown_source(config, ref):
     ctx = config["configurable"]["research_context"]
     source = config["configurable"]["research_state"]["evidence"][ref]
     cutoff = ctx.filters.published_through if ctx.filters else None
-    return Reader(ctx.db_path, ctx.keywords, ctx.publishers, published_through=cutoff), source
+    publishers = served_without(ctx.publishers, ctx.withheld())
+    return Reader(ctx.db_path, ctx.keywords, publishers, published_through=cutoff), source
 
 
 @tool(args_schema=Read)

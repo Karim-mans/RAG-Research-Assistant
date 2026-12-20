@@ -26,9 +26,10 @@ async function ask(question: string) {
 afterEach(() => vi.unstubAllGlobals());
 
 // The Research Assistant page asks for its worked example when it opens; these tests have none, and `fetch` sees only the question's calls.
-function stubApi(fetch: (url: string, init?: RequestInit) => Promise<Response>, example?: unknown) {
+function stubApi(fetch: (url: string, init?: RequestInit) => Promise<Response>, example?: unknown, notice: string | null = null) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     url.startsWith("/api/forecasts/") ? reply(404, {}) :
+    url === "/api/notice" ? reply(200, { message: notice }) :
     url === "/api/example" ? reply(example ? 200 : 404, example ?? { status: "not_found" }) : fetch(url, init));
 }
 
@@ -71,6 +72,14 @@ test("with no example set, the Research Assistant page still explains itself", a
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
   expect(screen.queryByText(/example/i)).not.toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("the page says what the assistant cannot read at present, and still takes questions", async () => {
+  const notice = "EIA's reports are not available here at present.";
+  stubApi(vi.fn(), undefined, notice);
+  render(<App />);
+  expect(await screen.findByText(notice)).toHaveAttribute("role", "status");
+  expect(screen.getByLabelText(/your question/i)).toBeEnabled();
 });
 
 test("the example gives way to the visitor's own question", async () => {

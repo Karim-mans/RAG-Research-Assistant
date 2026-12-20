@@ -48,3 +48,5 @@ class AgentContext:
     latest_editions: dict | None = None
     # Checked figures handed in to the run (figures.CheckedFigure), stated in the system prompt and citable by ref.
     figures: tuple = ()
+    # The publishers whose text may not be read now (scripts.sources.permissions.WithheldText), asked at each step.
+    withheld: Callable[[], frozenset[str]] = frozenset

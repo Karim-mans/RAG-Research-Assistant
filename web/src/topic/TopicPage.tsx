@@ -11,6 +11,7 @@ import { isOff, notShown, readNotices } from "../forecast/notices";
 import type { ForecastIndex, ForecastSeriesFile, SeriesEdition } from "../forecast/types";
 import { News } from "../news/News";
 import { usePublication, type Load } from "../publication";
+import { Headlines } from "./Headlines";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 
@@ -48,7 +49,8 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   if (!read) return <TopicLayout topic={topic} news={<News topic={topic.news} />} charts={<p className="loading">Loading the forecast data…</p>} />;
   const { shown, off } = read;
   if (!shown.length && !off.length) return (
-    <TopicLayout topic={topic} news={<News topic={topic.news} />} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>} />
+    <TopicLayout topic={topic} news={<News topic={topic.news} />} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>}
+      headlines={<Headlines />} />
   );
   return (
     <TopicLayout
@@ -60,6 +62,7 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
       </>}
       news={<News topic={topic.news} />}
       accuracy={shown.map(({ file }) => <SeriesAccuracy key={file.series.id} file={file} />)}
+      headlines={<Headlines />}
     />
   );
 }

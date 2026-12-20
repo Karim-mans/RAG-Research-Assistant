@@ -94,17 +94,18 @@ class WithoutApiTests(WebServer):
         self.assertEqual((status, json.loads(text)), (200, {"version": VERSION}))
         self.assertEqual(headers["Cache-Control"], "no-store")
 
-    def test_the_status_of_the_last_run_is_served_afresh_and_only_at_its_own_address(self):
-        self.assertEqual(self.ask("/api/status.json")[0], 404)  # before the first nightly run
-        status_file = self.public / "status.json"
-        status_file.write_text('{"sections": {}}')
-        self.addCleanup(status_file.unlink)
-        for method in ("GET", "HEAD"):
-            status, headers, _ = self.ask("/api/status.json", method)
-            self.assertEqual((status, headers["Cache-Control"], headers["Content-Type"]),
-                             (200, "no-store", "application/json"))
-        self.assertEqual(json.loads(self.ask("/api/status.json")[2]), {"sections": {}})
-        self.assertEqual(self.ask("/api/forecasts/status.json")[0], 404)
+    def test_the_status_of_the_last_run_and_the_headlines_are_served_afresh_and_only_at_their_own_address(self):
+        for name in ("status.json", "headlines.json"):
+            self.assertEqual(self.ask(f"/api/{name}")[0], 404)  # before the first nightly run or publish
+            beside = self.public / name
+            beside.write_text('{"sections": {}}')
+            self.addCleanup(beside.unlink)
+            for method in ("GET", "HEAD"):
+                status, headers, _ = self.ask(f"/api/{name}", method)
+                self.assertEqual((status, headers["Cache-Control"], headers["Content-Type"]),
+                                 (200, "no-store", "application/json"))
+            self.assertEqual(json.loads(self.ask(f"/api/{name}")[2]), {"sections": {}})
+            self.assertEqual(self.ask(f"/api/forecasts/{name}")[0], 404)
 
     def test_a_publication_made_while_the_server_runs_is_served_beside_the_one_before(self):
         forecasts = self.public / "forecasts"

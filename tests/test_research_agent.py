@@ -712,12 +712,12 @@ class SearchToolTests(unittest.TestCase):
         self.run, self.calls = monitoring.AgentRun("test"), []
         self.run.retrievals = 1  # the search node counts the first search before the tool runs
         ctx = SimpleNamespace(collection="collection", keywords=NO_KEYWORDS, filters=None, reranker="reranker", run=self.run,
-                              publishers=None)
+                              publishers=None, withheld=frozenset)
         state = {"messages": [HumanMessage("Compare A with B?"), AIMessage("Searching.")]}
         self.config = {"configurable": {"research_context": ctx, "research_state": state}}
         self.enterContext(patch.object(tools, "shown_passages", side_effect=self.search_module))
 
-    def search_module(self, collection, request, keywords, filters, *, question, multi_part, reranker, run):
+    def search_module(self, collection, request, keywords, filters, *, question, multi_part, reranker, run, withheld):
         self.assertEqual((collection, keywords, filters, reranker, run), ("collection", NO_KEYWORDS, None, "reranker", self.run))
         self.calls.append((request, question, multi_part))
         if request.query == "bad months":
