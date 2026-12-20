@@ -244,13 +244,14 @@ class DailyRunTest(unittest.TestCase):
         for fake in self.collectors.patches():
             self.enterContext(fake)
 
-    def api(self):
+    def api(self, dashboard_password=""):
         """The site's API as the server starts it (deploy/compose.yaml), with run_question and Chroma faked."""
         root = self.paths.bundle_root.parent
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": str(self.paths.bundle_root),
                                      "RAG_API_ARCHIVE": str(self.paths.archive), "RAG_API_VISITOR_KEY": "k",
                                      "RAG_API_RUN_STORE": str(root / "api" / "runs.sqlite3"),
-                                     "RAG_API_PUBLIC_DIR": str(self.paths.public)})
+                                     "RAG_API_PUBLIC_DIR": str(self.paths.public),
+                                     "RAG_API_DASHBOARD_PASSWORD": dashboard_password})
         app = create_app(settings, answer=lambda *args, **kwargs: None, open_collection=lambda index: None)
         return self.enterContext(TestClient(app))
 
@@ -353,6 +354,36 @@ class DailyRunTest(unittest.TestCase):
         bundle.rollback(self.paths.bundle_root)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(forecast_file(self.api(), name).json(), first)
+
+    def test_new_events_wait_on_the_dashboard_and_are_in_no_public_file(self):
+        closure = "Prices rose after Iran closed the Strait of Hormuz on December 2."
+        self.collectors.articles = [article(date(2026, 12, 12), "1", closure)]
+        record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual(step(record, "events")["detail"], {"candidates": 1, "waiting": 1, "unverified": 0})
+        client = self.api(dashboard_password="test-dashboard-password")
+        headers = {"X-Dashboard-Password": "test-dashboard-password"}
+        event, = client.get("/api/dashboard", headers=headers).json()["events"]["waiting"]
+        self.assertEqual((event["day"], event["quote"], event["availability"]), ("2026-12-02", closure, "estimated"))
+        # Nothing suggests a label or a level: both are Karim's to give.
+        self.assertFalse({"label", "importance"} & set(event))
+        # The bundle's files and the folder the web server hands out never name it.
+        public = self.paths.public
+        publish(self.paths.bundle_root, public)
+        shown = [path for folder in (self.paths.bundle_root / "current" / "forecasts", public)
+                 for path in folder.rglob("*") if path.is_file()]
+        self.assertTrue(shown)
+        for path in shown:
+            self.assertNotIn(b"Strait of Hormuz on December 2", path.read_bytes(), path)
+        for name in ("dated-event-candidates.json", "reviewed.json"):
+            self.assertEqual(client.get(f"/api/forecasts/{name}").status_code, 404)
+
+    def test_a_night_that_cannot_list_events_still_serves_its_index_and_is_reported(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        with patch("scripts.dated_events.nightly.find_candidates", side_effect=ValueError("bad passage")):
+            record = self.run_daily()
+        self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+        self.assertIn("bad passage", step(record, "events")["error"])
 
     def test_the_latest_observations_reach_the_site_and_a_missing_key_fails_only_their_source(self):
         from hashlib import sha256
