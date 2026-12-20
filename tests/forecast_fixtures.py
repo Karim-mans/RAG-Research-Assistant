@@ -1,10 +1,11 @@
 """The frontend's forecast fixture files: what the builder writes from a small made-up archive of four STEO editions.
 
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
-forecasts after it, a corrected history month, a series one edition lacks, daily and weekly latest observations and
-one reported Table 2 figure, and UK inflation with the Treasury's collected forecasts for the Inflation page. Some editions list invented report passages (refs, page locators and links shaped
-like the real ones); one edition of a series lists none, as before its report is searched. Rewrite the files after a format change with `python -m tests.forecast_fixtures`; a
-test fails while they differ from what the builder writes.
+forecasts after it, a corrected history month, a series one edition lacks, daily and weekly latest observations, one
+reported Table 2 figure, and UK inflation with the Treasury's collected forecasts for the Inflation page. Some editions
+list invented report passages (refs, page locators and links shaped like the real ones); one edition of a series lists
+none, as before its report is searched. Rewrite the files after a format change with
+`python -m tests.forecast_fixtures`; a test fails while they differ from what the builder writes.
 """
 
 from contextlib import closing

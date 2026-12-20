@@ -58,6 +58,8 @@ def edition_month(serial):
 
 def parse(raw):
     """{(series, edition, target period, statistic): (value, row)} for the rows kept. Row 1 is the header."""
+    if len(raw) > MAX_BYTES:  # whatever size GOV.UK listed
+        raise ValueError(f"The file of averages is {len(raw):,} bytes, over {MAX_BYTES:,}.")
     reader = csv.reader(raw.decode("cp1252").splitlines())
     if (header := next(reader, None)) != COLUMNS:
         raise ValueError(f"The file of averages has other columns: {header}")

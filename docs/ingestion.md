@@ -72,7 +72,9 @@ Only rows for the average (`Independent`), the highest and the lowest figure are
 
 The publication says that its averages and ranges "may be reproduced free of charge", accurately and not in a misleading context (November 2026, page 2). One forecaster's figures need that forecaster's permission as well as the Treasury's. GOV.UK's `robots.txt` allows both addresses.
 
-In 14 forecasts, from editions of 2018 and 2019, the file's highest and lowest are one number. That is no range, and may be one forecaster's figure, so neither is kept; in three of them the average is that number too, and it goes as well. If more than a fifth of the ranges are like that, or any other average lies outside its range, the file has changed and is refused. So is one that has lost editions.
+What the three figures cover is stated in the publication's November 2026 edition. Page 3 says that independent averages and ranges "are based on forecasts made in the last three months". Tables 2 and 5 (pages 5 and 8) say the same above their Independent, Highest and Lowest rows, and that the OBR, IMF and OECD are left out. Those are the rows read here: the file numbers its CPI (Q4) rows with those tables, and its values match them. The average of the month's new forecasts is another column on page 3 and is not used.
+
+In 14 forecasts, from editions of 2018 and 2019, the file's highest and lowest are one number. That is no range, and may be one forecaster's figure, so neither is kept; in three of them the average is that number too, and it goes as well. A file over 12 MB is refused, by its listed size and again by its downloaded one. If more than a fifth of the ranges are like that, or any other average lies outside its range, the file has changed and is refused. So is one that has lost editions.
 
 ```sh
 uv run python -m scripts.ingestion.collectors.hmt_forecasts   # dry run: lists files, sizes and editions, saves nothing

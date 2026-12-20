@@ -141,6 +141,13 @@ class HmtForecastsTest(unittest.TestCase):
                     self.collect()
                 self.assertEqual(self.site.requested, [LISTING])
 
+    def test_a_download_larger_than_its_listing_says_is_refused_before_it_is_read(self):
+        self.site.raw += b"x" * hmt_forecasts.MAX_BYTES  # the listing still gives the usual size
+        for read in (self.collect, lambda: hmt_forecasts.dry_run(self.site)):
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, "is [0-9,]+ bytes, over 12,000,000"):
+                read()
+        self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts"), [(0,)])
+
     def test_the_dry_run_lists_the_files_and_editions_and_saves_nothing(self):
         said = io.StringIO()
         with redirect_stdout(said):
