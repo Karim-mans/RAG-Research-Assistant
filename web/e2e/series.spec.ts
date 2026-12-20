@@ -1,6 +1,7 @@
 // A data series taken off the site while pages are open, and put back (scripts/deploy/cli.py, `series off`). The fake site
 // publishes as the server does, and nothing restarts.
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test } from "./visitor";
 
 const site = async (request: APIRequestContext, action: string) =>
   expect((await request.post(`/api/fake/${action}`)).ok()).toBe(true);
@@ -51,6 +52,31 @@ test("with Brent taken off the site, WTI takes its place in Latest changes and s
   await page.goto("/oil");
   await expect(chart(page, /WTI crude oil/)).toBeVisible();
   await expect(page.getByText(/Brent crude oil spot price is not shown on this site at present/)).toBeVisible();
+});
+
+test("the assistant says what it cannot read, hides the answers that read it, and shows them again after", async ({ page, request }) => {
+  await page.goto("/answers/shared-example");
+  const answer = page.getByRole("article", { name: "Answer" });
+  await expect(answer).toBeVisible();
+  await site(request, "series/off/RNGWHHD");
+  await page.reload();
+  await expect(page.getByText(/answer is not shown at present/)).toBeVisible();
+  await expect(answer).toHaveCount(0);
+  await page.goto("/ask");
+  await expect(page.getByText(/EIA's reports are not available here at present/)).toBeVisible();
+  await expect(page.getByLabel("Your question")).toBeEnabled();
+  await page.goto("/latest");
+  await expect(page.getByText(/Investigations are paused/).first()).toBeVisible();
+  await expect(page.getByRole("group", { name: /edition, / }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /full investigation/ })).toHaveCount(0);
+  await site(request, "series/on/RNGWHHD");
+  await page.reload();
+  await expect(page.getByRole("link", { name: /full investigation/ }).first()).toBeVisible();
+  await expect(page.getByText(/Investigations are paused/)).toHaveCount(0);
+  await page.goto("/answers/shared-example");
+  await expect(answer).toBeVisible();
+  await page.goto("/ask");
+  await expect(page.getByText(/EIA's reports are not available here/)).toHaveCount(0);
 });
 
 test("the daily prices carry EIA's dated credit, and the chart stays when they are taken off", async ({ page, request }) => {

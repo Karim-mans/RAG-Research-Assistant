@@ -103,7 +103,8 @@ def hybrid_search(collection, query, keyword_path, *, filters=None, candidates=C
         raise ValueError("Build the keyword index to use publication-date, reference-month or document filters.")
     start = perf_counter()
     vector = vector_hits(collection, query, candidates, ids, query_embedding,
-                         source_id=filters.source_id if filters else None)
+                         source_id=filters.source_id if filters else None,
+                         without=filters.without if filters else frozenset())
     vector_ms = (perf_counter() - start) * 1000
     for hit in (*keyword, *vector):
         # The edition's reference month lives in the releases table, not in each passage's metadata.

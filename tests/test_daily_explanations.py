@@ -19,7 +19,7 @@ from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.retrieval.index import archive_index
-from scripts.sources.permissions import switch
+from scripts.sources.permissions import TakenOff, switch
 from scripts.sources.registry import REGISTRY
 from tests import test_daily_run as nightly
 from tests.test_api import citation_failure_run, cited_run, forecast_file, in_scope, refusal_run
@@ -124,14 +124,59 @@ class ExplanationsTest(unittest.TestCase):
         self.assertEqual((detail["dollars"], detail["spent_earlier"]), (0, 0.01))
         self.assertEqual([c["explanation_ref"] for c in self.cards()], refs)
 
-    def test_nothing_is_paid_for_a_series_that_is_switched_off(self):
-        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS", "BREPUUS"])
+    def switch(self, off):
         self.paths.bundle_root.mkdir(parents=True, exist_ok=True)
-        switch(self.paths.bundle_root, ["NGHHUUS"], off=True)
-        assistant = Assistant()
-        self.night(assistant)
-        self.assertTrue(assistant.calls)
-        self.assertEqual({figure.series_id for _, options in assistant.calls for figure in options["figures"]}, {"BREPUUS"})
+        switch(self.paths.bundle_root, ["NGHHUUS"], off=off)
+
+    def test_none_is_prepared_or_paid_for_while_any_series_is_off_and_the_night_after_prepares_them(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS", "BREPUUS"])
+        self.switch(off=True)
+        paused, after = Assistant(), Assistant()
+        record = self.night(paused)
+        detail = step(record, "explanations")["detail"]
+        self.assertEqual((record["status"], paused.calls, detail["dollars"]), ("succeeded", [], 0))
+        self.assertEqual({card["outcome"] for card in detail["cards"]}, {explanations.PAUSED})
+        self.assertTrue(all(card["explanation_ref"] is None and card["investigation"] is None for card in self.cards()))
+        self.switch(off=False)
+        self.night(after)
+        self.assertTrue(after.calls)
+        self.assertTrue(any(card["explanation_ref"] for card in self.cards()))
+
+    def test_a_saved_explanation_is_linked_again_after_a_night_with_a_series_off(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant())
+        refs = [card["explanation_ref"] for card in self.cards()]
+        self.assertTrue(all(refs))
+        self.switch(off=True)
+        self.night(Assistant())
+        self.assertEqual([card for card in self.cards() if card["explanation_ref"]], [])
+        self.switch(off=False)
+        again = Assistant()
+        self.night(again)
+        self.assertEqual((again.calls, [card["explanation_ref"] for card in self.cards()]), ([], refs))
+
+    def test_a_switch_while_one_is_prepared_stops_it_and_counts_no_failure(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+
+        def stopped(question, **options):
+            self.assertEqual(options["withheld"](), frozenset())
+            self.switch(off=True)
+            self.assertEqual(options["withheld"](), {"eia_news", "eia_steo"})
+            raise TakenOff("Text from eia_news is not available.")
+
+        detail = step(self.night(stopped), "explanations")["detail"]
+        self.assertEqual({card["outcome"] for card in detail["cards"]}, {explanations.PAUSED})
+        self.switch(off=False)
+        again = Assistant()
+        self.night(again)
+        self.assertTrue(again.calls)
+
+    def test_an_answer_made_without_eias_text_is_never_kept_as_the_explanation(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant(replace(in_scope(cited_run()), withheld=["eia_news", "eia_steo"])))
+        again = Assistant()
+        self.night(again)
+        self.assertTrue(again.calls)  # not reused
 
     def explained(self, assistant):
         return [(figures[0].series_id, figures[0].target_period[:4])
@@ -151,7 +196,7 @@ class ExplanationsTest(unittest.TestCase):
 
     def test_the_smaller_oil_move_is_explained_only_where_it_is_the_card_shown(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 36, ["WTIPUUS"], BREPUUS=[125.] * 36)
-        # Brent is on the page but may not go to the model: its card has no explanation, and WTI's is not shown.
+        # Brent is on the page but may not go to the model, so EIA's text is withheld: no card is explained.
         registry = json.loads(REGISTRY.read_text())
         for source in registry["sources"]:
             for entry in source.get("series", ()):
@@ -162,12 +207,17 @@ class ExplanationsTest(unittest.TestCase):
         self.night(kept_from_model, registry=changed)
         self.assertEqual(self.explained(kept_from_model), [])
         self.assertEqual({(c["series_id"], c["explanation_ref"]) for c in self.cards()}, {("BREPUUS", None)})
-        # Brent is switched off: WTI's card is the one shown, so it is the one explained.
+        # Brent is switched off: WTI's card takes its place, and nothing is explained while EIA's text is withheld.
         switch(self.paths.bundle_root, ["BREPUUS"], off=True)
         off = Assistant()
         self.night(off)
-        self.assertEqual(self.explained(off), [("WTIPUUS", "2026"), ("WTIPUUS", "2027")])
-        self.assertEqual([(c["series_id"], bool(c["explanation_ref"])) for c in self.cards()], [("WTIPUUS", True)] * 2)
+        self.assertEqual(self.explained(off), [])
+        self.assertEqual([(c["series_id"], c["explanation_ref"]) for c in self.cards()], [("WTIPUUS", None)] * 2)
+        # Back on: the card shown is Brent's again, and it alone is explained.
+        switch(self.paths.bundle_root, ["BREPUUS"], off=False)
+        on = Assistant()
+        self.night(on)
+        self.assertEqual({series for series, _ in self.explained(on)}, {"BREPUUS"})
 
     def test_the_editions_cap_holds_across_nights_and_the_index_still_switches(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)

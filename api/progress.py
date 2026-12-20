@@ -53,6 +53,19 @@ class Channel:
                 yield None
 
 
+class StopWhenTakenOff(BaseCallbackHandler):
+    """Ask a steady WithheldText (scripts.sources.permissions) before each model call, so feedback's investigation and
+    retry stop, unsent, once text they may have read is taken off the site."""
+
+    raise_error = True
+
+    def __init__(self, withheld):
+        self.withheld = withheld
+
+    def on_chat_model_start(self, serialized, messages, **kwargs):
+        self.withheld()
+
+
 class Progress(BaseCallbackHandler):
     """Turn the research graph's node starts into progress events on a channel."""
 
