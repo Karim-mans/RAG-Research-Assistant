@@ -46,7 +46,7 @@ from scripts.sources.permissions import TakenOff
 MAX_EXPLANATIONS = 5  # changes an edition pays to explain, over all its nights
 # Requests a paid call may send: Cohere's client and Chroma's OpenAI embedder each retry a failed one twice.
 ATTEMPTS = 3
-PAUSED = "paused: EIA's reports are withheld while a data series is off"
+PAUSED = "paused: EIA's reports are withheld while one of its data series is off"
 MAX_FAILURES = 3  # nights a change that gives no usable answer is tried with the same inputs
 
 

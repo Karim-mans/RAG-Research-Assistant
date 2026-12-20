@@ -77,7 +77,7 @@ NO_QUESTION = "No question has this ID."
 NO_SHARED_ANSWER = "No shared answer has this ID."
 NO_EXAMPLE = "No example answer is set."
 NO_PASSAGE = "This passage cannot be shown."
-# While a data series is off the site, all text of EIA's reports is withheld (scripts/sources/permissions.py).
+# While one of EIA's data series is off the site, all text of EIA's reports is withheld (scripts/sources/permissions.py).
 NOT_SHOWN = ("This answer is not shown at present: a data series was taken off this site, and the answer may rest on EIA's "
              "reports, which can state its figures.")
 UNAVAILABLE = ("EIA's reports are not available here at present, because a data series was taken off this site. Questions "
@@ -448,7 +448,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             return None, JSONResponse({"status": "busy", "message": TOO_MANY_INVESTIGATIONS.format(seconds=wait)},
                                       status_code=429, headers={"Retry-After": str(wait)})
         if withheld():
-            # Nearly all of an investigation's evidence is EIA's, so none starts, whichever series is off.
+            # Nearly all of an investigation's evidence is EIA's, so none starts, whichever of its series is off.
             return None, JSONResponse({"status": "paused", "message": INVESTIGATIONS_PAUSED}, status_code=404)
         change = Change(body.series_id, body.target_period, body.kind, body.from_edition, body.to_edition)
         try:

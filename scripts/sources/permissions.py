@@ -11,9 +11,10 @@ bundles, on the data disk, so no bundle, rollback, nightly run or deploy replace
 (scripts/deploy/publish.py). No file means nothing was switched off. A file that cannot be read means everything is off,
 since it may have named any series.
 
-A passage about electricity can state a gas price, so no list of words finds every figure of a series. While any series may
-not be quoted or given to the model, all text of EIA's reports and articles is therefore withheld from the Research
-Assistant, the MCP search and the answers already saved (Permissions.withheld_publishers). Other publishers stay.
+A passage about electricity can state a gas price, so no list of words finds every figure of a series. While any of
+EIA's series may not be quoted or given to the model, all text of EIA's reports and articles is therefore withheld from
+the Research Assistant, the MCP search and the answers already saved (Permissions.withheld_publishers). Other publishers
+stay, and their series have no say: their figures are not EIA's.
 """
 
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ from pathlib import Path
 
 from scripts.forecasts.series import SERIES
 
-from .publishers import eia_publishers
+from .publishers import eia_publishers, is_eia
 from .registry import REGISTRY, public_publishers, sources
 
 DECISIONS = "series-off.json"
@@ -33,6 +34,7 @@ PERMISSIONS = ("show", "download", "quote", "model")
 
 @dataclass(frozen=True)
 class Terms:
+    source: str  # the publisher's id in the registry
     id: str
     label: str
     credit: str
@@ -53,13 +55,15 @@ class Permissions:
         terms = self.terms.get(series_id)
         return bool(terms and terms.show and series_id not in self.off and getattr(terms, permission))
 
-    def may_all(self, permission):
-        """Whether every data series allows this use: the registered ones, and the outlook's even with no entry."""
-        return all(self.may(permission, each) for each in {*self.terms, *(series.code for series in SERIES)})
+    def may_all_eia(self, permission):
+        """Whether every one of EIA's data series allows this use: those registered under a source of EIA's, and the
+        outlook's even with no entry."""
+        eia = {terms.id for terms in self.terms.values() if is_eia(terms.source)}
+        return all(self.may(permission, each) for each in {*eia, *(series.code for series in SERIES)})
 
     def withheld_publishers(self):
         """The publishers whose text no visitor, model or reranker may be given now."""
-        return frozenset() if self.may_all("quote") and self.may_all("model") else eia_publishers()
+        return frozenset() if self.may_all_eia("quote") and self.may_all_eia("model") else eia_publishers()
 
     def shows_observations(self, series_id):
         """Whether the latest observations in an outlook series' Explorer file may be shown."""
@@ -119,7 +123,7 @@ def series_terms(registry=REGISTRY):
             texts = [entry.get(field) for field in ("id", "label", "credit")]
             uses = [entry.get(use) for use in PERMISSIONS]
             if all(isinstance(t, str) and t.strip() for t in texts) and all(isinstance(u, bool) for u in uses):
-                found[entry["id"]] = Terms(*texts, *uses, entry.get("explorer_series"))
+                found[entry["id"]] = Terms(source["id"], *texts, *uses, entry.get("explorer_series"))
     return found
 
 

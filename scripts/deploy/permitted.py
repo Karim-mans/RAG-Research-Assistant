@@ -89,9 +89,10 @@ def _without_summaries(content):
 
 
 def _may_quote(allowed):
-    """Whether EIA's own text may be published. It is withheld whole while any series may not be quoted: a passage found
-    for one series, or a news summary, can state another's figures in words no rule would catch."""
-    return allowed.may_all("quote")
+    """Whether EIA's own text may be published. It is withheld whole while any of its series may not be quoted: a
+    passage found for one series, or a news summary, can state another's figures in words no rule would catch. Other
+    publishers' series have no say: their figures are not EIA's."""
+    return allowed.may_all_eia("quote")
 
 
 def _notices(index, allowed):

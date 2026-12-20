@@ -80,7 +80,7 @@ class SavedRun:
     # Checked figures handed in to the run (figures.CheckedFigure as dicts), for an investigation of a forecast
     # change; a retry is given them again. None, and left out of the row, for any other run.
     figures: list[dict] | None = None
-    # The publishers the run could not read because a data series was off the site, at its start or from some step on.
+    # The publishers the run could not read because one of EIA's data series was off the site, at its start or later.
     # None, and left out of the row, for any other run.
     withheld: list[str] | None = None
     # Live review only: the reference to grade against, and for a retry the earlier run and the investigator's hint.

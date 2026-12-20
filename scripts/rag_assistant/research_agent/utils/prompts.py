@@ -76,7 +76,7 @@ month: {editions}. For "now" or "latest", search that month in reference_months.
 month both have."""
 
 
-# Added while a data series is off the site (scripts/sources/permissions.py).
+# Added while one of EIA's data series is off the site (scripts/sources/permissions.py).
 WITHHELD_NOTE = """{note} Do not search those publishers. If the question needs them, say in limitation that their reports
 are not available at present, not that the archive lacks them."""
 

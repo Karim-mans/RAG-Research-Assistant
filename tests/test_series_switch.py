@@ -21,6 +21,7 @@ from scripts.forecasts.series import SERIES
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.sources.permissions import DECISIONS, permissions
 from scripts.sources.registry import REGISTRY
+from tests.test_withheld_text import registry_with_another_publishers_series
 
 FIXTURES = Path(__file__).resolve().parents[1] / "web" / "src" / "forecast" / "fixtures"
 # Values put into the bundles that no other series holds: two daily Henry Hub prices, and a monthly forecast of it.
@@ -285,6 +286,17 @@ class RegistryTests(SeriesCase):
         self.assertEqual(self.offered(), [(series, False, None) for series, _, _ in before if series != "BREPUUS"])
         self.run_command("series", "on", "BREPUUS")
         self.assertEqual(self.offered(), before)
+
+    def test_another_publishers_series_leaves_eias_report_text_and_the_investigations_whether_it_is_on_or_off(self):
+        before = self.published()
+        registry = registry_with_another_publishers_series(self.root)
+        for arguments in (["publish"], ["series", "off", "UK_FORECAST"]):
+            self.run_command(*arguments, registry=registry)
+            files = self.published()
+            for name in ("report_2026_04.json", "documents.json", "cards.json"):
+                self.assertEqual(files[name], before[name], (arguments, name))
+        self.run_command("series", "off", "RNGWHHD", registry=registry)
+        self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
 
     def test_the_daily_prices_carry_the_dated_credit_and_the_registry_names_refinitiv(self):
         self.assertEqual(self.notice("RNGWHHD"), {

@@ -15,7 +15,7 @@ from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import SearchIndex
 from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.sources.permissions import TakenOff, WithheldText, permissions, switch
-from scripts.sources.publishers import PUBLISHERS
+from scripts.sources.publishers import PUBLISHERS, is_eia
 from scripts.sources.registry import REGISTRY, sources
 from tests.offline_search import PretendReranker, passage, tiny_index
 from tests.test_checked_figures import FIGURES
@@ -55,17 +55,56 @@ class OfflineCase(unittest.TestCase):
         self.index = SearchIndex("test", root / "archive.sqlite3", self.keywords, "passages", root / "chroma")
 
 
+# Another publisher's series, which neither answers nor the model may use.
+NOT_EIAS = {"id": "UK_FORECAST", "label": "UK forecasts", "credit": "Source: ONS", "show": True, "download": True,
+            "quote": False, "model": False}
+
+
+def registry_with_another_publishers_series(folder):
+    """A copy of the registry in which the ONS also has the series above."""
+    data = json.loads(REGISTRY.read_text())
+    ons = next(source for source in data["sources"] if source["id"] == "ons")
+    ons["series"] = [*ons.get("series", ()), NOT_EIAS]
+    path = Path(folder) / "sources.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+def eia_sources():
+    """EIA's entries in the registry, told by the address each is collected from."""
+    return [entry for entry in sources() if "eia.gov" in json.dumps(entry["access"])]
+
+
 class WhatIsWithheldTests(unittest.TestCase):
-    def test_eias_text_is_withheld_while_any_series_is_off_and_never_otherwise(self):
+    def test_eias_text_is_withheld_while_any_of_its_series_is_off_and_never_otherwise(self):
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(permissions(root).withheld_publishers(), frozenset())
-            for series_id in permissions().terms:
+            eias = [series["id"] for source in eia_sources() for series in source.get("series", ())]
+            self.assertIn("RNGWHHD", eias)  # a daily price, whose source holds no documents
+            for series_id in eias:
                 switch(root, [series_id], off=True)
                 self.assertEqual(permissions(root).withheld_publishers(), EIA, series_id)
                 switch(root, [series_id], off=False)
             self.assertEqual(permissions(root).withheld_publishers(), frozenset())
             (Path(root) / "series-off.json").write_text("{")
             self.assertEqual(permissions(root).withheld_publishers(), EIA)
+
+    def test_another_publishers_series_withholds_nothing_of_eias_whether_it_is_on_or_off(self):
+        with tempfile.TemporaryDirectory() as root:
+            registry = registry_with_another_publishers_series(root)
+            self.assertFalse(permissions(root, registry).may("quote", "UK_FORECAST"))
+            self.assertEqual(permissions(root, registry).withheld_publishers(), frozenset())
+            switch(root, ["UK_FORECAST"], off=True, registry=registry)
+            self.assertFalse(permissions(root, registry).may("show", "UK_FORECAST"))
+            self.assertEqual(permissions(root, registry).withheld_publishers(), frozenset())
+            switch(root, ["RNGWHHD"], off=True, registry=registry)
+            self.assertEqual(permissions(root, registry).withheld_publishers(), EIA)
+            (Path(root) / "series-off.json").write_text("{")
+            self.assertEqual(permissions(root, registry).withheld_publishers(), EIA)
+
+    def test_every_eia_source_in_the_registry_is_told_by_its_id_or_name(self):
+        # Its series would otherwise not count, so switching one off would withhold nothing.
+        self.assertEqual([entry["id"] for entry in eia_sources() if not is_eia(entry["id"])], [])
 
     def test_an_eia_publisher_added_later_is_withheld_with_no_list_to_edit_and_others_stay_readable(self):
         added = {"eia_weekly": "Weekly petroleum status and gas storage reports",
@@ -78,7 +117,7 @@ class WhatIsWithheldTests(unittest.TestCase):
 
     def test_every_eia_source_in_the_registry_but_its_data_api_is_withheld(self):
         # A source with documents but no name in PUBLISHERS would be searched without being withheld.
-        eias = {entry["id"] for entry in sources() if "eia.gov" in json.dumps(entry["access"])}
+        eias = {entry["id"] for entry in eia_sources()}
         self.assertLessEqual(EIA, eias)
         with tempfile.TemporaryDirectory() as root:
             switch(root, ["BREPUUS"], off=True)

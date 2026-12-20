@@ -32,11 +32,15 @@ DESCRIPTIONS = {
 SOURCE_IDS = tuple(PUBLISHERS)
 
 
+def is_eia(source_id):
+    """Whether a registry source is EIA's, told by its ID or name, so one added later needs no list edited."""
+    name = PUBLISHERS.get(source_id, "")
+    return source_id.startswith("eia") or bool(re.search(r"\bEIA\b|Energy Information Administration", name))
+
+
 def eia_publishers():
-    """EIA's publishers, whose text can state the figures of any data series (permissions.py). Told by ID or name, so
-    one added later is included without a list to edit."""
-    return frozenset(source_id for source_id, name in PUBLISHERS.items()
-                     if source_id.startswith("eia") or re.search(r"\bEIA\b|Energy Information Administration", name))
+    """EIA's publishers, whose text can state the figures of any of its data series (permissions.py)."""
+    return frozenset(filter(is_eia, PUBLISHERS))
 
 
 def source_id_help():

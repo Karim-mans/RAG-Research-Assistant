@@ -4,6 +4,7 @@ was given, and the forecast values come from tiny workbooks saved in the served 
 from contextlib import closing
 from dataclasses import asdict, replace
 from datetime import date
+from functools import partial
 import json
 import os
 import shutil
@@ -25,8 +26,9 @@ from scripts.forecasts.steo import one_per_edition, registered_workbooks
 from scripts.forecasts.investigation import Change, prepare
 from scripts.ingestion.storage import prepare_database
 from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
-from scripts.sources.permissions import switch
+from scripts.sources.permissions import permissions, switch
 from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, forecast_file, in_scope
+from tests.test_withheld_text import registry_with_another_publishers_series
 import tests.test_forecast_changes as changes_fixtures
 import tests.test_forecast_values as fixtures
 
@@ -171,6 +173,17 @@ class InvestigateTests(ApiCase):
         switch(self.settings["bundle_root"], ["BREPUUS"], off=False)
         self.assertEqual(client.get("/api/investigations").json(), before)
         self.assertEqual(self.investigate(client, REVISION), {"id": ask_id, "reused": True})
+
+    def test_another_publishers_series_pauses_no_investigation_whether_it_is_on_or_off(self):
+        registry = registry_with_another_publishers_series(self.folder)
+        with patch("api.app.permissions", partial(permissions, registry=registry)):
+            client = self.client(FakeAssistant(), **self.settings)
+            for off in (False, True):
+                switch(self.settings["bundle_root"], ["UK_FORECAST"], off=off, registry=registry)
+                self.assertEqual(client.get("/api/investigations").json(), {"available": True})
+                self.assertIsNone(client.get("/api/notice").json()["message"])
+            switch(self.settings["bundle_root"], ["BREPUUS"], off=True, registry=registry)
+            self.assert_paused(client)
 
     def test_an_answer_that_could_not_read_eias_reports_is_not_reused(self):
         run = investigated(cited_run(), "2026-04-07")
