@@ -104,8 +104,9 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 |---|---|
 | `updated` | Its content changed. |
 | `nothing_new` | Its sources were read and nothing changed. |
-| `partly_updated` | One of its sources could not be read. |
-| `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index. The last good content stays. |
+| `partly_updated` | It changed, from the sources that could be read; one of its sources could not be. |
+| `partly_checked` | Nothing new in the sources that could be read; one of its sources could not be. |
+| `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index or publish its files (until a start publishes them, the dates are those of the files the pages still read). The last good content stays. |
 
 `checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, and the new documents on every other daily source. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
 
