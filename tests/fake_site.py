@@ -17,7 +17,6 @@ from functools import partial
 import io
 import sqlite3
 import os
-import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -30,7 +29,7 @@ from api.config import Settings
 from api.store import RunStore
 from scripts.daily.explanations import prepare_explanations
 from scripts.deploy import bundle, fixture
-from scripts.forecasts.cards import write_cards
+from scripts.deploy.publish import publish
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -78,24 +77,21 @@ def create_fake_app(folder: Path):
     # The public index, served from a bundle: an investigation is reused only while the documents it read are the same.
     # The keys are stand-ins: Chroma records the embedder, and the nightly step opens a client nothing is sent with.
     with patch.dict(os.environ, {"OPENAI_API_KEY": "offline"}), redirect_stdout(io.StringIO()):
-        fixture.main([str(folder)])
+        fixture.main([str(folder), "--forecasts", str(FORECAST_FIXTURES)])
         bundles, archive = folder / "index", folder / "archive" / "eia.sqlite3"
         with closing(sqlite3.connect(archive)) as db:
             fixture_archive(db)
-        forecasts = folder / "forecasts"
-        shutil.copytree(FORECAST_FIXTURES, forecasts)
-        write_cards(forecasts, forecasts)
+        forecasts = bundles / "current" / "forecasts"
         prepared, problem = prepare_explanations(
             forecasts, archive, bundle.served_index(bundles, archive), store.path, 0.25,
             answer=partial(answer, thinking=0), open_collection=lambda: "fake collection")
     assert not problem and all("answer" in card for card in prepared["cards"]), (problem, prepared)
-    (forecasts / "documents.json").write_text(
-        '{"format":"new-documents/1","collected_on":"2026-04-08","publishers":[]}')
+    # Published as the server publishes them; investigations are checked against that copy.
+    publish(bundles, folder / "public")
     # Room for a visitor to use up today's questions at once without being told the site is busy.
     settings = Settings(archive=archive, run_store=store.path, index="public", bundle_root=bundles, max_runs=40,
-                        visitor_key="smoke-test-key")
-    # Served as a bundle serves them; investigations are checked against them.
-    return create_app(settings, answer=answer, open_collection=lambda index: "fake collection", forecasts=forecasts)
+                        visitor_key="smoke-test-key", public_dir=folder / "public")
+    return create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
 
 
 def main():

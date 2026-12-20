@@ -1,0 +1,96 @@
+// A topic page (Gas, Electricity, Renewables): its series in EIA's newest outlook, history running into the official
+// forecast, and how accurate past forecasts were. Everything comes from the Forecast Explorer's ready-made files.
+import { useEffect, useState } from "react";
+import { ChartKey } from "../chart/ChartKey";
+import { ForecastChart } from "../chart/ForecastChart";
+import { dayName, monthName } from "../chart/model";
+import { AccuracyPanel } from "../forecast/AccuracyPanel";
+import { asChartEdition, unitFormat } from "../forecast/display";
+import { editionPath } from "../forecast/explorerView";
+import { fetchForecastFile, type Load } from "../forecast/ForecastExplorerPage";
+import type { ForecastIndex, ForecastSeriesFile, SeriesEdition } from "../forecast/types";
+import type { Topic } from "./topics";
+import { TopicLayout } from "./TopicLayout";
+
+/** A series with the newest edition that holds it. */
+type Shown = { file: ForecastSeriesFile; edition: SeriesEdition };
+
+/** The topic's series, in its order. One whose file is missing is left out; without the index there are none. */
+async function readSeries(topic: Topic, load: Load): Promise<Shown[]> {
+  const index = await load("index.json") as ForecastIndex;
+  const read = await Promise.all(topic.series.map(async (id) => {
+    const entry = index.series.find((s) => s.id === id);
+    const file = entry && await load(entry.file).catch(() => null) as ForecastSeriesFile | null;
+    const edition = file?.editions.find((e) => e.edition === file.updated.edition);
+    return file && edition ? [{ file, edition }] : [];
+  }));
+  return read.flat();
+}
+
+export function TopicPage({ topic, load = fetchForecastFile }: { topic: Topic; load?: Load }) {
+  const [shown, setShown] = useState<Shown[] | null>(null);
+  useEffect(() => {
+    let current = true;
+    setShown(null);
+    readSeries(topic, load).catch(() => []).then((series) => current && setShown(series));
+    return () => { current = false; };
+  }, [topic, load]);
+
+  if (!shown) return <TopicLayout topic={topic} charts={<p className="loading">Loading the forecast data…</p>} />;
+  if (!shown.length) return (
+    <TopicLayout topic={topic} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>} />
+  );
+  return (
+    <TopicLayout
+      topic={topic}
+      charts={<>
+        {shown.map((series) => <SeriesChart key={series.file.series.id} {...series} />)}
+        {shown.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
+      </>}
+      accuracy={shown.map(({ file }) => <SeriesAccuracy key={file.series.id} file={file} />)}
+    />
+  );
+}
+
+function SeriesChart({ file, edition }: Shown) {
+  const [point, setPoint] = useState<string | null>(null);
+  const { id, label, unit } = file.series;
+  const { format, axis } = unitFormat(unit);
+  // Recent months only: from the January of the year before the edition. The Explorer has every year.
+  const from = String(Number(edition.edition.slice(0, 4)) - 1);
+  const to = edition.values[edition.values.length - 1].period.slice(0, 4);
+  const heading = `chart-${id}`;
+  return (
+    <section className="topic-chart" aria-labelledby={heading}>
+      <h2 id={heading}>{label}</h2>
+      <ForecastChart
+        editions={[asChartEdition(edition)]}
+        focus={0}
+        overlays={[]}
+        showOutcome={false}
+        unit={`${label}, ${unit}`}
+        selected={point}
+        onSelect={setPoint}
+        format={format}
+        axis={axis}
+        range={{ from: `${from}-01`, through: `${to}-12` }}
+      />
+      <ChartKey marks={["history", "forecast", "edition-marker"]} />
+      <p className="credit">
+        Source: EIA, Short-Term Energy Outlook, <a href={edition.url}>{monthName(edition.edition)} edition</a>, released{" "}
+        {dayName(edition.released_on)}. Monthly figures, {unit}.
+      </p>
+      <a className="open-explorer" href={editionPath({ series: id, edition: edition.edition, from, to, point })}>
+        Open {label} in the Forecast Explorer
+      </a>
+    </section>
+  );
+}
+
+function SeriesAccuracy({ file }: { file: ForecastSeriesFile }) {
+  const [first, setFirst] = useState(false);
+  return (
+    <AccuracyPanel file={file} title={`Forecast accuracy: ${file.series.label}`} format={unitFormat(file.series.unit).mean}
+      first={first} onChange={setFirst} />
+  );
+}

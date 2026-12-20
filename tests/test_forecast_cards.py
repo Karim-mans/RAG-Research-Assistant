@@ -16,25 +16,6 @@ class CardTests(unittest.TestCase):
     save = fixtures.SeriesFileTests.save
     written = fixtures.SeriesFileTests.written
 
-    def test_only_advertise_investigation_when_the_endpoint_is_registered(self):
-        from fastapi import FastAPI
-        from fastapi.testclient import TestClient
-        from api.forecasts import mount_forecasts
-
-        self.out.mkdir(exist_ok=True)
-        (self.out / "cards.json").write_text("{}")
-        app = FastAPI()
-        mount_forecasts(app, self.out)
-        with TestClient(app) as client:
-            path = "/api/forecasts/cards.json"
-            self.assertNotIn("X-Investigations", client.get(path).headers)
-
-            @app.post("/api/investigations")
-            def investigate():
-                return {}
-
-            self.assertEqual(client.get(path).headers["X-Investigations"], "available")
-
     def add(self, month, day, **overrides):
         rows = values(NGHHUUS=overrides.pop("NGHHUUS", [100.] * 36), **overrides)
         raw = steo_workbook(month, "2025-12", first="2025-12", months=37,

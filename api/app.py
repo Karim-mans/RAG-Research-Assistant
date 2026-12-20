@@ -40,6 +40,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
 from scripts.deploy.bundle import served_index
+from scripts.deploy.publish import FORECASTS
 from scripts.forecasts.investigation import KINDS, Change, NotInvestigable, prepare
 from scripts.gateway import metering
 from scripts.rag_assistant.graph import pipeline
@@ -157,7 +158,7 @@ def loaded_collection(index):
 
 
 def create_app(settings: Settings | None = None, *, answer=None, open_collection=None, today=None,
-               spend=None, mcp_search=None, forecasts: Path | None = None) -> FastAPI:
+               spend=None, mcp_search=None) -> FastAPI:
     """Build the API. Tests pass a fake `answer` (in place of run_question), `open_collection`, a fixed `today`
     (the UTC date the visitor limit and the spend cap count on), a fake `spend` meter (api/spend.py) and a fake
     `mcp_search` (in place of api/mcp.py's archive_search, given the index and its collection)."""
@@ -184,11 +185,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     mcp_minute = MinuteLimit(settings.mcp_per_minute)
     investigation_minute = MinuteLimit(INVESTIGATIONS_PER_MINUTE)
     lookup_minute = MinuteLimit(LOOKUPS_PER_MINUTE)
-    # The Explorer files served beside the index (`forecasts` when a test or the smoke site serves its own), which
-    # every investigation must match (api/served_forecasts.py).
-    forecast_dir = forecasts
-    if forecast_dir is None and settings.bundle_root and "eia_steo" in index.publishers:
-        forecast_dir = index.chroma.parent / "forecasts"
+    # The Explorer files the visitor sees, which every investigation must match (api/served_forecasts.py): the
+    # published ones, else those beside the index.
+    forecast_dir = None
+    if settings.bundle_root and "eia_steo" in index.publishers:
+        forecast_dir = (settings.public_dir or index.chroma.parent) / FORECASTS
     served_forecasts = ServedForecasts(forecast_dir)
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
@@ -359,6 +360,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             give_back(who, day)
             raise
         return {"id": ask_id}
+
+    @app.get("/api/investigations")
+    def investigations():
+        """Whether a forecast change can be investigated here, which the pages ask before they offer it."""
+        return {"available": forecast_dir is not None and (forecast_dir / "index.json").is_file()}
 
     @app.post("/api/investigations", status_code=202)
     def investigate(body: ChangeRequest, request: Request):

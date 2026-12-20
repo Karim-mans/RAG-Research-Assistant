@@ -1,10 +1,10 @@
 // The citation viewer: the passage a citation comes from, as the run saved it, with the quoted words highlighted.
 import { useEffect, useRef, useState } from "react";
-import { fetchCitation } from "./api";
+import { fetchCitation, Paused } from "./api";
 import { findQuote, quotedRow } from "./quote";
 import type { Citation, CitedPassage } from "./types";
 
-type Loaded = { status: "loading" } | { status: "found"; passage: CitedPassage } | { status: "missing" };
+type Loaded = { status: "loading" } | { status: "found"; passage: CitedPassage } | { status: "missing"; paused?: string };
 
 const MISSING = "This passage cannot be shown here. The title above opens the original.";
 
@@ -23,7 +23,7 @@ export function CitationViewer({ askId, citation, onClose, load }: ViewerProps) 
     const request = load ? load() : fetchCitation(askId, citation.ref);
     request.then(
       (passage) => active && setLoaded(passage ? { status: "found", passage } : { status: "missing" }),
-      () => active && setLoaded({ status: "missing" }),
+      (error) => active && setLoaded({ status: "missing", paused: error instanceof Paused ? error.message : undefined }),
     );
     return () => { active = false; };
   }, [askId, citation.ref, load]);
@@ -58,7 +58,7 @@ export function CitationViewer({ askId, citation, onClose, load }: ViewerProps) 
                       : source.title ?? "Cited passage"}
         </h2>
         {loaded.status === "loading" && <p>Loading the passage…</p>}
-        {loaded.status === "missing" && <p className="notice">{MISSING}</p>}
+        {loaded.status === "missing" && <p className="notice">{loaded.paused ?? MISSING}</p>}
         {loaded.status === "found" && (loaded.passage.table
           ? <WholeTable rows={loaded.passage.table} quote={citation.quote} passage={loaded.passage.text} />
           : <Highlighted text={loaded.passage.text} quote={citation.quote} />)}
