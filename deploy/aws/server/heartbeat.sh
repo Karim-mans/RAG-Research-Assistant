@@ -16,10 +16,11 @@ answers() {  # answers PATH: whether the site gives it with a 200. A redirect is
   [ "$(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "${target[@]}" || true)" = 200 ]
 }
 
-data_file() {  # The forecast index the pages read first, or the pointer when the served bundle has no forecast files.
+data_file() {  # The forecast index the pages read first, or the pointer when the served bundle has no forecast files,
+  # which is published as an empty folder.
   local version
   version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$public/forecasts/current.json" 2>/dev/null || true)
-  if [ -d "$public/forecasts/$version" ] && [ ! -e "$public/forecasts/$version/index.json" ]; then
+  if [ -d "$public/forecasts/$version" ] && [ -z "$(ls "$public/forecasts/$version")" ]; then
     echo current.json
   else
     echo "$version/index.json"

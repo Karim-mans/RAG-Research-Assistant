@@ -1,7 +1,8 @@
 #!/bin/bash
 # Starts the site on the server, at every boot and after every deploy (the rag-assistant service runs it).
 # It reads which images and which index bundle to serve from Parameter Store, fetches what is missing, and starts
-# the containers: the web server first, which needs no API to serve the pages, then the API. It fails, and the service retries it, until the images, the bundle and the keys are published.
+# the containers: the web server first, which needs no API to serve the pages, then the API. It fails, and the service
+# retries it, until the images, the bundle and the keys are published.
 # The keys go from Parameter Store into the containers' environment only: nothing here prints or writes them.
 set -euo pipefail
 
@@ -75,7 +76,7 @@ docker compose pull --quiet api proxy
 # The index bundle: downloaded into a hidden folder (the bundle store lists only finished ones), then installed,
 # which checks it against its manifest before serving it. An installed one is switched to without downloading.
 current=$(basename "$(readlink "$data/index/current" 2>/dev/null || echo none)")
-recreate=
+recreate_api=
 # The switch and the install would publish the pages' files too (RAG_API_PUBLIC_DIR); the step below does it once for
 # every start, and a copy that fails there does not undo the switch.
 if [ "$current" != "$bundle_version" ]; then
@@ -99,7 +100,7 @@ if [ "$current" != "$bundle_version" ]; then
     rm -rf "${data:?}/store/$bundle_version"
   fi
   # A running API keeps the bundle it opened, so it restarts onto the new one.
-  recreate=yes
+  recreate_api=yes
 fi
 
 # The pages' files, from the bundle now chosen to where the web server reads them: also what finishes the job of a
@@ -110,10 +111,13 @@ docker compose run --rm --no-deps api python -m scripts.deploy publish --root /s
        [ -s "$data/public/forecasts/current.json" ]; }
 
 # The web server on its own, so the pages are up whatever becomes of the API. One that is already running is replaced
-# only by new images or settings, which takes seconds.
-docker compose up --detach --wait --wait-timeout 60 proxy
+# only by new images or settings, which takes seconds. If it does not start, the API still does before this fails: a
+# retry finds the bundle already switched, and would leave an API that is still on the old one as it is.
+web_server=up
+docker compose up --detach --wait --wait-timeout 60 proxy || web_server=down
 # Healthy only once the index has loaded; loading takes minutes, so the wait is long.
-docker compose up --detach --wait --wait-timeout 1200 ${recreate:+--force-recreate} api
+docker compose up --detach --wait --wait-timeout 1200 ${recreate_api:+--force-recreate} api
+[ "$web_server" = up ] || { echo "The web server did not start, so no page is served." >&2; exit 1; }
 docker compose exec -T api python -m scripts.deploy prune --root /srv/rag/index
 # Only the running images and the ones a rollback would start stay: each deploy adds about 1.2 GB to a 16 GB disk.
 # The registry keeps the last 10 versions, so an image removed here is pulled again if it is ever needed.

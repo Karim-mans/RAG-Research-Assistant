@@ -28,7 +28,7 @@ exit 0
 '''
 # A running container is a file $FAKE/running/SERVICE holding its image; every start and stop of one goes to
 # $FAKE/containers. `up` with no service named starts both, the API first. $FAKE/api-broken: the API never gets healthy.
-# `compose run` does to the disk what the command in it would.
+# $FAKE/proxy-broken: the web server does not start. `compose run` does to the disk what the command in it would.
 FAKE_DOCKER = LOGGER + r'''
 event() { echo "$*" >> "$FAKE/containers"; }
 start() {  # start SERVICE IMAGE FORCED
@@ -53,6 +53,7 @@ case "$command" in
       if [ "$service" = api ]; then
         if [ -e "$FAKE/api-broken" ]; then event "fail api"; rm -f "$FAKE/running/api"; exit 1; fi
         start api "$RAG_API_IMAGE" "$forced"
+      elif [ -e "$FAKE/proxy-broken" ]; then event "fail proxy"; rm -f "$FAKE/running/proxy"; exit 1
       else
         start proxy "$RAG_PROXY_IMAGE" "$forced"
       fi
@@ -152,7 +153,11 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.healthy_minutes(), 0)
 
     def break_the_api(self, broken=True):
-        (self.fake / "api-broken").touch() if broken else (self.fake / "api-broken").unlink()
+        flag = self.fake / "api-broken"
+        if broken:
+            flag.touch()
+        else:
+            flag.unlink()
 
 
 class StartTests(ServerTest):
@@ -168,8 +173,17 @@ class StartTests(ServerTest):
         self.break_the_api()
         self.assertNotEqual(self.script("start.sh").returncode, 0)
         self.assertEqual(self.running(), {"proxy": "r/proxy:one"})
+
+    def test_compose_itself_does_not_make_the_web_server_wait_for_the_api(self):
         services = yaml.safe_load((DEPLOY / "compose.yaml").read_text())["services"]
-        self.assertNotIn("depends_on", services["proxy"])  # what Docker itself would make it wait for
+        self.assertNotIn("depends_on", services["proxy"])
+
+    def test_a_web_server_that_will_not_start_fails_the_start_but_not_the_new_bundle_s_api(self):
+        # A retry finds the bundle already switched, so it would leave an API still on the old one as it is.
+        (self.fake / "proxy-broken").touch()
+        self.publish(bundle="v2")
+        self.assertNotEqual(self.script("start.sh").returncode, 0)
+        self.assertEqual(self.containers(), ["stop api", "fail proxy", "start api"])
 
     def test_an_api_that_will_not_start_leaves_the_web_server_up_and_the_next_start_recovers(self):
         for change, undo in (({"images": "two"}, {"images": "one"}), ({"bundle": "v2"}, {"bundle": "v1"})):
@@ -230,7 +244,8 @@ class HeartbeatDuringTheRunTests(ServerTest):
 
     def test_a_missing_data_file_is_not_counted(self):
         index = self.public / "forecasts" / "v1" / "index.json"
-        index.rename(index.with_name("index.lost"))
+        index.rename(index.with_name("cards.json"))
+        self.assertEqual(self.healthy_minutes(), 0)
         index.parent.rename(self.public / "forecasts" / "gone")
         self.assertEqual(self.healthy_minutes(), 0)
         (self.public / "forecasts" / "current.json").unlink()

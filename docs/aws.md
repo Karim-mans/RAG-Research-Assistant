@@ -112,17 +112,18 @@ The web server (the proxy container) starts on its own and is stopped by nothing
 
 | While the API is | Home, Energy pages, Forecast Explorer, Latest changes | Research Assistant, Shared Research, investigations, MCP server |
 | --- | --- | --- |
-| stopped for the nightly run, and loading after it | up | paused, with about when they are back |
-| restarting for a deploy, a new bundle or a rollback | up, apart from the seconds in which a deploy replaces the web server | an error, or a "try again" reply, until it is back |
-| unable to start | up | an error |
+| stopped for the nightly run | up | paused, with about when they are back |
+| stopped for a deploy, a new bundle or a rollback | up, apart from the seconds in which a deploy replaces the web server | an error |
+| started but still loading its index, after either | up | shared answers work; a question, an investigation or an MCP search waits until the index is loaded |
+| unable to start | up | an error; after a nightly run, the pause first, until the start gives up (20 minutes at most) |
 
-What this does not cover: the pages are down whenever the server, Docker, the web server or the data disk is. A deploy whose new web server does not start takes them down until the previous images are back. The Sources page opens, but its lists come from the API.
+What this does not cover: the pages are down whenever the server, Docker, the web server or the data disk is. A deploy whose new web server does not start takes them down until the previous images are back. One that starts but serves nothing is not noticed by the deploy, only by the alarm; run `deploy/aws/site.sh rollback` then. The Sources page opens, but its lists come from the API.
 
 ## Automatic deploys from GitHub
 
 After each merge to `main`, once the offline tests have passed, the `Deploy` workflow (`.github/workflows/deploy.yml`) runs `deploy/aws/site.sh deploy` on a GitHub ARM machine (free for a public repository): it builds both images, pushes them, uploads the server's start-up files, and asks the server through Session Manager's run command to restart onto them. A merge that changes nothing the site runs (only evals, docs or tests; the list is `SITE_FILES` in `site.sh`) is not deployed. Release tags are not deployed.
 
-The server has room for only one copy of the API, so a deploy replaces the running containers one after the other. **The pages are away for seconds**, while the web server is replaced. **What needs the API is away until the new API has loaded its index**, which takes minutes, and shows an error meanwhile ([what stays up](#what-stays-up-without-the-api)). If the new API never passes its health check (the start script waits up to 20 minutes), the server is restarted onto the images and start-up files that were running and the workflow fails, so a failed deploy shows as a red run on GitHub. If GitHub's run is cut off before it can do that, the server keeps retrying the new images every two minutes; run `rollback` then. A commit older than the one being served is never deployed (tests for two merges can finish out of order).
+The server has room for only one copy of the API, so a deploy replaces the running containers one after the other. **The pages are away for seconds**, while the web server is replaced. **What needs the API is away or slow until the new API has loaded its index**, which takes minutes ([what stays up](#what-stays-up-without-the-api)). If the new API never passes its health check (the start script waits up to 20 minutes), the server is restarted onto the images and start-up files that were running and the workflow fails, so a failed deploy shows as a red run on GitHub. If GitHub's run is cut off before it can do that, the server keeps retrying the new images every two minutes; run `rollback` then. A commit older than the one being served is never deployed (tests for two merges can finish out of order).
 
 To roll back, open the `Deploy` workflow on GitHub, choose **Run workflow** and pick `rollback`: the server goes back to the images that ran before the last deploy. Running rollback again undoes it. From the Mac, `deploy/aws/site.sh rollback` does the same, and `deploy/aws/site.sh deploy` deploys the checked-out commit.
 

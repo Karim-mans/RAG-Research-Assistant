@@ -243,7 +243,7 @@ restart() {
   # 75: the server refused because the daily run is going; it restarts the site itself when the run ends.
   if [ "$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
       --query ResponseCode --output text 2>/dev/null)" = 75 ]; then
-    echo "The daily run is going on the server, so nothing was restarted or changed. The site is back when the run" \
+    echo "The daily run is going on the server, so nothing was restarted or changed. The API is back when the run" \
       "ends; try again then." >&2
     return 75
   fi
@@ -253,8 +253,8 @@ restart() {
 }
 
 # The server has room for one copy of the API, so a deploy replaces the running containers: the pages are away for
-# seconds, the API until it has loaded the index. If it never passes its health check (start.sh waits up to 20 minutes), the images
-# and server files that were running are started again and the deploy fails.
+# seconds, the API until it has loaded the index. If it never passes its health check (start.sh waits up to 20
+# minutes), the images and server files that were running are started again and the deploy fails.
 deploy() {
   local running
   running=$(get_parameter image-tag)
