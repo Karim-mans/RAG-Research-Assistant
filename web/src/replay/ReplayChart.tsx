@@ -3,6 +3,7 @@
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
+import { ChartKey } from "../chart/ChartKey";
 import { useWidth } from "../chart/ForecastChart";
 import { monthName } from "../chart/model";
 import type { ReplayStep } from "./replay";
@@ -48,42 +49,48 @@ export function ReplayChart({ reached, month, outcome, label, format, axis }: {
   const labelLeft = x(current.at) > innerWidth / 2;
 
   return (
-    <div className={narrow ? "chart narrow" : "chart"} ref={box}>
-      <svg width={width} height={HEIGHT} role="group" aria-label={`${label}, as each edition so far forecast ${monthName(month)}`}>
-        <Group left={MARGIN.left} top={MARGIN.top}>
-          {y.ticks(narrow ? 4 : 5).map(v => (
-            <g key={v} className="grid">
-              <line x1={0} x2={innerWidth} y1={y(v)} y2={y(v)} />
-              <text x={-8} y={y(v) + 4} textAnchor="end">{axis(v)}</text>
-            </g>
-          ))}
-          {months.filter((_, i) => i % every === 0).map(m => {
-            const left = x(monthStart(m));
-            // A label at either edge is set inwards, where it is not cut off.
-            return (
-              <text key={m} className="axis-label" x={left} y={innerHeight + 24}
-                textAnchor={left > innerWidth - 24 ? "end" : "middle"}>{monthName(m, "short")}</text>
-            );
-          })}
-          {target !== null && (
-            <>
-              <line className="edition-marker" x1={target} x2={target} y1={0} y2={innerHeight} />
-              <text className="edition-label" x={target - 6} y={innerHeight - 8} textAnchor="end">{monthName(month)}</text>
-            </>
-          )}
-          {outcome !== null && (
-            <line className="outcome" x1={0} x2={innerWidth} y1={y(outcome)} y2={y(outcome)} role="img"
-              aria-label={`What happened: ${format(outcome)}`} />
-          )}
-          <LinePath className="forecast" data={points} x={p => x(p.at)} y={p => y(p.value)} />
-          {points.map(p => (
-            <circle key={p.id} className="point forecast" cx={x(p.at)} cy={y(p.value)} r={p === current ? 6 : 3} role="img"
-              aria-label={`${p.name}: ${format(p.value)}`} />
-          ))}
-          <text className="edition-label" aria-hidden="true" x={x(current.at) + (labelLeft ? -10 : 10)} y={y(current.value) - 10}
-            textAnchor={labelLeft ? "end" : "start"}>{format(current.value)}</text>
-        </Group>
-      </svg>
-    </div>
+    <>
+      <div className={narrow ? "chart narrow" : "chart"} ref={box}>
+        <svg width={width} height={HEIGHT} role="group" aria-label={`${label}, as each edition so far forecast ${monthName(month)}`}>
+          <Group left={MARGIN.left} top={MARGIN.top}>
+            {y.ticks(narrow ? 4 : 5).map(v => (
+              <g key={v} className="grid">
+                <line x1={0} x2={innerWidth} y1={y(v)} y2={y(v)} />
+                <text x={-8} y={y(v) + 4} textAnchor="end">{axis(v)}</text>
+              </g>
+            ))}
+            {months.filter((_, i) => i % every === 0).map(m => {
+              const left = x(monthStart(m));
+              // A label at either edge is set inwards, where it is not cut off.
+              return (
+                <text key={m} className="axis-label" x={left} y={innerHeight + 24}
+                  textAnchor={left > innerWidth - 24 ? "end" : "middle"}>{monthName(m, "short")}</text>
+              );
+            })}
+            {target !== null && (
+              <>
+                <line className="edition-marker" x1={target} x2={target} y1={0} y2={innerHeight} />
+                <text className="edition-label" x={target - 6} y={innerHeight - 8} textAnchor="end">{monthName(month)}</text>
+              </>
+            )}
+            {outcome !== null && (
+              <line className="outcome" x1={0} x2={innerWidth} y1={y(outcome)} y2={y(outcome)} role="img"
+                aria-label={`What happened: ${format(outcome)}`} />
+            )}
+            <LinePath className="forecast" data={points} x={p => x(p.at)} y={p => y(p.value)} />
+            {points.map(p => (
+              <circle key={p.id} className="point forecast" cx={x(p.at)} cy={y(p.value)} r={p === current ? 6 : 3} role="img"
+                aria-label={`${p.name}: ${format(p.value)}`} />
+            ))}
+            <text className="edition-label" aria-hidden="true" x={x(current.at) + (labelLeft ? -10 : 10)} y={y(current.value) - 10}
+              textAnchor={labelLeft ? "end" : "start"}>{format(current.value)}</text>
+          </Group>
+        </svg>
+      </div>
+      <ChartKey
+        marks={["forecast", ...(target !== null ? ["edition-marker" as const] : []), ...(outcome !== null ? ["outcome" as const] : [])]}
+        names={{ forecast: "Forecast, on the day each edition came out", "edition-marker": `Start of ${monthName(month)}` }}
+      />
+    </>
   );
 }

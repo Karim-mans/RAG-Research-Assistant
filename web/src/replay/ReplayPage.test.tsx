@@ -38,7 +38,7 @@ test("opens on Brent for October 2026 at its first step", async () => {
 });
 
 test("at every step nothing published later is on the page, in any text, label or attribute", async () => {
-  const { container } = await open("?month=2026-03");
+  const { container } = await open("?series=BREPUUS&month=2026-03");
   // Each step's value and edition; then what only the outcome, the later editions and the daily values say.
   const order = [["60.11", "October 2025"], ["65.22", "November 2025"], ["53.33", "January 2026"],
     ["90.55", "March 2026 edition"], ["71.44", "February 2026"]];
@@ -65,7 +65,7 @@ const highest = (container: HTMLElement) =>
 const lastPoint = (container: HTMLElement) => Number([...container.querySelectorAll("circle")].at(-1)!.getAttribute("cx"));
 
 test("the value axis covers only the steps reached, and the time axis does not tell of a later release", async () => {
-  const { container } = await open("?month=2026-03");
+  const { container } = await open("?series=BREPUUS&month=2026-03");
   expect(highest(container)).toBeLessThanOrEqual(70);
   const first = lastPoint(container);
   for (let i = 0; i < 2; i++) await userEvent.click(button("Next"));
@@ -84,7 +84,7 @@ test("the value axis covers only the steps reached, and the time axis does not t
 });
 
 test("each step gives its edition, release day, value, move and workbook cell, and says what lies between", async () => {
-  await open("?month=2026-03&step=2026-01");
+  await open("?series=BREPUUS&month=2026-03&step=2026-01");
   expect(step()).toHaveTextContent("January 2026 edition: $53.33, down $11.89 from the November 2025 edition");
   const current = reached()[2];
   expect(current).toHaveTextContent("released 13 January 2026");
@@ -98,14 +98,14 @@ test("each step gives its edition, release day, value, move and workbook cell, a
 });
 
 test("a re-issued edition is marked and stands at its own date, after the edition it precedes", async () => {
-  await open("?month=2026-03&step=2026-02");
+  await open("?series=BREPUUS&month=2026-03&step=2026-02");
   expect(step()).toHaveTextContent("February 2026 edition, re-issued: $71.44, down $19.11 from the March 2026 edition");
   expect(reached()[4]).toHaveTextContent("February 2026 edition, re-issued, released 20 April 2026");
   expect(reached()[3]).toHaveTextContent(/^March 2026 edition, released 10 March 2026/);
 });
 
 test("the outcome shows only when asked for, with its edition, the first-reported value and each step's error, and hides on going back", async () => {
-  await open("?month=2026-03&step=2026-02");
+  await open("?series=BREPUUS&month=2026-03&step=2026-02");
   expect(document.body).not.toHaveTextContent("124.77");
   await userEvent.click(button("Reveal what happened"));
   const outcome = screen.getByRole("status", { name: "What happened" });
@@ -127,13 +127,13 @@ test("the outcome shows only when asked for, with its edition, the first-reporte
 
 test("a month first recorded with the same value names no first-reported one", async () => {
   const same = { ...BRENT, outcomes: BRENT.outcomes.map(o => ({ ...o, first_reported: { edition: "2026-04", value: 124.77 } })) };
-  await open("?month=2026-03&step=2026-02&reveal=1", invented({ "BREPUUS.json": same }));
+  await open("?series=BREPUUS&month=2026-03&step=2026-02&reveal=1", invented({ "BREPUUS.json": same }));
   expect(screen.getByRole("status", { name: "What happened" })).toHaveTextContent("$124.77");
   expect(document.body).not.toHaveTextContent("first reported");
 });
 
 test("a month no edition records yet says so only once asked", async () => {
-  await open("?month=2026-06&step=2026-05");
+  await open("?series=BREPUUS&month=2026-06&step=2026-05");
   expect(document.body).not.toHaveTextContent(/no edition/i);
   await userEvent.click(button("Reveal what happened"));
   expect(screen.getByRole("status", { name: "What happened" })).toHaveTextContent("No edition records June 2026 yet, so there is no outcome to show.");
@@ -154,8 +154,37 @@ test("a shared address opens the same step, and reveals only if it says so", asy
   expect(address()).toEqual({ series: "BREPUUS", month: MONTH, step: "2025-11", view: "normal" });
 });
 
+test("an address for a series that is not offered, or names none, opens the default at its first step, hidden", async () => {
+  for (const series of ["series=WTIPUUS&", ""]) {
+    const { unmount } = await open(`?${series}month=2026-03&step=2026-02&reveal=1`);
+    expect(reached()).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent("124.77");
+    expect(address()).toEqual({ series: "BREPUUS", month: MONTH, step: "2025-10", view: "normal" });
+    unmount();
+  }
+});
+
+test("a visitor on the link button keeps the focus while the replay moves on", async () => {
+  await open("?series=BREPUUS&month=2026-03");
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  button("Copy view link").focus();
+  act(() => vi.advanceTimersByTime(2_000));
+  expect(reached()).toHaveLength(2);
+  expect(button("Copy view link")).toHaveFocus();
+});
+
+test("the key names the month's start only where the chart marks it", async () => {
+  const late = { ...BRENT, editions: BRENT.editions.filter(e => ["2026-02", "2026-03"].includes(e.edition)) };
+  const { unmount } = await open("?series=BREPUUS&month=2026-03", invented({ "BREPUUS.json": late }));
+  expect(screen.queryByText("Start of March 2026")).toBeNull();
+  unmount();
+  await open("?series=BREPUUS&month=2026-03");
+  expect(screen.getByText("Start of March 2026")).toBeInTheDocument();
+});
+
 test("another month or series starts at the first step, hidden", async () => {
-  await open("?month=2026-03&step=2026-02&reveal=1", invented({ "NGHHUUS.json": { ...BRENT, series: { ...BRENT.series, id: "NGHHUUS" } } }));
+  await open("?series=BREPUUS&month=2026-03&step=2026-02&reveal=1", invented({ "NGHHUUS.json": { ...BRENT, series: { ...BRENT.series, id: "NGHHUUS" } } }));
   await userEvent.selectOptions(screen.getByLabelText("Month"), "June 2026");
   expect(reached()).toHaveLength(1);
   await userEvent.selectOptions(screen.getByLabelText("Month"), "March 2026");
@@ -168,7 +197,7 @@ test("another month or series starts at the first step, hidden", async () => {
 });
 
 test("the steps work from the keyboard, and a button that can do no more keeps the focus", async () => {
-  await open("?month=2026-03&step=2026-03");
+  await open("?series=BREPUUS&month=2026-03&step=2026-03");
   const next = button("Next");
   next.focus();
   await userEvent.keyboard("{Enter}");
@@ -186,7 +215,7 @@ test("the steps work from the keyboard, and a button that can do no more keeps t
 });
 
 test("play goes one step at a time, pauses, and stops at the last step without revealing", async () => {
-  await open("?month=2026-03");
+  await open("?series=BREPUUS&month=2026-03");
   vi.useFakeTimers();
   const wait = () => act(() => vi.advanceTimersToNextTimer());
   fireEvent.click(button("Play"));
@@ -210,7 +239,7 @@ test("play goes one step at a time, pauses, and stops at the last step without r
 });
 
 test("each step opens the Explorer at its edition, and a revision from the step before its investigation", async () => {
-  await open("?month=2026-03&step=2025-11");
+  await open("?series=BREPUUS&month=2026-03&step=2025-11");
   const panel = screen.getByRole("region", { name: "This step" });
   expect(within(panel).getByRole("link", { name: /November 2025 edition in the Forecast Explorer/ }))
     .toHaveAttribute("href", "/forecasts?series=BREPUUS&edition=2025-11&from=2026&to=2026&point=2026-03");

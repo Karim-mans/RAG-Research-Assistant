@@ -145,7 +145,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                     ...(revealed && file.latest_observations.length > 0 ? ["observed" as const] : []), "edition-marker",
                   ]}
                 />
-                {address && <ViewLink key={address} address={address} />}
+                {address && <ViewLink address={address} />}
                 {replay && (
                   <a className="open-replay" href={replay.href}>
                     Replay {replay.month ? `the forecast for ${monthName(replay.month)}` : "one month’s forecast"}, edition by edition

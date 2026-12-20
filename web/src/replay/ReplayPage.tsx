@@ -2,7 +2,6 @@
 // at each. Everything comes from the Forecast Explorer's ready-made files (docs/forecast-files.md). The page is drawn from
 // the steps reached alone: nothing it holds may tell of a later step, or of what happened before the visitor asks.
 import { useEffect, useState } from "react";
-import { ChartKey } from "../chart/ChartKey";
 import { dayName, monthName } from "../chart/model";
 import { asChartOutcome, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
@@ -30,6 +29,8 @@ export function ReplayPage({ load: given }: { load?: Load }) {
     ? offered.find(s => s.id === requested.series) ?? offered.find(s => !isOff(notices, s.id)) ?? offered[0]
     : undefined;
   const off = Boolean(entry && notices && isOff(notices, entry.id));
+  // An address for another series, or for none, says nothing about a step or an outcome of this one.
+  const place = requested.series === entry?.id ? requested : { ...requested, step: null, revealed: false };
   const { data: file, error: missing } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
 
   let content;
@@ -47,11 +48,11 @@ export function ReplayPage({ load: given }: { load?: Load }) {
               {offered.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
           </label>
-          {file && <MonthPicker file={file} index={index} place={requested} onChange={setPlace} />}
+          {file && <MonthPicker file={file} index={index} place={place} onChange={setPlace} />}
         </div>
         {off ? <p role="status">{notShown(entry.label)} Please choose another series.</p>
           : missing ? <p role="alert">{entry.label} is not available yet. Please try again later or choose another series.</p>
-          : file ? <Replay file={file} index={index} place={requested} onChange={setPlace} />
+          : file ? <Replay file={file} index={index} place={place} onChange={setPlace} />
           : <p className="loading">Loading {entry.label}…</p>}
       </>
     );
@@ -141,8 +142,6 @@ function Replay({ file, index, place, onChange }: Part) {
       </section>
       <ReplayChart reached={reached} month={month} outcome={outcome?.value ?? null}
         label={`${file.series.label}, ${file.series.unit}`} format={format} axis={axis} />
-      <ChartKey marks={["forecast", "edition-marker", ...(outcome ? ["outcome" as const] : [])]}
-        names={{ forecast: "Forecast, on the day each edition came out", "edition-marker": `Start of ${monthName(month)}` }} />
       {last && (
         <div className="replay-end">
           <button type="button" onClick={() => { setPlaying(false); go(at, !revealed); }}>{revealed ? "Hide" : "Reveal"} what happened</button>
@@ -157,7 +156,7 @@ function Replay({ file, index, place, onChange }: Part) {
           </div>
         </div>
       )}
-      <ViewLink key={address} address={location.origin + address} />
+      <ViewLink address={location.origin + address} />
       <h3 id="replay-steps">Steps so far</h3>
       <ol className="replay-steps" aria-labelledby="replay-steps">
         {reached.map((each, i) => {
@@ -174,7 +173,7 @@ function Replay({ file, index, place, onChange }: Part) {
       </ol>
       <p className="data-stamp">
         Each value is the one printed in that edition’s own workbook. The archive keeps one copy of each edition; where the EIA
-        re-issued one, the step shows the re-issue, on the day it came out.
+        re-issued one, the step shows the re-issue, at the release date the EIA gives for it.
       </p>
     </>
   );
