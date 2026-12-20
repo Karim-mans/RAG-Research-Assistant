@@ -1,8 +1,7 @@
 """After each daily run: send an alert email if it did not succeed, and record it for the dashboard.
 
 Any status other than succeeded alerts, read from the run's record rather than the exit status: failed, capped,
-busy (another run held the archive, so this one did not happen), interrupted (it crashed or was killed outside a
-step) and any status added later, such as blocked. The email names the step that stopped the run, the reason
+busy (another run held the archive, so this one did not happen), interrupted (it crashed or was stopped partway) and any status added later, such as blocked. The email names the step that stopped the run, the reason
 and when the run started.
 
 A sender is anything with send(subject, body). On the server the run sits in a container that cannot reach AWS, so it
@@ -10,7 +9,8 @@ writes the alert to a file (AlertFile) and the server's script emails it through
 (deploy/aws/server/daily.sh); elsewhere AlertChannelNotSetUp writes it to standard error. `cli.py` picks one.
 
 Every run, successful or not, is written to the dashboard's event store (spec 5) as a row of its own table,
-ingestion_runs, beside the question events and never in them; the archive is not touched. Neither the alert nor the
+ingestion_runs, beside the question events and never in them; the archive is not touched. A run still going has a row
+with no end, rewritten as each step starts: all that is left of it if it is killed, which leaves this module no chance to alert (daily.sh emails that). Neither the alert nor the
 row can change the run's outcome: a failure of either is reported on standard error and the other still happens.
 """
 
@@ -20,6 +20,8 @@ from pathlib import Path
 import sqlite3
 import sys
 from typing import Protocol
+
+from scripts.daily.measure import MEASUREMENTS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ingestion_runs (
@@ -35,10 +37,11 @@ CREATE TABLE IF NOT EXISTS ingestion_runs (
     passages_embedded INTEGER,    -- None unless the embed step ran
     spend_usd REAL,
     added TEXT,                   -- JSON: per source, documents added and checked, files
+    measurements TEXT,            -- JSON: the machine's memory, and what each step took (measure.py)
     coverage TEXT                 -- JSON: per publisher, latest release and collection date (succeeded runs only)
 )
 """
-JSON_COLUMNS = ("added", "coverage")
+JSON_COLUMNS = ("added", "measurements", "coverage")
 
 
 class Sender(Protocol):
@@ -110,6 +113,12 @@ def alert(record):
     return subject, "\n".join(lines)
 
 
+def measurements(record):
+    """What each step took, without the rest of its entry."""
+    return {"machine": record.get("machine"),
+            "steps": [{key: entry[key] for key in ("step", "outcome", *MEASUREMENTS) if key in entry} for entry in record.get("steps", [])]}
+
+
 def row(record):
     step, reason = stopped(record)
     added = record.get("added") or {}
@@ -119,7 +128,8 @@ def row(record):
             "ended_at": record.get("ended_at"), "status": record["status"], "step": step, "reason": reason,
             "documents_added": sum(source.get("documents", 0) for source in added.values()),
             "passages_embedded": embedded, "spend_usd": (record.get("spend") or {}).get("dollars"),
-            "added": json.dumps(added), "coverage": json.dumps(record.get("coverage"))}
+            "added": json.dumps(added), "measurements": json.dumps(measurements(record)),
+            "coverage": json.dumps(record.get("coverage"))}
 
 
 class IngestionRuns:
@@ -132,11 +142,15 @@ class IngestionRuns:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, timeout=10)
         db.execute(SCHEMA)
+        if "measurements" not in [column[1] for column in db.execute("PRAGMA table_info(ingestion_runs)")]:
+            db.execute("ALTER TABLE ingestion_runs ADD COLUMN measurements TEXT")  # a store from before them
         return closing(db)
 
     def add(self, record):
+        """Add the run's row, in place of the one kept while it was still going (the one with no end)."""
         values = row(record)
         with self._connect() as db, db:
+            db.execute("DELETE FROM ingestion_runs WHERE version = ? AND ended_at IS NULL", (record.get("version"),))
             db.execute(f"INSERT INTO ingestion_runs ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
                        tuple(values.values()))
 

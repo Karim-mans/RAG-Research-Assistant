@@ -33,7 +33,7 @@ new index was served ends as partial, which alerts like a failure. One whose cor
 emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
 previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
 failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
-outcome, what was added and, for a successful run, each publisher's coverage dates.
+outcome, time and memory (`measure.py`), what was added and, for a successful run, each publisher's coverage dates.
 """
 
 from contextlib import closing, contextmanager
@@ -43,7 +43,7 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
-from time import perf_counter
+import sys
 import time
 import traceback
 
@@ -55,6 +55,7 @@ from scripts.daily.checks import CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
 from scripts.daily.growth import check_growth
+from scripts.daily.measure import machine, measured
 from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
@@ -88,6 +89,8 @@ WAIT_POLL_SECONDS = 600  # how often a run waiting for the Mac's check-in looks 
 # Statuses whose run served its new index. Partial: a source, the Explorer files or an explanation failed, or
 # vector search lost a passage or two; the rest was published.
 PUBLISHED = ("succeeded", "partial")
+# What a step says until it ends, so it stands only if the process died in it.
+KILLED = "the run ended during this step without a report, as when it is killed for memory"
 
 
 @dataclass(frozen=True)
@@ -430,47 +433,58 @@ def take_archive(archive, record, sleep):
         lock.release()
 
 
-def run(steps, *, sleep=time.sleep):
+def run_step(step, entry):
+    """Run one step and put its outcome in its entry. Only what ends the whole run, such as Ctrl-C, is raised."""
+    try:
+        detail = step()
+    except CapReached as error:
+        entry.update(outcome="capped", error=str(error))
+    except (Exception, SystemExit) as error:  # summarizing exits when the archive lacks its table
+        entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
+                     where=traceback.format_exc(limit=-3).splitlines()[-8:])
+        if isinstance(error, CheckFailed):
+            entry["failed_check"] = error.check
+    except BaseException as error:
+        entry["error"] = f"{type(error).__name__}: {error}"
+        raise
+    else:
+        if isinstance(detail, Partial):
+            entry.update(outcome="partial", detail=detail.detail, error=detail.error)
+        else:
+            entry.update(outcome="ok", detail=detail)
+            del entry["error"]
+
+
+def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
     """Run every step in order, stopping at the first failure or at the spend cap, and save the record.
 
     Returns the record, whose status is succeeded, failed, capped or blocked. The run first waits while the archive
     is checked out (`take_archive`). The record is saved even if the run is interrupted, which it then reports as
-    such, or blocked by a stale check-out.
+    such, or blocked by a stale check-out. It is also saved as each step starts, and handed to on_step, so a run killed
+    for memory leaves what the steps before it took, and names the step it was killed in.
     """
     record = {"version": steps.version, "day": steps.today.isoformat(), "started_at": datetime.now(UTC).isoformat(),
-              "status": "interrupted", "steps": []}
+              "status": "interrupted", "machine": machine(), "steps": []}
     busy = False
     try:
         with take_archive(steps.paths.archive, record, sleep):
             # Read once the archive is held, so a run that ended just before this one is counted.
             steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today))
-            failed = capped = partial = False
+            failed = False
             for name in STEPS:
                 if failed:
                     record["steps"].append({"step": name, "outcome": "not run"})
                     continue
                 print(f"Daily run {steps.version}: {name}.", flush=True)
-                started = perf_counter()
-                entry = {"step": name}
-                try:
-                    detail = getattr(steps, name)()
-                    if isinstance(detail, Partial):
-                        partial = True
-                        entry.update(outcome="partial", detail=detail.detail, error=detail.error)
-                    else:
-                        entry.update(outcome="ok", detail=detail)
-                except CapReached as error:
-                    failed = capped = True
-                    entry.update(outcome="capped", error=str(error))
-                except (Exception, SystemExit) as error:  # summarizing exits when the archive lacks its table
-                    failed = True
-                    entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
-                                 where=traceback.format_exc(limit=-3).splitlines()[-8:])
-                    if isinstance(error, CheckFailed):
-                        entry["failed_check"] = error.check
-                entry["seconds"] = round(perf_counter() - started, 2)
+                entry = {"step": name, "outcome": "interrupted", "error": KILLED}
                 record["steps"].append(entry)
-            record["status"] = "capped" if capped else "failed" if failed else "partial" if partial else "succeeded"
+                save_progress(steps, record, on_step)
+                with measured(entry):
+                    run_step(getattr(steps, name), entry)
+                failed = entry["outcome"] in ("failed", "capped")
+            outcomes = [entry["outcome"] for entry in record["steps"]]
+            record["status"] = next((status for status in ("capped", "failed", "partial") if status in outcomes),
+                                    "succeeded")
             if not failed:
                 record["coverage"] = steps.coverage
     except StaleCheckout as error:
@@ -503,9 +517,26 @@ def write_status(steps, record):
 
 
 def save(steps, record):
+    record["ended_at"] = datetime.now(UTC).isoformat()
+    write_record(steps, record)
+
+
+def save_progress(steps, record, on_step):
+    """Keep the record of a run still going. It has no end, and failing to keep it does not stop the run."""
+    try:
+        write_record(steps, record)
+        on_step(record)
+    except Exception as error:
+        print(f"Could not save the run's progress: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+
+
+def write_record(steps, record):
     record["added"] = steps.added
     if steps.budget is not None:
         record["spend"] = steps.budget.record()
-    record["ended_at"] = datetime.now(UTC).isoformat()
     steps.paths.records.mkdir(parents=True, exist_ok=True)
-    (steps.paths.records / f"{steps.version}.json").write_text(json.dumps(record, indent=2, default=str))
+    path = steps.paths.records / f"{steps.version}.json"
+    # Renamed into place: a run killed while writing leaves its previous record whole.
+    unfinished = path.with_suffix(".partial")
+    unfinished.write_text(json.dumps(record, indent=2, default=str))
+    unfinished.replace(path)
