@@ -71,6 +71,7 @@ def search_archive(config, request):
     if request.source_id in SOURCE_IDS:
         searchable = searchable_publishers(ctx.keywords, ctx.publishers)
         if request.source_id not in searchable:
+            ctx.run.turned_away.append(request.source_id)
             reason = (f"This index holds no documents from {request.source_id} yet."
                       if serves(ctx.publishers, request.source_id) else f"This index does not serve {request.source_id}.")
             return EvidenceResult("Search needs a different publisher.",

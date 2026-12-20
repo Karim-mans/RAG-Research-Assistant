@@ -34,12 +34,13 @@ def open_search_done(run):
 
 
 def needs_open_search(run, draft, ctx):
-    """True once per run: finishing with no claims after filtered searches only.
+    """True once per run: finishing with no claims after filtered searches only, or when every search was turned away
+    for its publisher.
 
     An answer with claims and a stated gap is left to review: sending a good answer back made it longer
     and, in a development run, cost three answers that the model then failed to complete.
     """
-    if draft.claims or run.search_nudges or not run.searches or open_search_done(run):
+    if draft.claims or run.search_nudges or not (run.searches or run.turned_away) or open_search_done(run):
         return False
     return not (ctx.filters and ctx.filters.source_id)  # the caller limited the publisher: no open search
 
@@ -211,7 +212,8 @@ def finish(state: State, runtime: Runtime[AgentContext]):
             # If anything after the nudge fails, the user still gets this draft rather than an error.
             run.fallback = {"answer": answer, "cited": cited and cited.to_dict(),
                             "outcome": "cited_answer" if draft.claims else "insufficient_evidence"}
-            scope = ", ".join(sorted({s.get("source_id") or "the requested editions" for s in run.searches.values()}))
+            searched = {s.get("source_id") or "the requested editions" for s in run.searches.values()}
+            scope = ", ".join(sorted(searched or set(run.turned_away)))
             return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
                     "trace": ["Asked for one search without filters before finishing."], "evidence": moved}
         run.outcome = "cited_answer" if draft.claims else "insufficient_evidence"

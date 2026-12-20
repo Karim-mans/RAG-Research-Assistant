@@ -114,6 +114,8 @@ The server has room for only one copy of the API, so a deploy stops the running 
 
 To roll back, open the `Deploy` workflow on GitHub, choose **Run workflow** and pick `rollback`: the server goes back to the images that ran before the last deploy. Running rollback again undoes it. From the Mac, `deploy/aws/site.sh rollback` does the same, and `deploy/aws/site.sh deploy` deploys the checked-out commit.
 
+Once a new publisher's documents are in the index, a release from before that publisher was allowed in the public index refuses to start on it, so going back that far means first rolling the index back to a bundle without them ([below](#switching-the-live-index)).
+
 Your steps, once:
 
 1. Update the stack with the new template (CloudFormation console, the stack, **Update**, replace the template with `deploy/aws/template.yaml`, keep every parameter). It adds the GitHub sign-in, the deploy role and the restart command, which are free, and changes nothing on the server. From then on `deploy/aws/site.sh restart` uses that restart command too.

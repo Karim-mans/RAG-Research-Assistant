@@ -283,14 +283,16 @@ class AgentTests(unittest.TestCase):
         from dataclasses import replace
 
         self.mock_model()
-        self.invoke.side_effect = [first_search(query="Bank Rate", source_id="boe"),
-                                   response("finish_answer", claims=[], limitation="No evidence.")]
+        give_up = response("finish_answer", claims=[], limitation="No evidence.")
+        self.invoke.side_effect = [first_search(query="Bank Rate", source_id="boe"), give_up,
+                                   response("search_articles", query="Bank Rate"), give_up]
         index = replace(NO_ARCHIVE, publishers=frozenset({"boe_database", "fed"}))
         result = run_question("What is Bank Rate?", collection=self.collection, index=index)
         search = result.trace[0]
         self.assertIn("Search needs a different publisher.", search)
-        self.collection.query.assert_not_called()
-        self.assertEqual(result.searches, {})
+        # Only the open search asked for before giving up was run: the refused one cost nothing and is not filed.
+        self.collection.query.assert_called_once()
+        self.assertEqual(list(result.searches), ["search-2"])
 
     def test_the_saved_run_times_each_model_call_and_search(self):
         self.mock_model()
@@ -465,6 +467,60 @@ class AgentTests(unittest.TestCase):
         self.assertIn(OPEN_SEARCH.format(scope="eia_steo"), str(seen[2][-1].content))
         self.assertEqual(self.llm.bind_tools.call_args_list[2].kwargs["tool_choice"], "search_articles")
         self.assertEqual(result.actual_answer, INSUFFICIENT)
+
+    def after_a_refused_search(self, refused, *steps):
+        """Run a scripted model whose first search names a publisher the index turns away. The index serves Ofgem and
+        the energy department but holds an Ofgem document only, which has the answer."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        keywords, collection = tiny_index(root, [passage("ofgem", 2, 1, "The price cap falls in January.")])
+        index = SearchIndex("public", root / "archive.sqlite3", keywords, "passages", root / "chroma",
+                            frozenset({"desnz", "ofgem"}))
+        sqlite3.connect(index.archive).close()  # without its archive, an index is searched by vectors alone
+        self.mock_model()
+        seen, script = [], iter([first_search(query="price cap", source_id=refused), *steps])
+
+        def decide(messages, **kwargs):
+            seen.append(messages)
+            return next(script)
+
+        self.invoke.side_effect = decide
+        with self.assertLogs(monitoring.logger) as log:
+            result = run_question("What happens to the price cap?", collection=collection, index=index)
+        self.assertEqual(list(script), [])
+        return result, json.loads(log.records[0].getMessage()), seen
+
+    def check_open_search_after(self, refused, reply):
+        from scripts.rag_assistant.research_agent.utils.nodes import OPEN_SEARCH
+
+        claim = {"statement": "The price cap falls in January.", "ref": "P2.1", "quote": "The price cap falls in January."}
+        result, summary, seen = self.after_a_refused_search(
+            refused, response("finish_answer", claims=[], limitation="Nothing was found."),
+            response("search_articles", query="price cap"), response("finish_answer", claims=[claim], limitation=None))
+        self.assertIn(reply, str(seen[1][-1].content))
+        self.assertIn(OPEN_SEARCH.format(scope=refused), str(seen[2][-1].content))
+        self.assertEqual(self.llm.bind_tools.call_args_list[2].kwargs["tool_choice"], "search_articles")
+        self.assertEqual((summary["search_nudges"], summary["retrievals"], summary["outcome"]), (1, 2, "cited_answer"))
+        self.assertIn("The price cap falls in January. [P2.1]", result.actual_answer)
+        # A refused search was never run, so the saved run lists the open one alone.
+        self.assertEqual([(key, log["source_id"]) for key, log in result.searches.items()], [("search-2", None)])
+
+    def test_a_search_turned_away_for_an_empty_publisher_gets_an_open_search_before_giving_up(self):
+        self.check_open_search_after("desnz", "holds no documents from desnz yet")
+
+    def test_a_search_turned_away_for_a_publisher_not_served_gets_an_open_search_before_giving_up(self):
+        self.check_open_search_after("boe", "does not serve boe")
+
+    def test_a_refused_search_followed_by_one_that_ran_is_treated_as_before(self):
+        from scripts.rag_assistant.research_agent.utils.nodes import OPEN_SEARCH
+
+        give_up = response("finish_answer", claims=[], limitation="Nothing was found.")
+        _, summary, _ = self.after_a_refused_search("boe", response("search_articles", query="price cap"), give_up)
+        self.assertEqual((summary["search_nudges"], summary["outcome"]), (0, "insufficient_evidence"))
+        _, summary, seen = self.after_a_refused_search(
+            "boe", response("search_articles", query="price cap", source_id="ofgem"), give_up,
+            response("search_articles", query="cap"), give_up)
+        self.assertEqual(summary["search_nudges"], 1)
+        self.assertIn(OPEN_SEARCH.format(scope="ofgem"), str(seen[3][-1].content))
 
     def test_a_cited_answer_with_a_gap_is_left_to_review(self):
         self.mock_model()
