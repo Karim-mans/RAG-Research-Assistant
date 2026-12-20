@@ -57,7 +57,7 @@ from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_c
                                    is_stale, take_writer_lock, writer_lock)
 from scripts.daily.growth import check_growth
 from scripts.daily.measure import machine, measured
-from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
+from scripts.daily.spend import JOURNAL, Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
 from scripts.deploy.publish import FORECASTS, pointed, publish
@@ -471,7 +471,9 @@ def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
     try:
         with take_archive(steps.paths.archive, record, sleep):
             # Read once the archive is held, so a run that ended just before this one is counted.
-            steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today))
+            steps.paths.records.mkdir(parents=True, exist_ok=True)
+            steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today),
+                                  journal=steps.paths.records / f"{steps.version}{JOURNAL}", day=steps.today.isoformat())
             failed = False
             for name in STEPS:
                 if failed:
