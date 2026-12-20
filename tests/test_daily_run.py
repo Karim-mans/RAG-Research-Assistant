@@ -9,13 +9,12 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import UTC, date, datetime
 import io
 import json
-import mmap
 from pathlib import Path
 import random
 import sqlite3
 import sys
 import tempfile
-import time
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -694,17 +693,31 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(json.loads(saved.read_text())["steps"], record["steps"])
 
     def test_memory_a_step_took_and_gave_back_counts_towards_its_own_peak_only(self):
+        # Set by hand: what a process really holds in memory depends on what else the machine is running.
+        held, sampled = [300], threading.Event()
+
+        def process_memory():
+            if held[0] == 700:
+                sampled.set()
+            return held[0]
+
         def collect():
-            with mmap.mmap(-1, 400_000_000) as block:
-                block.write(b"1" * 400_000_000)
-                time.sleep(0.2)  # several samples: an earlier test may have set a higher mark for the process
+            held[0] = 700
+            self.assertTrue(sampled.wait(timeout=30))  # seen while the step runs, not at its start or end
+            held[0] = 300
             return {}
 
-        with patch.object(measure, "SAMPLE_SECONDS", 0.01):
+        with patch.multiple(measure, process_memory=process_memory, high_water=lambda: 900, SAMPLE_SECONDS=0.01):
             record = self.run_daily(collect=collect)
-        before, during, after = (entry["peak_memory_bytes"] for entry in record["steps"][:3])
-        self.assertGreater(during - before, 300_000_000)
-        self.assertGreater(during - after, 100_000_000)  # summarizing loads the tokenizer
+        self.assertEqual([entry["peak_memory_bytes"] for entry in record["steps"][:3]], [300, 700, 300])
+
+    def test_a_new_high_between_two_samples_still_counts(self):
+        marks = iter([500, 800, 800])  # before the step, then after it
+        entry = {}
+        with patch.multiple(measure, process_memory=lambda: 300, high_water=lambda: next(marks)), \
+                measure.measured(entry):
+            pass
+        self.assertEqual(entry["peak_memory_bytes"], 800)
 
     def test_a_figure_that_cannot_be_read_says_why_and_is_never_zero(self):
         def unreadable():
