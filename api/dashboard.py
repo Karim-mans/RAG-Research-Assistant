@@ -217,7 +217,7 @@ def ingestion(runs: list[dict]) -> dict:
     started = [run for run in runs if run["started_at"]]
     failures = [run for run in reversed(runs) if run["status"] != "succeeded"]
     return {"last": started[-1] if started else None, "failures": failures[:RECENT_FAILURES],
-            "runs": measured[:MEASURED_RUNS]}
+            "measured_runs": measured[:MEASURED_RUNS]}
 
 
 def utc_today() -> str:

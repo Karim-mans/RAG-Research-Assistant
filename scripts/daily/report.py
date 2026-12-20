@@ -1,8 +1,7 @@
 """After each daily run: send an alert email if it did not succeed, and record it for the dashboard.
 
 Any status other than succeeded alerts, read from the run's record rather than the exit status: failed, capped,
-busy (another run held the archive, so this one did not happen), interrupted (it crashed or was killed outside a
-step) and any status added later, such as blocked. The email names the step that stopped the run, the reason
+busy (another run held the archive, so this one did not happen), interrupted (it crashed or was stopped partway) and any status added later, such as blocked. The email names the step that stopped the run, the reason
 and when the run started.
 
 A sender is anything with send(subject, body). On the server the run sits in a container that cannot reach AWS, so it
@@ -11,7 +10,7 @@ writes the alert to a file (AlertFile) and the server's script emails it through
 
 Every run, successful or not, is written to the dashboard's event store (spec 5) as a row of its own table,
 ingestion_runs, beside the question events and never in them; the archive is not touched. A run still going has a row
-with no end, rewritten as each step starts: all that is left of it if it is killed. Neither the alert nor the
+with no end, rewritten as each step starts: all that is left of it if it is killed, which leaves this module no chance to alert (daily.sh emails that). Neither the alert nor the
 row can change the run's outcome: a failure of either is reported on standard error and the other still happens.
 """
 
@@ -21,6 +20,8 @@ from pathlib import Path
 import sqlite3
 import sys
 from typing import Protocol
+
+from scripts.daily.measure import MEASUREMENTS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ingestion_runs (
@@ -41,7 +42,6 @@ CREATE TABLE IF NOT EXISTS ingestion_runs (
 )
 """
 JSON_COLUMNS = ("added", "measurements", "coverage")
-MEASURED = ("step", "outcome", "seconds", "peak_memory_bytes", "peak_swap_bytes", "least_free_bytes", "unread")
 
 
 class Sender(Protocol):
@@ -115,7 +115,7 @@ def alert(record):
 def measurements(record):
     """What each step took, without the rest of its entry."""
     return {"machine": record.get("machine"),
-            "steps": [{key: entry[key] for key in MEASURED if key in entry} for entry in record.get("steps", [])]}
+            "steps": [{key: entry[key] for key in ("step", "outcome", *MEASUREMENTS) if key in entry} for entry in record.get("steps", [])]}
 
 
 def row(record):

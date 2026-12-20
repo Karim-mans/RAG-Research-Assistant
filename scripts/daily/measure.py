@@ -19,6 +19,8 @@ import psutil
 
 SAMPLE_SECONDS = 0.5
 LINUX = sys.platform == "linux"
+# What `measured` adds to a step's entry.
+MEASUREMENTS = ("seconds", "peak_memory_bytes", "peak_swap_bytes", "least_free_bytes", "unread")
 
 
 class NotReported(Exception):
@@ -70,8 +72,8 @@ class Sampler:
         self.stop = Event()
 
     def sample(self):
-        for name, read, worst in (("peak_memory_bytes", process_memory, max), ("peak_swap_bytes", process_swap, max),
-                                  ("least_free_bytes", machine_free, min)):
+        for name, read, pick in (("peak_memory_bytes", process_memory, max), ("peak_swap_bytes", process_swap, max),
+                                 ("least_free_bytes", machine_free, min)):
             try:
                 value = read()
             except NotReported as error:
@@ -79,7 +81,7 @@ class Sampler:
             except Exception as error:
                 self.unread[name] = f"{type(error).__name__}: {error}"
             else:
-                self.worst[name] = worst(value, self.worst.get(name, value))
+                self.worst[name] = pick(value, self.worst.get(name, value))
 
     def keep_sampling(self):
         while not self.stop.wait(SAMPLE_SECONDS):
@@ -94,7 +96,7 @@ class Sampler:
 def measured(entry):
     """Add to a step's entry how long the block took and its figures, also when the block raises."""
     sampler, thread = Sampler(), None
-    started, record = perf_counter(), high_water()
+    started, high_before = perf_counter(), high_water()
     sampler.sample()
     try:
         thread = Thread(target=sampler.keep_sampling, daemon=True)
@@ -108,7 +110,7 @@ def measured(entry):
         if thread:
             thread.join()
         sampler.sample()
-        if high_water() > record:
+        if high_water() > high_before:
             sampler.worst["peak_memory_bytes"] = max(high_water(), sampler.worst.get("peak_memory_bytes", 0))
         entry["seconds"] = round(perf_counter() - started, 2)
         entry.update(sampler.figures())

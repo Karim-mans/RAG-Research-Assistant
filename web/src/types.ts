@@ -189,7 +189,7 @@ export type Dashboard = {
   speed: { overall: Waits; steps: Record<string, Waits> };
   service: Service;
   routing: Routing;
-  ingestion: { last: IngestionRun | null; failures: IngestionRun[]; runs: MeasuredRun[] };
+  ingestion: { last: IngestionRun | null; failures: IngestionRun[]; measured_runs: MeasuredRun[] };
   // Today's spend as the cap counts it (the gateway's when it is on); null when it cannot be read, which caps.
   spend_cap: { day: string; cap_usd: number; spent_usd: number | null; reached: boolean };
   feedback: FeedbackReview[];

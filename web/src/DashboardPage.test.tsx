@@ -39,7 +39,7 @@ const figures = {
                  ended_at: "2026-12-12T03:01:00+00:00", status: "failed", step: "collect",
                  reason: "RuntimeError: Collecting bls failed: HTTPError: 503", documents_added: 0,
                  passages_embedded: null, spend_usd: null, added: {} }],
-    runs: [
+    measured_runs: [
       { version: "daily-20261214T030000Z", started_at: "2026-12-14T03:00:00+00:00", status: "succeeded",
         machine: { memory_bytes: 2e9, swap_bytes: 4.2e9 },
         steps: [
@@ -241,7 +241,7 @@ test("shows the last ingestion run, what it added per source, and recent failure
 });
 
 test("says when no ingestion run has been recorded", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, ingestion: { last: null, failures: [], runs: [] } })));
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, ingestion: { last: null, failures: [], measured_runs: [] } })));
   render(<DashboardPage />);
   await signIn();
   expect(await screen.findByText("No ingestion run recorded yet.")).toBeInTheDocument();
@@ -267,7 +267,7 @@ test("shows what each nightly step took in the last runs, side by side", async (
 });
 
 test("shows no step tables before a run has been measured", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, ingestion: { ...figures.ingestion, runs: [] } })));
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, ingestion: { ...figures.ingestion, measured_runs: [] } })));
   render(<DashboardPage />);
   await signIn();
   await screen.findByRole("table", { name: "Last ingestion run" });

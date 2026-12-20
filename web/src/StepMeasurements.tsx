@@ -43,7 +43,7 @@ export function StepMeasurements({ runs }: { runs: MeasuredRun[] }) {
     <>
       <h3>What each step took (runs by start time, UTC)</h3>
       {TABLES.map(({ name, figure, show, limit }) => (
-        <table key={name} aria-label={name}>
+        <table key={name} aria-label={name} className="measurements">
           <caption>{name}</caption>
           <thead>
             <tr><th>Step</th>{runs.map((run, column) => <th key={column}>{heading(run)}</th>)}</tr>

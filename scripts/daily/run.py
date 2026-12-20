@@ -381,6 +381,28 @@ def take_archive(archive, record, sleep):
         lock.release()
 
 
+def run_step(step, entry):
+    """Run one step and put its outcome in its entry. Only what ends the whole run, such as Ctrl-C, is raised."""
+    try:
+        detail = step()
+    except CapReached as error:
+        entry.update(outcome="capped", error=str(error))
+    except (Exception, SystemExit) as error:  # summarizing exits when the archive lacks its table
+        entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
+                     where=traceback.format_exc(limit=-3).splitlines()[-8:])
+        if isinstance(error, CheckFailed):
+            entry["failed_check"] = error.check
+    except BaseException as error:
+        entry["error"] = f"{type(error).__name__}: {error}"
+        raise
+    else:
+        if isinstance(detail, Partial):
+            entry.update(outcome="partial", detail=detail.detail, error=detail.error)
+        else:
+            entry.update(outcome="ok", detail=detail)
+            del entry["error"]
+
+
 def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
     """Run every step in order, stopping at the first failure or at the spend cap, and save the record.
 
@@ -396,7 +418,7 @@ def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
         with take_archive(steps.paths.archive, record, sleep):
             # Read once the archive is held, so a run that ended just before this one is counted.
             steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today))
-            failed = capped = partial = False
+            failed = False
             for name in STEPS:
                 if failed:
                     record["steps"].append({"step": name, "outcome": "not run"})
@@ -406,27 +428,11 @@ def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
                 record["steps"].append(entry)
                 save_progress(steps, record, on_step)
                 with measured(entry):
-                    try:
-                        detail = getattr(steps, name)()
-                        if isinstance(detail, Partial):
-                            partial = True
-                            entry.update(outcome="partial", detail=detail.detail, error=detail.error)
-                        else:
-                            entry.update(outcome="ok", detail=detail)
-                            del entry["error"]
-                    except CapReached as error:
-                        failed = capped = True
-                        entry.update(outcome="capped", error=str(error))
-                    except (Exception, SystemExit) as error:  # summarizing exits when the archive lacks its table
-                        failed = True
-                        entry.update(outcome="failed", error=f"{type(error).__name__}: {error}",
-                                     where=traceback.format_exc(limit=-3).splitlines()[-8:])
-                        if isinstance(error, CheckFailed):
-                            entry["failed_check"] = error.check
-                    except BaseException as error:
-                        entry["error"] = f"{type(error).__name__}: {error}"
-                        raise
-            record["status"] = "capped" if capped else "failed" if failed else "partial" if partial else "succeeded"
+                    run_step(getattr(steps, name), entry)
+                failed = entry["outcome"] in ("failed", "capped")
+            outcomes = [entry["outcome"] for entry in record["steps"]]
+            record["status"] = next((status for status in ("capped", "failed", "partial") if status in outcomes),
+                                    "succeeded")
             if not failed:
                 record["coverage"] = steps.coverage
     except StaleCheckout as error:
@@ -464,6 +470,6 @@ def write_record(steps, record):
     steps.paths.records.mkdir(parents=True, exist_ok=True)
     path = steps.paths.records / f"{steps.version}.json"
     # Renamed into place: a run killed while writing leaves its previous record whole.
-    partial = path.with_suffix(".partial")
-    partial.write_text(json.dumps(record, indent=2, default=str))
-    partial.replace(path)
+    unfinished = path.with_suffix(".partial")
+    unfinished.write_text(json.dumps(record, indent=2, default=str))
+    unfinished.replace(path)

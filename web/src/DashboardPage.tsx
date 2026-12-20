@@ -242,7 +242,7 @@ export function DashboardPage() {
               </tbody>
             </table>
           )}
-          {figures.ingestion.runs.length > 0 && <StepMeasurements runs={figures.ingestion.runs} />}
+          {figures.ingestion.measured_runs.length > 0 && <StepMeasurements runs={figures.ingestion.measured_runs} />}
           <h2>MCP server</h2>
           {figures.mcp.days.length === 0 ? <p>No MCP calls recorded yet.</p> : (
             <table aria-label="MCP calls per day">
