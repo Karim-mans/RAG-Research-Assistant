@@ -5,21 +5,23 @@
    gate, as `python -m scripts.ingestion SOURCE --server` does; a missed day is caught up by the next run, and a
    failed collection does not advance its checkpoint. A source that fails is recorded and the others carry on; the
    step fails only if every source does;
-3. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
+3. headlines: the feeds of the outlets Karim switched on, for the topic pages' strip (`scripts/headlines`). They are kept
+   apart from the archive and published at once. A feed that fails is a notice;
+4. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
-4. export, 5. keywords, 6. embed (paid, new or changed passages only), 7. public_index: as `python -m
+5. export, 6. keywords, 7. embed (paid, new or changed passages only), 8. public_index: as `python -m
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public. The export stops the
    run before anything is embedded if the corpus grew far more than a release explains (`growth.py`);
-8. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
+9. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
    text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`), and its
    vector search reaches a sample of its passages (`vector_search.py`);
-9. forecasts: stage the checked Explorer files and the daily public document list under the same spend cap. If the
+10. forecasts: stage the checked Explorer files and the daily public document list under the same spend cap. If the
    Explorer files cannot be built (a workbook fails its checks, a search fails or the cap is reached), the served
    bundle's files are staged again instead, so the index still switches;
-10. explanations: prepare the explanations the largest Latest changes cards open, under their own cap per edition
+11. explanations: prepare the explanations the largest Latest changes cards open, under their own cap per edition
    (`explanations.py`). One that fails, or a cap that is reached, leaves its card without one; the index still
    switches;
-11. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+12. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest. The pages' files are then published for the web server
    (`scripts.deploy.publish`); the start of the site that follows every run does so again, so a copy that fails or
    is killed here is finished there.
@@ -29,7 +31,7 @@ it is not sent, and the run stops there as capped, like a failure. The record ke
 
 A run in which a source, the Explorer files or an explanation failed, or vector search lost one or two sampled passages, but the
 new index was served ends as partial, which alerts like a failure. One whose corpus grew enough to be worth a look succeeds, and
-emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
+emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served but the headlines, so a failed run leaves the
 previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
 failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
 outcome, time and memory (`measure.py`), what was added and, for a successful run, each publisher's coverage dates.
@@ -58,7 +60,8 @@ from scripts.daily.measure import machine, measured
 from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
-from scripts.deploy.publish import publish
+from scripts.deploy.publish import publish, publish_lock
+from scripts.headlines import feeds, strip
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
@@ -80,7 +83,7 @@ DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_data
 # indexes again, but not the release text (docs/ingestion.md). `--sources bls` collects it by hand.
 PAUSED_SOURCES = ("bls",)
 SUMMARIZED = ("eia_news",)
-STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
+STEPS = ("backup", "collect", "headlines", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "switch")
 KEEP_BACKUPS = 7
 EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
@@ -165,6 +168,7 @@ class Steps:
         self.added = {}
         self.coverage = None  # set once the new index is served
         self._chroma = None
+        self.read_feed = feeds.read  # tests answer in the outlets' place
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
@@ -201,6 +205,27 @@ class Steps:
         if len(failed) == len(self.sources):
             raise RuntimeError(reason)
         return Partial(self.added, reason)
+
+    def headlines(self):
+        """Read the outlets Karim switched on and publish their headlines. They rest on no later step, so a night that
+        fails after this one still refreshes them, and nothing that goes wrong here stops the run."""
+        if not self.paths.public:
+            return {"skipped": "no public folder"}
+        root, detail = self.paths.bundle_root, {}
+        try:
+            on = [outlet for outlet in strip.outlets(self.registry) if outlet in strip.switched_on(root)]
+            found, failed = strip.refresh(on, timestamp(), read=self.read_feed, registry=self.registry)
+            detail = {"read": {outlet: len(each["headlines"]) for outlet, each in found.items()}} if on else \
+                {"skipped": "no outlet is switched on"}
+            if failed:
+                detail["notice"] = ("Headlines not read, so the last ones stay until they are three days old: "
+                                    + "; ".join(f"{outlet} ({error})" for outlet, error in failed.items()) + ".")
+            with publish_lock(root):
+                strip.save(root, found)
+                strip.publish(root, self.paths.public, registry=self.registry)
+        except Exception as error:
+            detail["notice"] = f"The headlines were not updated ({type(error).__name__}: {error})."
+        return detail
 
     def summarize(self):
         if self.summary_client is None:

@@ -22,6 +22,9 @@
 #   deploy/aws/site.sh explanations-on let the nightly run prepare the Latest changes cards' explanations (paid, at
 #                                      most $0.25 per outlook edition); off until this is run
 #   deploy/aws/site.sh explanations-off stop preparing them; the rest of the nightly run is unchanged
+#   deploy/aws/site.sh headlines on|off|status [ID...]
+#                                      have the next nightly run read another outlet's headlines for the topic pages, take
+#                                      them down at once, or list the outlets with their IDs. None is on to begin with
 #   deploy/aws/site.sh series off|on|status [ID...]
 #                                      take data series off every page at once, put them back, or list them with their
 #                                      IDs; nothing restarts, and the decision holds until it is changed here
@@ -413,6 +416,12 @@ series() {  # series off|on|status [ID...]: see deploy/aws/server/series.sh
   on_server "Data series $*" "bash /opt/rag/server/series.sh $*"
 }
 
+headlines() {  # headlines on|off|status [ID...]: the same script, for the outlets of the headline strip
+  [[ "${1:-}" =~ ^(off|on|status)$ ]] || { echo "Usage: site.sh headlines on|off|status [ID...]" >&2; exit 2; }
+  [[ "$*" =~ ^[A-Za-z0-9_\ ]+$ ]] || { echo "An outlet ID has only letters, digits and underscores." >&2; exit 2; }
+  on_server "Headlines $*" "bash /opt/rag/server/series.sh headlines $*"
+}
+
 news_trial() {  # news_trial [plan|report]: neither asks GDELT anything.
   [[ "${1:-report}" =~ ^(plan|report)$ ]] || { echo "Choose plan or report." >&2; exit 2; }
   on_server "News-attention trial" "bash /opt/rag/server/news-trial.sh ${1:-report}"
@@ -436,6 +445,7 @@ case "${1:-}" in
   daily-run) load_outputs; shift; daily_run "$@" ;;
   daily-test-failure) load_outputs; daily_test_failure ;;
   series) load_outputs; shift; series "$@" ;;
+  headlines) load_outputs; shift; headlines "$@" ;;
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;
