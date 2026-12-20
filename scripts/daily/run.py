@@ -318,7 +318,8 @@ class Steps:
             try:
                 detail["published_files"] = len(publish(root, self.paths.public, registry=self.registry))
             except Exception as error:
-                detail["not_published"] = f"{type(error).__name__}: {error}"
+                detail["notice"] = ("The pages' files were not published; the next start of the site publishes them "
+                                    f"({type(error).__name__}: {error}).")
         return detail
 
 

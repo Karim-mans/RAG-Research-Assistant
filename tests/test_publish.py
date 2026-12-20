@@ -1,6 +1,7 @@
 """The publish step: the served bundle's public files, and nothing else, under a version of their own that one small
 pointer names, so a page that is open through a switch, a rollback or a killed run never mixes two publications."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -8,8 +9,11 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
+
+from filelock import FileLock
 
 from scripts.deploy import bundle
 from scripts.deploy.cli import main
@@ -199,6 +203,27 @@ class FailureTests(PublishTest):
         (self.forecasts / POINTER).write_text("")
         self.assertEqual(self.publish(), one)
         self.assertEqual(self.files(), {"index.json": "one index.json"})
+
+    def test_a_pointer_that_cannot_be_read_gives_every_publication_its_48_hours_again(self):
+        self.serve("one", {"index.json"})
+        one = self.publish()
+        self.superseded(one, 500)  # served for weeks
+        (self.forecasts / POINTER).write_text("")
+        self.serve("two", {"index.json"})
+        two = self.publish()
+        self.assertEqual(self.versions(), {one, two})
+
+    def test_a_publish_that_waited_for_another_publishes_the_bundle_served_by_then(self):
+        self.serve("one", {"index.json"})
+        self.install("two", {"index.json"})
+        lock = FileLock(str(self.root / ".publish.lock"))
+        with ThreadPoolExecutor(1) as other:
+            with lock:
+                waiting = other.submit(publish, self.root, self.public)
+                time.sleep(0.2)
+                bundle.switch(self.root, "two")
+            waiting.result(timeout=20)
+        self.assertEqual(self.files(), {"index.json": "two index.json"})
 
     def killed_at(self, step):
         """Switch to bundle two and publish it in a process that dies, with no cleanup, just before its step-th

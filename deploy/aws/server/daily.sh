@@ -21,10 +21,6 @@ parameter() {  # As in start.sh: one parameter under the prefix, SecureStrings d
   aws ssm get-parameter --name "$RAG_PARAMETERS/$1" --with-decryption --query Parameter.Value --output text
 }
 
-put_parameter() {  # put_parameter NAME VALUE, a plain String.
-  aws ssm put-parameter --name "$RAG_PARAMETERS/$1" --type String --overwrite --value "$2" >/dev/null
-}
-
 topic=$(aws ssm get-parameter --name "$RAG_PARAMETERS/alert-topic" --query Parameter.Value --output text)
 email() {  # email SUBJECT FILE: SNS subjects are at most 100 characters.
   aws sns publish --topic-arn "$topic" --subject "${1:0:99}" --message "file://$2" >/dev/null \
@@ -90,13 +86,7 @@ restore() {  # Whatever happened, the site comes back, started as at every boot 
   set +e  # a failed step here must not stop the restart at the end
   swapoff "$swap"
   # start.sh serves the bundle the parameter names, so a bundle the run switched to is recorded there first.
-  local served named
-  served=$(basename "$(readlink "$data/index/current" || echo none)")
-  named=$(parameter bundle-version)
-  if [ -n "$named" ] && [ "$served" != none ] && [ "$served" != "$named" ]; then
-    put_parameter previous-bundle-version "$named" && put_parameter bundle-version "$served" \
-      || echo "Could not record bundle $served as served: the next start would switch back to $named." >&2
-  fi
+  bash "$here/record-bundle.sh" "$data" || echo "Could not record the bundle served; the next start tries again." >&2
   # Still counted healthy while the index loads (minutes), else the nightly restart would raise the down alarm.
   echo "$$ restarting" > "$pid_file"
   systemctl restart rag-assistant
@@ -106,6 +96,8 @@ restore() {  # Whatever happened, the site comes back, started as at every boot 
 }
 trap restore EXIT
 
+bash "$here/record-bundle.sh" "$data" --run-starts \
+  || echo "Could not note the bundle named now: if this run is killed, the next start goes back to it." >&2
 mkdir -p "$data/public"
 echo "$back" > "$paused"
 docker compose stop api

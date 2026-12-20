@@ -88,7 +88,7 @@ class TemplateTests(unittest.TestCase):
         prefix = "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}"
         self.assertEqual(statement["Resource"], [f"{prefix}/bundle-version", f"{prefix}/previous-bundle-version"])
         # Otherwise the next start (start.sh) would switch back to the bundle the parameter names.
-        self.assertIn("put_parameter bundle-version", (DEPLOY / "server" / "daily.sh").read_text())
+        self.assertIn("put_parameter bundle-version", (DEPLOY / "server" / "record-bundle.sh").read_text())
 
     def test_the_server_may_read_the_vector_store_uploaded_for_the_daily_run(self):
         (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"]) if _actions(s) == ["s3:GetObject"]]

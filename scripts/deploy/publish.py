@@ -45,9 +45,10 @@ def publish(root, public, *, registry=REGISTRY):
     bundle without forecast files gives an empty publication, as does a registry that no longer lets the outlook's
     publisher on the public index.
     """
-    source, forecasts = bundle.served(root).archive.parent / FORECASTS, Path(public) / FORECASTS
-    forecasts.mkdir(parents=True, exist_ok=True)
+    forecasts = Path(public) / FORECASTS
     with FileLock(str(Path(root) / ".publish.lock")):
+        source = bundle.served(root).archive.parent / FORECASTS  # read here: it can change while this waits
+        forecasts.mkdir(parents=True, exist_ok=True)
         for leftover in forecasts.glob(".*"):  # from a publish that was killed
             _delete(leftover)
         names = []
@@ -95,15 +96,18 @@ def _point(forecasts, version):
     served = pointer["version"]
     if served == version:
         return
-    if served and (forecasts / served).is_dir():
-        os.utime(forecasts / served)  # its 48 hours count from now
+    for path in forecasts.iterdir():
+        # Its 48 hours count from now. If the pointer cannot say which it was, every publication's do.
+        if path.is_dir() and path.name == (served or path.name):
+            os.utime(path)
     staged = forecasts / ".pointer"
     staged.write_text(json.dumps({"version": version, "previous": served}))
     os.replace(staged, forecasts / POINTER)
 
 
 def _prune(forecasts):
-    """Delete what is neither current nor previous once nobody can have needed it for 48 hours."""
+    """Delete what is neither current nor previous once nobody can have needed it for 48 hours. That includes the files
+    of a release from before there were versions, which its web server reads until a deploy has replaced it."""
     keep = {POINTER, *pointed(forecasts.parent).values()}
     for path in list(forecasts.iterdir()):
         if path.name not in keep and path.stat().st_mtime < time.time() - KEPT_SECONDS:

@@ -49,7 +49,7 @@ def main(argv=None):
     for action in (install, switch, rollback, status, prune, publishing):
         action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
     for action in (install, switch, rollback, publishing):
-        action.add_argument("--public", type=Path, default=os.getenv("RAG_API_PUBLIC_DIR") or None,
+        action.add_argument("--public", type=Path,
                             help="Folder the web server hands out (default: RAG_API_PUBLIC_DIR)")
     for action in (pack, install, switch, rollback, publishing):
         action.add_argument("--registry", type=Path, default=REGISTRY,
@@ -57,7 +57,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     load_dotenv(ROOT / ".env")
-    if args.action == "publish" and not args.public:
+    public = getattr(args, "public", None) or os.getenv("RAG_API_PUBLIC_DIR")
+    if args.action == "publish" and not public:
         parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
     if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
         parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")
@@ -83,8 +84,8 @@ def main(argv=None):
             print(f"Deleted {', '.join(removed)}." if removed else "Nothing to delete.")
         elif args.action == "status":
             print("\n".join(f"{name}: {version or 'none'}" for name, version in bundle.status(args.root).items()))
-        if args.action in ("install", "switch", "rollback", "publish") and args.public:
-            names = publish(args.root, args.public, registry=args.registry)
+        if args.action in ("install", "switch", "rollback", "publish") and public:
+            names = publish(args.root, public, registry=args.registry)
             print(f"Published {len(names)} files of {bundle.status(args.root)['current']}.")
     except bundle.BundleError as error:
         parser.exit(1, f"{error}\n")

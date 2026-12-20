@@ -218,6 +218,8 @@ class DailyRunTest(unittest.TestCase):
         card, = forecast_file(self.api(), cards).json()["cards"]
         self.assertEqual(card["percent"], 50)
         self.assertTrue(card["new_today"])
+        site = self.api()
+        self.assertEqual(site.head(forecast_address(site, cards)).status_code, 200)
         self.assertEqual(client.get(cards_url).json()["cards"], [])
         self.assertEqual(client.get(url).content, original.content)
         self.assertEqual(rank.call_count, 2)  # unchanged report reused across the retry
@@ -416,7 +418,7 @@ class DailyRunTest(unittest.TestCase):
         with patch.object(daily, "publish", side_effect=OSError("no disk space")):
             record = self.run_daily(date(2026, 12, 15))
         self.assertEqual(record["status"], "succeeded")
-        self.assertIn("no disk space", step(record, "switch")["detail"]["not_published"])
+        self.assertIn("no disk space", step(record, "switch")["detail"]["notice"])
         self.assertEqual(bundle.status(self.paths.bundle_root)["current"], record["version"])
         self.assertEqual(forecast_address(self.api(), "documents.json"), before)
         publish(self.paths.bundle_root, self.paths.public)  # as every start of the site does

@@ -185,7 +185,7 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
   ```
   The next nightly run rebuilds the corpus and indexes from it.
 - **Disk.** At its peak a run needs about 24 GB on the data disk (vector store about 6 GB, corpus and keyword index about 2.4 GB, 7 archive copies about 3 GB, 2 GB of swap, two installed index bundles and the run's new one), so the disk is 40 GB (Karim, 2026-12-15: about $1.60 a month more than 20 GB).
-- **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before.
+- **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before. If the run is killed before it can do that, the next start does it (`deploy/aws/server/record-bundle.sh`).
 
 **Your steps, once the public index is live:**
 

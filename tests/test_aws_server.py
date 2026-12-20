@@ -114,5 +114,81 @@ class DailyRunGuardTests(unittest.TestCase):
         self.assertEqual(self.run_bash("-c", self.restart_command()).returncode, 75)
 
 
+class RecordBundleTests(unittest.TestCase):
+    """deploy/aws/server/record-bundle.sh, which the end of a nightly run and every start call: the bundle a run
+    switched to becomes the one to serve, even when the run was killed before it could say so."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "bin").mkdir()
+        (self.root / "index").mkdir()
+        aws = self.root / "bin" / "aws"
+        aws.write_text('''#!/bin/bash
+name=$(sed -n 's/.*--name \\/rag\\/\\([^ ]*\\).*/\\1/p' <<< "$*")
+case "$2" in
+  get-parameter) cat "$FAKE/$name" ;;
+  put-parameter) [ ! -e "$FAKE/refuse" ] && echo "${@: -1}" > "$FAKE/$name" ;;
+esac
+''')
+        aws.chmod(0o755)
+        self.put("bundle-version", "one")
+
+    def put(self, name, value):
+        (self.root / name).write_text(value + "\n")
+
+    def named(self, name="bundle-version"):
+        path = self.root / name
+        return path.read_text().strip() if path.exists() else None
+
+    def serve(self, bundle):
+        (self.root / "index" / "current").unlink(missing_ok=True)
+        (self.root / "index" / "current").symlink_to(f"bundles/{bundle}")
+
+    def record(self, *args):
+        env = {**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.root),
+               "RAG_PARAMETERS": "/rag"}
+        return subprocess.run(["bash", str(SERVER / "record-bundle.sh"), str(self.root), *args], env=env,
+                              capture_output=True, text=True, timeout=60, check=False)
+
+    def test_the_bundle_a_killed_run_switched_to_is_recorded_by_the_next_start(self):
+        self.serve("one")
+        self.assertEqual(self.record("--run-starts").returncode, 0)
+        self.serve("two")  # and then the run is killed
+        self.assertEqual(self.record().returncode, 0)
+        self.assertEqual((self.named(), self.named("previous-bundle-version")), ("two", "one"))
+
+    def test_a_start_with_no_run_before_it_serves_what_was_asked_for(self):
+        self.serve("one")
+        self.put("bundle-version", "two")  # a new bundle or a rollback from the Mac
+        self.assertEqual(self.record().returncode, 0)
+        self.assertEqual((self.named(), self.named("previous-bundle-version")), ("two", None))
+
+    def test_a_bundle_asked_for_after_the_run_was_killed_wins(self):
+        self.serve("one")
+        self.record("--run-starts")
+        self.serve("two")
+        self.put("bundle-version", "three")
+        self.record()
+        self.assertEqual(self.named(), "three")
+        self.put("bundle-version", "one")  # and later choices are not held against the old run
+        self.record()
+        self.assertEqual(self.named(), "one")
+
+    def test_a_record_that_fails_is_tried_again_by_the_next_start(self):
+        self.serve("one")
+        self.record("--run-starts")
+        self.serve("two")
+        (self.root / "refuse").touch()
+        self.assertNotEqual(self.record().returncode, 0)
+        (self.root / "refuse").unlink()
+        self.assertEqual(self.record().returncode, 0)
+        self.assertEqual(self.named(), "two")
+
+    def test_the_start_records_before_it_reads_which_bundle_to_serve_and_the_run_notes_it_before_it_begins(self):
+        start, daily = ((SERVER / name).read_text() for name in ("start.sh", "daily.sh"))
+        self.assertLess(start.index("record-bundle.sh"), start.index("bundle_version=$(parameter bundle-version)"))
+        self.assertLess(daily.index("record-bundle.sh\" \"$data\" --run-starts"), daily.index("docker compose run"))
+
+
 if __name__ == "__main__":
     unittest.main()

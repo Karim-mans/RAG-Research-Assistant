@@ -33,6 +33,8 @@ parameter() {  # The value of one parameter under the prefix; SecureStrings are 
 }
 
 image_tag=$(parameter image-tag)
+# A nightly run killed after its switch could not record the bundle it switched to; it is recorded here.
+bash "$here/record-bundle.sh" "$data"
 bundle_version=$(parameter bundle-version)
 OPENAI_API_KEY=$(parameter openai-api-key)
 COHERE_API_KEY=$(parameter cohere-api-key)

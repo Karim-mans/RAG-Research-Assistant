@@ -27,8 +27,8 @@ class Outdated(Exception):
 
 
 class ServedForecasts:
-    def __init__(self, directory):
-        self.directory = directory  # a function giving the folder served now, or None
+    def __init__(self, served_directory):
+        self.served_directory = served_directory  # a function: the folder served now, or None
         self.lock = threading.Lock()
         self.kept = {}  # series file name -> (its size and modification time, its summary)
 
@@ -52,7 +52,7 @@ class ServedForecasts:
 
     def summary(self, series_id):
         # One version for both files, whatever is published between reading them.
-        directory = self.directory()
+        directory = self.served_directory()
         if not directory:
             raise NotInvestigable(NOT_SERVED)
         try:

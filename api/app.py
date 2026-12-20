@@ -189,8 +189,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     published = None
     if settings.bundle_root and "eia_steo" in index.publishers:
         published = PublishedFiles(settings.public_dir, index.chroma.parent)
-    forecast_dir = published.directory if published else lambda: None
-    served_forecasts = ServedForecasts(forecast_dir)
+    served_directory = published.directory if published else lambda: None
+    served_forecasts = ServedForecasts(served_directory)
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
                                archive_reading(mcp_index), lambda *call: mcp_call(*call))
@@ -364,7 +364,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.get("/api/investigations")
     def investigations():
         """Whether a forecast change can be investigated here, which the pages ask before they offer it."""
-        directory = forecast_dir()
+        directory = served_directory()
         return {"available": directory is not None and (directory / "index.json").is_file()}
 
     @app.post("/api/investigations", status_code=202)
@@ -661,7 +661,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     if published:
         mount_forecasts(app, published)
-    forecast_dates = forecast_freshness(forecast_dir())
+    forecast_dates = forecast_freshness(served_directory())
 
     @app.get("/api/sources")
     def list_sources():

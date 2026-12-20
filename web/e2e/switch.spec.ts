@@ -1,9 +1,9 @@
 // Pages that are open while the nightly run switches the data, while it is rolled back, or after their version was removed.
-// The fake site (tests/fake_site.py) publishes as the server does; every name and date of its second release says "next
-// release" or May, so a page that mixed two releases would show it.
+// The fake site (tests/fake_site.py) publishes as the server does; every name and date of its second publication says "next
+// publication" or May, so a page that mixed two publications would show it.
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
-const NEXT = /next release/;
+const NEXT = /next publication/;
 
 async function site(request: APIRequestContext, action: string) {
   expect((await request.post(`/api/fake/${action}`)).ok()).toBe(true);
@@ -41,7 +41,7 @@ async function hold(page: Page, name: string) {
 test.beforeEach(({ request }) => site(request, "switch/fixture"));
 test.afterAll(({ request }) => site(request, "switch/fixture"));
 
-test("a page opened before a switch changes series and edition in its own release, and a new page shows the next", async ({ page, request }) => {
+test("a page opened before a switch changes series and edition in its own publication, and a new page shows the next", async ({ page, request }) => {
   const seen = watch(page);
   await page.goto("/forecasts?series=NGHHUUS&edition=2026-04");
   await expect(chart(page, /^April 2026 edition, Henry Hub/)).toBeVisible();
@@ -54,11 +54,11 @@ test("a page opened before a switch changes series and edition in its own releas
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(seen.versions.size).toBe(1);
   await page.reload();
-  await expect(chart(page, /^February 2026 edition, Brent.*next release/)).toBeVisible();
+  await expect(chart(page, /^February 2026 edition, Brent.*next publication/)).toBeVisible();
   expect(seen.problems).toEqual([]);
 });
 
-test("files requested while the pointer changes all come from one release", async ({ page, request }) => {
+test("files requested while the pointer changes all come from one publication", async ({ page, request }) => {
   const seen = watch(page);
   const documents = await hold(page, "documents.json");
   await page.goto("/latest");
@@ -93,12 +93,12 @@ test("files requested while the pointer changes all come from one release", asyn
   expect(seen.problems).toEqual([]);
 });
 
-test("pages open through a rollback keep their release, and a new page shows the one before", async ({ page, context, request }) => {
+test("pages open through a rollback keep their publication, and a new page shows the one before", async ({ page, context, request }) => {
   await site(request, "switch/next");
   const latest = await context.newPage();
   const seen = [watch(page), watch(latest)];
   await page.goto("/forecasts?series=NGHHUUS");
-  await expect(chart(page, /Henry Hub.*next release/)).toBeVisible();
+  await expect(chart(page, /Henry Hub.*next publication/)).toBeVisible();
   const cards = await hold(latest, "cards.json");
   await latest.goto("/latest");
   await cards.requested;
@@ -107,7 +107,7 @@ test("pages open through a rollback keep their release, and a new page shows the
   await expect(latest.locator(".move").first()).toContainText(NEXT);
   await expect(latest.getByText("Collected 8 May 2026")).toBeVisible();
   await chooseBrent(page);
-  await expect(chart(page, /Brent.*next release/)).toBeVisible();
+  await expect(chart(page, /Brent.*next publication/)).toBeVisible();
   for (const { versions, problems } of seen) {
     expect(versions.size).toBe(1);
     expect(problems).toEqual([]);
@@ -117,7 +117,7 @@ test("pages open through a rollback keep their release, and a new page shows the
   await expect(page.getByRole("main")).not.toContainText(NEXT);
 });
 
-test("a page whose release was removed starts again from the current one, without an error", async ({ page, context, request }) => {
+test("a page whose publication was removed starts again from the current one, without an error", async ({ page, context, request }) => {
   const latest = await context.newPage();
   const seen = [watch(page), watch(latest)];
   await page.goto("/forecasts?series=NGHHUUS&edition=2026-02&from=2026&to=2026");
@@ -134,7 +134,7 @@ test("a page whose release was removed starts again from the current one, withou
   await expect(latest.locator(".move").first()).toContainText(NEXT);
   // The Explorer goes on at what the visitor had chosen.
   await chooseBrent(page);
-  await expect(chart(page, /^February 2026 edition, Brent.*next release/)).toBeVisible();
+  await expect(chart(page, /^February 2026 edition, Brent.*next publication/)).toBeVisible();
   await expect(page.getByLabel("From")).toHaveValue("2026");
   for (const open of [page, latest]) await expect(open.getByRole("alert")).toHaveCount(0);
   expect(seen.flatMap(({ problems }) => problems)).toEqual([]);

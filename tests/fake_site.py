@@ -8,7 +8,7 @@ the page has progress to show. Feedback is investigated by a fake investigator w
 One cited answer is on the shared list from the start. Runs and events go to a temporary folder, removed on exit.
 The Forecast Explorer's files are the frontend fixtures (web/src/forecast/fixtures), served at /api/forecasts/. The
 nightly step that prepares explanations has run on them with the same fake, so the first five cards open a saved one.
-A second release, "next", is installed beside them, and POST /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to
+A second bundle, "next", is installed beside them, and POST /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to
 the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts).
 """
 
@@ -74,11 +74,11 @@ def investigate(run_id, reason, *args, **kwargs):
 
 
 def install_next(bundles):
-    """Install, beside the fixture bundle, one whose files all say that they belong to the next release."""
+    """Install, beside the fixture bundle, one whose files all say that they belong to the next publication."""
     directory = bundles / "bundles" / "next"
     shutil.copytree((bundles / "current").resolve(), directory)
     for path in (directory / FORECASTS).iterdir():
-        text = re.sub(r'("(?:label|headline)": ?"[^"]+)"', r'\1, next release"', path.read_text())
+        text = re.sub(r'("(?:label|headline)": ?"[^"]+)"', r'\1, next publication"', path.read_text())
         path.write_text(text.replace('"collected_on": "2026-04-08"', '"collected_on": "2026-05-08"'))
     manifest = directory / "manifest.json"
     manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "version": "next"}))
