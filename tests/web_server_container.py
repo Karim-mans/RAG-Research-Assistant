@@ -72,6 +72,14 @@ class WebServer(unittest.TestCase):
         finally:
             connection.close()
 
+    def seen(self, path, reply):
+        """What the server answered, and whether the nightly run's mark was there: for a failure's message, so an
+        intermittent one says what it saw."""
+        status, headers, text = reply
+        return (f"{path}: {status}, Content-Type {headers.get('Content-Type')}, Cache-Control "
+                f"{headers.get('Cache-Control')}, mark {'present' if (self.public / 'paused').exists() else 'absent'}, "
+                f"body {text[:300]!r}")
+
     def nightly_run(self, returns="05:05 UTC"):
         """What daily.sh leaves in the public folder while it has stopped the API."""
         marker = self.public / "paused"
@@ -142,33 +150,38 @@ class WithoutApiTests(WebServer):
 
     def test_an_unreachable_api_is_an_error_outside_the_nightly_run(self):
         for path in ("/api/investigations", "/mcp"):
-            status, _, text = self.ask(path)
-            self.assertEqual(status, 502)
-            self.assertNotIn("paused", text)
+            reply = self.ask(path)
+            status, _, text = reply
+            self.assertEqual(status, 502, self.seen(path, reply))
+            self.assertNotIn("paused", text, self.seen(path, reply))
 
     def test_during_the_nightly_run_the_api_addresses_say_they_are_paused_and_until_when(self):
         self.nightly_run()
         for method, path in (("GET", "/api/answers"), ("GET", "/api/answers/some-id"), ("POST", "/api/questions"),
                              ("POST", "/api/investigations")):
-            status, headers, text = self.ask(path, method, "{}" if method == "POST" else None)
-            self.assertEqual(status, 503)
-            self.assertEqual(headers["Content-Type"], "application/json")
-            self.assertEqual(headers["Cache-Control"], "no-store")
+            answer = self.ask(path, method, "{}" if method == "POST" else None)
+            status, headers, text = answer
+            seen = self.seen(f"{method} {path}", answer)
+            self.assertEqual(status, 503, seen)
+            self.assertEqual(headers["Content-Type"], "application/json", seen)
+            self.assertEqual(headers["Cache-Control"], "no-store", seen)
             reply = json.loads(text)
-            self.assertEqual(reply["status"], "paused")
-            self.assertIn("nightly update", reply["message"])
-            self.assertIn("05:05 UTC", reply["message"])
+            self.assertEqual(reply["status"], "paused", seen)
+            self.assertIn("nightly update", reply["message"], seen)
+            self.assertIn("05:05 UTC", reply["message"], seen)
         self.assertEqual(self.ask("/ask")[0], 200)
 
     def test_an_mcp_caller_reads_the_same_message_as_a_json_rpc_error(self):
         self.nightly_run()
-        status, headers, text = self.ask("/mcp", "POST", '{"jsonrpc":"2.0","id":7,"method":"tools/list"}')
-        self.assertEqual((status, headers["Content-Type"]), (503, "application/json"))
+        answer = self.ask("/mcp", "POST", '{"jsonrpc":"2.0","id":7,"method":"tools/list"}')
+        status, headers, text = answer
+        seen = self.seen("POST /mcp", answer)
+        self.assertEqual((status, headers["Content-Type"]), (503, "application/json"), seen)
         reply = json.loads(text)
-        self.assertEqual((reply["jsonrpc"], reply["id"]), ("2.0", None))
-        self.assertIsInstance(reply["error"]["code"], int)
-        self.assertIn("paused for the nightly update", reply["error"]["message"])
-        self.assertIn("05:05 UTC", reply["error"]["message"])
+        self.assertEqual((reply["jsonrpc"], reply["id"]), ("2.0", None), seen)
+        self.assertIsInstance(reply["error"]["code"], int, seen)
+        self.assertIn("paused for the nightly update", reply["error"]["message"], seen)
+        self.assertIn("05:05 UTC", reply["error"]["message"], seen)
 
 
 class RunningApiTests(WebServer):
@@ -187,7 +200,8 @@ class RunningApiTests(WebServer):
 
     def test_the_apis_own_replies_pass_through(self):
         self.nightly_run()
-        self.assertEqual(self.ask("/api/health")[::2], (503, '{"status":"busy"}'))
+        reply = self.ask("/api/health")
+        self.assertEqual(reply[::2], (503, '{"status":"busy"}'), self.seen("/api/health", reply))
 
 
 if __name__ == "__main__":
