@@ -72,6 +72,15 @@ def citation_failure_run():
                     actual_answer="The model could not produce verifiable citations for this answer.")
 
 
+def forecast_address(client, name):
+    """Where a page that opens now reads one of the Explorer's files: in the version the pointer names."""
+    return f"/api/forecasts/{client.get('/api/forecasts/current.json').json().get('version')}/{name}"
+
+
+def forecast_file(client, name):
+    return client.get(forecast_address(client, name))
+
+
 class RunStoreTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))

@@ -25,7 +25,7 @@ from scripts.forecasts.steo import one_per_edition, registered_workbooks
 from scripts.forecasts.investigation import Change, prepare
 from scripts.ingestion.storage import prepare_database
 from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure
-from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, in_scope
+from tests.test_api import ApiCase, FakeAssistant, cited_run, citation_failure_run, forecast_file, in_scope
 import tests.test_forecast_changes as changes_fixtures
 import tests.test_forecast_values as fixtures
 
@@ -443,15 +443,31 @@ class InvestigateTests(ApiCase):
         publish(self.settings["bundle_root"], public)
         shutil.rmtree(self.archive.forecasts)
         client = self.client(FakeAssistant(investigated(cited_run(), "2026-04-07")), **self.settings, public_dir=public)
-        self.assertEqual(client.get("/api/forecasts/index.json").json()["series"][0]["id"], "NGHHUUS")
+        self.assertEqual(forecast_file(client, "index.json").json()["series"][0]["id"], "NGHHUUS")
         self.finished(client, self.investigate(client, REVISION)["id"])
         shutil.rmtree(public / "forecasts")
         self.assertEqual(client.post("/api/investigations", json=REVISION).status_code, 404)
 
+    def test_a_page_open_through_a_switch_reads_its_own_version_and_a_new_page_the_new_one(self):
+        public = self.archive.path.parent.parent / "public"
+        publish(self.settings["bundle_root"], public)
+        client = self.client(FakeAssistant(cited_run()), **self.settings, public_dir=public)
+        pointer = client.get("/api/forecasts/current.json")
+        self.assertEqual(pointer.headers["Cache-Control"], "no-store")
+        opened = f"/api/forecasts/{pointer.json()['version']}/index.json"
+        before = client.get(opened).json()
+        (self.archive.forecasts / "index.json").write_text('{"newer": true}')
+        publish(self.settings["bundle_root"], public)
+        self.assertEqual(client.get(opened).json(), before)
+        self.assertEqual(client.head(opened).status_code, 200)
+        self.assertEqual(forecast_file(client, "index.json").json(), {"newer": True})
+        for address in ("gone/index.json", "%2e%2e/index.json", ".new/index.json", "index.json", "current.json/index.json"):
+            self.assertEqual(client.get(f"/api/forecasts/{address}").status_code, 404, address)
+
     def test_the_api_says_whether_investigations_are_available_and_the_data_files_do_not(self):
         client = self.client(FakeAssistant(cited_run()), **self.settings)
         self.assertEqual(client.get("/api/investigations").json(), {"available": True})
-        self.assertNotIn("X-Investigations", client.get("/api/forecasts/index.json").headers)
+        self.assertNotIn("X-Investigations", forecast_file(client, "index.json").headers)
         shutil.rmtree(self.archive.forecasts)
         self.assertEqual(client.get("/api/investigations").json(), {"available": False})
 

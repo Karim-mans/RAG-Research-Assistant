@@ -8,6 +8,7 @@ import { HowItWorksPage } from "./HowItWorksPage";
 import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
 import { PrivacyPage } from "./PrivacyPage";
+import { usePublication } from "./publication";
 import { sharedAnswerId } from "./ShareLink";
 import { SharedAnswerPage } from "./SharedAnswerPage";
 import { SharedAnswersPage } from "./SharedAnswersPage";
@@ -49,16 +50,13 @@ export function Site({ path }: { path: string }) {
   // Older bundles can still serve the assistant after rollback. Only link to pages whose files it has.
   const [forecasts, setForecasts] = useState(false);
   const [latest, setLatest] = useState(false);
+  const { has } = usePublication();
   useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/forecasts/index.json", { method: "HEAD", signal: controller.signal })
-      .then(response => setForecasts(response.ok))
-      .catch(() => setForecasts(false));
-    fetch("/api/forecasts/documents.json", { method: "HEAD", signal: controller.signal })
-      .then(response => setLatest(response.ok))
-      .catch(() => setLatest(false));
-    return () => controller.abort();
-  }, []);
+    let current = true;
+    has("index.json").catch(() => false).then(found => current && setForecasts(found));
+    has("documents.json").catch(() => false).then(found => current && setLatest(found));
+    return () => { current = false; };
+  }, [has]);
   const published = { "index.json": forecasts, "documents.json": latest };
   const tabs = TABS.filter(tab => tab.on && (!tab.needs || published[tab.needs]));
   return (

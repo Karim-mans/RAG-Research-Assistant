@@ -8,6 +8,8 @@ the page has progress to show. Feedback is investigated by a fake investigator w
 One cited answer is on the shared list from the start. Runs and events go to a temporary folder, removed on exit.
 The Forecast Explorer's files are the frontend fixtures (web/src/forecast/fixtures), served at /api/forecasts/. The
 nightly step that prepares explanations has run on them with the same fake, so the first five cards open a saved one.
+A second bundle, "next", is installed beside them, and POST /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to
+the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts).
 """
 
 import argparse
@@ -15,9 +17,12 @@ from contextlib import closing, redirect_stdout
 from dataclasses import asdict, replace
 from functools import partial
 import io
-import sqlite3
+import json
 import os
 from pathlib import Path
+import re
+import shutil
+import sqlite3
 from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
@@ -29,7 +34,7 @@ from api.config import Settings
 from api.store import RunStore
 from scripts.daily.explanations import prepare_explanations
 from scripts.deploy import bundle, fixture
-from scripts.deploy.publish import publish
+from scripts.deploy.publish import FORECASTS, pointed, publish
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -68,6 +73,36 @@ def investigate(run_id, reason, *args, **kwargs):
                      retry_hint="Search EIA news for the March storage report.")
 
 
+def install_next(bundles):
+    """Install, beside the fixture bundle, one whose files all say that they belong to the next publication."""
+    directory = bundles / "bundles" / "next"
+    shutil.copytree((bundles / "current").resolve(), directory)
+    for path in (directory / FORECASTS).iterdir():
+        text = re.sub(r'("(?:label|headline)": ?"[^"]+)"', r'\1, next publication"', path.read_text())
+        path.write_text(text.replace('"collected_on": "2026-04-08"', '"collected_on": "2026-05-08"'))
+    manifest = directory / "manifest.json"
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "version": "next"}))
+
+
+def add_switches(app, bundles, public):
+    @app.post("/api/fake/switch/{version}")
+    def switch(version: str):
+        bundle.switch(bundles, version)
+        publish(bundles, public)
+
+    @app.post("/api/fake/rollback")
+    def rollback():
+        bundle.rollback(bundles)
+        publish(bundles, public)
+
+    @app.post("/api/fake/forget")
+    def forget():
+        """Remove every publication but the current one, as if pages had stayed open for days."""
+        for old in (public / FORECASTS).iterdir():
+            if old.is_dir() and old.name != pointed(public)["version"]:
+                shutil.rmtree(old)
+
+
 def create_fake_app(folder: Path):
     store = RunStore(folder / "runs.sqlite3")
     store.start("shared-example", SHARED_QUESTION)
@@ -88,10 +123,13 @@ def create_fake_app(folder: Path):
     assert not problem and all("answer" in card for card in prepared["cards"]), (problem, prepared)
     # Published as the server publishes them; investigations are checked against that copy.
     publish(bundles, folder / "public")
+    install_next(bundles)
     # Room for a visitor to use up today's questions at once without being told the site is busy.
     settings = Settings(archive=archive, run_store=store.path, index="public", bundle_root=bundles, max_runs=40,
                         visitor_key="smoke-test-key", public_dir=folder / "public")
-    return create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
+    app = create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
+    add_switches(app, bundles, folder / "public")
+    return app
 
 
 def main():

@@ -322,7 +322,7 @@ test("the peak label leaves electricity points underneath it selectable", async 
 
 test("rewind an edition, check a revision and open its saved evidence", async ({ page }, info) => {
   await asVisitor(page, info, 10);
-  await page.route("**/api/forecasts/report_2026_03.json", route =>
+  await page.route("**/api/forecasts/*/report_2026_03.json", route =>
     route.fulfill({ json: { "P2209.page-5.1": "Example from March" } }));
   await page.goto("/forecasts?series=NGHHUUS&from=2026&to=2026&reveal=1");
   await page.getByRole("slider", { name: "Edition timeline" }).press("ArrowLeft");
@@ -359,7 +359,7 @@ test("a latest change opens its two editions and selected year", async ({ page }
 
 test("a long timeline has intermediate labels and usable report and annual links", async ({ page }, info) => {
   await asVisitor(page, info, 13);
-  await page.route("**/api/forecasts/index.json", async route => {
+  await page.route("**/api/forecasts/*/index.json", async route => {
     const response = await route.fetch();
     if (route.request().method() === "HEAD") return route.fulfill({ response });
     const index = await response.json();

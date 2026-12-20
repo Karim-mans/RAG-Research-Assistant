@@ -20,7 +20,9 @@
    (`explanations.py`). One that fails, or a cap that is reached, leaves its card without one; the index still
    switches;
 11. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
-   which serves it only once it matches its manifest.
+   which serves it only once it matches its manifest. The pages' files are then published for the web server
+   (`scripts.deploy.publish`); the start of the site that follows every run does so again, so a copy that fails or
+   is killed here is finished there.
 
 Summaries, embeddings and report searches are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
@@ -55,6 +57,7 @@ from scripts.daily.growth import check_growth
 from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
+from scripts.deploy.publish import publish
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
@@ -100,6 +103,8 @@ class Paths:
     chroma: Path
     # Where the app serves bundles from: bundles/<version>, with current and previous links (scripts.deploy).
     bundle_root: Path
+    # The folder the web server hands out (scripts.deploy.publish); None where there is no web server.
+    public: Path | None = None
 
     @property
     def backups(self):
@@ -308,7 +313,14 @@ class Steps:
             self.coverage = coverage(self.paths)
         except Exception as error:
             self.coverage = {"error": f"{type(error).__name__}: {error}"}
-        return {"bundle": manifest.version, "passages": manifest.passage_count, "publishers": list(manifest.publishers)}
+        detail = {"bundle": manifest.version, "passages": manifest.passage_count, "publishers": list(manifest.publishers)}
+        if self.paths.public:
+            try:
+                detail["published_files"] = len(publish(root, self.paths.public, registry=self.registry))
+            except Exception as error:
+                detail["notice"] = ("The pages' files were not published; the next start of the site publishes them "
+                                    f"({type(error).__name__}: {error}).")
+        return detail
 
 
 def clear_stale_staging(root):

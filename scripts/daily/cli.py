@@ -87,7 +87,9 @@ def main(argv=None, sender=None):
         parser.error(f"Set {CAP_SETTING} to ingestion's daily spend cap in dollars, above zero; it is {error}.")
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("Set OPENAI_API_KEY: the run embeds new passages and summarizes new EIA news documents.")
-    steps = Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources), spend_cap=cap,
+    public = os.getenv("RAG_API_PUBLIC_DIR")  # set in the API's container, where the server runs this
+    paths = Paths(args.db, args.chroma_dir, args.bundle_root, Path(public) if public else None)
+    steps = Steps(paths, sources=tuple(args.sources), spend_cap=cap,
                   run_store=run_store(), explanations=os.getenv(EXPLANATIONS_SETTING, "").strip().lower() == "on",
                   allow_growth=os.getenv(GROWTH_SETTING, "").strip().lower() == "on")
     try:

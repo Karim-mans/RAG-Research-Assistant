@@ -40,7 +40,8 @@ test("a fresh answer carries the not-financial-advice line", async () => {
 });
 
 test("a shared answer opened from its link carries the not-financial-advice line", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...answer, id: "ask-1" })));
+  vi.stubGlobal("fetch", (url: string) =>
+    url.startsWith("/api/forecasts/") ? reply(404, {}) : reply(200, { ...answer, id: "ask-1" }));
   render(<Site path="/answers/ask-1" />);
   expect(await screen.findByText("Stocks rose 5%.")).toBeInTheDocument();
   expectAdviceLine();

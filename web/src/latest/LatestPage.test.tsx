@@ -28,6 +28,7 @@ function openPage(ref: string | null, result: object = { id: "saved", reused: tr
   events: () => Response = cited, shown: object = card, found: string | null = null,
   availability: () => Response = () => Response.json({ available: true })) {
   const request = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/current.json")) return Response.json({ version: "one" });
     if (url.endsWith("cards.json")) return Response.json({
       format: "steo-cards/1", built_at: today + "T03:00:00Z", cards: [{ ...shown, explanation_ref: ref }],
     });
@@ -164,7 +165,8 @@ test("the Explorer link is a valid address whatever the card's Explorer link", a
 });
 
 test("a broken forecast feed leaves dated documents readable without a stale badge", async () => {
-  vi.stubGlobal("fetch", async (url: string) => url.endsWith("cards.json") ? Response.json({}, { status: 500 }) :
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/current.json") ? Response.json({ version: "one" }) :
+    url.endsWith("cards.json") ? Response.json({}, { status: 500 }) :
     Response.json({ format: "new-documents/1", collected_on: "2025-04-07", publishers: [{
       id: "eia_news", publisher: "EIA", credit: "Source EIA", documents: [
         { title: "Gas stocks", published_on: "2025-04-06", url: "https://www.eia.gov/", summary: "Storage fell." },
@@ -181,7 +183,7 @@ test("a broken forecast feed leaves dated documents readable without a stale bad
 const paused = { status: "paused", message: "This part of the site is paused for the nightly update. It should be back at about 05:05 UTC." };
 
 test.each([null, "saved"])("during the nightly update the card keeps its chart and says its explanation is paused (%s)", async ref => {
-  const request = vi.fn(async (url: string, _options?: RequestInit) => url.endsWith("cards.json")
+  const request = vi.fn(async (url: string, _options?: RequestInit) => url.endsWith("/current.json") ? Response.json({ version: "one" }) : url.endsWith("cards.json")
     ? Response.json({ format: "steo-cards/1", built_at: today + "T03:00:00Z", cards: [{ ...card, explanation_ref: ref }] })
     : url.startsWith("/api/forecasts/") ? new Response(null, { status: 404 }) : Response.json(paused, { status: 503 }));
   vi.stubGlobal("fetch", request);

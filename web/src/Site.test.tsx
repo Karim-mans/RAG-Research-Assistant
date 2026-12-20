@@ -10,7 +10,8 @@ afterEach(() => vi.unstubAllGlobals());
 const navigation = () => screen.getByRole("navigation", { name: "Site" });
 
 // A bundle with forecast files and new documents, which the Explorer, the Energy pages and Latest changes need.
-const published = () => vi.stubGlobal("fetch", (_url: string, options?: RequestInit) =>
+const published = () => vi.stubGlobal("fetch", (url: string, options?: RequestInit) =>
+  url === "/api/forecasts/current.json" ? Promise.resolve(Response.json({ version: "one" })) :
   options?.method === "HEAD" ? Promise.resolve({ ok: true }) : new Promise(() => {}));
 
 // The bar as a visitor meets it: each entry, with a menu's pages once it is open.
@@ -104,7 +105,8 @@ test("one menu is open at a time, and a press elsewhere or choosing a page close
 
 test("the forecast link appears when this bundle has forecast files", async () => {
   vi.stubGlobal("fetch", (url: string, options?: RequestInit) =>
-    url === "/api/forecasts/index.json" && options?.method === "HEAD"
+    url === "/api/forecasts/current.json" ? Promise.resolve(Response.json({ version: "one" })) :
+    url === "/api/forecasts/one/index.json" && options?.method === "HEAD"
       ? Promise.resolve({ ok: true }) : new Promise(() => {}));
   render(<Site path="/forecasts" />);
   expect(await within(navigation()).findByRole("link", { name: "Forecast Explorer" }))
@@ -188,7 +190,7 @@ test("a path with no page shows the Research Assistant", () => {
 });
 
 test("documents alone enable Latest changes without enabling an empty Explorer", async () => {
-  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/documents.json")
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/current.json") ? Response.json({ version: "one" }) : url.endsWith("/documents.json")
     ? Response.json({format: "new-documents/1", collected_on: "2026-04-08", publishers: []})
     : new Response(null, { status: 404 }));
   render(<Site path="/latest" />);

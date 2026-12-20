@@ -7,8 +7,8 @@ import { dayName, monthName } from "../chart/model";
 import { AccuracyPanel } from "../forecast/AccuracyPanel";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
-import { fetchForecastFile, type Load } from "../forecast/ForecastExplorerPage";
 import type { ForecastIndex, ForecastSeriesFile, SeriesEdition } from "../forecast/types";
+import { usePublication, type Load } from "../publication";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 
@@ -27,7 +27,10 @@ async function readSeries(topic: Topic, load: Load): Promise<Shown[]> {
   return read.flat();
 }
 
-export function TopicPage({ topic, load = fetchForecastFile }: { topic: Topic; load?: Load }) {
+export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load }) {
+  // Every file from one published version; a page whose version is gone reads them all again (publication.ts).
+  const published = usePublication();
+  const load = given ?? published.load;
   const [shown, setShown] = useState<Shown[] | null>(null);
   useEffect(() => {
     let current = true;

@@ -12,6 +12,7 @@ function open(query: string, enabled = true, failed = false, file: unknown = ser
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     const answered = first?.(url);
     if (answered) return answered;
+    if (url.endsWith("/current.json")) return Response.json({ version: "one" });
     if (url.endsWith("index.json")) return Response.json(index);
     if (url === "/api/investigations" && !options?.method) return Response.json({ available: enabled });
     if (url.endsWith("NGHHUUS.json")) return Response.json(file);
