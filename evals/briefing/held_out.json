@@ -19,11 +19,15 @@
           "facts": [
             {
               "fact": "A nationwide power cut hit Spain and Portugal.",
-              "quote": "A nationwide power outage hit Spain and Portugal on Monday"
+              "quotes": [
+                "A nationwide power outage hit Spain and Portugal on Monday"
+              ]
             },
             {
               "fact": "Millions were left without electricity.",
-              "quote": "leaving millions without electricity"
+              "quotes": [
+                "leaving millions without electricity"
+              ]
             }
           ],
           "evidence": {
@@ -47,11 +51,15 @@
           "facts": [
             {
               "fact": "US gas storage ended winter at its lowest since 2022.",
-              "quote": "the least amount of natural gas was held in U.S. underground storage in the Lower 48 states since 2022"
+              "quotes": [
+                "By the end of March, the least amount of natural gas was held in U.S. underground storage in the Lower 48 states since 2022"
+              ]
             },
             {
               "fact": "It was 4% below the five-year average.",
-              "quote": "with inventories 4% lower than the previous five-year average for that time of year"
+              "quotes": [
+                "with inventories 4% lower than the previous five-year average for that time of year"
+              ]
             }
           ],
           "evidence": {
@@ -70,16 +78,20 @@
           "id": "german-price-zones",
           "topic": "electricity",
           "required": true,
-          "what": "European grid operators recommended splitting Germany's single power price zone into five. Industry and southern politicians rejected it.",
+          "what": "European grid operators recommended splitting Germany's single power price zone into up to five. Industry and southern politicians rejected it.",
           "reason": "Would change power prices across Europe's largest electricity market.",
           "facts": [
             {
-              "fact": "Grid operators recommended splitting Germany's price zone into five.",
-              "quote": "Germany should split its single power price zone into five areas to maximise economic efficiency"
+              "fact": "European grid operators recommended splitting Germany's price zone into up to five.",
+              "quotes": [
+                "European transmission system operators (TSOs) have recommended that Germany split its single electricity price zone into up to five bidding zones"
+              ]
             },
             {
               "fact": "Industry and southern politicians rejected it.",
-              "quote": "Party leaders in the country's south and industry groups reject the idea"
+              "quotes": [
+                "Party leaders in the country's south and industry groups reject the idea"
+              ]
             }
           ],
           "evidence": {
@@ -122,11 +134,15 @@
           "facts": [
             {
               "fact": "The Federal Reserve cut rates by a quarter point.",
-              "quote": "the Committee decided to lower the target range for the federal funds rate by 1/4 percentage point"
+              "quotes": [
+                "the Committee decided to lower the target range for the federal funds rate by 1/4 percentage point"
+              ]
             },
             {
               "fact": "The new range is 4 to 4.25%.",
-              "quote": "by 1/4 percentage point to 4 to 4‑1/4 percent",
+              "quotes": [
+                "by 1/4 percentage point to 4 to 4‑1/4 percent"
+              ],
               "reading": "4-1/4 is 4.25."
             }
           ],
@@ -151,7 +167,9 @@
           "facts": [
             {
               "fact": "CPI inflation was 3.8% in the year to August 2025, unchanged from July.",
-              "quote": "The Consumer Prices Index (CPI) rose by 3.8% in the 12 months to August 2025, unchanged from July"
+              "quotes": [
+                "The Consumer Prices Index (CPI) rose by 3.8% in the 12 months to August 2025, unchanged from July"
+              ]
             }
           ],
           "evidence": {
@@ -175,11 +193,16 @@
           "facts": [
             {
               "fact": "The global diesel market tightened over the summer.",
-              "quote": "contributed to a tightened global diesel market"
+              "quotes": [
+                "This summer, Europe’s increased reliance on imports from the Middle East",
+                "contributed to a tightened global diesel market"
+              ]
             },
             {
               "fact": "The reasons include Europe's reliance on Middle East supply and refinery disruptions from conflict.",
-              "quote": "This summer, Europe’s increased reliance on imports from the Middle East, coupled with conflict-related disruptions to refineries"
+              "quotes": [
+                "This summer, Europe’s increased reliance on imports from the Middle East, coupled with conflict-related disruptions to refineries"
+              ]
             }
           ],
           "evidence": {
@@ -212,15 +235,21 @@
           "facts": [
             {
               "fact": "The winter Henry Hub forecast is almost $4.30.",
-              "quote": "rises to an average of almost $4.30 per million British thermal units (MMBtu) this winter (November–March)"
+              "quotes": [
+                "rises to an average of almost $4.30 per million British thermal units (MMBtu) this winter (November–March)"
+              ]
             },
             {
               "fact": "That is more than 40 cents higher than a month earlier.",
-              "quote": "more than 40 cents/MMBtu higher than we forecast in our November STEO"
+              "quotes": [
+                "more than 40 cents/MMBtu higher than we forecast in our November STEO"
+              ]
             },
             {
               "fact": "The main reason is a colder December than expected.",
-              "quote": "The revision is driven primarily by colder-than-expected weather in December"
+              "quotes": [
+                "The revision is driven primarily by colder-than-expected weather in December"
+              ]
             }
           ],
           "evidence": {
@@ -244,11 +273,15 @@
           "facts": [
             {
               "fact": "Brent is forecast to fall to $55 a barrel in early 2026 and stay near that level.",
-              "quote": "will fall to an average of $55 per barrel (b) in the first quarter of 2026 (1Q26) and remain near that price for the rest of next year"
+              "quotes": [
+                "will fall to an average of $55 per barrel (b) in the first quarter of 2026 (1Q26) and remain near that price for the rest of next year"
+              ]
             },
             {
               "fact": "The reason is that world stocks keep rising.",
-              "quote": "We expect global oil inventories to continue to rise through 2026, putting downward pressure on oil prices"
+              "quotes": [
+                "We expect global oil inventories to continue to rise through 2026, putting downward pressure on oil prices"
+              ]
             }
           ],
           "evidence": {
@@ -314,11 +347,15 @@
           "facts": [
             {
               "fact": "US gas stocks fell by 360 billion cubic feet in the week ending 30 January 2026.",
-              "quote": "Working natural gas stocks fell 360 billion cubic feet (Bcf) in the Lower 48 states for the week ending January 30, 2026"
+              "quotes": [
+                "Working natural gas stocks fell 360 billion cubic feet (Bcf) in the Lower 48 states for the week ending January 30, 2026"
+              ]
             },
             {
               "fact": "It was the largest weekly withdrawal on record.",
-              "quote": "the largest weekly net withdrawal reported in the history of the Weekly Natural Gas Storage Report"
+              "quotes": [
+                "the largest weekly net withdrawal reported in the history of the Weekly Natural Gas Storage Report"
+              ]
             }
           ],
           "evidence": {
@@ -342,11 +379,15 @@
           "facts": [
             {
               "fact": "Bank Rate was held at 3.75%, by 5 votes to 4.",
-              "quote": "the Monetary Policy Committee voted by a majority of 5–4 to maintain Bank Rate at 3.75%"
+              "quotes": [
+                "the Monetary Policy Committee voted by a majority of 5–4 to maintain Bank Rate at 3.75%"
+              ]
             },
             {
               "fact": "Four members wanted a cut.",
-              "quote": "Four members voted to reduce Bank Rate by 0.25 percentage points"
+              "quotes": [
+                "Four members voted to reduce Bank Rate by 0.25 percentage points"
+              ]
             }
           ],
           "evidence": {
@@ -379,11 +420,15 @@
           "facts": [
             {
               "fact": "Iranian attacks took out 17% of Qatar's LNG capacity for up to five years.",
-              "quote": "Iran attacks wipe out 17% of Qatar’s LNG capacity for up to five years"
+              "quotes": [
+                "Iran attacks wipe out 17% of Qatar’s LNG capacity for up to five years"
+              ]
             },
             {
               "fact": "QatarEnergy's chief executive said so.",
-              "quote": "QatarEnergy CEO says"
+              "quotes": [
+                "Iran attacks wipe out 17% of Qatar’s LNG capacity for up to five years, QatarEnergy CEO says"
+              ]
             }
           ],
           "evidence": {
@@ -407,7 +452,9 @@
           "facts": [
             {
               "fact": "The US waived sanctions for 30 days on Iranian oil already at sea.",
-              "quote": "issued a 30-day sanctions waiver for the purchase of Iranian oil at sea"
+              "quotes": [
+                "The Trump administration on Friday issued a 30-day sanctions waiver for the purchase of Iranian oil at sea"
+              ]
             }
           ],
           "evidence": {
@@ -425,17 +472,21 @@
           "id": "wind-solar-record",
           "topic": "renewables",
           "required": true,
-          "what": "Wind and solar made a record 17% of US electricity in 2025, with large-scale solar output up 34%.",
-          "reason": "A yearly record, and the main renewables news of the day.",
+          "what": "Wind and solar made 17% of US electricity in 2025, with large-scale solar output up 34%.",
+          "reason": "A record, as the article's title says, and the main renewables news of the day.",
           "facts": [
             {
               "fact": "Wind and solar made 17% of US electricity in 2025.",
-              "quote": "electricity from wind power and utility-scale solar power has increased to 17% of generation in the United States",
-              "reading": "The next sentence gives the year, 2025."
+              "quotes": [
+                "electricity from wind power and utility-scale solar power has increased to 17% of generation in the United States",
+                "In 2025, net generation of wind and solar together accounted for 760,000 gigawatthours"
+              ]
             },
             {
               "fact": "Large-scale solar output rose 34%.",
-              "quote": "utility-scale solar power generation totaled 296,000 GWh, 34% more than in 2024"
+              "quotes": [
+                "utility-scale solar power generation totaled 296,000 GWh, 34% more than in 2024"
+              ]
             }
           ],
           "evidence": {
@@ -468,12 +519,16 @@
           "facts": [
             {
               "fact": "US consumer prices rose 0.9% in March 2026, after 0.3% in February.",
-              "quote": "increased 0.9 percent on a seasonally adjusted basis in March, after rising 0.3 percent in February",
+              "quotes": [
+                "The Consumer Price Index for All Urban Consumers (CPI-U) increased 0.9 percent on a seasonally adjusted basis in March, after rising 0.3 percent in February"
+              ],
               "reading": "The report is titled \"Consumer Price Index – March 2026\"."
             },
             {
               "fact": "They rose 3.3% on the year.",
-              "quote": "Over the last 12 months, the all items index increased 3.3 percent before seasonal adjustment"
+              "quotes": [
+                "Over the last 12 months, the all items index increased 3.3 percent before seasonal adjustment"
+              ]
             }
           ],
           "evidence": {
@@ -497,11 +552,15 @@
           "facts": [
             {
               "fact": "Gasoline rose 21.2% in the month, the most since the series began in 1967.",
-              "quote": "The gasoline index increased 21.2 percent over the month, the largest monthly increase since the series was first published in 1967"
+              "quotes": [
+                "The gasoline index increased 21.2 percent over the month, the largest monthly increase since the series was first published in 1967"
+              ]
             },
             {
               "fact": "It made up almost three quarters of the monthly rise.",
-              "quote": "gasoline which accounted for nearly three quarters of the monthly all items increase"
+              "quotes": [
+                "gasoline which accounted for nearly three quarters of the monthly all items increase"
+              ]
             }
           ],
           "evidence": {

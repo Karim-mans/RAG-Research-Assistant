@@ -1,7 +1,7 @@
 """The briefing's frozen test days, on invented days: any change is noticed, and development never opens the held-out
 lists."""
 
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
 import json
@@ -83,15 +83,15 @@ class FrozenFilesTests(unittest.TestCase):
         self.assertEqual((checked["development"], checked["held_out"]["by"]), (None, "Karim"))
 
 
-QUOTE = "Stocks fell by 360 billion cubic feet, the largest weekly withdrawal on record."
+QUOTE = "Peak demand reached 412 gigawatts, the highest hourly value on record."
 
 
 def an_item(quote=QUOTE, **evidence):
-    return {"id": "record-withdrawal", "topic": "gas", "required": True,
-            "what": "Gas stocks fell by a record 360 Bcf.", "reason": "The largest weekly fall ever reported.",
-            "facts": [{"fact": "Gas stocks fell by 360 Bcf.", "quote": quote}],
-            "evidence": {"publisher": "EIA", "reporting": "official", "url": "https://eia.gov/1",
-                         "published_on": "2026-02-05", "held": True, "document_id": "eia_news:1",
+    return {"id": "record-demand", "topic": "electricity", "required": True,
+            "what": "Peak demand hit a record 412 GW.", "reason": "The highest value ever reported.",
+            "facts": [{"fact": "Peak demand reached 412 GW.", "quotes": [quote]}],
+            "evidence": {"publisher": "EIA", "title": "Gas", "reporting": "official", "url": "https://eia.gov/1",
+                         "published_on": "2026-06-16", "held": True, "document_id": "eia_news:1",
                          "source": "eia_news", "availability": "estimated", **evidence}}
 
 
@@ -101,7 +101,7 @@ def not_held(**evidence):
     return {**item, "id": "outside"}
 
 
-def a_day(cutoff="2026-02-05", kinds=("storage_surprise",), items=None, **fields):
+def a_day(cutoff="2026-06-16", kinds=("storage_surprise",), items=None, **fields):
     return {"cutoff": cutoff, "kinds": list(kinds), "why": "A record week.",
             "items": [an_item()] if items is None else items, **fields}
 
@@ -112,7 +112,7 @@ class EvidenceTests(unittest.TestCase):
     def setUp(self):
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
         prepare_database(self.db)
-        self.save("eia_news:1", "2026-02-05", QUOTE)
+        self.save("eia_news:1", "2026-06-16", QUOTE)
 
     def save(self, document_id, published, text, collected="2026-11-19", source="eia_news", **fields):
         store_article(self.db, {
@@ -149,26 +149,26 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.problems(edited), ["day 1: most entries rest on unknown versions; replace the day"])
 
     def test_the_quote_must_be_in_the_copy_available_that_day(self):
-        self.assertEqual(self.problems(an_item(quote="Stocks rose by 360.")),
-                         ["day 1, entry 1: the copy available that day does not hold the quote of fact 1"])
+        self.assertEqual(self.problems(an_item(quote="Demand fell to 412.")),
+                         ["day 1, entry 1: the copy available that day does not hold a quote of fact 1"])
 
     def test_a_quote_matches_whatever_its_dashes_and_apostrophes(self):
-        self.save("eia_news:3", "2026-02-05", "The vote was 5–4, in last month’s report.")
-        for quote in ("The vote was 5–4, in last month’s report", "The vote was 5-4, in last month's report"):
-            item = {**an_item(document_id="eia_news:3"), "what": "The vote was close.",
-                    "facts": [{"fact": "The vote was 5 to 4.", "quote": quote}]}
+        self.save("eia_news:3", "2026-06-16", "Output rose 7–9 GW, in last month’s report.")
+        for quote in ("Output rose 7–9 GW, in last month’s report", "Output rose 7-9 GW, in last month's report"):
+            item = {**an_item(document_id="eia_news:3"), "what": "Output rose.",
+                    "facts": [{"fact": "Output rose 7 to 9 GW.", "quotes": [quote]}]}
             self.assertEqual(self.problems(item), [])
 
     def test_every_fact_is_backed_by_its_own_quote(self):
         item = an_item()
-        item["facts"].append({"fact": "It was the largest on record.", "quote": "the largest in a decade"})
+        item["facts"].append({"fact": "It was the highest on record.", "quotes": ["the highest in a decade"]})
         self.assertEqual(self.problems(item),
-                         ["day 1, entry 1: the copy available that day does not hold the quote of fact 2"])
+                         ["day 1, entry 1: the copy available that day does not hold a quote of fact 2"])
 
     def test_news_of_another_day_is_not_this_days_news(self):
-        self.assertEqual(self.problems(an_item(), cutoff="2026-02-06"),
+        self.assertEqual(self.problems(an_item(), cutoff="2026-06-17"),
                          ["day 1, entry 1: it was not published on the day"])
-        self.assertEqual(self.problems(not_held(published_on="2026-02-06"), an_item()),
+        self.assertEqual(self.problems(not_held(published_on="2026-06-17"), an_item()),
                          ["day 1, entry 1: it was not published on the day",
                           "day 1, entry 1: the availability is unknown, not estimated"])
 
@@ -177,9 +177,9 @@ class EvidenceTests(unittest.TestCase):
                          ["day 1, entry 1: the archive holds no such document for that day"])
 
     def test_a_publisher_kept_off_the_public_site_does_not_count_as_held(self):
-        self.save("boe:4", "2026-02-05", "Bank Rate was held.", source="boe")
-        item = {**an_item(document_id="boe:4", source="boe"), "what": "Bank Rate was held.",
-                "facts": [{"fact": "Bank Rate was held.", "quote": "Bank Rate was held"}]}
+        self.save("boe:4", "2026-06-16", "The Bank gave a speech.", source="boe")
+        item = {**an_item(document_id="boe:4", source="boe"), "what": "The Bank gave a speech.",
+                "facts": [{"fact": "The Bank gave a speech.", "quotes": ["The Bank gave a speech"]}]}
         self.assertEqual(self.problems(item),
                          ["day 1, entry 1: its publisher is not in the public index, so the briefing cannot use it"])
 
@@ -190,28 +190,28 @@ class EvidenceTests(unittest.TestCase):
         def quiet(cutoff, test):
             return check_days([a_day(cutoff, ["quiet"], [], quiet_test=test)], self.db)
 
-        self.save("boe:4", "2026-02-07", "Off the public site, so not new to the briefing.", source="boe")
-        self.assertEqual(quiet("2026-02-05", "restraint") + quiet("2026-02-07", "empty"), [])
-        self.assertEqual(quiet("2026-02-05", "empty"),
+        self.save("boe:4", "2026-06-18", "Off the public site, so not new to the briefing.", source="boe")
+        self.assertEqual(quiet("2026-06-16", "restraint") + quiet("2026-06-18", "empty"), [])
+        self.assertEqual(quiet("2026-06-16", "empty"),
                          ["day 1: it is not empty, the archive holds documents of the day"])
-        self.assertEqual(quiet("2026-02-07", "restraint"),
+        self.assertEqual(quiet("2026-06-18", "restraint"),
                          ["day 1: it tests no restraint, the archive holds nothing new"])
 
     def test_an_error_in_a_source_is_quoted_from_its_own_document(self):
-        error = {"entry": "record-withdrawal", "what": "It may be the second largest.",
-                 "quote": "the largest weekly withdrawal", "outcomes": OUTCOMES}
+        error = {"entry": "record-demand", "what": "It may be the second largest.",
+                 "quote": "the highest hourly value", "outcomes": OUTCOMES}
         self.assertEqual(self.problems(an_item(), source_errors=[error]), [])
-        self.assertEqual(self.problems(an_item(), source_errors=[{**error, "quote": "the smallest"}]),
+        self.assertEqual(self.problems(an_item(), source_errors=[{**error, "quote": "the lowest"}]),
                          ["day 1, source error 1: the copy available that day does not hold the quote"])
         self.assertEqual(self.problems(an_item(), source_errors=[{**error, "entry": "other"}]),
                          ["day 1, source error 1: it names no held entry of the day"])
 
     def test_a_later_correction_is_quoted_from_the_archive_and_dated_after_the_day(self):
-        self.save("eia_news:2", "2026-02-05", "Notice: the February figure was wrong.")
-        correction = {"entry": "record-withdrawal", "corrected_on": "2026-02-12", "what": "The figure was wrong.",
-                      "document_id": "eia_news:2", "quote": "the February figure was wrong"}
+        self.save("eia_news:2", "2026-06-16", "Notice: the June figure was wrong.")
+        correction = {"entry": "record-demand", "corrected_on": "2026-06-23", "what": "The figure was wrong.",
+                      "document_id": "eia_news:2", "quote": "the June figure was wrong"}
         self.assertEqual(self.problems(an_item(), source_corrections=[correction]), [])
-        self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "corrected_on": "2026-02-05"}]),
+        self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "corrected_on": "2026-06-16"}]),
                          ["day 1, correction 1: it must be dated after the day"])
         self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "quote": "no error"}]),
                          ["day 1, correction 1: the archive does not hold the quote"])
@@ -235,9 +235,10 @@ def a_split():
             days.append(a_day(f"2026-{month}-{n + 1:02}", [kinds[n % 5], *(["crowded"] if n == 0 else [])], items))
         days += [a_day(f"2026-{month}-{n + 20}", ["quiet"], [], quiet_test=("empty", "restraint")[n % 2])
                  for n in range(quiet)]
-        days[0]["source_corrections"] = [{"entry": f"{month}-0-0", "outcomes": OUTCOMES}]
+        days[0]["source_corrections"] = [{"entry": f"{month}-0-0", "what": "It was wrong.", "document_id": "eia_news:2",
+                                           "corrected_on": "2026-09-01", "quote": QUOTE, "outcomes": OUTCOMES}]
         return days
-    return part("02", 9, 3), part("03", 6, 2)
+    return part("06", 9, 3), part("07", 6, 2)
 
 
 class SplitTests(unittest.TestCase):
@@ -252,7 +253,7 @@ class SplitTests(unittest.TestCase):
     def test_the_parts_have_twelve_and_eight_different_days(self):
         self.assertIn("development has 11 days, not 12", self.problems(lambda development, held_out: development.pop()))
         self.assertIn("a day appears twice",
-                      self.problems(lambda development, held_out: held_out[-1].update(cutoff="2026-02-01")))
+                      self.problems(lambda development, held_out: held_out[-1].update(cutoff="2026-06-01")))
 
     def test_both_parts_have_quiet_days_and_every_topic(self):
         def no_quiet(development, held_out):
@@ -293,20 +294,20 @@ class SplitTests(unittest.TestCase):
 
     def test_every_entry_says_what_why_and_where(self):
         self.assertEqual(self.problems(lambda development, held_out: held_out[0]["items"][1].update(reason="")),
-                         ["held_out day 1, entry 2: reason is missing"])
+                         ["held_out day 1, entry 2: reason is missing or not valid"])
         self.assertEqual(
             self.problems(lambda development, held_out: held_out[0]["items"][1]["evidence"].pop("url")),
-            ["held_out day 1, entry 2: url is missing"])
+            ["held_out day 1, entry 2: evidence url is missing or not valid"])
 
     def test_evidence_says_what_its_check_needs(self):
         def no_quote(development, held_out):
-            held_out[0]["items"][1]["facts"][0].pop("quote")
+            held_out[0]["items"][1]["facts"][0].pop("quotes")
 
         def not_held(development, held_out):
             held_out[0]["items"][1]["evidence"]["held"] = False
 
-        self.assertEqual(self.problems(no_quote), ["held_out day 1, entry 2: fact 1 has no quote"])
-        self.assertEqual(self.problems(not_held), ["held_out day 1, entry 2: checked_on is missing"])
+        self.assertEqual(self.problems(no_quote), ["held_out day 1, entry 2: fact 1 quotes is missing or not valid"])
+        self.assertIn("held_out day 1, entry 2: evidence checked_on is missing or not valid", self.problems(not_held))
 
     def test_an_optional_entry_counts_for_no_rule_about_the_day(self):
         def optional(development, held_out):
@@ -320,8 +321,8 @@ class SplitTests(unittest.TestCase):
             del held_out[0]["items"][1]["required"]
             held_out[0]["items"][1]["evidence"]["reporting"] = "rumour"
 
-        self.assertIn("held_out day 1, entry 2: required is not true or false", self.problems(unsaid))
-        self.assertIn("held_out day 1, entry 2: unknown reporting", self.problems(unsaid))
+        self.assertIn("held_out day 1, entry 2: required is missing or not valid", self.problems(unsaid))
+        self.assertIn("held_out day 1, entry 2: evidence reporting is missing or not valid", self.problems(unsaid))
 
     def test_a_quiet_day_says_which_behaviour_it_tests(self):
         self.assertEqual(self.problems(lambda development, held_out: held_out[-1].pop("quiet_test")),
@@ -330,7 +331,8 @@ class SplitTests(unittest.TestCase):
     def test_a_correction_or_source_error_says_which_responses_pass(self):
         def ungraded(development, held_out):
             held_out[0]["source_corrections"][0]["outcomes"] = OUTCOMES[:1]
-            held_out[0]["source_errors"] = [{"entry": "03-0-0", "outcomes": [{"response": "x", "grade": "good"}]}]
+            held_out[0]["source_errors"] = [{"entry": "07-0-0", "what": "It may be wrong.", "quote": QUOTE,
+                                             "outcomes": OUTCOMES[1:]}]
 
         self.assertEqual(self.problems(ungraded), [
             "held_out day 1, correction 1: its outcomes need one that passes and one that does not",
@@ -338,34 +340,60 @@ class SplitTests(unittest.TestCase):
 
     def test_an_entry_states_at_least_one_fact(self):
         self.assertEqual(self.problems(lambda development, held_out: held_out[0]["items"][1].update(facts=[])),
-                         ["held_out day 1, entry 2: facts is missing"])
+                         ["held_out day 1, entry 2: facts is missing or not valid"])
 
     def test_a_number_the_quote_does_not_state_is_a_problem_unless_its_reading_is_explained(self):
         def rounded(reading):
             def change(development, held_out):
-                held_out[0]["items"][1]["facts"][0] |= {"fact": "Stocks fell by 0.36 Tcf.", **reading}
-                held_out[0]["items"][1]["what"] = "Stocks fell."
+                held_out[0]["items"][1]["facts"][0] |= {"fact": "Demand reached 0.412 TW.", **reading}
+                held_out[0]["items"][1]["what"] = "Demand rose."
             return change
 
         self.assertEqual(self.problems(rounded({})),
-                         ["held_out day 1, entry 2: fact 1 states a number its quote does not"])
-        self.assertEqual(self.problems(rounded({"reading": "360 Bcf is 0.36 Tcf."})), [])
+                         ["held_out day 1, entry 2: fact 1 states a number its quotes do not"])
+        self.assertEqual(self.problems(rounded({"reading": "412 GW is 0.412 TW."})), [])
 
-    def test_the_headline_states_no_number_that_is_not_among_the_facts(self):
+    def test_an_entry_states_no_number_that_is_not_among_the_facts(self):
         self.assertEqual(
-            self.problems(lambda development, held_out: held_out[0]["items"][1].update(what="Stocks fell 12%.")),
-            ["held_out day 1, entry 2: the headline states a number that is in none of its facts"])
+            self.problems(lambda development, held_out: held_out[0]["items"][1].update(what="Demand rose 12%.")),
+            ["held_out day 1, entry 2: it states a number that is in none of its facts"])
 
-    def test_a_mistyped_kind_or_topic_and_a_repeated_id_are_problems(self):
+    def test_a_mistyped_kind_or_topic_is_a_problem(self):
         def mistyped(development, held_out):
             held_out[0]["kinds"].append("suply_shock")
             held_out[0]["items"][1]["topic"] = "oill"
-            held_out[0]["items"][1]["id"] = held_out[0]["items"][0]["id"]
 
-        problems = self.problems(mistyped)
-        for problem in ("held_out day 1 has an unknown kind", "held_out day 1, entry 2: unknown topic",
-                        "held_out day 1: two entries share an id"):
-            self.assertIn(problem, problems)
+        self.assertEqual(self.problems(mistyped), ["held_out day 1: kinds 3 is missing or not valid",
+                                                   "held_out day 1, entry 2: topic is missing or not valid"])
+
+    def test_a_repeated_id_is_a_problem(self):
+        self.assertEqual(
+            self.problems(lambda development, held_out: held_out[0]["items"][1].update(id="07-0-0")),
+            ["held_out day 1: two entries share an id"])
+
+    def test_anything_malformed_is_named_without_its_value(self):
+        def malformed(development, held_out):
+            held_out[0]["cutoff"] = "2026-7-01"
+            held_out[0]["items"][0]["evidence"]["availability"] = "SECRET"
+            held_out[0]["items"][1].pop("evidence")
+            held_out[0]["items"][2]["facts"][0] = {"quotes": ["SECRET"]}
+            held_out[0]["source_corrections"][0].pop("corrected_on")
+            held_out[1].pop("kinds")
+            held_out[2] = "SECRET"
+
+        self.assertEqual(self.problems(malformed), [f"held_out day {place} is missing or not valid" for place in (
+            "1: cutoff", "1, entry 1: evidence availability", "1, entry 2: evidence", "1, entry 3: fact 1 fact",
+            "1, correction 1: corrected_on", "2: kinds", "3: it")])
+
+    def test_a_quiet_or_ordinary_day_is_of_no_other_kind(self):
+        self.assertEqual(
+            self.problems(lambda development, held_out: development[-1].update(kinds=["quiet", "supply_shock"])),
+            ["development day 12: a quiet or ordinary day is of no other kind"])
+
+    def test_a_quote_needs_words(self):
+        self.assertEqual(self.problems(lambda development, held_out: held_out[0]["items"][1]["facts"].append(
+            {"fact": "It was cold.", "quotes": [" . "]})),
+            ["held_out day 1, entry 2: fact 2 quotes 1 is missing or not valid"])
 
 
 class CoverageTests(unittest.TestCase):
@@ -376,9 +404,9 @@ class CoverageTests(unittest.TestCase):
             {**an_item(), "id": "nightly"}, {**an_item(source="clew"), "id": "archive-only"},
             {**not_held(), "id": "outside"}, {**an_item(), "id": "optional", "required": False}])
         self.assertEqual(coverage_groups([day], nightly={"eia_news"}), {
-            "overall": ["2026-02-05 nightly", "2026-02-05 archive-only", "2026-02-05 outside"],
-            "archive": ["2026-02-05 nightly", "2026-02-05 archive-only"],
-            "production": ["2026-02-05 nightly"]})
+            "overall": ["2026-06-16 nightly", "2026-06-16 archive-only", "2026-06-16 outside"],
+            "archive": ["2026-06-16 nightly", "2026-06-16 archive-only"],
+            "production": ["2026-06-16 nightly"]})
 
 
 class CommandTests(unittest.TestCase):
@@ -401,7 +429,7 @@ class CommandTests(unittest.TestCase):
                 for item in day["items"]:
                     item["evidence"] |= {"document_id": document_id, "published_on": day["cutoff"]}
                 for correction in day.get("source_corrections", []):
-                    correction |= {"corrected_on": "2026-06-01", "document_id": document_id, "quote": QUOTE}
+                    correction["document_id"] = document_id
             db.commit()
         self.before = self.archive.read_bytes()
         self.write()
@@ -433,6 +461,14 @@ class CommandTests(unittest.TestCase):
         self.assertIn("development: 27 required entries, 27 held by the archive, 27 from sources collected nightly",
                       printed)
 
+    def test_a_version_needs_a_note_and_an_approval_a_name(self):
+        self.run_command("--record", "First lists")
+        for arguments in (["--record", ""], ["--approve", "development", " "], ["--approve", "validation", "Karim"]):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.run_command(*arguments)
+        self.assertEqual(current_version(self.folder)["version"], 1)
+        self.assertIsNone(current_version(self.folder)["checked"]["development"])
+
     def test_one_list_is_approved_by_name(self):
         self.run_command("--record", "First lists")
         printed = self.run_command("--approve", "development", "Karim")[1]
@@ -456,7 +492,7 @@ class CommandTests(unittest.TestCase):
 
     def test_nothing_of_a_held_out_list_is_printed(self):
         self.parts["held_out"][0]["items"][0]["what"] = "SECRET"
-        self.parts["held_out"][0]["items"][1]["facts"][0]["quote"] = "SECRET 360"
+        self.parts["held_out"][0]["items"][1]["facts"][0]["quotes"] = ["SECRET 412"]
         self.parts["held_out"][1]["items"][0]["evidence"]["published_on"] = "2026-01-31"
         self.write()
         printed = self.run_command("--record", "First lists")[1]
@@ -468,7 +504,8 @@ class CommandTests(unittest.TestCase):
         self.parts["development"][0]["items"][0]["evidence"].pop("published_on")
         self.write()
         code, printed = self.run_command("--record", "First lists")
-        self.assertEqual((code, printed), (1, "development day 1, entry 1: published_on is missing\n"))
+        self.assertEqual(code, 1)
+        self.assertEqual(printed, "development day 1, entry 1: evidence published_on is missing or not valid\n")
 
 
 class CommittedListsTests(unittest.TestCase):

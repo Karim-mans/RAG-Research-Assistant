@@ -44,14 +44,14 @@ def current_version(folder=HERE):
 def changed_files(folder=HERE):
     """The names of the files that differ from the current version. Their contents are hashed, never parsed or shown."""
     recorded = current_version(folder)["files"]
-    return [name for name in (DEVELOPMENT, HELD_OUT)
+    return [name for name in PARTS.values()
             if not (folder / name).exists() or _digest((folder / name).read_bytes()) != recorded[name]]
 
 
 def record_version(note, folder=HERE):
     """Add the two files as they are now as the next version. A list that did not change keeps its approval."""
     versions = _versions(folder) if (folder / VERSIONS).exists() else []
-    files = {name: _digest((folder / name).read_bytes()) for name in (DEVELOPMENT, HELD_OUT)}
+    files = {name: _digest((folder / name).read_bytes()) for name in PARTS.values()}
     last = versions[-1] if versions else {"files": {}}
     checked = {part: last["checked"][part] if last["files"].get(name) == files[name] else None
                for part, name in PARTS.items()}

@@ -29,7 +29,9 @@ def main(argv=None, folder=HERE):
     action.add_argument("--approve", nargs=2, metavar=("LIST", "NAME"),
                         help="note who checked one list (development or held_out) of the current version")
     args = parser.parse_args(argv)
-    if args.approve and args.approve[0] not in PARTS:
+    if args.record is not None and not args.record.strip():
+        parser.error("--record needs a note")
+    if args.approve and (args.approve[0] not in PARTS or not args.approve[1].strip()):
         parser.error(f"--approve takes {' or '.join(PARTS)}, then a name")
 
     if args.record:

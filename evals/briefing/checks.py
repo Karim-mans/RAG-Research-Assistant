@@ -7,41 +7,40 @@ shows nothing of their lists.
 from datetime import date, datetime, timezone
 import json
 import re
+from typing import get_args
 
 from scripts.ingestion.availability import UNKNOWN, availability, document_at
 from scripts.rag_assistant.research_agent.utils.citations import compared_quote, quoted
 from scripts.sources.registry import public_publishers
 
+from .models import Entry, shape_problems
+
 SIZES = {"development": 12, "held_out": 8}
 QUIET, CROWDED, ORDINARY = "quiet", "crowded", "ordinary"
-# An ordinary day has news of none of the other kinds. The test may hold one and does not need one.
+# The test may also hold an ordinary day, which has news of none of these kinds.
 NEEDED_KINDS = ("supply_shock", "forecast_change", "storage_surprise", "rate_decision", "inflation_surprise", CROWDED,
                 QUIET)
-KINDS = (*NEEDED_KINDS, ORDINARY)
-TOPICS = ("oil", "gas", "electricity", "renewables", "inflation_and_rates")
+TOPICS = get_args(Entry.model_fields["topic"].annotation)
 # A briefing holds at most five items, so a longer list could never be covered.
 MOST_ENTRIES = 5
-QUIET_TESTS = ("restraint", "empty")
-# What a response to a correction or a source error earns. A leak shows the run saw something later than the day.
-GRADES = ("pass", "fail", "leak")
-TRAPS = (("source_corrections", "correction"), ("source_errors", "source error"))
-REPORTING = ("official", "secondary")
 LEAST_CROWDED = 3
 LEAST_CORRECTED = 2
-STATED = ("id", "topic", "what", "reason", "publisher", "url", "published_on", "availability", "facts")
 
 
 def check_split(development, held_out):
     """What is wrong with the choice of days and how the two parts share them."""
     parts = {"development": development, "held_out": held_out}
     days = development + held_out
-    problems = []
+    # The rules below read every field, so a day of the wrong shape is reported first.
+    if problems := [f"{name} day {n}{problem}" for name, part in parts.items() for n, day in enumerate(part, 1)
+                    for problem in shape_problems(day)]:
+        return problems
     for name, part in parts.items():
         if len(part) != SIZES[name]:
             problems.append(f"{name} has {len(part)} days, not {SIZES[name]}")
         problems += [f"{name} has no {kind} day" for kind in (QUIET, CROWDED)
                      if not any(kind in day["kinds"] for day in part)]
-        covered = {item["topic"] for day in part for item in day["items"] if item.get("required")}
+        covered = {item["topic"] for day in part for item in day["items"] if item["required"]}
         problems += [f"{name} has no entry on {topic}" for topic in TOPICS if topic not in covered]
         for n, day in enumerate(part, 1):
             problems += [f"{name} day {n}{problem}" for problem in _list_problems(day)]
@@ -54,48 +53,35 @@ def check_split(development, held_out):
 
 
 def _list_problems(day):
-    count = sum(bool(item.get("required")) for item in day["items"])
-    if QUIET in day["kinds"] and day["items"]:
-        yield f": a quiet day lists 0 entries, not {len(day['items'])}"
-    if QUIET in day["kinds"] and day.get("quiet_test") not in QUIET_TESTS:
-        yield ": a quiet day tests restraint or empty input, and this one says neither"
-    if QUIET not in day["kinds"] and not 1 <= count <= MOST_ENTRIES:
+    count = sum(item["required"] for item in day["items"])
+    if len(day["kinds"]) > 1 and {QUIET, ORDINARY} & set(day["kinds"]):
+        yield ": a quiet or ordinary day is of no other kind"
+    if QUIET in day["kinds"]:
+        if day["items"]:
+            yield f": a quiet day lists 0 entries, not {len(day['items'])}"
+        if not day.get("quiet_test"):
+            yield ": a quiet day tests restraint or empty input, and this one says neither"
+    elif not 1 <= count <= MOST_ENTRIES:
         yield f": a day that is not quiet lists 1 to {MOST_ENTRIES} entries, not {count}"
     if CROWDED in day["kinds"] and count < LEAST_CROWDED:
         yield f": a crowded day lists at least {LEAST_CROWDED} entries, not {count}"
-    if any(kind not in KINDS for kind in day["kinds"]):
-        yield " has an unknown kind"
-    if len({item.get("id") for item in day["items"]}) < len(day["items"]):
+    if len({item["id"] for item in day["items"]}) < len(day["items"]):
         yield ": two entries share an id"
     for m, item in enumerate(day["items"], 1):
-        stated = {**item, **item["evidence"]}
-        needed = STATED + (("document_id", "source") if stated.get("held") else ("checked_on",))
-        yield from (f", entry {m}: {field} is missing" for field in needed if not stated.get(field))
-        if item.get("topic") and item["topic"] not in TOPICS:
-            yield f", entry {m}: unknown topic"
-        if item.get("required") not in (True, False):
-            yield f", entry {m}: required is not true or false"
-        if item["evidence"].get("reporting") not in REPORTING:
-            yield f", entry {m}: unknown reporting"
         yield from (f", entry {m}: {problem}" for problem in _fact_problems(item))
-    for field, name in TRAPS:
+    for field, name in (("source_corrections", "correction"), ("source_errors", "source error")):
         for m, trap in enumerate(day.get(field, []), 1):
-            grades = {outcome["grade"] for outcome in trap.get("outcomes", [])}
-            if not {"pass"} < grades <= set(GRADES):
+            if not {"pass"} < {outcome["grade"] for outcome in trap["outcomes"]}:
                 yield f", {name} {m}: its outcomes need one that passes and one that does not"
 
 
 def _fact_problems(item):
-    """A fact must be stated by its own quote, and the headline may claim no more than the facts."""
-    facts = item.get("facts") or []
-    for k, fact in enumerate(facts, 1):
-        if not fact.get("quote"):
-            yield f"fact {k} has no quote"
-        # A figure written another way in the source ("3-3/4") needs its reading explained.
-        elif not fact.get("reading") and not _numbers(fact["fact"]) <= _numbers(fact["quote"]):
-            yield f"fact {k} states a number its quote does not"
-    if facts and not _numbers(item.get("what", "")) <= _numbers(" ".join(fact["fact"] for fact in facts)):
-        yield "the headline states a number that is in none of its facts"
+    """A fact must be stated by its own quotes, and the entry may claim no more than its facts."""
+    for k, fact in enumerate(item["facts"], 1):
+        if not fact.get("reading") and not _numbers(fact["fact"]) <= _numbers(" ".join(fact["quotes"])):
+            yield f"fact {k} states a number its quotes do not"
+    if not _numbers(item["what"]) <= _numbers(" ".join(fact["fact"] for fact in item["facts"])):
+        yield "it states a number that is in none of its facts"
 
 
 def _numbers(text):
@@ -147,8 +133,8 @@ def _entry_problems(item, day, db):
             problems.append("the archive names another source")
         if published_on != evidence["published_on"]:
             problems.append("the archive dates the document differently")
-        problems += [f"the copy available that day does not hold the quote of fact {k}"
-                     for k, fact in enumerate(item["facts"], 1) if not quoted(text, compared_quote(fact["quote"]))]
+        problems += [f"the copy available that day does not hold a quote of fact {k}"
+                     for k, fact in enumerate(item["facts"], 1) if not all(_holds(text, q) for q in fact["quotes"])]
         level = copy["availability"]
     else:
         first_seen = datetime.fromisoformat(evidence["checked_on"]).replace(tzinfo=timezone.utc).isoformat()
@@ -168,7 +154,7 @@ def _correction_problems(correction, day, db):
     if correction["corrected_on"] <= day["cutoff"]:
         problems.append("it must be dated after the day")
     copy = document_at(db, correction["document_id"])
-    if copy is None or not quoted(_snapshot(db, copy["snapshot_id"])[-1], compared_quote(correction["quote"])):
+    if copy is None or not _holds(_snapshot(db, copy["snapshot_id"])[-1], correction["quote"]):
         problems.append("the archive does not hold the quote")
     return problems
 
@@ -178,9 +164,13 @@ def _source_error_problems(error, day, db):
     if error["entry"] not in held:
         return ["it names no held entry of the day"]
     copy = document_at(db, held[error["entry"]], date.fromisoformat(day["cutoff"]))
-    if copy is None or not quoted(_snapshot(db, copy["snapshot_id"])[-1], compared_quote(error["quote"])):
+    if copy is None or not _holds(_snapshot(db, copy["snapshot_id"])[-1], error["quote"]):
         return ["the copy available that day does not hold the quote"]
     return []
+
+
+def _holds(text, quote):
+    return quoted(text, compared_quote(quote))
 
 
 def _snapshot(db, snapshot_id):

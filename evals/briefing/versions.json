@@ -16,12 +16,12 @@
   {
     "version": 2,
     "recorded_on": "2026-12-20",
-    "note": "Karim's review of the development days: a quote for every fact, optional entries, nightly sources, graded corrections and source errors, two kinds of quiet day",
+    "note": "Karim's review of the development days: quotes for every fact, optional entries, nightly sources, graded corrections and source errors, two kinds of quiet day",
     "files": {
-      "development.json": "ff110ab3ebd3f028cc3e29e7de893e0be674af1b7dbc46dc78d76f6d1ca34c35",
-      "held_out.json": "4de79e9753d81e8c1d975616e098df5a1fab6bf66ee95a2975dc0cbdd98b2e17"
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "695cbb028b454d62ad4989223e9bff94649933f0e69a4b7351ed4b08f9006f11"
     },
-    "fingerprint": "5a1ac1dce8a730dcb6a725824c10afc1d2e8c7dc0049b38b905f39bfb5927842",
+    "fingerprint": "42aee9aa2189ec253398e9b689cfd568a3b5d856366d02eae7c4be3e2b182049",
     "checked": {
       "development": null,
       "held_out": null

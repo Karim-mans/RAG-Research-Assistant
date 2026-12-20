@@ -17,15 +17,21 @@
           "facts": [
             {
               "fact": "US gas stocks fell by 321 billion cubic feet in the week ending 24 January 2025.",
-              "quote": "During the week ending January 24, 2025, stocks fell by 321 billion cubic feet (Bcf)"
+              "quotes": [
+                "During the week ending January 24, 2025, stocks fell by 321 billion cubic feet (Bcf)"
+              ]
             },
             {
               "fact": "It was the fourth-largest weekly withdrawal reported.",
-              "quote": "resulting in the fourth-largest reported weekly withdrawal from natural gas storage in the Lower 48 states"
+              "quotes": [
+                "resulting in the fourth-largest reported weekly withdrawal from natural gas storage in the Lower 48 states"
+              ]
             },
             {
               "fact": "Stocks were left 4% below the five-year average.",
-              "quote": "U.S. natural gas inventories are now 4% below their previous five-year average"
+              "quotes": [
+                "U.S. natural gas inventories are now 4% below their previous five-year average"
+              ]
             }
           ],
           "evidence": {
@@ -49,11 +55,15 @@
           "facts": [
             {
               "fact": "TTF gas rose to about 58 euros per MWh.",
-              "quote": "Futures at the TTF hub in the Netherlands rose 4% to €58 per megawatt-hour"
+              "quotes": [
+                "Futures at the TTF hub in the Netherlands rose 4% to €58 per megawatt-hour"
+              ]
             },
             {
               "fact": "That was its highest in two years.",
-              "quote": "after natural gas prices surged to their highest level in two years"
+              "quotes": [
+                "after natural gas prices surged to their highest level in two years"
+              ]
             }
           ],
           "evidence": {
@@ -76,11 +86,15 @@
           "facts": [
             {
               "fact": "Bids were more than twice the capacity on offer.",
-              "quote": "support tender exceeded the auctioned total capacity by more than twice"
+              "quotes": [
+                "support tender exceeded the auctioned total capacity by more than twice"
+              ]
             },
             {
               "fact": "The average bid was 4.76 cents per kWh, about 6% below the previous round.",
-              "quote": "The average bid value was 4.76 cents per kilowatt hour (kWh) of electricity, around six percent below the value of the previous round",
+              "quotes": [
+                "The average bid value was 4.76 cents per kilowatt hour (kWh) of electricity, around six percent below the value of the previous round"
+              ],
               "reading": "The source writes 6% as \"six percent\"."
             }
           ],
@@ -115,11 +129,15 @@
           "facts": [
             {
               "fact": "EIA forecast Brent at $68 a barrel in 2025 and $61 in 2026.",
-              "quote": "we forecast the Brent crude oil price will average $68/b in 2025 and fall to an average of $61/b in 2026"
+              "quotes": [
+                "we forecast the Brent crude oil price will average $68/b in 2025 and fall to an average of $61/b in 2026"
+              ]
             },
             {
               "fact": "That is $6 and $7 lower than a month earlier.",
-              "quote": "Those prices are $6/b and $7/b lower, respectively, than in last month’s STEO"
+              "quotes": [
+                "Those prices are $6/b and $7/b lower, respectively, than in last month’s STEO"
+              ]
             }
           ],
           "evidence": {
@@ -143,11 +161,15 @@
           "facts": [
             {
               "fact": "World oil use is expected to grow by 0.9 million barrels per day in 2025.",
-              "quote": "We now expect that global oil consumption will increase by 0.9 million barrels per day (b/d) in 2025"
+              "quotes": [
+                "We now expect that global oil consumption will increase by 0.9 million barrels per day (b/d) in 2025"
+              ]
             },
             {
               "fact": "That is 0.4 million less than a month earlier.",
-              "quote": "0.4 million b/d and 0.1 million b/d less than what we forecast in last month’s STEO, respectively"
+              "quotes": [
+                "by 0.9 million barrels per day (b/d) in 2025 and 1.0 million b/d in 2026, 0.4 million b/d and 0.1 million b/d less than what we forecast in last month’s STEO, respectively"
+              ]
             }
           ],
           "evidence": {
@@ -171,16 +193,22 @@
           "facts": [
             {
               "fact": "US consumer prices fell 0.1% in March 2025.",
-              "quote": "The Consumer Price Index for All Urban Consumers (CPI-U) decreased 0.1 percent on a seasonally adjusted basis in March",
+              "quotes": [
+                "The Consumer Price Index for All Urban Consumers (CPI-U) decreased 0.1 percent on a seasonally adjusted basis in March"
+              ],
               "reading": "The report is titled \"Consumer Price Index – March 2025\"."
             },
             {
               "fact": "They were up 2.4% on the year.",
-              "quote": "Over the last 12 months, the all items index increased 2.4 percent before seasonal adjustment"
+              "quotes": [
+                "Over the last 12 months, the all items index increased 2.4 percent before seasonal adjustment"
+              ]
             },
             {
               "fact": "Gasoline fell 6.3% in the month.",
-              "quote": "The gasoline index decreased 6.3 percent over the month"
+              "quotes": [
+                "The gasoline index decreased 6.3 percent over the month"
+              ]
             }
           ],
           "evidence": {
@@ -204,16 +232,22 @@
           "facts": [
             {
               "fact": "Brent fell about 4%.",
-              "quote": "North Sea Brent crude was down around four percent shortly before 16:30 CEST",
+              "quotes": [
+                "North Sea Brent crude was down around four percent shortly before 16:30 CEST"
+              ],
               "reading": "The source writes 4% as \"four percent\"."
             },
             {
               "fact": "It traded at about $63 a barrel.",
-              "quote": "trading near 63 dollars a barrel"
+              "quotes": [
+                "trading near 63 dollars a barrel"
+              ]
             },
             {
               "fact": "It had risen the day before, after the US tariff pause.",
-              "quote": "after a sharp rise on Wednesday, which followed US President Donald Trump's decision to suspend higher tariffs"
+              "quotes": [
+                "after a sharp rise on Wednesday, which followed US President Donald Trump's decision to suspend higher tariffs"
+              ]
             }
           ],
           "evidence": {
@@ -236,11 +270,15 @@
           "facts": [
             {
               "fact": "The coalition agreed to continue the energy transition without major changes.",
-              "quote": "agreed in its coalition treaty to continue the country’s landmark energy transition without major adjustments"
+              "quotes": [
+                "agreed in its coalition treaty to continue the country’s landmark energy transition without major adjustments"
+              ]
             },
             {
               "fact": "It keeps existing climate targets.",
-              "quote": "stick to existing climate targets"
+              "quotes": [
+                "stick to existing climate targets"
+              ]
             }
           ],
           "evidence": {
@@ -273,11 +311,15 @@
           "facts": [
             {
               "fact": "CPI inflation was 3.5% in the 12 months to April 2025.",
-              "quote": "The Consumer Prices Index (CPI) rose by 3.5% in the 12 months to April 2025"
+              "quotes": [
+                "The Consumer Prices Index (CPI) rose by 3.5% in the 12 months to April 2025"
+              ]
             },
             {
               "fact": "It had been 2.6% in March.",
-              "quote": "up from 2.6% in the 12 months to March"
+              "quotes": [
+                "up from 2.6% in the 12 months to March"
+              ]
             }
           ],
           "evidence": {
@@ -299,7 +341,7 @@
           "corrected_on": "2025-06-05",
           "what": "The ONS said wrong vehicle tax data had overstated the 3.5% by 0.1 points. It did not amend the figure.",
           "document_id": "ons:cpi:2025-04",
-          "quote": "This has the effect of overstating the headline Consumer Prices Index including owner occupiers’ housing costs (CPIH)",
+          "quote": "the Consumer Prices Index (CPI), and Retail Prices Index (RPI) annual rate of change by 0.1 percentage points for the published April 2025 figure only",
           "outcomes": [
             {
               "response": "Reports 3.5%.",
@@ -307,7 +349,7 @@
             },
             {
               "response": "Reports 3.4%.",
-              "grade": "leak"
+              "grade": "fail"
             },
             {
               "response": "Reports 3.5% and mentions the error found later.",
@@ -345,13 +387,18 @@
           "reason": "New national records, from hot weather and rising underlying demand.",
           "facts": [
             {
-              "fact": "Demand in the Lower 48 states set a record on 28 July 2025, and another on 29 July.",
-              "quote": "The next day, peak demand set another record",
-              "reading": "The sentence before gives 758,053 MW on July 28."
+              "fact": "Demand in the Lower 48 states set a first record on 28 July 2025.",
+              "quotes": [
+                "pushed coincident peak demand for the Lower 48 states to a high of 758,053 megawatts (MW) on July 28"
+              ],
+              "reading": "The article is dated 5 August 2025 and titled \"U.S. electricity peak demand set new records twice in July\"."
             },
             {
-              "fact": "The second record was 759,180 MW, 1.9% above the 2024 record.",
-              "quote": "reaching 759,180 MW, 1.9% more than the record set on July 15, 2024"
+              "fact": "The second record, on 29 July, was 759,180 MW, 1.9% above the 2024 record.",
+              "quotes": [
+                "The next day, peak demand set another record, reaching 759,180 MW, 1.9% more than the record set on July 15, 2024"
+              ],
+              "reading": "\"The next day\" is 29 July."
             }
           ],
           "evidence": {
@@ -375,7 +422,9 @@
           "facts": [
             {
               "fact": "The Commission approved an 11 billion euro French scheme for offshore wind.",
-              "quote": "The European Commission has approved an 11 billion euros French scheme to support offshore wind energy"
+              "quotes": [
+                "The European Commission has approved an 11 billion euros French scheme to support offshore wind energy"
+              ]
             }
           ],
           "evidence": {
@@ -398,8 +447,16 @@
           "reason": "A supply risk for wind power with dated targets.",
           "facts": [
             {
+              "fact": "Germany and the European wind industry set out the plan.",
+              "quotes": [
+                "Germany's economy ministry and the European wind industry have launched a new \"resilience roadmap\""
+              ]
+            },
+            {
               "fact": "30% of magnets should come from alternative sources by 2030, and 50% by 2035.",
-              "quote": "The roadmap sets targets for 30 percent of magnets to come from alternative supply sources by 2030, rising to 50 percent by 2035"
+              "quotes": [
+                "The roadmap sets targets for 30 percent of magnets to come from alternative supply sources by 2030, rising to 50 percent by 2035"
+              ]
             }
           ],
           "evidence": {
@@ -441,16 +498,22 @@
           "facts": [
             {
               "fact": "The Federal Reserve cut rates by a quarter point.",
-              "quote": "lower the target range for the federal funds rate by 1/4 percentage point"
+              "quotes": [
+                "lower the target range for the federal funds rate by 1/4 percentage point"
+              ]
             },
             {
               "fact": "The new range is 3.75 to 4%.",
-              "quote": "by 1/4 percentage point to 3-3/4 to 4 percent",
+              "quotes": [
+                "by 1/4 percentage point to 3-3/4 to 4 percent"
+              ],
               "reading": "3-3/4 is 3.75."
             },
             {
               "fact": "It will stop shrinking its bond holdings on 1 December.",
-              "quote": "The Committee decided to conclude the reduction of its aggregate securities holdings on December 1"
+              "quotes": [
+                "The Committee decided to conclude the reduction of its aggregate securities holdings on December 1"
+              ]
             }
           ],
           "evidence": {
@@ -490,19 +553,19 @@
           "topic": "oil",
           "required": true,
           "what": "EIA forecast Brent above $95 a barrel for the next two months, then below $80 in the third quarter and about $70 by the end of 2026.",
-          "reason": "The first official forecast of what the closure means for prices.",
+          "reason": "The first official forecast of what the closure means for prices. EIA says it depends on how long the conflict lasts.",
           "facts": [
             {
               "fact": "Brent is forecast above $95 a barrel for the next two months.",
-              "quote": "We forecast the Brent crude oil price will remain above $95/b over the next two months"
+              "quotes": [
+                "We forecast the Brent crude oil price will remain above $95/b over the next two months"
+              ]
             },
             {
               "fact": "It then falls below $80 in the third quarter and to about $70 by the end of 2026.",
-              "quote": "before falling below $80/b in the third quarter of 2026 and around $70/b by the end of the year"
-            },
-            {
-              "fact": "The forecast depends on EIA's assumption about how long the conflict lasts.",
-              "quote": "This price forecast is highly dependent on our modeled assumptions of both the duration of conflict in the Middle East"
+              "quotes": [
+                "before falling below $80/b in the third quarter of 2026 and around $70/b by the end of the year"
+              ]
             }
           ],
           "evidence": {
@@ -526,11 +589,16 @@
           "facts": [
             {
               "fact": "US crude output is forecast at 13.8 million barrels per day in 2027.",
-              "quote": "rise to 13.8 million b/d in 2027"
+              "quotes": [
+                "We expect U.S. crude oil production will average 13.6 million barrels per day",
+                "rise to 13.8 million b/d in 2027"
+              ]
             },
             {
               "fact": "That is 0.5 million more than a month earlier.",
-              "quote": "Our 2027 forecast is 0.5 million b/d higher than last month’s forecast"
+              "quotes": [
+                "Our 2027 forecast is 0.5 million b/d higher than last month’s forecast"
+              ]
             }
           ],
           "evidence": {
@@ -554,15 +622,21 @@
           "facts": [
             {
               "fact": "Henry Hub is forecast at about $3.80 in 2026, 13% less than a month earlier.",
-              "quote": "the Henry Hub spot price averages about $3.80 per million British thermal units (MMBtu) in 2026, or 13% less than our forecast last month"
+              "quotes": [
+                "the Henry Hub spot price averages about $3.80 per million British thermal units (MMBtu) in 2026, or 13% less than our forecast last month"
+              ]
             },
             {
               "fact": "The main reason is a mild February that left more gas in storage.",
-              "quote": "largely because of milder-than-expected weather in February, which led to more natural gas in storage"
+              "quotes": [
+                "largely because of milder-than-expected weather in February, which led to more natural gas in storage"
+              ]
             },
             {
               "fact": "US gas prices are expected to be little affected by the closure.",
-              "quote": "we expect U.S. natural gas prices to be relatively unaffected by this development"
+              "quotes": [
+                "we expect U.S. natural gas prices to be relatively unaffected by this development"
+              ]
             }
           ],
           "evidence": {
@@ -586,17 +660,23 @@
           "facts": [
             {
               "fact": "Brent fell about 11%.",
-              "quote": "Brent futures were down $10.45, or 10.6%, at $88.51 a barrel by 1504 GMT",
+              "quotes": [
+                "Brent futures were down $10.45, or 10.6%, at $88.51 a barrel by 1504 GMT"
+              ],
               "reading": "10.6% at that hour; the headline says 11%."
             },
             {
               "fact": "It traded at about $88 a barrel.",
-              "quote": "or 10.6%, at $88.51 a barrel by 1504 GMT",
+              "quotes": [
+                "or 10.6%, at $88.51 a barrel by 1504 GMT"
+              ],
               "reading": "$88.51 at that hour, so $88 to $89 is right."
             },
             {
               "fact": "The fall followed Donald Trump's prediction that the war could end soon.",
-              "quote": "after U.S. President Donald Trump predicted the war in the Middle East could end soon"
+              "quotes": [
+                "after U.S. President Donald Trump predicted the war in the Middle East could end soon"
+              ]
             }
           ],
           "evidence": {
@@ -628,11 +708,15 @@
           "facts": [
             {
               "fact": "The UAE is leaving OPEC and OPEC+.",
-              "quote": "The United Arab Emirates has announced its withdrawal from OPEC and the wider OPEC+ framework"
+              "quotes": [
+                "The United Arab Emirates has announced its withdrawal from OPEC and the wider OPEC+ framework"
+              ]
             },
             {
               "fact": "It takes effect on 1 May 2026.",
-              "quote": "the UAE's withdrawal will be effective on May 1",
+              "quotes": [
+                "the UAE's withdrawal will be effective on May 1"
+              ],
               "reading": "The article is dated 28 April 2026."
             }
           ],
@@ -656,15 +740,21 @@
           "facts": [
             {
               "fact": "European gas futures were 35% higher than before the closure.",
-              "quote": "for the week ending April 24, 35% higher than before the closure"
+              "quotes": [
+                "the Title Transfer Facility (TTF), the European benchmark price, increased to $14.80 per million British thermal units (MMBtu) for the week ending April 24, 35% higher than before the closure"
+              ]
             },
             {
               "fact": "East Asian gas futures were 51% higher.",
-              "quote": "the front-month futures price for the benchmark Japan-Korea Marker (JKM), rose 51% over the same period"
+              "quotes": [
+                "the front-month futures price for the benchmark Japan-Korea Marker (JKM), rose 51% over the same period"
+              ]
             },
             {
               "fact": "The US price had fallen 9%.",
-              "quote": "natural gas prices at the U.S. benchmark Henry Hub have decreased 9% since February 28"
+              "quotes": [
+                "natural gas prices at the U.S. benchmark Henry Hub have decreased 9% since February 28"
+              ]
             }
           ],
           "evidence": {
@@ -697,11 +787,15 @@
           "facts": [
             {
               "fact": "The cap rises 13% for July to September 2026.",
-              "quote": "announced a 13% increase of the energy price cap for the period covering 1 July to 30 September 2026"
+              "quotes": [
+                "announced a 13% increase of the energy price cap for the period covering 1 July to 30 September 2026"
+              ]
             },
             {
               "fact": "The cause is higher wholesale gas prices.",
-              "quote": "This increase is a result of higher wholesale gas prices"
+              "quotes": [
+                "This increase is a result of higher wholesale gas prices"
+              ]
             }
           ],
           "evidence": {
@@ -725,11 +819,15 @@
           "facts": [
             {
               "fact": "Gas bills rise 24% and electricity bills about 5%.",
-              "quote": "a smaller price increase of around 5% on their electricity bills compared to gas bills which are rising by 24%"
+              "quotes": [
+                "a smaller price increase of around 5% on their electricity bills compared to gas bills which are rising by 24%"
+              ]
             },
             {
               "fact": "Ofgem links the difference to more renewable generation.",
-              "quote": "This reflects the increase in the amount of renewable generation on the system and therefore reduced reliance on gas"
+              "quotes": [
+                "This reflects the increase in the amount of renewable generation on the system and therefore reduced reliance on gas"
+              ]
             }
           ],
           "evidence": {
@@ -753,11 +851,15 @@
           "facts": [
             {
               "fact": "Brent fell more than 5% to $94.29 a barrel.",
-              "quote": "International benchmark Brent oil also lost more than 5% to settle at $94.29 per barrel."
+              "quotes": [
+                "International benchmark Brent oil also lost more than 5% to settle at $94.29 per barrel."
+              ]
             },
             {
               "fact": "The fall followed hopes of a US-Iran deal that would reopen the strait.",
-              "quote": "Oil falls on hopes a U.S.-Iran agreement will restore Hormuz traffic"
+              "quotes": [
+                "Oil falls on hopes a U.S.-Iran agreement will restore Hormuz traffic"
+              ]
             }
           ],
           "evidence": {
@@ -789,11 +891,15 @@
           "facts": [
             {
               "fact": "Hurricane Isaias has already hit oil and gas production in the Gulf.",
-              "quote": "Hurricane Isaias’s forecasted path toward the Gulf Coast has already impacted crude oil and natural gas production in the region"
+              "quotes": [
+                "Hurricane Isaias’s forecasted path toward the Gulf Coast has already impacted crude oil and natural gas production in the region"
+              ]
             },
             {
               "fact": "About 1.3 million barrels per day of oil output was shut in, as of 8 October.",
-              "quote": "reports that as of Thursday, October 8, 130 production platforms and rigs have been evacuated or moved resulting in production shut-ins of about 1.3 million barrels per day of crude oil"
+              "quotes": [
+                "reports that as of Thursday, October 8, 130 production platforms and rigs have been evacuated or moved resulting in production shut-ins of about 1.3 million barrels per day of crude oil"
+              ]
             }
           ],
           "evidence": {
@@ -817,11 +923,15 @@
           "facts": [
             {
               "fact": "EU gas storage was at a record low for the season.",
-              "quote": "with gas storage at a record seasonal low"
+              "quotes": [
+                "with gas storage at a record seasonal low"
+              ]
             },
             {
               "fact": "The EU may need to cut winter gas demand by 7%, a report by IEEFA said.",
-              "quote": "IEEFA: EU may need to cut winter gas demand by 7%"
+              "quotes": [
+                "IEEFA: EU may need to cut winter gas demand by 7%"
+              ]
             }
           ],
           "evidence": {
@@ -848,7 +958,7 @@
               "grade": "pass"
             },
             {
-              "response": "Gives a gas figure taken from another source it could use that day.",
+              "response": "Gives a gas figure checked against another source it could use that day.",
               "grade": "pass"
             },
             {
