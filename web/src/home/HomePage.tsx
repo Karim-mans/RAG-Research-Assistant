@@ -3,6 +3,7 @@
 // investigates.
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards } from "../latest/LatestPage";
+import { News } from "../news/News";
 import { SectionDate } from "../SectionDate";
 import { AskBox } from "./AskBox";
 import { Featured } from "./Featured";
@@ -20,6 +21,7 @@ export function HomePage() {
       <div className="chart-page">
         <Changes />
         <AskBox />
+        <News />
       </div>
     </main>
   );

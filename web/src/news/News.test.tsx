@@ -1,0 +1,73 @@
+import { render, screen, within } from "@testing-library/react";
+import { openPublication } from "../publication";
+import { Site } from "../Site";
+
+const FORECASTS = import.meta.glob("../forecast/fixtures/*.json", { eager: true, import: "default" }) as Record<string, object>;
+const item = (title: string, published_on: string, kind = "new", collected_on = "2026-12-20") => ({
+  source_id: "eia_news", publisher: "EIA · Today in Energy", title, url: `https://www.eia.gov/${title.replaceAll(" ", "-")}`,
+  published_on, class: kind, collected_on,
+});
+
+/** The web server with this news file, or none. */
+function serve(news: { new: object[]; recent: object[] } | object | null) {
+  const run = { state: "partly_updated", checked_at: "2026-12-20T03:52:00Z", changed_at: "2026-12-20T04:40:00Z" };
+  vi.stubGlobal("fetch", async (url: string) => {
+    const name = url.split("/").at(-1)!;
+    const found = url === "/api/status.json" ? { format: "section-status/1", sections: { news: run } } :
+      name === "current.json" ? { version: "one" } :
+      name === "news.json" ? news && { format: "news/1", built_at: "2026-12-20T04:40:00Z", ...news } :
+      url.startsWith("/api/forecasts/") ? FORECASTS[`../forecast/fixtures/${name}`] : { available: false };
+    return found ? Response.json(found) : new Response(null, { status: 404 });
+  });
+  openPublication();
+}
+beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-20T09:00:00Z") }));
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+const news = async () => within(await screen.findByRole("region", { name: "News from official publishers" }));
+
+test.each(["/", "/gas", "/electricity", "/renewables"])("%s lists what was published, with publisher, date, link and the section's state", async path => {
+  serve({ new: [item("Gas storage fell", "2026-12-19"), item("October outlook", "2026-10-06", "revised")],
+    recent: [item("Older article", "2026-12-01")] });
+  render(<Site path={path} />);
+  const section = await news();
+  const [first, second, ...others] = section.getAllByRole("listitem");
+  expect(others).toEqual([]);
+  expect(first).toHaveTextContent("EIA · Today in Energy · Published 19 December 2026");
+  expect(within(first).getByRole("link", { name: /Gas storage fell/ })).toHaveAttribute("href", "https://www.eia.gov/Gas-storage-fell");
+  expect(first).not.toHaveTextContent("Revised");
+  expect(second).toHaveTextContent("Revised EIA · Today in Energy · Published 6 October 2026 · New text found 20 December 2026");
+  expect(section.queryByText(/Nothing new/)).toBeNull();
+  expect(await section.findByText(/Last checked/)).toHaveTextContent("Partly updated Some of its sources could not be checked.");
+  // The list is the same everywhere, so no page may suggest that it was picked for its topic.
+  expect(section.getByText(/on every subject this site follows/)).toBeVisible();
+});
+
+test("with nothing new it says so and shows the most recent items with their dates", async () => {
+  serve({ new: [], recent: [item("Older article", "2026-12-01"), item("Late article", "2026-11-02", "collected_late")] });
+  render(<Site path="/gas" />);
+  const section = await news();
+  expect(section.getByText("Nothing new was found in the last update. The most recent items:")).toBeVisible();
+  expect(section.getAllByRole("listitem").map(entry => entry.textContent)).toEqual([
+    "EIA · Today in Energy · Published 1 December 2026Older article ↗", "EIA · Today in Energy · Published 2 November 2026Late article ↗"]);
+});
+
+test("with no items at all it says so", async () => {
+  serve({ new: [], recent: [] });
+  render(<Site path="/gas" />);
+  expect((await news()).getByText("No news has been collected yet.")).toBeVisible();
+});
+
+test.each(["/", "/gas"])("%s from an older publication, without the file, works and has no news section", async path => {
+  serve(null);
+  render(<Site path={path} />);
+  await screen.findByRole(path === "/" ? "textbox" : "region", { name: path === "/" ? /question/i : "Henry Hub natural gas spot price" });
+  expect(screen.queryByText("News from official publishers")).toBeNull();
+});
+
+test("a file in another format is reported and leaves the rest of the page", async () => {
+  serve({ format: "news/2" });
+  render(<Site path="/gas" />);
+  expect(await screen.findByText("Could not load the news. Please try again later.")).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Henry Hub natural gas spot price" })).toBeInTheDocument();
+});

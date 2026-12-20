@@ -57,13 +57,13 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 ## On the site
 
-The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<version>/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` copies the served bundle's public files into the public folder, and the web server hands that folder out itself, so the pages work while the API is stopped. Each publication is complete in a folder named after its version before the small pointer `/api/forecasts/current.json` names it. A page reads the pointer once and takes every file from that version (`web/src/publication.ts`), so a switch or rollback never mixes two publications on one page. The current and the previous publication always stay, and any other for at least 48 hours after another took its place. A page whose version is gone reads the pointer again and starts over. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. Without an index these pages say the forecast data is not available and their navigation tabs are hidden. The Gas, Electricity and Renewables pages (`web/src/topic/`) read the same files: each series' newest edition and its accuracy. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
+The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<version>/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` copies the served bundle's public files into the public folder, and the web server hands that folder out itself, so the pages work while the API is stopped. Each publication is complete in a folder named after its version before the small pointer `/api/forecasts/current.json` names it. A page reads the pointer once and takes every file from that version (`web/src/publication.ts`), so a switch or rollback never mixes two publications on one page. The current and the previous publication always stay, and any other for at least 48 hours after another took its place. A page whose version is gone reads the pointer again and starts over. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. Without an index these pages say the forecast data is not available and their navigation tabs are hidden. The Gas, Electricity and Renewables pages (`web/src/topic/`) read the same files: each series' newest edition and its accuracy, and the news list below. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
 
 ## When each section changed
 
 There is no one "updated" date for the site: each section gives its own (`web/src/SectionDate.tsx`), from two small files that `scripts/daily/sections.py` writes.
 
-- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
+- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ..., "news": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents or no news. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
 - `/api/status.json` sits beside the publications, so no switch or rollback moves it: `{"format": "section-status/1", "sections": {"explorer": {"state", "checked_at", "changed_at"}, ...}}`. Every run writes it as it ends, whatever its result.
 
 | `state` | Meaning |
@@ -73,7 +73,7 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 | `partly_updated` | One of its sources could not be read. |
 | `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index. The last good content stays. |
 
-`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, and the new documents on every other daily source. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
+`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, the new documents on every other daily source, and the news on those whose publishers date their documents (not the Bank of England Database). A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
 
 ## Fixtures
 
@@ -113,6 +113,39 @@ Eligibility uses the UTC retrieval date in the checked public catalog. A late co
 publication date. Same-day retries retain those documents. On a quiet new day the publisher array is empty.
 Multiple passages produce one card per document, with the highest snapshot ID winning within the day.
 There is no separate generation call. The nightly forecasts step records the count under `detail.documents`.
+
+## News
+
+`news.json` lists what official publishers put out (`scripts/daily/news.py`), by plain rules and no model. The nightly run writes it
+beside `documents.json`, from the archive and limited to what the public index holds. An older bundle has no such file
+(404), and then the pages show no news section. Home and the topic pages show the same list, which says that it covers every
+subject: items carry no topic yet.
+
+`{"format": "news/1", "built_at", "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
+`published_on` (the publisher's own date, never null), `class` and `collected_on` (UTC day the archive first held it, or the
+revised text). `new` is this night's news; `recent` the ten most recent other items, which the pages show when `new` is empty.
+
+| `class` | Meaning |
+|---|---|
+| `new` | Its publication day is that of the previous good night for its source, or later. |
+| `revised` | Its title, text or tables differ from a copy that an earlier good night served. Changed links or pictures do not count. |
+| `collected_late` | Anything else. Never in `new`. |
+
+- **Good night.** A run that served its index and a news list. A failed night moves nothing, so what it collected is news on
+  the next good one. For the class, a source that could not be read keeps its own older point. A revision collected
+  before any good night served the document is not one for the reader, so the document is classed by its date.
+- **Days.** Publishers give a day, not a moment, so a document dated the (UTC) day of the previous night counts as new: that
+  night did not find it.
+- **No date.** A document whose publisher gives no date is left out: BLS and ONS series downloads, an Ofgem file that states none,
+  and the Bank of England Database, where the date is the day the collector found the values. So is one dated after the run.
+  They stay in `documents.json`.
+- **Backfill.** Old documents collected at once are `collected_late`. On the first night ever there is nothing to be new since,
+  so `new` is empty.
+- **Superseded editions.** The copy the ONS keeps of a bulletin it corrected is left out; the corrected bulletin is `revised`.
+
+Short-Term Energy Outlook files, which the archive names after the file (`nov26.pdf`), get a readable title
+(`scripts/sources/steo.py`). If the list cannot be built, the run is partial, the served list stays, and the next night takes
+over what this one would have listed (`news_failed` in the run's record).
 
 ## Latest changes
 

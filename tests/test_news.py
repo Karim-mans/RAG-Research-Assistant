@@ -1,0 +1,226 @@
+"""The site's news list (scripts/daily/news.py): what official publishers put out since the previous good night.
+
+The nights are real daily runs with fake collectors (tests/test_daily_run.py), and the list is read where the web
+server reads it. Each night starts at 03:30 UTC in December 2026."""
+
+from contextlib import closing
+from datetime import date, datetime, UTC
+import json
+import sqlite3
+import unittest
+from unittest.mock import patch
+
+from scripts.daily import run as daily
+from scripts.ingestion.common import document
+from scripts.ingestion.storage import store_article
+from scripts.sources.steo import readable_title
+from tests import test_daily_run, test_section_status
+
+
+class NewsTest(test_daily_run.DailyRunTest):
+    night = test_section_status.SectionStatusTest.night
+    section = test_section_status.SectionStatusTest.section
+    status = test_section_status.SectionStatusTest.status
+
+    def news(self):
+        forecasts = self.paths.public / "forecasts"
+        version = json.loads((forecasts / "current.json").read_text())["version"]
+        return json.loads((forecasts / version / "news.json").read_text())
+
+    def listed(self, part="new"):
+        return [(item["title"], item["published_on"], item["class"]) for item in self.news()[part]]
+
+    def archived(self, doc, day, hour=12):
+        """Save a document as a collection outside the nightly run does (the Mac's, or a backfill)."""
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            store_article(db, doc, b"page", retrieved_at=datetime(2026, 12, day, hour, tzinfo=UTC).isoformat())
+
+    def test_an_article_published_since_the_previous_night_is_new_and_a_quiet_night_keeps_it_with_its_date(self):
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        self.night(14)
+        self.assertEqual(self.listed(), [("Article 1", "2026-12-13", "new")])
+        item, = self.news()["new"]
+        self.assertEqual(item, {"source_id": "eia_news", "publisher": "EIA · Today in Energy",
+                                "title": "Article 1", "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
+                                "published_on": "2026-12-13", "class": "new", "collected_on": "2026-12-14"})
+        self.night(15)
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(self.listed("recent"), [("Article 1", "2026-12-13", "new")])
+
+    def test_an_old_article_collected_today_is_not_news_and_keeps_its_own_date(self):
+        self.night(13)
+        self.archived(article(date(2026, 11, 2), "old", "Storage rose in October."), 13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        self.night(14)
+        self.assertEqual(self.listed(), [("Article 1", "2026-12-13", "new")])
+        self.assertEqual(self.listed("recent"), [("Article old", "2026-11-02", "collected_late")])
+
+    def test_a_day_is_compared_with_the_day_of_the_previous_night(self):
+        self.night(13)
+        for day in (12, 13):
+            self.archived(article(date(2026, 12, day), str(day), "Prices rose."), 13)
+        self.night(14)
+        self.assertEqual(self.listed(), [("Article 13", "2026-12-13", "new")])
+        self.assertEqual(self.listed("recent"), [("Article 12", "2026-12-12", "collected_late")])
+
+    def test_what_a_failed_night_collected_is_news_on_the_next_good_one_and_not_again_after_it(self):
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        with patch.object(daily, "check_index", side_effect=OSError("no disk space")):
+            self.assertEqual(self.night(14)["status"], "failed")
+        self.collectors.articles = [article(date(2026, 12, 14), "2", "Brent prices fell.")]
+        self.night(15)
+        self.assertEqual(self.listed(), [("Article 2", "2026-12-14", "new"), ("Article 1", "2026-12-13", "new")])
+        self.night(16)
+        self.assertEqual(self.listed(), [])
+
+    def test_a_backfill_is_not_news_on_the_first_night_or_a_later_one(self):
+        for day in range(1, 13):
+            self.archived(article(date(2026, 11, day), f"a{day}", "Prices rose."), 12)
+        self.night(13)  # with no earlier night there is nothing to be new since
+        self.assertEqual(self.listed(), [])
+        recent = self.listed("recent")
+        self.assertEqual(len(recent), 10)
+        self.assertEqual(recent[0], ("Article a12", "2026-11-12", "collected_late"))
+        for day in range(13, 25):
+            self.archived(article(date(2026, 11, day), f"b{day}", "Prices fell."), 13)
+        self.night(14)
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(self.listed("recent")[0], ("Article b24", "2026-11-24", "collected_late"))
+
+    def test_a_changed_text_is_a_revision_with_its_own_date_and_a_changed_link_is_not(self):
+        first = article(date(2026, 11, 2), "1", "Storage rose by 10 Bcf.")
+        other = article(date(2026, 11, 3), "2", "Brent prices fell.")
+        self.archived(first, 12)
+        self.archived(other, 12)
+        self.night(13)
+        self.archived({**first, "paragraphs": ["Storage rose by 12 Bcf."]}, 13)
+        self.archived({**other, "links": [{"label": "More", "url": "https://www.eia.gov/more"}]}, 13)
+        self.night(14)
+        self.assertEqual(self.listed(), [("Article 1", "2026-11-02", "revised")])
+        self.assertEqual(self.news()["new"][0]["collected_on"], "2026-12-13")
+        self.night(15)
+        self.assertEqual(self.listed(), [])
+        self.assertIn(("Article 1", "2026-11-02", "revised"), self.listed("recent"))
+
+    def test_a_text_changed_before_anyone_was_shown_the_document_is_no_revision(self):
+        self.night(13)
+        for day, slug in ((date(2026, 12, 13), "fresh"), (date(2026, 11, 2), "old")):
+            self.archived(article(day, slug, "First text."), 13, hour=8)
+            self.archived(article(day, slug, "Second text."), 13, hour=9)
+        self.night(14)
+        self.assertEqual(self.listed(), [("Article fresh", "2026-12-13", "new")])
+        self.assertEqual(self.listed("recent"), [("Article old", "2026-11-02", "collected_late")])
+
+    def test_a_source_that_could_not_be_read_keeps_its_own_point(self):
+        self.night(13)
+        self.collectors.fail = "eia_news"
+        self.assertEqual(self.night(14)["status"], "partial")
+        self.assertEqual(self.section("news")[0], "partly_updated")
+        self.collectors.fail = None
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        # The Federal Reserve was read on the 14th, so a statement of the 13th was already out by then.
+        self.archived(dated("fed", "statement", date(2026, 12, 13)), 14)
+        self.night(15)
+        self.assertEqual(self.listed(), [("Article 1", "2026-12-13", "new")])
+        self.assertEqual(self.listed("recent"), [("statement", "2026-12-13", "collected_late")])
+
+    def test_what_another_collection_adds_while_its_source_stays_unreadable_is_news_for_one_night(self):
+        self.night(13)
+        self.collectors.fail = "eia_steo"
+        self.archived(dated("eia_steo", "dec26.pdf", date(2026, 12, 13)), 13)
+        self.night(14)
+        self.assertEqual(self.listed(), [("Short-Term Energy Outlook, December 2026", "2026-12-13", "new")])
+        self.night(15)
+        self.assertEqual(self.listed(), [])
+
+    def test_a_document_with_no_date_of_its_publishers_is_not_listed(self):
+        self.night(13)
+        undated = dated("ons", "D7G7", date(2026, 12, 13))
+        undated["published_on"] = None
+        self.archived(undated, 13)
+        # The Bank's database gives no date: the collector writes the day it found the values.
+        self.archived(dated("boe_database", "Bank Rate", date(2026, 12, 13)), 13)
+        self.assertEqual(self.night(14)["status"], "succeeded")
+        self.assertEqual((self.news()["new"], self.news()["recent"]), ([], []))
+        self.assertEqual(self.section("news")[0], "nothing_new")
+
+    def test_an_undated_ofgem_file_takes_the_date_it_states_and_a_replacement_at_its_address_is_a_revision(self):
+        def letter(digest, text):
+            doc = dated("ofgem", "Summary of changes", date(2026, 12, 1))
+            doc["published_on"] = None
+            doc["paragraphs"] = [text]
+            doc["metadata"].update(document_type="source_file", document_id=f"file:ofgem:{doc['url']}:{digest}")
+            return doc
+
+        self.archived(letter("a", "Date: 27 November 2026\nThe cap falls."), 12)
+        self.night(13)
+        self.archived(letter("b", "Date: 13 December 2026\nThe cap rises."), 13)
+        self.night(14)
+        self.assertEqual(self.listed(), [("Summary of changes", "2026-12-13", "revised")])
+
+    def test_only_publishers_allowed_in_the_public_index_and_no_superseded_ons_edition_appear(self):
+        self.night(13)
+        self.archived(dated("boe", "Minutes", date(2026, 12, 13)), 13)
+        corrected = dated("ons", "Bulletin before its correction", date(2026, 12, 13))
+        corrected["metadata"]["edition"] = "previous/v1"
+        self.archived(corrected, 13)
+        self.archived(dated("fed", "Statement", date(2026, 12, 13)), 13)
+        self.night(14)
+        self.assertEqual(self.listed(), [("Statement", "2026-12-13", "new")])
+        self.assertEqual(self.listed("recent"), [])
+
+    def test_a_list_that_cannot_be_built_keeps_the_served_one_and_the_next_night_takes_over_its_news(self):
+        self.night(12)
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        self.night(13)
+        before = self.news()
+        self.collectors.articles = [article(date(2026, 12, 13), "2", "Brent prices fell.")]
+        with patch("scripts.daily.news.open_catalog", side_effect=OSError("damaged")):
+            record = self.night(14)
+        self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
+        self.assertIn("news list was not rebuilt", test_daily_run.step(record, "forecasts")["error"])
+        self.assertEqual(self.news(), before)
+        self.assertEqual(self.section("news")[0], "failed")
+        self.assertEqual(self.section("new_documents")[0], "updated")
+        self.night(15)
+        self.assertEqual(self.listed(), [("Article 2", "2026-12-13", "new")])
+
+    def test_the_section_is_dated_by_its_last_news(self):
+        self.night(13)
+        self.assertEqual(self.section("news"), ("nothing_new", "2026-12-13T03:30:00Z", None))
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        self.night(14)
+        self.night(15)
+        self.assertEqual(self.section("news"), ("nothing_new", "2026-12-15T03:30:00Z", "2026-12-14T03:30:00Z"))
+
+
+def article(day, slug, text):
+    """An EIA article under its own number, as the real collector saves it."""
+    doc = test_daily_run.article(day, slug, text)
+    doc["metadata"]["document_id"] = f"eia_news:{slug}"
+    return doc
+
+
+def dated(source, title, day):
+    doc = document(source, f"https://example.org/{source}/{title.replace(' ', '-')}", title, day, "release")
+    doc["paragraphs"] = ["Henry Hub prices and interest rates."]
+    return doc
+
+
+class SteoTitleTest(unittest.TestCase):
+    def test_a_file_name_becomes_its_edition_and_other_titles_stay(self):
+        for title, shown in {
+            "nov26.pdf": "Short-Term Energy Outlook, November 2026",
+            "nov26_base.xlsx": "Short-Term Energy Outlook, November 2026 (data tables)",
+            "notice_data_12_18_2025.php": "Short-Term Energy Outlook, data notice of 18 December 2025",
+            "other.pdf": "other.pdf",
+        }.items():
+            self.assertEqual(readable_title("eia_steo", title), shown)
+        self.assertEqual(readable_title("ons", "nov26.pdf"), "nov26.pdf")
+
+# Only this file's own tests, not the inherited ones again.
+for _name in dir(test_daily_run.DailyRunTest):
+    if _name.startswith("test_"):
+        setattr(NewsTest, _name, None)

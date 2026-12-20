@@ -27,7 +27,8 @@ type Documents = { collected_on: string; publishers: {
   id: string; publisher: string; credit: string; documents: Document[];
 }[] };
 
-function useFeed<T extends object>(name: string, format: string, list: keyof T, date: keyof T): { data: T } | "loading" | "missing" | "failed" {
+/** One dated list of the publication, if it has the file in the format the page knows. */
+export function useFeed<T extends object>(name: string, format: string, list: keyof T, date: keyof T): { data: T } | "loading" | "missing" | "failed" {
   const { data, error } = useFile<T & { format?: string }>(usePublication().load, name);
   if (error) return error instanceof NotPublished ? "missing" : "failed";
   if (data === undefined) return "loading";

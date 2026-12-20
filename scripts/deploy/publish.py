@@ -33,7 +33,7 @@ DATES = "sections.json"  # when each section of the publication last changed (sc
 STATUS = "status.json"  # how the last nightly run went for each section, beside the publications: no switch moves it
 # How long a publication stays after another took its place, for the pages still open on it.
 KEPT_SECONDS = 48 * 3600
-_NAMES = {"index.json", "cards.json", "documents.json", DATES, *(f"{series.code}.json" for series in SERIES)}
+_NAMES = {"index.json", "cards.json", "documents.json", "news.json", DATES, *(f"{series.code}.json" for series in SERIES)}
 
 
 def is_public(name):

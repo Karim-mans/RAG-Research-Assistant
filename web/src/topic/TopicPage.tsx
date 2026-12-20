@@ -8,6 +8,7 @@ import { AccuracyPanel } from "../forecast/AccuracyPanel";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
 import type { ForecastIndex, ForecastSeriesFile, SeriesEdition } from "../forecast/types";
+import { News } from "../news/News";
 import { usePublication, type Load } from "../publication";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
@@ -39,9 +40,9 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
     return () => { current = false; };
   }, [topic, load]);
 
-  if (!shown) return <TopicLayout topic={topic} charts={<p className="loading">Loading the forecast data…</p>} />;
+  if (!shown) return <TopicLayout topic={topic} news={<News />} charts={<p className="loading">Loading the forecast data…</p>} />;
   if (!shown.length) return (
-    <TopicLayout topic={topic} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>} />
+    <TopicLayout topic={topic} news={<News />} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>} />
   );
   return (
     <TopicLayout
@@ -50,6 +51,7 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
         {shown.map((series) => <SeriesChart key={series.file.series.id} {...series} />)}
         {shown.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
       </>}
+      news={<News />}
       accuracy={shown.map(({ file }) => <SeriesAccuracy key={file.series.id} file={file} />)}
     />
   );

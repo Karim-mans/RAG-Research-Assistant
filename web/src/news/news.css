@@ -1,0 +1,11 @@
+/* The news list on Home and the topic pages, in the tokens of docs/design-system.md. */
+.news { min-width: 0; overflow-wrap: anywhere; }
+.topic .news { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--rule); }
+.news h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+.news p { margin: 0 0 8px; max-width: 68ch; }
+.news ul { margin: 0; padding: 0; list-style: none; }
+.news li { padding: 12px 0 4px; border-top: 1px solid var(--rule); }
+.news .stamp { font-size: 14px; color: var(--soft); }
+.news .stamp strong { border: 1px solid currentColor; color: var(--focus); padding: 0 8px; border-radius: 999px; }
+.news a { display: inline-flex; align-items: center; min-height: 44px; color: var(--focus); font-weight: 600;
+          text-underline-offset: 3px; }
