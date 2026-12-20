@@ -178,7 +178,8 @@ def write_fixtures(out):
         write_files(db, out, built_at=BUILT_AT, passages=passages(),
                     reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
                              for edition, (_, name) in REPORTS.items()})
-        write_inflation(db, out)
+        if problems := write_inflation(db, out):
+            raise ValueError("; ".join(problems))
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from scripts.deploy import bundle
 from scripts.deploy.publish import publish, publish_lock
 from scripts.ingestion import cli
 from scripts.ingestion.collectors import hmt_forecasts
+from scripts.ingestion.storage import store_article
 from scripts.sources.permissions import switch
 from tests import test_daily_run
 from tests.forecast_fixtures import uk_inflation
@@ -170,6 +171,26 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.inflation()["parts"], built)  # the last good file stays
         self.assertEqual(self.night(17)["status"], "succeeded", self.problems)
         self.assertEqual(self.section("inflation"), ("nothing_new", "2026-12-17T03:30:00Z", good))
+
+    def test_a_country_whose_copy_cannot_be_read_keeps_its_served_part_and_the_other_is_rebuilt(self):
+        self.collect_inflation()
+        self.first_night()
+        served = self.inflation()["parts"]
+        self.workbook("2026-12", "2026-12-08", [2.] * 13)
+        with patch("scripts.economy.inflation.uk_figures", side_effect=ValueError("another series")):
+            record = self.night(15)
+        self.assertEqual(record["status"], "partial")
+        self.assertIn("another series", json.dumps(record))
+        uk, us = self.inflation()["parts"]
+        self.assertEqual((uk, us["outlook"]["edition"]), (served[0], "2026-12"))
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            store_article(db, {"source": "bls", "title": "CUUR0000SA0", "url": "https://api.bls.gov/x", "published_on": None,
+                               "metadata": {"document_id": "file:bls:x", "document_type": "source_file"}}, b"{}")
+            db.execute("UPDATE snapshots SET raw_html = replace(raw_html, '2.6', '2.9') WHERE document_json ->> '$.title' = 'D7G7'")
+            db.commit()
+        self.assertEqual(self.night(16)["status"], "partial")
+        uk, kept = self.inflation()["parts"]
+        self.assertEqual((uk["figures"]["values"][-1]["value"], kept), (2.9, us))
 
     def test_the_treasurys_forecasts_wait_for_their_first_collection_and_no_night_collects_them(self):
         self.assertNotIn("hmt_forecasts", daily.DAILY_SOURCES)

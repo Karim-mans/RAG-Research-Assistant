@@ -73,7 +73,7 @@ class InflationFileTest(unittest.TestCase):
 
     def written(self):
         with closing(sqlite3.connect(self.archive)) as db:
-            write_inflation(db, self.folder)
+            self.assertEqual(write_inflation(db, self.folder), [])
         return json.loads((self.folder / "inflation.json").read_text())
 
     def test_uk_inflation_is_the_collected_series_with_each_months_release_and_source(self):
@@ -211,7 +211,7 @@ class InflationFileTest(unittest.TestCase):
     def test_an_archive_without_the_series_gives_no_file(self):
         with closing(sqlite3.connect(self.archive)) as db:
             cli.prepare_database(db)
-            self.assertFalse(write_inflation(db, self.folder))
+            self.assertEqual(write_inflation(db, self.folder), [])
         self.assertFalse((self.folder / "inflation.json").exists())
 
 

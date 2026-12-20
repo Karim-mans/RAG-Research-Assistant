@@ -68,18 +68,19 @@ def build(steps, out):
 
 
 def build_inflation(steps, out):
-    """Stage the Inflation page's file, whatever became of the Explorer's. If it cannot be built, the served one is
-    staged again; returns what went wrong, or None."""
+    """Stage the Inflation page's file, whatever became of the Explorer's. A country that cannot be built keeps the part
+    being served, and the whole file is kept if the archive cannot be read; returns what went wrong, or None."""
     out.mkdir(exist_ok=True)
+    served = steps.served_files / inflation.FILE
     try:
+        content = json.loads(served.read_text(encoding="utf-8")) if served.is_file() else None
         with closing(sqlite3.connect(steps.paths.archive)) as db:
-            inflation.write_inflation(db, out)
+            problems = inflation.write_inflation(db, out, content)
     except Exception as error:
-        served = steps.served_files / inflation.FILE
         if served.is_file():
             shutil.copyfile(served, out / inflation.FILE)
-        return f"Inflation page not rebuilt, the served one is kept: {type(error).__name__}: {error}"
-    return None
+        problems = [f"{type(error).__name__}: {error}"]
+    return f"Inflation page not rebuilt, what is served is kept: {'; '.join(problems)}" if problems else None
 
 
 def keep_previous(current, out):

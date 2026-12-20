@@ -89,39 +89,39 @@ def _cards(content, allowed):
 
 
 def _inflation(content, allowed):
-    """Each country's part with the figures and the forecasts that may be shown, field by field, so that nothing else
-    the file may come to hold is published."""
-    def block(part, name, fields):
-        held = part[name]
-        if not held or not allowed.may("show", held["series_id"]):
-            return None
-        return {field: held[field] for field in ("series_id", "unit", "url", *fields)}
+    """Each country's part with the blocks that may be shown, field by field, so that nothing else the file may come to
+    hold is published."""
+    parts = {"uk": _uk_part, "us": _us_part}
+    return {"format": content["format"], "parts": [parts[part["country"]](part, allowed) for part in content["parts"]]}
 
-    def only(held, *fields):
-        return held and {field: held[field] for field in fields}
 
-    def months(block, *fields):
-        return [only(month, *fields) for month in block["values"]]
+def _uk_part(part, allowed):
+    if figures := _block(part["figures"], allowed, "values"):
+        figures["values"] = [_only(month, "period", "value", "released_on", "url") for month in figures["values"]]
+    if forecasts := _block(part["forecasts"], allowed, "edition", "targets"):
+        forecasts["targets"] = [{"period": target["period"],
+                                 **{each: _only(target[each], "value", "read_from") for each in ("average", "lowest", "highest")}}
+                                for target in forecasts["targets"]]
+    return {"country": "uk", "figures": figures, "forecasts": forecasts}
 
-    parts = []
-    for part in content["parts"]:
-        if part["country"] == "us":
-            if figures := block(part, "figures", ["values"]):
-                figures["values"] = months(figures, "period", "value", "released_on", "url", "missing")
-            if outlook := block(part, "outlook", ["edition", "released_on", "file_name", "sheet", "values"]):
-                outlook["values"] = [{**month, **{each: only(month[each], "value", "cell") for each in ("index", "year_before")}}
-                                     for month in months(outlook, "period", "value", "kind", "index", "year_before", "missing")]
-            parts.append({"country": "us", "figures": figures, "outlook": outlook})
-            continue
-        if figures := block(part, "figures", ["values"]):
-            figures["values"] = months(figures, "period", "value", "released_on", "url")
-        if forecasts := block(part, "forecasts", ["edition", "targets"]):
-            forecasts["targets"] = [{"period": target["period"],
-                                     **{each: only(target[each], "value", "read_from")
-                                        for each in ("average", "lowest", "highest")}}
-                                    for target in forecasts["targets"]]
-        parts.append({"country": part["country"], "figures": figures, "forecasts": forecasts})
-    return {"format": content["format"], "parts": parts}
+
+def _us_part(part, allowed):
+    if figures := _block(part["figures"], allowed, "values"):
+        figures["values"] = [_only(month, "period", "value", "released_on", "url", "missing") for month in figures["values"]]
+    if outlook := _block(part["outlook"], allowed, "edition", "released_on", "file_name", "sheet", "values"):
+        outlook["values"] = [{**_only(month, "period", "value", "kind", "missing"),
+                              **{each: _only(month[each], "value", "cell") for each in ("index", "year_before")}}
+                             for month in outlook["values"]]
+    return {"country": "us", "figures": figures, "outlook": outlook}
+
+
+def _block(held, allowed, *fields):
+    """One series' block, or None when there is none or it may not be shown."""
+    return _only(held, "series_id", "unit", "url", *fields) if held and allowed.may("show", held["series_id"]) else None
+
+
+def _only(held, *fields):
+    return held and {field: held[field] for field in fields}
 
 
 def _without_summaries(content):

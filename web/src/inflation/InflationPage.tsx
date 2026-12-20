@@ -1,7 +1,7 @@
 // The Inflation page: one part per country, with the official figures so far running into what others forecast. Everything
 // comes from one ready-made file (scripts/economy/inflation.py). Each chart holds one country's one measure.
-import { useState } from "react";
-import { ChartKey } from "../chart/ChartKey";
+import { useState, type ReactNode } from "react";
+import { ChartKey, type Mark } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { notShown, useNotices, type SeriesNotice } from "../forecast/notices";
@@ -179,42 +179,52 @@ function UnitedStates({ part: { figures, outlook }, notices }: { part: UsPart; n
   );
 }
 
-/** One source's US rates as the chart takes them: from January of the year before `from`, without the missing months. */
-function usSeries<T extends UsMonth>(values: T[], from: string) {
-  const start = `${Number(from.slice(0, 4)) - 1}-01`;
-  const shown = values.filter((month) => month.period >= start);
-  return {
-    shown,
-    points: shown.filter(hasRate).map((month) => ({ month: month.period, value: month.value, cell: "" })),
-    missing: shown.filter((month) => month.value === null),
-    range: { from: start, through: values[values.length - 1].period },
-  };
-}
-
-const US_UNIT = "yearly change in US consumer prices, per cent";
-
-function UsOfficialChart({ figures }: { figures: UsFigures }) {
+/** One source's US rates in one line, from January of the year before `from`. It breaks at a month without a rate. */
+function UsChart({ edition, values, from, name, marks }: {
+  edition: { id: string; lastHistory: string | null }; values: UsMonth[]; from: string; name?: string; marks: Mark[];
+}) {
   const [month, setMonth] = useState<string | null>(null);
-  const last = figures.values[figures.values.length - 1].period;
-  const { points, missing, range } = usSeries(figures.values, last);
+  const points = values.filter(hasRate).map((v) => ({ month: v.period, value: v.value, cell: "" }));
   return (
     <>
       <ForecastChart
-        editions={[{ id: last, name: monthName(last), lastHistory: last, points }]}
-        focus={0} overlays={[]} showOutcome={false} name="US inflation" unit={US_UNIT} selected={month} onSelect={setMonth}
-        format={percent} axis={(v) => `${v}%`} range={range} missing={missing.map((m) => m.period)}
+        editions={[{ ...edition, name: monthName(edition.id), points }]}
+        focus={0}
+        overlays={[]}
+        showOutcome={false}
+        name={name}
+        unit="yearly change in US consumer prices, per cent"
+        selected={month}
+        onSelect={setMonth}
+        format={percent}
+        axis={(v) => `${v}%`}
+        range={{ from: firstShown(from), through: values[values.length - 1].period }}
+        missing={values.filter((v) => !hasRate(v)).map((v) => v.period)}
       />
-      <ChartKey marks={["history"]} />
-      {missing.map((m) => <p key={m.period}>No rate is shown for {monthName(m.period)}: {m.missing}.</p>)}
+      <ChartKey marks={marks} />
     </>
   );
 }
 
+const firstShown = (from: string) => `${Number(from.slice(0, 4)) - 1}-01`;
+
+function UsOfficialChart({ figures }: { figures: UsFigures }) {
+  const last = figures.values[figures.values.length - 1].period;
+  return (
+    <>
+      <UsChart edition={{ id: last, lastHistory: last }} values={figures.values} from={last} name="US inflation" marks={["history"]} />
+      {figures.values.filter((v) => !hasRate(v) && v.period >= firstShown(last)).map((v) => <NoRate key={v.period} month={v} />)}
+    </>
+  );
+}
+
+function NoRate({ month, children }: { month: UsMonth; children?: ReactNode }) {
+  return <p>No rate is shown for {monthName(month.period)}: {month.missing}.{children}</p>;
+}
+
 function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string | null }) {
-  const [month, setMonth] = useState<string | null>(null);
-  const { shown, points, missing, range } = usSeries(outlook.values, outlook.edition);
-  const published = outlook.values.filter((v) => v.kind === "history");
-  const estimates = shown.filter((v) => v.kind === "estimate" && v.value !== null).map((v) => monthName(v.period));
+  const history = outlook.values.filter((v) => v.kind === "history");
+  const shown = outlook.values.filter((v) => v.period >= firstShown(outlook.edition));
   return (
     <>
       <h3>EIA’s forecast</h3>
@@ -224,51 +234,26 @@ function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string |
         since they were first published, so they are not always what was known at the time. EIA uses seasonally adjusted prices,
         so its rates can differ slightly from the official one.
       </p>
-      <ForecastChart
-        editions={[{
-          id: outlook.edition, name: monthName(outlook.edition), points,
-          lastHistory: published.length ? published[published.length - 1].period : null,
-        }]}
-        focus={0} overlays={[]} showOutcome={false} unit={US_UNIT} selected={month} onSelect={setMonth}
-        format={percent} axis={(v) => `${v}%`} range={range} missing={missing.map((m) => m.period)}
+      <UsChart
+        edition={{ id: outlook.edition, lastHistory: history.length ? history[history.length - 1].period : null }}
+        values={outlook.values}
+        from={outlook.edition}
+        marks={["history", "forecast", "edition-marker"]}
       />
-      <ChartKey marks={["history", "forecast", "edition-marker"]} />
-      {estimates.length > 0 && (
-        <p>
-          The rate for {estimates.join(" and ")} rests on EIA’s own estimate: the outlook came out before the official figure.
-          It is drawn as a forecast.
-        </p>
-      )}
-      {missing.map((m) => (
-        <p key={m.period}>
-          No rate is shown for {monthName(m.period)}: {m.missing}.
-          {m.kind === "estimate" && m.index && (
-            <> The edition has EIA’s own estimate of that month’s index, {cellText(m.index)}, which is not a published figure.</>
-          )}
+      {shown.filter((v) => v.kind === "estimate" && hasRate(v)).map((v) => (
+        <p key={v.period}>
+          The rate for {monthName(v.period)} rests on EIA’s own estimate, since this edition has no official figure for it yet. It
+          is drawn as a forecast.
         </p>
       ))}
-      <details>
-        <summary>Every month’s rate and the cells it comes from</summary>
-        <div className="forecast-table">
-          <table>
-            <caption>Yearly change in US consumer prices: each month’s index against the same edition’s index a year earlier</caption>
-            <thead>
-              <tr>{["Month", "Yearly change", "In this edition", "Index (cell)", "A year earlier (cell)"].map((name) => <th key={name} scope="col">{name}</th>)}</tr>
-            </thead>
-            <tbody>
-              {shown.map((v) => (
-                <tr key={v.period}>
-                  <th scope="row">{monthName(v.period)}</th>
-                  <td>{v.value === null ? "none" : percent(v.value)}</td>
-                  <td>{KINDS[v.kind ?? "none"]}</td>
-                  <td>{v.index ? cellText(v.index) : "none"}</td>
-                  <td>{v.year_before ? cellText(v.year_before) : "none"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
+      {shown.filter((v) => !hasRate(v)).map((v) => (
+        <NoRate key={v.period} month={v}>
+          {v.kind === "estimate" && v.index && (
+            <> The edition has EIA’s own estimate of the index for {monthName(v.period)}, {cellText(v.index)}, which is not a published figure.</>
+          )}
+        </NoRate>
+      ))}
+      <UsCells months={shown} />
       <p className="credit">
         {credit} The cells are in sheet {outlook.sheet} of <a href={outlook.url}>{outlook.file_name}</a>.
       </p>
@@ -280,3 +265,30 @@ const KINDS = { history: "published figure", estimate: "EIA’s estimate", forec
 
 /** "3.289 (AB6)" */
 const cellText = ({ value, cell }: IndexCell) => `${value} (${cell})`;
+
+function UsCells({ months }: { months: UsOutlook["values"] }) {
+  return (
+    <details>
+      <summary>Every month’s rate and the cells it comes from</summary>
+      <div className="forecast-table">
+        <table>
+          <caption>Yearly change in US consumer prices: each month’s index against the same edition’s index a year earlier</caption>
+          <thead>
+            <tr>{["Month", "Yearly change", "In this edition", "Index (cell)", "A year earlier (cell)"].map((name) => <th key={name} scope="col">{name}</th>)}</tr>
+          </thead>
+          <tbody>
+            {months.map((v) => (
+              <tr key={v.period}>
+                <th scope="row">{monthName(v.period)}</th>
+                <td>{v.value === null ? "none" : percent(v.value)}</td>
+                <td>{KINDS[v.kind ?? "none"]}</td>
+                <td>{v.index ? cellText(v.index) : "none"}</td>
+                <td>{v.year_before ? cellText(v.year_before) : "none"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}

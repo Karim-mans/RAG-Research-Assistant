@@ -1,4 +1,4 @@
-"""Write the forecast data files the site serves: an index and one file per tracked series.
+"""Write the forecast data files the site serves: an index and one file per energy series.
 
 Every number is read from the forecast values table and the calculations beside it (outcomes, changes, yearly
 figures, errors, accuracy); nothing is computed per request. The format is documented in docs/forecast-files.md and

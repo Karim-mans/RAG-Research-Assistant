@@ -1,7 +1,8 @@
 """Read the tracked series from every STEO tables workbook in the archive into the forecast values table.
 
 No model is involved: rows are found by series code, months come from the header rows, and whether a month is
-history or forecast comes from the workbook's `Dates` sheet and the series' own rule (series.py). The table is rebuilt whole, so a build is repeatable.
+history or forecast comes from the workbook's `Dates` sheet and the series' own rule (series.py). The table is
+rebuilt whole, so a build is repeatable.
 """
 
 from hashlib import sha256
@@ -16,7 +17,7 @@ from openpyxl.utils import get_column_letter
 
 from scripts.ingestion.evidence import file_id
 
-from .series import TRACKED
+from .series import ECONOMY, TRACKED
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 NAMES = "January February March April May June July August September October November December".split()
@@ -181,6 +182,16 @@ def read_workbook(raw, workbook):
         book.close()
 
 
+def without_lucky_estimates(rows):
+    """The rows, with an economy series' month as a forecast in every edition before one that still estimates it. A
+    published figure stays published, so an earlier value counted as one was an estimate with few decimals by chance."""
+    economy, estimated = {series.code for series in ECONOMY}, {}
+    for series, edition, period, _, kind, *_ in rows:
+        if series in economy and kind == "forecast":
+            estimated[series, period] = max(edition, estimated.get((series, period), ""))
+    return [(*row[:4], "forecast", *row[5:]) if row[1] < estimated.get((row[0], row[2]), "") else row for row in rows]
+
+
 def build_forecast_values(db):
     """Rebuild forecast_values from every STEO tables workbook in the archive. Nothing changes if a workbook
     fails a check, or if a tracked series is in no edition. Returns the editions read in the fixed order (the
@@ -202,5 +213,5 @@ def build_forecast_values(db):
             raise ValueError(f"{series.code} is in no edition's {series.sheet} sheet: check its code")
     with db:
         db.execute("DELETE FROM forecast_values")
-        db.executemany("INSERT INTO forecast_values VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", sorted(rows))
+        db.executemany("INSERT INTO forecast_values VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", sorted(without_lucky_estimates(rows)))
     return {"editions": [w["edition"] for w in workbooks], "missing": missing, "rows": len(rows)}

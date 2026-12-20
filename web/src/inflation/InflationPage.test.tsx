@@ -155,7 +155,7 @@ test("it says who forecast, when, and that the history is this edition's", async
   const us = await openUs();
   expect(us).toHaveTextContent(/U\.S\. Energy Information Administration \(EIA\).*released on 7 April 2026/);
   expect(us).toHaveTextContent(/may have been revised since they were first published/);
-  expect(us).toHaveTextContent("The rate for March 2026 rests on EIA’s own estimate");
+  expect(us).toHaveTextContent("March 2026 rests on EIA’s own estimate, since this edition has no official figure for it yet.");
 });
 
 test("every US rate leads to the two cells it was worked out from", async () => {
@@ -174,7 +174,7 @@ test("an edition with its own estimate of October 2025 has it labelled, not used
   const values = US.outlook!.values.map((v) => v.period === "2025-10"
     ? { ...v, kind: "estimate" as const, index: { value: 3.2612345678, cell: "X6" } } : v);
   const us = await openUs({ outlook: { ...US.outlook!, values } });
-  expect(us).toHaveTextContent(/No rate is shown for October 2025:.*EIA’s own estimate of that month’s index, 3\.2612345678 \(X6\), which is not a published figure/);
+  expect(us).toHaveTextContent(/No rate is shown for October 2025:.*EIA’s own estimate of the index for October 2025, 3\.2612345678 \(X6\), which is not a published figure/);
   expect(within(us).queryByRole("button", { name: /October 2025/ })).toBeNull();
 });
 

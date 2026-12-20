@@ -4,6 +4,7 @@ late 2025 and, a year later, 2026, as the editions named give them."""
 from contextlib import closing
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.accuracy import forecast_errors
@@ -74,6 +75,15 @@ class PriceIndexTests(unittest.TestCase):
         lacking = {f["edition"]: f["missing"] for f in yearly_figures(self.db)
                    if f["series_id"] == "CICPIUS" and f["year"] == "2025"}
         self.assertIn("2025-10", lacking["2026-02"])
+
+    def test_an_estimate_that_happens_to_have_few_decimals_is_still_one_while_a_later_edition_estimates_the_month(self):
+        lucky = {**EDITIONS, "2025-12": ("2025-12-09", "2025-11", [3.24368, 3.2489362963, 3.25677, 3.265965])}
+        with patch.dict(EDITIONS, lucky):
+            self.build()
+        self.assertEqual([c["kind"] for c in changes(self.db) if (c["series_id"], c["target_period"]) == ("CICPIUS", "2025-11")],
+                         ["revision", "revision", "realisation"])
+        november = next(o for o in outcomes(self.db) if (o["series_id"], o["target_period"]) == ("CICPIUS", "2025-11"))
+        self.assertEqual(november["first_reported"]["edition"], "2026-02")
 
     def test_the_index_stays_out_of_the_energy_series_errors(self):
         self.build()

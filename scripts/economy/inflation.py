@@ -24,13 +24,23 @@ US_CPI_PAGE = f"https://data.bls.gov/timeseries/{US_CPI}"
 US_OUTLOOK = "CICPIUS"
 
 
-def write_inflation(db, folder):
-    """Write the file into a folder. False, and no file, when the archive has no inflation figures."""
-    parts = [part for part in (uk_part(db), us_part(db)) if part]
-    if not parts:
-        return False
-    (folder / FILE).write_text(dump({"format": FORMAT, "parts": parts}), encoding="utf-8")
-    return True
+def write_inflation(db, folder, served=None):
+    """Write the file into a folder, or none when the archive has no inflation figures. A country whose part cannot be
+    built keeps the one in `served`, the content of the file being shown, and never holds up the other. Returns what
+    went wrong, one line per country."""
+    before = {part["country"]: part for part in (served or {}).get("parts", ())}
+    parts, problems = [], []
+    for country, build in (("uk", uk_part), ("us", us_part)):
+        try:
+            part = build(db)
+        except Exception as error:
+            part = before.get(country)
+            problems.append(f"{country.upper()} part: {type(error).__name__}: {error}")
+        if part:
+            parts.append(part)
+    if parts:
+        (folder / FILE).write_text(dump({"format": FORMAT, "parts": parts}), encoding="utf-8")
+    return problems
 
 
 def uk_part(db):
@@ -109,7 +119,7 @@ def us_outlook(db):
                       "WHERE series_id = ? AND edition = ?", (US_OUTLOOK, newest["edition"])).fetchall()
     index = {period: value for period, value, *_ in rows}
     cells = {period: {"value": value, "cell": cell} for period, value, _, cell, _ in rows}
-    # A forecast of a month already over when the outlook came out is EIA's estimate, ahead of the official figure.
+    # A forecast of a month already over when the outlook came out is EIA's estimate, in place of an official figure.
     kinds = {period: "estimate" if kind == "forecast" and period < newest["edition"] else kind
              for period, _, kind, *_ in rows}
     values = []

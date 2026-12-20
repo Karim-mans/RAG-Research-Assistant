@@ -53,7 +53,7 @@ def forecast_errors(db):
         if outcome is None or series_id in economy:
             continue
         if series_id not in units:
-            raise ValueError(f"forecast_values holds {series_id}, which is not a tracked series: rebuild the table")
+            raise ValueError(f"forecast_values holds {series_id}, which is not an energy series: rebuild the table")
         horizon = months_between(edition, period)
         if horizon < 0:  # STEO forecasts start at its own month; anything earlier is a misread workbook
             raise ValueError(f"The {edition} edition forecasts {series_id} for {period}, before its own month "

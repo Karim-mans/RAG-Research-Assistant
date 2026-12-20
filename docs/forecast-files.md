@@ -51,7 +51,7 @@ EIA's US consumer price index (`CICPIUS`, sheet `9atab`) is read from the same w
 
 Its registry entry states two rules of its own:
 
-- **An EIA estimate is not an outcome.** The outlook comes out before the Bureau of Labor Statistics (BLS) publishes its last "historical" month, so EIA fills that month in itself, sometimes the last two. BLS publishes three decimals on 1982-84=100, so a published value has at most five on EIA's scale; the estimates have more. A month with more is recorded as a forecast. The realisation is then the change to the first edition that holds the published figure.
+- **An EIA estimate is not an outcome.** The outlook comes out before the Bureau of Labor Statistics (BLS) publishes its last "historical" month, so EIA fills that month in itself, sometimes the last two. BLS publishes three decimals on 1982-84=100, so a published value has at most five on EIA's scale; the estimates have more. A month with more is recorded as a forecast, and so is an earlier edition's value for a month a later edition still estimates (an estimate can have few decimals by chance). The realisation is then the change to the first edition that holds the published figure.
 - **October 2025 was never published.** Any value for it is an estimate, whatever its decimals, so it never has an outcome. From the February 2026 edition on the cell holds `-`, which is read as no figure for this series; any other text still fails the build.
 
 ## Report passages
@@ -106,7 +106,7 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 
 ## The Inflation page's file
 
-The nightly run writes `inflation.json` beside the Explorer's files (`scripts/economy/inflation.py`), whatever becomes of those. If it cannot be built, the served one is staged again and the run is partial. A country without figures has no part and does not hold up the other; with neither there is no file, and the page stays out of the navigation. It is a file of its own because `index.json` refuses fields it does not know.
+The nightly run writes `inflation.json` beside the Explorer's files (`scripts/economy/inflation.py`), whatever becomes of those. A country whose part cannot be built keeps the part being served, the other is rebuilt, and the run is partial. A country without figures has no part and does not hold up the other; with neither there is no file, and the page stays out of the navigation. It is a file of its own because `index.json` refuses fields it does not know.
 
 `{"format": "inflation/1", "parts": [...]}` has one part per country. `uk` has `figures` and `forecasts`, `us` has `figures` and `outlook`. Any block is null when the archive lacks it or it may not be shown; `series.json` tells which. Publishing passes on only these fields.
 
