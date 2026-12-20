@@ -3,10 +3,11 @@ import { useEffect, useState } from "react";
 import { fetchSharedAnswer } from "./api";
 import { AnswerView } from "./AnswerView";
 import { changePath } from "./forecast/explorerView";
+import { LoadProblem } from "./LoadProblem";
 import { ShareLink } from "./ShareLink";
 import type { SharedAnswer } from "./types";
 
-type Loaded = { status: "loading" } | { status: "found"; answer: SharedAnswer } | { status: "not_found" } | { status: "failed" };
+type Loaded = { status: "loading" } | { status: "found"; answer: SharedAnswer } | { status: "not_found" } | { status: "failed"; error: unknown };
 
 /** A shared answer, read by its ID: the question and its verified answer, with nothing run again. */
 export function SharedAnswerPage({ id }: { id: string }) {
@@ -15,7 +16,7 @@ export function SharedAnswerPage({ id }: { id: string }) {
   useEffect(() => {
     fetchSharedAnswer(id).then(
       (answer) => setLoaded(answer ? { status: "found", answer } : { status: "not_found" }),
-      () => setLoaded({ status: "failed" }),
+      (error) => setLoaded({ status: "failed", error }),
     );
   }, [id]);
 
@@ -43,13 +44,16 @@ export function SharedAnswerPage({ id }: { id: string }) {
       </RecordPage>
     );
   }
+  if (loaded.status === "failed") {
+    return (
+      <RecordPage title="Shared answer" intro="An answer from the energy and economics research assistant, opened by its link.">
+        <LoadProblem error={loaded.error} otherwise="This answer could not be loaded. Please try again later." />
+      </RecordPage>
+    );
+  }
   return (
     <main className="ledger record">
-      <div className="record-body">
-        {loaded.status === "failed" && (
-          <p role="alert" className="notice">This answer could not be loaded. Please try again later.</p>
-        )}
-      </div>
+      <div className="record-body" />
     </main>
   );
 }

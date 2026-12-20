@@ -15,6 +15,8 @@ if bash "$here/daily-running.sh" --not-restarting; then
   echo "The daily run is going; the site starts again when it ends." >&2
   exit 1
 fi
+# What a nightly run killed outright left behind: the web server would go on calling the site paused (daily.sh).
+bash "$here/daily-running.sh" || rm -f "$data/public/paused"
 
 # The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so they run
 # however far this script gets; the heartbeat reports only while the site answers its health check.
@@ -31,6 +33,8 @@ parameter() {  # The value of one parameter under the prefix; SecureStrings are 
 }
 
 image_tag=$(parameter image-tag)
+# A nightly run killed after its switch could not record the bundle it switched to; it is recorded here.
+bash "$here/record-bundle.sh" "$data"
 bundle_version=$(parameter bundle-version)
 OPENAI_API_KEY=$(parameter openai-api-key)
 COHERE_API_KEY=$(parameter cohere-api-key)
@@ -41,7 +45,7 @@ export OPENAI_API_KEY COHERE_API_KEY RAG_API_VISITOR_KEY
 RAG_API_DASHBOARD_PASSWORD=$(aws ssm get-parameters --names "$RAG_PARAMETERS/dashboard-password" --with-decryption \
   --query "Parameters[0].Value || ''" --output text)
 export RAG_API_DASHBOARD_PASSWORD
-export RAG_DATA=$data
+export RAG_DATA=$data RAG_PUBLIC=$data/public
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag"
 export RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
@@ -55,7 +59,7 @@ printf '%s\n' "$domain" > /opt/rag/site-domain
 export SITE_ADDRESS=${domain:-:80}
 
 # The data disk's folders belong to the app's user (uid 1000 in the API image).
-install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store"
+install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store" "$data/public"
 
 # The full archive, which lookups by reference read and which is never served whole.
 if [ ! -s "$data/archive/eia.sqlite3" ]; then
@@ -72,9 +76,11 @@ docker compose pull --quiet api proxy
 # which checks it against its manifest before serving it. An installed one is switched to without downloading.
 current=$(basename "$(readlink "$data/index/current" 2>/dev/null || echo none)")
 recreate=()
+# The switch and the install would publish the pages' files too (RAG_API_PUBLIC_DIR); the step below does it once for
+# every start, and a copy that fails there does not undo the switch.
 if [ "$current" != "$bundle_version" ]; then
   if [ -d "$data/index/bundles/$bundle_version" ]; then
-    docker compose run --rm --no-deps api python -m scripts.deploy switch "$bundle_version" --root /srv/rag/index
+    docker compose run --rm --no-deps -e RAG_API_PUBLIC_DIR= api python -m scripts.deploy switch "$bundle_version" --root /srv/rag/index
   else
     # What an install stopped part-way left behind, each about the size of a bundle on a 20 GB disk.
     rm -rf "${data:?}"/index/.incoming-* "${data:?}/store/$bundle_version"
@@ -88,13 +94,20 @@ if [ "$current" != "$bundle_version" ]; then
     # server runs out of memory (seen 2026-12-15), so the API stops first; it was about to restart onto the new
     # bundle anyway.
     docker compose stop api
-    docker compose run --rm --no-deps api \
+    docker compose run --rm --no-deps -e RAG_API_PUBLIC_DIR= api \
       python -m scripts.deploy install "$bundle_version" --store /srv/rag/store --root /srv/rag/index
     rm -rf "${data:?}/store/$bundle_version"
   fi
   # A running API keeps the bundle it opened, so it restarts onto the new one.
   recreate=(--force-recreate)
 fi
+
+# The pages' files, from the bundle now chosen to where the web server reads them: also what finishes the job of a
+# nightly run killed between its switch and the end of its own copy. A copy that fails leaves the earlier publication
+# there, so it does not keep the site from starting; with none there, the start fails.
+docker compose run --rm --no-deps api python -m scripts.deploy publish --root /srv/rag/index --public /srv/public \
+  || { echo "Could not publish the pages' files of $bundle_version; any earlier ones keep serving." >&2
+       [ -s "$data/public/forecasts/current.json" ]; }
 
 # Healthy only once the index has loaded; loading takes minutes, so the wait is long.
 docker compose up --detach --wait --wait-timeout 1200 "${recreate[@]}"

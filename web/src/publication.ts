@@ -1,0 +1,91 @@
+// The ready-made data files (docs/forecast-files.md) are published one complete version at a time, and a small pointer
+// names the current one. A page reads the pointer once and takes every file from that version, so it never mixes last
+// night's data with tonight's. If its version has been removed since, the whole page starts again from the current one.
+import { useEffect, useState, useSyncExternalStore } from "react";
+
+const FILES = "/api/forecasts/";
+// How the last nightly run went for each section (SectionDate.tsx): beside the publications, so in none of them.
+const STATUS = "/api/status.json";
+
+/** Reads one data file by name. */
+export type Load = (name: string) => Promise<unknown>;
+
+/** Thrown when the publication holds no such file: an older bundle lacks some. */
+export class NotPublished extends Error {}
+
+type Publication = { load: Load; status: Load; has: (name: string) => Promise<boolean> };
+
+let current = publication();
+const pages = new Set<() => void>();
+
+/** Forget the version read before, as opening a page does. */
+export function openPublication() {
+  current = publication();
+  pages.forEach(changed => changed());
+}
+
+/** The publication this page reads. Its `load` changes only when the page has to start again from another version. */
+export function usePublication() {
+  return useSyncExternalStore(changed => { pages.add(changed); return () => { pages.delete(changed); }; }, () => current);
+}
+
+/** The current version's name, or null when nothing is published. */
+async function readPointer(): Promise<string | null> {
+  const response = await fetch(FILES + "current.json");
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`The current version could not be read: ${response.status}`);
+  const { version } = await response.json();
+  if (typeof version !== "string") throw new Error("The pointer names no version");
+  return version;
+}
+
+function publication(): Publication {
+  let opened: Promise<string | null> | undefined;
+  let status: Promise<unknown> | undefined;
+
+  /** The file's response, or null if this version has no such file. */
+  async function read(name: string, init?: RequestInit): Promise<Response | null> {
+    // Read once for the page; a pointer that could not be read is asked for again with the next file.
+    opened ??= readPointer().catch(error => { opened = undefined; throw error; });
+    const version = await opened;
+    if (version === null) return null;
+    const path = `${FILES}${version}/${name}`;
+    const response = await (init ? fetch(path, init) : fetch(path));
+    if (response.status !== 404) return response;
+    if (await readPointer() === version) return null;
+    // The version is gone. Everything on the page is read again, so this answer is never waited for.
+    if (current === self) openPublication();
+    return new Promise(() => {});
+  }
+
+  const self: Publication = {
+    async load(name) {
+      const response = await read(name);
+      if (!response) throw new NotPublished(name);
+      if (!response.ok) throw new Error(`${name}: ${response.status}`);
+      return response.json();
+    },
+    /** Read once for the page, however many sections it has. */
+    status: () => status ??= fetch(STATUS).then(response => {
+      if (!response.ok) throw new Error(`The status could not be read: ${response.status}`);
+      return response.json();
+    }),
+    has: async name => (await read(name, { method: "HEAD" }))?.ok ?? false,
+  };
+  return self;
+}
+
+/** One data file: its data or its error, and neither while it loads. What was read with another `load` (so from
+ * another version) is never returned. */
+export function useFile<T>(load: Load, name: string | undefined): { data?: T; error?: unknown } {
+  type Result = { data?: T; error?: unknown };
+  const [read, setRead] = useState<{ load: Load; name: string; result: Result } | null>(null);
+  useEffect(() => {
+    if (!name) return;
+    let wanted = true;
+    const keep = (result: Result) => { if (wanted) setRead({ load, name, result }); };
+    load(name).then(data => keep({ data: data as T }), error => keep({ error }));
+    return () => { wanted = false; };
+  }, [load, name]);
+  return read?.load === load && read.name === name ? read.result : {};
+}

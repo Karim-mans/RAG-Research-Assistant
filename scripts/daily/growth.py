@@ -42,7 +42,7 @@ def describe_files(archive, files):
 
 
 def check_growth(archive, corpus, served, publishers, *, allow=False):
-    """(new passages, warning or None). Raises GrowthPaused past a limit, unless growth is allowed for this run."""
+    """(new passages, notice or None). Raises GrowthPaused past a limit, unless growth is allowed for this run."""
     files = new_passages(corpus, served, publishers)
     total = sum(n for _, n in files)
     if total <= ALERT_PASSAGES:

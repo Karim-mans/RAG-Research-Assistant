@@ -46,7 +46,7 @@ def build(steps, out):
         result = build_forecast_values(db)
         editions = result["editions"]
         if not editions:
-            if (steps.paths.bundle_root / "current" / "forecasts" / "index.json").exists():
+            if (steps.served_files / "index.json").exists():
                 raise ValueError("No STEO workbooks remain in the archive")
             return {"editions": 0, "rows": 0, "searches": 0}
         check_server_source(passages.PUBLISHER, steps.registry)
@@ -62,7 +62,7 @@ def build(steps, out):
             texts = passages.report_texts(catalog, cache)
         write_files(db, out, built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     passages=passages.edition_passages(cache), reports=passages.report_links(cache), texts=texts)
-        write_cards(out, steps.paths.bundle_root / "current" / "forecasts")
+        write_cards(out, steps.served_files)
         return {"editions": len(editions), "rows": result["rows"], "missing": result["missing"], "searches": count}
 
 

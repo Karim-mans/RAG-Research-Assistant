@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import DEFAULT, Mock, patch
 
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -70,6 +70,15 @@ def in_scope(run):
 def citation_failure_run():
     return SavedRun(run_id="run-failure", question="q", outcome="citation_failure", cited=None,
                     actual_answer="The model could not produce verifiable citations for this answer.")
+
+
+def forecast_address(client, name):
+    """Where a page that opens now reads one of the Explorer's files: in the version the pointer names."""
+    return f"/api/forecasts/{client.get('/api/forecasts/current.json').json().get('version')}/{name}"
+
+
+def forecast_file(client, name):
+    return client.get(forecast_address(client, name))
 
 
 class RunStoreTests(unittest.TestCase):
@@ -1101,6 +1110,21 @@ class FeedbackTests(ApiCase):
         self.enterContext(patch.dict(os.environ, {"RAG_LIVE_RUN_DIR": str(self.live)}))
         self.diagnose = self.enterContext(patch("scripts.rag_assistant.investigator_agent.agent.investigate"))
         self.diagnosis(stage="retrieval", retry_hint="Search EIA news for the March storage report.")
+        # The investigation waits until the test follows its progress. Otherwise a fast fake one can finish first,
+        # and a finished feedback rightly streams only its outcome, without the progress the tests look for.
+        self.following = threading.Event()
+        follow = Channel.follow
+
+        def followed(channel, *args, **kwargs):
+            self.following.set()
+            yield from follow(channel, *args, **kwargs)
+
+        self.enterContext(patch.object(Channel, "follow", followed))
+        self.diagnose.side_effect = self.after_following
+
+    def after_following(self, *args, **kwargs):
+        self.following.wait(10)
+        return DEFAULT
 
     def diagnosis(self, **fields):
         self.diagnose.return_value = Diagnosis(evidence="The March report was never searched.", **fields)
@@ -1117,6 +1141,7 @@ class FeedbackTests(ApiCase):
         return client.post(f"/api/runs/{ask_id}/feedback", json={"reason": reason})
 
     def follow_feedback(self, client, ask_id, reason=REASON):
+        self.following.clear()
         response = self.give(client, ask_id, reason)
         self.assertEqual(response.status_code, 202, response.text)
         feedback_id = response.json()["id"]

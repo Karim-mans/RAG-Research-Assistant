@@ -17,6 +17,8 @@ fi
 # Only a 200 counts: a redirect is not the API answering. While the daily run has stopped the site on purpose, the
 # minute counts as healthy, so the alarm does not email every night; a run that fails emails its own alert.
 if ! bash "$(dirname "$0")/daily-running.sh"; then
+  # A run killed outright cannot end its own pause (daily.sh), and the web server would go on promising a return.
+  rm -f "${RAG_PAUSED_FILE:-/data/public/paused}"
   status=$(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "${target[@]}" || true)
   [ "$status" = 200 ] || exit 0
 fi

@@ -1,0 +1,193 @@
+"""The web server's own settings (deploy/Caddyfile), run for real in a container with no API beside it. It needs
+Docker and, the first time, the Caddy image, so the offline suite leaves it out by its name. Run it by hand, as CI does:
+python -m unittest tests.web_server_container
+"""
+
+import http.client
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+import unittest
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+IMAGE = re.search(r"^FROM (caddy:\S+)", (ROOT / "deploy" / "proxy.Dockerfile").read_text(), re.M).group(1)
+VERSION = "daily-20261220T033000Z-0123456789ab"
+FORECASTS = f"/api/forecasts/{VERSION}/"
+
+
+def docker(*args):
+    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class WebServer(unittest.TestCase):
+    """The web server in its container, on a network of its own with no API."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.public = cls.folder / "public"
+        files = cls.public / "forecasts" / VERSION
+        files.mkdir(parents=True)
+        (cls.public / "forecasts" / "current.json").write_text(json.dumps({"version": VERSION}))
+        # What a publish that is still copying, or was killed, has there.
+        (cls.public / "forecasts" / ".new").mkdir()
+        (cls.public / "forecasts" / ".new" / "index.json").write_text("private")
+        (cls.public / "forecasts" / "index.json").write_text("private")
+        (cls.folder / "site").mkdir()
+        (cls.folder / "site" / "index.html").write_text("<div id=root></div>")
+        for name in ("index.json", "cards.json", "documents.json", "sections.json", "NGHHUUS.json",
+                     "report_2026_03.json"):
+            (files / name).write_text(json.dumps({"file": name}))
+        # Never put there by the publish step; here to show that the pattern refuses them even so.
+        for name in ("manifest.json", "forecast-passages.json", "index.passages.sqlite3", "report_2026_13.json"):
+            (files / name).write_text("private")
+        (cls.public / "eia.sqlite3").write_text("private")
+        cls.network = docker("network", "create", f"web-server-{uuid4().hex[:8]}")
+        cls.addClassCleanup(docker, "network", "rm", cls.network)
+        server = docker("run", "--detach", "--network", cls.network, "--publish", "127.0.0.1::80",
+                        "--volume", f"{ROOT / 'deploy' / 'Caddyfile'}:/etc/caddy/Caddyfile:ro",
+                        "--volume", f"{cls.folder / 'site'}:/srv/site:ro",
+                        "--volume", f"{cls.public}:/srv/public:ro", IMAGE)
+        cls.addClassCleanup(docker, "rm", "--force", server)
+        cls.port = int(docker("port", server, "80").splitlines()[0].rsplit(":", 1)[1])
+        for _ in range(100):
+            try:
+                cls.ask("/")
+                break
+            except OSError:
+                time.sleep(0.1)
+
+    @classmethod
+    def ask(cls, path, method="GET", body=None):
+        """(status, headers, text) for a path sent exactly as written, dots and all."""
+        connection = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=20)
+        try:
+            connection.request(method, path, body)
+            response = connection.getresponse()
+            return response.status, response.headers, response.read().decode()
+        finally:
+            connection.close()
+
+    def nightly_run(self, returns="05:05 UTC"):
+        """What daily.sh leaves in the public folder while it has stopped the API."""
+        marker = self.public / "paused"
+        marker.write_text(returns + "\n")
+        self.addCleanup(marker.unlink)
+
+
+class WithoutApiTests(WebServer):
+    def test_the_public_files_are_served_without_the_api(self):
+        for name in ("index.json", "cards.json", "documents.json", "sections.json", "NGHHUUS.json",
+                     "report_2026_03.json"):
+            status, headers, text = self.ask(FORECASTS + name)
+            self.assertEqual((status, json.loads(text)), (200, {"file": name}))
+            self.assertEqual(headers["Cache-Control"], "no-cache")
+            self.assertEqual(headers["Content-Type"], "application/json")
+            self.assertEqual(self.ask(FORECASTS + name, "HEAD")[0], 200)
+
+    def test_the_pointer_is_served_and_never_kept_by_a_browser(self):
+        status, headers, text = self.ask("/api/forecasts/current.json")
+        self.assertEqual((status, json.loads(text)), (200, {"version": VERSION}))
+        self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_the_status_of_the_last_run_is_served_afresh_and_only_at_its_own_address(self):
+        self.assertEqual(self.ask("/api/status.json")[0], 404)  # before the first nightly run
+        status_file = self.public / "status.json"
+        status_file.write_text('{"sections": {}}')
+        self.addCleanup(status_file.unlink)
+        for method in ("GET", "HEAD"):
+            status, headers, _ = self.ask("/api/status.json", method)
+            self.assertEqual((status, headers["Cache-Control"], headers["Content-Type"]),
+                             (200, "no-store", "application/json"))
+        self.assertEqual(json.loads(self.ask("/api/status.json")[2]), {"sections": {}})
+        self.assertEqual(self.ask("/api/forecasts/status.json")[0], 404)
+
+    def test_a_publication_made_while_the_server_runs_is_served_beside_the_one_before(self):
+        forecasts = self.public / "forecasts"
+        (forecasts / "next-1").mkdir()
+        (forecasts / "next-1" / "index.json").write_text('{"file": "next"}')
+        staged = forecasts / ".pointer"
+        staged.write_text('{"version": "next-1"}')
+        staged.replace(forecasts / "current.json")
+        self.assertEqual(json.loads(self.ask("/api/forecasts/current.json")[2]), {"version": "next-1"})
+        self.assertEqual(json.loads(self.ask("/api/forecasts/next-1/index.json")[2]), {"file": "next"})
+        self.assertEqual(json.loads(self.ask(FORECASTS + "index.json")[2]), {"file": "index.json"})
+        staged.write_text(json.dumps({"version": VERSION}))
+        staged.replace(forecasts / "current.json")
+
+    def test_every_other_name_and_path_trick_is_not_found_with_or_without_the_nightly_run(self):
+        tricks = ["manifest.json", "forecast-passages.json", "index.passages.sqlite3", "report_2026_13.json", "",
+                  "nghhuus.json", "BREPUUS.json", "../eia.sqlite3", "%2e%2e/eia.sqlite3", "..%2feia.sqlite3",
+                  "index.json/../../eia.sqlite3", "index.json%00", "index.json%0a", "./manifest.json",
+                  "../../../etc/passwd", "../../paused", "../index.json", "../.new/index.json", "../%2enew/index.json",
+                  "../gone/index.json", "../current.json/index.json"]
+        for running in (False, True):
+            if running:
+                self.nightly_run()
+            for name in tricks:
+                with self.subTest(name=name, running=running):
+                    status, _, text = self.ask(FORECASTS + name)
+                    self.assertNotIn("private", text)
+                    self.assertNotIn("root:", text)
+                    self.assertEqual(status, 404)
+
+    def test_the_public_folder_is_reachable_by_no_other_address(self):
+        for path in ("/paused", "/public/paused", "/forecasts/manifest.json", "/eia.sqlite3", "/../public/eia.sqlite3"):
+            self.assertNotIn("private", self.ask(path)[2])
+
+    def test_an_unreachable_api_is_an_error_outside_the_nightly_run(self):
+        for path in ("/api/investigations", "/mcp"):
+            status, _, text = self.ask(path)
+            self.assertEqual(status, 502)
+            self.assertNotIn("paused", text)
+
+    def test_during_the_nightly_run_the_api_addresses_say_they_are_paused_and_until_when(self):
+        self.nightly_run()
+        for method, path in (("GET", "/api/answers"), ("GET", "/api/answers/some-id"), ("POST", "/api/questions"),
+                             ("POST", "/api/investigations")):
+            status, headers, text = self.ask(path, method, "{}" if method == "POST" else None)
+            self.assertEqual(status, 503)
+            self.assertEqual(headers["Content-Type"], "application/json")
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            reply = json.loads(text)
+            self.assertEqual(reply["status"], "paused")
+            self.assertIn("nightly update", reply["message"])
+            self.assertIn("05:05 UTC", reply["message"])
+        self.assertEqual(self.ask("/ask")[0], 200)
+
+    def test_an_mcp_caller_reads_the_same_message_as_a_json_rpc_error(self):
+        self.nightly_run()
+        status, headers, text = self.ask("/mcp", "POST", '{"jsonrpc":"2.0","id":7,"method":"tools/list"}')
+        self.assertEqual((status, headers["Content-Type"]), (503, "application/json"))
+        reply = json.loads(text)
+        self.assertEqual((reply["jsonrpc"], reply["id"]), ("2.0", None))
+        self.assertIsInstance(reply["error"]["code"], int)
+        self.assertIn("paused for the nightly update", reply["error"]["message"])
+        self.assertIn("05:05 UTC", reply["error"]["message"])
+
+
+class RunningApiTests(WebServer):
+    """With an API that answers, everything it says is passed on, even with the nightly run's mark left behind."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        api = docker("run", "--detach", "--network", cls.network, "--network-alias", "api", IMAGE,
+                     "caddy", "respond", "--listen", ":8000", "--status", "503", '{"status":"busy"}')
+        cls.addClassCleanup(docker, "rm", "--force", api)
+        for _ in range(100):
+            if cls.ask("/api/health")[0] != 502:
+                break
+            time.sleep(0.1)
+
+    def test_the_apis_own_replies_pass_through(self):
+        self.nightly_run()
+        self.assertEqual(self.ask("/api/health")[::2], (503, '{"status":"busy"}'))
+
+
+if __name__ == "__main__":
+    unittest.main()
