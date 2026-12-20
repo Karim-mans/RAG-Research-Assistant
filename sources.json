@@ -213,7 +213,7 @@
         },
         {
           "id": "CICPIUS",
-          "label": "EIA's forecast of US consumer prices",
+          "label": "EIA’s forecast of US consumer prices",
           "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
           "show": true,
           "download": true,

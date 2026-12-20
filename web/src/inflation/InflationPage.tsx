@@ -8,12 +8,14 @@ import { notShown, useNotices, type SeriesNotice } from "../forecast/notices";
 import { useFile, usePublication, type Load } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TopicLayout } from "../topic/TopicLayout";
-import type { ForecastFigure, ForecastTarget, InflationFigures, InflationFile, InflationForecasts, InflationPart } from "./types";
+import type {
+  ForecastFigure, ForecastTarget, IndexCell, InflationFigures, InflationFile, InflationForecasts, UkPart, UsFigures, UsMonth, UsOutlook, UsPart,
+} from "./types";
 import "./inflation.css";
 
 const PAGE = {
   title: "Inflation",
-  opening: "How fast consumer prices are rising in the UK, and what independent forecasters expected.",
+  opening: "How fast consumer prices are rising in the UK and the US, and what forecasters expected.",
 };
 const BANK_REPORT = "https://www.bankofengland.co.uk/monetary-policy-report/monetary-policy-report";
 
@@ -27,29 +29,49 @@ export function InflationPage({ load: given }: { load?: Load }) {
   const load = given ?? published.load;
   const { data, error } = useFile<InflationFile>(load, "inflation.json");
   const notices = useNotices(load);
-  const uk = data?.parts.find((part) => part.country === "uk");
-  if (error || (data && !uk)) return (
+  if (error) return (
     <TopicLayout topic={PAGE} charts={<p role="alert">The inflation data is not available yet. Please try again later.</p>} />
   );
-  if (!uk || !notices) return <TopicLayout topic={PAGE} charts={<p className="loading">Loading the inflation data…</p>} />;
-  return <TopicLayout topic={PAGE} charts={<UnitedKingdom part={uk} notices={notices} />} />;
+  if (!data || !notices) return <TopicLayout topic={PAGE} charts={<p className="loading">Loading the inflation data…</p>} />;
+  // A country the archive holds nothing for is absent from the file; its section says so.
+  const uk = data.parts.find((part) => part.country === "uk") ?? { country: "uk", figures: null, forecasts: null };
+  const us = data.parts.find((part) => part.country === "us") ?? { country: "us", figures: null, outlook: null };
+  return <TopicLayout topic={PAGE} charts={<><UnitedKingdom part={uk} notices={notices} /><UnitedStates part={us} notices={notices} /></>} />;
 }
 
-function UnitedKingdom({ part: { figures, forecasts }, notices }: { part: InflationPart; notices: SeriesNotice[] }) {
-  const notice = (id: string) => notices.find((n) => n.id === id);
-  const off = (id: string) => notice(id)?.shown === false && <p role="status">{notShown(notice(id)!.label)}</p>;
+/** In place of a series without data: that it was taken off the site, or else that it is yet to be collected. */
+function Absent({ id, notices, children }: { id: string; notices: SeriesNotice[]; children: string }) {
+  const notice = notices.find((n) => n.id === id);
+  return notice?.shown === false ? <p role="status">{notShown(notice.label)}</p> : <p>{children}</p>;
+}
+
+function UnitedKingdom({ part: { figures, forecasts }, notices }: { part: UkPart; notices: SeriesNotice[] }) {
+  const credit = (id: string) => notices.find((n) => n.id === id)?.credit;
   return (
     <section className="topic-chart country" aria-labelledby="uk">
       <h2 id="uk">United Kingdom</h2>
       <SectionDate section="inflation" />
-      {figures ? <UkFigures figures={figures} forecasts={forecasts} credit={notice(figures.series_id)?.credit} /> : off("D7G7")}
+      {figures ? <UkFigures figures={figures} forecasts={forecasts} credit={credit(figures.series_id)} />
+        : <Absent id="D7G7" notices={notices}>The official UK figures have not been collected yet.</Absent>}
       <h3>What independent forecasters expected</h3>
-      {forecasts ? <UkForecasts forecasts={forecasts} credit={notice(forecasts.series_id)?.credit} />
-        : off("HMT_CPI_Q4") || <p>The forecasts have not been collected yet.</p>}
+      {forecasts ? <UkForecasts forecasts={forecasts} credit={credit(forecasts.series_id)} />
+        : <Absent id="HMT_CPI_Q4" notices={notices}>The forecasts have not been collected yet.</Absent>}
       <p>
         This site does not show the Bank of England’s forecasts. They are in its <a href={BANK_REPORT}>Monetary Policy Report</a>.
       </p>
     </section>
+  );
+}
+
+function LatestFigure({ country, latest }: {
+  country: string; latest: { period: string; value: number; released_on: string | null; url: string | null };
+}) {
+  return (
+    <p className="latest-figure">
+      {country} consumer prices {latest.value < 0 ? "fell" : "rose"} <strong>{Math.abs(latest.value).toFixed(1)}%</strong> in the
+      year to {monthName(latest.period)}
+      {latest.released_on && latest.url && <>, <a href={latest.url}>released on {dayName(latest.released_on)}</a></>}.
+    </p>
   );
 }
 
@@ -60,11 +82,7 @@ function UkFigures({ figures, forecasts, credit }: { figures: InflationFigures; 
   const lastYear = Math.max(Number(latest.period.slice(0, 4)), ...targets.map((t) => Number(yearOf(t))));
   return (
     <>
-      <p className="latest-figure">
-        UK consumer prices {latest.value < 0 ? "fell" : "rose"} <strong>{Math.abs(latest.value).toFixed(1)}%</strong> in the
-        year to {monthName(latest.period)}
-        {latest.released_on && latest.url && <>, <a href={latest.url}>released on {dayName(latest.released_on)}</a></>}.
-      </p>
+      <LatestFigure country="UK" latest={latest} />
       <p>This is the Consumer Prices Index (CPI): each month’s prices compared with the same month a year earlier.</p>
       <ForecastChart
         editions={[{
@@ -132,3 +150,133 @@ function rowsRead({ average, lowest, highest }: ForecastTarget) {
   const rows = [average, lowest, highest].flatMap((figure) => figure ? [figure.read_from.replace("row ", "")] : []);
   return `row${rows.length === 1 ? "" : "s"} ${rows.join(", ")}`;
 }
+
+type Rated = { value: number };
+const hasRate = <T extends UsMonth>(month: T): month is T & Rated => month.value !== null;
+
+function UnitedStates({ part: { figures, outlook }, notices }: { part: UsPart; notices: SeriesNotice[] }) {
+  const credit = (id: string) => notices.find((n) => n.id === id)?.credit;
+  const official = figures?.values.filter(hasRate) ?? [];
+  return (
+    <section className="topic-chart country" aria-labelledby="us">
+      <h2 id="us">United States</h2>
+      <SectionDate section="inflation" />
+      {official.length > 0 ? <LatestFigure country="US" latest={official[official.length - 1]} />
+        : <Absent id="CUUR0000SA0" notices={notices}>The official US figures have not been collected yet.</Absent>}
+      <p>
+        This is the Consumer Price Index (CPI) for all urban consumers: each month’s prices compared with the same month a year
+        earlier. It is not the PCE measure that the Federal Reserve’s 2% target refers to.
+      </p>
+      {figures && (
+        <p className="credit">
+          The yearly change is worked out from the official index. {credit(figures.series_id)} <a href={figures.url}>The BLS series</a>
+        </p>
+      )}
+      {outlook && <UsForecast outlook={outlook} credit={credit(outlook.series_id)} />}
+      {!outlook && figures && <UsOfficialChart figures={figures} />}
+      {!outlook && <Absent id="CICPIUS" notices={notices}>EIA’s forecast has not been collected yet.</Absent>}
+    </section>
+  );
+}
+
+/** One source's US rates as the chart takes them: from January of the year before `from`, without the missing months. */
+function usSeries<T extends UsMonth>(values: T[], from: string) {
+  const start = `${Number(from.slice(0, 4)) - 1}-01`;
+  const shown = values.filter((month) => month.period >= start);
+  return {
+    shown,
+    points: shown.filter(hasRate).map((month) => ({ month: month.period, value: month.value, cell: "" })),
+    missing: shown.filter((month) => month.value === null),
+    range: { from: start, through: values[values.length - 1].period },
+  };
+}
+
+const US_UNIT = "yearly change in US consumer prices, per cent";
+
+function UsOfficialChart({ figures }: { figures: UsFigures }) {
+  const [month, setMonth] = useState<string | null>(null);
+  const last = figures.values[figures.values.length - 1].period;
+  const { points, missing, range } = usSeries(figures.values, last);
+  return (
+    <>
+      <ForecastChart
+        editions={[{ id: last, name: monthName(last), lastHistory: last, points }]}
+        focus={0} overlays={[]} showOutcome={false} name="US inflation" unit={US_UNIT} selected={month} onSelect={setMonth}
+        format={percent} axis={(v) => `${v}%`} range={range} missing={missing.map((m) => m.period)}
+      />
+      <ChartKey marks={["history"]} />
+      {missing.map((m) => <p key={m.period}>No rate is shown for {monthName(m.period)}: {m.missing}.</p>)}
+    </>
+  );
+}
+
+function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string | null }) {
+  const [month, setMonth] = useState<string | null>(null);
+  const { shown, points, missing, range } = usSeries(outlook.values, outlook.edition);
+  const published = outlook.values.filter((v) => v.kind === "history");
+  const estimates = shown.filter((v) => v.kind === "estimate" && v.value !== null).map((v) => monthName(v.period));
+  return (
+    <>
+      <h3>EIA’s forecast</h3>
+      <p>
+        The chart shows one forecast, by the U.S. Energy Information Administration (EIA) in its Short-Term Energy Outlook
+        released on {dayName(outlook.released_on)}. Its past months are as that edition gives them, and may have been revised
+        since they were first published, so they are not always what was known at the time. EIA uses seasonally adjusted prices,
+        so its rates can differ slightly from the official one.
+      </p>
+      <ForecastChart
+        editions={[{
+          id: outlook.edition, name: monthName(outlook.edition), points,
+          lastHistory: published.length ? published[published.length - 1].period : null,
+        }]}
+        focus={0} overlays={[]} showOutcome={false} unit={US_UNIT} selected={month} onSelect={setMonth}
+        format={percent} axis={(v) => `${v}%`} range={range} missing={missing.map((m) => m.period)}
+      />
+      <ChartKey marks={["history", "forecast", "edition-marker"]} />
+      {estimates.length > 0 && (
+        <p>
+          The rate for {estimates.join(" and ")} rests on EIA’s own estimate: the outlook came out before the official figure.
+          It is drawn as a forecast.
+        </p>
+      )}
+      {missing.map((m) => (
+        <p key={m.period}>
+          No rate is shown for {monthName(m.period)}: {m.missing}.
+          {m.kind === "estimate" && m.index && (
+            <> The edition has EIA’s own estimate of that month’s index, {cellText(m.index)}, which is not a published figure.</>
+          )}
+        </p>
+      ))}
+      <details>
+        <summary>Every month’s rate and the cells it comes from</summary>
+        <div className="forecast-table">
+          <table>
+            <caption>Yearly change in US consumer prices: each month’s index against the same edition’s index a year earlier</caption>
+            <thead>
+              <tr>{["Month", "Yearly change", "In this edition", "Index (cell)", "A year earlier (cell)"].map((name) => <th key={name} scope="col">{name}</th>)}</tr>
+            </thead>
+            <tbody>
+              {shown.map((v) => (
+                <tr key={v.period}>
+                  <th scope="row">{monthName(v.period)}</th>
+                  <td>{v.value === null ? "none" : percent(v.value)}</td>
+                  <td>{KINDS[v.kind ?? "none"]}</td>
+                  <td>{v.index ? cellText(v.index) : "none"}</td>
+                  <td>{v.year_before ? cellText(v.year_before) : "none"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <p className="credit">
+        {credit} The cells are in sheet {outlook.sheet} of <a href={outlook.url}>{outlook.file_name}</a>.
+      </p>
+    </>
+  );
+}
+
+const KINDS = { history: "published figure", estimate: "EIA’s estimate", forecast: "forecast", none: "no figure" };
+
+/** "3.289 (AB6)" */
+const cellText = ({ value, cell }: IndexCell) => `${value} (${cell})`;

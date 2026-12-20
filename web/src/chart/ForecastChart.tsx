@@ -26,6 +26,8 @@ interface Props {
   observations?: Observation[];
   /** Forecasts for whole periods, each drawn as one mark with its range: no line joins them, since none was forecast. */
   periods?: PeriodForecast[];
+  /** Months that have no value: they keep their place on the axis, and the line breaks there. */
+  missing?: string[];
   /** What the line is, when it is no edition of an outlook: it then has no edition marker. */
   name?: string;
   /** Names the series and its unit, for screen readers. */
@@ -66,7 +68,7 @@ function useWidth(fallback = 720) {
 
 export function ForecastChart({
   editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
-  periods = [], name, height = 380, format = dollars, axis = (v) => `$${v}`, range,
+  periods = [], missing = [], name, height = 380, format = dollars, axis = (v) => `$${v}`, range,
 }: Props) {
   const chartId = useId();
   const moved = useRef(false);
@@ -81,7 +83,7 @@ export function ForecastChart({
   const newest = editions[editions.length - 1];
   const shown = (month: string) => !range || (month >= range.from && month <= range.through);
   const within = <T extends { month: string }>(list: T[]) => list.filter((p) => shown(p.month));
-  const known = [...new Set(editions.flatMap((e) => e.points.map((p) => p.month)))].filter(shown).sort();
+  const known = [...new Set([...editions.flatMap((e) => e.points.map((p) => p.month)), ...missing])].filter(shown).sort();
   // Forecasts for whole periods lie months apart, so the axis runs through every month up to the end of the range.
   const months = periods.length && range && known.length ? monthsBetween(known[0], range.through) : known;
   const narrow = width < 520;
@@ -109,6 +111,10 @@ export function ForecastChart({
   const xOf = (month: string) => x(months.indexOf(month));
   // A daily observation sits at its day within the month, so it is not mistaken for a monthly value.
   const xOfDay = (date: string) => x(months.indexOf(date.slice(0, 7)) + (Number(date.slice(8, 10)) - 15) / 30);
+  // visx breaks a line at a point that is not defined, so a missing month goes in as one.
+  const broken = (points: Edition["points"]) => missing.length === 0 ? points
+    : [...points, ...missing.filter(shown).map((month) => ({ month, value: NaN, cell: "" }))].sort((a, b) => a.month.localeCompare(b.month));
+  const defined = (p: { value: number }) => !Number.isNaN(p.value);
   const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(p.value) };
   const history = within(lines(edition).history);
   const forecast = within(lines(edition).forecast);
@@ -237,8 +243,8 @@ export function ForecastChart({
             />
           ))}
           {outcomeLine}
-          {!(latest && showOutcome) && <LinePath className="history" data={history} {...at} />}
-          <LinePath className="forecast" data={forecast} {...at} />
+          {!(latest && showOutcome) && <LinePath className="history" data={broken(history)} defined={defined} {...at} />}
+          <LinePath className="forecast" data={broken(forecast)} defined={defined} {...at} />
           {observed.map((o) => (
             <path
               key={o.date}

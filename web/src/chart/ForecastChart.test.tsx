@@ -159,3 +159,20 @@ test("the edition's name stays inside the chart when its last history month is n
   expect(label).toHaveAttribute("text-anchor", "end");
   expect(Number(label.getAttribute("x"))).toBeLessThan(marker);
 });
+
+test("a month without a value is a break in the line, with its place kept on the axis", () => {
+  const points = ["2026-01", "2026-02", "2026-04", "2026-05"].map((month, i) => ({ month, value: 2 + i, cell: "" }));
+  const drawn = (missing?: string[]) => {
+    const { container, unmount } = render(
+      <ForecastChart editions={[{ id: "2026-05", name: "May 2026", lastHistory: "2026-05", points }]} focus={0} overlays={[]}
+        showOutcome={false} unit="per cent" selected={null} onSelect={() => {}} missing={missing} />);
+    const line = container.querySelector("path.history")!.getAttribute("d")!;
+    const x = Array.from(container.querySelectorAll("circle.point"), (c) => Number(c.getAttribute("cx")));
+    unmount();
+    return { pieces: line.match(/M/g)!.length, x };
+  };
+  expect(drawn().pieces).toBe(1);
+  const { pieces, x } = drawn(["2026-03"]);
+  expect(pieces).toBe(2);
+  expect(x[2] - x[1]).toBeCloseTo(2 * (x[1] - x[0]));
+});

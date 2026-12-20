@@ -5,10 +5,18 @@ export interface InflationFile {
   parts: InflationPart[];
 }
 
-export interface InflationPart {
+export type InflationPart = UkPart | UsPart;
+
+export interface UkPart {
   country: "uk";
   figures: InflationFigures | null;
   forecasts: InflationForecasts | null;
+}
+
+export interface UsPart {
+  country: "us";
+  figures: UsFigures | null;
+  outlook: UsOutlook | null;
 }
 
 export interface InflationFigures {
@@ -41,3 +49,30 @@ export interface ForecastTarget {
 
 /** A figure and its place in the file. */
 export interface ForecastFigure { value: number; read_from: string }
+
+/** A month of a US series: its yearly rate, or null and `missing`, the reason. */
+export interface UsMonth { period: string; value: number | null; missing: string | null }
+
+/** The official rates, worked out from the index of the Bureau of Labor Statistics. */
+export interface UsFigures {
+  series_id: string;
+  unit: "%";
+  url: string;
+  values: (UsMonth & { released_on: string | null; url: string | null })[];
+}
+
+/** An index value and its workbook cell. */
+export interface IndexCell { value: number; cell: string }
+
+/** EIA's newest edition: every month's rate with the two index values of that edition it is worked out from. */
+export interface UsOutlook {
+  series_id: string;
+  unit: "%";
+  edition: string;
+  released_on: string;
+  file_name: string;
+  sheet: string;
+  url: string;
+  /** `kind` is that of the month's own index: "estimate" is EIA's, for a month already over; null is no figure. */
+  values: (UsMonth & { kind: "history" | "estimate" | "forecast" | null; index: IndexCell | null; year_before: IndexCell | null })[];
+}

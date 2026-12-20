@@ -1,23 +1,34 @@
 import { render, screen, within } from "@testing-library/react";
 import file from "../forecast/fixtures/inflation.json";
 import { InflationPage } from "./InflationPage";
-import type { InflationFile } from "./types";
+import type { InflationFile, UkPart, UsPart } from "./types";
 
 // Made-up values, written by the site's own builder (tests/forecast_fixtures.py).
 const INFLATION = file as InflationFile;
-const [UK] = INFLATION.parts;
+const [UK, US] = INFLATION.parts as [UkPart, UsPart];
 const NOTICES = [
   { id: "D7G7", label: "UK consumer price inflation", shown: true, credit: "Source: ONS, values through March 2026." },
   { id: "HMT_CPI_Q4", label: "Independent forecasts of UK inflation", shown: true, credit: "Source: HM Treasury, March 2026 edition." },
+  { id: "CUUR0000SA0", label: "US consumer price inflation", shown: true, credit: "Source: BLS, values through February 2026." },
+  { id: "CICPIUS", label: "EIA’s forecast of US consumer prices", shown: true, credit: "Source: EIA, Short-Term Energy Outlook (7 April 2026)" },
 ];
 
-function open(part: Partial<typeof UK> = {}, off: string[] = []) {
+function openWith(parts: unknown[], off: string[] = []) {
   const files: Record<string, unknown> = {
-    "inflation.json": { ...INFLATION, parts: [{ ...UK, ...part }] },
+    "inflation.json": { ...INFLATION, parts },
     "series.json": { series: NOTICES.map((n) => off.includes(n.id) ? { ...n, shown: false, credit: null } : n) },
   };
   render(<InflationPage load={(name) => name in files ? Promise.resolve(files[name]) : Promise.reject(new Error("404"))} />);
+}
+
+function open(part: Partial<UkPart> = {}, off: string[] = []) {
+  openWith([{ ...UK, ...part }], off);
   return screen.findByRole("region", { name: "United Kingdom" });
+}
+
+function openUs(part: Partial<UsPart> = {}, off: string[] = []) {
+  openWith([UK, { ...US, ...part }], off);
+  return screen.findByRole("region", { name: "United States" });
 }
 
 test("the latest figure comes with its month, its release day and a link to the release", async () => {
@@ -99,4 +110,103 @@ test("without the file the page says so", async () => {
   render(<InflationPage load={() => Promise.reject(new Error("404"))} />);
   expect(screen.getByRole("heading", { level: 1, name: "Inflation" })).toBeInTheDocument();
   expect(await screen.findByRole("alert")).toHaveTextContent("The inflation data is not available yet. Please try again later.");
+});
+
+test("the latest official US rate comes with its month and its release", async () => {
+  const us = await openUs();
+  expect(us).toHaveTextContent("US consumer prices rose 3.3% in the year to February 2026");
+  expect(within(us).getByRole("link", { name: "released on 11 March 2026" }))
+    .toHaveAttribute("href", "https://www.bls.gov/news.release/archives/cpi_03112026.htm");
+  expect(us).toHaveTextContent("Source: BLS, values through February 2026.");
+});
+
+test("the latest official rate is the last month that has one", async () => {
+  const figures = US.figures!;
+  const last = { period: "2026-03", value: null, released_on: null, url: null, missing: "no figure" };
+  expect(await openUs({ figures: { ...figures, values: [...figures.values, last] } }))
+    .toHaveTextContent("rose 3.3% in the year to February 2026");
+});
+
+test("the page says which US measure this is and that it is not the Federal Reserve's", async () => {
+  const us = await openUs();
+  expect(us).toHaveTextContent(/Consumer Price Index \(CPI\)/);
+  expect(us).toHaveTextContent(/not the PCE measure that the Federal Reserve’s 2% target refers to/);
+  expect(us).toHaveTextContent(/seasonally adjusted/);
+});
+
+test("each country has a chart of its own, and the US one draws EIA's edition alone", async () => {
+  const us = await openUs();
+  const chart = within(us).getByRole("group", { name: "April 2026 edition, yearly change in US consumer prices, per cent" });
+  expect(within(us).getAllByRole("group", { name: /per cent/ })).toHaveLength(1);
+  expect(within(chart).getByRole("button", { name: "February 2026: 3.3%, history" })).toBeInTheDocument();
+  expect(within(chart).getByRole("button", { name: "December 2026: 3.6%, forecast" })).toBeInTheDocument();
+  expect(within(chart).queryByRole("button", { name: /UK|October 2025|October 2026/ })).toBeNull();
+  expect(screen.getByRole("region", { name: "United Kingdom" })).toContainElement(screen.getByRole("group", { name: /UK inflation/ }));
+});
+
+test("the line breaks at the two months without a rate, and the page says why", async () => {
+  const us = await openUs();
+  expect(us.querySelector("path.history")!.getAttribute("d")!.match(/M/g)).toHaveLength(2);
+  expect(us).toHaveTextContent(/No rate is shown for October 2025: the Bureau of Labor Statistics published no figure for October 2025/);
+  expect(us).toHaveTextContent(/No rate is shown for October 2026: it compares prices with October 2025/);
+});
+
+test("it says who forecast, when, and that the history is this edition's", async () => {
+  const us = await openUs();
+  expect(us).toHaveTextContent(/U\.S\. Energy Information Administration \(EIA\).*released on 7 April 2026/);
+  expect(us).toHaveTextContent(/may have been revised since they were first published/);
+  expect(us).toHaveTextContent("The rate for March 2026 rests on EIA’s own estimate");
+});
+
+test("every US rate leads to the two cells it was worked out from", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: /Yearly change/, hidden: true });
+  const rows = within(table).getAllByRole("row", { hidden: true }).map((row) => Array.from(row.children, (c) => c.textContent));
+  expect(rows[0]).toEqual(["Month", "Yearly change", "In this edition", "Index (cell)", "A year earlier (cell)"]);
+  expect(rows).toContainEqual(["February 2026", "3.3%", "published figure", "3.289 (AB6)", "3.18436 (P6)"]);
+  expect(rows).toContainEqual(["March 2026", "3.3%", "EIA’s estimate", "3.2984745678 (AC6)", "3.19264 (Q6)"]);
+  expect(rows).toContainEqual(["December 2026", "3.6%", "forecast", "3.3879345678 (AL6)", "3.27076 (Z6)"]);
+  expect(rows).toContainEqual(["October 2025", "none", "no figure", "none", "3.15204 (L6)"]);
+  expect(within(us).getByRole("link", { name: "apr26_base.xlsx" })).toHaveAttribute("href", US.outlook!.url);
+});
+
+test("an edition with its own estimate of October 2025 has it labelled, not used", async () => {
+  const values = US.outlook!.values.map((v) => v.period === "2025-10"
+    ? { ...v, kind: "estimate" as const, index: { value: 3.2612345678, cell: "X6" } } : v);
+  const us = await openUs({ outlook: { ...US.outlook!, values } });
+  expect(us).toHaveTextContent(/No rate is shown for October 2025:.*EIA’s own estimate of that month’s index, 3\.2612345678 \(X6\), which is not a published figure/);
+  expect(within(us).queryByRole("button", { name: /October 2025/ })).toBeNull();
+});
+
+test("without EIA's forecast the official rates are drawn alone", async () => {
+  const us = await openUs({ outlook: null });
+  const chart = within(us).getByRole("group", { name: "US inflation, yearly change in US consumer prices, per cent" });
+  expect(within(chart).getByRole("button", { name: "February 2026: 3.3%, history" })).toBeInTheDocument();
+  expect(us.querySelector("path.history")!.getAttribute("d")!.match(/M/g)).toHaveLength(2);
+  expect(us).toHaveTextContent("EIA’s forecast has not been collected yet.");
+  expect(us).toHaveTextContent(/No rate is shown for October 2025/);
+});
+
+test("without the official figures the page says so, and EIA's line stays", async () => {
+  const us = await openUs({ figures: null });
+  expect(us).toHaveTextContent("The official US figures have not been collected yet.");
+  expect(within(us).getByRole("group", { name: /April 2026 edition/ })).toBeInTheDocument();
+});
+
+test.each([
+  ["CUUR0000SA0", { figures: null }, "US consumer price inflation is not shown on this site at present."],
+  ["CICPIUS", { outlook: null }, "EIA’s forecast of US consumer prices is not shown on this site at present."],
+])("%s taken off the site is named, and the other US series stays", async (id, part, text) => {
+  const us = await openUs(part, [id]);
+  expect(within(us).getByRole("status")).toHaveTextContent(text);
+  expect(within(us).getByRole("group", { name: /US consumer prices/ })).toBeInTheDocument();
+  expect(us).not.toHaveTextContent("collected yet");
+});
+
+test("a country the file lacks says so and leaves the other alone", async () => {
+  openWith([US]);
+  const uk = await screen.findByRole("region", { name: "United Kingdom" });
+  expect(uk).toHaveTextContent("The official UK figures have not been collected yet.");
+  expect(screen.getByRole("region", { name: "United States" })).toHaveTextContent("rose 3.3%");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
