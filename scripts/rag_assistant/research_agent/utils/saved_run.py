@@ -80,6 +80,9 @@ class SavedRun:
     # Checked figures handed in to the run (figures.CheckedFigure as dicts), for an investigation of a forecast
     # change; a retry is given them again. None, and left out of the row, for any other run.
     figures: list[dict] | None = None
+    # The publishers the run could not read because a data series was off the site, at its start or from some step on.
+    # None, and left out of the row, for any other run.
+    withheld: list[str] | None = None
     # Live review only: the reference to grade against, and for a retry the earlier run and the investigator's hint.
     expected_answer: str | None = None
     retry_of: str | None = None
@@ -103,7 +106,7 @@ class SavedRun:
         # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
         # `escalated` unless they escalated, nor a scope check or a date before they existed; keep their rows as they were.
         for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check", "as_of", "cutoff", "figures", "service_call_log",
-                    "detail_kind", "detail_reply"):
+                    "detail_kind", "detail_reply", "withheld"):
             if row[key] is None:
                 del row[key]
         labels = row.pop("labels")

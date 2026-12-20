@@ -10,6 +10,10 @@ Karim switches a series off with `python -m scripts.deploy series off ID`. That 
 bundles, on the data disk, so no bundle, rollback, nightly run or deploy replaces it, and every publication applies it
 (scripts/deploy/publish.py). No file means nothing was switched off. A file that cannot be read means everything is off,
 since it may have named any series.
+
+A passage about electricity can state a gas price, so no list of words finds every figure of a series. While any series may
+not be quoted or given to the model, all text of EIA's reports and articles is therefore withheld from the Research
+Assistant, the MCP search and the answers already saved (Permissions.withheld_publishers). Other publishers stay.
 """
 
 from dataclasses import dataclass
@@ -18,10 +22,14 @@ import json
 import os
 from pathlib import Path
 
+from scripts.forecasts.series import SERIES
+
 from .registry import REGISTRY, public_publishers, sources
 
 DECISIONS = "series-off.json"
 PERMISSIONS = ("show", "download", "quote", "model")
+# The publishers whose text can state the figures of any data series: EIA's articles and its outlook.
+EIA_TEXT = frozenset({"eia_news", "eia_steo"})
 
 
 @dataclass(frozen=True)
@@ -46,11 +54,51 @@ class Permissions:
         terms = self.terms.get(series_id)
         return bool(terms and terms.show and series_id not in self.off and getattr(terms, permission))
 
+    def may_all(self, permission):
+        """Whether every data series allows this use: the registered ones, and the outlook's even with no entry."""
+        return all(self.may(permission, each) for each in {*self.terms, *(series.code for series in SERIES)})
+
+    def withheld_publishers(self):
+        """The publishers whose text no visitor, model or reranker may be given now."""
+        return frozenset() if self.may_all("quote") and self.may_all("model") else EIA_TEXT
 
     def shows_observations(self, series_id):
         """Whether the latest observations in an outlook series' Explorer file may be shown."""
         carried = [terms.id for terms in self.terms.values() if terms.explorer_series == series_id]
         return self.may("show", series_id) and bool(carried) and all(self.may("show", each) for each in carried)
+
+
+class TakenOff(Exception):
+    """Text that a piece of work had already read was taken off the site, so the work stops."""
+
+
+class WithheldText:
+    """The publishers whose text one piece of work may not read, such as a run. Calling it asks `now` again, so a series
+    switched off meanwhile counts from the next step on. A publisher withheld once stays withheld until the work ends:
+    it then holds either none of that text or all it asked for. With `steady`, one added later raises TakenOff, for work
+    whose own text (an investigator's hint) may repeat what it read."""
+
+    def __init__(self, now=frozenset, *, steady=False):
+        self._now, self._steady = now, steady
+        self.publishers = frozenset(now())
+
+    def __call__(self):
+        added = self._now() - self.publishers
+        if added and self._steady:
+            raise TakenOff(withheld_note(added))
+        self.publishers |= added
+        return self.publishers
+
+
+def stop_if_taken_off(evidence, withheld):
+    """Raise TakenOff if evidence ({ref: record}) holds a withheld publisher's text."""
+    if taken := {record.get("source_id") for record in evidence.values()} & withheld:
+        raise TakenOff(withheld_note(taken))
+
+
+def withheld_note(publishers):
+    """What a model, or another site's assistant, is told about text that is withheld."""
+    return f"Text from {', '.join(sorted(publishers))} is not available on this site at present, so none of it is shown."
 
 
 def permissions(root=None, registry=REGISTRY):

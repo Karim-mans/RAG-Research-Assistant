@@ -12,6 +12,7 @@ import re
 
 from scripts.indexing.summaries import split_summary, with_summary
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
+from scripts.sources.permissions import withheld_note
 from scripts.sources.publishers import SOURCE_IDS
 
 from . import rerank
@@ -55,7 +56,8 @@ def _declined(reason, note=None):
     return Shown({}, {}, {}, [], [note] if note else [], {}, declined=reason)
 
 
-def shown_passages(collection, request, keywords, filters=None, *, question, multi_part, reranker, run):
+def shown_passages(collection, request, keywords, filters=None, *, question, multi_part, reranker, run,
+                   withheld=frozenset):
     """Check a search request, search it, and keep the passages the answer model will see.
 
     filters are the run's active limits; the request narrows them. With reference months, each month is searched on
@@ -63,6 +65,10 @@ def shown_passages(collection, request, keywords, filters=None, *, question, mul
     comparison. Each month's edition (the document of that best passage) also contributes its opening passage, which
     usually holds the headline figures. Without reference months at most MAX_PER_DOCUMENT passages of one document
     are shown while others can take the place.
+
+    withheld() gives the publishers whose text may not be read now. Their passages are left out before candidates are
+    picked, so others take their place. It is asked again before the reranker and at the end, for a series switched off
+    meanwhile. While there are any, the notes say so.
 
     A failed search raises with the log entry so far as the error's search_log, so the run can still save it.
     """
@@ -88,6 +94,11 @@ def shown_passages(collection, request, keywords, filters=None, *, question, mul
         filters = replace(filters, reference_months=months)
     except ValueError as error:
         return _declined("Search needs different parameters.", str(error))
+    filters = replace(filters, without=withheld())
+    if filters.source_id in filters.without:
+        log = {"route": "hybrid", "query": query, "source_id": filters.source_id, "requested": {}, "candidate_refs": [],
+               "ranked_refs": [], "selected_refs": []}
+        return Shown({}, {}, {}, [], [withheld_note({filters.source_id})], log)
     filters, notes = _applicable_months(filters, keywords)
     log = {"route": "hybrid", "query": query, "source_id": filters.source_id,
            "requested": {"reference_months": list(request.reference_months)} if request.reference_months else {}}
@@ -96,14 +107,25 @@ def shown_passages(collection, request, keywords, filters=None, *, question, mul
     rank_query = f"{question}\nSearch focus: {query}" if with_question else query
     started, before = perf_counter(), {name: getattr(run, name) for name in TIMED_PARTS.values()}
     try:
-        shown = _search(collection, query, rank_query, keywords, filters, reranker, run, log)
+        shown = _search(collection, query, rank_query, keywords, filters, reranker, run, log, withheld)
     except Exception as error:
         error.search_log = log
         raise
     finally:
         log["seconds"] = _seconds(run, started, before)
     shown.notes = shown.notes or notes
+    if left_out := withheld():
+        shown.passages = _readable(shown.passages, left_out)
+        shown.notes = [*shown.notes, withheld_note(left_out)]
     return shown
+
+
+def _readable(records, withheld):
+    """The citation records whose publisher is known and not withheld."""
+    if not withheld:
+        return records
+    return {ref: record for ref, record in records.items()
+            if record.get("source_id") and record["source_id"] not in withheld}
 
 
 def _seconds(run, started, before):
@@ -123,7 +145,7 @@ def _applicable_months(filters, keywords):
         return replace(filters, reference_months=()), [
             "The keyword index is not built, so this searched without reference_months. Name the period in the query."]
     with open_keyword_index(keywords) as (_, db):
-        tagged = has_reference_months(db, filters.source_id)
+        tagged = has_reference_months(db, filters.source_id, filters.without)
     if tagged:
         return filters, []
     # The filter cannot match this publisher, so search it as a whole rather than spend a search on nothing.
@@ -132,7 +154,7 @@ def _applicable_months(filters, keywords):
         "searched without reference_months. Name the period in the query."]
 
 
-def _search(collection, query, rank_query, keywords, filters, reranker, run, log):
+def _search(collection, query, rank_query, keywords, filters, reranker, run, log, withheld):
     """Hybrid search each month (or the whole filter), rerank, and keep the shown passages."""
     months = filters.reference_months
     parts = [replace(filters, reference_months=(month,)) for month in months] or [filters]
@@ -151,7 +173,7 @@ def _search(collection, query, rank_query, keywords, filters, reranker, run, log
         groups.append({passage_ref(hit.id) for hit in candidates.fused})
     # The per-document cap is for open searches across many articles. A search with reference months already names
     # its documents, and capping it pushed passages of other meetings or editions into the five.
-    ranked = _rank(rank_query, found, reranker, run, log, groups=groups if len(parts) > 1 else (),
+    ranked = _rank(rank_query, _readable(found, withheld()), reranker, run, log, groups=groups if len(parts) > 1 else (),
                    per_document=RESULTS if months else MAX_PER_DOCUMENT)
     if months and keywords is not None:
         ranked = _with_openings(ranked, groups, keywords, ids, log)

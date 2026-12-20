@@ -72,11 +72,25 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 - **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
 - **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
 - **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. The pages name what is not shown.
-- **Saved answers.** The API reads the decision on every request. It hides saved answers about a figure of a series that is off and refuses to investigate one; the nightly run writes no explanation for it.
+- **EIA's reports and articles.** While any series may not be quoted or given to the model, all text of `eia_steo` and `eia_news` is withheld, whichever series is off, for the same reason as above (`Permissions.withheld_publishers`). The API and the MCP server read the decision on every request and during a run, so nothing restarts.
+- **The Research Assistant and the MCP search** search the other publishers. The withheld passages are left out before candidates are picked, so they never reach the reranker, the answer model or the investigator, and others take their place. A search of `eia_steo` or `eia_news`, or a reading by ref, is empty and says why. The Assistant's page says that EIA's reports are not available (`GET /api/notice`).
+- **Work already under way.** A run that has read EIA's text stops before its next model call. The visitor is told why and gets the question back. A run that has read none carries on without it. Feedback's investigation stops in the same way, and a stopped retry leaves the first answer.
+- **Saved answers.** An answer is hidden if its run was shown EIA's text, cited or not, or if its record does not say what it was shown, as with old runs. Its link says it is not shown at present. A retry after feedback is hidden too unless it was made while the text was withheld, because the investigator's hint may repeat what it read. Other answers stay, and an answer being streamed is checked again before each claim.
+- **Investigations.** None starts and the nightly run prepares no explanation, for any series. The Explorer and the cards say why and keep their charts.
+- **Switching on again** brings all of it back. A run made meanwhile records in `withheld` what it could not read, and is never reused as an explanation. Other runs do not have that field.
 
 **A page that is already open** keeps what it has drawn until it next loads data or the visitor comes back to it (the window regains focus), when it finds its version gone and starts again on the new one. Nothing can reach a page that stays in view untouched, a screenshot or a copy someone saved. Browsers and the web server's answers are never reused without asking again (`Cache-Control: no-cache`).
 
-**What the switch does not cover.** It covers the data series the pages publish, not EIA's documents: the Research Assistant and the MCP search still read its reports and articles, so their answers, and a saved explanation of another series, can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
+**What the switch does not cover.**
+
+- Answers on a page that is already open, and copies that visitors or callers of the MCP server kept.
+- A figure a visitor types into a question, or one the model states without a source.
+- Another publisher's own words: a CLEW or Ofgem text may mention a gas price.
+- Server images older than this rule. After a rollback to one, the Assistant and the MCP search read EIA's reports again, although the pages still leave the series out.
+- The owner's feedback export, behind the dashboard's password, which holds whole runs.
+- Text already sent to a model or the reranker when the series was taken off.
+
+A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
 
 ## When each section changed
 
@@ -185,7 +199,7 @@ or the deployment does not serve STEO, the dates are null and the map is empty.
 
 ### Investigating an Explorer point
 
-The page asks `GET /api/investigations`, which answers `{"available": true}` while forecast files are published. During
+The page asks `GET /api/investigations`, which answers `{"available": true}` while forecast files are published, or false with a message while a data series is off the site. During
 the nightly run the web server answers for the stopped API with status 503 and `{"status": "paused", "message": ...}`,
 and the page shows that message where the button would be. Any other failure shows as an error.
 Opening the chart starts no research. A visitor chooses a change, or reveals outcomes and chooses an error.

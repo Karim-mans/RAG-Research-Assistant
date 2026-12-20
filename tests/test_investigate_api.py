@@ -145,12 +145,39 @@ class InvestigateTests(ApiCase):
         self.assertEqual([client.get(page).status_code for page in pages], [404] * 4)
         self.assertEqual(client.get("/api/answers").json()["answers"], [])
         self.assertEqual(client.post(f"/api/runs/{ask_id}/feedback", json={"reason": "Wrong month."}).status_code, 404)
-        for address in ("/api/investigations", "/api/investigations/saved"):
-            refused = client.post(address, json=REVISION)
-            self.assertEqual(refused.status_code, 404)
-            self.assertIn("not shown", refused.json()["message"])
+        self.assert_paused(client)
         switch(root, ["NGHHUUS"], off=False)
         self.assertEqual([client.get(page).status_code for page in pages], [200] * 4)
+
+    def assert_paused(self, client):
+        for address in ("/api/investigations", "/api/investigations/saved"):
+            refused = client.post(address, json=REVISION)
+            self.assertEqual((refused.status_code, refused.json()["status"]), (404, "paused"))
+            self.assertIn("not shown", refused.json()["message"])
+        button = client.get("/api/investigations").json()
+        self.assertFalse(button["available"])
+        self.assertIn("paused", button["message"])
+
+    def test_any_series_off_pauses_every_investigation_and_a_saved_one_is_reused_once_it_is_on(self):
+        assistant = FakeAssistant(investigated(cited_run(), "2026-04-07"))
+        client = self.client(assistant, **self.settings)
+        before = client.get("/api/investigations").json()
+        self.assertEqual(before, {"available": True})
+        ask_id = self.investigate(client, REVISION)["id"]
+        self.finished(client, ask_id)
+        switch(self.settings["bundle_root"], ["BREPUUS"], off=True)
+        self.assert_paused(client)
+        self.assertEqual(len(assistant.calls), 1)
+        switch(self.settings["bundle_root"], ["BREPUUS"], off=False)
+        self.assertEqual(client.get("/api/investigations").json(), before)
+        self.assertEqual(self.investigate(client, REVISION), {"id": ask_id, "reused": True})
+
+    def test_an_answer_that_could_not_read_eias_reports_is_not_reused(self):
+        run = investigated(cited_run(), "2026-04-07")
+        assistant = FakeAssistant(replace(run, withheld=["eia_news", "eia_steo"]), replace(run, run_id="run-after"))
+        client = self.client(assistant, **self.settings)
+        self.finished(client, self.investigate(client, REVISION)["id"])
+        self.assertFalse(self.investigate(client, REVISION)["reused"])
 
     def test_a_forecast_error_runs_with_the_outcome_editions_release_date_as_cutoff(self):
         assistant = FakeAssistant(investigated(cited_run(), "2026-05-06"))

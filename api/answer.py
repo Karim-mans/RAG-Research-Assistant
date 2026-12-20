@@ -136,6 +136,23 @@ def shared_view(entry) -> dict | None:
     return view if view["kind"] == "answer" else None
 
 
+def may_show(run: SavedRun, withheld: frozenset[str]) -> bool:
+    """Whether a saved run's answer may be shown while these publishers' text is withheld: only if its record shows that
+    the run was given none of it, cited or not. Any text it was given can be in its words, its gap or its refusal."""
+    if not withheld:
+        return True
+    if run.retry_hint and not withheld <= set(run.withheld or ()):
+        return False  # the hint may repeat what the investigator looked up, which the run does not record
+    if run.model_contexts is None:
+        return False
+    cited = run.cited_answer()
+    given = {ref for call in run.model_contexts.values() for ref in call["ordered_evidence"]}
+    given |= {c["ref"] for claim in (cited.claims if cited else ()) for c in claim["citations"]}
+    passages = run.passages()
+    return given <= passages.keys() and all(p.get("source_id") and p["source_id"] not in withheld
+                                            for p in passages.values())
+
+
 LISTABLE_VERDICTS = ("in_scope", "needs_detail")
 
 

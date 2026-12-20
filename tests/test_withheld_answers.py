@@ -1,0 +1,376 @@
+"""What visitors and other sites' assistants can open while a data series is off, through the API and the MCP server:
+no saved, streamed, shared or example answer that was given text of EIA's reports, and no search or reading of it."""
+
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from langchain.agents import create_agent
+from langchain.agents.structured_output import ToolStrategy
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage
+from mcp import Client
+from pydantic import Field
+
+from api.answer import may_show
+from api.mcp import archive_reading, archive_search, mcp_server, publisher_list
+from api.progress import StopWhenTakenOff
+from api.store import RunStore
+from scripts.rag_assistant.graph import pipeline
+from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
+from scripts.rag_assistant.investigator_agent.utils.tools import TOOLS
+from scripts.retrieval import refs
+from scripts.retrieval.keyword import keyword_index_path
+from scripts.sources.permissions import DECISIONS, TakenOff, WithheldText, switch
+from tests.offline_search import PretendReranker
+from tests.test_api import ApiCase, FakeAssistant, in_scope, read_events, refusal_run
+from tests.test_reader import archive_with_a_table
+from tests.test_withheld_text import EIA, OFGEM, PRICE, VALUE, OfflineCase
+
+NOT_AVAILABLE = "not available"
+
+
+def shown_run(run_id, *passages, cites=None, **fields):
+    """A run whose model was shown these (ref, publisher, text) passages, and which cites one of them."""
+    ref, _, text = next(p for p in passages if cites is None or p[0] == cites)
+    return in_scope(replace(
+        refusal_run(), run_id=run_id, question="What drives generation costs?", outcome="cited_answer",
+        actual_answer=f"{text} [{ref}]", searches={}, model_contexts={"call-1": {"ordered_evidence": []},
+                                                                     "call-2": {"ordered_evidence": [p[0] for p in passages]}},
+        cited={"claims": [{"statement": text, "citations": [{"ref": ref, "quote": text}]}], "gap": None,
+               "sources": {ref: {"title": "A report", "date": "2026-02-01", "snapshot_id": 1, "locator": "page 1",
+                                 "url": "https://example.org/report"}}},
+        context=[f"[{r}] {json.dumps({'text': body, 'source_id': source, 'title': 'A report'})}" for r, source, body in passages],
+        tool_calls=[{"name": "finish_answer", "args": {}}], **fields))
+
+
+EIA_PASSAGE, OFGEM_PASSAGE = ("P1.1", "eia_news", PRICE), ("P3.1", "ofgem", OFGEM)
+
+
+def citing_eia(run_id="run-eia", **fields):
+    return shown_run(run_id, EIA_PASSAGE, **fields)
+
+
+def shown_but_not_cited(run_id="run-shown", **fields):
+    return shown_run(run_id, EIA_PASSAGE, OFGEM_PASSAGE, cites="P3.1", **fields)
+
+
+def without_eia(run_id="run-ofgem", **fields):
+    return shown_run(run_id, OFGEM_PASSAGE, **fields)
+
+
+class MayShowTests(unittest.TestCase):
+    def test_only_a_run_whose_record_shows_it_was_given_none_of_the_text_may_be_shown(self):
+        for run in (citing_eia(), shown_but_not_cited(), replace(without_eia(), model_contexts=None),
+                    replace(without_eia(), context=[]), shown_run("no-publisher", ("P3.1", None, OFGEM)),
+                    replace(refusal_run(), model_contexts={"call-1": {"ordered_evidence": ["P1.1"]}})):
+            self.assertFalse(may_show(run, EIA), run.run_id)
+            self.assertTrue(may_show(run, frozenset()), run.run_id)
+        self.assertTrue(may_show(without_eia(), EIA))
+        self.assertTrue(may_show(replace(refusal_run(), model_contexts={}), EIA))
+
+    def test_a_retry_may_be_shown_only_if_its_investigator_could_not_read_the_text_either(self):
+        self.assertFalse(may_show(without_eia(retry_hint="Look at gas costs."), EIA))
+        self.assertTrue(may_show(without_eia(retry_hint="Look at gas costs.", withheld=sorted(EIA)), EIA))
+
+
+class SwitchableApi(ApiCase):
+    """An API that reads the switch from a folder of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings = self.public()
+        self.root = self.settings["bundle_root"]
+
+    def switch(self, off=True, series="BREPUUS"):
+        switch(self.root, [series], off=off)
+
+    def answered(self, *runs, **settings):
+        self.assistant = FakeAssistant(*runs)
+        client = self.client(self.assistant, **self.settings, **settings)
+        ids = []
+        for _ in runs:
+            ids.append(self.ask(client))
+            self.finished(client, ids[-1])
+        return client, ids
+
+
+class AnswerTests(SwitchableApi):
+    def pages(self, ask_id, ref):
+        return [f"/api/runs/{ask_id}", f"/api/runs/{ask_id}/events", f"/api/answers/{ask_id}",
+                f"/api/runs/{ask_id}/citations/{ref}"]
+
+    def test_a_saved_answer_given_the_text_is_hidden_cited_or_not_and_the_others_stay(self):
+        client, (cited, shown, other) = self.answered(citing_eia(), shown_but_not_cited(), without_eia())
+        addresses = [*self.pages(cited, "P1.1"), *self.pages(shown, "P3.1"), *self.pages(other, "P3.1"), "/api/answers"]
+        before = {address: client.get(address) for address in addresses}
+        self.assertEqual({reply.status_code for reply in before.values()}, {200})
+        self.assertIn(VALUE, before[f"/api/answers/{cited}"].text)
+        self.switch()
+        for address in (*self.pages(cited, "P1.1")[:3], *self.pages(shown, "P3.1")[:3]):
+            reply = client.get(address)
+            self.assertEqual((reply.status_code, reply.json()["status"]), (404, "not_shown"), address)
+            self.assertIn("not shown at present", reply.json()["message"])
+        self.assertFalse([address for address in addresses if VALUE in client.get(address).text])
+        for address in self.pages(other, "P3.1"):
+            self.assertEqual(client.get(address).text, before[address].text)
+        self.assertEqual([a["id"] for a in client.get("/api/answers").json()["answers"]], [other])
+        self.switch(off=False)
+        self.assertEqual({address: client.get(address).text for address in addresses},
+                         {address: reply.text for address, reply in before.items()})
+
+    def test_an_unreadable_decision_hides_them_too(self):
+        client, (cited,) = self.answered(citing_eia())
+        (self.root / DECISIONS).write_text("{")
+        self.assertEqual(client.get(f"/api/answers/{cited}").json()["status"], "not_shown")
+
+    def test_it_holds_after_a_restart(self):
+        _, (cited,) = self.answered(citing_eia())
+        self.switch()
+        self.assertEqual(self.client(FakeAssistant(), **self.settings).get(f"/api/runs/{cited}").status_code, 404)
+
+    def test_an_unknown_id_is_still_unknown(self):
+        client, _ = self.answered(citing_eia())
+        self.switch()
+        self.assertEqual(client.get("/api/answers/nothing").json()["status"], "not_found")
+
+    def test_the_example_answer_is_hidden_too(self):
+        _, (cited,) = self.answered(citing_eia())
+        client = self.client(FakeAssistant(), **self.settings, example_answer=cited)
+        self.assertIn(VALUE, client.get("/api/example").text)
+        self.switch()
+        reply = client.get("/api/example")
+        self.assertEqual((reply.status_code, reply.json()["status"]), (404, "not_shown"))
+
+    def test_a_run_saved_just_after_the_switch_is_not_streamed(self):
+        def answer(question, **options):
+            self.assertEqual(options["withheld"](), frozenset())
+            self.switch()
+            self.assertEqual(options["withheld"](), EIA)  # the running process sees it
+            return citing_eia()
+        client = self.client(answer, **self.settings)
+        events = client.get(f"/api/runs/{self.ask(client)}/events")
+        self.assertNotIn(VALUE, events.text)
+        self.assertNotIn("event: answer", events.text)
+
+    def test_an_answer_being_streamed_at_the_switch_ends_before_its_next_claim(self):
+        run = citing_eia()
+        claims = [{**run.cited["claims"][0], "statement": f"{n}: {PRICE}"} for n in (1, 2)]
+        client, (ask_id,) = self.answered(replace(run, cited={**run.cited, "claims": claims}))
+        looks = []
+
+        def shown(run, withheld):  # off once two lookups, the answer and its first claim have passed
+            looks.append(withheld)
+            return len(looks) <= 4
+        with patch("api.app.may_show", shown):
+            events = read_events(client.get(f"/api/runs/{ask_id}/events").text)
+        self.assertEqual([name for name, _ in events], ["answer", "claim", "end"])
+        self.assertEqual(events[-1][1]["status"], "failed")
+
+    def test_a_run_stopped_by_the_switch_says_why_and_is_not_counted(self):
+        def stopped(question, **options):
+            raise TakenOff("Text from eia_news is not available.")
+        client = self.client(stopped, **self.settings)
+        with patch("api.app.logger"):
+            ask_id = self.ask(client)
+            reply = self.finished(client, ask_id).json()
+        self.assertEqual(reply["status"], "failed")
+        self.assertIn("taken off this site", reply["message"])
+        self.assertIn("not counted", reply["message"])
+
+    def test_the_assistant_page_is_told_what_is_unavailable_only_while_it_is(self):
+        client, _ = self.answered(without_eia())
+        self.assertEqual(client.get("/api/notice").json(), {"message": None})
+        self.switch()
+        self.assertIn("EIA's reports are not available", client.get("/api/notice").json()["message"])
+
+
+class FakeInvestigator(FakeMessagesListChatModel):
+    """A scripted model for the real investigator agent, which records every prompt it is sent."""
+
+    prompts: list = Field(default_factory=list)
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, *args, **kwargs):
+        self.prompts.append(str(messages))
+        return super()._generate(messages, *args, **kwargs)
+
+
+def call(name, **args):
+    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call-{name}", "type": "tool_call"}])
+
+
+DIAGNOSIS = call("Diagnosis", stage="retrieval", evidence="The cap was not searched.", retry_hint="Search Ofgem.")
+
+
+class FeedbackTests(SwitchableApi):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.dict(os.environ, {"RAG_LIVE_RUN_DIR": self.enterContext(TemporaryDirectory())}))
+        self.diagnose = self.enterContext(patch("scripts.rag_assistant.investigator_agent.agent.investigate"))
+        self.diagnose.return_value = Diagnosis(stage="retrieval", evidence="Not searched.", retry_hint="Search Ofgem.")
+
+    def give(self, client, ask_id):
+        return client.post(f"/api/runs/{ask_id}/feedback", json={"reason": "It missed the cap."})
+
+    def events(self, client, ask_id):
+        reply = self.give(client, ask_id)
+        self.assertEqual(reply.status_code, 202, reply.text)
+        self.address = f"/api/feedback/{reply.json()['id']}/events"
+        return client.get(self.address).text
+
+    def test_a_hidden_answer_takes_no_feedback(self):
+        client, (ask_id,) = self.answered(citing_eia())
+        self.switch()
+        self.assertEqual(self.give(client, ask_id).json()["status"], "not_shown")
+        self.diagnose.assert_not_called()
+
+    def test_while_a_series_is_off_the_investigator_and_the_retry_may_not_read_the_text_and_their_answer_is_shown(self):
+        retry = without_eia("run-retry", withheld=sorted(EIA))
+        client, (ask_id,) = self.answered(without_eia())
+        self.switch()
+        self.assistant.runs.append(retry)
+        events = read_events(self.events(client, ask_id))
+        self.assertEqual(events[-1], ("end", {"status": "finished", "outcome": "retried"}))
+        index = self.diagnose.call_args.kwargs["index"]
+        self.assertEqual(index.withheld, EIA)
+        self.assertTrue(index.publishers.isdisjoint(EIA))
+        self.assertEqual(self.assistant.calls[1][1]["withheld"](), EIA)
+
+    def test_a_retry_given_the_text_is_not_streamed_after_the_switch_nor_is_one_with_a_hint_from_before_it(self):
+        for n, retry in enumerate((citing_eia("retry-0"), without_eia("retry-1"))):
+            client, (ask_id,) = self.answered(without_eia(f"first-{n}"))
+            self.assistant.runs.append(retry)
+            self.assertIn("event: answer", self.events(client, ask_id))
+            self.switch()
+            events = read_events(client.get(self.address).text)
+            self.assertEqual([name for name, _ in events], ["end"])
+            self.assertIn("not shown", events[0][1]["message"])
+            self.switch(off=False)
+
+    def test_a_switch_during_the_investigation_stops_the_retry_and_keeps_the_first_answer(self):
+        client, (ask_id,) = self.answered(without_eia())
+
+        def investigate(*args, **options):
+            self.switch()
+            return Diagnosis(stage="retrieval", evidence="Not searched.", retry_hint=f"Look for {VALUE}.")
+
+        self.diagnose.side_effect = investigate
+        retries = []
+        self.assistant.runs.append(None)
+
+        def retry(question, **options):
+            retries.append(question)
+            options["withheld"]()  # as run_question does before any model call
+        with patch.object(FakeAssistant, "__call__", lambda _, question, **options: retry(question, **options)), \
+                patch("scripts.rag_assistant.graph.logger"):
+            text = self.events(client, ask_id)
+        self.assertNotIn(VALUE, text)
+        self.assertEqual(read_events(text)[-1][1], {"status": "finished", "outcome": "retry_failed"})
+
+
+class InvestigatorTests(OfflineCase):
+    """The real investigator agent and its lookups, on a scripted model."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = RunStore(Path(self.enterContext(TemporaryDirectory())) / "runs.sqlite3")
+        self.store.start("ask", "What drives generation costs?")
+        self.store.finish("ask", without_eia())
+
+    def investigate(self, *replies, index=None, withheld=frozenset):
+        self.model = FakeInvestigator(responses=list(replies), prompts=[])
+        agent = create_agent(model=self.model, tools=TOOLS, response_format=ToolStrategy(Diagnosis))
+        reading = WithheldText(withheld, steady=True)
+        graph = pipeline(Mock(), agent, (index or self.index).without(reading.publishers), runs=self.store, limits={},
+                         ask=Mock(return_value=without_eia("run-retry")))
+        return graph.invoke({"run_id": "run-ofgem", "reason": "It missed the cap."},
+                            {"callbacks": [StopWhenTakenOff(reading)]})
+
+    def test_its_lookups_find_only_the_other_publishers_and_say_what_is_not_available(self):
+        lookups = [call("search_archive", query="electricity generation costs"),
+                   call("search_archive", query="electricity generation", publisher="eia_news"),
+                   call("browse_catalog", publisher="eia_steo"), call("inspect_chunk", ref="P1.1", run_id="run-ofgem")]
+        self.investigate(*lookups, DIAGNOSIS, withheld=lambda: EIA)
+        prompts = "".join(self.model.prompts)
+        self.assertEqual(len(self.model.prompts), 5)
+        self.assertNotIn(VALUE, prompts)
+        self.assertIn("ofgem", prompts)
+        self.assertIn(NOT_AVAILABLE, prompts)
+
+    def test_a_switch_while_it_works_stops_it_before_its_next_model_call(self):
+        search = call("search_archive", query="electricity generation costs")
+        with self.assertRaises(TakenOff):
+            self.investigate(search, DIAGNOSIS, withheld=lambda: EIA if getattr(self, "model", None) and self.model.prompts else frozenset())
+        self.assertEqual(len(self.model.prompts), 1)
+        self.assertNotIn(VALUE, "".join(self.model.prompts))
+
+    def test_with_every_series_on_its_lookups_are_as_they_were(self):
+        self.investigate(call("search_archive", query="electricity generation costs"), DIAGNOSIS)
+        prompts = "".join(self.model.prompts)
+        self.assertIn(VALUE, prompts)
+        self.assertNotIn(NOT_AVAILABLE, prompts)
+
+
+class McpTests(OfflineCase, unittest.IsolatedAsyncioTestCase):
+    """The MCP tools on the tiny index, and reading by ref on a small archive, with a switch that can change."""
+
+    def setUp(self):
+        super().setUp()
+        self.off = frozenset()
+        self.archive, self.records = archive_with_a_table(Path(self.enterContext(TemporaryDirectory())))
+
+    async def call(self, tool, **arguments):
+        reading = replace(self.index, archive=self.archive, keywords=keyword_index_path(self.archive))
+        self.reranker = PretendReranker()
+        server = mcp_server(
+            archive_search(self.index, self.collection, reranker=self.reranker, withheld=lambda: self.off),
+            lambda: publisher_list(self.index, withheld=lambda: self.off),
+            read=archive_reading(reading, withheld=lambda: self.off))
+        async with Client(server) as client:
+            result = await client.call_tool(tool, arguments)
+        self.assertFalse(result.is_error)
+        return result.structured_content
+
+    async def test_a_search_gives_the_other_publishers_passages_and_says_what_is_missing(self):
+        before = await self.call("search_archive", query="electricity generation")
+        self.assertIn(VALUE, str(before))
+        self.off = EIA
+        found = await self.call("search_archive", query="electricity generation")
+        self.assertNotIn(VALUE, str(found) + str(self.reranker.calls))
+        self.assertIn("ofgem", {p["source_id"] for p in found["passages"]})
+        self.assertIn(NOT_AVAILABLE, " ".join(found["notes"]))
+        empty = await self.call("search_archive", query="electricity generation", source_id="eia_steo")
+        self.assertEqual((empty["passages"], self.reranker.calls), ([], []))
+        self.assertIn("eia_steo is not available", " ".join(empty["notes"]))
+        self.off = frozenset()
+        self.assertEqual(await self.call("search_archive", query="electricity generation"), before)
+
+    async def test_the_publisher_list_leaves_them_out_and_says_so(self):
+        before = await self.call("list_publishers")
+        self.assertEqual(before["notes"], [])
+        self.off = EIA
+        listed = await self.call("list_publishers")
+        self.assertEqual({p["source_id"] for p in before["publishers"]} - {p["source_id"] for p in listed["publishers"]}, EIA)
+        self.assertIn(NOT_AVAILABLE, listed["notes"][0])
+
+    async def test_a_ref_kept_from_before_the_switch_can_no_longer_be_read(self):
+        ref = refs.passage_ref(next(r.id for r in self.records if "Paragraph 1" in r.text))
+        before = await self.call("read_around_passage", ref=ref)
+        self.assertIn("Paragraph 2", str(before))
+        self.off = EIA
+        self.assertEqual(await self.call("read_around_passage", ref=ref),
+                         {"passages": [], "notes": ["Text from eia_news is not available on this site at present, so none "
+                                                    "of it is shown."]})
+        self.off = frozenset()
+        self.assertEqual(await self.call("read_around_passage", ref=ref), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
