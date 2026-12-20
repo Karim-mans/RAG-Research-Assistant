@@ -234,6 +234,16 @@ class DamagedFileTests(SeriesCase):
         self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
         self.assertTrue({"index.json", "cards.json", "documents.json"}.isdisjoint(self.published()))
 
+    def test_a_damaged_file_of_daily_values_is_left_out_and_the_rest_is_published(self):
+        path = self.root / "bundles/two/forecasts/RNGWHHD.json"
+        good = json.loads(path.read_text())
+        for damaged in ({k: v for k, v in good.items() if k != "values"}, {**good, "values": []},
+                        {**good, "series": {**good["series"], "id": "RBRTE"}}, {**good, "observed_through": "2026-02-31"}):
+            path.write_text(json.dumps(damaged))
+            self.assertIn("RNGWHHD.json cannot be read", self.run_command("publish"))
+            self.assertNotIn("RNGWHHD.json", self.published())
+            self.assertIn("NGHHUUS.json", self.published())
+
 
 class RegistryTests(SeriesCase):
     def registry(self, change):

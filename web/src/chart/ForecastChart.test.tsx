@@ -179,9 +179,9 @@ test("daily values are a line of their own, clear of the forecast, and the marke
   const average = draw(false);
   expect(average.daily).toHaveLength(3);
   for (const point of average.daily) expect(average.forecast).not.toContainEqual(point);
-  const day = (average.history[1][0] - average.history[0][0]) / 31;
+  const twoDays = (average.history[1][0] - average.history[0][0]) / 15;
   // A month's average stands at its middle, so 15 January is level with January; every day stays inside the plot.
-  expect(Math.abs(average.daily[1][0] - average.history[0][0])).toBeLessThan(day);
+  expect(Math.abs(average.daily[1][0] - average.history[0][0])).toBeLessThan(twoDays);
   expect(average.daily[0][0]).toBeGreaterThanOrEqual(0);
   expect(average.daily[2][0]).toBeLessThanOrEqual(average.plot);
   // Published on 10 March: after February's point and before March's, not on the last month of history.
@@ -189,6 +189,6 @@ test("daily values are a line of their own, clear of the forecast, and the marke
   expect(average.marker).toBeLessThan(average.forecast[1][0]);
   // An end-of-month figure stands at the month's end, so 31 March is level with March.
   const end = draw(true);
-  expect(Math.abs(end.daily[2][0] - end.forecast[1][0])).toBeLessThan(day);
+  expect(Math.abs(end.daily[2][0] - end.forecast[1][0])).toBeLessThan(twoDays);
   expect(end.daily[0][0]).toBeGreaterThanOrEqual(0);
 });

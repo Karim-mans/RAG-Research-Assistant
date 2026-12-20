@@ -9,7 +9,7 @@ from datetime import date
 import json
 
 from scripts.forecasts import SERIES
-from scripts.forecasts.file_format import OBSERVATION_FILES, dump
+from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
 
 NOTICES = "series.json"
 UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
@@ -27,9 +27,11 @@ def permitted(files, allowed):
             kept = _kept(name, content, allowed)
             if name == "index.json":
                 _notices(index := kept, allowed, {})
-            elif name in OBSERVATION_FILES:
-                _day(content["observed_through"])  # its credit needs it
-                observed[OBSERVATION_FILES[name].api_series] = content["observed_through"]
+            elif feed := OBSERVATION_FILES.get(name):
+                if problems := problems_in_observations(content, feed):
+                    raise ValueError(problems[0])
+                _day(content["observed_through"])  # its credit states it
+                observed[feed.api_series] = content["observed_through"]
         except UNREADABLE as error:
             print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
             index = {} if name == "index.json" else index

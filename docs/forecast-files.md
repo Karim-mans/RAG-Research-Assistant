@@ -1,6 +1,6 @@
 # Forecast data files
 
-The Forecast Explorer reads ready-made JSON files: an index and one file per tracked STEO series. They are written from the archive by plain Python (no model, no paid call) and every number in them leads back to a workbook cell. Terms follow `GLOSSARY.md`: edition, target period, revision, realisation, correction, outcome, first-reported outcome, latest observation, forecast error.
+The Forecast Explorer reads ready-made JSON files: an index and one file per tracked STEO series. They are written from the archive by plain Python (no model, no paid call) and every number in them leads back to a workbook cell. The topic pages also read a file of daily or weekly values for the series that have them (below), whose numbers lead back to a request to EIA's data API. Terms follow `GLOSSARY.md`: edition, target period, revision, realisation, correction, outcome, first-reported outcome, latest observation, forecast error.
 
 ```bash
 uv run python -m scripts.forecasts --db data/eia.sqlite3 --files OUT   # rebuild the table, then write the files into OUT (a new folder)
@@ -9,7 +9,7 @@ uv run python -m scripts.forecasts --check FOLDER                      # check a
 
 `--built-at` sets the build time the index states (default: now). The same archive and build time give byte-identical files; the series files do not depend on the build time at all. Series files carry no build time, so their bytes change only when the data does; `updated` says which edition and observation they reach. The files are written beside `OUT`, checked, and moved into place only if the check passes, so a failed build leaves nothing at `OUT`. Staging them in the nightly bundle is the nightly build's job.
 
-Format name: `steo-forecast-files/1`, in every file's `format` field. It changes whenever a field is removed or changes meaning. Types for the frontend: `web/src/forecast/types.ts`.
+Format name: `steo-forecast-files/1`, in the `format` field of the index and the series files. It changes whenever a field is removed or changes meaning. Types for the frontend: `web/src/forecast/types.ts`.
 
 ## Conventions
 
@@ -66,7 +66,7 @@ A file may be at most 96 KB and 16 KB gzipped; a year of daily prices adds about
 
 ## The check
 
-`scripts/forecasts/file_format.py` holds the format and its check, which every build runs and which `--check` runs on any folder. It refuses a file with a missing or unexpected field, a null where a value is required, a unit, label, sheet or yearly rule other than the registry's, months out of order, a value without a cell, a passage that is not a passage ref, a reference that does not resolve, a calculated number that disagrees with its cells (changes, errors and their percentages, yearly figures and their history months, yearly changes and their parts, and each accuracy band's counts, evaluation period and means), a latest observation for a month with an outcome, or a file over its size budget.
+`scripts/forecasts/file_format.py` holds the format and its check, which every build runs and which `--check` runs on any folder. It refuses a file with a missing or unexpected field, a null where a value is required, a unit, label, sheet or yearly rule other than the registry's, months out of order, a value without a cell, a passage that is not a passage ref, a reference that does not resolve, a calculated number that disagrees with its cells (changes, errors and their percentages, yearly figures and their history months, yearly changes and their parts, and each accuracy band's counts, evaluation period and means), a latest observation for a month with an outcome, or a file over its size budget. A file of daily or weekly values is refused when it is empty, out of order, about another series, unit or frequency, or when `observed_through` is not its last day; publishing makes the same check and leaves such a file out.
 
 **Size budget.** A series file may be at most 768 KB and 64 KB gzipped (the site serves JSON gzipped); the index 32 KB and 4 KB gzipped. On the archive's 23 editions (January 2025 to November 2026) a series file is 245 to 275 KB, 16 to 27 KB gzipped; each edition adds about 12 KB, plus about 0.5 KB for its report passages, so the budget lasts about forty editions.
 
@@ -111,7 +111,7 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 
 ## Fixtures
 
-`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
+`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly values from January 2025 into April 2026 and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
 
 ## Latest changes number cards
 

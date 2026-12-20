@@ -101,15 +101,15 @@ export function ForecastChart({
     ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...revealed.map((p) => p.value), ...observed.map((o) => o.value),
     ...daily.map((o) => o.value),
   ));
-  // A month's figure stands level with its middle day, or with its last day for an end-of-month figure.
-  const level = monthEnd ? 1 : 0.5;
-  // Where days are drawn, the first and last month have room for all of theirs.
-  const room = published ? [level, 1 - level] : [0, 0];
+  // The day a month's point stands level with: its middle, or its end for an end-of-month figure.
+  const level = monthEnd ? 30 : 15;
+  // On a topic page the first and last month have room for all their days, with or without the daily line.
+  const room = published ? [level / 30, (31 - level) / 30] : [0, 0];
   const x = scaleLinear({ domain: [-room[0], months.length - 1 + room[1]], range: [0, innerWidth] });
   const y = scaleLinear({ domain: [0, top], range: [innerHeight, 0], nice: true });
   const xOf = (month: string) => x(months.indexOf(month));
   // A daily observation sits at its day within the month, so it is not mistaken for a monthly value.
-  const xOfDay = (date: string) => x(months.indexOf(date.slice(0, 7)) + Number(date.slice(8, 10)) / 31 - level);
+  const xOfDay = (date: string) => x(months.indexOf(date.slice(0, 7)) + (Number(date.slice(8, 10)) - level) / 30);
   const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(p.value) };
   const history = within(lines(edition).history);
   const forecast = within(lines(edition).forecast);
@@ -198,11 +198,13 @@ export function ForecastChart({
     .map((p) => ({ left: xOf(p.month) - 4, right: xOf(p.month) + 4, top: y(p.value) - 4, bottom: y(p.value) + 4 })) : [];
   const tipBox = tip && tipLines ? placeTooltip(xOf(tip.month), y(tip.value), innerWidth, innerHeight, tipLines,
     showOutcome ? callout : null, monthPoints) : null;
-  const marked = published ? published.slice(0, 7) : edition.lastHistory;
-  const markerX = !marked || !months.includes(marked) ? null : published ? xOfDay(published) : xOf(marked);
-  const editionName = published ? `Published ${dayName(published)}` : narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`;
+  const marked = published?.slice(0, 7) ?? edition.lastHistory;
+  const marker = published
+    ? { x: xOfDay(published), name: `Published ${dayName(published)}` }
+    : { x: xOf(marked ?? ""), name: narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition` };
+  const markerX = marked && months.includes(marked) ? marker.x : null;
   // The name stands right of its marker, or left of it where the chart's edge would cut it off (13 px semibold).
-  const nameFits = markerX !== null && markerX + 6 + editionName.length * 7.6 <= innerWidth + MARGIN.right;
+  const nameFits = markerX !== null && markerX + 6 + marker.name.length * 7.6 <= innerWidth + MARGIN.right;
   const yearStarts = months.filter((m) => m.endsWith("-01") || (!narrow && m.endsWith("-07")));
 
   return (
@@ -258,7 +260,7 @@ export function ForecastChart({
             <>
               <line className="edition-marker" x1={markerX} x2={markerX} y1={0} y2={innerHeight} />
               <text className="edition-label" y={innerHeight - 8} x={markerX + (nameFits ? 6 : -6)}
-                textAnchor={nameFits ? "start" : "end"}>{editionName}</text>
+                textAnchor={nameFits ? "start" : "end"}>{marker.name}</text>
             </>
           )}
           <rect

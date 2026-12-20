@@ -405,6 +405,12 @@ def accuracy_problems(data, errors):
     return found
 
 
+def observation_series(feed):
+    """What a file of daily or weekly values says about its series."""
+    return {"id": feed.api_series, "explorer_series": feed.series_id,
+            "unit": next(s.unit for s in SERIES if s.code == feed.series_id), "frequency": feed.frequency}
+
+
 def problems_in_observations(data, feed):
     """Everything wrong with one file of daily or weekly values."""
     found = shape_problems(data, OBSERVATIONS_FILE)
@@ -412,10 +418,8 @@ def problems_in_observations(data, feed):
         return found
     if data["format"] != OBSERVATIONS_FORMAT:
         found.append(f"format: {data['format']!r}, expected {OBSERVATIONS_FORMAT!r}")
-    unit = next(s.unit for s in SERIES if s.code == feed.series_id)
-    expected = {"id": feed.api_series, "explorer_series": feed.series_id, "unit": unit, "frequency": feed.frequency}
-    if data["series"] != expected:
-        found.append(f"series: {data['series']}, expected {expected}")
+    if data["series"] != observation_series(feed):
+        found.append(f"series: {data['series']}, expected {observation_series(feed)}")
     days = [v["date"] for v in data["values"]]
     if not days:
         return [*found, "values: no values, so there should be no file"]

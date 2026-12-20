@@ -14,7 +14,8 @@ from scripts.ingestion.availability import observations_at
 
 from .accuracy import OUTCOMES, accuracy, forecast_errors
 from .changes import changes, weights, yearly_changes, yearly_figures
-from .file_format import FORMAT, OBSERVATION_FILES, OBSERVATIONS_FORMAT, YEARLY_LABELS, check_files, dump
+from .file_format import (FORMAT, OBSERVATION_FILES, OBSERVATIONS_FORMAT, YEARLY_LABELS, check_files, dump,
+                          observation_series)
 from .outcomes import outcomes
 from .series import SERIES
 from .steo import edition_chronology, one_per_edition, steo_workbooks
@@ -175,9 +176,7 @@ def observation_file(db, feed):
     newest = values[-1]
     seen, = db.execute("SELECT max(first_seen) FROM observation_versions WHERE series_id = ? AND observed_on = ?",
                        (feed.series_id, newest["date"])).fetchone()
-    return {"format": OBSERVATIONS_FORMAT,
-            "series": {"id": feed.api_series, "explorer_series": feed.series_id,
-                       "unit": next(s.unit for s in SERIES if s.code == feed.series_id), "frequency": feed.frequency},
+    return {"format": OBSERVATIONS_FORMAT, "series": observation_series(feed),
             "observed_through": newest["date"], "published_by": seen and seen[:10], "request": newest["request"],
             "values": [{"date": v["date"], "value": v["value"]} for v in values]}
 
