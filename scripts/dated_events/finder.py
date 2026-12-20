@@ -6,8 +6,10 @@ sentence found waits for a yes.
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 import re
+
+from scripts.sources.cpi import MONTH_PATTERN, MONTHS
 
 BRENT, GAS = "BREPUUS", "NGHHUUS"  # the series codes in scripts/forecasts/series.py
 TOPICS = {
@@ -22,17 +24,20 @@ EVENT = re.compile(
     r"restarted|force majeure|first (?:\w+ )?cargo|initial cargo|completed|planned maintenance|"
     r"hurricane|winter storm|landfall|evacuated)\b", re.I)
 
-MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-          "November", "December")
-_MONTH = "|".join(MONTHS)
-DAY = re.compile(rf"\b({_MONTH}) (\d{{1,2}})(?:, (\d{{4}}))?(?![\d–-])")
-_MONTH_YEAR = re.compile(rf"\b({_MONTH}) (?:\d{{1,2}}, )?(\d{{4}})\b")
+LABEL_LENGTH = 80
+# How far past the publication a day without a year may lie and still be read as one to come, not last year's.
+DAYS_AHEAD = 120
+# A month named before such a day sets its year only when it is older than this; a nearer one could be either side.
+OLD_DAYS = 330
+DAY = re.compile(rf"\b({MONTH_PATTERN}) (\d{{1,2}})(?:, (\d{{4}}))?(?![\d–-])")
+_MONTH_YEAR = re.compile(rf"\b({MONTH_PATTERN}) (?:\d{{1,2}}, )?(\d{{4}})\b")
 
 # What stands just before a day that is not the day of an event: a level, a week, a range or a price reading.
 _NOT_AN_EVENT = re.compile(
-    r"(?:\b(?:as of|through|until|to|from|between|and|by|ending|ended|week of|beginning|published(?: on)?|"
+    r"(?:\b(?:as of|through|until|to|from|between|and|by|ending|ended|week of|beginning|lowest since|highest since|published(?: on)?|"
     r"released(?: on| in)?|completed (?:on|before)|report on)|"
-    r"(?:\d%|\$[\d.,]+\S*(?: per [\w ]+?)?(?: \([^)]*\))?) (?:on|by|at)) $", re.I)
+    r"(?:\d%|\$[\d.,]+\S*(?: per [\w ]+?)?(?: \([^)]*\))?) (?:on|by|at)) (?:\w+day, )?$", re.I)
+_AND_EVENT = re.compile(rf"\band\b.*?{EVENT.pattern}", re.I)
 # EIA's abbreviations that end in a full stop inside a sentence.
 _SENTENCE_END = re.compile(r"(?<=[.!?])(?<!\bU\.S\.)(?<!\bInc\.)(?<!\bL\.P\.)(?<!\b[A-Z]\.)\s+(?=[A-Z“\"•])|\s+(?=(?:•|Note:) )")
 # The header of a report page, and what a heading looks like there: a short line with no day and no end.
@@ -41,11 +46,12 @@ _HEADING_LENGTH = 60
 
 
 @dataclass(frozen=True)
-class Found:
+class FoundEvent:
     """One event in one sentence. year_stated is False when the year was read from the document's date."""
     day: date
     commodities: tuple[str, ...]
     quote: str
+    label: str
     year_stated: bool
 
 
@@ -82,10 +88,26 @@ def find_events(text, published_on, *, wrapped=False):
         if not commodities or not named:
             continue
         happened = {min(named, key=lambda day: _gap(day, event)) for event in EVENT.finditer(sentence)}
-        for match in sorted(happened, key=lambda day: day.start()):
+        for match in named:
+            since = max((other.end() for other in DAY.finditer(sentence) if other.start() < match.start()), default=0)
+            # "... on March 11 and announced a waiver on March 17": the second event's words can lie nearer the first day.
+            another = since and _AND_EVENT.search(sentence, since, match.start())
+            if match not in happened and not another:
+                continue
             day = named_day(match, sentence, published_on)
             if day and day <= published_on:
-                yield Found(day, commodities, sentence, bool(match[3]))
+                yield FoundEvent(day, commodities, sentence, _label(sentence, match, since), bool(match[3]))
+
+
+def _label(sentence, match, since):
+    """A short name for the event in EIA's words: the start of the sentence without its opening day or, for a day that
+    is not the sentence's first, the clause that names it."""
+    start = max(since, sentence.rfind(", ", since, match.start())) if since else 0
+    text = re.sub(rf"^On {DAY.pattern} ?, ", "", sentence[start:])
+    text = re.sub(r"^\W*(?:and )?", "", text).rstrip(".! ")
+    if len(text) > LABEL_LENGTH:
+        text = text[:LABEL_LENGTH].rpartition(" ")[0] + "…"
+    return text[:1].upper() + text[1:]
 
 
 def _gap(day, event):
@@ -94,16 +116,19 @@ def _gap(day, event):
 
 
 def named_day(match, sentence, published_on):
-    """The day a match names. Without a year it is the one nearest the last month and year named before it in the
-    sentence, else nearest the publication date; None when the calendar has no such day."""
+    """The day a match names, or None when the calendar has no such day. Without a year it is the latest one up to
+    DAYS_AHEAD after the publication or, when the sentence named an old month before it, the one nearest that."""
     month, number = MONTHS.index(match[1]) + 1, int(match[2])
     if match[3]:
         return _day(int(match[3]), month, number)
-    near, earlier = published_on, _MONTH_YEAR.findall(sentence[:match.start()])
-    if earlier:
-        near = date(int(earlier[-1][1]), MONTHS.index(earlier[-1][0]) + 1, 15)
-    possible = [day for year in (near.year - 1, near.year, near.year + 1) if (day := _day(year, month, number))]
-    return min(possible, key=lambda day: abs(day - near), default=None)
+    if earlier := _MONTH_YEAR.findall(sentence[:match.start()]):
+        named = date(int(earlier[-1][1]), MONTHS.index(earlier[-1][0]) + 1, 15)
+        if (published_on - named).days > OLD_DAYS:
+            near = [day for year in (named.year - 1, named.year, named.year + 1) if (day := _day(year, month, number))]
+            return min(near, key=lambda day: abs(day - named), default=None)
+    last = published_on + timedelta(days=DAYS_AHEAD)
+    return max((day for year in (last.year - 1, last.year) if (day := _day(year, month, number)) and day <= last),
+               default=None)
 
 
 def _day(year, month, number):

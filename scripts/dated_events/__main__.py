@@ -21,7 +21,7 @@ from .review import REVIEWED, approve, decline, read_reviewed, waiting
 NAMES = {BRENT: "Brent", GAS: "US gas"}
 
 
-def written(day):
+def in_words(day):
     """"2026-03-02" as "2 March 2026"."""
     day = date.fromisoformat(day)
     return f"{day.day} {day:%B %Y}"
@@ -37,12 +37,12 @@ def as_markdown(events):
     for number, event in enumerate(events, 1):
         if event["day"] != day:
             day = event["day"]
-            lines += ["", f"## {written(day)}"]
+            lines += ["", f"## {in_words(day)}"]
         series = " and ".join(NAMES[code] for code in event["commodities"])
         year = "" if event["year_stated"] else " The sentence gives no year; it is read from the document's date."
         lines += ["", f"**{number}. {event['label']}** ({series})", "", f"> {event['quote']}", "",
-                  f"[{event['title']}]({event['url']}), published {written(event['published_on'])}. "
-                  f"Availability: {event['availability']} (collected {written(event['collected_on'])}).{year} "
+                  f"[{event['title']}]({event['url']}), published {in_words(event['published_on'])}. "
+                  f"Availability: {event['availability']} (collected {in_words(event['collected_on'])}).{year} "
                   f"ID `{event['id']}`"]
     return "\n".join(lines) + "\n"
 

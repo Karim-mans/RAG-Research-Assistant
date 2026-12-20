@@ -12,7 +12,7 @@ The command reads the archive and its public corpus (`--archive`, default `data/
 
 ## How an event is found
 
-`finder.py` reads the text of Short-Term Energy Outlook reports and Today in Energy articles, never workbooks, tables or notices. A sentence counts when it names a day, an oil or gas word and an event word (announced, sanctions, strike, closure, first cargo...). Each event word takes the day nearest it. Days that only mark a level, a week, a range, a price or a publication are left out, as are days after the document's date and events before 2025. A day without a year takes the one nearest the last month and year the sentence named before it, or the document's date; `year_stated` is then false. The lists lean towards finding too much, because every sentence waits for an answer. A sentence that names neither oil nor gas is missed, even when its neighbours do.
+`finder.py` reads the text of Short-Term Energy Outlook reports and Today in Energy articles, never workbooks, PDF tables or notices. A sentence counts when it names a day, an oil or gas word and an event word (announced, sanctions, strike, closure, first cargo...). Each event word takes the day nearest it. Days that only mark a level, a week, a range, a price or a publication are left out, as are days after the document's date and events before 2025. A day without a year is read from the document's date as the latest such day up to 120 days after it (one still to come is then left out), or from a month the sentence named before it when that is long past; `year_stated` is then false. The lists lean towards finding too much, because every sentence waits for an answer. A sentence that names neither oil nor gas is missed, even when its neighbours do.
 
 Oil words make an event one for Brent (`BREPUUS`) and gas words one for US gas (`NGHHUUS`); it can be both.
 
@@ -26,4 +26,4 @@ Oil words make an event one for Brent (`BREPUUS`) and gas words one for US gas (
 
 `scripts/dated_events/reviewed.json` (format `dated-events/1`) is committed, so each answer has a history. `approved` holds each accepted event whole; `declined` holds the ID, day and quote of each refused one, so it is not listed again. Read it with `review.read_reviewed()`, which refuses an approved event that is not whole. A sentence EIA rewrites is a new event and waits again.
 
-The nightly run lists the candidates in `dated-event-candidates.json` beside the archive, which is in no bundle and no public file. The dashboard shows those without an answer.
+The nightly run lists the candidates in `dated-event-candidates.json` beside the archive, which is in no bundle and no public file. The dashboard shows those without an answer. An answer takes effect there once the changed `reviewed.json` is deployed, and the command can only take an event whose document is in the archive it reads, so one from a newer document waits until the Mac's archive has it.

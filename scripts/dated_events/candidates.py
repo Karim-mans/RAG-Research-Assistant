@@ -14,12 +14,12 @@ from scripts.rag_assistant.research_agent.utils.citations import comparable, com
 from scripts.retrieval.corpus import Passage
 from scripts.retrieval.refs import passage_ref
 from scripts.retrieval.search import evidence_record
+from scripts.sources.cpi import MONTHS
 from scripts.sources.publishers import PUBLISHERS
 
-from .finder import DAY, MONTHS, find_events, named_day
+from .finder import DAY, find_events, named_day
 
 FIRST_DAY = date(2025, 1, 1)  # the replay starts with the January 2025 edition
-LABEL_LENGTH = 80
 
 # A line in which EIA says it changed an article or an outlook's report after publishing it.
 _EDITED = re.compile(rf"\b(?:reposted|This (?:TIE|article) was updated)\b[^.]*? on (?:\w+day, )?(?={DAY.pattern})", re.I)
@@ -31,7 +31,7 @@ def find_candidates(archive, corpus):
     found, unverified = {}, 0
     edits = _edit_days(corpus)
     for passage, published, period in _passages(corpus):
-        source = evidence_record(passage)
+        source = {**evidence_record(passage), "id": passage.id}
         report = source.get("evidence_type") == "pdf_text"
         if passage.metadata["source_id"] == "eia_steo" and not report:
             continue  # a notice page, not the outlook
@@ -42,32 +42,26 @@ def find_candidates(archive, corpus):
             if not quoted_in(compared_quote(event.quote), source):
                 unverified += 1
                 continue
-            url = source["canonical_url"]
-            key = _event_id(event, url)
+            key = _event_id(event, source["canonical_url"])
             if key in found:
                 continue
             level = snapshot_availability(archive, source["snapshot_id"], published)
             if level == ESTIMATED and any(day > published for day in edits[_document(passage, published)]):
                 level = UNKNOWN
-            found[key] = {
-                "id": key, "day": event.day.isoformat(), "year_stated": event.year_stated,
-                "commodities": list(event.commodities), "label": label(event.quote), "quote": event.quote,
-                "passage_ref": passage_ref(passage.id), "source_id": source["source_id"],
-                "publisher": PUBLISHERS[source["source_id"]],
-                "title": _outlook(period) if report and period else source["title"],
-                "url": f"{url}#page={source['pdf_page']}" if report and source.get("pdf_page") else url,
-                "published_on": published.isoformat(), "collected_on": source["retrieved_at"][:10],
-                "availability": level}
+            found[key] = {"id": key, **_candidate(event, source, published, period), "availability": level}
     return {"candidates": sorted(found.values(), key=lambda event: (event["day"], event["published_on"], event["id"])),
             "unverified": unverified}
 
 
-def label(quote):
-    """A short name for the event in EIA's words: the start of the sentence, without its opening day."""
-    text = re.sub(rf"^On {DAY.pattern} ?, ", "", quote).rstrip(".! ")
-    if len(text) > LABEL_LENGTH:
-        text = text[:LABEL_LENGTH].rpartition(" ")[0] + "…"
-    return text[:1].upper() + text[1:]
+def _candidate(event, source, published, period):
+    """What the list shows of an event: the sentence, and the document it comes from."""
+    url, report = source["canonical_url"], source.get("evidence_type") == "pdf_text"
+    return {"day": event.day.isoformat(), "year_stated": event.year_stated, "commodities": list(event.commodities),
+            "label": event.label, "quote": event.quote, "passage_ref": passage_ref(source["id"]),
+            "source_id": source["source_id"], "publisher": PUBLISHERS[source["source_id"]],
+            "title": _outlook(period) if report and period else source["title"],
+            "url": f"{url}#page={source['pdf_page']}" if report and source.get("pdf_page") else url,
+            "published_on": published.isoformat(), "collected_on": source["retrieved_at"][:10]}
 
 
 def _event_id(event, url):
@@ -76,8 +70,8 @@ def _event_id(event, url):
 
 
 def _passages(corpus):
-    """The text passages of dated outlooks and articles, with the publication day and the outlook's month. Workbook
-    and table rows, most of the outlook's passages, are left out."""
+    """The text passages of dated outlooks and articles, with the publication day and the outlook's reference
+    month. Workbook and table rows, most of the outlook's passages, are left out."""
     rows = corpus.execute("""
         SELECT p.id, p.text, p.metadata, r.published_on, r.reference_period
         FROM releases r JOIN passages p USING (snapshot_id)

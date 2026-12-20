@@ -166,6 +166,7 @@ export type IngestionRun = {
 export type DatedEvent = {
   id: string;
   day: string;
+  commodities: string[]; // series codes: BREPUUS (Brent), NGHHUUS (US gas)
   quote: string;
   title: string;
   url: string;

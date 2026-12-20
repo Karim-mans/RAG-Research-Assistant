@@ -28,8 +28,11 @@ def list_candidates(archive, corpus_file):
         found = find_candidates(db, corpus)
     path = Path(archive).with_name(FILE_NAME)
     partial = path.with_name(f".{FILE_NAME}.partial")
-    partial.write_text(json.dumps({"listed_at": datetime.now(UTC).isoformat(timespec="seconds"), **found},
-                                  ensure_ascii=False), encoding="utf-8")
-    partial.replace(path)
+    try:
+        partial.write_text(json.dumps({"listed_at": datetime.now(UTC).isoformat(timespec="seconds"), **found},
+                                      ensure_ascii=False), encoding="utf-8")
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
     return {"candidates": len(found["candidates"]), "waiting": len(waiting(found["candidates"], read_reviewed())),
             "unverified": found["unverified"]}

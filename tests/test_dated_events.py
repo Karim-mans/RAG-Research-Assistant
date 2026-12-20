@@ -58,6 +58,9 @@ class FinderTests(unittest.TestCase):
                  "history of the Weekly Natural Gas Storage Report .", "2026-02-05"),
                 ("No laden LNG vessels are known to have crossed the strait between March 1 and April 24, according to "
                  "Kpler data.", "2026-04-28"),
+                ("The Marine Minerals Administration reports that as of Thursday, October 8, 130 production platforms and "
+                 "rigs have been evacuated or moved resulting in production shut-ins of about 1.3 million barrels per day "
+                 "of crude oil.", "2026-10-09"),
                 # Prices and volatility, also beside an event word.
                 ("The price of Brent crude oil surpassed $100/b on March 12 and continued to generally increase "
                  "throughout the month.", "2026-04-07"),
@@ -66,6 +69,8 @@ class FinderTests(unittest.TestCase):
                  "tightened global oil supplies.", "2026-05-12"),
                 ("Since the conflict began in late February, crude oil implied volatility has averaged 78%, with daily "
                  "Brent crude oil implied volatility reaching as high as 106% on March 12.", "2026-05-12"),
+                ("The front-month futures price of a barrel of Brent crude oil began the quarter at $72 per barrel (b) on "
+                 "July 1, the lowest since February 26, two days before the start of the war.", "2026-10-05"),
                 # An event outside oil and gas.
                 ("On August 3, the Texas governor announced a pause on new data center development.", "2026-08-11"),
                 # Days still to come.
@@ -87,13 +92,26 @@ class FinderTests(unittest.TestCase):
             "On March 1, OPEC+ agreed to begin increasing production in April 2026 by a total of 206,000 b/d in response "
             "to estimated low oil inventories, with the next decision to come on April 5.", "2026-03-10"), ["2026-03-01"])
 
-    def test_a_day_without_a_year_takes_the_one_nearest_what_was_named_before_it_or_the_publication(self):
+    def test_a_second_event_in_a_sentence_keeps_its_own_day(self):
+        self.assertEqual(days(
+            "The U.S. government announced plans for the release of crude oil from the Strategic Petroleum Reserve (SPR) "
+            "on March 11 and announced a 60-day Jones Act waiver to allow foreign vessels to transport commodities "
+            "between U.S. ports on March 17.", "2026-04-07"), ["2026-03-11", "2026-03-17"])
+
+    def test_a_day_without_a_year_is_read_from_the_publication_date_or_an_older_month_the_sentence_names(self):
         event, = find_events("On November 30, OPEC+ reaffirmed plans to keep production flat in the first quarter.",
                              date(2026, 1, 13))
         self.assertEqual((event.day, event.year_stated), (date(2025, 11, 30), False))
+        # Half a year back, when the nearer June is still to come.
         self.assertEqual(days(
-            "In early October 2024, in anticipation of a retaliatory strike from Israel, Iran said on October 7 that it "
-            "would answer any attack on its oil infrastructure.", "2025-08-17"), ["2024-10-07"])
+            "Events such as Israel’s June 13 strikes on Iran and attacks between Russia and Ukraine targeting oil "
+            "infrastructure periodically supported prices.", "2026-01-05"), ["2025-06-13"])
+        # An earlier month of the same year does not pull December back a year; a month years ago does set the year.
+        self.assertEqual(days("OPEC+ began raising output in February 2026, and on December 3 it agreed to stop.",
+                              "2026-12-10"), ["2026-12-03"])
+        self.assertEqual(days(
+            "In April 2020 (the first full month following the March 13 declaration of the COVID-19 national emergency), "
+            "refineries shut down units as crude oil demand fell.", "2025-08-27"), ["2020-03-13"])
         self.assertEqual(days("OPEC+ agreed on February 30, 2025, to raise output.", "2025-03-11"), [])
 
     def test_a_report_page_s_lines_are_joined_without_its_header_and_headings(self):
@@ -172,6 +190,14 @@ class CandidateTests(ArchiveCase):
             "publisher": "U.S. Energy Information Administration (EIA), Today in Energy", "title": "Article 7",
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=7", "published_on": "2026-03-26",
             "collected_on": "2026-11-19", "availability": "estimated"})
+
+    def test_the_label_is_about_the_day_s_own_event(self):
+        self.save(1, "2026-07-07", "On June 18, the United States and Iran signed a memorandum of understanding (MOU) to "
+                  "end the conflict and open the Strait of Hormuz, which had been effectively closed since February 28 "
+                  "when the conflict began.")
+        self.assertEqual({c["day"]: c["label"] for c in self.find()["candidates"]}, {
+            "2026-02-28": "Which had been effectively closed since February 28 when the conflict began",
+            "2026-06-18": "The United States and Iran signed a memorandum of understanding (MOU) to end…"})
 
     def test_an_outlook_s_report_is_named_by_its_month_and_linked_at_its_page(self):
         self.save("jan26", "2026-01-13", OPEC, source="eia_steo", evidence_type="pdf_text", pdf_page=6,
