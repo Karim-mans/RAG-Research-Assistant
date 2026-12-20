@@ -131,6 +131,8 @@ class LabelCheckTest(unittest.TestCase):
         second = self.sample("two", "--exclude", first)
         keys = [{item["key"] for item in read(folder / PRIVATE)["items"]} for folder in (first, second)]
         self.assertEqual((len(keys[1]), keys[0] & keys[1]), (50, set()))
+        third = {item["key"] for item in read(self.sample("three", "--exclude", second) / PRIVATE)["items"]}
+        self.assertEqual(third & (keys[0] | keys[1]), set())  # what the second left out stays out
 
     def test_a_sample_is_never_written_over(self):
         folder = self.sample()
@@ -187,6 +189,9 @@ class LabelCheckTest(unittest.TestCase):
         self.refused(folder, self.fill(folder, lambda items: items[4].update(topics=["coal"])), "number 5")
         self.refused(folder, self.fill(folder, lambda items: items.pop()), "number 50 is missing")
         self.refused(folder, self.fill(folder, lambda items: items[4].update(title="Another")), "number 5")
+        garbled = self.root / "garbled.csv"
+        garbled.write_bytes((folder / "sheet.csv").read_bytes().decode("utf-8-sig").encode("cp1252", "replace"))
+        self.refused(folder, garbled, "UTF-8")
         other = self.sample("two", "--exclude", folder)
         self.refused(folder, self.fill(other), "another sample")
 

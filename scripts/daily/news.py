@@ -21,6 +21,7 @@ recent items hold the newest of each topic too, so that a topic's page has somet
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import product
 import json
 import sqlite3
 
@@ -32,7 +33,7 @@ from scripts.retrieval.keyword import open_catalog
 from scripts.sources.cpi import is_superseded
 from scripts.sources import news_labels
 from scripts.sources.file_dates import DATED_BY_COLLECTION, publisher_date
-from scripts.sources.registry import official_publishers, public_publishers, sources
+from scripts.sources.registry import official_publishers, public_publishers, publishers_besides_eia, sources
 from scripts.sources.steo import readable_title
 
 RECENT = 10  # what a quiet night shows, on Home and on each topic's page
@@ -154,20 +155,23 @@ def listable(db, day, registry):
 
 
 def labelled(db, item, copy):
-    text = news_labels.summary(saved(db, copy))
+    # A publisher read by title alone needs no look at its document, and an outlook's workbook is a large one.
+    text = news_labels.summary(saved(db, copy)) if item["source_id"] in news_labels.OPENS_WITH_THE_NEWS else ""
     return {**item, **news_labels.labels(item["source_id"], item["title"], text)}
 
 
-def newest_of_each(items):
-    """The newest few of all, and of each topic, from items that come newest first. Reads no further than it must."""
-    wanted = dict.fromkeys(news_labels.TOPICS, RECENT)
-    for place, item in enumerate(items):
-        of_topics = [topic for topic in item["topics"] if wanted[topic]]
-        for topic in of_topics:
-            wanted[topic] -= 1
-        if place < RECENT or of_topics:
+def newest_of_each(items, besides_eia):
+    """The newest few of all and of each topic, from items that come newest first. EIA's are left out of the published
+    file while a series is off (scripts/deploy/permitted.py), so the same is picked among the other publishers' alone."""
+    left = {(among, topic): RECENT for among in ("all", "besides EIA") for topic in (None, *news_labels.TOPICS)}
+    for item in items:
+        among = ("all", "besides EIA") if item["source_id"] in besides_eia else ("all",)
+        places = [place for place in product(among, (None, *item["topics"])) if left[place]]
+        for place in places:
+            left[place] -= 1
+        if places:
             yield item
-        if place >= RECENT - 1 and not any(wanted.values()):
+        if not any(left.values()):
             return
 
 
@@ -192,7 +196,7 @@ def news_items(db, shown, served, records, day, registry):
         items.sort(key=lambda pair: pair[0]["published_on"], reverse=True)
     if news_labels.SHOW_LABELS:
         return {"labels": True, "new": [labelled(db, *pair) for pair in tonight],
-                "recent": list(newest_of_each(labelled(db, *pair) for pair in others))}
+                "recent": list(newest_of_each((labelled(db, *pair) for pair in others), publishers_besides_eia(registry)))}
     return {"new": [item for item, _ in tonight], "recent": [item for item, _ in others[:RECENT]]}
 
 

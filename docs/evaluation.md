@@ -188,7 +188,7 @@ It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either 
 - over all topics, at least 90% of the labels given are right and at least 90% of the right ones are given, and no topic is below 80% on either.
 
 A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
-are corrected, then checked on a second sample that leaves the first one out.
+are corrected, then checked on a second sample that leaves the first one out (and, for a third, `--exclude` the second: what that one left out stays out).
 
 ## Run the quality gate
 

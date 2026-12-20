@@ -30,9 +30,13 @@ def sample(args):
         sys.exit(f"{args.out} is not empty. A sample is never written over: choose another folder.")
     if missing := [str(path) for path in args.archive if not path.is_file()]:
         sys.exit(f"No such archive: {', '.join(missing)}")
-    excluded = {item["key"] for folder in args.exclude for item in read(folder / PRIVATE)["items"]}
+    earlier = [read(folder / PRIVATE) for folder in args.exclude]
+    # An earlier sample's own exclusions stay out too, so that naming the last one is enough.
+    excluded = {key for each in earlier for key in each["excluded"]} | {
+        item["key"] for each in earlier for item in each["items"]}
+    attempt = 1 + max((each["attempt"] for each in earlier), default=0)
     found = candidates(args.archive)
-    chosen, counts = draw(found, excluded, attempt=1 + len(args.exclude))
+    chosen, counts = draw(found, excluded, attempt)
     too_small = [group for group in counts if group["chosen"] < group["needed"]]
     sheet = build(chosen)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -41,7 +45,7 @@ def sample(args):
     write_json(args.out / PRIVATE, {
         "note": "Do not open before the sheet is filled in: this file holds the labels the rules gave.",
         "sample": sheet["sample"], "archives": [str(path) for path in args.archive],
-        "excluded": [str(folder) for folder in args.exclude], "too_small": too_small, "groups": counts,
+        "attempt": attempt, "excluded": sorted(excluded), "too_small": too_small, "groups": counts,
         "items": [{"number": number, **item} for number, item in enumerate(chosen, 1)]})
     print(f"Wrote {len(chosen)} items to {args.out}. Fill in {SHEET} or sheet.csv, and leave {PRIVATE} closed until then.")
     if too_small:

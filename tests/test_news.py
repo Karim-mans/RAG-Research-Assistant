@@ -302,6 +302,18 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.listed("recent"), [("Statement", "2026-11-03", "collected_late")])
         self.assertEqual((self.news()["withheld"], self.news()["labels"]), (["EIA"], True))
 
+    @patch.object(news_labels, "SHOW_LABELS", True)
+    def test_what_is_left_without_eias_items_is_still_the_newest_of_all_and_of_each_topic(self):
+        for day in range(1, 13):
+            self.archived(article(date(2026, 11, day), f"g{day}", "Natural gas prices rose."), 12)
+        for source, title, day in (("fed", "Statement", date(2026, 10, 30)), ("ofgem", "Gas rules", date(2026, 10, 1)),
+                                   ("ofgem", "Gas licence", date(2026, 9, 1))):
+            self.archived(dated(source, title, day), 12)
+        self.night(13)
+        switch(self.paths.bundle_root, ["RNGWHHD"], off=True)
+        self.night(14)
+        self.assertEqual([title for title, _, _ in self.listed("recent")], ["Statement", "Gas rules", "Gas licence"])
+
     def test_the_section_is_dated_by_its_last_news(self):
         self.night(13)
         self.assertEqual(self.section("news"), ("nothing_new", "2026-12-13T03:30:00Z", None))

@@ -27,6 +27,9 @@ class TopicTest(unittest.TestCase):
             "Two reactors return to service": ["electricity"],
             "Wind and solar output grew": ["electricity", "renewables"],
             "Coal exports fell": [],
+            "Power consumption will hit a record": ["electricity"],
+            "Data centers raise electrical load": ["electricity"],
+            "Hydro output fell in the drought": ["electricity", "renewables"],
         }.items():
             with self.subTest(title):
                 self.assertEqual(topics("eia_news", title), expected)
@@ -41,6 +44,7 @@ class TopicTest(unittest.TestCase):
             "Nuclear Decommissioning Authority names a chair": [],
             "Thousands of clean power jobs": [],
             "National Grid sponsors a pavilion": [],
+            "Wind-down of a coal mine": [],
             "Natural gas plant liquids exports grew": ["oil"],
         }.items():
             with self.subTest(title):
@@ -80,7 +84,8 @@ class RegionTest(unittest.TestCase):
 
     def test_the_place_named_first_is_the_one_it_is_about(self):
         self.assertEqual(region("eia_news", "China, the United States, and Japan hold most oil stocks"), "global")
-        self.assertEqual(region("eia_news", "LNG imports grew in Colombia"), "global")
+        for place in ("Colombia", "Vietnam", "Pakistan", "the EU", "Poland"):
+            self.assertEqual(region("eia_news", f"LNG imports grew in {place}"), "global", place)
         self.assertEqual(region("eia_news", "Electric bills in Hawaii are twice those in New Mexico"), "us")
 
     def test_every_publisher_in_the_news_list_has_a_country(self):
@@ -91,6 +96,11 @@ class RegionTest(unittest.TestCase):
         self.assertEqual(region("eia_news", "Texas produces more gas than most countries"), "us")
         self.assertEqual(region("desnz", "UK and Norway sign a pact"), "uk")
         self.assertEqual(region("desnz", "UK and US agree on fusion"), "uk")
+        self.assertEqual(region("desnz", "US and UK agree on fusion"), "uk")
+        self.assertEqual(region("eia_news", "UK and U.S. gas prices drew closer"), "us")
+        self.assertEqual(region("desnz", "World’s largest wind farm approved"), "uk")
+        self.assertEqual(region("desnz", "A world-leading fusion plan"), "uk")
+        self.assertEqual(region("desnz", "International investors back wind"), "uk")
 
     def test_an_item_about_the_other_country_alone_takes_that_country(self):
         self.assertEqual(region("eia_news", "Britain closes its last coal plant"), "uk")

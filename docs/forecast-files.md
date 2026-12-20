@@ -188,7 +188,7 @@ the rules do not use them.
 - **Topics** come from the title, and from the opening words only when the title names none. Every edition of the
   Short-Term Energy Outlook has all four, and the price cap has gas and electricity.
 - **Region** is that of the place named first, in the title or else in the opening words; another country, several or the world
-  is `global`. With no place named it is the publisher's own country.
+  is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.
 
 **They are off.** `SHOW_LABELS` in that module stays `False` until the rules have passed a check against 50 items labelled by hand
 ([how](evaluation.md#check-the-news-labels)). While it is off, `news.json` and every page are as described above. Once on, from the next
@@ -197,9 +197,11 @@ nightly run:
 - the file has `"labels": true`, and every item has `topics` and `region`. The format stays `news/1`, and the pages still read a
   file without them, such as a bundle rolled back to;
 - each item shows US, UK or Global. Home lists every item and a topic page its own, and each says which;
-- `recent` holds the ten newest other items and the ten newest of each topic, newest first. Home and each topic page show their first ten.
+- `recent` holds the ten newest other items and the ten newest of each topic, newest first, and the same again among the
+  publishers besides EIA. Home and each topic page show their first ten.
 
-The off switch for a data series leaves EIA's items out of a labelled file in the same way.
+The off switch for a data series leaves EIA's items out of a labelled file in the same way, and what is left is still the newest of
+the other publishers.
 
 ## Latest changes
 

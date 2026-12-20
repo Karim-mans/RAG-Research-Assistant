@@ -16,12 +16,15 @@ EXPLANATION = [
     ["Extract", "The publisher's own opening words. It is empty where only the title counts. Open the link if you need more."],
     ["topics", "One, several or none of: oil, gas, electricity, renewables. Write none when there is none."],
     ["oil", "Crude oil and what is made or sold with it: petrol, diesel, jet fuel, heating oil, propane."],
-    ["gas", "Natural gas, piped or liquefied. The energy price cap limits gas and electricity prices, so it is about both."],
+    ["gas", "Natural gas, piped or liquefied."],
     ["electricity", "Making, moving, storing, using or pricing electricity, whatever it is made from: nuclear, coal, gas, "
                     "wind and sun included."],
     ["renewables", "Wind, sun, water and other renewable sources, and biofuels."],
     ["none", "Everything else: energy in general with no source named (bills, clean energy, energy security), coal mining, "
              "hydrogen, carbon capture, inflation, interest rates."],
+    ["Short-Term Energy Outlook", "EIA's monthly forecasts. Every edition and its data tables have chapters on oil, natural "
+                                  "gas, electricity, renewables and coal."],
+    ["Energy price cap", "Ofgem's limit on what suppliers may charge households for gas and electricity."],
     ["region", "One of: us, uk, global."],
     ["us or uk", "Mainly about that country, its trade and agreements with others included."],
     ["global", "Mainly about another country, several countries or the world."],
@@ -107,8 +110,11 @@ def _json(path):
 
 
 def _csv(path):
-    with open(path, encoding="utf-8-sig", newline="") as file:
-        rows = [row for row in csv.reader(file) if any(row)]
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as file:
+            rows = [row for row in csv.reader(file) if any(row)]
+    except UnicodeDecodeError:
+        raise SheetError(f"{path} is not in UTF-8. Save it again as \"CSV UTF-8\".") from None
     start = next((n for n, row in enumerate(rows) if row[0] == "number"), None)
     if start is None or rows[0][0] != "sample":
         raise SheetError(f"{path} is not a label sheet.")

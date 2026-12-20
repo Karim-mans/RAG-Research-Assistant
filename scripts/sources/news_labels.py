@@ -6,7 +6,8 @@ An item has any of four topics, or none (then it is listed on Home only), and on
    about, while an opening paragraph also mentions things in passing.
 2. The region is that of the place the title names first: the US, the UK, or "global" for any other country, several, or
    the world. So "U.S. coal exports to China fell" is US and "China, the United States and Japan hold most stocks" is
-   global. The summary is read the same way when the title names no place, and the publisher's own country is the rest.
+   global. Between the US and the UK the publisher's own country wins. The summary is read the same way when the title
+   names no place; with none there either, the region is the publisher's own country.
 
 Coal, hydrogen and "clean energy" in general are no topic. Nuclear power and coal-fired power are electricity.
 """
@@ -38,17 +39,18 @@ COVERS = {"eia_steo": TOPICS}
 
 # Names that hold another topic's word, and the word each one is read as.
 READ_AS = [(re.compile(rf"\b({names})\b", re.I), word) for names, word in (
-    (r"greenhouse gas(es)?|nuclear decommissioning authority|national grid|heat batter(y|ies)", ""),
+    (r"greenhouse gas(es)?|nuclear decommissioning authority|national grid|heat batter(y|ies)|wind[- ]?down", ""),
     (r"biodiesel|renewable diesel|ethanol|sustainable aviation fuel|biomass", "biofuel"),
     (r"(natural|hydrocarbon) gas( plant)? liquids|liquefied petroleum gas(es)?", "petroleum"))]
 WORDS = {
     "oil": r"oil|crude|petroleum|gasoline|petrol|diesel|distillate|jet fuel|bunker fuel|transportation fuels?|kerosene"
            r"|propane|butane|ethane|refiner(y|ies)|refining|OPEC\+?|Brent|WTI|at the pump",
     "gas": r"gas|LNG|Henry Hub|price cap|cap rates",
-    "electricity": r"electric|electricity|electrify|power (plants?|stations?|grid|sector|generat\w+|prices?|demand|cable)"
+    "electricity": r"electric|electrical|electricity|electrify"
+                   r"|power (plants?|stations?|grid|sector|generat\w+|prices?|demand|consumption|supply|markets?|cable)"
                    r"|(coal|gas)-fired|nuclear|reactors?|grid|pylons?|batter(y|ies)|price cap|cap rates"
-                   r"|solar|wind|hydropower|hydroelectric",
-    "renewables": r"renewables?|solar|wind|hydropower|hydroelectric|geothermal|tidal|biofuels?",
+                   r"|solar|wind|hydro|hydropower|hydroelectric",
+    "renewables": r"renewables?|solar|wind|hydro|hydropower|hydroelectric|geothermal|tidal|biofuels?",
 }
 
 # Places, as capitalised names: "us" is a word and "US" a country.
@@ -62,8 +64,14 @@ PLACES = {
               r"|Russian?\b|Ukraine\b|Chin(a|ese)\b|India\b|Japan\b|South Korea\b|Canad(a|ian)\b|(?<!New )Mexic(o|an)\b"
               r"|Brazil\b|Argentina\b|Guyana\b|Venezuelan?\b|Colombian?\b|Norw(ay|egian)\b"
               r"|Germany?\b|France\b|Spain\b|Italy\b|Netherlands\b|Türkiye\b|Turkey\b|Iran\b|Iraq\b|Saudi Arabia\b|Qatar\b"
-              r"|UAE\b|United Arab Emirates\b|Kuwait\b|Israel\b|Egypt\b|Nigeria\b|Angola\b|Australia\b|Indonesia\b|Singapore\b",
+              r"|UAE\b|United Arab Emirates\b|Kuwait\b|Israel\b|Egypt\b|Nigeria\b|Angola\b|Australia\b|Indonesia\b|Singapore\b"
+              r"|EU\b|Poland\b|Greece\b|Portugal\b|Sweden\b|Denmark\b|Finland\b|Belgium\b|(?<!Northern )Ireland\b"
+              r"|Switzerland\b|Austria\b|Hungary\b|Romania\b|Bulgaria\b|Kazakhstan\b|Azerbaijan\b|Pakistan\b|Bangladesh\b"
+              r"|Vietnam\b|Thailand\b|Malaysia\b|Philippines\b|Taiwan\b|New Zealand\b|Oman\b|Yemen\b|Syria\b|Bahrain\b"
+              r"|Libya\b|Algeria\b|Morocco\b|Mozambique\b|Ghana\b|Kenya\b|Chile\b|Peru\b|Ecuador\b|Bolivia\b|Trinidad\b",
 }
+# Praise, or money from abroad for something at home, which says nothing of other places.
+NO_PLACE = re.compile(r"\bworld(['’]s (first|\w+est|leading)|[- ](leading|class|first))\b|\binternational invest(ors?|ment)\b", re.I)
 
 IS_ABOUT = {topic: re.compile(rf"\b({words})\b", re.I) for topic, words in WORDS.items()}
 NAMES = {region: re.compile(rf"\b({places})") for region, places in PLACES.items()}
@@ -81,7 +89,7 @@ def summary(doc):
 def labels(source, title, text):
     """{"topics": [...], "region": ...} of an item, from its title and its summary (see `summary`)."""
     return {"topics": list(COVERS.get(source) or topics_in(title) or topics_in(text)),
-            "region": region_in(title) or region_in(text) or HOME[source]}
+            "region": region_in(title, HOME[source]) or region_in(text, HOME[source]) or HOME[source]}
 
 
 def topics_in(text):
@@ -90,7 +98,10 @@ def topics_in(text):
     return [topic for topic in TOPICS if IS_ABOUT[topic].search(text)]
 
 
-def region_in(text):
-    """The region of the first place the text names, or None."""
-    found = {match.start(): region for region in REGIONS if (match := NAMES[region].search(text))}
-    return found[min(found)] if found else None
+def region_in(text, home):
+    """The region of the first place the text names, or None. `home` wins over the other of the US and the UK, whichever
+    is named first: "US and UK sign a pact" is UK news from a UK department."""
+    text = NO_PLACE.sub("", text)
+    found = {region: match.start() for region in REGIONS if (match := NAMES[region].search(text))}
+    first = min(found, key=found.get, default=None)
+    return home if home in found and first != "global" else first
