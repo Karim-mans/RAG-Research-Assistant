@@ -295,9 +295,11 @@ class ReviewTests(ArchiveCase):
             self.assertIn(shown, text)
         # A yes comes with Karim's own label and level: neither is ever filled in.
         for missing in ((), ("--label", "Strait of Hormuz closed"), ("--importance", "major"),
-                        ("--label", "Strait of Hormuz closed", "--importance", "critical")):
+                        ("--label", "Strait of Hormuz closed", "--importance", "critical"),
+                        ("--label", " ", "--importance", "major")):
             with self.subTest(missing), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
                 command("--approve", closure["id"], *missing)
+        self.assertEqual(read_reviewed(self.reviewed)["approved"], [])
         command("--approve", closure["id"], "--label", "Strait of Hormuz closed", "--importance", "major",
                 "--decline", opec["id"])
         self.assertEqual(read_reviewed(self.reviewed)["approved"],

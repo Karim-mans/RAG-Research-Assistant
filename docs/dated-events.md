@@ -20,13 +20,13 @@ Oil words make an event one for Brent (`BREPUUS`) and gas words one for US gas (
 
 `id`, `day`, `year_stated`, `commodities`, `quote`, `passage_ref`, `source_id`, `publisher`, `title`, `url`, `published_on`, `collected_on`, `availability`. The quote is checked against its passage with the check answers use, and left out if it is not there. The ID comes from the day, the quote and the document's address, so it is the same in any archive; the passage ref is that of the archive that was read.
 
-`availability` is the level of that copy on the document's own date (`scripts/ingestion/availability.py`): confirmed, estimated or unknown. A document EIA says it reposted or updated later, in the article or in a notice beside the outlook, is unknown on that date, and so is one whose notice gives no day. A page that shows an event at another date must work the level out for that date.
+`availability` is the level of that copy on the document's own date (`scripts/ingestion/availability.py`): confirmed, estimated or unknown. A document EIA says it reposted or updated later, in the article or in a notice beside the outlook, is unknown on that date, and so is one whose notice gives no day. It stays the level of that date: an event unknown then is kept out of the normal view at every later day too, which is stricter than working the level out again for each day.
 
 ## Label and importance
 
 Each approved event has a short `label` and an `importance`: `major`, `significant` or `context`. Karim gives both by hand. A model may suggest a label, but only his approval puts it in the file, and the nightly run writes neither. The level is his judgement of the event, never read from later prices or forecast errors. EIA's sentence stays in `quote`, unchanged. An approved event without both is refused when the file is read. Importance, availability and evidence that the event caused a change are three separate things; none is read from another.
 
-`eventsAt` in `web/src/datedEvents.ts` is the rule for what a page shows as of a past day: only events whose document was published by then, never one of unknown availability, unless the visitor looks back, where those are marked as later. The selector (major, major and significant by default, or all) only narrows that.
+`eventsAt` in `web/src/datedEvents.ts` is the rule for what a page shows as of a past day: only events whose document was published by then, never one of unknown availability, unless the visitor looks back, where the rest are marked as not known then. That mark covers both a document published later and one of unknown availability, which `availability` tells apart. The selector (major, major and significant by default, or all) only narrows that.
 
 ## Answers
 

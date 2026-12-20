@@ -7,7 +7,7 @@ const event = (id: string, changes: Partial<ApprovedEvent> = {}): ApprovedEvent 
   url: "https://www.eia.gov/todayinenergy/detail.php?id=7", published_on: "2026-03-26", availability: "estimated",
   ...changes,
 });
-const shown = (...args: Parameters<typeof eventsAt>) => eventsAt(...args).map(({ event, later }) => (later ? `${event.id}, later` : event.id));
+const shown = (...args: Parameters<typeof eventsAt>) => eventsAt(...args).map(({ event, knownThen }) => (knownThen ? event.id : `${event.id}, not known then`));
 
 const levels = [event("war", { importance: "major" }), event("quota"), event("upkeep", { importance: "context" })];
 
@@ -24,12 +24,12 @@ test("an event stays out until its document was published, whatever its level an
 });
 
 test("looking back adds later events, marked, and the selector still applies", () => {
-  expect(shown(levels, { asOf: "2026-03-10", lookingBack: true })).toEqual(["war, later", "quota, later"]);
+  expect(shown(levels, { asOf: "2026-03-10", lookingBack: true })).toEqual(["war, not known then", "quota, not known then"]);
   expect(shown(levels, { asOf: "2026-04-07", lookingBack: true, visibility: "all" })).toEqual(["war", "quota", "upkeep"]);
 });
 
 test("an event of unknown availability is never shown as known at the time", () => {
   const edited = [event("edited", { importance: "major", availability: "unknown" })];
   expect(shown(edited, { asOf: "2026-12-01", visibility: "all" })).toEqual([]);
-  expect(shown(edited, { asOf: "2026-12-01", visibility: "all", lookingBack: true })).toEqual(["edited, later"]);
+  expect(shown(edited, { asOf: "2026-12-01", visibility: "all", lookingBack: true })).toEqual(["edited, not known then"]);
 });

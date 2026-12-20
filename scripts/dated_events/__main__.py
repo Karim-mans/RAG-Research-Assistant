@@ -1,7 +1,8 @@
 """List the dated events waiting for Karim's yes or no, or record his answers: uv run python -m scripts.dated_events.
 
 It reads the archive and its public corpus, opened read-only at any schema that has snapshots, and calls no model.
-Without --out it only prints how many events wait; --approve and --decline take the IDs the list shows.
+Without --out it only prints how many events wait; --approve takes one ID the list shows, with
+the label and the importance level Karim gave it; --decline takes any number.
 """
 
 import argparse
@@ -16,7 +17,7 @@ from scripts.retrieval.index import public_corpus_path
 
 from .candidates import find_candidates
 from .finder import BRENT, GAS
-from .review import LEVELS, REVIEWED, approve, decline, read_reviewed, waiting
+from .review import IMPORTANCE_LEVELS, REVIEWED, approve, decline, read_reviewed, waiting
 
 NAMES = {BRENT: "Brent", GAS: "US gas"}
 
@@ -40,7 +41,7 @@ def as_markdown(events):
             lines += ["", f"## {in_words(day)}"]
         series = " and ".join(NAMES[code] for code in event["commodities"])
         year = "" if event["year_stated"] else " The sentence gives no year; it is read from the document's date."
-        lines += ["", f"**{number}.** ({series})", "", f"> {event['quote']}", "",
+        lines += ["", f"**{number}.** {series}", "", f"> {event['quote']}", "",
                   f"[{event['title']}]({event['url']}), published {in_words(event['published_on'])}. "
                   f"Availability: {event['availability']} (collected {in_words(event['collected_on'])}).{year} "
                   f"ID `{event['id']}`"]
@@ -55,14 +56,15 @@ def main(argv=None):
     parser.add_argument("--approve", metavar="ID", help="an event Karim said yes to, with its --label and --importance")
     parser.add_argument("--decline", nargs="+", default=[], metavar="ID", help="events Karim said no to")
     parser.add_argument("--label", help="the short name Karim gave the approved event")
-    parser.add_argument("--importance", choices=LEVELS, help="the level Karim gave the approved event")
+    parser.add_argument("--importance", choices=IMPORTANCE_LEVELS, help="the level Karim gave the approved event")
     args = parser.parse_args(argv)
-    if len({bool(args.approve), bool(args.label), bool(args.importance)}) > 1:
+    answer = (args.approve, args.label and args.label.strip(), args.importance)
+    if any(answer) and not all(answer):
         parser.error("--approve, --label and --importance go together")
     with closing(open_corpus(args.archive)) as db, closing(open_corpus(public_corpus_path(args.archive))) as corpus:
         found = find_candidates(db, corpus)
     events = {event["id"]: event for event in found["candidates"]}
-    if unknown := [key for key in (args.approve, *args.decline) if key and key not in events]:
+    if unknown := [key for key in {args.approve, *args.decline} - {None} if key not in events]:
         sys.exit(f"No such event: {', '.join(unknown)}")
     if args.approve:
         approve(args.reviewed, events[args.approve], label=args.label, importance=args.importance)
