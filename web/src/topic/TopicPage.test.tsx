@@ -178,3 +178,12 @@ test("the layout keeps one order, with places for the briefing, news and headlin
   expect(screen.getAllByText(/^(charts|briefing|news|accuracy|headlines)$/).map((p) => p.textContent))
     .toEqual(["charts", "briefing", "news", "accuracy", "headlines"]);
 });
+
+test("the Oil page opens Brent's replay and the Gas page Henry Hub's, and no other series has one", async () => {
+  for (const [path, replay] of [["/oil", "/replay?series=BREPUUS"], ["/gas", "/replay?series=NGHHUUS"], ["/electricity", null]] as const) {
+    const { unmount } = render(<TopicPage topic={TOPICS[path]} load={fromFixtures} />);
+    await screen.findAllByRole("group", { name: /^April 2026 edition, / });
+    expect(screen.queryAllByRole("link", { name: /^Replay / }).map((link) => link.getAttribute("href"))).toEqual(replay ? [replay] : []);
+    unmount();
+  }
+});

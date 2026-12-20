@@ -3,7 +3,7 @@ import { TABS } from "../src/tabs";
 
 // Every page a visitor can open, the ones in no tab included, on both screen sizes. What each page does is checked in
 // smoke.spec.ts and journey.spec.ts; here each must open cleanly, fit the screen and hold still while it loads.
-const PAGES = [...TABS.filter((tab) => tab.on).map((tab) => tab.path), "/answers/shared-example", "/privacy", "/dashboard", "/prototype/chart"];
+const PAGES = [...TABS.filter((tab) => tab.on).map((tab) => tab.path), "/replay", "/answers/shared-example", "/privacy", "/dashboard", "/prototype/chart"];
 
 for (const path of PAGES) {
   test(`${path} opens without errors, fits the screen and holds still`, async ({ page }) => {

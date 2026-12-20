@@ -6,4 +6,4 @@
 .topic-chart .credit { margin: 12px 0 0; max-width: 68ch; font-size: 14px; color: var(--soft); }
 .topic-chart a { color: var(--forecast); text-underline-offset: 3px; }
 .topic-chart .credit a { padding-block: 12px; } /* a 44 px target without stretching its line */
-.topic-chart .open-explorer { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+.topic-chart .open-explorer { display: inline-flex; align-items: center; min-height: 44px; margin-right: 24px; font-weight: 600; }

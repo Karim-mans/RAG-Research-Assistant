@@ -50,6 +50,8 @@ export interface SeriesEdition extends EditionEntry {
   report_url: string | null;
   /** Best first; empty until the edition's report has been searched. */
   passages: ReportPassage[];
+  /** The workbook is a re-issue, with its own release date. Absent when it is not, and from older files. */
+  reissued?: true;
 }
 
 /** Points at a value in the file: the named edition's value for the entry's target period, which holds its cell. */

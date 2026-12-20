@@ -19,6 +19,7 @@ import { DataStamp, RevealNote } from "./Notes";
 import { isOff, notShown, useNotices } from "./notices";
 import { PointDetails } from "./PointDetails";
 import { ViewLink } from "./ViewLink";
+import { replayLink } from "../replay/replay";
 import { YearlyFigures } from "./YearlyFigures";
 import type { ForecastIndex, ForecastSeriesFile } from "./types";
 import "../chart/chart.css";
@@ -64,6 +65,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
   function pick(point: string) {
     if (view) setView({ ...view, point, outcome: null });
   }
+  const replay = file && replayLink(file, selected);
   const changes = file?.changes.filter(c => c.to_edition === view?.edition && c.from_edition === previous &&
     c.period >= range.from && c.period <= range.through) ?? [];
   const outcomes = file && revealed ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
@@ -144,6 +146,11 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                   ]}
                 />
                 {address && <ViewLink key={address} address={address} />}
+                {replay && (
+                  <a className="open-replay" href={replay.href}>
+                    Replay {replay.month ? `the forecast for ${monthName(replay.month)}` : "one month’s forecast"}, edition by edition
+                  </a>
+                )}
                 <label className="toggle">
                   <input type="checkbox" checked={revealed} onChange={e => setView({ ...view, revealed: e.target.checked, first: false })} />
                   Reveal what happened

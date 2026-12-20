@@ -155,7 +155,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   expect(menu).toHaveAttribute("aria-expanded", "false");
 });
 
-test("every existing path opens its page inside the layout, with the footer once; the dashboard, the chart prototype and the unavailable Forecast Explorer in no tab", () => {
+test("every existing path opens its page inside the layout, with the footer once; the dashboard, the replay, the chart prototype and the unavailable Forecast Explorer in no tab", () => {
   const pages = {
     "/": "How energy forecasts change, and why",
     "/ask": "Energy and economics research assistant",
@@ -171,6 +171,7 @@ test("every existing path opens its page inside the layout, with the footer once
     "/gas": "Gas",
     "/electricity": "Electricity",
     "/renewables": "Renewables",
+    "/replay": "Forecast replay",
     "/prototype/chart": "How EIA’s Henry Hub forecast moved, edition by edition",
   };
   for (const [path, title] of Object.entries(pages)) {
@@ -179,7 +180,7 @@ test("every existing path opens its page inside the layout, with the footer once
     expect(navigation()).toBeInTheDocument();
     expect(screen.getAllByRole("contentinfo")).toHaveLength(1);
     expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
-    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype|forecast/i })).not.toBeInTheDocument();
+    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype|forecast|replay/i })).not.toBeInTheDocument();
     unmount();
   }
   render(<Site path="/answers/abc123" />);

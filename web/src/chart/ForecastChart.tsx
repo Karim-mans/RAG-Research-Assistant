@@ -52,7 +52,7 @@ interface Hover {
 const MARGIN = { top: 16, right: 16, bottom: 34, left: 44 };
 
 // Fills its container's width; jsdom has no ResizeObserver, so tests draw at the fallback width.
-function useWidth(fallback = 720) {
+export function useWidth(fallback = 720) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(fallback);
   // Measured before the first paint, so a phone never shows a frame of the wider fallback chart.

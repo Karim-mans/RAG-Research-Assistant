@@ -12,6 +12,7 @@ import { isOff, notShown, readNotices, type SeriesNotice } from "../forecast/not
 import { OBSERVATION_SCOPE } from "../forecast/observations";
 import type { ForecastIndex, ForecastSeriesFile, ObservationFile, SeriesEdition } from "../forecast/types";
 import { usePublication, type Load } from "../publication";
+import { replayLink } from "../replay/replay";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 
@@ -92,6 +93,7 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
   const from = String(Number(edition.edition.slice(0, 4)) - 1);
   const to = edition.values[edition.values.length - 1].period.slice(0, 4);
   const heading = `chart-${id}`;
+  const replay = replayLink(file);
   const daily = monthlyOnly ? null : recent;
   const scope = daily ? OBSERVATION_SCOPE[id] : undefined;
   const covering = scope ? `, ${scope.label}` : "";
@@ -141,6 +143,7 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
       <a className="open-explorer" href={editionPath({ series: id, edition: edition.edition, from, to, point })}>
         Open {label} in the Forecast Explorer
       </a>
+      {replay && <a className="open-explorer" href={replay.href}>Replay how its forecast moved</a>}
     </section>
   );
 }

@@ -1,0 +1,215 @@
+// The replay: what EIA's outlook expected for one month, one edition at a time in the order they came out, as it was known
+// at each. Everything comes from the Forecast Explorer's ready-made files (docs/forecast-files.md). The page is drawn from
+// the steps reached alone: nothing it holds may tell of a later step, or of what happened before the visitor asks.
+import { useEffect, useState } from "react";
+import { ChartKey } from "../chart/ChartKey";
+import { dayName, monthName } from "../chart/model";
+import { asChartOutcome, unitFormat } from "../forecast/display";
+import { editionPath } from "../forecast/explorerView";
+import { errorText } from "../forecast/ForecastErrors";
+import { isOff, notShown, useNotices } from "../forecast/notices";
+import type { ForecastIndex, ForecastSeriesFile } from "../forecast/types";
+import { ViewLink } from "../forecast/ViewLink";
+import { useFile, usePublication, type Load } from "../publication";
+import { readReplay, REPLAY_SERIES, replayPath, resolveReplay, type Place, type ReplayStep } from "./replay";
+import { ReplayChart } from "./ReplayChart";
+import "../chart/chart.css";
+import "../forecast/explorer.css";
+import "./replay.css";
+
+const STEP_MS = 1800;  // long enough to read a step's line before the next
+
+export function ReplayPage({ load: given }: { load?: Load }) {
+  const published = usePublication();
+  const load = given ?? published.load;
+  const [requested, setPlace] = useState(() => readReplay(location.search));
+  const { data: index, error: failed } = useFile<ForecastIndex>(load, "index.json");
+  const notices = useNotices(load);
+  const offered = REPLAY_SERIES.flatMap(id => index?.series.find(s => s.id === id) ?? []);
+  const entry = notices
+    ? offered.find(s => s.id === requested.series) ?? offered.find(s => !isOff(notices, s.id)) ?? offered[0]
+    : undefined;
+  const off = Boolean(entry && notices && isOff(notices, entry.id));
+  const { data: file, error: missing } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
+
+  let content;
+  if (failed || (index && !offered.length)) {
+    content = <p role="alert">The forecast data is not available yet. Please try again later.</p>;
+  } else if (!index || !entry) {
+    content = <p className="loading">Loading the forecast data…</p>;
+  } else {
+    content = (
+      <>
+        <div className="chart-controls explorer-controls">
+          <label className="field">
+            Series
+            <select value={entry.id} onChange={e => setPlace({ ...requested, series: e.target.value, step: null, revealed: false })}>
+              {offered.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+          </label>
+          {file && <MonthPicker file={file} index={index} place={requested} onChange={setPlace} />}
+        </div>
+        {off ? <p role="status">{notShown(entry.label)} Please choose another series.</p>
+          : missing ? <p role="alert">{entry.label} is not available yet. Please try again later or choose another series.</p>
+          : file ? <Replay file={file} index={index} place={requested} onChange={setPlace} />
+          : <p className="loading">Loading {entry.label}…</p>}
+      </>
+    );
+  }
+  return (
+    <main className="ledger">
+      <header className="band">
+        <h1>Forecast replay</h1>
+        <p>Pick a month and follow what the EIA expected for it, one edition at a time, as it was known when each came out.</p>
+      </header>
+      <div className="chart-page">{content}</div>
+    </main>
+  );
+}
+
+type Part = { file: ForecastSeriesFile; index: ForecastIndex; place: Place; onChange: (place: Place) => void };
+
+function MonthPicker({ file, index, place, onChange }: Part) {
+  const found = resolveReplay(place, file, index.editions);
+  return found && (
+    <label className="field">
+      Month
+      <select value={found.month}
+        onChange={e => onChange({ series: file.series.id, month: e.target.value, step: null, revealed: false })}>
+        {found.months.map(month => <option key={month} value={month}>{monthName(month)}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function Replay({ file, index, place, onChange }: Part) {
+  const [playing, setPlaying] = useState(false);
+  const found = resolveReplay(place, file, index.editions);
+  const series = file.series.id;
+  const steps = found?.steps ?? [];
+  const at = found?.at ?? 0;
+  const last = at >= steps.length - 1;
+  const address = found && replayPath({ series, month: found.month, step: steps[at].edition.edition, revealed: found.revealed });
+  useEffect(() => {
+    // Replacing keeps every step out of the visitor's Back history.
+    if (address && location.pathname === "/replay" && address !== location.pathname + location.search) {
+      history.replaceState(history.state, "", address);
+    }
+  }, [address]);
+
+  function go(to: number, revealed = false) {
+    if (found && steps[to]) onChange({ series, month: found.month, step: steps[to].edition.edition, revealed });
+  }
+  // Another month or series starts at its first step and waits to be played.
+  useEffect(() => setPlaying(false), [series, found?.month]);
+  useEffect(() => {
+    if (!playing) return;
+    if (last) return setPlaying(false);
+    const next = setTimeout(() => go(at + 1), STEP_MS);
+    return () => clearTimeout(next);
+  }, [playing, at, last]);
+
+  if (!found) return <p role="status">No month of {file.series.label} has been forecast by two editions yet.</p>;
+  const { month, revealed } = found;
+  const { format, axis } = unitFormat(file.series.unit);
+  const reached = steps.slice(0, at + 1);
+  const step = steps[at];
+  const recorded = revealed ? file.outcomes.find(o => o.period === month) : undefined;
+  const outcome = recorded && asChartOutcome(recorded);
+  const single = (to: number) => { setPlaying(false); go(to); };
+  return (
+    <>
+      <h2 className="replay-title">{file.series.label} for {monthName(month)}</h2>
+      {/* Out of steps, a button says so but stays focusable: a disabled one would drop a keyboard visitor's place. */}
+      <div className="replay-buttons" role="group" aria-label="Replay controls">
+        <button type="button" aria-disabled={at === 0} onClick={() => single(at - 1)}>Previous</button>
+        <button type="button" onClick={() => { if (!playing && last) go(0); setPlaying(!playing); }}>
+          {playing ? "Pause" : last ? "Play again" : "Play"}
+        </button>
+        <button type="button" aria-disabled={last} onClick={() => single(at + 1)}>Next</button>
+      </div>
+      <section className="replay-step" aria-label="This step">
+        <p role="status" aria-label="Current step">
+          {name(step)}: <strong>{format(step.value.value)}</strong>{move(reached, at, format)}
+        </p>
+        {step.skipped.length > 0 && <p>{gap(step)}</p>}
+        <p className="source">
+          Released {dayName(step.edition.released_on)}. Cell {step.value.cell} of <a href={step.edition.url}>{step.edition.file_name}</a>,
+          from the EIA’s Short-Term Energy Outlook.
+        </p>
+        <StepLinks file={file} month={month} steps={reached} at={at} />
+      </section>
+      <ReplayChart reached={reached} month={month} outcome={outcome?.value ?? null}
+        label={`${file.series.label}, ${file.series.unit}`} format={format} axis={axis} />
+      <ChartKey marks={["forecast", "edition-marker", ...(outcome ? ["outcome" as const] : [])]}
+        names={{ forecast: "Forecast, on the day each edition came out", "edition-marker": `Start of ${monthName(month)}` }} />
+      {last && (
+        <div className="replay-end">
+          <button type="button" onClick={() => { setPlaying(false); go(at, !revealed); }}>{revealed ? "Hide" : "Reveal"} what happened</button>
+          <div role="status" aria-label="What happened">
+            {outcome ? (
+              <p>
+                {monthName(month)} came in at <strong>{format(outcome.value)}</strong>, as the {monthName(outcome.edition)} edition records it.
+                {outcome.firstReported && ` It was first reported as ${format(outcome.firstReported.value)}, in the ${monthName(outcome.firstReported.edition)} edition.`}
+                {" "}The list gives each forecast’s error: the forecast minus what happened.
+              </p>
+            ) : revealed && <p>No edition records {monthName(month)} yet, so there is no outcome to show.</p>}
+          </div>
+        </div>
+      )}
+      <ViewLink key={address} address={location.origin + address} />
+      <h3 id="replay-steps">Steps so far</h3>
+      <ol className="replay-steps" aria-labelledby="replay-steps">
+        {reached.map((each, i) => {
+          const error = outcome && file.errors.find(e => e.edition === each.edition.edition && e.period === month);
+          return (
+            <li key={each.edition.edition} aria-current={i === at ? "step" : undefined}>
+              <p>{name(each)}, released {dayName(each.edition.released_on)}: <strong>{format(each.value.value)}</strong>{move(reached, i, format)}</p>
+              {each.skipped.length > 0 && <p>{gap(each)}</p>}
+              {error && <p>Error {errorText(error, file, format)}</p>}
+              <StepLinks file={file} month={month} steps={reached} at={i} />
+            </li>
+          );
+        })}
+      </ol>
+      <p className="data-stamp">
+        Each value is the one printed in that edition’s own workbook. The archive keeps one copy of each edition; where the EIA
+        re-issued one, the step shows the re-issue, on the day it came out.
+      </p>
+    </>
+  );
+}
+
+const name = ({ edition, reissued }: ReplayStep) => `${monthName(edition.edition)} edition${reissued ? ", re-issued" : ""}`;
+
+/** ", down $4.20 from the September 2025 edition", or nothing at the first step. */
+function move(steps: ReplayStep[], at: number, format: (value: number) => string) {
+  const size = steps[at].move;
+  if (size === null) return "";
+  const from = `from the ${monthName(steps[at - 1].edition.edition)} edition`;
+  if (size === 0) return `, unchanged ${from}`;
+  // A move smaller than the last digit shown is still a move.
+  const shown = format(Math.abs(size));
+  return `, ${size > 0 ? "up" : "down"} ${shown === format(0) ? "slightly" : shown} ${from}`;
+}
+
+function gap({ skipped }: ReplayStep) {
+  const names = new Intl.ListFormat("en-GB").format(skipped.map(edition => monthName(edition)));
+  return skipped.length === 1 ? `The ${names} edition, released between them, does not give this month.`
+    : `The ${names} editions, released between them, do not give this month.`;
+}
+
+/** The Explorer at the step's edition and, where the move can be investigated, the same view over the step before's. */
+function StepLinks({ file, month, steps, at }: { file: ForecastSeriesFile; month: string; steps: ReplayStep[]; at: number }) {
+  const { edition, investigable } = steps[at];
+  const year = month.slice(0, 4);
+  const view = { series: file.series.id, edition: edition.edition, from: year, to: year, point: month };
+  return (
+    <p className="step-links">
+      <a href={editionPath(view)}>Open the {monthName(edition.edition)} edition in the Forecast Explorer</a>
+      {investigable && (
+        <a href={editionPath({ ...view, overlay: steps[at - 1].edition.edition })}>Investigate the {monthName(edition.edition)} revision</a>
+      )}
+    </p>
+  );
+}
