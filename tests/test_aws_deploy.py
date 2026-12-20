@@ -31,6 +31,9 @@ case "$1 $2" in
   "ssm put-parameter")
     name=$(arg --name "$@"); cat > "$FAKE/parameters/${name##*/}" ;;
   "ssm send-command")
+    if [ "$(arg --document-name "$@")" = AWS-RunShellScript ]; then
+      arg --parameters "$@" >> "$FAKE/log"; echo sent > "$FAKE/starting"; echo command-1; exit 0
+    fi
     [ "$(arg --document-name "$@")" = site-restart ] || { echo "not the restart document" >&2; exit 1; }
     if [ -e "$FAKE/daily-running" ]; then echo refused > "$FAKE/starting"; echo command-1; exit 0; fi
     tag=$(cat "$FAKE/parameters/image-tag")
@@ -109,10 +112,10 @@ class SiteTest(unittest.TestCase):
         self.commit("second")
         return self.head()
 
-    def site(self, command):
+    def site(self, *command):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_POLL_SECONDS": "0", "GITHUB_ACTIONS": "true"}
-        return subprocess.run(["bash", "deploy/aws/site.sh", command], check=False, cwd=self.repo, env=env,
+        return subprocess.run(["bash", "deploy/aws/site.sh", *command], check=False, cwd=self.repo, env=env,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
     def log(self):
@@ -249,6 +252,22 @@ class ExplanationsSwitchTests(SiteTest):
                 result = self.site(command)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.parameter("daily-explanations"), value)
+
+
+class SeriesTests(SiteTest):
+    """`site.sh series off ID`: run on the server at once, with no restart, deploy or new index."""
+
+    def test_one_command_runs_the_servers_script_and_restarts_nothing(self):
+        result = self.site("series", "off", "RNGWHHD", "RBRTE")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (sent,) = self.log()
+        self.assertIn("bash /opt/rag/server/series.sh off RNGWHHD RBRTE", sent)
+
+    def test_anything_but_a_state_and_series_ids_is_refused_before_it_reaches_the_server(self):
+        for arguments in ((), ("of", "RNGWHHD"), ("off", "RNGWHHD; reboot"), ("off", "$(reboot)")):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.site("series", *arguments).returncode, 2)
+        self.assertEqual(self.log(), [])
 
 
 class SiteFilesTests(unittest.TestCase):

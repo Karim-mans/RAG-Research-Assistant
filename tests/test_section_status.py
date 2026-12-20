@@ -85,7 +85,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.collectors.articles = [article(date(2026, 12, 15), "2", "Brent prices fell.")]
         self.assertEqual(self.night(15)["status"], "partial")
         self.assertEqual(self.section("forecast_changes"), ("failed", good, good))  # the outlook is its only source
-        self.assertEqual(self.section("explorer"), ("partly_updated", tonight, good))  # its daily prices were read
+        self.assertEqual(self.section("explorer"), ("partly_checked", tonight, good))  # its daily prices: nothing new
         self.assertEqual(self.section("new_documents"), ("partly_updated", tonight, tonight))
         self.assertEqual(self.shown_dates(),
                          {"explorer": good, "forecast_changes": good, "new_documents": tonight, "news": tonight})
@@ -146,12 +146,24 @@ daily.run(steps)
         self.assertEqual(self.section("new_documents"), ("failed", "2026-12-15T03:30:00Z", good))
         self.assertEqual(self.section("explorer"), ("failed", good, good))
 
-    def test_a_night_interrupted_after_its_switch_says_what_it_served(self):
-        self.first_night()
+    def test_a_night_interrupted_after_its_switch_says_what_the_pages_read_until_its_files_are_published(self):
+        good = self.first_night()
         self.workbook("2026-12", "2026-12-08", [2.] * 13)
         with patch.object(daily, "coverage", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.night(15)  # switched, but interrupted before its files were published
+        self.assertEqual(self.section("explorer"), ("failed", "2026-12-15T03:30:00Z", good))
+        publish(self.paths.bundle_root, self.paths.public)  # as the start after it does
+        self.assertEqual(self.shown_dates()["explorer"], "2026-12-15T03:30:00Z")
+
+    def test_a_night_whose_pages_were_not_published_says_so_until_a_start_publishes_them(self):
+        good = self.first_night()
+        self.workbook("2026-12", "2026-12-08", [2.] * 13)
+        with patch.object(daily, "publish", side_effect=OSError("no disk space")):
             self.night(15)
-        self.assertEqual(self.section("explorer"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
+        self.assertEqual(self.shown_dates()["explorer"], good)  # the pages still read the night before
+        self.assertEqual(self.section("explorer"), ("failed", "2026-12-15T03:30:00Z", good))
+        publish(self.paths.bundle_root, self.paths.public)  # as the next start does
+        self.assertGreater(self.shown_dates()["explorer"], self.section("explorer")[2])  # the page then says updated
 
     def test_dates_that_cannot_be_compared_are_emailed_and_do_not_fail_the_night(self):
         self.first_night()

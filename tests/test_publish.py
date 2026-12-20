@@ -39,7 +39,7 @@ class PublishTest(unittest.TestCase):
         if files is not None:
             (directory / "forecasts").mkdir()
             for name in files:
-                (directory / "forecasts" / name).write_text(f"{version} {name}")
+                (directory / "forecasts" / name).write_text(json.dumps({"says": f"{version} {name}"}))
 
     def serve(self, version, files):
         self.install(version, files)
@@ -58,8 +58,9 @@ class PublishTest(unittest.TestCase):
         return json.loads((self.forecasts / POINTER).read_text())["version"]
 
     def files(self, version=None):
-        """What a page that read this version can fetch (the version the pointer names, by default)."""
-        return {path.name: path.read_text() for path in (self.forecasts / (version or self.version())).iterdir()}
+        """What each of the bundle's files says to a page that read this version (by default the one the pointer names)."""
+        return {path.name: json.loads(path.read_text())["says"]
+                for path in (self.forecasts / (version or self.version())).iterdir() if path.name != "series.json"}
 
     def versions(self):
         return {path.name for path in self.forecasts.iterdir() if path.is_dir()}
@@ -166,7 +167,7 @@ class RetentionTests(PublishTest):
     def test_the_files_of_a_release_that_had_no_versions_are_cleared_like_an_old_publication(self):
         self.forecasts.mkdir(parents=True)
         old = self.forecasts / "index.json"
-        old.write_text("from before")
+        old.write_text(json.dumps({"from": "before"}))
         one, = self.publish_in_turn("one")
         self.assertTrue(old.exists())
         os.utime(old, (0, 0))
@@ -179,7 +180,7 @@ class FailureTests(PublishTest):
         self.serve("one", {"index.json"})
         one = self.publish()
         self.serve("two", {"index.json"})
-        with patch("scripts.deploy.publish.shutil.copyfile", side_effect=OSError("no disk space")), \
+        with patch("scripts.deploy.publish._write", side_effect=OSError("no disk space")), \
                 self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             self.publish()
         self.assertEqual((self.version(), self.files()), (one, {"index.json": "one index.json"}))
@@ -267,7 +268,7 @@ class FailureTests(PublishTest):
                 (self.forecasts / version).rmdir()
             old = self.forecasts / "old"  # due to be deleted, which is the last thing a publish does
             old.mkdir()
-            (old / "index.json").write_text("old")
+            (old / "index.json").write_text('{"says": "old"}')
             os.utime(old, (0, 0))
             if not self.killed_at(step):
                 break

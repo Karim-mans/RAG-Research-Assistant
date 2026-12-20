@@ -100,7 +100,8 @@ def _state(published, changed, collected, failed, before):
     if not published:
         return "failed"
     if failed:
-        return "partly_updated" if changed or collected else "failed"
+        # Some of its sources were read and some not: updated from those read, or nothing new in them.
+        return "partly_updated" if changed else "partly_checked" if collected else "failed"
     if changed:
         return "updated"
     return "nothing_new" if collected else before or "nothing_new"
