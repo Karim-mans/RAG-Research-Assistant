@@ -163,6 +163,7 @@ test("every US rate leads to the two cells it was worked out from", async () => 
   const table = within(us).getByRole("table", { name: /Yearly change/, hidden: true });
   const rows = within(table).getAllByRole("row", { hidden: true }).map((row) => Array.from(row.children, (c) => c.textContent));
   expect(rows[0]).toEqual(["Month", "Yearly change", "In this edition", "Index (cell)", "A year earlier (cell)"]);
+  expect(us).toHaveTextContent("Short-Term Energy Outlook (7 April 2026). The cells are in sheet 9atab");
   expect(rows).toContainEqual(["February 2026", "3.3%", "published figure", "3.289 (AB6)", "3.18436 (P6)"]);
   expect(rows).toContainEqual(["March 2026", "3.3%", "EIA’s estimate", "3.2984745678 (AC6)", "3.19264 (Q6)"]);
   expect(rows).toContainEqual(["December 2026", "3.6%", "forecast", "3.3879345678 (AL6)", "3.27076 (Z6)"]);

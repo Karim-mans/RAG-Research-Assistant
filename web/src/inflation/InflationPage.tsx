@@ -255,7 +255,7 @@ function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string |
       ))}
       <UsCells months={shown} />
       <p className="credit">
-        {credit} The cells are in sheet {outlook.sheet} of <a href={outlook.url}>{outlook.file_name}</a>.
+        {credit && `${credit}. `}The cells are in sheet {outlook.sheet} of <a href={outlook.url}>{outlook.file_name}</a>.
       </p>
     </>
   );
