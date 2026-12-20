@@ -273,7 +273,8 @@ class ReviewTests(ArchiveCase):
                                 ("an unknown level", {"availability": "sure"}), ("another field", {"cause": "war"}),
                                 ("an unknown series", {"commodities": ["WTI"]}),
                                 ("another level", {"importance": "critical"}), ("a level in capitals", {"importance": "Major"}),
-                                ("a blank label", {"label": " "})):
+                                ("a blank label", {"label": " "}),
+                                ("no label", {"label": None}), ("no level", {"importance": None})):
             with self.subTest(problem), self.assertRaisesRegex(ValueError, closure["id"]):
                 self.reviewed.write_text(json.dumps({**good, "approved": [{**good["approved"][0], **change}]}))
                 read_reviewed(self.reviewed)

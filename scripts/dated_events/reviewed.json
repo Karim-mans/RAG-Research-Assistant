@@ -8,7 +8,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "US sanctions Russian oil sector",
    "quote": "This forecast was completed before the United States issued additional sanctions targeting Russia’s oil sector on January 10, which have the potential to reduce Russia’s oil exports to the global market.",
    "passage_ref": "P2239.page-3.3",
    "source_id": "eia_steo",
@@ -18,7 +18,7 @@
    "published_on": "2025-01-14",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "4da63542e8",
@@ -27,7 +27,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "US sanctions Iranian crude oil",
    "quote": "This month’s outlook includes the introduction of new U.S. sanctions on Iranian crude oil issued on February 24, which have the potential to remove significant volumes of crude oil from the market.",
    "passage_ref": "P2234.page-6.2",
    "source_id": "eia_steo",
@@ -37,7 +37,7 @@
    "published_on": "2025-03-11",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "bb9e9ad326",
@@ -46,7 +46,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ confirms gradual output return",
    "quote": "OPEC+ reaffirmed its commitment on March 3 to proceed with “a gradual and flexible return” of the 2.2 million barrels per day (b/d) voluntary adjustments starting on April 1, 2025.",
    "passage_ref": "P2234.page-6.2",
    "source_id": "eia_steo",
@@ -56,7 +56,7 @@
    "published_on": "2025-03-11",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "609f312afa",
@@ -65,7 +65,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ brings forward output increases",
    "quote": "Amidst the tariff announcements, OPEC+ members announced on April 3 that some countries will start production increases in May that were originally set for July.",
    "passage_ref": "P2232.page-3.2",
    "source_id": "eia_steo",
@@ -75,7 +75,7 @@
    "published_on": "2025-04-10",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "14f54f293e",
@@ -84,7 +84,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ agrees July output increase",
    "quote": "On May 31, OPEC+ members agreed to a third month of planned production increases in July, with the potential for revisions pending market conditions.",
    "passage_ref": "P2228.page-6.1",
    "source_id": "eia_steo",
@@ -94,7 +94,7 @@
    "published_on": "2025-06-10",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "adfa780db9",
@@ -103,7 +103,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "Israel strikes Iran",
    "quote": "After Israel’s June 13 strikes on Iran, crude oil prices increased amid heightened oil supply risk with the threat of a disruption to regional crude oil production, an impact to nearby energy infrastructure, or a closure of the Strait of Hormuz .",
    "passage_ref": "P64.1",
    "source_id": "eia_news",
@@ -113,7 +113,7 @@
    "published_on": "2025-08-06",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "5b92c55abf",
@@ -122,7 +122,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "US strikes Iran",
    "quote": "Following U.S. strikes on Iran (June 21) and an Iranian response (June 23), a ceasefire between Iran and Israel was reached.",
    "passage_ref": "P64.2",
    "source_id": "eia_news",
@@ -132,7 +132,7 @@
    "published_on": "2025-08-06",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "d36f117f48",
@@ -141,7 +141,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "Iran responds to US strikes",
    "quote": "Following U.S. strikes on Iran (June 21) and an Iranian response (June 23), a ceasefire between Iran and Israel was reached.",
    "passage_ref": "P64.2",
    "source_id": "eia_news",
@@ -151,7 +151,7 @@
    "published_on": "2025-08-06",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "ba70ef4a9a",
@@ -160,7 +160,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ raises August production targets",
    "quote": "This forecast was completed before OPEC+ announced on July 5 that it would raise production targets for August.",
    "passage_ref": "P2226.page-3.2",
    "source_id": "eia_steo",
@@ -170,7 +170,7 @@
    "published_on": "2025-07-08",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "4ed05e1fef",
@@ -179,7 +179,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ accelerates output increases",
    "quote": "On August 3, OPEC+ members again agreed to accelerate their scheduled production increases.",
    "passage_ref": "P2224.page-6.1",
    "source_id": "eia_steo",
@@ -189,7 +189,7 @@
    "published_on": "2025-08-12",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "58450e279e",
@@ -198,7 +198,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ plans October output increase",
    "quote": "We finalized this outlook before OPEC+ announced on September 7 that it plans to raise production by 137,000 b/d in October 2025.",
    "passage_ref": "P2222.page-3.3",
    "source_id": "eia_steo",
@@ -208,7 +208,7 @@
    "published_on": "2025-09-09",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "context"
   },
   {
    "id": "a8b8115bcd",
@@ -217,7 +217,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ raises November targets",
    "quote": "We completed modeling and analysis for this forecast before the October 5 OPEC+ announcement that the group would increase production targets for November 2025.",
    "passage_ref": "P2220.page-6.1",
    "source_id": "eia_steo",
@@ -227,7 +227,7 @@
    "published_on": "2025-10-07",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "context"
   },
   {
    "id": "fe2e5e0415",
@@ -236,7 +236,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ reaffirms production pause",
    "quote": "On November 30, OPEC+ reaffirmed plans to keep production flat in the first quarter, but left open the potential for future adjustments.",
    "passage_ref": "P2215.page-5.2",
    "source_id": "eia_steo",
@@ -246,7 +246,7 @@
    "published_on": "2025-12-09",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "context"
   },
   {
    "id": "995aecc9e2",
@@ -255,7 +255,7 @@
    "commodities": [
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "Lake Charles LNG development suspended",
    "quote": "Development of Lake Charles LNG was suspended on December 18, 2025.",
    "passage_ref": "P283.figure-1.1",
    "source_id": "eia_news",
@@ -265,7 +265,7 @@
    "published_on": "2026-03-03",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "d59de99bfc",
@@ -274,7 +274,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ maintains production pause",
    "quote": "On January 4, OPEC+ reaffirmed plans to keep production flat in the first quarter of 2026 (1Q26), but allowed for future adjustments, including plans to re-evaluate the maximum sustainable production capacity to be used in setting 2027 production targets when the group meets in 4Q26.",
    "passage_ref": "P2213.page-6.2",
    "source_id": "eia_steo",
@@ -284,7 +284,7 @@
    "published_on": "2026-01-13",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "context"
   },
   {
    "id": "67a5dce575",
@@ -293,7 +293,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ reaffirms unchanged output",
    "quote": "On February 1, OPEC+ reaffirmed plans to keep production flat in the first quarter of 2026 (1Q26).",
    "passage_ref": "P2211.page-7.2",
    "source_id": "eia_steo",
@@ -303,7 +303,7 @@
    "published_on": "2026-02-10",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "context"
   },
   {
    "id": "a6bdd8d77e",
@@ -322,7 +322,7 @@
    "published_on": "2026-03-10",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "067753b67d",
@@ -331,7 +331,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "OPEC+ agrees April output increase",
    "quote": "On March 1, OPEC+ agreed to begin increasing production in April 2026 by a total of 206,000 b/d in response to estimated low oil inventories, with the next decision to come on April 5.",
    "passage_ref": "P2209.page-7.1",
    "source_id": "eia_steo",
@@ -341,7 +341,7 @@
    "published_on": "2026-03-10",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "21138cdbef",
@@ -350,7 +350,7 @@
    "commodities": [
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "QatarEnergy declares force majeure",
    "quote": "QatarEnergy declared force majeure on March 4, which has forced Asian buyers who import over 80% of Qatari gas to compete for spot cargoes on global markets to replace lost contract volumes.",
    "passage_ref": "P251.5",
    "source_id": "eia_news",
@@ -360,7 +360,7 @@
    "published_on": "2026-04-28",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "5bf9f73d40",
@@ -369,7 +369,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "US announces strategic oil release",
    "quote": "Our forecast includes the U.S. Strategic Petroleum Reserve release announced on March 11, and the collective release of strategic stocks announced by the International Energy Agency.",
    "passage_ref": "P2207.page-8.1",
    "source_id": "eia_steo",
@@ -379,7 +379,7 @@
    "published_on": "2026-04-07",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "24da78164b",
@@ -388,7 +388,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "US announces Jones Act waiver",
    "quote": "The U.S. government announced plans for the release of crude oil from the Strategic Petroleum Reserve (SPR) on March 11 and announced a 60-day Jones Act waiver to allow foreign vessels to transport commodities between U.S. ports on March 17.",
    "passage_ref": "P2207.page-9.1",
    "source_id": "eia_steo",
@@ -398,7 +398,7 @@
    "published_on": "2026-04-07",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "context"
   },
   {
    "id": "223cdeadf7",
@@ -407,7 +407,7 @@
    "commodities": [
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "Attack damages Qatar LNG facility",
    "quote": "An attack on the Ras Laffan LNG export facility in Qatar on March 18 damaged two liquefaction trains, representing 17% of Qatari export capacity.",
    "passage_ref": "P2207.page-11.3",
    "source_id": "eia_steo",
@@ -417,7 +417,7 @@
    "published_on": "2026-04-07",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "a1d2e6c33e",
@@ -426,7 +426,7 @@
    "commodities": [
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "Golden Pass LNG ships first cargo",
    "quote": "On April 22, 2026, Golden Pass LNG—the 9th liquefied natural gas (LNG) terminal in the United States— shipped its first cargo from Train 1, according to the project developer.",
    "passage_ref": "P254.1",
    "source_id": "eia_news",
@@ -436,7 +436,7 @@
    "published_on": "2026-04-23",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "248782fac3",
@@ -445,7 +445,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "UAE leaves OPEC",
    "quote": "The UAE announced its departure from OPEC, effective May 1, 2026.",
    "passage_ref": "P2205.page-3.3",
    "source_id": "eia_steo",
@@ -455,7 +455,7 @@
    "published_on": "2026-05-12",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "6280e06b11",
@@ -474,7 +474,7 @@
    "published_on": "2026-07-15",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "cd278e508c",
@@ -484,7 +484,7 @@
     "BREPUUS",
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "Strikes on Hormuz vessels resume",
    "quote": "In July, international prices rose to levels last reached in early April, as LNG vessel traffic through the Strait of Hormuz slowed considerably after strikes on vessels resumed on July 7.",
    "passage_ref": "P2199.page-11.1",
    "source_id": "eia_steo",
@@ -494,7 +494,7 @@
    "published_on": "2026-08-11",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "major"
   },
   {
    "id": "433773cba4",
@@ -503,7 +503,7 @@
    "commodities": [
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "Costa Azul LNG ships first cargo",
    "quote": "This growth is due to rising demand from the new Energia Costa Azul LNG terminal, which is supplied by the U.S. Permian Basin and shipped its first cargo on July 8, bringing 0.4 Bcf/d of nominal export capacity online in Mexico’s Pacific Coast.",
    "passage_ref": "P2199.page-11.2",
    "source_id": "eia_steo",
@@ -513,7 +513,7 @@
    "published_on": "2026-08-11",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "dee8d6f9c3",
@@ -522,7 +522,7 @@
    "commodities": [
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "Freeport LNG maintenance begins",
    "quote": "Maintenance at Freeport LNG began on July 10 and is expected to be completed in late August, affecting 2.0 Bcf/d of nominal export capacity in the short-term.",
    "passage_ref": "P2199.page-11.1",
    "source_id": "eia_steo",
@@ -532,7 +532,7 @@
    "published_on": "2026-08-11",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "context"
   },
   {
    "id": "243798f34b",
@@ -541,7 +541,7 @@
    "commodities": [
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "Corpus Christi LNG expansion completed",
    "quote": "On August 28, 2026, Cheniere Energy, Inc., completed its Corpus Christi Liquefaction Stage 3 Project (CCL Stage 3) in Texas, taking custody and control of the seventh and last liquefied natural gas (LNG) train in the project.",
    "passage_ref": "P197.1",
    "source_id": "eia_news",
@@ -551,7 +551,7 @@
    "published_on": "2026-09-15",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "b830c59217",
@@ -560,7 +560,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "US announces 40m-barrel oil exchange",
    "quote": "On September 29 , the U.S. Department of Energy announced an exchange that would offer 40 million barrels of crude oil from the U.S. SPR for delivery to market in November and December.",
    "passage_ref": "P1.4",
    "source_id": "eia_news",
@@ -570,7 +570,7 @@
    "published_on": "2026-11-19",
    "collected_on": "2026-11-19",
    "availability": "confirmed",
-   "importance": null
+   "importance": "significant"
   },
   {
    "id": "80f9ce1054",
@@ -579,7 +579,7 @@
    "commodities": [
     "NGHHUUS"
    ],
-   "label": null,
+   "label": "Cove Point LNG maintenance ends",
    "quote": "U.S. LNG exports also received a boost in October as Cove Point LNG (0.8 Bcf/d nominal capacity) concluded planned maintenance on October 12.",
    "passage_ref": "P2193.page-11.2",
    "source_id": "eia_steo",
@@ -589,7 +589,7 @@
    "published_on": "2026-11-10",
    "collected_on": "2026-11-19",
    "availability": "estimated",
-   "importance": null
+   "importance": "context"
   },
   {
    "id": "4ec3096d31",
@@ -598,7 +598,7 @@
    "commodities": [
     "BREPUUS"
    ],
-   "label": null,
+   "label": "IEA announces remaining stock releases",
    "quote": "On October 15, the IEA announced it would deliver remaining committed strategic volumes to market.",
    "passage_ref": "P1.4",
    "source_id": "eia_news",
@@ -608,7 +608,7 @@
    "published_on": "2026-11-19",
    "collected_on": "2026-11-19",
    "availability": "confirmed",
-   "importance": null
+   "importance": "significant"
   }
  ],
  "declined": [

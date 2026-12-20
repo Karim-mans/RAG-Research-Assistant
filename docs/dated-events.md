@@ -24,7 +24,7 @@ Oil words make an event one for Brent (`BREPUUS`) and gas words one for US gas (
 
 ## Label and importance
 
-Each approved event has a short `label` and an `importance`: `major`, `significant` or `context`. Karim gives both by hand. A model may suggest a label, but only his approval puts it in the file, and the nightly run writes neither. The level is his judgement of the event, never read from later prices or forecast errors. EIA's sentence stays in `quote`, unchanged. `null` means he has not given one yet, and an event without both is not ready to be shown.
+Each approved event has a short `label` and an `importance`: `major`, `significant` or `context`. Karim gives both by hand. A model may suggest a label, but only his approval puts it in the file, and the nightly run writes neither. The level is his judgement of the event, never read from later prices or forecast errors. EIA's sentence stays in `quote`, unchanged. An approved event without both is refused when the file is read. Importance, availability and evidence that the event caused a change are three separate things; none is read from another.
 
 `eventsAt` in `web/src/datedEvents.ts` is the rule for what a page shows as of a past day: only events whose document was published by then, never one of unknown availability, unless the visitor looks back, where those are marked as later. The selector (major, major and significant by default, or all) only narrows that.
 
