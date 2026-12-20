@@ -16,12 +16,15 @@
 #                                      run the daily ingestion now, with a spend cap in dollars (default 0.20); the
 #                                      parts that need the API pause while it runs. allow-growth lets it pass the growth limits
 #   deploy/aws/site.sh daily-test-failure  a run that fails at once, to check the failure email arrives and the
-#                                      site comes back on its index (down for a few minutes); spends nothing
+#                                      API comes back on its index (paused for a few minutes); spends nothing
 #   deploy/aws/site.sh daily-on        run it every night at 03:30 UTC from now on
 #   deploy/aws/site.sh daily-off       stop the nightly run
 #   deploy/aws/site.sh explanations-on let the nightly run prepare the Latest changes cards' explanations (paid, at
 #                                      most $0.25 per outlook edition); off until this is run
 #   deploy/aws/site.sh explanations-off stop preparing them; the rest of the nightly run is unchanged
+#   deploy/aws/site.sh series off|on|status [ID...]
+#                                      take data series off every page at once, put them back, or list them with their
+#                                      IDs; nothing restarts, and the decision holds until it is changed here
 #   deploy/aws/site.sh news-trial [plan|report]
 #                                      the news-attention trial: the request a night sends, or what each night got
 #   deploy/aws/site.sh news-trial-on   ask GDELT (free) at 01:30 UTC for seven nights; visitors see nothing of it
@@ -137,7 +140,7 @@ bundle() {  # bundle [VERSION]: publish a bundle already packed into the store, 
   serve_bundle "$version"
 }
 
-# Like a deploy: the API restarts onto the new bundle (the site is down while it loads), and if it never passes its
+# Like a deploy: the API restarts onto the new bundle (the pages stay up meanwhile), and if it never passes its
 # health check the bundle that was running, still installed on the server, is served again.
 serve_bundle() {
   local version=$1 running images
@@ -160,9 +163,9 @@ serve_bundle() {
     return 1
   fi
   if [ -n "$running" ] && [ "$running" != "$version" ]; then
-    echo "The site never became healthy on bundle $version; going back to $running." >&2
+    echo "The API never became healthy on bundle $version; going back to $running." >&2
     printf %s "$running" | put_parameter bundle-version String
-    restart || echo "The previous bundle did not start either; the site is down." >&2
+    restart || echo "The API did not start on the previous bundle either; only the pages are up." >&2
   fi
   return 1
 }
@@ -247,7 +250,7 @@ restart() {
   # 75: the server refused because the daily run is going; it restarts the site itself when the run ends.
   if [ "$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
       --query ResponseCode --output text 2>/dev/null)" = 75 ]; then
-    echo "The daily run is going on the server, so nothing was restarted or changed. The site is back when the run" \
+    echo "The daily run is going on the server, so nothing was restarted or changed. The API is back when the run" \
       "ends; try again then." >&2
     return 75
   fi
@@ -256,9 +259,9 @@ restart() {
   return 1
 }
 
-# The server has room for one copy of the API, so a deploy replaces the running containers: the site is down while
-# the new ones load the index. If they never pass their health check (start.sh waits up to 20 minutes), the images
-# and server files that were running are started again and the deploy fails.
+# The server has room for one copy of the API, so a deploy replaces the running containers: the pages are away for
+# seconds, the API until it has loaded the index. If it never passes its health check (start.sh waits up to 20
+# minutes), the images and server files that were running are started again and the deploy fails.
 deploy() {
   local running
   running=$(get_parameter image-tag)
@@ -289,7 +292,7 @@ deploy() {
     echo "The new images never became healthy; going back to $running." >&2
     printf %s "$running" | put_parameter image-tag String
     server_files "$running"
-    restart || echo "The previous images did not start either; the site is down." >&2
+    restart || echo "The previous images did not become healthy either; at most the pages are up." >&2
   fi
   return 1
 }
@@ -404,6 +407,12 @@ explanations() {  # explanations on|off: read by the next nightly run (deploy/aw
   echo "Prepared explanations are $1 from the next nightly run."
 }
 
+series() {  # series off|on|status [ID...]: see deploy/aws/server/series.sh
+  [[ "${1:-}" =~ ^(off|on|status)$ ]] || { echo "Usage: site.sh series off|on|status [ID...]" >&2; exit 2; }
+  [[ "$*" =~ ^[A-Za-z0-9_\ ]+$ ]] || { echo "A series ID has only letters, digits and underscores." >&2; exit 2; }
+  on_server "Data series $*" "bash /opt/rag/server/series.sh $*"
+}
+
 news_trial() {  # news_trial [plan|report]: neither asks GDELT anything.
   [[ "${1:-report}" =~ ^(plan|report)$ ]] || { echo "Choose plan or report." >&2; exit 2; }
   on_server "News-attention trial" "bash /opt/rag/server/news-trial.sh ${1:-report}"
@@ -426,6 +435,7 @@ case "${1:-}" in
   chroma) load_outputs; chroma ;;
   daily-run) load_outputs; shift; daily_run "$@" ;;
   daily-test-failure) load_outputs; daily_test_failure ;;
+  series) load_outputs; shift; series "$@" ;;
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;

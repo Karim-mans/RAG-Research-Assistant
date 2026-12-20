@@ -40,7 +40,7 @@ if [ "$(systemctl is-active rag-assistant || true)" = activating ]; then
   rm -f "$body"
   exit 2
 fi
-# From here the run counts as going (daily-running.sh): the heartbeat counts the stopped site healthy and restarts
+# From here the run counts as going (daily-running.sh): the heartbeat checks the pages, not the API, and restarts
 # wait for it, until restore() has the site back.
 pid_file=${RAG_DAILY_PID_FILE:-/run/rag-daily.pid}
 echo $$ > "$pid_file"
@@ -87,7 +87,7 @@ restore() {  # Whatever happened, the site comes back, started as at every boot 
   swapoff "$swap"
   # start.sh serves the bundle the parameter names, so a bundle the run switched to is recorded there first.
   bash "$here/record-bundle.sh" "$data" --run-ends || echo "Could not record the bundle served; the next start tries again." >&2
-  # Still counted healthy while the index loads (minutes), else the nightly restart would raise the down alarm.
+  # Still counted as going while the index loads (minutes), else the nightly restart would raise the down alarm.
   echo "$$ restarting" > "$pid_file"
   systemctl restart rag-assistant
   local restarted=$?

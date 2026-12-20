@@ -70,6 +70,16 @@ test("a series the site does not have is reported, and the rest of the page stil
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test.each([["/gas", 1], ["/renewables", 0]])("%s says which series was taken off the site and keeps the others", async (path, charts) => {
+  const off = path === "/gas" ? ["NGHHUUS", HENRY_HUB] : ["RTEPGEN_US", "Renewable generation in the power sector"];
+  const load = (name: string) => name === "series.json"
+    ? Promise.resolve({ series: [{ id: off[0], label: off[1], shown: false }] }) : fromFixtures(name);
+  render(<TopicPage topic={TOPICS[path]} load={load} />);
+  expect(await screen.findByRole("status")).toHaveTextContent(`${off[1]} is not shown on this site at present.`);
+  expect(screen.queryAllByRole("group", { name: /edition, / })).toHaveLength(charts);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("without any forecast files the page says so", async () => {
   render(<TopicPage topic={TOPICS["/gas"]} load={() => Promise.reject(new Error("404"))} />);
   expect(screen.getByText("Loading the forecast data…")).toBeInTheDocument();

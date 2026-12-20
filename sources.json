@@ -162,6 +162,62 @@
       "publication_and_updates": "Use the release date in the archive. Preserve the edition, original workbook, source cell, units and report page.",
       "public_use": "Credit EIA and release date. Inspect table footnotes for externally licensed series or graphics before reusing those items.",
       "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "series": [
+        {
+          "id": "NGHHUUS",
+          "label": "Henry Hub natural gas spot price",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "BREPUUS",
+          "label": "Brent crude oil spot price",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "TSEOTWH",
+          "label": "Total US electricity generation",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "RTEPGEN_US",
+          "label": "Renewable generation in the power sector",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "NGWGPUS",
+          "label": "Working natural gas in storage, end of month",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "ELCOTWH",
+          "label": "US electricity consumption",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        }
+      ],
       "access": [
         {
           "role": "Discover and backfill",
@@ -187,6 +243,40 @@
       "publication_and_updates": "Values are provisional and can be revised. Never use them as outcomes or in forecast errors or accuracy.",
       "public_use": "Credit EIA. Do not use the EIA logo or imply endorsement.",
       "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "series": [
+        {
+          "id": "RNGWHHD",
+          "label": "Daily Henry Hub natural gas spot price",
+          "explorer_series": "NGHHUUS",
+          "credit": "Source: U.S. Energy Information Administration (EIA), daily values through {date}",
+          "show": true,
+          "download": false,
+          "quote": true,
+          "model": true,
+          "note": "EIA names Refinitiv as the source of its spot prices. Its reuse page allows its data with a dated credit but warns that licensed third-party material may need permission; no page settles this series by name. Shown with the dated credit (Karim, 2026-12-18)."
+        },
+        {
+          "id": "RBRTE",
+          "label": "Daily Brent crude oil spot price",
+          "explorer_series": "BREPUUS",
+          "credit": "Source: U.S. Energy Information Administration (EIA), daily values through {date}",
+          "show": true,
+          "download": false,
+          "quote": true,
+          "model": true,
+          "note": "EIA names Refinitiv as the source of its spot prices. Its reuse page allows its data with a dated credit but warns that licensed third-party material may need permission; no page settles this series by name. Shown with the dated credit (Karim, 2026-12-18)."
+        },
+        {
+          "id": "NW2_EPG0_SWO_R48_BCF",
+          "label": "Weekly working gas in storage, Lower 48 states",
+          "explorer_series": "NGWGPUS",
+          "credit": "Source: U.S. Energy Information Administration (EIA), weekly values through {date}",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        }
+      ],
       "access": [
         {
           "role": "API",
