@@ -6,6 +6,7 @@ import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { AccuracyPanel } from "../forecast/AccuracyPanel";
 import { asChartEdition, unitFormat } from "../forecast/display";
+import { editionPath } from "../forecast/explorerView";
 import { fetchForecastFile, type Load } from "../forecast/ForecastExplorerPage";
 import type { ForecastIndex, ForecastSeriesFile, SeriesEdition } from "../forecast/types";
 import type { Topic } from "./topics";
@@ -58,7 +59,6 @@ function SeriesChart({ file, edition }: Shown) {
   // Recent months only: from the January of the year before the edition. The Explorer has every year.
   const from = String(Number(edition.edition.slice(0, 4)) - 1);
   const to = edition.values[edition.values.length - 1].period.slice(0, 4);
-  const view = new URLSearchParams({ series: id, edition: edition.edition, from, to, ...(point ? { point } : {}) });
   const heading = `chart-${id}`;
   return (
     <section className="topic-chart" aria-labelledby={heading}>
@@ -80,7 +80,9 @@ function SeriesChart({ file, edition }: Shown) {
         Source: EIA, Short-Term Energy Outlook, <a href={edition.url}>{monthName(edition.edition)} edition</a>, released{" "}
         {dayName(edition.released_on)}. Monthly figures, {unit}.
       </p>
-      <a className="open-explorer" href={`/forecasts?${view}`}>Open {label} in the Forecast Explorer</a>
+      <a className="open-explorer" href={editionPath({ series: id, edition: edition.edition, from, to, point })}>
+        Open {label} in the Forecast Explorer
+      </a>
     </section>
   );
 }

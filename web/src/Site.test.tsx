@@ -93,6 +93,10 @@ test("one menu is open at a time, and a press elsewhere or choosing a page close
   expect(about).toHaveAttribute("aria-expanded", "true");
   await userEvent.click(screen.getByRole("heading", { level: 1 }));
   expect(about).toHaveAttribute("aria-expanded", "false");
+  // The empty part of the bar counts as elsewhere.
+  await userEvent.click(about);
+  await userEvent.click(navigation());
+  expect(about).toHaveAttribute("aria-expanded", "false");
   await userEvent.click(energy);
   await userEvent.click(within(navigation()).getByRole("link", { name: "Gas" }));
   expect(energy).toHaveAttribute("aria-expanded", "false");

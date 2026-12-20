@@ -17,30 +17,31 @@ function entries(tabs: Tab[]) {
 // closes what is open, the innermost first, and puts focus back on its button.
 export function SiteNav({ tabs, current }: { tabs: Tab[]; current?: Tab }) {
   const [open, setOpen] = useState(false);
-  const [group, setGroup] = useState<string | null>(null);
-  const menu = useRef<HTMLButtonElement>(null);
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const groupItem = useRef<HTMLLIElement>(null);
 
   useEffect(() => {
-    if (!open && !group) return;
+    if (!open && !openGroup) return;
     const outside = (event: Event, box: HTMLElement | null | undefined) => !box?.contains(event.target as Node);
     function key(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      if (group) {
+      if (openGroup) {
         groupItem.current?.querySelector("button")?.focus();
-        setGroup(null);
+        setOpenGroup(null);
       } else {
-        menu.current?.focus();
+        menuButton.current?.focus();
         setOpen(false);
       }
     }
     // Tab has moved the focus by the time its key is up. Focus leaving is not enough to go by: a tap moves it before
     // the click, and on a phone closing the menu then would move the tapped item from under the finger.
     function tabbed(event: KeyboardEvent) {
-      if (event.key === "Tab" && outside(event, groupItem.current)) setGroup(null);
+      if (event.key === "Tab" && outside(event, groupItem.current)) setOpenGroup(null);
     }
+    // For the same reason a press inside the phone's open list leaves the menu to the click.
     function press(event: PointerEvent) {
-      if (outside(event, groupItem.current?.closest("header"))) setGroup(null);
+      if (outside(event, open ? groupItem.current?.closest("header") : groupItem.current)) setOpenGroup(null);
     }
     document.addEventListener("keydown", key);
     document.addEventListener("keyup", tabbed);
@@ -50,11 +51,11 @@ export function SiteNav({ tabs, current }: { tabs: Tab[]; current?: Tab }) {
       document.removeEventListener("keyup", tabbed);
       document.removeEventListener("pointerdown", press);
     };
-  }, [open, group]);
+  }, [open, openGroup]);
 
   function close() {
     setOpen(false);
-    setGroup(null);
+    setOpenGroup(null);
   }
   const link = (tab: Tab) => (
     <li key={tab.path}>
@@ -66,19 +67,19 @@ export function SiteNav({ tabs, current }: { tabs: Tab[]; current?: Tab }) {
     <header className="site-nav">
       <a className="site-name" href="/">Energy and economics research</a>
       <nav aria-label="Site">
-        <button ref={menu} type="button" className="menu-button" aria-expanded={open} aria-controls="site-tabs"
+        <button ref={menuButton} type="button" className="menu-button" aria-expanded={open} aria-controls="site-tabs"
                 onClick={() => (open ? close() : setOpen(true))}>
           Menu
         </button>
         <ul id="site-tabs" className={open ? "open" : undefined}>
           {entries(tabs).map(({ group: name, tabs: pages }) => !name ? link(pages[0]) : (
-            <li key={name} ref={group === name ? groupItem : undefined} className="nav-group">
-              <button type="button" aria-expanded={group === name} aria-controls={`site-${name.toLowerCase()}`}
+            <li key={name} ref={openGroup === name ? groupItem : undefined} className="nav-group">
+              <button type="button" aria-expanded={openGroup === name} aria-controls={`site-${name.toLowerCase()}`}
                       aria-current={pages.some((tab) => tab === current) || undefined}
-                      onClick={() => setGroup(group === name ? null : name)}>
+                      onClick={() => setOpenGroup(openGroup === name ? null : name)}>
                 {name}
               </button>
-              <ul id={`site-${name.toLowerCase()}`} hidden={group !== name}>{pages.map(link)}</ul>
+              <ul id={`site-${name.toLowerCase()}`} hidden={openGroup !== name}>{pages.map(link)}</ul>
             </li>
           ))}
         </ul>

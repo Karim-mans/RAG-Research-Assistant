@@ -42,7 +42,7 @@ button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor:
 @media (min-width: 1180px) {
   .site-name { white-space: nowrap; }
   .nav-group > ul:not([hidden]) { position: absolute; top: 100%; left: 0; z-index: 5; display: block; min-width: 100%;
-                  padding: 8px; background: var(--panel); border: 1px solid var(--rule);
+                  padding: 8px; background: var(--panel); border: 1px solid var(--rule); border-radius: 2px;
                   box-shadow: 0 8px 16px rgb(0 0 0 / 0.12); }
   .nav-group:last-child > ul:not([hidden]) { left: auto; right: 0; } /* the last one would pass the screen's edge */
 }

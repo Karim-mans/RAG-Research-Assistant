@@ -80,7 +80,7 @@ Forecast and outcome are close in lightness, so they always differ in line style
 - Callouts: one per chart at most, a 1 px leader line and a 15 px semibold label, placed in clear space.
 - A legend sits under the chart as short line samples with words; where space allows, label lines in place instead.
 - Tooltip: a small `--panel` box with a `--rule` border and 2 px corners, beside the nearest point and never under the finger: month, value with unit, and the mark's name ("Forecast, Feb 2026 edition").
-- Interaction: hover or tap shows the nearest point's tooltip; click or Enter opens point details; arrow keys move between points of the line in focus; the chart has an `aria-label` naming the series and unit, and each point a label with month, value and kind.
+- Interaction: hover or tap shows the nearest point's tooltip; click or Enter opens point details (on Home and the topic pages it keeps the tooltip and the link to the Explorer opens at that month); arrow keys move between points of the line in focus; the chart has an `aria-label` naming the series and unit, and each point a label with month, value and kind.
 - Motion: only in answer to an action (revealing the outcome fades in); none under `prefers-reduced-motion`.
 
 ## Chart library: visx
