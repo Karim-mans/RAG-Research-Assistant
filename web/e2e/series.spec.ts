@@ -46,3 +46,25 @@ test("the daily prices carry EIA's dated credit, and the chart stays when they a
   await expect(chart(page, /Henry Hub/)).toBeVisible();
   await expect(page.getByText(/daily values through/)).toHaveCount(0);
 });
+
+test("an open Gas page drops the daily prices taken off the site, in every publication, and keeps its monthly chart", async ({ page, request }) => {
+  const daily = page.getByRole("img", { name: /^Daily values/ });
+  const { version } = await (await request.get("/api/forecasts/current.json")).json();
+  await page.goto("/gas");
+  await expect(daily).toBeVisible();
+  await site(request, "series/off/RNGWHHD");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText(/Daily Henry Hub natural gas spot price is not shown on this site at present/)).toBeVisible();
+  await expect(daily).toHaveCount(0);
+  await expect(chart(page, /Henry Hub/)).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Weekly values, Lower 48 states/ })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const now = await (await request.get("/api/forecasts/current.json")).json();
+  for (const each of [version, now.version]) {
+    expect((await request.get(`/api/forecasts/${each}/RNGWHHD.json`)).status()).toBe(404);
+  }
+  expect((await request.get(`/api/forecasts/${now.version}/NW2_EPG0_SWO_R48_BCF.json`)).status()).toBe(200);
+  await site(request, "series/on/RNGWHHD");
+  await page.reload();
+  await expect(daily).toBeVisible();
+});

@@ -1,13 +1,14 @@
 """The frontend's forecast fixture files: what the builder writes from a small made-up archive of four STEO editions.
 
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
-forecasts after it, a corrected history month, a series one edition lacks, daily and weekly latest observations and
-one reported Table 2 figure. Some editions list invented report passages (refs, page locators and links shaped
+forecasts after it, a corrected history month, a series one edition lacks, daily and weekly values from January 2025
+into April 2026 and one reported Table 2 figure. Some editions list invented report passages (refs, page locators and links shaped
 like the real ones); one edition of a series lists none, as before its report is searched. Rewrite the files after a format change with `python -m tests.forecast_fixtures`; a
 test fails while they differ from what the builder writes.
 """
 
 from contextlib import closing
+from datetime import date, timedelta
 import math
 from pathlib import Path
 import shutil
@@ -68,6 +69,29 @@ def value(code, edition, history_through, month):
     return round(actual(code, month) + level * lean * ahead, decimals)
 
 
+def observations():
+    """Daily prices on weekdays and storage each Friday: the level of the months around a day, with a ripple of its own.
+    April's, which no edition records, are the last."""
+    for code, route, frequency, step in (("NGHHUUS", "natural-gas/pri/fut", "daily", 1),
+                                         ("BREPUUS", "petroleum/pri/spt", "daily", 1),
+                                         ("NGWGPUS", "natural-gas/stor/wkly", "weekly", 7)):
+        level, swing, decimals = LEVELS[code]
+        peak = 31 if frequency == "weekly" else 15  # storage is an end-of-month figure, a price the month's average
+        day = date(2025, 1, 3)
+        while day < date(2026, 4, 1):
+            if day.weekday() < 5:
+                season = swing * math.cos(2 * math.pi * (day.timetuple().tm_yday - peak) / 365)
+                n = day.toordinal()
+                ripple = 0 if frequency == "weekly" else 0.05 * math.sin(n * 0.9) + 0.03 * math.sin(n * 0.23)
+                yield (code, day.isoformat(), frequency, round(level * (1 + season + ripple), min(decimals, 2)),
+                       f"{route}/data?frequency={frequency}")
+            day += timedelta(days=step)
+    yield "NGHHUUS", "2026-04-01", "daily", 3.12, "natural-gas/pri/fut/data?frequency=daily"
+    yield "NGHHUUS", "2026-04-02", "daily", 3.05, "natural-gas/pri/fut/data?frequency=daily"
+    yield "BREPUUS", "2026-04-01", "daily", 66.4, "petroleum/pri/spt/data?frequency=daily"
+    yield "NGWGPUS", "2026-04-03", "weekly", 1834.0, "natural-gas/stor/wkly/data?frequency=weekly"
+
+
 def workbook(edition, history_through):
     values = {code: [value(code, edition, history_through, m) for m in MONTHS] for code in LEVELS}
     if edition == "2026-02":
@@ -84,11 +108,8 @@ def fixture_archive(db):
         reader.ForecastValuesTests.save(saver, edition, released_on, workbook(edition, history_through))
     build_forecast_values(db)
     with db:
-        db.executemany("INSERT INTO latest_observations VALUES (?, ?, ?, ?, ?)", [
-            ("NGHHUUS", "2026-04-01", "daily", 3.12, "natural-gas/pri/fut/data?frequency=daily"),
-            ("NGHHUUS", "2026-04-02", "daily", 3.05, "natural-gas/pri/fut/data?frequency=daily"),
-            ("BREPUUS", "2026-04-01", "daily", 66.4, "petroleum/pri/spt/data?frequency=daily"),
-            ("NGWGPUS", "2026-04-03", "weekly", 1834.0, "natural-gas/stor/wkly/data?frequency=weekly")])
+        db.executemany("INSERT INTO latest_observations VALUES (?, ?, ?, ?, ?)", observations())
+        db.executemany("INSERT INTO observation_versions VALUES (?, ?, ?, ?, ?, '2026-04-08T03:10:00+00:00')", observations())
         db.execute("CREATE TABLE steo_assets (edition, released_on, kind, sha256, url, local_path, retrieved_at)")
         db.execute("CREATE TABLE steo_prices (edition, kind, sha256, series, unit, frequency, reference_period, "
                    "value, locator)")

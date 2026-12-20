@@ -198,6 +198,28 @@ test("a topic page's chart opens the same series and month in the Explorer", asy
   expect(new URL(page.url()).searchParams.get("point")).toBe("2026-04");
 });
 
+test("the Gas page runs daily prices up to the monthly forecast, or shows monthly values only", async ({ page }, info) => {
+  if (info.project.name === "phone") await page.setViewportSize({ width: 375, height: 812 });
+  await asVisitor(page, info, 19);
+  await page.goto("/gas");
+  const price = page.getByRole("region", { name: "Henry Hub natural gas spot price", exact: true });
+  await expect(price.getByRole("img", { name: /^Daily values/ })).toBeVisible();
+  await expect(price).toContainText("Newest daily value: $3.05 for 2 April 2026, published by EIA on or before 8 April 2026.");
+  await expect(price).toContainText("(EIA), daily values through 2 April 2026.");
+  await expect(page.getByRole("region", { name: /^Working natural gas/ })).toContainText("Weekly values, Lower 48 states");
+  // The four marks differ by more than colour: their line's thickness and dashes, or their direction.
+  const looks = await price.locator(".chart").evaluate((drawn) => ["path.daily", "path.history", "path.forecast", "line.edition-marker"].map((mark) => {
+    const style = getComputedStyle(drawn.querySelector(mark)!);
+    return `${style.strokeWidth} ${style.strokeDasharray}`;
+  }));
+  expect(new Set(looks).size).toBe(4);
+  await page.screenshot({ path: info.outputPath("gas.png"), fullPage: true });
+  await price.getByRole("checkbox", { name: "Monthly values only" }).check();
+  await expect(price.getByRole("img", { name: /^Daily values/ })).toHaveCount(0);
+  await expect(price.getByRole("button", { name: "April 2026: $3.62, forecast" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
 test("the chart prototype answers taps and the edition timeline", async ({ page }, info) => {
   await asVisitor(page, info, 6);
   await page.goto("/prototype/chart");

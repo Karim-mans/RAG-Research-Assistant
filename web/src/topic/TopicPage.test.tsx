@@ -9,6 +9,13 @@ import { TOPICS } from "./topics";
 const FILES = import.meta.glob("../forecast/fixtures/*.json", { eager: true, import: "default" });
 const fromFixtures = (name: string) => Promise.resolve(FILES[`../forecast/fixtures/${name}`]);
 
+// The notices a publication adds to them (scripts/deploy/permitted.py).
+const DAILY = { id: "RNGWHHD", label: "Daily Henry Hub natural gas spot price", explorer_series: "NGHHUUS", shown: true, download: false,
+  credit: "Source: U.S. Energy Information Administration (EIA), daily values through 2 April 2026" };
+const WEEKLY = { id: "NW2_EPG0_SWO_R48_BCF", label: "Weekly working gas in storage, Lower 48 states", explorer_series: "NGWGPUS", shown: true,
+  download: true, credit: "Source: U.S. Energy Information Administration (EIA), weekly values through 3 April 2026" };
+const published = (...series: object[]) => (name: string) => name === "series.json" ? Promise.resolve({ series }) : fromFixtures(name);
+
 const HENRY_HUB = "Henry Hub natural gas spot price";
 const STORAGE = "Working natural gas in storage, end of month";
 
@@ -36,6 +43,56 @@ test("a chart credits EIA with the edition's date and opens the same view in the
   expect(explorer).toHaveAttribute("href", "/forecasts?series=NGHHUUS&edition=2026-04&from=2025&to=2027");
   await userEvent.click(within(price).getByRole("button", { name: "April 2026: $3.62, forecast" }));
   expect(explorer).toHaveAttribute("href", "/forecasts?series=NGHHUUS&edition=2026-04&from=2025&to=2027&point=2026-04");
+});
+
+test("daily prices run beside the monthly forecast, with their dates and EIA's credit, and nothing to download", async () => {
+  render(<TopicPage topic={TOPICS["/gas"]} load={published(DAILY, WEEKLY)} />);
+  const price = await screen.findByRole("region", { name: HENRY_HUB });
+  expect(within(price).getByRole("img", { name: "Daily values, 3 January 2025 to 2 April 2026" })).toBeInTheDocument();
+  expect(within(price).getAllByRole("listitem").map((mark) => mark.textContent))
+    .toEqual(["Daily values", "Completed months", "EIA’s monthly forecast", "Forecast published"]);
+  expect(price).toHaveTextContent("Newest daily value: $3.05 for 2 April 2026, published by EIA on or before 8 April 2026.");
+  expect(price).toHaveTextContent(DAILY.credit);
+  expect(price).toHaveTextContent("Published 7 April 2026"); // the marker on the chart
+  expect(price.querySelector("[download]")).toBeNull();
+  expect(within(price).queryByText(/download/i)).toBeNull();
+});
+
+test("weekly storage is labelled as the Lower 48, apart from the outlook's US total", async () => {
+  render(<TopicPage topic={TOPICS["/gas"]} load={published(DAILY, WEEKLY)} />);
+  const storage = await screen.findByRole("region", { name: STORAGE });
+  expect(within(storage).getByRole("img", { name: "Weekly values, Lower 48 states, 3 January 2025 to 3 April 2026" })).toBeInTheDocument();
+  expect(within(storage).getAllByRole("listitem").map((mark) => mark.textContent))
+    .toEqual(["Weekly values, Lower 48 states", "Completed months, US total", "EIA’s monthly forecast, US total", "Forecast published"]);
+  expect(storage).toHaveTextContent("Newest weekly value, Lower 48 states: 1,834 Bcf for 3 April 2026");
+  expect(storage).toHaveTextContent("EIA’s weekly storage covers the Lower 48 states; the outlook’s end-of-month figure is the US total");
+});
+
+test("a chart can show monthly values only", async () => {
+  render(<TopicPage topic={TOPICS["/gas"]} load={published(DAILY, WEEKLY)} />);
+  const price = await screen.findByRole("region", { name: HENRY_HUB });
+  await userEvent.click(within(price).getByRole("checkbox", { name: "Monthly values only" }));
+  expect(within(price).queryByRole("img", { name: /^Daily values/ })).toBeNull();
+  expect(price).not.toHaveTextContent(/daily value/i);
+  expect(within(price).getByRole("button", { name: "April 2026: $3.62, forecast" })).toBeInTheDocument();
+  // The other chart keeps its weekly line.
+  expect(screen.getByRole("img", { name: /^Weekly values/ })).toBeInTheDocument();
+});
+
+test.each([
+  ["were taken off the site", published({ ...DAILY, shown: false, credit: null }, WEEKLY), `${DAILY.label} is not shown on this site at present.`],
+  ["have no credit to show beside them", published({ ...DAILY, credit: null }, WEEKLY), null],
+  ["have no file", (name: string) => name === "RNGWHHD.json" ? Promise.reject(new Error("404")) : published(DAILY, WEEKLY)(name), null],
+])("the page works without daily prices that %s", async (_why, load, said) => {
+  render(<TopicPage topic={TOPICS["/gas"]} load={load} />);
+  const price = await screen.findByRole("region", { name: HENRY_HUB });
+  expect(within(price).getByRole("button", { name: "April 2026: $3.62, forecast" })).toBeInTheDocument();
+  expect(within(price).queryByRole("img")).toBeNull();
+  expect(within(price).queryByRole("checkbox")).toBeNull();
+  expect(price).not.toHaveTextContent("Newest daily value");
+  expect(within(price).queryAllByRole("status").map((each) => each.textContent)).toEqual(said ? [said] : []);
+  expect(screen.getByRole("img", { name: /^Weekly values/ })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("only Electricity carries the note that its figures are not the live grid", async () => {

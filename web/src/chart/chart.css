@@ -11,6 +11,7 @@
 .ledger .earlier { fill: none; stroke: var(--earlier); stroke-width: 1.4; }
 .ledger .outcome { fill: none; stroke: var(--outcome); stroke-width: 3; }
 .ledger .observed { fill: none; stroke: var(--observed); stroke-width: 2; }
+.ledger .daily { fill: none; stroke: var(--observed); stroke-width: 1; stroke-linejoin: round; }
 .ledger .edition-marker { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 4; }
 .chart .edition-label { fill: var(--ink); font-size: 13px; font-weight: 600; }
 /* Labels drawn over the lines keep a halo in the page colour so the lines never run through the words. */
