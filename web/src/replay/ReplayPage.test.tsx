@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ForecastSeriesFile } from "../forecast/types";
 import type { Load } from "../publication";
@@ -23,6 +23,7 @@ async function open(search = "", load = invented()) {
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const step = () => screen.getByRole("status", { name: "Current step" });
 const reached = () => within(screen.getByRole("list", { name: "Steps so far" })).getAllByRole("listitem");
+// The page writes its address in an effect, which can run a moment after a load-driven render is on the screen.
 const address = () => Object.fromEntries(new URLSearchParams(location.search));
 
 beforeEach(() => history.replaceState(null, "", "/replay"));
@@ -34,7 +35,7 @@ test("opens on Brent for October 2026 at its first step", async () => {
   expect(screen.getByLabelText("Month")).toHaveDisplayValue("October 2026");
   expect(within(screen.getByLabelText("Series")).getAllByRole("option")).toHaveLength(2);
   expect(step()).toHaveTextContent(/^January 2026 edition: \$\d+\.\d\d$/);
-  expect(address()).toEqual({ series: "BREPUUS", month: "2026-10", step: "2026-01", view: "normal" });
+  await waitFor(() => expect(address()).toEqual({ series: "BREPUUS", month: "2026-10", step: "2026-01", view: "normal" }));
 });
 
 test("at every step nothing published later is on the page, in any text, label or attribute", async () => {
@@ -151,7 +152,7 @@ test("a shared address opens the same step, and reveals only if it says so", asy
   await open("?series=BREPUUS&month=2026-03&step=2025-11&reveal=1");
   expect(reached()).toHaveLength(2);
   expect(document.body).not.toHaveTextContent("124.77");
-  expect(address()).toEqual({ series: "BREPUUS", month: MONTH, step: "2025-11", view: "normal" });
+  await waitFor(() => expect(address()).toEqual({ series: "BREPUUS", month: MONTH, step: "2025-11", view: "normal" }));
 });
 
 test("an address for a series that is not offered, or names none, opens the default at its first step, hidden", async () => {
@@ -159,7 +160,7 @@ test("an address for a series that is not offered, or names none, opens the defa
     const { unmount } = await open(`?${series}month=2026-03&step=2026-02&reveal=1`);
     expect(reached()).toHaveLength(1);
     expect(document.body).not.toHaveTextContent("124.77");
-    expect(address()).toEqual({ series: "BREPUUS", month: MONTH, step: "2025-10", view: "normal" });
+    await waitFor(() => expect(address()).toEqual({ series: "BREPUUS", month: MONTH, step: "2025-10", view: "normal" }));
     unmount();
   }
 });
@@ -193,7 +194,7 @@ test("another month or series starts at the first step, hidden", async () => {
   await userEvent.click(button("Next"));
   await userEvent.selectOptions(screen.getByLabelText("Series"), "Henry Hub natural gas spot price");
   await screen.findByRole("heading", { level: 2 });
-  expect(address()).toEqual({ series: "NGHHUUS", month: MONTH, step: "2025-10", view: "normal" });
+  await waitFor(() => expect(address()).toEqual({ series: "NGHHUUS", month: MONTH, step: "2025-10", view: "normal" }));
 });
 
 test("the steps work from the keyboard, and a button that can do no more keeps the focus", async () => {
