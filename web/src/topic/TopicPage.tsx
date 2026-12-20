@@ -13,6 +13,7 @@ import { OBSERVATION_SCOPE } from "../forecast/observations";
 import type { ForecastIndex, ForecastSeriesFile, ObservationFile, SeriesEdition } from "../forecast/types";
 import { usePublication, type Load } from "../publication";
 import { replayLink } from "../replay/replay";
+import { Headlines } from "./Headlines";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 
@@ -69,7 +70,8 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   if (!read) return <TopicLayout topic={topic} charts={<p className="loading">Loading the forecast data…</p>} />;
   const { shown, off } = read;
   if (!shown.length && !off.length) return (
-    <TopicLayout topic={topic} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>} />
+    <TopicLayout topic={topic} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>}
+      headlines={<Headlines />} />
   );
   return (
     <TopicLayout
@@ -80,6 +82,7 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
         {shown.length + off.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
       </>}
       accuracy={shown.map(({ file }) => <SeriesAccuracy key={file.series.id} file={file} />)}
+      headlines={<Headlines />}
     />
   );
 }

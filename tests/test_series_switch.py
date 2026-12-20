@@ -21,6 +21,7 @@ from scripts.forecasts.series import SERIES
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.sources.permissions import DECISIONS, permissions
 from scripts.sources.registry import REGISTRY
+from tests.test_withheld_text import registry_with_another_publishers_series
 
 FIXTURES = Path(__file__).resolve().parents[1] / "web" / "src" / "forecast" / "fixtures"
 # Values put into the bundles that no other series holds: two daily Henry Hub prices, and a monthly forecast of it.
@@ -195,6 +196,7 @@ class ItHoldsTests(SeriesCase):
         self.run_command("rollback")
         self.assertEqual(json.loads(self.published()["documents.json"])["from"], "one")
         self.assertEqual(self.everywhere(DAILY[0]), [])
+        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo"})  # for the Assistant
 
     def test_each_daily_oil_price_leaves_every_publication_alone_and_a_rollback_does_not_bring_it_back(self):
         for daily, outlook, other in (("RBRTE", "BREPUUS", "RWTC"), ("RWTC", "WTIPUUS", "RBRTE")):
@@ -242,6 +244,7 @@ class ItHoldsTests(SeriesCase):
         shutil.rmtree(self.public)
         self.run_command("publish")  # every start of the server, so every deploy and restart
         self.assertEqual(self.everywhere(DAILY[0]), [])
+        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo"})
 
     def test_a_decision_that_cannot_be_read_counts_as_off_for_every_series(self):
         for damaged in ("", "{", "[]", "{}", '{"off": ["RNGWHHD"]}', '{"off": null}'):
@@ -318,10 +321,40 @@ class RegistryTests(SeriesCase):
         self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
         self.assertIn("NGHHUUS.json", self.published())
 
-    def test_a_card_offers_no_investigation_of_a_series_the_model_may_not_be_given(self):
+    def offered(self):
+        """Which cards offer an investigation or link a prepared explanation."""
+        return [(card["series_id"], card["investigation"] is not None, card.get("explanation_ref"))
+                for card in json.loads(self.published()["cards.json"])["cards"]]
+
+    def test_no_card_offers_an_investigation_or_explanation_while_a_series_may_not_be_given_to_the_model(self):
+        path = self.root / "bundles/two/forecasts/cards.json"
+        cards = json.loads(path.read_text())
+        path.write_text(json.dumps({**cards, "cards": [{**card, "explanation_ref": "saved"} for card in cards["cards"]]}))
+        self.run_command("publish")
+        before = self.offered()
+        self.assertTrue(all(investigation and ref for _, investigation, ref in before))
         self.run_command("publish", registry=self.registry(lambda e: {**e, "model": e["id"] != "NGHHUUS"}))
-        for card in json.loads(self.published()["cards.json"])["cards"]:
-            self.assertEqual(card["investigation"] is None, card["series_id"] == "NGHHUUS")
+        # Its numbers may still be shown, so its card stays, as every other series' does.
+        self.assertEqual(self.offered(), [(series, False, None) for series, _, _ in before])
+        self.run_command("series", "off", "BREPUUS")
+        # WTI's cards take the places of Brent's, which shared them.
+        offered = self.offered()
+        self.assertEqual(sorted(series for series, _, _ in offered),
+                         sorted("WTIPUUS" if series == "BREPUUS" else series for series, _, _ in before))
+        self.assertTrue(all((investigation, ref) == (False, None) for _, investigation, ref in offered))
+        self.run_command("series", "on", "BREPUUS")
+        self.assertEqual(self.offered(), before)
+
+    def test_another_publishers_series_leaves_eias_report_text_and_the_investigations_whether_it_is_on_or_off(self):
+        before = self.published()
+        registry = registry_with_another_publishers_series(self.root)
+        for arguments in (["publish"], ["series", "off", "UK_FORECAST"]):
+            self.run_command(*arguments, registry=registry)
+            files = self.published()
+            for name in ("report_2026_04.json", "documents.json", "cards.json"):
+                self.assertEqual(files[name], before[name], (arguments, name))
+        self.run_command("series", "off", "RNGWHHD", registry=registry)
+        self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
 
     def test_the_daily_prices_carry_the_dated_credit_and_the_registry_names_refinitiv(self):
         self.assertEqual(self.notice("RNGWHHD"), {

@@ -26,7 +26,7 @@ class SearchFilters:
 
     A reference month is the period an edition reports on, such as the month of a CPI bulletin or of an outlook
     edition, which differs from the day it was published. Only editions tagged at export have one. Snapshots limit a
-    search to those documents, such as one edition's report without its workbook.
+    search to those documents, such as one edition's report without its workbook. Publishers in `without` are left out.
     """
 
     source_id: str | None = None
@@ -34,6 +34,7 @@ class SearchFilters:
     published_through: str | None = None
     reference_months: tuple[str, ...] = ()
     snapshots: tuple[int, ...] = ()
+    without: frozenset[str] = frozenset()
 
     def __post_init__(self):
         for value in (self.published_from, self.published_through):
@@ -57,16 +58,20 @@ class SearchFilters:
         if self.snapshots:
             conditions.append("snapshot_id IN (SELECT value FROM json_each(?))")
             values.append(json.dumps(self.snapshots))
+        if self.without:
+            conditions.append("source_id NOT IN (SELECT value FROM json_each(?))")
+            values.append(json.dumps(sorted(self.without)))
         if not conditions:
             return None
         sql = "SELECT snapshot_id FROM releases WHERE " + " AND ".join(conditions)
         return [row[0] for row in db.execute(sql, values)]
 
 
-def has_reference_months(db, source_id=None):
-    """Whether any edition, of this publisher if given, is tagged with the month it reports on."""
+def has_reference_months(db, source_id=None, without=frozenset()):
+    """Whether any edition, of this publisher if given and of none in `without`, is tagged with the month it reports on."""
     return bool(db.execute("SELECT 1 FROM releases WHERE reference_period IS NOT NULL AND (? IS NULL OR source_id = ?) "
-                           "LIMIT 1", (source_id, source_id)).fetchone())
+                           "AND source_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1",
+                           (source_id, source_id, json.dumps(sorted(without)))).fetchone())
 
 
 def latest_reference_months(db, as_of, publishers=None):

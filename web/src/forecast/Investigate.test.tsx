@@ -219,6 +219,16 @@ test("older servers leave point details available without a dead button", async 
   expect(screen.queryByText("Investigate this change")).toBeNull();
 });
 
+test("while a data series is off the point keeps its figures and says why there is no investigation", async () => {
+  const message = "Investigations are paused while a data series is not shown on this site.";
+  const request = open("point=2026-04", true, false, series, null,
+    url => url === "/api/investigations" ? Response.json({ available: false, message }) : undefined);
+  expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+  expect(screen.getByRole("region", { name: "Point details" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
+  expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+});
+
 test("a terminal failure removes the resume shortcut", async () => {
   open("point=2026-04", true, true);
   await userEvent.click(await screen.findByRole("button", { name: "Investigate this change" }));

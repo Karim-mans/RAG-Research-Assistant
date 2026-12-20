@@ -7,3 +7,16 @@
 .topic-chart a { color: var(--forecast); text-underline-offset: 3px; }
 .topic-chart .credit a { padding-block: 12px; } /* a 44 px target without stretching its line */
 .topic-chart .open-explorer { display: inline-flex; align-items: center; min-height: 44px; margin-right: 24px; font-weight: 600; }
+/* Other outlets' headlines: ruled rows on the page's own ground, with no panel, so they do not pass for checked content. */
+.topic .outside { margin-top: 48px; padding-top: 24px; border-top: 3px double var(--rule); font-size: 14px; color: var(--soft); }
+.topic .outside h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+.topic .outside small { font-size: inherit; overflow-wrap: anywhere; }
+.topic .outside .section-date { margin: 0 0 8px; }
+.topic .outside ul { margin: 0 0 12px; padding: 0; list-style: none; }
+.topic .outside li { display: grid; grid-template-columns: 7em minmax(0, 1fr) auto; align-items: center; column-gap: 16px;
+                     border-top: 1px solid var(--rule); }
+.topic .outside a { display: flex; align-items: center; min-height: 44px; color: var(--ink); text-underline-offset: 3px;
+                    overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .topic .outside li { grid-template-columns: minmax(0, 1fr); padding: 8px 0; }
+}

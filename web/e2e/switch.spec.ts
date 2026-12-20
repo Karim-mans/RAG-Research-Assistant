@@ -1,7 +1,8 @@
 // Pages that are open while the nightly run switches the data, while it is rolled back, or after their version was removed.
 // The fake site (tests/fake_site.py) publishes as the server does; every name and date of its second publication says "next
 // publication" or May, so a page that mixed two publications would show it.
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page, type Request } from "@playwright/test";
+import { test } from "./visitor";
 
 const NEXT = /next publication/;
 
@@ -9,16 +10,32 @@ async function site(request: APIRequestContext, action: string) {
   expect((await request.post(`/api/fake/${action}`)).ok()).toBe(true);
 }
 
-/** What goes wrong on the page, and the versions it takes its files from. */
+/** What goes wrong on the page, and the versions that its latest page load takes its files from.
+ *
+ * Each answer counts for the page load that asked for it: an answer to the load before a reload can arrive after the
+ * reload has begun, and is no file of the new page. A load begins with the main frame's navigation request, so a
+ * change of address inside the page (history.pushState) stays in the same load. */
 function watch(page: Page) {
-  const seen = { problems: [] as string[], versions: new Set<string>() };
+  const loads: Set<string>[] = [new Set()];
+  const askedIn = new WeakMap<Request, Set<string>>();
+  const seen = {
+    problems: [] as string[],
+    get versions() { return loads[loads.length - 1]; },
+  };
   page.on("pageerror", error => seen.problems.push(error.message));
+  page.on("request", request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads.push(new Set());
+    askedIn.set(request, loads[loads.length - 1]);
+  });
   page.on("response", response => {
     const version = new URL(response.url()).pathname.match(/^\/api\/forecasts\/([^/]+)\//)?.[1];
-    if (version && response.ok()) seen.versions.add(version);
+    if (version && response.ok()) askedIn.get(response.request())?.add(version);
   });
   return seen;
 }
+
+/** The page load's versions, named when there is more than one. */
+const oneVersion = (versions: Set<string>) => expect([...versions]).toHaveLength(1);
 
 const chart = (page: Page, name: RegExp) => page.getByRole("group", { name });
 /** The line under New documents that says when the section last changed. */
@@ -54,7 +71,7 @@ test("a page opened before a switch changes series and edition in its own public
   await expect(chart(page, /^February 2026 edition, Brent/)).toBeVisible();
   await expect(page.getByRole("main")).not.toContainText(NEXT);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  expect(seen.versions.size).toBe(1);
+  oneVersion(seen.versions);
   await page.reload();
   await expect(chart(page, /^February 2026 edition, Brent.*next publication/)).toBeVisible();
   expect(seen.problems).toEqual([]);
@@ -70,7 +87,7 @@ test("files requested while the pointer changes all come from one publication", 
   await expect(documentsDate(page)).toContainText("Last change 8 April 2026");
   await expect(page.locator(".move").first()).toBeVisible();
   await expect(page.locator("#moves")).not.toContainText(NEXT);
-  expect(seen.versions.size).toBe(1);
+  oneVersion(seen.versions);
   await page.unroute("**/api/forecasts/*/documents.json");
 
   // And over and over, with the pointer moving all the time.
@@ -78,14 +95,13 @@ test("files requested while the pointer changes all come from one publication", 
   const moves = (async () => { while (moving) { await site(request, "switch/fixture"); await site(request, "switch/next"); } })();
   try {
     for (let visit = 0; visit < 8; visit++) {
-      seen.versions.clear();
       await page.reload();
       await expect(documentsDate(page)).toContainText("Last change");
       await expect(page.locator(".move").first()).toBeVisible();
       const changed = await documentsDate(page).innerText();
       const headlines = await page.locator(".move h3").allInnerTexts();
       expect(new Set(headlines.map(headline => NEXT.test(headline)))).toEqual(new Set([/Last change 8 May/.test(changed)]));
-      expect(seen.versions.size).toBe(1);
+      oneVersion(seen.versions);
       await expect(page.getByRole("alert")).toHaveCount(0);
     }
   } finally {
@@ -111,7 +127,7 @@ test("pages open through a rollback keep their publication, and a new page shows
   await chooseBrent(page);
   await expect(chart(page, /Brent.*next publication/)).toBeVisible();
   for (const { versions, problems } of seen) {
-    expect(versions.size).toBe(1);
+    oneVersion(versions);
     expect(problems).toEqual([]);
   }
   await page.reload();
