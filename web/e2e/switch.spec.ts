@@ -1,7 +1,8 @@
 // Pages that are open while the nightly run switches the data, while it is rolled back, or after their version was removed.
 // The fake site (tests/fake_site.py) publishes as the server does; every name and date of its second publication says "next
 // publication" or May, so a page that mixed two publications would show it.
-import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
+import { expect, type APIRequestContext, type Page, type Request } from "@playwright/test";
+import { test } from "./visitor";
 
 const NEXT = /next publication/;
 
