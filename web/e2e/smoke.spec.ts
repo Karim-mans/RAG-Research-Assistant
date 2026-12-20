@@ -183,7 +183,7 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   await asVisitor(page, info, 7);
   await page.goto("/forecasts");
   await expect(page.getByRole("group", { name: "April 2026 edition, Henry Hub natural gas spot price, dollars per million Btu" })).toBeVisible();
-  await expect(page.getByText(/^Data built 8 April 2026, 03:30 UTC, from the April 2026 edition/)).toBeVisible();
+  await expect(page.getByText(/^Newest data from the April 2026 edition/)).toBeVisible();
   await page.getByLabel("Series").selectOption({ label: "Working natural gas in storage, end of month" });
   await expect(page.getByRole("group", { name: /Working natural gas in storage/ })).toBeVisible();
   await page.getByText("Compare with other editions").click();

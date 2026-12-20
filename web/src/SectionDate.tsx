@@ -1,0 +1,57 @@
+// When a section last changed, when its sources were last checked, and how the last nightly run went for it. Each section
+// has its own: a monthly outlook and tonight's documents have no date in common.
+import { dayName } from "./chart/model";
+import { useFile, usePublication } from "./publication";
+
+/** A section's name in both files (SECTIONS in scripts/daily/sections.py). */
+type SectionName = "explorer" | "forecast_changes" | "new_documents";
+
+// The publication's own dates, which a rollback brings back with the data.
+type ChangeDates = { format: string; changed: Record<string, string | null> };
+
+// Written at the end of every nightly run, whatever its result, and moved by no rollback.
+type Status = { format: string; sections: Record<string, Run> };
+type Run = { state: string; checked_at: string | null; changed_at: string | null };
+
+const STATES: Record<string, [label: string, note?: string]> = {
+  updated: ["Updated"],
+  nothing_new: ["Nothing new"],
+  partly_updated: ["Partly updated", "Some of its sources could not be checked."],
+  failed: ["Update failed", "This is the last good version."],
+  late: ["Late", "Its sources have not been checked for more than 36 hours."],
+  earlier: ["Earlier version"],
+};
+
+// One missed night plus a margin. A run that is killed writes nothing, so only its silence tells.
+const LATE_MS = 36 * 3600 * 1000;
+
+function state({ state, checked_at, changed_at }: Run, changed: string | null) {
+  if (checked_at && Date.now() - Date.parse(checked_at) > LATE_MS) return "late";
+  // The last run served something newer than what this page was given: it was rolled back since.
+  if (changed && changed_at && changed < changed_at) return "earlier";
+  return state;
+}
+
+/** `built` is the date of the section's own file, for a publication from before there were change dates. */
+export function SectionDate({ section, built }: { section: SectionName; built: string | null }) {
+  const publication = usePublication();
+  const dates = useFile<ChangeDates>(publication.load, "sections.json");
+  const status = useFile<Status>(publication.status, "status.json");
+  const settled = [dates, status].every(({ data, error }) => data !== undefined || error !== undefined);
+  // The line keeps its place while it loads, so nothing below it moves.
+  if (!settled) return <p className="section-date" aria-hidden="true">&nbsp;</p>;
+  const changed = dates.data?.changed?.[section] ?? built;
+  const run = status.data?.sections?.[section];
+  const [label, note] = (run && STATES[state(run, changed)]) ?? [];
+  const facts = [
+    changed && `Last change ${dayName(changed.slice(0, 10))}`,
+    run?.checked_at && `Last checked ${dayName(run.checked_at.slice(0, 10))}, ${run.checked_at.slice(11, 16)} UTC`,
+  ].filter(Boolean).join(" · ");
+  return (
+    <p className="section-date">
+      {label && <><strong>{label}</strong>{" "}</>}
+      {note && note + " "}
+      {facts}
+    </p>
+  );
+}

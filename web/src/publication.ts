@@ -4,6 +4,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 const FILES = "/api/forecasts/";
+// How the last nightly run went for each section (SectionDate.tsx): beside the publications, so in none of them.
+const STATUS = "/api/status.json";
 
 /** Reads one data file by name. */
 export type Load = (name: string) => Promise<unknown>;
@@ -11,7 +13,7 @@ export type Load = (name: string) => Promise<unknown>;
 /** Thrown when the publication holds no such file: an older bundle lacks some. */
 export class NotPublished extends Error {}
 
-type Publication = { load: Load; has: (name: string) => Promise<boolean> };
+type Publication = { load: Load; status: Load; has: (name: string) => Promise<boolean> };
 
 let current = publication();
 const pages = new Set<() => void>();
@@ -39,6 +41,7 @@ async function readPointer(): Promise<string | null> {
 
 function publication(): Publication {
   let opened: Promise<string | null> | undefined;
+  let status: Promise<unknown> | undefined;
 
   /** The file's response, or null if this version has no such file. */
   async function read(name: string, init?: RequestInit): Promise<Response | null> {
@@ -62,6 +65,11 @@ function publication(): Publication {
       if (!response.ok) throw new Error(`${name}: ${response.status}`);
       return response.json();
     },
+    /** Read once for the page, however many sections it has. */
+    status: () => status ??= fetch(STATUS).then(response => {
+      if (!response.ok) throw new Error(`The status could not be read: ${response.status}`);
+      return response.json();
+    }),
     has: async name => (await read(name, { method: "HEAD" }))?.ok ?? false,
   };
   return self;
