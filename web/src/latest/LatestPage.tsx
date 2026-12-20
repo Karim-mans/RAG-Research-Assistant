@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { useInvestigations, type Investigations } from "../forecast/investigations";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Value, YearlyChange } from "../forecast/types";
+import { NotPublished, useFile, usePublication } from "../publication";
 import { Explanation } from "./Explanation";
 import "./latest.css";
 
@@ -25,22 +26,11 @@ type Documents = { collected_on: string; publishers: {
   id: string; publisher: string; credit: string; documents: Document[];
 }[] };
 
-function useFeed<T>(name: string, format: string, list: string, date: string) {
-  const [feed, setFeed] = useState<{ data: T } | "loading" | "missing" | "failed">("loading");
-  useEffect(() => {
-    const controller = new AbortController();
-    async function read() {
-      const response = await fetch("/api/forecasts/" + name, { signal: controller.signal });
-      if (response.status === 404) return setFeed("missing");
-      if (!response.ok) return setFeed("failed");
-      const data = await response.json();
-      if (data?.format !== format || !Array.isArray(data[list]) || typeof data[date] !== "string") return setFeed("failed");
-      setFeed({ data });
-    }
-    read().catch(() => { if (!controller.signal.aborted) setFeed("failed"); });
-    return () => controller.abort();
-  }, [name, format, list, date]);
-  return feed;
+function useFeed<T extends object>(name: string, format: string, list: keyof T, date: keyof T): { data: T } | "loading" | "missing" | "failed" {
+  const { data, error } = useFile<T & { format?: string }>(usePublication().load, name);
+  if (error) return error instanceof NotPublished ? "missing" : "failed";
+  if (data === undefined) return "loading";
+  return data?.format === format && Array.isArray(data[list]) && typeof data[date] === "string" ? { data } : "failed";
 }
 
 /** The number cards, biggest change first. Home shows the first few of the same feed. */

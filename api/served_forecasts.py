@@ -12,7 +12,6 @@ check needs, a small fraction of the file.
 """
 
 import json
-from pathlib import Path
 import threading
 
 from scripts.forecasts.investigation import NotInvestigable
@@ -28,8 +27,8 @@ class Outdated(Exception):
 
 
 class ServedForecasts:
-    def __init__(self, directory: Path | None):
-        self.directory = directory
+    def __init__(self, directory):
+        self.directory = directory  # a function giving the folder served now, or None
         self.lock = threading.Lock()
         self.kept = {}  # series file name -> (its size and modification time, its summary)
 
@@ -52,13 +51,15 @@ class ServedForecasts:
                 raise Outdated(OUTDATED)
 
     def summary(self, series_id):
-        if self.directory is None:
+        # One version for both files, whatever is published between reading them.
+        directory = self.directory()
+        if not directory:
             raise NotInvestigable(NOT_SERVED)
         try:
-            index = json.loads((self.directory / "index.json").read_text(encoding="utf-8"))
+            index = json.loads((directory / "index.json").read_text(encoding="utf-8"))
             name = next(entry["file"] for entry in index["series"] if entry["id"] == series_id)
-            path = self.directory / name
-            if path.parent != self.directory:
+            path = directory / name
+            if path.parent != directory:
                 raise ValueError(name)
             stat = path.stat()
             stamp = (stat.st_ino, stat.st_size, stat.st_mtime_ns)

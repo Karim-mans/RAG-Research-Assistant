@@ -20,6 +20,7 @@ const answer = { id: "saved", claims: [{ statement: "Demand rose.", citations: [
 // The site's API as Home reads it. `cards` is the Latest changes feed, already in its own order, biggest first.
 function openHome(cards: object[] | number) {
   const request = vi.fn(async (url: string, _options?: RequestInit) => {
+    if (url.endsWith("/current.json")) return Response.json({ version: "one" });
     if (url.endsWith("/cards.json")) return typeof cards === "number" ? new Response(null, { status: cards }) :
       Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards });
     if (url === "/api/investigations") return Response.json({ available: true });

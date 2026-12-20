@@ -27,7 +27,8 @@ test("every page has the navigation with the finished pages, in order, and the c
 
 test("the forecast link appears when this bundle has forecast files", async () => {
   vi.stubGlobal("fetch", (url: string, options?: RequestInit) =>
-    url === "/api/forecasts/index.json" && options?.method === "HEAD"
+    url === "/api/forecasts/current.json" ? Promise.resolve(Response.json({ version: "one" })) :
+    url === "/api/forecasts/one/index.json" && options?.method === "HEAD"
       ? Promise.resolve({ ok: true }) : new Promise(() => {}));
   render(<Site path="/forecasts" />);
   expect(await within(navigation()).findByRole("link", { name: "Forecast Explorer" }))
@@ -95,7 +96,7 @@ test("a path with no page shows the Research Assistant", () => {
 });
 
 test("documents alone enable Latest changes without enabling an empty Explorer", async () => {
-  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/documents.json")
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/current.json") ? Response.json({ version: "one" }) : url.endsWith("/documents.json")
     ? Response.json({format: "new-documents/1", collected_on: "2026-04-08", publishers: []})
     : new Response(null, { status: 404 }));
   render(<Site path="/latest" />);

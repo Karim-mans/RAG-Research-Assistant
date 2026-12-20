@@ -40,7 +40,6 @@ from langsmith import tracing_context
 from pydantic import BaseModel, StringConstraints
 
 from scripts.deploy.bundle import served_index
-from scripts.deploy.publish import FORECASTS
 from scripts.forecasts.investigation import KINDS, Change, NotInvestigable, prepare
 from scripts.gateway import metering
 from scripts.rag_assistant.graph import pipeline
@@ -61,7 +60,7 @@ from .limits import INVESTIGATIONS_PER_MINUTE, LOOKUPS_PER_MINUTE, MCP_CALLS, Da
 from .mcp import McpEndpoint, Refused, archive_reading, archive_search, publisher_list
 from .progress import Channel, Progress
 from .provider import failure_kind
-from .forecasts import forecast_freshness, mount_forecasts
+from .forecasts import PublishedFiles, forecast_freshness, mount_forecasts
 from .served_forecasts import Outdated, ServedForecasts
 from .sources import source_list
 from .spend import SpendCap, spend_meter
@@ -187,9 +186,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     lookup_minute = MinuteLimit(LOOKUPS_PER_MINUTE)
     # The Explorer files the visitor sees, which every investigation must match (api/served_forecasts.py): the
     # published ones, else those beside the index.
-    forecast_dir = None
+    published = None
     if settings.bundle_root and "eia_steo" in index.publishers:
-        forecast_dir = (settings.public_dir or index.chroma.parent) / FORECASTS
+        published = PublishedFiles(settings.public_dir, index.chroma.parent)
+    forecast_dir = published.directory if published else lambda: None
     served_forecasts = ServedForecasts(forecast_dir)
     mcp_daily = DailyLimit(settings.event_store, settings.mcp_per_day, today, table=MCP_CALLS)
     mcp_endpoint = McpEndpoint(lambda *request: mcp_search_once()(*request), lambda: publisher_list(mcp_index),
@@ -364,7 +364,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.get("/api/investigations")
     def investigations():
         """Whether a forecast change can be investigated here, which the pages ask before they offer it."""
-        return {"available": forecast_dir is not None and (forecast_dir / "index.json").is_file()}
+        directory = forecast_dir()
+        return {"available": directory is not None and (directory / "index.json").is_file()}
 
     @app.post("/api/investigations", status_code=202)
     def investigate(body: ChangeRequest, request: Request):
@@ -658,9 +659,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                              **run_titles(entry.run)}
                             for entry in store.listed(listable, SHARED_LIST_LENGTH)]}
 
-    if forecast_dir is not None:
-        mount_forecasts(app, forecast_dir)
-    forecast_dates = forecast_freshness(forecast_dir)
+    if published:
+        mount_forecasts(app, published)
+    forecast_dates = forecast_freshness(forecast_dir())
 
     @app.get("/api/sources")
     def list_sources():

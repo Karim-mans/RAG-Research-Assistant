@@ -7,6 +7,7 @@ import { ForecastChart } from "../chart/ForecastChart";
 import { monthName } from "../chart/model";
 import type { Edition } from "../chart/types";
 import { AccuracyPanel } from "./AccuracyPanel";
+import { useFile, usePublication, type Load } from "../publication";
 import { asChartEdition, asChartOutcome, unitFormat } from "./display";
 import { EditionReport } from "./EditionReport";
 import { EditionChanges, EditionTimeline } from "./EditionTimeline";
@@ -21,44 +22,15 @@ import type { ForecastIndex, ForecastSeriesFile } from "./types";
 import "../chart/chart.css";
 import "./explorer.css";
 
-/** Reads one forecast file by name; the site serves them under /api/forecasts/. */
-export type Load = (name: string) => Promise<unknown>;
-
-export async function fetchForecastFile(name: string) {
-  const response = await fetch(`/api/forecasts/${name}`);
-  if (!response.ok) throw new Error(`${name}: ${response.status}`);
-  return response.json();
-}
-
-export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load }) {
-  const [index, setIndex] = useState<ForecastIndex | null>(null);
+export function ForecastExplorerPage({ load: given }: { load?: Load }) {
+  const published = usePublication();
+  const load = given ?? published.load;
   const investigations = useInvestigations();
   const [requested, setView] = useState(readView);
-  const [file, setFile] = useState<ForecastSeriesFile | null>(null);
-  const [failed, setFailed] = useState(false);
-  // A series file that cannot be read affects only that series: the controls stay so another can be chosen.
-  const [missing, setMissing] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    load("index.json")
-      .then(data => current && setIndex(data as ForecastIndex))
-      .catch(() => current && setFailed(true));
-    return () => { current = false; };
-  }, [load]);
-
+  const { data: index, error: failed } = useFile<ForecastIndex>(load, "index.json");
   const entry = index?.series.find(s => s.id === requested.series) ?? index?.series[0];
-  useEffect(() => {
-    if (!entry) return;
-    let current = true;
-    setFile(null);
-    setMissing(null);
-    load(entry.file)
-      .then((data) => current && setFile(data as ForecastSeriesFile))
-      .catch(() => current && setMissing(entry.id));
-    return () => {
-      current = false;
-    };
-  }, [entry, load]);
+  // A series file that cannot be read affects only that series: the controls stay so another can be chosen.
+  const { data: file, error: missing } = useFile<ForecastSeriesFile>(load, entry?.file);
 
   const resolved = file && index && entry?.id === file.series.id ? resolveView(requested, file, index.editions) : null;
   const available = resolved?.years ?? [];
@@ -196,7 +168,7 @@ export function ForecastExplorerPage({ load = fetchForecastFile }: { load?: Load
                 <DataStamp index={index} file={file} />
               </>
             ) : (
-              missing === entry?.id
+              missing
                 ? <p role="alert">{entry?.label} is not available yet. Please try again later or choose another series.</p>
                 : <p>Loading {entry?.label}…</p>
             )}

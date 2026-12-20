@@ -3,7 +3,8 @@
 On the Mac: pack --archive data/public.sqlite3 --collection NAME --store DIR. Where the app runs:
 install VERSION --store DIR --root DIR; rollback --root DIR; switch VERSION --root DIR; status --root DIR;
 prune --root DIR, once the app has restarted on the current bundle, deletes all but current and previous;
-publish --root DIR --public DIR copies the served bundle's public files to where the web server reads them.
+publish --root DIR --public DIR copies the served bundle's public files to where the web server reads them; install,
+switch and rollback do so too where RAG_API_PUBLIC_DIR names that folder, as it does in the API's container.
 The store is a folder for now; the private S3 bucket comes later. Nothing here calls a paid API, but
 Chroma rebuilds the collection's embedding function from its saved settings, which reads OPENAI_API_KEY.
 """
@@ -40,10 +41,6 @@ def main(argv=None):
     for action in (pack, install):
         action.add_argument("--store", type=Path, required=True, help="Bundle store folder")
     publishing = actions.add_parser("publish", help="Copy the served bundle's public files for the web server")
-    publishing.add_argument("--public", type=Path, required=True, help="Folder the web server hands out")
-    for action in (pack, install, publishing):
-        action.add_argument("--registry", type=Path, default=REGISTRY,
-                            help="Source registry marking the publishers that may be served (default: sources.json)")
     switch = actions.add_parser("switch", help="Serve an installed bundle")
     switch.add_argument("version")
     rollback = actions.add_parser("rollback", help="Serve the previous bundle again")
@@ -51,9 +48,17 @@ def main(argv=None):
     prune = actions.add_parser("prune", help="Delete bundles other than current and previous (after the app restarts)")
     for action in (install, switch, rollback, status, prune, publishing):
         action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
+    for action in (install, switch, rollback, publishing):
+        action.add_argument("--public", type=Path, default=os.getenv("RAG_API_PUBLIC_DIR") or None,
+                            help="Folder the web server hands out (default: RAG_API_PUBLIC_DIR)")
+    for action in (pack, install, switch, rollback, publishing):
+        action.add_argument("--registry", type=Path, default=REGISTRY,
+                            help="Source registry marking the publishers that may be served (default: sources.json)")
     args = parser.parse_args(argv)
 
     load_dotenv(ROOT / ".env")
+    if args.action == "publish" and not args.public:
+        parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
     if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
         parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")
     try:
@@ -73,14 +78,14 @@ def main(argv=None):
         elif args.action == "rollback":
             bundle.rollback(args.root)
             print(f"Rolled back; serving {bundle.status(args.root)['current']}.")
-        elif args.action == "publish":
-            names = publish(args.root, args.public, registry=args.registry)
-            print(f"Published {len(names)} files of {bundle.status(args.root)['current']}.")
         elif args.action == "prune":
             removed = bundle.prune(args.root)
             print(f"Deleted {', '.join(removed)}." if removed else "Nothing to delete.")
-        else:
+        elif args.action == "status":
             print("\n".join(f"{name}: {version or 'none'}" for name, version in bundle.status(args.root).items()))
+        if args.action in ("install", "switch", "rollback", "publish") and args.public:
+            names = publish(args.root, args.public, registry=args.registry)
+            print(f"Published {len(names)} files of {bundle.status(args.root)['current']}.")
     except bundle.BundleError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, sqlite3.Error, chromadb.errors.NotFoundError) as error:

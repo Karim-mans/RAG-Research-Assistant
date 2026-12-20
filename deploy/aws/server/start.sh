@@ -74,9 +74,11 @@ docker compose pull --quiet api proxy
 # which checks it against its manifest before serving it. An installed one is switched to without downloading.
 current=$(basename "$(readlink "$data/index/current" 2>/dev/null || echo none)")
 recreate=()
+# The switch and the install would publish the pages' files too (RAG_API_PUBLIC_DIR); the step below does it once for
+# every start, and a copy that fails there does not undo the switch.
 if [ "$current" != "$bundle_version" ]; then
   if [ -d "$data/index/bundles/$bundle_version" ]; then
-    docker compose run --rm --no-deps api python -m scripts.deploy switch "$bundle_version" --root /srv/rag/index
+    docker compose run --rm --no-deps -e RAG_API_PUBLIC_DIR= api python -m scripts.deploy switch "$bundle_version" --root /srv/rag/index
   else
     # What an install stopped part-way left behind, each about the size of a bundle on a 20 GB disk.
     rm -rf "${data:?}"/index/.incoming-* "${data:?}/store/$bundle_version"
@@ -90,7 +92,7 @@ if [ "$current" != "$bundle_version" ]; then
     # server runs out of memory (seen 2026-12-15), so the API stops first; it was about to restart onto the new
     # bundle anyway.
     docker compose stop api
-    docker compose run --rm --no-deps api \
+    docker compose run --rm --no-deps -e RAG_API_PUBLIC_DIR= api \
       python -m scripts.deploy install "$bundle_version" --store /srv/rag/store --root /srv/rag/index
     rm -rf "${data:?}/store/$bundle_version"
   fi
@@ -98,11 +100,12 @@ if [ "$current" != "$bundle_version" ]; then
   recreate=(--force-recreate)
 fi
 
-# The pages' files, from the bundle now chosen to where the web server reads them. A copy that fails leaves the
-# earlier files there, so it does not keep the site from starting; with none there, the start fails.
+# The pages' files, from the bundle now chosen to where the web server reads them: also what finishes the job of a
+# nightly run killed between its switch and the end of its own copy. A copy that fails leaves the earlier publication
+# there, so it does not keep the site from starting; with none there, the start fails.
 docker compose run --rm --no-deps api python -m scripts.deploy publish --root /srv/rag/index --public /srv/public \
   || { echo "Could not publish the pages' files of $bundle_version; any earlier ones keep serving." >&2
-       [ -d "$data/public/forecasts" ]; }
+       [ -s "$data/public/forecasts/current.json" ]; }
 
 # Healthy only once the index has loaded; loading takes minutes, so the wait is long.
 docker compose up --detach --wait --wait-timeout 1200 "${recreate[@]}"

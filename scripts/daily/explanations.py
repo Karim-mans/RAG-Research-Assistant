@@ -223,7 +223,7 @@ class Explainer:
 
     def __init__(self, folder, archive, index, store, spend, answer, open_collection):
         self.archive, self.index, self.store, self.spend = archive, index, store, spend
-        self.staged = ServedForecasts(folder)
+        self.staged = ServedForecasts(lambda: folder)
         self.answer, self.open_collection = answer, open_collection
         self.metered = None  # the clients that pay, opened for the first change that needs a run
 

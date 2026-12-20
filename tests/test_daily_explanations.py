@@ -20,7 +20,7 @@ from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.retrieval.index import archive_index
 from tests import test_daily_run as nightly
-from tests.test_api import citation_failure_run, cited_run, in_scope, refusal_run
+from tests.test_api import citation_failure_run, cited_run, forecast_file, in_scope, refusal_run
 from tests.test_daily_run import TODAY, article, step
 from tests.test_forecast_changes import values
 from tests.test_forecast_values import steo_workbook
@@ -77,7 +77,7 @@ class ExplanationsTest(unittest.TestCase):
             return daily.run(steps)
 
     def cards(self):
-        return self.api().get("/api/forecasts/cards.json").json()["cards"]
+        return forecast_file(self.api(), "cards.json").json()["cards"]
 
     def test_a_new_editions_five_largest_changes_open_prepared_shared_answers(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)
