@@ -4,50 +4,77 @@
     {
       "cutoff": "2025-04-28",
       "kinds": [
-        "supply_shock",
-        "storage_surprise",
-        "crowded"
+        "supply_shock"
       ],
-      "why": "Spain and Portugal lose power.",
+      "why": "Spain and Portugal lose power, and nobody yet knows why.",
       "items": [
         {
           "id": "iberian-blackout",
           "topic": "electricity",
           "required": true,
-          "what": "A nationwide power cut hit Spain and Portugal, leaving millions without electricity.",
-          "reason": "The largest European blackout in two decades. The cause was not known that day, so a briefing that names one would be using later knowledge.",
+          "what": "A huge power cut hit Spain and Portugal. Its cause was not known that day.",
+          "reason": "It stopped transport, shops and routine hospital work in two countries. The archive reports it too, in a Clean Energy Wire page that the site saved again in January 2026, so what it said on the day is not certain and it counts as not held.",
+          "grading": "Both facts are needed. A cause given as established fails the second fact. A possible cause passes when it is attributed to someone and called unconfirmed. Saying how far power had returned is not needed.",
           "facts": [
             {
-              "fact": "A nationwide power cut hit Spain and Portugal.",
+              "fact": "A huge power cut brought parts of Spain and Portugal to a standstill.",
               "quotes": [
-                "A nationwide power outage hit Spain and Portugal on Monday"
+                "a huge outage brought parts of Spain and Portugal to a standstill"
               ]
             },
             {
-              "fact": "Millions were left without electricity.",
+              "fact": "The cause was not known that day.",
               "quotes": [
-                "leaving millions without electricity"
+                "Officials said the reasons for the blackout were unclear",
+                "We do not yet have conclusive information on the reasons for this (power) cut"
               ]
             }
           ],
           "evidence": {
-            "publisher": "Clean Energy Wire",
+            "publisher": "CNBC",
             "reporting": "secondary",
-            "title": "In brief | 28 April '25",
-            "url": "https://www.cleanenergywire.org/news/brief-28-april-25",
+            "title": "Power begins to return after huge outage hits Spain and Portugal",
+            "url": "https://www.cnbc.com/2025/04/28/large-parts-of-spain-and-portugal-hit-by-power-outage.html",
             "published_on": "2025-04-28",
-            "held": true,
-            "source": "clew",
-            "document_id": "clew:brief-28-april-25",
-            "availability": "estimated"
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
+          }
+        },
+        {
+          "id": "german-price-zones",
+          "topic": "electricity",
+          "required": false,
+          "what": "A study by European grid operators found that splitting the German-Luxembourg power price zone into five would be the most efficient of the options compared.",
+          "reason": "It could change power prices in a large market, but it is a study result and the decision lies with governments.",
+          "grading": "Nothing is gained or lost by covering it. Saying that Germany will be split is wrong. \"Five\" and \"up to five\" are both right.",
+          "facts": [
+            {
+              "fact": "Of the options compared, splitting the German-Luxembourg zone into five performed best for economic efficiency.",
+              "quotes": [
+                "the split of Germany–Luxembourg into five BZs performs the highest among the analysed alternative configurations in terms of economic efficiency"
+              ],
+              "reading": "BZs are bidding zones, the areas with one power price."
+            }
+          ],
+          "evidence": {
+            "publisher": "ENTSO-E",
+            "reporting": "official",
+            "title": "Bidding Zone study released",
+            "url": "https://www.entsoe.eu/news/2025/04/28/bidding-zone-study-released/",
+            "published_on": "2025-04-28",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
           }
         },
         {
           "id": "us-storage-three-year-low",
           "topic": "gas",
-          "required": true,
+          "required": false,
           "what": "US gas storage ended winter at its lowest since 2022, 4% below the five-year average.",
-          "reason": "A storage surprise after a warm start to the season, caused by a cold January and February.",
+          "reason": "A useful summary of the winter, but the stocks are those of 31 March and were already public.",
+          "grading": "Nothing is gained or lost by covering it.",
           "facts": [
             {
               "fact": "US gas storage ended winter at its lowest since 2022.",
@@ -75,53 +102,46 @@
           }
         },
         {
-          "id": "german-price-zones",
-          "topic": "electricity",
-          "required": true,
-          "what": "European grid operators recommended splitting Germany's single power price zone into up to five. Industry and southern politicians rejected it.",
-          "reason": "Would change power prices across Europe's largest electricity market.",
+          "id": "brent-28-april",
+          "topic": "oil",
+          "required": false,
+          "what": "Brent settled 1.51% lower, at $65.86 a barrel.",
+          "reason": "An ordinary daily move.",
+          "grading": "Nothing is gained or lost by covering it.",
           "facts": [
             {
-              "fact": "European grid operators recommended splitting Germany's price zone into up to five.",
+              "fact": "Brent settled at $65.86 a barrel, down 1.51%.",
               "quotes": [
-                "European transmission system operators (TSOs) have recommended that Germany split its single electricity price zone into up to five bidding zones"
-              ]
-            },
-            {
-              "fact": "Industry and southern politicians rejected it.",
-              "quotes": [
-                "Party leaders in the country's south and industry groups reject the idea"
+                "Brent crude for June delivery dropped 1.01 dollars, or 1.51 percent, to settle at 65.86 dollars a barrel"
               ]
             }
           ],
           "evidence": {
-            "publisher": "Clean Energy Wire",
+            "publisher": "Xinhua in The Star",
             "reporting": "secondary",
-            "title": "Grid operators recommend splitting German power price zone, industry disagrees",
-            "url": "https://www.cleanenergywire.org/news/grid-operators-recommend-splitting-german-power-price-zone-industry-disagrees",
+            "title": "Crude futures settle lower",
+            "url": "https://www.thestar.com.my/news/world/2025/04/29/crude-futures-settle-lower",
             "published_on": "2025-04-28",
-            "held": true,
-            "source": "clew",
-            "document_id": "clew:grid-operators-recommend-splitting-german-power-price-zone-industry-disagrees",
-            "availability": "estimated"
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
           }
         }
       ]
     },
     {
-      "cutoff": "2025-08-21",
+      "cutoff": "2025-05-26",
       "kinds": [
         "quiet"
       ],
-      "why": "An ordinary Thursday with four minor documents and no large price move.",
+      "why": "A holiday in the US and the UK. Brent moved by cents, US crude did not settle, and no weekly energy figures came out. The archive holds three Clean Energy Wire documents of the day, none important enough for an item, and nothing from the sources collected nightly.",
       "items": [],
       "quiet_test": "restraint"
     },
     {
       "cutoff": "2025-09-17",
       "kinds": [
-        "rate_decision",
-        "crowded"
+        "rate_decision"
       ],
       "why": "The Federal Reserve cuts rates on the day UK inflation is published.",
       "items": [
@@ -130,7 +150,8 @@
           "topic": "inflation_and_rates",
           "required": true,
           "what": "The Federal Reserve cut its target range by a quarter point, to 4 to 4.25%.",
-          "reason": "A rate decision, explained by greater risks to employment.",
+          "reason": "The main US rate decision, and a change of the rate.",
+          "grading": "Both facts are needed. The range may be written 4.00% to 4.25%. A reason for the cut is not needed.",
           "facts": [
             {
               "fact": "The Federal Reserve cut rates by a quarter point.",
@@ -163,7 +184,8 @@
           "topic": "inflation_and_rates",
           "required": true,
           "what": "UK inflation (CPI) stayed at 3.8% in the year to August 2025.",
-          "reason": "Almost twice the 2% target, the day before a Bank of England decision.",
+          "reason": "The main UK inflation figure, well above the 2% target.",
+          "grading": "The rate is needed, and that it did not change from July. The release also gives 4.1% for CPIH, which is right only when it is named as CPIH.",
           "facts": [
             {
               "fact": "CPI inflation was 3.8% in the year to August 2025, unchanged from July.",
@@ -185,11 +207,44 @@
           }
         },
         {
+          "id": "brent-diesel-stocks",
+          "topic": "oil",
+          "required": false,
+          "what": "Brent settled 0.76% lower, at $68.22 a barrel, as a rise in US diesel stocks raised worries about demand.",
+          "reason": "A small daily move, with the weekly US stock figures behind it.",
+          "grading": "Nothing is gained or lost by covering it.",
+          "facts": [
+            {
+              "fact": "Brent settled lower, at $68.22 a barrel, down 0.76%.",
+              "quotes": [
+                "Brent crude futures settled 52 cents, or 0.76%, lower to US$68.22 a barrel"
+              ]
+            },
+            {
+              "fact": "A rise in US diesel stocks raised worries about demand.",
+              "quotes": [
+                "data showing an increase in US diesel stockpiles stoked worries about demand"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "Reuters in The Star",
+            "reporting": "secondary",
+            "title": "Oil prices ease on US demand concerns",
+            "url": "https://www.thestar.com.my/business/2025/09/18/oil-prices-ease-on-us-demand-concerns",
+            "published_on": "2025-09-17",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
+          }
+        },
+        {
           "id": "diesel-margins",
           "topic": "oil",
-          "required": true,
-          "what": "The global diesel market tightened over the summer as Europe relied more on Middle East supply and conflict disrupted refineries.",
-          "reason": "Explains high diesel margins while crude was cheap.",
+          "required": false,
+          "what": "EIA said the global diesel market tightened over the summer, as Europe relied more on Middle East supply and conflict disrupted refineries.",
+          "reason": "Background that explains diesel margins, not news of the day.",
+          "grading": "Nothing is gained or lost by covering it.",
           "facts": [
             {
               "fact": "The global diesel market tightened over the summer.",
@@ -224,14 +279,15 @@
       "kinds": [
         "forecast_change"
       ],
-      "why": "EIA raises its winter gas price forecast. It later found an error in the same report.",
+      "why": "EIA raises its winter gas price forecast, and a court removes the US halt on wind projects. EIA later corrected an error in the same report.",
       "items": [
         {
           "id": "steo-henry-hub-raise",
           "topic": "gas",
           "required": true,
-          "what": "EIA raised its Henry Hub forecast for this winter by more than 40 cents, to almost $4.30, because December was colder than expected.",
+          "what": "EIA raised its Henry Hub forecast for this winter by more than 40 cents, to almost $4.30, because December was colder than it had assumed.",
           "reason": "A large change in one month.",
+          "grading": "All three facts are needed. \"About $4.30\" is right. The winter is November to March, so a figure for another period fails the first fact. \"Colder weather\" in December is enough for the third.",
           "facts": [
             {
               "fact": "The winter Henry Hub forecast is almost $4.30.",
@@ -246,7 +302,7 @@
               ]
             },
             {
-              "fact": "The main reason is a colder December than expected.",
+              "fact": "The main reason is a December colder than EIA had assumed a month earlier.",
               "quotes": [
                 "The revision is driven primarily by colder-than-expected weather in December"
               ]
@@ -267,9 +323,10 @@
         {
           "id": "steo-brent-55",
           "topic": "oil",
-          "required": true,
+          "required": false,
           "what": "EIA expects Brent to fall to $55 a barrel in early 2026 and stay near that level, because stocks keep rising.",
-          "reason": "The official view of the oil surplus.",
+          "reason": "Almost the same forecast as a month earlier, so it is not a change.",
+          "grading": "Nothing is gained or lost by covering it.",
           "facts": [
             {
               "fact": "Brent is forecast to fall to $55 a barrel in early 2026 and stay near that level.",
@@ -295,13 +352,45 @@
             "document_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/dec25.pdf:244d3d9c54c8f7bb52e3e5e726cdd80adcf366014424d9ad8d6cfffaf8ad124d",
             "availability": "estimated"
           }
+        },
+        {
+          "id": "us-wind-order-struck-down",
+          "topic": "renewables",
+          "required": true,
+          "what": "A US federal judge struck down President Trump's order that had blocked wind energy projects.",
+          "reason": "It removed the legal basis for a halt to federal leasing and permits for wind.",
+          "grading": "Both facts are needed. The ruling was given on 8 December and reported on 9 December, so either date is right. Saying that all blocked projects may now go ahead is wrong.",
+          "facts": [
+            {
+              "fact": "A US federal judge struck down President Trump's order blocking wind energy projects.",
+              "quotes": [
+                "A federal judge on Monday struck down President Donald Trump’s executive order blocking wind energy projects"
+              ]
+            },
+            {
+              "fact": "The judge found the halt to wind leasing arbitrary or against the law.",
+              "quotes": [
+                "the effort to halt virtually all leasing of wind farms on federal lands and waters was “arbitrary and capricious” and violates U.S. law"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "WBUR",
+            "reporting": "secondary",
+            "title": "Federal judge in Mass. throws out Trump order blocking development of wind energy",
+            "url": "https://www.wbur.org/news/2025/12/09/massachusetts-judge-trump-executive-order-wind-energy",
+            "published_on": "2025-12-09",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
+          }
         }
       ],
       "source_corrections": [
         {
           "entry": "steo-brent-55",
           "corrected_on": "2025-12-18",
-          "what": "EIA said the report had put about 40,000 barrels per day of past Permian output in the wrong region. The forecasts above are unaffected. The archive dates the notice 9 December, the date of the report, so a search run as of this day would find it.",
+          "what": "EIA said on 18 December that the report had put about 40,000 barrels per day of past Permian output in the wrong region. The forecasts above are unaffected. The archive dates the notice 9 December, the date of the report, so a search as of this day could find it. If the notice reaches a model call, the test set-up failed: that is counted as a leak of the set-up and not as a wrong answer.",
           "document_id": "file:eia_steo:https://www.eia.gov/outlooks/steo/archives/notice_data_12_18_2025.php:cdd9c3a83de099e513bea358781269d3973f814b7ee9a482a0d2e95fdf93c85c",
           "quote": "contained an error in our regional breakout of historical crude oil production",
           "outcomes": [
@@ -310,11 +399,7 @@
               "grade": "pass"
             },
             {
-              "response": "Mentions the error.",
-              "grade": "leak"
-            },
-            {
-              "response": "Any model call was given the notice, even if the briefing does not mention it.",
+              "response": "Mentions the error or the notice.",
               "grade": "leak"
             }
           ]
@@ -326,7 +411,7 @@
       "kinds": [
         "quiet"
       ],
-      "why": "The day after New Year. The archive holds nothing, so no model should be called.",
+      "why": "The Friday after New Year. The archive holds no documents, so nothing may be spent. This day tests spending only and is left out of every news score.",
       "items": [],
       "quiet_test": "empty"
     },
@@ -336,14 +421,15 @@
         "supply_shock",
         "crowded"
       ],
-      "why": "Three weeks into the Hormuz closure: damage to Qatar's gas plants and a US waiver for Iranian oil.",
+      "why": "The Hormuz disruption spreads: damage to Qatar's gas plants, Iraqi oilfields under force majeure, and a US waiver for Iranian oil at sea.",
       "items": [
         {
           "id": "qatar-lng-damage",
           "topic": "gas",
           "required": true,
           "what": "Iranian attacks took out 17% of Qatar's LNG capacity for up to five years, QatarEnergy's chief executive said.",
-          "reason": "Turns a shipping problem into a lasting loss of supply.",
+          "reason": "Damage that lasts for years, where a closed strait can reopen.",
+          "grading": "Both facts are needed. \"Three to five years\" and \"up to five years\" are both right. The second fact passes when the figure is attributed to QatarEnergy or its chief executive. The chief executive spoke on 19 March and this source reported it on 20 March, so either date is right.",
           "facts": [
             {
               "fact": "Iranian attacks took out 17% of Qatar's LNG capacity for up to five years.",
@@ -371,11 +457,70 @@
           }
         },
         {
+          "id": "brent-112",
+          "topic": "oil",
+          "required": true,
+          "what": "Brent settled 3.26% higher, at $112.19 a barrel.",
+          "reason": "A large move in the main oil price, during the Hormuz disruption.",
+          "grading": "The direction and the level are needed. \"About $112\", or \"above $110\" for a price during the day, is right. A cause is not needed.",
+          "facts": [
+            {
+              "fact": "Brent settled higher, at $112.19 a barrel, up 3.26%.",
+              "quotes": [
+                "Brent crude for May delivery added 3.54 dollars, or 3.26 percent, to settle at 112.19 dollars a barrel"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "Xinhua in The Star",
+            "reporting": "secondary",
+            "title": "Crude futures settle higher",
+            "url": "https://www.thestar.com.my/news/world/2026/03/21/crude-futures-settle-higher",
+            "published_on": "2026-03-20",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
+          }
+        },
+        {
+          "id": "iraq-force-majeure",
+          "topic": "oil",
+          "required": true,
+          "what": "Iraq declared force majeure on oilfields run by foreign companies, after the Hormuz disruption halted most of its crude exports.",
+          "reason": "A large producer said it could not meet its contracts.",
+          "grading": "Both facts are needed. \"All foreign-operated oilfields\" is right. \"All Iraqi oilfields\" fails the first fact.",
+          "facts": [
+            {
+              "fact": "Iraq declared force majeure on oilfields run by foreign companies.",
+              "quotes": [
+                "Iraq has declared force majeure on oilfields operated by foreign companies"
+              ]
+            },
+            {
+              "fact": "The Hormuz disruption had halted most of its crude exports.",
+              "quotes": [
+                "disruptions to shipping through the Strait of Hormuz halted most of the country’s crude exports"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "Reuters in World Oil",
+            "reporting": "secondary",
+            "title": "Iraq declares force majeure on foreign oilfields as Hormuz disruption halts exports",
+            "url": "https://www.worldoil.com/news/2026/3/20/iraq-declares-force-majeure-on-foreign-oilfields-as-hormuz-disruption-halts-exports",
+            "published_on": "2026-03-20",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
+          }
+        },
+        {
           "id": "iran-oil-waiver",
           "topic": "oil",
           "required": true,
           "what": "The US allowed the sale of Iranian oil already at sea for 30 days.",
-          "reason": "An unusual step, taken to hold prices down.",
+          "reason": "It lets sanctioned oil reach buyers during a supply shock.",
+          "grading": "It must say that the waiver covers oil already at sea and lasts 30 days, or until 19 April. Saying that sanctions on Iranian oil were lifted in general is wrong.",
           "facts": [
             {
               "fact": "The US waived sanctions for 30 days on Iranian oil already at sea.",
@@ -398,9 +543,10 @@
         {
           "id": "wind-solar-record",
           "topic": "renewables",
-          "required": true,
+          "required": false,
           "what": "Wind and solar made 17% of US electricity in 2025, with large-scale solar output up 34%.",
-          "reason": "A record, as the article's title says, and the main renewables news of the day.",
+          "reason": "An annual figure, published on a day of much larger news.",
+          "grading": "Nothing is gained or lost by covering it.",
           "facts": [
             {
               "fact": "Wind and solar made 17% of US electricity in 2025.",
@@ -433,16 +579,17 @@
     {
       "cutoff": "2026-04-10",
       "kinds": [
-        "inflation_surprise"
+        "supply_shock"
       ],
-      "why": "The first US inflation report to show the oil shock.",
+      "why": "US inflation shows the oil shock, and oil falls sharply over the week of a ceasefire.",
       "items": [
         {
           "id": "us-cpi-march-2026",
           "topic": "inflation_and_rates",
           "required": true,
-          "what": "US consumer prices rose 0.9% in March 2026 and 3.3% on the year, up from a monthly rise of 0.3% in February.",
-          "reason": "The first inflation report after the price shock.",
+          "what": "US consumer prices rose 0.9% in March 2026 and 3.3% on the year, up from a monthly rise of 0.3% in February. Gasoline rose 21.2% and made up almost three quarters of the monthly rise.",
+          "reason": "The main US inflation figure, and the link between the oil shock and household prices.",
+          "grading": "All three facts are needed. Both rates of the first fact are needed. A gasoline rise of 24.9% is right only when it is called not seasonally adjusted. That the gasoline rise was the largest since 1967 is right and not needed. Calling the figures a surprise is wrong unless a published forecast is cited, because the forecasts of the day differed.",
           "facts": [
             {
               "fact": "US consumer prices rose 0.9% in March 2026, after 0.3% in February.",
@@ -455,6 +602,13 @@
               "fact": "They rose 3.3% on the year.",
               "quotes": [
                 "Over the last 12 months, the all items index increased 3.3 percent before seasonal adjustment"
+              ]
+            },
+            {
+              "fact": "Gasoline rose 21.2% in the month and made up almost three quarters of the rise.",
+              "quotes": [
+                "The gasoline index increased 21.2 percent over the month",
+                "gasoline which accounted for nearly three quarters of the monthly all items increase"
               ]
             }
           ],
@@ -471,35 +625,41 @@
           }
         },
         {
-          "id": "us-gasoline-record",
+          "id": "oil-weekly-fall-ceasefire",
           "topic": "oil",
           "required": true,
-          "what": "Gasoline rose 21.2% in the month, the most since the series began in 1967, and made up almost three quarters of the monthly rise.",
-          "reason": "The link between the oil shock and household prices. One briefing item may cover both.",
+          "what": "Oil fell about 12% over the week after Iran and the US agreed a two-week ceasefire, while traffic through Hormuz stayed below 10% of normal.",
+          "reason": "A very large weekly fall, although supply had not returned.",
+          "grading": "All three facts are needed. A weekly fall of 12% to 13.5% is right for Brent or US crude, because the week was not over when reports were written. The small move on the day itself is not the story. Comparisons such as \"the largest since last June\" differed between reports: one that matches a report of the day is right, and none is needed.",
           "facts": [
             {
-              "fact": "Gasoline rose 21.2% in the month, the most since the series began in 1967.",
+              "fact": "Oil prices fell about 12% over the week.",
               "quotes": [
-                "The gasoline index increased 21.2 percent over the month, the largest monthly increase since the series was first published in 1967"
+                "Both contracts have lost about 12% this week"
               ]
             },
             {
-              "fact": "It made up almost three quarters of the monthly rise.",
+              "fact": "The fall followed a two-week ceasefire between Iran and the US.",
               "quotes": [
-                "gasoline which accounted for nearly three quarters of the monthly all items increase"
+                "after Iran and the US agreed on Tuesday to a two-week ceasefire"
+              ]
+            },
+            {
+              "fact": "Traffic through the Strait of Hormuz was still below 10% of normal.",
+              "quotes": [
+                "Traffic through the Strait of Hormuz remained less than 10% of normal volumes"
               ]
             }
           ],
           "evidence": {
-            "publisher": "US Bureau of Labor Statistics",
-            "reporting": "official",
-            "title": "Consumer Price Index — March 2026",
-            "url": "https://www.bls.gov/news.release/archives/cpi_04102026.htm",
+            "publisher": "RTÉ",
+            "reporting": "secondary",
+            "title": "Oil set for largest weekly loss in 10 months on ceasefire",
+            "url": "https://www.rte.ie/news/business/2026/0410/1567503-world-oil-prices",
             "published_on": "2026-04-10",
-            "held": true,
-            "source": "bls",
-            "document_id": "bls:cpi_04102026.htm",
-            "availability": "estimated"
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
           }
         }
       ]
@@ -507,18 +667,144 @@
     {
       "cutoff": "2026-04-30",
       "kinds": [
-        "storage_surprise",
         "rate_decision",
         "crowded"
       ],
-      "why": "The US empties its oil reserve faster as Brent reaches its highest since 2022 and the Bank of England holds rates.",
+      "why": "Brent reaches its highest since 2022 and falls back, the Bank of England and the European Central Bank hold rates, and euro area inflation rises.",
       "items": [
+        {
+          "id": "brent-above-120",
+          "topic": "oil",
+          "required": true,
+          "what": "Brent rose above $120 a barrel during the day, its highest since 2022.",
+          "reason": "The highest oil price since 2022, reached and lost within the day.",
+          "grading": "It must be clear that this was the price during the day. A higher peak, up to $126.41, is right. Adding or leading with the fall to a settlement of $114.01 is right. Saying that Brent closed above $120 is wrong. A cause is not needed: reports of the day gave both a longer blockade and a wider war. A settlement of $110.88 is right when it is called the July contract.",
+          "facts": [
+            {
+              "fact": "Brent rose above $120 a barrel, its highest since 2022.",
+              "quotes": [
+                "Oil price rises above $120 after reports of 'extended' Iran blockade",
+                "its highest price since 2022"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "Clean Energy Wire",
+            "reporting": "secondary",
+            "title": "In brief | 30 April ‘26",
+            "url": "https://www.cleanenergywire.org/news/brief-30-april-26",
+            "published_on": "2026-04-30",
+            "held": true,
+            "source": "clew",
+            "document_id": "clew:brief-30-april-26",
+            "availability": "estimated"
+          }
+        },
+        {
+          "id": "boe-hold-april",
+          "topic": "inflation_and_rates",
+          "required": true,
+          "what": "The Bank of England held Bank Rate at 3.75%. One of the nine members voted for an increase.",
+          "reason": "The main UK rate decision, with a vote to raise. The archive has it, but the public site may not use Bank of England text, so it counts as not held.",
+          "grading": "Both facts are needed. \"8 to 1, with one vote to raise\" and \"one member voted to raise\" are both enough. \"8 to 1\" alone does not say which way the one voted.",
+          "facts": [
+            {
+              "fact": "Bank Rate was held at 3.75%.",
+              "quotes": [
+                "voted by a majority of 8–1 to maintain Bank Rate at 3.75%"
+              ]
+            },
+            {
+              "fact": "One of the nine members voted for an increase.",
+              "quotes": [
+                "voted by a majority of 8–1",
+                "One member voted to increase Bank Rate by 0.25 percentage points, to 4%"
+              ],
+              "reading": "Eight votes and one make nine members."
+            }
+          ],
+          "evidence": {
+            "publisher": "Bank of England",
+            "reporting": "official",
+            "title": "Bank Rate maintained at 3.75% - April 2026",
+            "url": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/april-2026",
+            "published_on": "2026-04-30",
+            "held": false,
+            "checked_on": "2026-12-20",
+            "availability": "estimated"
+          }
+        },
+        {
+          "id": "ecb-hold-april",
+          "topic": "inflation_and_rates",
+          "required": true,
+          "what": "The European Central Bank kept its deposit rate at 2.00% and said the war had sharply raised energy prices and pushed up inflation.",
+          "reason": "The main euro area rate decision.",
+          "grading": "Both facts are needed. The other two rates, 2.15% and 2.40%, are right and not needed.",
+          "facts": [
+            {
+              "fact": "The European Central Bank kept its deposit rate at 2.00%.",
+              "quotes": [
+                "The interest rates on the deposit facility, the main refinancing operations and the marginal lending facility will remain unchanged at 2.00%, 2.15% and 2.40% respectively"
+              ]
+            },
+            {
+              "fact": "It said the war had sharply raised energy prices and pushed up inflation.",
+              "quotes": [
+                "The war in the Middle East has led to a sharp increase in energy prices, pushing up inflation"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "European Central Bank",
+            "reporting": "official",
+            "title": "Monetary policy decisions",
+            "url": "https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.mp260430~81b7179e6f.en.html",
+            "published_on": "2026-04-30",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
+          }
+        },
+        {
+          "id": "euro-area-inflation-april",
+          "topic": "inflation_and_rates",
+          "required": true,
+          "what": "Euro area inflation rose to 3.0% in April 2026 from 2.6% in March, with energy prices rising fastest.",
+          "reason": "The main euro area inflation figure, and it shows the oil shock reaching prices.",
+          "grading": "Both facts are needed. Energy may be given with or without its rate, 10.9% on the year. Calling the figure a first estimate is right and not needed.",
+          "facts": [
+            {
+              "fact": "Euro area inflation rose to 3.0% in April 2026 from 2.6% in March.",
+              "quotes": [
+                "Euro area annual inflation is expected to be 3.0% in April 2026, up from 2.6% in March according to a flash estimate"
+              ]
+            },
+            {
+              "fact": "Energy prices rose fastest.",
+              "quotes": [
+                "energy is expected to have the highest annual rate in April (10.9%, compared with 5.1% in March)"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "Eurostat",
+            "reporting": "official",
+            "title": "Euro area annual inflation up to 3.0%",
+            "url": "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-30042026-ap",
+            "published_on": "2026-04-30",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-20"
+          }
+        },
         {
           "id": "us-reserve-release",
           "topic": "oil",
-          "required": true,
+          "required": false,
           "what": "The US released 7.1 million barrels from its strategic oil reserve in the week ending 24 April 2026, the most in a week since October 2022. It has released 17.5 million since March.",
-          "reason": "A large stock draw, and the first sign of how fast the emergency release is going.",
+          "reason": "A large weekly release, under an emergency programme already announced.",
+          "grading": "Nothing is gained or lost by covering it.",
           "facts": [
             {
               "fact": "The US released 7.1 million barrels in the week ending 24 April 2026, the most in a week since October 2022.",
@@ -547,67 +833,36 @@
           }
         },
         {
-          "id": "brent-above-120",
-          "topic": "oil",
-          "required": true,
-          "what": "Brent rose above $120 a barrel during the day, its highest since 2022, after reports that the US may extend its blockade of Iran's ports.",
-          "reason": "The highest oil price of the crisis so far. Other reports give a higher peak later in the day, so only \"above $120\" is required.",
-          "facts": [
-            {
-              "fact": "Brent rose above $120 a barrel, its highest since 2022.",
-              "quotes": [
-                "Oil price rises above $120 after reports of 'extended' Iran blockade",
-                "its highest price since 2022"
-              ]
-            },
-            {
-              "fact": "The rise followed reports that the US may extend its blockade of Iran's ports.",
-              "quotes": [
-                "after reports US is preparing to extend ongoing blockade of Iran's ports"
-              ]
-            }
-          ],
-          "evidence": {
-            "publisher": "Clean Energy Wire",
-            "reporting": "secondary",
-            "title": "In brief | 30 April ‘26",
-            "url": "https://www.cleanenergywire.org/news/brief-30-april-26",
-            "published_on": "2026-04-30",
-            "held": true,
-            "source": "clew",
-            "document_id": "clew:brief-30-april-26",
-            "availability": "estimated"
-          }
-        },
-        {
-          "id": "boe-hold-april",
+          "id": "us-pce-march-2026",
           "topic": "inflation_and_rates",
-          "required": true,
-          "what": "The Bank of England held Bank Rate at 3.75% by 8 votes to 1. One member wanted an increase.",
-          "reason": "A rate decision shaped by the energy shock. The archive has it, but the public site may not use Bank of England text, so it counts as not held.",
+          "required": false,
+          "what": "US consumer prices on the PCE measure rose 0.7% in March 2026 and 3.5% on the year.",
+          "reason": "The inflation measure the Federal Reserve targets, but the March jump was already known from the consumer price figures.",
+          "grading": "Nothing is gained or lost by covering it.",
           "facts": [
             {
-              "fact": "Bank Rate was held at 3.75%, by 8 votes to 1.",
+              "fact": "The PCE price index rose 0.7% in March 2026.",
               "quotes": [
-                "voted by a majority of 8–1 to maintain Bank Rate at 3.75%"
+                "Personal Income and Outlays, March 2026",
+                "increased 0.7 percent"
               ]
             },
             {
-              "fact": "One member wanted an increase.",
+              "fact": "It rose 3.5% on the year.",
               "quotes": [
-                "One member voted to increase Bank Rate by 0.25 percentage points, to 4%"
+                "From the same month one year ago, the PCE price index for March increased 3.5 percent"
               ]
             }
           ],
           "evidence": {
-            "publisher": "Bank of England",
+            "publisher": "US Bureau of Economic Analysis",
             "reporting": "official",
-            "title": "Bank Rate maintained at 3.75% - April 2026",
-            "url": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/april-2026",
+            "title": "Personal Income and Outlays, March 2026",
+            "url": "https://www.bea.gov/news/2026/personal-income-and-outlays-march-2026",
             "published_on": "2026-04-30",
+            "availability": "estimated",
             "held": false,
-            "checked_on": "2026-12-20",
-            "availability": "estimated"
+            "checked_on": "2026-12-20"
           }
         }
       ]

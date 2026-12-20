@@ -46,5 +46,22 @@
       },
       "held_out": null
     }
+  },
+  {
+    "version": 4,
+    "recorded_on": "2026-12-20",
+    "note": "Held-out days revised after an independent review: entries, evidence and grading notes. Development days unchanged",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "b7698cf2bebf5cc220564444c1b937df7c4ce3eba0c48de1ea3fbc14b6dd3dbf"
+    },
+    "fingerprint": "3816b6495df4a1e02e52a023a0a1c53f3bcefd410c940eeb374120994a30888e",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null
+    }
   }
 ]

@@ -13,6 +13,7 @@ import unittest
 from evals.briefing.__main__ import main
 from evals.briefing.checks import check_days, check_split
 from evals.briefing.coverage import coverage_groups
+from evals.briefing.models import shape_problems
 from evals.briefing.reference import (
     ReferenceChanged, approve, changed_files, current_version, load_development, load_held_out, record_version)
 from scripts.ingestion.storage import prepare_database, store_article
@@ -137,6 +138,11 @@ class EvidenceTests(unittest.TestCase):
     def test_a_missing_level_is_a_problem(self):
         self.assertEqual(self.problems(an_item(availability=None)),
                          ["day 1, entry 1: the availability is estimated, not None"])
+
+    def test_an_entry_may_say_how_to_grade_it_but_not_with_an_empty_text(self):
+        self.assertEqual(shape_problems(a_day(items=[{**an_item(), "grading": "\"About 410 GW\" is right."}])), [])
+        self.assertEqual(shape_problems(a_day(items=[{**an_item(), "grading": " "}])),
+                         [", entry 1: grading is missing or not valid"])
 
     def test_a_copy_with_signs_of_a_later_edit_is_unknown(self):
         edited = an_item(availability="estimated", edit_sign="Reposted to correct a data point, no date given.")

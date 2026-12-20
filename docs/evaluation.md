@@ -167,9 +167,12 @@ uv run python -m evals.assistant.investigations --archive PATH --case brent-horm
 The daily briefing is judged on 20 past days chosen before it first ran ([`evals/briefing/`](../evals/briefing/)): 12 development days in `development.json`, which changes are made on, and eight held-out days in `held_out.json`, run once when the design is fixed. Each day has a cutoff and a list of entries.
 
 - **Entries** are `required` or optional. An optional entry earns nothing and costs nothing. Each says why it matters, where it was published, whether that is official or secondary reporting, whether the archive holds it, and the availability level of its evidence at the cutoff (`confirmed`, `estimated` or `unknown`).
-- **Facts** are what a briefing must get right about an entry, each with its own quotes, so a right story with a missing detail can be told from a wrong one. A figure the source writes another way has its `reading` explained. One briefing item may cover the facts of several entries.
-- **Corrections** published after the day and **errors in a source** list the responses that pass, fail or show a leak.
-- **Quiet days** list no entries. `restraint` means documents exist and none is important enough: the picking call may run, and nothing after it. `empty` means nothing is new: no call, no search and no spending.
+- **Facts** are what a briefing must get right about an entry, each with its own quotes, so a right story with a missing detail can be told from a wrong one. A figure the source writes another way has its `reading` explained. One briefing item may cover the facts of several entries. An entry's `grading` says which other wordings are right and what is wrong.
+- **News of the day** is news that a source published on the day. An event of the day before counts when the source named in the entry first reports or confirms it on the day. Dates are UTC.
+- **Figures** may be rounded if the rounded figure is still true of the source. A fact with two parts needs both.
+- **Other stories** that a briefing covers and supports, and that are on no list, cost nothing.
+- **Corrections** published after the day and **errors in a source** list the responses that pass, fail or show a leak. A leak caused by the test set-up, such as a later notice handed to a model, is counted apart from wrong answers.
+- **Quiet days** list no entries. `restraint` means documents exist and none is important enough: the picking call may run, and nothing after it. `empty` means nothing is new: no call, no search and no spending. An empty day is a pass or fail of its own and is left out of every news score.
 
 Coverage is reported over three groups together ([`coverage.py`](../evals/briefing/coverage.py)): every required entry (overall), those the archive holds (archive), and those from the sources the nightly run collects today (production). The archive holds Clean Energy Wire and the US inflation releases, which the nightly run does not collect, so archive coverage alone would overstate what visitors get.
 

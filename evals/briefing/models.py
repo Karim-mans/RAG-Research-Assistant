@@ -33,7 +33,7 @@ class _Evidence(_Model):
     url: Text
     published_on: IsoDate
     availability: Literal["confirmed", "estimated", "unknown"]
-    edit_sign: Text | None = None  # what in the text shows an undated later edit
+    edit_sign: Text | None = None  # what in the text or the page shows an edit after the day
 
 
 class HeldEvidence(_Evidence):
@@ -53,6 +53,7 @@ class Entry(_Model):
     required: StrictBool
     what: Text
     reason: Text
+    grading: Text | None = None  # other wordings that are right, and what is wrong
     facts: Annotated[list[Fact], Field(min_length=1)]
     evidence: Annotated[HeldEvidence | OutsideEvidence, Field(discriminator="held")]
 
