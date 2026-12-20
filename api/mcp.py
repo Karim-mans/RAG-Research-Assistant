@@ -26,6 +26,7 @@ from scripts.retrieval.reader import NoPassage, NotServed, Reader
 from scripts.retrieval.rerank import rerank_passages
 from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii
+from scripts.sources.permissions import is_withheld, withheld_note
 from scripts.sources.publishers import SOURCE_IDS
 from scripts.sources.registry import REGISTRY, missing_licence_fields, sources
 
@@ -90,19 +91,23 @@ class Publishers(BaseModel):
     notes: list[str] = []
 
 
-def publisher_list(index, registry=REGISTRY) -> Publishers:
-    """The publishers the index serves, as the Sources page lists them (api/sources.py), with what each covers."""
+def publisher_list(index, registry=REGISTRY, withheld=frozenset) -> Publishers:
+    """The publishers the index serves, as the Sources page lists them (api/sources.py), with what each covers. Those
+    whose text may not be read now (`withheld()`) are named in a note instead."""
+    left_out = withheld()
     coverage = {entry["id"]: entry.get("coverage") for entry in sources(registry)}
     return Publishers(publishers=[
         Publisher(source_id=entry["id"], publisher=entry["publisher"], coverage=coverage[entry["id"]],
                   licence=entry["licence"], credit=entry["credit"], latest_release=entry["latest_release"])
-        for entry in source_list(index, registry)])
+        for entry in source_list(index, registry) if entry["id"] not in left_out],
+        notes=[withheld_note(left_out)] if left_out else [])
 
 
-def archive_search(index, collection, *, reranker=rerank_passages, registry=REGISTRY):
+def archive_search(index, collection, *, reranker=rerank_passages, registry=REGISTRY, withheld=frozenset):
     """A search over one index and its loaded collection: a request in, its shown passages out, through the search
     module alone, with the reranker the agent uses. A request for a publisher the index does not show, or
     holds nothing from yet, is answered with a note naming the valid ones, in registry order as list_publishers does.
+    `withheld()` gives the publishers whose text may not be read now, asked during each call.
     """
     keywords, publishers = index.keywords, index.publishers
     entries = {entry["id"]: entry for entry in sources(registry)}
@@ -118,13 +123,14 @@ def archive_search(index, collection, *, reranker=rerank_passages, registry=REGI
             reason = (f"This archive holds no documents from {source_id!r} yet."
                       if source_id in SOURCE_IDS and serves(publishers, source_id) else
                       f"This archive has no publisher {source_id!r}.")
-            valid = ", ".join(entry for entry in entries if entry in searchable)
+            left_out = withheld()
+            valid = ", ".join(entry for entry in entries if entry in searchable and entry not in left_out)
             return SearchResults(passages=[], notes=[f"{reason} Valid source_id values: {valid}."])
         # A caller sends a search, not its question, so each search is ranked on its own query.
         # The agent searches with queries it wrote from a screened question; a caller's query arrives unscreened, so it
         # is screened here, before the embedding and rerank calls send it out.
         shown = shown_passages(collection, SearchRequest(redact_pii(query), source_id, tuple(reference_months)), keywords,
-                               question="", multi_part=False, reranker=reranker, run=AgentRun("none"))
+                               question="", multi_part=False, reranker=reranker, run=AgentRun("none"), withheld=withheld)
         if shown.declined:
             raise ToolError(" ".join([shown.declined, *shown.notes]))
         passages = [result(ref, source, entries) for ref, source in shown.passages.items()]
@@ -133,12 +139,12 @@ def archive_search(index, collection, *, reranker=rerank_passages, registry=REGI
     return search
 
 
-def archive_reading(index, registry=REGISTRY):
+def archive_reading(index, registry=REGISTRY, withheld=frozenset):
     """Reading around a passage of one index, by its ref, with the agent's own expansion (Reader.expand). Any passage
     the index serves can be read: the server keeps no record of what a caller was shown. The reader refuses a
     publisher the index leaves out, so a Bank of England minute is no more readable than a ref that names nothing.
+    A publisher whose text may not be read now (`withheld()`) is refused with a note saying so.
     """
-    reader = Reader(index.archive, index.keywords, index.publishers)
     entries = {entry["id"]: entry for entry in sources(registry)}
 
     def read(ref: str) -> SearchResults:
@@ -151,9 +157,16 @@ def archive_reading(index, registry=REGISTRY):
         if parsed.expansion:
             return SearchResults(passages=[], notes=[f"{ref} is already a reading around a passage. Read around the "
                                                      f"passage it expands, {parsed.passage_ref}, instead."])
+        reader = Reader(index.archive, index.keywords, index.without(withheld()).publishers)
         try:
             found = reader.expand(ref)
-        except (NoPassage, NotServed):
+            # Again after the reading, which a series switched off meanwhile must not pass.
+            left_out = withheld()
+            if taken := {record["source_id"] for record in found.values() if is_withheld(record, left_out)}:
+                raise NotServed(*taken)
+        except (NoPassage, NotServed) as error:
+            if getattr(error, "publisher", None) in withheld():
+                return SearchResults(passages=[], notes=[withheld_note({error.publisher})])
             return SearchResults(passages=[], notes=[f"This archive has no passage {ref}. Use the ref of a passage "
                                                      "search_archive returned."])
         except ValueError as error:

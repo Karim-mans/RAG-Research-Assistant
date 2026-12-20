@@ -16,6 +16,7 @@ from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import FULL
 from scripts.retrieval.keyword import TOKEN_OPTIONS, keyword_hits, open_keyword_index
 from scripts.security_patterns import has_instruction_override, redact_pii
+from scripts.sources.permissions import withheld_note
 
 from . import archive_chunk, data
 
@@ -162,7 +163,11 @@ NOTHING_FOUND = "Nothing matched. Try fewer filters: drop the title words, widen
 
 def _unknown_publisher(db, publisher):
     """Name the valid publishers instead of silently matching nothing. Costs no lookup."""
-    known = sorted(row[0] for row in db.execute("SELECT DISTINCT source_id FROM releases") if row[0])
+    withheld = _index().withheld
+    if publisher in withheld:
+        return {"error": withheld_note({publisher})}
+    known = sorted(row[0] for row in db.execute("SELECT DISTINCT source_id FROM releases")
+                   if row[0] and row[0] not in withheld)
     if publisher and publisher not in known:
         return {"error": f"Unknown publisher {publisher!r}. Use one of: {', '.join(known)}."}
     return None
@@ -181,9 +186,11 @@ def _cutoff():
     return ensure_config()["configurable"].get("investigator_cutoff")
 
 
-def _with_cutoff_note(result):
-    cutoff = _cutoff()
-    return {**result, "cutoff_note": CUTOFF_NOTE.format(cutoff=cutoff)} if cutoff else result
+def _with_limits(result):
+    """A lookup's result with what it could not reach: later documents, and publishers withheld at present."""
+    cutoff, withheld = _cutoff(), _index().withheld
+    return {**result, **({"cutoff_note": CUTOFF_NOTE.format(cutoff=cutoff)} if cutoff else {}),
+            **({"withheld_note": withheld_note(withheld)} if withheld else {})}
 
 
 def _document(passage_id, meta, **extra):
@@ -210,7 +217,8 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
         published_through = min(published_through or cutoff, cutoff)
     try:
         filters = SearchFilters(source_id=publisher, published_from=published_from,
-                                published_through=None if after_cutoff else published_through)
+                                published_through=None if after_cutoff else published_through,
+                                without=_index().withheld)
     except ValueError as error:
         return {"error": str(error)}
     with open_keyword_index(_index().keywords) as (_, db):
@@ -226,9 +234,9 @@ def browse_catalog(publisher: str | None = None, published_from: str | None = No
             (None if snapshots is None else 1, json.dumps(snapshots or []), title_contains, title_contains)).fetchall()
     documents = [d for key, meta, period in rows if (d := _document(key, json.loads(meta), edition=period))]
     if not documents:
-        return _with_cutoff_note({"note": LOOKUP_NOTE, "documents": [], "hint": NOTHING_FOUND})
-    return _with_cutoff_note({"note": LOOKUP_NOTE, "documents": documents[:SHOWN], "shown": min(len(documents), SHOWN),
-                              "matching": len(documents)})
+        return _with_limits({"note": LOOKUP_NOTE, "documents": [], "hint": NOTHING_FOUND})
+    return _with_limits({"note": LOOKUP_NOTE, "documents": documents[:SHOWN], "shown": min(len(documents), SHOWN),
+                         "matching": len(documents)})
 
 
 @tool
@@ -242,11 +250,11 @@ def search_archive(query: str, publisher: str | None = None) -> dict:
     with open_keyword_index(_index().keywords) as (model, db):
         if (wrong := _unknown_publisher(db, publisher)) or (wrong := _lookup()):
             return wrong
-        snapshots = SearchFilters(source_id=publisher, published_through=_cutoff()).snapshot_ids(db)
+        snapshots = SearchFilters(source_id=publisher, published_through=_cutoff(), without=_index().withheld).snapshot_ids(db)
         hits = keyword_hits(model, db, tokens, 8, snapshots)
     found = [d for hit in hits if (d := _document(hit.id, hit.metadata, snippet=" ".join(split_summary(hit.text)[0].split())[:300]))]
-    return _with_cutoff_note({"note": LOOKUP_NOTE, "hits": found} if found else
-                             {"note": LOOKUP_NOTE, "hits": [], "hint": NOTHING_FOUND})
+    return _with_limits({"note": LOOKUP_NOTE, "hits": found} if found else
+                        {"note": LOOKUP_NOTE, "hits": [], "hint": NOTHING_FOUND})
 
 
 TOOLS = [get_run_trace, inspect_chunk, get_search_trace, get_model_context, compare_runs, browse_catalog, search_archive]

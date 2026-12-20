@@ -675,8 +675,8 @@ class DailyRunTest(unittest.TestCase):
 
         record = self.run_daily(summarize=summarize)
         self.assertEqual(record["status"], "failed")
-        self.assertEqual(record["steps"][2]["outcome"], "failed")
-        self.assertIn("document_summaries", record["steps"][2]["error"])
+        self.assertEqual(step(record, "summarize")["outcome"], "failed")
+        self.assertIn("document_summaries", step(record, "summarize")["error"])
 
     def test_a_coverage_failure_after_the_switch_does_not_mark_the_served_run_failed(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
@@ -701,7 +701,7 @@ class DailyRunTest(unittest.TestCase):
             raise OSError("no route")
 
         record = self.run_daily(embed=embed)
-        ran, not_run = record["steps"][:6], record["steps"][6:]
+        ran, not_run = record["steps"][:7], record["steps"][7:]
         self.assertEqual((ran[-1]["step"], ran[-1]["outcome"]), ("embed", "failed"))
         for entry in ran:
             self.assertGreaterEqual(entry["seconds"], 0)
@@ -812,7 +812,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(record["status"], "capped")
         outcomes = {step["step"]: step["outcome"] for step in record["steps"]}
         self.assertEqual(outcomes["summarize"], "capped")
-        self.assertTrue(all(outcomes[step] == "not run" for step in daily.STEPS[3:]))
+        self.assertTrue(all(outcomes[step] == "not run" for step in daily.STEPS[daily.STEPS.index("summarize") + 1:]))
         self.assertIn("cap", next(s["error"] for s in record["steps"] if s["step"] == "summarize"))
         self.assertEqual(record["spend"]["dollars"], 0)
         self.assertEqual(self.summaries(), 1)  # the first day's only

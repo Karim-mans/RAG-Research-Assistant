@@ -10,6 +10,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 import json
+import os
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -73,15 +74,28 @@ def attempt(night):
 
 
 def saved_nights(log):
-    """The records so far, by night, in the order they were asked. A line cut off while it was written is skipped."""
+    """The records so far, by night, in the order they were asked. A line cut off while it was written is skipped.
+    A request's answer takes the place of the line written before it was sent; that line stays when no answer came, as
+    the request may have gone out."""
     nights = {}
     for line in log.read_text().splitlines() if log.exists() else []:
         try:
             record = json.loads(line)
         except ValueError:
             continue
-        nights.setdefault(record["night"], []).append(record)
+        records = nights.setdefault(record["night"], [])
+        if "attempt" in record and records and records[-1].get("attempt") == record["attempt"]:
+            records[-1] = record
+        else:
+            records.append(record)
     return nights
+
+
+def _save(log, record):
+    with log.open("a") as file:  # on a line of its own even after one that was cut off
+        file.write("\n" + json.dumps(record))
+        file.flush()
+        os.fsync(file.fileno())
 
 
 def run_night(log):
@@ -98,9 +112,13 @@ def run_night(log):
     for number in range(len(asked), ATTEMPTS):
         if number:
             sleep(RETRY_SECONDS)
-        record = attempt(night)
-        with log.open("a") as file:  # saved at once, on a line of its own even after one that was cut off
-            file.write("\n" + json.dumps(record))
+        # Counted before it is sent, so a run killed while waiting for the answer cannot ask more than three times.
+        _save(log, {"night": night.isoformat(), "attempt": number + 1, "asked_at": now().isoformat(timespec="seconds"),
+                    "seconds": None, "request": gdelt.request_url(gdelt.OIL, *window(night)), "status": None,
+                    "outcome": "interrupted", "reason": "no answer was recorded; the request may have gone out",
+                    "days": {}, "reply": ""})
+        record = {**attempt(night), "attempt": number + 1}
+        _save(log, record)
         print(f"{night} request {number + 1}: {record['outcome']} ({record['reason'] or 'complete'})")
         if record["outcome"] == "usable":
             break
@@ -117,7 +135,8 @@ def print_report(log):
     for night, records in nights.items():
         last = records[-1]
         requests = "1 request" if len(records) == 1 else f"{len(records)} requests"
-        print(f"{night}  {last['outcome']}  {requests}, the last took {last['seconds']} s"
+        took = "had no answer" if last["seconds"] is None else f"took {last['seconds']} s"
+        print(f"{night}  {last['outcome']}  {requests}, the last {took}"
               + (f": {last['reason']}" if last["reason"] else ""))
     usable = sum(records[-1]["outcome"] == "usable" for records in nights.values())
     if len(nights) < NIGHTS:
@@ -143,7 +162,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.news_attention", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["plan", "night", "report"])
-    parser.add_argument("--log", type=Path, required=True, help="the trial's record, one JSON line per request")
+    parser.add_argument("--log", type=Path, required=True, help="the trial's record: a JSON line before each request, and one with its answer")
     args = parser.parse_args(argv)
     if args.command == "plan":
         print_plan()

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- INVENTED: EIA refuses this project's reader, so nothing here was read from EIA. The form follows the notes on its
+     feed in sources.json and scripts/ingestion/collectors/eia_news.py: a link can lack its ID and a date its year. -->
+<rss version="2.0"><channel><title>Invented stand-in for Today in Energy</title>
+<item><title>Invented: US gas storage ended the week above average</title><link>https://www.eia.gov/todayinenergy/detail.php?id=90003</link><pubDate>Fri, 18 Dec 2026 09:00:00 EST</pubDate></item>
+<item><title>Invented: an article whose link has no ID</title><link>https://www.eia.gov/todayinenergy/detail.php?id=</link><pubDate>Thu, 17 Dec 2026 09:00:00 EST</pubDate></item>
+<item><title>Invented: an article whose date has no year</title><link>https://www.eia.gov/todayinenergy/detail.php?id=90002</link><pubDate>Wed, 16 Dec 09:00:00 EST</pubDate></item>
+<item><title>Invented: solar made up most new capacity</title><link>https://www.eia.gov/todayinenergy/detail.php?id=90001</link><pubDate>Tue, 15 Dec 2026 09:00:00 EST</pubDate></item>
+</channel></rss>

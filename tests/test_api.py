@@ -376,7 +376,7 @@ class ApiTests(ApiCase):
         [(question, options)] = assistant.calls
         self.assertEqual((question, options["index"].name, options["collection"]),
                          ("How did US gas stocks change?", "full", "collection of full"))
-        self.assertEqual(set(options), {"index", "collection", "callbacks"})
+        self.assertEqual(set(options), {"index", "collection", "callbacks", "withheld"})
 
     def test_an_over_long_question_gets_the_length_reply_without_a_search_or_model_call(self):
         collection, model = Mock(), Mock()

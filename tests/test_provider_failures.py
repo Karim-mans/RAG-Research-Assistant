@@ -125,8 +125,9 @@ class VisitorTests(ApiCase):
         def run(question, **options):
             raise chat_error(gateway.url)
         client = self.client(run)
-        ask_id = self.ask(client)
+        # Listening from before the question is sent: the run's thread can fail and log before ask() returns.
         with self.assertLogs("api.app", "ERROR"):
+            ask_id = self.ask(client)
             response = self.finished(client, ask_id).json()
         end = client.get(f"/api/runs/{ask_id}/events").text.strip().splitlines()[-1]
         return response, json.loads(end.removeprefix("data: ")), EventStore(self.folder / "events.sqlite3").events()[-1]
