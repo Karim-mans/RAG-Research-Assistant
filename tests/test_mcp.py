@@ -117,6 +117,29 @@ class McpSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.structured_content["notes"], [
             "This archive has no publisher 'eia_api'. Valid source_id values: eia_news, bls, ofgem."])
 
+    async def test_a_search_for_a_served_publisher_with_no_documents_yet_says_so_before_any_paid_call(self):
+        self.index = replace(self.index, publishers=self.index.publishers | {"desnz"})
+        reranker = PretendReranker(ORDER)
+        self.search = archive_search(self.index, self.collection, reranker=reranker)
+        with patch.object(WordCounts, "__call__", autospec=True, side_effect=WordCounts.__call__) as embedded:
+            result = await self.call(query="clean energy", source_id="desnz")
+            outside = await self.call(query="bank rate decision", source_id="boe")
+        self.assertFalse(result.is_error)
+        self.assertEqual(result.structured_content, {"passages": [], "notes": [
+            "This archive holds no documents from 'desnz' yet. Valid source_id values: eia_news, bls, ofgem."]})
+        self.assertEqual(outside.structured_content["notes"], [
+            "This archive has no publisher 'boe'. Valid source_id values: eia_news, bls, ofgem."])
+        embedded.assert_not_called()
+        self.assertEqual(reranker.calls, [])
+
+    async def test_a_publisher_can_be_searched_as_soon_as_the_index_holds_a_document_of_its(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        keywords, collection = tiny_index(root, [passage("desnz", 20, 1, "Clean energy contracts were signed.")])
+        index = replace(self.index, keywords=keywords, publishers=self.index.publishers | {"desnz"})
+        self.search = archive_search(index, collection, reranker=PretendReranker())
+        result = await self.call(query="clean energy", source_id="desnz")
+        self.assertEqual([p["ref"] for p in result.structured_content["passages"]], ["P20.1"])
+
     async def test_an_over_long_query_is_refused_with_a_clear_message_before_any_paid_call(self):
         reranker = PretendReranker(ORDER)
         self.search = archive_search(self.index, self.collection, reranker=reranker)

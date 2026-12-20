@@ -28,6 +28,7 @@ from scripts.retrieval.reader import Reader
 from scripts.retrieval.index import SearchIndex, archive_index
 from scripts.retrieval.rerank import RerankError, rerank_passages
 from scripts.retrieval.search import SearchRequest, Shown
+from tests.offline_search import passage, tiny_index
 
 # No archive or keyword index on disk, so searches use the test's collection alone.
 NO_ARCHIVE = archive_index(Path("missing.sqlite3"))
@@ -645,20 +646,23 @@ class AgentTests(unittest.TestCase):
         self.assertIsNone(result.cited)
 
 
+NO_KEYWORDS = Path("no-keyword-index")  # a path nothing was built at
+
+
 class SearchToolTests(unittest.TestCase):
     """The search tool only translates: the search module checks the request, searches and writes the log entry."""
 
     def setUp(self):
         self.run, self.calls = monitoring.AgentRun("test"), []
         self.run.retrievals = 1  # the search node counts the first search before the tool runs
-        ctx = SimpleNamespace(collection="collection", keywords="keywords", filters=None, reranker="reranker", run=self.run,
+        ctx = SimpleNamespace(collection="collection", keywords=NO_KEYWORDS, filters=None, reranker="reranker", run=self.run,
                               publishers=None)
         state = {"messages": [HumanMessage("Compare A with B?"), AIMessage("Searching.")]}
         self.config = {"configurable": {"research_context": ctx, "research_state": state}}
         self.enterContext(patch.object(tools, "shown_passages", side_effect=self.search_module))
 
     def search_module(self, collection, request, keywords, filters, *, question, multi_part, reranker, run):
-        self.assertEqual((collection, keywords, filters, reranker, run), ("collection", "keywords", None, "reranker", self.run))
+        self.assertEqual((collection, keywords, filters, reranker, run), ("collection", NO_KEYWORDS, None, "reranker", self.run))
         self.calls.append((request, question, multi_part))
         if request.query == "bad months":
             return Shown({}, {}, {}, [], ["Use reference months as YYYY-MM."], {}, declined="Search needs different parameters.")
@@ -692,6 +696,28 @@ class SearchToolTests(unittest.TestCase):
         result = tools.search_archive(self.config, Search(query="Bank Rate", source_id="boe"))
         self.assertEqual(result.message, "This index does not serve boe. Valid source_id values: boe_database, fed.")
         self.assertEqual(self.calls, [])
+
+    def test_a_search_for_a_served_publisher_with_no_documents_yet_says_so_and_searches_nothing(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        keywords, _ = tiny_index(root, [passage("fed", 1, 1, "Rates were held."), passage("ofgem", 2, 1, "The cap fell.")])
+        ctx = self.config["configurable"]["research_context"]
+        ctx.keywords = keywords
+        for served in (frozenset({"desnz", "eia_api", "fed", "ofgem"}), None):  # the public index and the full one
+            ctx.publishers = served
+            result = tools.search_archive(self.config, Search(query="clean energy", source_id="desnz"))
+            self.assertEqual(tuple(result), ("Search needs a different publisher.", None,
+                             "This index holds no documents from desnz yet. Valid source_id values: fed, ofgem."))
+        ctx.publishers = frozenset({"desnz", "fed"})
+        result = tools.search_archive(self.config, Search(query="cap", source_id="ofgem"))
+        self.assertEqual(result.message, "This index does not serve ofgem. Valid source_id values: fed.")
+        self.assertEqual((self.calls, self.run.searches), ([], {}))
+
+    def test_without_a_keyword_index_a_publisher_is_searched_as_asked(self):
+        for keywords in (NO_KEYWORDS, None):
+            self.config["configurable"]["research_context"].keywords = keywords
+            with patch.object(tools, "shown_passages", side_effect=lambda *args, **options: Shown({}, {}, {}, [], [], {})) as search:
+                tools.search_archive(self.config, Search(query="clean energy", source_id="desnz"))
+            search.assert_called_once()
 
     def test_a_single_search_passes_the_request_and_the_runs_flag(self):
         result = tools.search_archive(self.config, Search(query="prices", source_id="bls", reference_months=["2025-03"]))

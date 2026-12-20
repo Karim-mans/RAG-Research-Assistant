@@ -21,7 +21,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from scripts.monitoring import AgentRun
 from scripts.rag_assistant.research_agent.utils.question_checks import MAX_QUESTION_CHARS, over_length
 from scripts.retrieval import refs
-from scripts.retrieval.index import serves
+from scripts.retrieval.index import searchable_publishers, serves
 from scripts.retrieval.reader import NoPassage, NotServed, Reader
 from scripts.retrieval.rerank import rerank_passages
 from scripts.retrieval.search import SearchRequest, shown_passages
@@ -101,8 +101,8 @@ def publisher_list(index, registry=REGISTRY) -> Publishers:
 
 def archive_search(index, collection, *, reranker=rerank_passages, registry=REGISTRY):
     """A search over one index and its loaded collection: a request in, its shown passages out, through the search
-    module alone, with the reranker the agent uses. A request for a publisher the index does not show is answered
-    with a note naming the valid ones, in registry order as list_publishers gives them.
+    module alone, with the reranker the agent uses. A request for a publisher the index does not show, or
+    holds nothing from yet, is answered with a note naming the valid ones, in registry order as list_publishers does.
     """
     keywords, publishers = index.keywords, index.publishers
     entries = {entry["id"]: entry for entry in sources(registry)}
@@ -114,11 +114,12 @@ def archive_search(index, collection, *, reranker=rerank_passages, registry=REGI
         # The search module declines these too, but as an error; checked here so the call counts as screened.
         if has_instruction_override(query):
             raise Refused("screened", DECLINED)
-        # Only publishers with documents can be searched: the index also credits EIA's data API, which holds none.
-        if source_id and (source_id not in SOURCE_IDS or not serves(publishers, source_id)):
-            valid = ", ".join(i for i in entries if i in SOURCE_IDS and serves(publishers, i))
-            return SearchResults(passages=[], notes=[f"This archive has no publisher {source_id!r}. "
-                                                     f"Valid source_id values: {valid}."])
+        if source_id and source_id not in (searchable := searchable_publishers(keywords, publishers)):
+            reason = (f"This archive holds no documents from {source_id!r} yet."
+                      if source_id in SOURCE_IDS and serves(publishers, source_id) else
+                      f"This archive has no publisher {source_id!r}.")
+            valid = ", ".join(entry for entry in entries if entry in searchable)
+            return SearchResults(passages=[], notes=[f"{reason} Valid source_id values: {valid}."])
         # A caller sends a search, not its question, so each search is ranked on its own query.
         # The agent searches with queries it wrote from a screened question; a caller's query arrives unscreened, so it
         # is screened here, before the embedding and rerank calls send it out.

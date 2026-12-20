@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.indexing.embeddings import COLLECTION
+from scripts.sources.publishers import SOURCE_IDS
 from scripts.sources.registry import REGISTRY, public_publishers
 
 from .corpus import corpus_path
-from .keyword import ARCHIVE, keyword_index_path
+from .keyword import ARCHIVE, keyword_index_path, open_catalog
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,21 @@ class SearchIndex:
 def serves(publishers: frozenset[str] | None, publisher: str | None) -> bool:
     """Whether an index with these publishers may show a document from this publisher."""
     return publishers is None or publisher in publishers
+
+
+def searchable_publishers(keywords: Path | None, publishers: frozenset[str] | None) -> frozenset[str]:
+    """The publishers a search can name: those the index serves that have documents in it.
+
+    A served publisher can have none: a source awaiting its first collection, or EIA's data API, which gives
+    observations only. A search there would be paid for and come back empty without saying why. Read on every search,
+    so a publisher counts as soon as an index with its documents is served. Without a keyword index nothing says what
+    is held, and every served publisher counts.
+    """
+    served = frozenset(source for source in SOURCE_IDS if serves(publishers, source))
+    if keywords is None or not keywords.is_file():
+        return served
+    with open_catalog(keywords) as (_, db):
+        return served & {source for source, in db.execute("SELECT DISTINCT source_id FROM releases")}
 
 
 def archive_index(archive: Path, name="full") -> SearchIndex:
