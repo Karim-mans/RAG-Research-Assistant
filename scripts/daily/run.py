@@ -68,6 +68,7 @@ from scripts.ingestion.cli import refresh
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
 # The server saves STEO and Ofgem workbooks and report text. The Mac adds PDF tables.
@@ -308,7 +309,7 @@ class Steps:
             index = public_index(self.paths.archive, self.registry)
             detail, problem = prepare_explanations(
                 self.staging / "forecasts", self.paths.archive, index, self.run_store, self.explanations_cap,
-                answer=self.assistant or run_question,
+                answer=self.assistant or run_question, allowed=permissions(self.paths.bundle_root, self.registry),
                 open_collection=lambda: self.chroma().get_collection(
                     index.collection, embedding_function=self.embedder or article_embedder()))
         except Exception as error:

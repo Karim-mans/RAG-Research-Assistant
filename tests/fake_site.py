@@ -11,6 +11,7 @@ nightly step that prepares explanations has run on them with the same fake, so t
 A second bundle, "next", is installed beside them, and POST /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to
 the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a
 switch leaves the status file that the pages read for each section's state; a rollback leaves it as it is.
+/api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts).
 """
 
 import argparse
@@ -41,6 +42,7 @@ from scripts.deploy.publish import DATES, FORECASTS, pointed, publish
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+from scripts.sources.permissions import switch as switch_series
 from tests.forecast_fixtures import fixture_archive
 from tests.test_api import cited_run, retry_run, with_steps
 
@@ -104,6 +106,12 @@ def add_switches(app, bundles, public):
     @app.post("/api/fake/rollback")
     def rollback():
         bundle.rollback(bundles)
+        publish(bundles, public)
+
+    @app.post("/api/fake/series/{state}/{series_id}")
+    def series(state: str, series_id: str):
+        """Take a data series off the site or put it back, as `python -m scripts.deploy series` does."""
+        switch_series(bundles, [series_id], off=state == "off")
         publish(bundles, public)
 
     @app.post("/api/fake/forget")

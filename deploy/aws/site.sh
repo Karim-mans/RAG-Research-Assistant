@@ -22,6 +22,9 @@
 #   deploy/aws/site.sh explanations-on let the nightly run prepare the Latest changes cards' explanations (paid, at
 #                                      most $0.25 per outlook edition); off until this is run
 #   deploy/aws/site.sh explanations-off stop preparing them; the rest of the nightly run is unchanged
+#   deploy/aws/site.sh series off|on|status [ID...]
+#                                      take data series off every page at once, put them back, or list them with their
+#                                      IDs; nothing restarts, and the decision holds until it is changed here
 #   deploy/aws/site.sh news-trial [plan|report]
 #                                      the news-attention trial: the request a night sends, or what each night got
 #   deploy/aws/site.sh news-trial-on   ask GDELT (free) at 01:30 UTC for seven nights; visitors see nothing of it
@@ -404,6 +407,12 @@ explanations() {  # explanations on|off: read by the next nightly run (deploy/aw
   echo "Prepared explanations are $1 from the next nightly run."
 }
 
+series() {  # series off|on|status [ID...]: see deploy/aws/server/series.sh
+  [[ "${1:-}" =~ ^(off|on|status)$ ]] || { echo "Usage: site.sh series off|on|status [ID...]" >&2; exit 2; }
+  [[ "$*" =~ ^[A-Za-z0-9_\ ]+$ ]] || { echo "A series ID has only letters, digits and underscores." >&2; exit 2; }
+  on_server "Data series $*" "bash /opt/rag/server/series.sh $*"
+}
+
 news_trial() {  # news_trial [plan|report]: neither asks GDELT anything.
   [[ "${1:-report}" =~ ^(plan|report)$ ]] || { echo "Choose plan or report." >&2; exit 2; }
   on_server "News-attention trial" "bash /opt/rag/server/news-trial.sh ${1:-report}"
@@ -426,6 +435,7 @@ case "${1:-}" in
   chroma) load_outputs; chroma ;;
   daily-run) load_outputs; shift; daily_run "$@" ;;
   daily-test-failure) load_outputs; daily_test_failure ;;
+  series) load_outputs; shift; series "$@" ;;
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;
