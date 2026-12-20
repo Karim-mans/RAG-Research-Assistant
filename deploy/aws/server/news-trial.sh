@@ -8,5 +8,7 @@ set -euo pipefail
 : "${RAG_PARAMETERS:?} ${RAG_API_REPOSITORY:?}"
 image_tag=$(aws ssm get-parameter --name "$RAG_PARAMETERS/image-tag" --query Parameter.Value --output text)
 install -d -o 1000 -g 1000 /data/news-trial  # the app's user in the image
-docker run --rm --memory 128m --memory-swap 128m --volume /data/news-trial:/trial "$RAG_API_REPOSITORY:$image_tag" \
+# --init passes on the stop that news-trial-off or the service's time limit sends.
+docker run --rm --init --memory 128m --memory-swap 128m --volume /data/news-trial:/trial \
+  "$RAG_API_REPOSITORY:$image_tag" \
   python -m scripts.news_attention "${1:?night, report or plan}" --log /trial/trial.jsonl

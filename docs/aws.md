@@ -216,6 +216,16 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
    ```
    A replaced server does not keep this switch: run `daily-on` again on it.
 
+## News-attention trial
+
+For seven nights the server can ask GDELT, a free project that counts the world's news, how many articles mentioned oil. It decides whether GDELT is reliable enough to use ([what is asked and what is known so far](news-attention.md)). It runs at 01:30 UTC in a small container of its own, beside the running site: it holds no keys, reads no archive, costs nothing, and visitors see nothing of it. It ends before the 03:00 backup and the daily ingestion.
+
+```bash
+deploy/aws/site.sh news-trial plan
+```
+
+This shows the request a night would send, without sending it. `news-trial-on` starts the trial, `news-trial report` shows what each night got and, after the seventh, whether it passed (six usable nights of seven), and `news-trial-off` switches it off. A night the server was down is not counted: the trial runs until it has asked on seven nights. It then stops asking by itself. A replaced server does not keep the switch.
+
 ## Going public
 
 Until you choose to, the site stays private: the template's `SiteDomain` parameter is empty, no port is open, and only the tunnel reaches it. Everything for going public is already in the template and on the server, so it is one stack update plus one DNS record.

@@ -34,11 +34,14 @@ def ask(url):
 def daily_counts(reply):
     """{day: (matching articles, monitored articles)} from an answer, empty when it holds no figures. A day GDELT
     leaves out, or for which it counts no monitored articles, is absent: it is never a day without news."""
-    if not reply.strip():
-        return {}
+    answer = json.loads(reply) if reply.strip() else {}
+    rows = [row for series in answer.get("timeline", []) for row in series["data"]]
+    if rows and answer["query_details"]["date_resolution"] != "day":
+        raise ValueError(f"figures per {answer['query_details']['date_resolution']}, not per day")
     counts = {}
-    for series in json.loads(reply).get("timeline", []):
-        for row in series["data"]:
-            if row["norm"]:
-                counts[datetime.strptime(row["date"], "%Y%m%dT%H%M%SZ").date()] = row["value"], row["norm"]
+    for row in rows:
+        if row["norm"]:
+            if not isinstance(row["value"], int):
+                raise ValueError(f"{row['value']!r} matching articles on {row['date']}")
+            counts[datetime.strptime(row["date"], "%Y%m%dT%H%M%SZ").date()] = row["value"], row["norm"]
     return counts

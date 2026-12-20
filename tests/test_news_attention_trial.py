@@ -1,7 +1,8 @@
 """The news-attention trial (python -m scripts.news_attention) against a fake GDELT that answers with saved replies:
 one request a night, at most two spaced retries, every answer and refusal recorded, and the seven nights' verdict.
 
-tests/fixtures/gdelt/ holds real replies of 2026-12-20, saved unchanged. No test reaches GDELT or waits.
+tests/fixtures/gdelt/ holds real replies of 2026-12-20, unchanged but for a person's email
+address removed from the refusal. No test reaches GDELT or waits.
 """
 
 from contextlib import redirect_stdout
@@ -77,7 +78,7 @@ class NewsAttentionTrialTest(unittest.TestCase):
         return self.run_command("night")
 
     def records(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        return [json.loads(line) for line in self.log.read_text().splitlines() if line]
 
     def test_a_refused_night_is_asked_again_twice_spaced_apart_and_every_refusal_is_recorded(self):
         self.night(REFUSED, REFUSED, REFUSED)
@@ -114,6 +115,8 @@ class NewsAttentionTrialTest(unittest.TestCase):
                                ((200, b'{"timeline": []}'), "empty"),
                                ((200, b"The specified phrase is too short."), "failed"),
                                ((200, b'{"timeline": [{"data": [{"date": "20261220T000000Z"}]}]}'), "failed"),
+                               ((200, ABSENT_DAYS[1].replace(b'"day"', b'"hour"')), "failed"),
+                               (reply_with(d20261218=(None, 4100), d20261220=(9, 1900)), "failed"),
                                ((503, b"Service Unavailable"), "failed"), (TimeoutError("timed out"), "failed")]:
             with self.subTest(reply=reply):
                 self.log.unlink(missing_ok=True)
@@ -133,9 +136,24 @@ class NewsAttentionTrialTest(unittest.TestCase):
         self.assertIn("already asked", self.night())
         self.assertEqual(len(self.records()), 3)
 
+    def test_a_night_cut_short_is_finished_with_the_requests_it_has_left(self):
+        self.gdelt.replies = [REFUSED]
+        with patch.object(trial, "sleep", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_command("night")
+        self.gdelt.replies = [REFUSED, REFUSED, REFUSED]
+        self.run_command("night")
+        self.assertEqual(len(self.records()), 3)
+        self.assertEqual(self.waits, [1200, 1200])
+
+    def test_a_record_cut_off_while_it_was_written_does_not_stop_the_trial(self):
+        self.night(COMPLETE)
+        self.log.write_text(self.log.read_text() + '\n{"night": "2026-12-22", "outc')
+        self.night(COMPLETE, after=1)
+        self.assertIn("2 of 7 nights so far, 2 usable", self.run_command("report"))
+
     def test_the_trial_asks_nothing_after_its_seventh_night(self):
         self.nights(*[True] * 7)
-        self.assertIn("seven nights are done", self.night(after=7))
+        self.assertIn("7 nights are done", self.night(after=7))
         self.assertEqual(len(self.records()), 7)
 
     def test_six_usable_nights_of_seven_pass_and_five_fail(self):

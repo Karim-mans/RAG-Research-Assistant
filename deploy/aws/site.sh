@@ -416,7 +416,8 @@ news_trial_on() {
 }
 
 news_trial_off() {
-  on_server "Switch off the news-attention trial" "systemctl disable --now news-trial.timer"
+  on_server "Switch off the news-attention trial" "systemctl disable --now news-trial.timer \
+    && systemctl stop news-trial.service"
 }
 
 case "${1:-}" in

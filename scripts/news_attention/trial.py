@@ -46,7 +46,7 @@ def judge(status, reply, night):
     try:
         counts = gdelt.daily_counts(reply)
     except (ValueError, KeyError, TypeError, AttributeError) as error:
-        return "failed", f"unreadable answer ({type(error).__name__})", {}
+        return "failed", f"unreadable answer ({type(error).__name__}: {error})", {}
     if not counts:
         return "empty", "no figures at all", {}
     absent = [day.isoformat() for day in last_complete_week(night) if day not in counts]
@@ -73,29 +73,34 @@ def attempt(night):
 
 
 def saved_nights(log):
-    """The records so far, by night, in the order they were asked."""
+    """The records so far, by night, in the order they were asked. A line cut off while it was written is skipped."""
     nights = {}
     for line in log.read_text().splitlines() if log.exists() else []:
-        record = json.loads(line)
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
         nights.setdefault(record["night"], []).append(record)
     return nights
 
 
 def run_night(log):
+    """Ask for tonight, up to the first usable answer. A night cut short goes on with the requests it has left."""
     night = now().date()
     nights = saved_nights(log)
-    if night.isoformat() in nights:
+    asked = nights.get(night.isoformat(), [])
+    if len(asked) >= ATTEMPTS or (asked and asked[-1]["outcome"] == "usable"):
         print(f"{night} was already asked.")
         return
-    if len(nights) >= NIGHTS:
-        print("The trial's seven nights are done.")
+    if not asked and len(nights) >= NIGHTS:
+        print(f"The trial's {NIGHTS} nights are done.")
         return
-    for number in range(ATTEMPTS):
+    for number in range(len(asked), ATTEMPTS):
         if number:
             sleep(RETRY_SECONDS)
         record = attempt(night)
-        with log.open("a") as file:  # saved at once, so a run cut short keeps what it asked
-            file.write(json.dumps(record) + "\n")
+        with log.open("a") as file:  # saved at once, on a line of its own even after one that was cut off
+            file.write("\n" + json.dumps(record))
         print(f"{night} request {number + 1}: {record['outcome']} ({record['reason'] or 'complete'})")
         if record["outcome"] == "usable":
             break
