@@ -517,10 +517,12 @@ class InvestigateTests(ApiCase):
         public = self.archive.path.parent.parent / "public"
         publish(self.settings["bundle_root"], public)
         client = self.client(FakeAssistant(cited_run()), **self.settings, public_dir=public)
-        self.assertEqual(client.get("/api/status.json").status_code, 404)  # before the first nightly run
-        (public / "status.json").write_text('{"sections": {}}')
-        status = client.get("/api/status.json")
-        self.assertEqual((status.json(), status.headers["cache-control"]), ({"sections": {}}, "no-store"))
+        for name in ("status.json", "headlines.json"):
+            (public / name).unlink(missing_ok=True)
+            self.assertEqual(client.get(f"/api/{name}").status_code, 404)  # before the first nightly run or publish
+            (public / name).write_text('{"sections": {}}')
+            reply = client.get(f"/api/{name}")
+            self.assertEqual((reply.json(), reply.headers["cache-control"]), ({"sections": {}}, "no-store"))
         pointer = client.get("/api/forecasts/current.json")
         self.assertEqual(pointer.headers["Cache-Control"], "no-store")
         opened = f"/api/forecasts/{pointer.json()['version']}/index.json"

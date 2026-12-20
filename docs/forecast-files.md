@@ -93,6 +93,16 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 
 A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
 
+## Headlines from other outlets
+
+The topic pages end with a strip of other outlets' headlines (`web/src/topic/Headlines.tsx`): title, outlet, time and a link, never article text or a picture. They are not evidence. They stay in files of their own, outside the archive, the search index, every bundle and everything given to a model (`tests/test_headlines.py` checks each).
+
+- **Outlets.** A source's `headlines` entry in `sources.json` names the outlet, its feed, a pattern every link must match whole, what the feed's times mean and the credit. Carbon Brief, EIA and GOV.UK have one. GOV.UK's pattern takes the energy department's pages under `/government/news/`, `speeches/`, `publications/` and `consultations/`, whatever their kind: guidance and letters filed under `publications/` appear (as "Guidance: …"), while pages under `/guidance/` or `/government/statistics/` do not. GOV.UK's feed gives only the time of an item's last change, so the page says "Updated".
+- **The switch.** No outlet is read or shown until it is switched on with `python -m scripts.deploy headlines on ID` (on the server `deploy/aws/site.sh headlines on ID`, see [aws.md](aws.md#headlines-from-other-outlets)). `headlines off` takes one down at once and the run stops asking it. The decision is `headlines-on.json` beside the bundles; no file, or one that cannot be read, means that every outlet is off.
+- **The nightly run** asks each outlet once for its feed (`scripts/headlines/feeds.py`) and keeps the newest three headlines of each. It refuses a reply over 3 MB, gives up after a minute, refuses a redirect to another host and an XML document type, and leaves out an entry without a full date, or whose link is not the outlet's own. A feed that fails sends a notice by email, keeps its last headlines and changes nothing else in the run.
+- **The public file** is `/api/headlines.json`: `{"format": "headlines/1", "outlets": [{"id", "outlet", "time", "credit", "refreshed_at", "headlines": [{"title", "url", "at"}]}]}`, beside the publications, so no rollback moves it. The page hides an outlet last read more than three days ago, and the whole strip when none is left.
+- **With a data series switched off** the strip is empty until no series is off, since a headline can state a price in words. A page that is already open reads the file again when its tab comes back into view, unless it read it less than a minute before, so an outlet switched off goes then; a page that stays in view keeps it until it is loaded again.
+
 ## When each section changed
 
 There is no one "updated" date for the site: each section gives its own (`web/src/SectionDate.tsx`), from two small files that `scripts/daily/sections.py` writes.

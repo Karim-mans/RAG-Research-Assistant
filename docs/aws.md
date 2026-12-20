@@ -160,6 +160,16 @@ This takes a series off every published file at once, with no deploy, index chan
 
 The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it, and images built before it covered the Assistant would answer from EIA's reports again.
 
+## Headlines from other outlets
+
+The topic pages can end with headlines from Carbon Brief, EIA and GOV.UK ([what is shown](forecast-files.md#headlines-from-other-outlets)). Each outlet is off until you switch it on:
+
+```bash
+deploy/aws/site.sh headlines on carbon desnz
+```
+
+The next nightly run reads their feeds and the strip appears. `headlines status` lists the outlets with their IDs, and `headlines off carbon` takes one down at once, with no deploy or restart; switched on again, headlines read in the last three days are back at once. EIA (`eia_news`) refuses the project's reader at present, so switching it on would only bring a notice by email each night. Carbon Brief's licence is for non-commercial use. The decision is the file `/data/index/headlines-on.json`, which is not in the daily backup: on a new data disk every outlet is off.
+
 ## Alerts when the site is down
 
 The server reports one healthy minute to CloudWatch for each minute the API answers its health check through the web server. During the nightly run, which stops the API, it asks for the home page and one data file instead. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the API away while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.

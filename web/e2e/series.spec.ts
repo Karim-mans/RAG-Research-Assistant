@@ -1,6 +1,7 @@
 // A data series taken off the site while pages are open, and put back (scripts/deploy/cli.py, `series off`). The fake site
 // publishes as the server does, and nothing restarts.
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test } from "./visitor";
 
 const site = async (request: APIRequestContext, action: string) =>
   expect((await request.post(`/api/fake/${action}`)).ok()).toBe(true);

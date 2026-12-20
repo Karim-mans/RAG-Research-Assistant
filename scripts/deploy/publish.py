@@ -7,6 +7,7 @@ model or index, only files.
     forecasts/current.json      the pointer: {"version": ..., "previous": ...}
     forecasts/<version>/<name>  one publication, complete before the pointer names it and never changed after
     status.json                 how the last nightly run went for each section, written by the run itself
+    headlines.json              other outlets' headlines (scripts/headlines/strip.py)
 
 A page reads the pointer once and takes every file from that version, so it never mixes two publications, whatever is
 switched, rolled back or killed meanwhile.
@@ -27,6 +28,7 @@ import time
 from filelock import FileLock
 
 from scripts.forecasts import SERIES
+from scripts.headlines import strip
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -37,6 +39,7 @@ FORECASTS = "forecasts"
 POINTER = "current.json"
 DATES = "sections.json"  # when each section of the publication last changed (scripts/daily/sections.py)
 STATUS = "status.json"  # how the last nightly run went for each section, beside the publications: no switch moves it
+HEADLINES = strip.HEADLINES  # other outlets' headlines, beside the publications too
 # How long a publication stays after another took its place, for the pages still open on it.
 KEPT_SECONDS = 48 * 3600
 _NAMES = {"index.json", "cards.json", "documents.json", NOTICES, DATES, *(f"{series.code}.json" for series in SERIES)}
@@ -78,6 +81,7 @@ def publish(root, public, *, registry=REGISTRY):
             if old != new:
                 _delete(forecasts / old)
         _prune(forecasts)
+        strip.publish(root, public, registry=registry)
     return sorted(files)
 
 
@@ -87,6 +91,7 @@ def withdraw(root, public):
     free space; the folder is then deleted."""
     forecasts = Path(public) / FORECASTS
     with publish_lock(root):
+        strip.withdraw(public)  # its headlines can state the series' figures too
         if forecasts.exists():
             withdrawn = forecasts.with_name(f".withdrawn-{FORECASTS}-{time.time_ns()}")
             forecasts.rename(withdrawn)
