@@ -97,13 +97,15 @@
       "id": "desnz",
       "public_index": true,
       "official": true,
+      "licence": "Open Government Licence v3.0",
+      "credit": "UK Department for Energy Security and Net Zero. Contains public sector information licensed under the Open Government Licence v3.0 (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).",
       "publisher": "UK Department for Energy Security and Net Zero",
       "source_type": "Official announcements",
       "coverage": "UK energy policy, renewables auctions, security and industry announcements.",
       "pilot_use": "Start now",
       "archive_coverage": "January 2025 query returned DESNZ releases. Page using start and count.",
       "publication_and_updates": "Search public_timestamp can reflect an update. Read first_published_at, public_updated_at and change history on each content item.",
-      "public_use": "Reuse eligible Crown text under OGL v3.0 with attribution. Check item-specific exclusions and third-party material.",
+      "public_use": "Most GOV.UK content is under the Open Government Licence v3.0 with attribution (terms read on 2026-12-20). No field marks third-party material: the terms say its author or copyright holder is usually credited. Pictures and attachments are not collected.",
       "terms_url": "https://www.gov.uk/help/terms-conditions",
       "headlines": {
         "outlet": "GOV.UK",
@@ -116,10 +118,10 @@
         {
           "role": "Discover and backfill",
           "format": "JSON API",
-          "url": "https://www.gov.uk/api/search.json?filter_organisations=department-for-energy-security-and-net-zero&filter_format=news_story&filter_format=press_release&order=-public_timestamp&fields=title,link,public_timestamp,format&count=5",
+          "url": "https://www.gov.uk/api/search.json?filter_organisations=department-for-energy-security-and-net-zero&filter_format=news_story&filter_format=press_release&order=-public_timestamp&fields=title,link,public_timestamp,format,primary_publishing_organisation",
           "authentication": "No key",
           "verification": "Direct GET 200, parsed",
-          "usage": "Page through both news formats with start and count. For a date range, pass filter_public_timestamp. Each result supplies the relative link for the Content API."
+          "usage": "Page through both news formats with start and count. For a date range, pass filter_public_timestamp. The filter also lists items other bodies published and tagged with the department; primary_publishing_organisation tells them apart. Each result supplies the relative link for the Content API."
         },
         {
           "role": "Fetch article",
