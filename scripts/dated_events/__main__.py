@@ -16,7 +16,7 @@ from scripts.retrieval.index import public_corpus_path
 
 from .candidates import find_candidates
 from .finder import BRENT, GAS
-from .review import REVIEWED, approve, decline, read_reviewed, waiting
+from .review import LEVELS, REVIEWED, approve, decline, read_reviewed, waiting
 
 NAMES = {BRENT: "Brent", GAS: "US gas"}
 
@@ -40,7 +40,7 @@ def as_markdown(events):
             lines += ["", f"## {in_words(day)}"]
         series = " and ".join(NAMES[code] for code in event["commodities"])
         year = "" if event["year_stated"] else " The sentence gives no year; it is read from the document's date."
-        lines += ["", f"**{number}. {event['label']}** ({series})", "", f"> {event['quote']}", "",
+        lines += ["", f"**{number}.** ({series})", "", f"> {event['quote']}", "",
                   f"[{event['title']}]({event['url']}), published {in_words(event['published_on'])}. "
                   f"Availability: {event['availability']} (collected {in_words(event['collected_on'])}).{year} "
                   f"ID `{event['id']}`"]
@@ -52,19 +52,20 @@ def main(argv=None):
     parser.add_argument("--archive", type=Path, default=ROOT / "data/eia.sqlite3", help="archive to read")
     parser.add_argument("--reviewed", type=Path, default=REVIEWED, help="file of answers")
     parser.add_argument("--out", type=Path, help="write the waiting events to this Markdown file")
-    parser.add_argument("--approve", nargs="+", default=[], metavar="ID", help="events Karim said yes to")
+    parser.add_argument("--approve", metavar="ID", help="an event Karim said yes to, with its --label and --importance")
     parser.add_argument("--decline", nargs="+", default=[], metavar="ID", help="events Karim said no to")
-    parser.add_argument("--label", help="with one --approve: the short name to show instead of EIA's words")
+    parser.add_argument("--label", help="the short name Karim gave the approved event")
+    parser.add_argument("--importance", choices=LEVELS, help="the level Karim gave the approved event")
     args = parser.parse_args(argv)
-    if args.label and len(args.approve) != 1:
-        parser.error("--label names one approved event")
+    if len({bool(args.approve), bool(args.label), bool(args.importance)}) > 1:
+        parser.error("--approve, --label and --importance go together")
     with closing(open_corpus(args.archive)) as db, closing(open_corpus(public_corpus_path(args.archive))) as corpus:
         found = find_candidates(db, corpus)
     events = {event["id"]: event for event in found["candidates"]}
-    if unknown := [key for key in (*args.approve, *args.decline) if key not in events]:
+    if unknown := [key for key in (args.approve, *args.decline) if key and key not in events]:
         sys.exit(f"No such event: {', '.join(unknown)}")
-    for key in args.approve:
-        approve(args.reviewed, events[key], label=args.label)
+    if args.approve:
+        approve(args.reviewed, events[args.approve], label=args.label, importance=args.importance)
     for key in args.decline:
         decline(args.reviewed, events[key])
     left = waiting(found["candidates"], read_reviewed(args.reviewed))

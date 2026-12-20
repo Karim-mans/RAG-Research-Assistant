@@ -1,7 +1,8 @@
 """Karim's answers about the dated events: reviewed.json beside this file, read by whatever shows an event.
 
-`approved` holds each accepted event whole, with the quote and the document it was accepted for; only these may be
-shown. `declined` holds enough of each refused one to keep it from being listed again. Both are changed by the
+`approved` holds each accepted event whole, with the quote and the document it was accepted for, and the short label and
+importance level Karim gave it; only these may be shown. Nothing here makes up a label or a level: null in either means
+he has not given it yet, and the event is not ready to be shown. `declined` holds enough of each refused one to keep it from being listed again. Both are changed by the
 command (`python -m scripts.dated_events --approve ID --decline ID`) and committed, so every answer has a history.
 """
 
@@ -14,9 +15,11 @@ from scripts.ingestion.availability import CONFIRMED, ESTIMATED, UNKNOWN
 
 FORMAT = "dated-events/1"
 REVIEWED = Path(__file__).with_name("reviewed.json")
-_TEXT = ("id", "label", "quote", "passage_ref", "source_id", "publisher", "title", "url")
+# How much an event matters, by Karim's judgement alone: never from how prices moved after it or a forecast's error.
+LEVELS = ("major", "significant", "context")
+_TEXT = ("id", "quote", "passage_ref", "source_id", "publisher", "title", "url")
 _DAYS = ("day", "published_on", "collected_on")
-_FIELDS = {*_TEXT, *_DAYS, "year_stated", "commodities", "availability"}
+_FIELDS = {*_TEXT, *_DAYS, "year_stated", "commodities", "availability", "label", "importance"}
 
 
 def read_reviewed(path=REVIEWED):
@@ -36,8 +39,8 @@ def waiting(candidates, reviewed):
     return [event for event in candidates if event["id"] not in answered]
 
 
-def approve(path, event, *, label=None):
-    _answer(path, event, "approved", {**event, "label": label or event["label"]})
+def approve(path, event, *, label, importance):
+    _answer(path, event, "approved", {**event, "label": label, "importance": importance})
 
 
 def decline(path, event):
@@ -67,4 +70,8 @@ def _problem(event):
         return "commodities are not tracked series"
     if event["availability"] not in (CONFIRMED, ESTIMATED, UNKNOWN):
         return "its availability is not a known level"
+    if event["label"] is not None and not (isinstance(event["label"], str) and event["label"].strip()):
+        return "its label is blank"
+    if event["importance"] not in (None, *LEVELS):
+        return f"its importance is not {', '.join(LEVELS)}"
     return None

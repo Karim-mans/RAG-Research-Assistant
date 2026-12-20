@@ -365,6 +365,8 @@ class DailyRunTest(unittest.TestCase):
         headers = {"X-Dashboard-Password": "test-dashboard-password"}
         event, = client.get("/api/dashboard", headers=headers).json()["events"]["waiting"]
         self.assertEqual((event["day"], event["quote"], event["availability"]), ("2026-12-02", closure, "estimated"))
+        # Nothing suggests a label or a level: both are Karim's to give.
+        self.assertFalse({"label", "importance"} & set(event))
         # The bundle's files and the folder the web server hands out never name it.
         public = self.paths.public
         publish(self.paths.bundle_root, public)

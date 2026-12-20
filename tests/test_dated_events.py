@@ -185,19 +185,10 @@ class CandidateTests(ArchiveCase):
         self.assertRegex(candidate.pop("id"), r"^[0-9a-f]{10}$")
         self.assertEqual(candidate, {
             "day": "2026-03-02", "year_stated": False, "commodities": ["BREPUUS"],
-            "label": "The price increase followed Iran’s closure of the Strait of Hormuz on March 2",
             "quote": CLOSURE, "passage_ref": f"P{snapshot}.2", "source_id": "eia_news",
             "publisher": "U.S. Energy Information Administration (EIA), Today in Energy", "title": "Article 7",
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=7", "published_on": "2026-03-26",
             "collected_on": "2026-11-19", "availability": "estimated"})
-
-    def test_the_label_is_about_the_day_s_own_event(self):
-        self.save(1, "2026-07-07", "On June 18, the United States and Iran signed a memorandum of understanding (MOU) to "
-                  "end the conflict and open the Strait of Hormuz, which had been effectively closed since February 28 "
-                  "when the conflict began.")
-        self.assertEqual({c["day"]: c["label"] for c in self.find()["candidates"]}, {
-            "2026-02-28": "Which had been effectively closed since February 28 when the conflict began",
-            "2026-06-18": "The United States and Iran signed a memorandum of understanding (MOU) to end…"})
 
     def test_an_outlook_s_report_is_named_by_its_month_and_linked_at_its_page(self):
         self.save("jan26", "2026-01-13", OPEC, source="eia_steo", evidence_type="pdf_text", pdf_page=6,
@@ -264,10 +255,10 @@ class ReviewTests(ArchiveCase):
     def test_a_yes_keeps_the_event_and_a_no_stops_it_waiting(self):
         opec, closure = candidates = self.find()["candidates"]
         self.assertEqual(waiting(candidates, read_reviewed(self.reviewed)), candidates)
-        approve(self.reviewed, closure, label="Strait of Hormuz closed")
+        approve(self.reviewed, closure, label="Strait of Hormuz closed", importance="major")
         decline(self.reviewed, opec)
         reviewed = read_reviewed(self.reviewed)
-        self.assertEqual(reviewed["approved"], [{**closure, "label": "Strait of Hormuz closed"}])
+        self.assertEqual(reviewed["approved"], [{**closure, "label": "Strait of Hormuz closed", "importance": "major"}])
         self.assertEqual(reviewed["declined"], [{key: opec[key] for key in ("id", "day", "quote")}])
         self.assertEqual(waiting(candidates, reviewed), [])
         # Changing his mind moves it.
@@ -276,11 +267,13 @@ class ReviewTests(ArchiveCase):
 
     def test_a_file_edited_into_something_else_is_refused(self):
         _, closure = self.find()["candidates"]
-        approve(self.reviewed, closure)
+        approve(self.reviewed, closure, label="Strait of Hormuz closed", importance="major")
         good = json.loads(self.reviewed.read_text())
         for problem, change in (("no quote", {"quote": ""}), ("a bad day", {"day": "March 2"}),
                                 ("an unknown level", {"availability": "sure"}), ("another field", {"cause": "war"}),
-                                ("an unknown series", {"commodities": ["WTI"]})):
+                                ("an unknown series", {"commodities": ["WTI"]}),
+                                ("another level", {"importance": "critical"}), ("a level in capitals", {"importance": "Major"}),
+                                ("a blank label", {"label": " "})):
             with self.subTest(problem), self.assertRaisesRegex(ValueError, closure["id"]):
                 self.reviewed.write_text(json.dumps({**good, "approved": [{**good["approved"][0], **change}]}))
                 read_reviewed(self.reviewed)
@@ -299,12 +292,19 @@ class ReviewTests(ArchiveCase):
         text = out.read_text()
         for shown in (CLOSURE, OPEC, "2 March 2026", "26 March 2026", "estimated", closure["url"], closure["id"]):
             self.assertIn(shown, text)
-        command("--approve", closure["id"], "--decline", opec["id"])
-        self.assertEqual([event["id"] for event in read_reviewed(self.reviewed)["approved"]], [closure["id"]])
+        # A yes comes with Karim's own label and level: neither is ever filled in.
+        for missing in ((), ("--label", "Strait of Hormuz closed"), ("--importance", "major"),
+                        ("--label", "Strait of Hormuz closed", "--importance", "critical")):
+            with self.subTest(missing), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                command("--approve", closure["id"], *missing)
+        command("--approve", closure["id"], "--label", "Strait of Hormuz closed", "--importance", "major",
+                "--decline", opec["id"])
+        self.assertEqual(read_reviewed(self.reviewed)["approved"],
+                         [{**closure, "label": "Strait of Hormuz closed", "importance": "major"}])
         command("--out", str(out))
         self.assertNotIn(CLOSURE, out.read_text())
         with self.assertRaises(SystemExit):
-            command("--approve", "0123456789")
+            command("--approve", "0123456789", "--label", "Name", "--importance", "major")
         self.assertEqual(self.archive.read_bytes(), before)
 
 

@@ -24,7 +24,6 @@ EVENT = re.compile(
     r"restarted|force majeure|first (?:\w+ )?cargo|initial cargo|completed|planned maintenance|"
     r"hurricane|winter storm|landfall|evacuated)\b", re.I)
 
-LABEL_LENGTH = 80
 # How far past the publication a day without a year may lie and still be read as one to come, not last year's.
 DAYS_AHEAD = 120
 # A month named before such a day sets its year only when it is older than this; a nearer one could be either side.
@@ -51,7 +50,6 @@ class FoundEvent:
     day: date
     commodities: tuple[str, ...]
     quote: str
-    label: str
     year_stated: bool
 
 
@@ -96,18 +94,7 @@ def find_events(text, published_on, *, wrapped=False):
                 continue
             day = named_day(match, sentence, published_on)
             if day and day <= published_on:
-                yield FoundEvent(day, commodities, sentence, _label(sentence, match, since), bool(match[3]))
-
-
-def _label(sentence, match, since):
-    """A short name for the event in EIA's words: the start of the sentence without its opening day or, for a day that
-    is not the sentence's first, the clause that names it."""
-    start = max(since, sentence.rfind(", ", since, match.start())) if since else 0
-    text = re.sub(rf"^On {DAY.pattern} ?, ", "", sentence[start:])
-    text = re.sub(r"^\W*(?:and )?", "", text).rstrip(".! ")
-    if len(text) > LABEL_LENGTH:
-        text = text[:LABEL_LENGTH].rpartition(" ")[0] + "…"
-    return text[:1].upper() + text[1:]
+                yield FoundEvent(day, commodities, sentence, bool(match[3]))
 
 
 def _gap(day, event):

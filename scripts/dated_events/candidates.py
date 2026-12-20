@@ -57,7 +57,7 @@ def _candidate(event, source, published, period):
     """What the list shows of an event: the sentence, and the document it comes from."""
     url, report = source["canonical_url"], source.get("evidence_type") == "pdf_text"
     return {"day": event.day.isoformat(), "year_stated": event.year_stated, "commodities": list(event.commodities),
-            "label": event.label, "quote": event.quote, "passage_ref": passage_ref(source["id"]),
+            "quote": event.quote, "passage_ref": passage_ref(source["id"]),
             "source_id": source["source_id"], "publisher": PUBLISHERS[source["source_id"]],
             "title": _outlook(period) if report and period else source["title"],
             "url": f"{url}#page={source['pdf_page']}" if report and source.get("pdf_page") else url,
