@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, UTC
 import json
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import sys
@@ -58,7 +59,7 @@ from scripts.daily.measure import machine, measured
 from scripts.daily.spend import Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
-from scripts.deploy.publish import publish
+from scripts.deploy.publish import FORECASTS, pointed, publish
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
@@ -484,9 +485,15 @@ def write_status(steps, record):
     if not steps.paths.public:
         return
     try:
-        # By what is served, not by the run's status: one interrupted after its switch did publish.
+        # By what is served, not by the run's status: one interrupted after its switch did publish. And by what the
+        # pages read: an index switched to whose files were not published is not shown yet, so the dates are those of
+        # the publication they still read, and a page says updated once a start has published the files.
+        served = steps.served_files
         published = bundle.status(steps.paths.bundle_root)["current"] == steps.version
-        sections.write_status(steps.paths.public, steps.served_files, added=steps.added, checked_at=steps.checked_at,
+        if published and (shown := pointed(steps.paths.public)["version"]) is not None \
+                and not shown.startswith(re.sub("[^A-Za-z0-9]+", "-", steps.version) + "-"):
+            published, served = False, Path(steps.paths.public) / FORECASTS / shown
+        sections.write_status(steps.paths.public, served, added=steps.added, checked_at=steps.checked_at,
                               published=published, changed=steps.changed,
                               not_rebuilt=steps.not_rebuilt)
     except Exception as error:
