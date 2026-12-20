@@ -129,7 +129,7 @@ steps.backup = lambda: os._exit(137)
 daily.run(steps)
 """
         paths = [str(getattr(self.paths, name)) for name in ("archive", "chroma", "bundle_root", "public")]
-        ended = subprocess.run([sys.executable, "-c", night, *paths], cwd=ROOT, capture_output=True)
+        ended = subprocess.run([sys.executable, "-c", night, *paths], check=False, cwd=ROOT, capture_output=True)
         self.assertEqual(ended.returncode, 137, ended.stderr)
         self.assertEqual((self.paths.public / "status.json").read_bytes(), before)
 
