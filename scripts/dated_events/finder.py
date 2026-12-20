@@ -118,7 +118,7 @@ def _gap(day, event):
 def named_day(match, sentence, published_on):
     """The day a match names, or None when the calendar has no such day. Without a year it is the latest one up to
     DAYS_AHEAD after the publication or, when the sentence named an old month before it, the one nearest that."""
-    month, number = MONTHS.index(match[1]) + 1, int(match[2])
+    month, number = MONTHS.index(match[1].capitalize()) + 1, int(match[2])
     if match[3]:
         return _day(int(match[3]), month, number)
     if earlier := _MONTH_YEAR.findall(sentence[:match.start()]):

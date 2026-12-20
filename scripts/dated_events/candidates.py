@@ -21,8 +21,8 @@ from .finder import DAY, find_events, named_day
 
 FIRST_DAY = date(2025, 1, 1)  # the replay starts with the January 2025 edition
 
-# A line in which EIA says it changed an article or an outlook's report after publishing it.
-_EDITED = re.compile(rf"\b(?:reposted|This (?:TIE|article) was updated)\b[^.]*? on (?:\w+day, )?(?={DAY.pattern})", re.I)
+# A line in which EIA says it changed an article or an outlook's report after publishing it. Its groups are DAY's.
+_EDITED = re.compile(rf"\b(?:reposted|This (?:TIE|article) was updated)\b[^.]*? on (?:\w+day, )?{DAY.pattern}", re.I)
 
 
 def find_candidates(archive, corpus):
@@ -88,7 +88,7 @@ def _edit_days(corpus):
     days = defaultdict(set)
     for passage, published, _ in _passages(corpus):
         for match in _EDITED.finditer(passage.text):
-            if day := named_day(DAY.match(passage.text, match.end()), "", published):
+            if day := named_day(match, "", published):
                 days[_document(passage, published)].add(day)
     return days
 

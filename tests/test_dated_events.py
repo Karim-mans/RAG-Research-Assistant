@@ -214,6 +214,8 @@ class CandidateTests(ArchiveCase):
         # These say so only in their own words: a line in the article, and a notice beside the outlook's report.
         self.save(4, "2026-10-30", "On October 30, OPEC+ agreed to raise output.",
                   "This TIE was updated on November 4 to clarify language.")
+        self.save(5, "2026-10-29", "On October 29, OPEC+ agreed to raise output.",
+                  "This article was updated on NOVEMBER 4, 2026.")
         steo = dict(source="eia_steo", reference_period="2025-02")
         self.save("feb25", "2025-02-11", "The January 10 announcement of sanctions on Russia's oil raised prices.",
                   evidence_type="pdf_text", pdf_page=5, **steo)
@@ -221,7 +223,7 @@ class CandidateTests(ArchiveCase):
                   "February 12, at 10:00 a.m. to correct for an error in Table 3a.", **steo)
         self.assertEqual({c["day"]: c["availability"] for c in self.find()["candidates"]}, {
             "2026-11-03": "confirmed", "2026-11-02": "estimated", "2026-11-01": "unknown", "2026-10-30": "unknown",
-            "2025-01-10": "unknown"})
+            "2026-10-29": "unknown", "2025-01-10": "unknown"})
 
     def test_only_the_text_of_outlooks_and_articles_is_read_and_events_before_2025_are_left_out(self):
         self.save(1, "2026-03-26", CLOSURE, source="ofgem")
