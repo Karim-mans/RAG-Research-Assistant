@@ -15,6 +15,7 @@ office or parliament) and not an outlet or a research group. The news list holds
 
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 REGISTRY = Path(__file__).resolve().parents[2] / "sources.json"
 
@@ -47,6 +48,22 @@ def public_publishers(registry=REGISTRY):
 def official_publishers(registry=REGISTRY):
     """Publishers whose registry entry says "official": true. One that does not say is not taken for official."""
     return frozenset(entry["id"] for entry in sources(registry) if entry.get("official") is True)
+
+
+def publishers_besides_eia(registry=REGISTRY):
+    """The sources that are known not to be EIA's: they record addresses, all can be read, and none is at eia.gov.
+
+    EIA is told by its address and not by a name or an ID, because a collector reads where to collect from its entry: a
+    source of EIA's added later cannot work without one. Whoever leaves out EIA's items keeps only these, so a source
+    nobody can place is left out too.
+    """
+    others = set()
+    for entry in sources(registry):
+        addresses = [entry.get("terms_url"), *(access.get("url") for access in entry.get("access", ()))]
+        hosts = {urlsplit(address).hostname or "" for address in addresses if address}
+        if hosts and all(hosts) and not any(host == "eia.gov" or host.endswith(".eia.gov") for host in hosts):
+            others.add(entry["id"])
+    return frozenset(others)
 
 
 def check_server_source(source, registry=REGISTRY):

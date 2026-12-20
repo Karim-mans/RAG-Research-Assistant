@@ -18,7 +18,7 @@ import json
 import os
 from pathlib import Path
 
-from .registry import REGISTRY, public_publishers, sources
+from .registry import REGISTRY, public_publishers, publishers_besides_eia, sources
 
 DECISIONS = "series-off.json"
 PERMISSIONS = ("show", "download", "quote", "model")
@@ -40,6 +40,7 @@ class Terms:
 class Permissions:
     terms: dict[str, Terms]
     off: frozenset[str]
+    not_eia: frozenset[str] = frozenset()  # the sources known to be another publisher's
 
     def may(self, permission, series_id):
         """Whether a series is on the site and the registry allows this use of it."""
@@ -56,7 +57,7 @@ class Permissions:
 def permissions(root=None, registry=REGISTRY):
     """The registry's terms and, where the bundles are served from `root`, the series switched off there."""
     terms = series_terms(registry)
-    return Permissions(terms, frozenset(_decisions(root, terms) if root else ()))
+    return Permissions(terms, frozenset(_decisions(root, terms) if root else ()), publishers_besides_eia(registry))
 
 
 def series_terms(registry=REGISTRY):

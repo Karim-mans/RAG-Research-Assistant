@@ -12,6 +12,8 @@ from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import dump
 
 NOTICES = "series.json"
+# The files that list what publishers put out: the field that names an item's source, and the lists.
+EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
 UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
 
 
@@ -47,8 +49,8 @@ def _kept(name, content, allowed):
         return _cards(content, allowed)
     if name.startswith("report_"):
         return content if _may_quote(allowed) else {}
-    if name == "documents.json":
-        return content if _may_quote(allowed) else _without_summaries(content)
+    if name in EIA_ITEMS and not _may_quote(allowed):
+        return _without_eia(content, *EIA_ITEMS[name], allowed)
     code = name.removesuffix(".json")
     if code not in {series.code for series in SERIES}:
         return content
@@ -82,15 +84,17 @@ def _cards(content, allowed):
     return {**content, "cards": kept, **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
-def _without_summaries(content):
-    """The new documents' titles and links alone."""
-    return {**content, "publishers": [{**group, "documents": [{**each, "summary": None} for each in group["documents"]]}
-                                      for group in content["publishers"]]}
+def _without_eia(content, source, lists, allowed):
+    """The lists without EIA's items, and that they were left out: else the page would say that nothing is new. The whole
+    item goes, as its title can state a figure."""
+    kept = {name: [item for item in content[name] if item[source] in allowed.not_eia] for name in lists}
+    left_out = any(len(kept[name]) < len(content[name]) for name in lists)
+    return {**content, **kept, **({"withheld": ["EIA"]} if left_out else {})}
 
 
 def _may_quote(allowed):
     """Whether EIA's own text may be published. It is withheld whole while any series may not be quoted: a passage found
-    for one series, or a news summary, can state another's figures in words no rule would catch."""
+    for one series, or the title of an article, can state another's figures in words no rule would catch."""
     return all(allowed.may("quote", each) for each in {*allowed.terms, *(series.code for series in SERIES)})
 
 

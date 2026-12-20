@@ -24,7 +24,8 @@ export type Card = YearlyChange & {
 /** `withheld` names the series whose cards were left out because the series was taken off the site. */
 type Cards = { built_at: string; cards: Card[]; withheld?: string[] };
 type Document = { title: string; published_on: string | null; url: string; summary: string | null };
-type Documents = { collected_on: string; publishers: {
+/** `withheld` names the publishers whose documents were left out for the same reason. */
+type Documents = { withheld?: string[]; collected_on: string; publishers: {
   id: string; publisher: string; credit: string; documents: Document[];
 }[] };
 
@@ -142,8 +143,10 @@ export function LatestPage() {
             {docs.data.publishers.length > 0 && docs.data.collected_on === today &&
               <p className="stamp"><strong>New today</strong></p>}
             {/* The list is one night's arrivals, so the date of an empty one is not that of a change. */}
-            <SectionDate section="new_documents" built={docs.data.publishers.length ? docs.data.collected_on : null} />
-            {!docs.data.publishers.length && <p>No new documents in this run.</p>}
+            <SectionDate section="new_documents" built={docs.data.publishers.length ? docs.data.collected_on : null}
+              hidden={Boolean(docs.data.withheld) && !docs.data.publishers.length} />
+            {docs.data.withheld && <p role="status">New documents from {docs.data.withheld.join(", ")} are not shown on this site at present.</p>}
+            {!docs.data.publishers.length && !docs.data.withheld && <p>No new documents in this run.</p>}
             {docs.data.publishers.map(group => (
               <section className="document-publisher" key={group.id}>
                 <h3>{group.publisher}</h3>

@@ -70,13 +70,13 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 `series on` puts the series back and `series status` lists them all. On the server, use `deploy/aws/site.sh series` (docs/aws.md).
 
 - **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
-- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
-- **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. The pages name what is not shown.
+- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any series may not be quoted, no report text is published, and no item by EIA in the new documents or the news list, titles included, for any series: a passage about electricity or the title of an article can state a gas price, and no list of words would catch them all. Other publishers' items stay. A source counts as EIA's if an address in its `sources.json` entry is at eia.gov, so one added later is covered without a change here; so does a source with no address or no entry (`publishers_besides_eia` in `scripts/sources/registry.py`). The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
+- **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. `documents.json` and `news.json` get `"withheld": ["EIA"]` when an item was left out; the nightly files never have the field. The pages name what is not shown. Where no other publisher's new items are left, they do not say that nothing was new, and the section's date line gives only the last check, since the last change may be of something left out.
 - **Saved answers.** The API reads the decision on every request. It hides saved answers about a figure of a series that is off and refuses to investigate one; the nightly run writes no explanation for it.
 
 **A page that is already open** keeps what it has drawn until it next loads data or the visitor comes back to it (the window regains focus), when it finds its version gone and starts again on the new one. Nothing can reach a page that stays in view untouched, a screenshot or a copy someone saved. Browsers and the web server's answers are never reused without asking again (`Cache-Control: no-cache`).
 
-**What the switch does not cover.** It covers the data series the pages publish, not EIA's documents: the Research Assistant and the MCP search still read its reports and articles, so their answers, and a saved explanation of another series, can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
+**What the switch does not cover.** It covers the data series the pages publish and EIA's items in the two lists, not EIA's documents themselves: the Research Assistant and the MCP search still read its reports and articles, so their answers, and a saved explanation of another series, can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
 
 ## When each section changed
 
@@ -121,6 +121,9 @@ The first build without a prior index is unbadged. An unchanged release date on 
 The daily build writes `documents.json` in the same staged directory as the number cards, including when
 there are no STEO workbooks. GET and HEAD use `/api/forecasts/<version>/documents.json`. An older bundle may return 404.
 The Explorer availability probe still uses `index.json`. Document cards do not enable the Explorer.
+
+While a data series is off the site, EIA's group is left out of the published file, which then has `withheld`
+(see [the off switch](#permissions-and-the-off-switch)).
 
 The `new-documents/1` payload names the run day in `collected_on` and groups `publishers` in registry order.
 Each group includes `id`, `publisher`, `licence`, `credit` and `documents`. Each document has `title`, `url`,
@@ -169,6 +172,10 @@ revised text). `new` is this night's news; `recent` the ten most recent other it
 Short-Term Energy Outlook files, which the archive names after the file (`nov26.pdf`), get a readable title
 (`scripts/sources/steo.py`). If the list cannot be built, the run is partial, the served list stays, and the next night takes
 over what this one would have listed (`news_failed` in the run's record).
+
+While a data series is off the site, EIA's items are left out of both lists of the published file, which then has `withheld`
+(see [the off switch](#permissions-and-the-off-switch)). The bundle keeps the whole list, and the nightly run compares with
+that one, so the filter never counts as a change.
 
 ## Latest changes
 
