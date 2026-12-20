@@ -16,7 +16,8 @@
 /* Labels drawn over the lines keep a halo in the page colour so the lines never run through the words. */
 .chart .edition-label, .chart .callout text { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 .chart .hit { fill: transparent; cursor: crosshair; }
-.chart .point { cursor: pointer; stroke-width: 2; }
+/* A point is a whole ring: it takes the class of its line (.forecast), but not that line's dashes. */
+.chart .point { cursor: pointer; stroke-width: 2; stroke-dasharray: none; }
 .chart .point.history { fill: var(--ink); stroke: var(--ink); }
 .chart .point.forecast { fill: var(--panel); stroke: var(--forecast); }
 /* On a phone the months sit about 10 px apart: forecast points become small filled beads on the dashed line. */
