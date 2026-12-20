@@ -46,6 +46,21 @@ test("a page open through a switch changes series and edition within the version
   expect(site.requested.filter(name => !name.startsWith("one/"))).toEqual([]);
 });
 
+test("a page whose version is gone starts again when the visitor comes back to it, and any other page stays as it is", async () => {
+  const site = serve("one");
+  render(<Site path="/forecasts" />);
+  await chart(/Henry Hub .*\(one\)/);
+  site.switchTo("two");
+  site.requested = [];
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(site.requested).toEqual(["one/index.json"]));
+  expect(screen.queryByText(/\(two\)/)).toBeNull();
+  site.remove("one");
+  window.dispatchEvent(new Event("focus"));
+  await chart(/Henry Hub .*\(two\)/);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("a page whose version is gone starts again from the current one, on the series the visitor chose", async () => {
   const site = serve("one");
   render(<Site path="/forecasts" />);

@@ -18,6 +18,24 @@ FAKE_LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
 FAKE_CURL = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n[ -e "$FAKE/site-up" ] && echo 200 || echo 000\n'
 
 
+class SeriesScriptTests(unittest.TestCase):
+    def test_the_off_switch_runs_beside_the_site_and_stops_or_restarts_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder)
+            for name, text in (("aws", "#!/bin/bash\necho tag-1\n"), ("systemctl", FAKE_LOGGER),
+                               ("docker", FAKE_LOGGER + 'echo "$RAG_API_IMAGE $RAG_PUBLIC" >> "$FAKE/log"\n')):
+                (fake / name).write_text(text)
+                (fake / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "FAKE": folder, "RAG_PARAMETERS": "/rag",
+                   "RAG_API_REPOSITORY": "r/api", "RAG_PROXY_REPOSITORY": "r/proxy"}
+            result = subprocess.run(["bash", str(SERVER / "series.sh"), "off", "RNGWHHD"], env=env, check=False,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((fake / "log").read_text().splitlines(), [
+                "docker compose run --rm --no-deps -T api python -m scripts.deploy series off RNGWHHD "
+                "--root /srv/rag/index --public /srv/public", "r/api:tag-1 /data/public"])
+
+
 class DailyRunGuardTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
