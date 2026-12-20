@@ -6,9 +6,12 @@ from urllib.parse import urlencode
 
 from .file_format import dump
 from .files import tidy
+from .series import SERIES
 
 MIN_PERCENT = 2
 LABELS = {"mean": "average", "sum": "total", "december": "December level"}
+NAMES = {series.code: series.short for series in SERIES}
+PLACES = {series.code: series.place for series in SERIES if series.place}
 
 
 def chart_line(edition, year):
@@ -22,12 +25,42 @@ def shown_cell(edition, period):
             "cell": point["cell"], "value": point["value"]}
 
 
+def in_words(percent):
+    size = f"{abs(percent):.1f}%" if abs(percent) > Decimal("0.05") else "less than 0.1%"
+    return f"{'up' if percent > 0 else 'down'} {size}"
+
+
+def pair_of(series_id, year, percents):
+    """What a card says of the series it shares its place with: that one's change in the same year, however small, or
+    None where it has none."""
+    place = PLACES.get(series_id)
+    for (other, its_year), (percent, rule) in percents.items():
+        if place and PLACES.get(other) == place and other != series_id and its_year == year:
+            return {"series_id": other, "percent": tidy(percent),
+                    "headline": f"{NAMES[other]} {year} {LABELS[rule]} {in_words(percent)}"}
+    return None
+
+
+def one_per_place(cards):
+    """The first of the ranked cards for each place and year: of two series that share one, the larger move. Applied once
+    the series that may not be shown are gone, so the other takes the place of one that is switched off."""
+    taken, kept = set(), []
+    for card in cards:
+        place = PLACES.get(card["series_id"], card["series_id"]), card["year"]
+        if place not in taken:
+            taken.add(place)
+            kept.append(card)
+    return kept
+
+
 def ranked_cards(folder, index):
+    """A card for each series and year that moved enough, largest first. Series that share a place keep a card each here,
+    since which of them is shown depends on what is switched off (one_per_place)."""
     newest = index["newest_edition"]
     if not newest:
         return []
     years = {newest[:4], str(int(newest[:4]) + 1)}
-    ranked = []
+    ranked, percents = [], {}
     for entry in index["series"]:
         data = json.loads((folder / entry["file"]).read_text(encoding="utf-8"))
         series = data["series"]
@@ -43,15 +76,17 @@ def ranked_cards(folder, index):
             chart = [chart_line(editions[key], year) for key in (previous, newest)]
             old, new = [sum(Decimal(str(v["value"])) for v in line["points"]
                             if rule != "december" or v["period"].endswith("-12")) for line in chart]
-            if not old or abs(new - old) * 100 <= MIN_PERCENT * abs(old):
+            if not old:
                 continue
             percent = (new - old) * 100 / abs(old)
+            percents[series["id"], year] = percent, rule
+            if abs(new - old) * 100 <= MIN_PERCENT * abs(old):
+                continue
             query = urlencode({"series": series["id"], "edition": newest, "overlays": previous,
                                "from": year, "to": year})
-            direction = "up" if percent > 0 else "down"
             card = {**change, "series_id": series["id"], "unit": series["unit"], "yearly_rule": rule,
                     "released_on": editions[newest]["released_on"], "percent": tidy(percent),
-                    "headline": f"{series['label']} {year} {LABELS[rule]} {direction} {abs(percent):.1f}%",
+                    "headline": f"{series['label']} {year} {LABELS[rule]} {in_words(percent)}",
                     "chart": chart, "explorer": "/forecasts?" + query}
             # Bind the reference to the public figures and provenance, independent of the nightly badge.
             key = sha256(dump(card).encode()).hexdigest()
@@ -69,7 +104,11 @@ def ranked_cards(folder, index):
             }
             ranked.append((abs(percent), {**card, "id": key, "explanation_ref": None, "investigation": investigation}))
     ranked.sort(key=lambda pair: (-pair[0], pair[1]["series_id"], pair[1]["year"]))
-    return [card for _, card in ranked]
+    cards = [card for _, card in ranked]
+    for card in cards:
+        if pair := pair_of(card["series_id"], card["year"], percents):
+            card["pair"] = pair
+    return cards
 
 
 def write_cards(folder, current):

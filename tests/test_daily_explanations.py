@@ -20,6 +20,7 @@ from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.retrieval.index import archive_index
 from scripts.sources.permissions import switch
+from scripts.sources.registry import REGISTRY
 from tests import test_daily_run as nightly
 from tests.test_api import citation_failure_run, cited_run, forecast_file, in_scope, refusal_run
 from tests.test_daily_run import TODAY, article, step
@@ -27,7 +28,7 @@ from tests.test_forecast_changes import values
 from tests.test_forecast_values import steo_workbook
 
 SEARCH_USD = 0.0025  # one Cohere search unit at the default price
-CHANGED = ["NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"]
+CHANGED = ["NGHHUUS", "BREPUUS", "WTIPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"]
 
 
 class Assistant:
@@ -59,8 +60,8 @@ class ExplanationsTest(unittest.TestCase):
         self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
         self.workbook("2026-01", "2026-01-13", [100.] * 36)
 
-    def workbook(self, month, day, forecast, codes=CHANGED):
-        rows = values(**{code: [100.] * 36 for code in CHANGED} | {code: forecast for code in codes})
+    def workbook(self, month, day, forecast, codes=CHANGED, **others):
+        rows = values(**{code: [100.] * 36 for code in CHANGED} | {code: forecast for code in codes} | others)
         raw = steo_workbook(month, "2025-12", first="2025-12", months=37,
                             values={code: [1.] + row for code, row in rows.items()})
         name = {"2026-01": "jan", "2026-02": "feb", "2026-03": "mar"}[month] + "26_base.xlsx"
@@ -87,7 +88,7 @@ class ExplanationsTest(unittest.TestCase):
         self.assertEqual(record["status"], "succeeded", step(record, "explanations"))
         self.assertEqual(len(assistant.calls), 5)
         cards = self.cards()
-        self.assertEqual(len(cards), 12)
+        self.assertEqual(len(cards), 12)  # two years for each series, the two oil prices sharing theirs
         self.assertTrue(all(c["explanation_ref"] for c in cards[:5]))
         self.assertFalse(any(c["explanation_ref"] for c in cards[5:]))
         # Each run explains its own card's month, from the two cells the card shows, searching up to the cutoff.
@@ -131,6 +132,42 @@ class ExplanationsTest(unittest.TestCase):
         self.night(assistant)
         self.assertTrue(assistant.calls)
         self.assertEqual({figure.series_id for _, options in assistant.calls for figure in options["figures"]}, {"BREPUUS"})
+
+    def explained(self, assistant):
+        return [(figures[0].series_id, figures[0].target_period[:4])
+                for figures in (options["figures"] for _, options in assistant.calls)]
+
+    def test_the_two_oil_prices_take_one_of_the_five_places_and_the_answer_opens_from_the_card_shown(self):
+        self.workbook("2026-02", "2026-02-10", [130.] * 12 + [120.] * 24, ["WTIPUUS"], BREPUUS=[125.] * 36,
+                      NGHHUUS=[110.] * 36, TSEOTWH=[105.] * 36)
+        assistant = Assistant()
+        self.night(assistant)
+        self.assertEqual(self.explained(assistant), [("WTIPUUS", "2026"), ("BREPUUS", "2027"), ("NGHHUUS", "2026"),
+                                                     ("NGHHUUS", "2027"), ("TSEOTWH", "2026")])
+        cards = self.cards()
+        self.assertEqual([(c["series_id"], c["year"], bool(c["explanation_ref"])) for c in cards],
+                         [("WTIPUUS", "2026", True), ("BREPUUS", "2027", True), ("NGHHUUS", "2026", True),
+                          ("NGHHUUS", "2027", True), ("TSEOTWH", "2026", True), ("TSEOTWH", "2027", False)])
+
+    def test_the_smaller_oil_move_is_explained_only_where_it_is_the_card_shown(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["WTIPUUS"], BREPUUS=[125.] * 36)
+        # Brent is on the page but may not go to the model: its card has no explanation, and WTI's is not shown.
+        registry = json.loads(REGISTRY.read_text())
+        for source in registry["sources"]:
+            for entry in source.get("series", ()):
+                entry["model"] = entry["id"] != "BREPUUS"
+        changed = self.paths.archive.parent / "sources.json"
+        changed.write_text(json.dumps(registry))
+        kept_from_model = Assistant()
+        self.night(kept_from_model, registry=changed)
+        self.assertEqual(self.explained(kept_from_model), [])
+        self.assertEqual({(c["series_id"], c["explanation_ref"]) for c in self.cards()}, {("BREPUUS", None)})
+        # Brent is switched off: WTI's card is the one shown, so it is the one explained.
+        switch(self.paths.bundle_root, ["BREPUUS"], off=True)
+        off = Assistant()
+        self.night(off)
+        self.assertEqual(self.explained(off), [("WTIPUUS", "2026"), ("WTIPUUS", "2027")])
+        self.assertEqual([(c["series_id"], bool(c["explanation_ref"])) for c in self.cards()], [("WTIPUUS", True)] * 2)
 
     def test_the_editions_cap_holds_across_nights_and_the_index_still_switches(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)

@@ -26,7 +26,7 @@ Format name: `steo-forecast-files/1`, in the `format` field of the index and the
 | `built_at` | When the files were built (UTC). |
 | `newest_edition` | The newest edition by publication chronology (release date, then reference month); its history gives the latest outcomes. Null only for an empty archive. |
 | `editions` | Every edition in edition chronology (by reference month): `edition`, `released_on`, `file_name`, `url` (EIA's tables workbook). Changes between consecutive editions follow this order. |
-| `series` | The six tracked series in registry order: `id` (STEO code), `label`, `unit`, `file`, and `updated` as in the series file. |
+| `series` | The seven tracked series in registry order (`scripts/forecasts/series.py`); files built before a series was tracked lack it and are still served: `id` (STEO code), `label`, `unit`, `file`, and `updated` as in the series file. |
 
 ## One file per series (`NGHHUUS.json`, ...)
 
@@ -45,9 +45,9 @@ Format name: `steo-forecast-files/1`, in the `format` field of the index and the
 
 Every accuracy figure must be shown with its forecast count, distinct target months and evaluation period. A band covering fewer than 12 target months is `thin`: shown and flagged, never hidden. Twelve is a practical coverage threshold (a year of months), not a statistical confidence guarantee. When `periods_differ_between_bands`, the bands were scored on different months and are not like for like.
 
-## Daily and weekly values (`RNGWHHD.json`, `NW2_EPG0_SWO_R48_BCF.json`)
+## Daily and weekly values (`RNGWHHD.json`, `RBRTE.json`, `RWTC.json`, `NW2_EPG0_SWO_R48_BCF.json`)
 
-The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files are unchanged by these and never name them, so one can be taken off the site alone. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`): daily Brent (`RBRTE`) is not for download, so its whole history is not published, not even from a bundle that holds such a file. Its latest observations stay in `BREPUUS.json`.
+The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files are unchanged by these and never name them, so one can be taken off the site alone. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
 
 | Field | Meaning |
 |---|---|
@@ -64,6 +64,14 @@ A file may be at most 96 KB and 16 KB gzipped; a year of daily prices adds about
 
 `python -m scripts.forecasts --find-passages CACHE` searches each edition's report once per series with the Explorer's own selection (`scripts/forecasts/passages.py`), which leaves the research agent's search policy unchanged. It takes hybrid candidates (keyword and vector) limited to the publisher and to that edition's report snapshots: its PDF and notices, never its workbook or another edition. Table passages, and passages that never use the series' words (a regular expression per series, beside its query), are dropped before ranking; the rest are ranked by the reranker on the series' query and the best five kept. An edition whose report has nothing about the series keeps no passage rather than an unrelated one. The results go into the cache file and are reused until the edition's report passages (their IDs and text) or the selection settings (a series' query or words, the pool, models, counts) change; a changed series' settings search that series again and no other, and a rerun with unchanged inputs makes no paid call. Without `--paid` the command only prints what the searches still to make would cost at most: one rerank search and one query embedding each, about $0.0025 per search. After a paid run it prints the spend, keeping what the gateway reported, what was priced from usage Cohere and OpenAI reported, and calls that reported nothing apart. `--files DIR --passages CACHE` then lists them in the files, with no search. Passage refs are the archive's own (`P<snapshot>.<position>`). The build reads the matching keyword catalog (override with `--index-archive`) and saves screened text keyed by selected ref in `report_YYYY_MM.json` per edition with selections. Serve these files beside the series under `/api/forecasts/`. The viewer requests one file on demand and retains the original link if text is unavailable.
 
+**WTI is on hold.** Its past searches, one for each of the 23 editions, are not approved: at most 23 x $0.0025 = $0.0575, plus a fraction of a cent for the query embeddings. While `searches_on_hold=True` stands on its line in `scripts/forecasts/series.py`, the nightly build makes none of them. WTI's file then lists no passages, as for any report not searched yet, and everything else is built. The rest is done with the command above, which covers every series whatever is on hold:
+
+1. Without `--paid` it prints the estimate and pays nothing. It counts every search still to make, so with a cache that is out of date for other series the total is more than WTI's.
+2. With `--paid`, once approved, it makes the searches and saves them in the cache. The next nightly build shows them.
+3. To release the hold, delete `searches_on_hold=True` from WTI's line. The nightly build then searches what is missing, and each new edition, within its daily cap.
+
+The report's "crude oil prices" are Brent's, so a WTI passage must name WTI or West Texas Intermediate and a price. Table notes and captions that do so (data sources, futures prices) are left out. Reports that mention WTI only there keep no passage.
+
 ## The check
 
 `scripts/forecasts/file_format.py` holds the format and its check, which every build runs and which `--check` runs on any folder. It refuses a file with a missing or unexpected field, a null where a value is required, a unit, label, sheet or yearly rule other than the registry's, months out of order, a value without a cell, a passage that is not a passage ref, a reference that does not resolve, a calculated number that disagrees with its cells (changes, errors and their percentages, yearly figures and their history months, yearly changes and their parts, and each accuracy band's counts, evaluation period and means), a latest observation for a month with an outcome, or a file over its size budget. A file of daily or weekly values is refused when it is empty, out of order, about another series, unit or frequency, or when `observed_through` is not its last day; publishing makes the same check and leaves such a file out.
@@ -72,11 +80,11 @@ A file may be at most 96 KB and 16 KB gzipped; a year of daily prices adds about
 
 ## On the site
 
-The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<version>/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` puts the served bundle's public files into the public folder, without the series that may not be shown (below), and the web server hands that folder out itself, so the pages work while the API is stopped. Each publication is complete in a folder named after its version before the small pointer `/api/forecasts/current.json` names it. A page reads the pointer once and takes every file from that version (`web/src/publication.ts`), so a switch or rollback never mixes two publications on one page. The current and the previous publication always stay, and any other for at least 48 hours after another took its place (except when a series is taken off). A page whose version is gone reads the pointer again and starts over. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. Without an index these pages say the forecast data is not available and their navigation tabs are hidden. The Gas, Electricity and Renewables pages (`web/src/topic/`) read the same files: each series' newest edition and its accuracy, with the daily or weekly values below where the series has them. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
+The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<version>/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` puts the served bundle's public files into the public folder, without the series that may not be shown (below), and the web server hands that folder out itself, so the pages work while the API is stopped. Each publication is complete in a folder named after its version before the small pointer `/api/forecasts/current.json` names it. A page reads the pointer once and takes every file from that version (`web/src/publication.ts`), so a switch or rollback never mixes two publications on one page. The current and the previous publication always stay, and any other for at least 48 hours after another took its place (except when a series is taken off). A page whose version is gone reads the pointer again and starts over. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. Without an index these pages say the forecast data is not available and their navigation tabs are hidden. The Oil, Gas, Electricity and Renewables pages (`web/src/topic/`) read the same files: each series' newest edition and its accuracy, with the daily or weekly values below where the series has them. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
 
 ## Permissions and the off switch
 
-`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it.
+`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `RWTC`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it.
 
 ```bash
 uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
@@ -112,7 +120,7 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 
 ## Fixtures
 
-`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly values from January 2025 into April 2026 and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
+`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, WTI moving as Brent does but by less, no passages yet for April's oil prices, renewable generation missing from February's workbook, daily and weekly values from January 2025 into April 2026 and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
 
 ## Latest changes number cards
 
@@ -125,6 +133,17 @@ compared with its predecessor in edition order for its own year and the next. Ea
 the series rule, old and new figures and the revision, realisation and correction split. The signed percentage
 uses the absolute previous value as denominator. A zero denominator has no card. The threshold is strictly
 above 2% in magnitude before rounding, calculated from the workbook cells. Ties sort by series ID then year.
+
+**One place for oil.** Brent and WTI usually move together, so they take one place a year (`place` on their lines in
+`scripts/forecasts/series.py`): the page shows the card of the larger move in percent, Brent's if they are equal. The
+bundle's `cards.json` keeps the card of each that passed the threshold. Where the other series has a yearly change too,
+however small, a card names it in `pair`: `{series_id, percent, headline}`, such as "WTI 2027 average down 0.9%".
+Publishing picks one card for each place after it has left out what is switched off (`scripts/deploy/permitted.py`). So
+if the shown price is off, the other takes the place if it passed the threshold; if the named one is off, `pair` goes.
+A publication kept for pages still open on it, whose bundle has been deleted, holds only the card it showed: if that
+one is switched off, its place there stays empty.
+Cards written before there were pairs have no `pair` and are published as they are. `pair` is not part of the card's
+ID. In development, with no public folder, the bundle's file is served as it is, with both cards.
 
 Each card includes both monthly lines with workbook links and cell references, a headline, an Explorer path
 and an optional explanation reference. The ID hashes the displayed evidence and metadata before adding the
@@ -169,7 +188,7 @@ monthly investigation if GET /api/investigations says they are available (see "I
 the Explorer's investigation panel: the same notice that a new run uses a daily question, progress steps, and the
 server's own message when a request is refused, a run fails or the archive has no explanation.
 
-The nightly run prepares explanations for the first five cards (`scripts/daily/explanations.py`), just before the switch. Each is the investigation the button would start, kept in the API's run store as a shared answer and linked by its exact month, cutoff and two cells. One already saved with the same inputs is reused without a call. A refusal is kept for the button but not linked. A draft the assistant returned because a later call failed is stored as failed, never linked or listed, and tried again. A change that gives no usable answer is tried on three nights at most. An edition pays for at most five changes over all its nights (the cards can change as history arrives), kept in the spend file under `explained`; trying one of those again does not count twice.
+The nightly run prepares explanations for the first five cards the page shows, so the two oil prices count as one a year (`scripts/daily/explanations.py`), just before the switch. Each is the investigation the button would start, kept in the API's run store as a shared answer and linked by its exact month, cutoff and two cells. One already saved with the same inputs is reused without a call. A refusal is kept for the button but not linked. A draft the assistant returned because a later call failed is stored as failed, never linked or listed, and tried again. A change that gives no usable answer is tried on three nights at most. An edition pays for at most five changes over all its nights (the cards can change as history arrives), kept in the spend file under `explained`; trying one of those again does not count twice.
 
 Preparation is off unless `RAG_DAILY_EXPLANATIONS` is `on`; the rest of the nightly run does not depend on it. On the server, `deploy/aws/site.sh explanations-on` (or `explanations-off`) sets it for the next run.
 
@@ -189,7 +208,7 @@ GET /api/sources adds three top-level fields alongside sources and last_run.
 | `latest_observation` | Most recent observed day in any served series (YYYY-MM-DD), or null. |
 | `observed_through` | Series codes mapped to their latest observed days. Missing series have no current observation in the index. |
 
-Use each series' date when labelling Henry Hub, Brent and weekly storage. A recent price
+Use each series' date when labelling Henry Hub, Brent, WTI and weekly storage. A recent price
 cannot establish how current storage is. Observations cover only periods beyond STEO
 history. Collection checkpoints and the last run's finish time are separate.
 

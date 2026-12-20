@@ -78,6 +78,7 @@ function Update({ run }: { run: SourcesResponse["last_run"] }) {
 const observations = [
   ["NGHHUUS", "Henry Hub natural gas", "Daily"],
   ["BREPUUS", "Brent crude oil", "Daily"],
+  ["WTIPUUS", "WTI crude oil", "Daily"],
   ["NGWGPUS", "Working gas in storage", "Weekly"],
 ] as const;
 

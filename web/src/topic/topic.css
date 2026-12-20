@@ -1,4 +1,4 @@
-/* The topic pages (Gas, Electricity, Renewables), in the tokens of docs/design-system.md. */
+/* The topic pages (Oil, Gas, Electricity, Renewables), in the tokens of docs/design-system.md. */
 .topic .topic-note { margin: 0 0 24px; padding: 16px; max-width: 68ch; background: var(--panel);
                      border: 1px solid var(--rule); border-radius: 2px; }
 .topic-chart + .topic-chart { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--rule); }

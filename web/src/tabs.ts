@@ -6,6 +6,7 @@ export type Tab = { label: string; path: string; on: boolean; group?: string; ne
 
 export const TABS: Tab[] = [
   { label: "Home", path: "/", on: true },
+  { label: "Oil", path: "/oil", on: true, group: "Energy", needs: "index.json" },
   { label: "Gas", path: "/gas", on: true, group: "Energy", needs: "index.json" },
   { label: "Electricity", path: "/electricity", on: true, group: "Energy", needs: "index.json" },
   { label: "Renewables", path: "/renewables", on: true, group: "Energy", needs: "index.json" },

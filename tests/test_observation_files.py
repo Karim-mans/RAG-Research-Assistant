@@ -11,7 +11,7 @@ from scripts.forecasts.file_format import check_files
 from scripts.forecasts.files import write_files
 from tests.forecast_fixtures import BUILT_AT, fixture_archive
 
-EXPLORER = {"index.json", "NGHHUUS.json", "BREPUUS.json", "TSEOTWH.json", "RTEPGEN_US.json", "NGWGPUS.json", "ELCOTWH.json"}
+EXPLORER = {"index.json", "NGHHUUS.json", "BREPUUS.json", "WTIPUUS.json", "TSEOTWH.json", "RTEPGEN_US.json", "NGWGPUS.json", "ELCOTWH.json"}
 
 
 class ObservationFileTests(unittest.TestCase):
@@ -48,13 +48,17 @@ class ObservationFileTests(unittest.TestCase):
         self.assertEqual(set(files) - EXPLORER, {"RNGWHHD.json"})  # none for a series with no values
         self.assertEqual(check_files(self.folder / "files"), [])
 
-    def test_brent_has_no_file_of_its_own_and_keeps_its_latest_observations_in_the_explorers(self):
-        self.observe("BREPUUS", "2026-04-01", 66.4, "2026-04-08T03:10:00+00:00", "petroleum/pri/spt/data/?start=2026-01-01")
-        files = self.built("files")
-        self.assertEqual(set(files), EXPLORER)
-        brent = json.loads(files["BREPUUS.json"])
-        self.assertEqual([(o["date"], o["value"]) for o in brent["latest_observations"]], [("2026-04-01", 66.4)])
-        self.assertEqual(brent["updated"]["observed_through"], "2026-04-01")
+    def test_each_oil_price_has_a_file_once_it_is_collected_and_the_build_needs_neither(self):
+        self.assertEqual(set(self.built("neither")), EXPLORER)
+        for outlook, daily, value in (("BREPUUS", "RBRTE", 66.4), ("WTIPUUS", "RWTC", 62.1)):
+            self.observe(outlook, "2026-04-01", value, "2026-04-08T03:10:00+00:00", "petroleum/pri/spt/data/?start=2026-01-01")
+            files = self.built(daily)
+            history = json.loads(files[f"{daily}.json"])
+            self.assertEqual(history["series"], {"id": daily, "explorer_series": outlook, "unit": "dollars per barrel",
+                                                 "frequency": "daily"})
+            self.assertEqual(history["values"], [{"date": "2026-04-01", "value": value}])
+            self.assertEqual(json.loads(files[f"{outlook}.json"])["updated"]["observed_through"], "2026-04-01")
+        self.assertEqual(set(files), EXPLORER | {"RBRTE.json", "RWTC.json"})
 
     def test_published_by_follows_a_revision_of_the_newest_value_and_is_null_where_the_archive_does_not_say(self):
         self.observe("NGHHUUS", "2026-04-02", 3.1, "2026-04-08T03:10:00+00:00")

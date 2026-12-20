@@ -29,9 +29,9 @@ FORMAT = "steo-forecast-files/1"  # changes whenever a field changes meaning or 
 # The daily or weekly history of a series has a file of its own, named after EIA's data API series. The Explorer's files
 # neither hold nor name it, so it can be taken off the site alone (scripts/deploy/permitted.py).
 OBSERVATIONS_FORMAT = "observation-files/1"
-# Only a series that a page draws has one, since its whole history is public there. Brent's (RBRTE) is not for download and
-# no page draws it yet: a page that does adds it here. Publishing leaves out any other such file an older bundle holds.
-DRAWN = ("RNGWHHD", "NW2_EPG0_SWO_R48_BCF")
+# Only a series that a page draws has one, since its whole history is public there. Publishing leaves out any other such
+# file a bundle holds.
+DRAWN = ("RNGWHHD", "RBRTE", "RWTC", "NW2_EPG0_SWO_R48_BCF")
 OBSERVATION_FILES = {f"{feed.api_series}.json": feed for feed in FEEDS if feed.api_series in DRAWN}
 
 # How each yearly rule makes a year, as the page labels the calculated figure (EIA's own may differ).
@@ -201,9 +201,10 @@ def problems_in_index(index):
     newest = max(index["editions"], key=publication_key, default=None)
     if index["newest_edition"] != (newest["edition"] if newest else None):
         found.append("newest_edition: does not match publication chronology")
-    expected = [(s.code, s.label, s.unit, f"{s.code}.json") for s in SERIES]
-    if [(s["id"], s["label"], s["unit"], s["file"]) for s in index["series"]] != expected:
-        found.append("series: not the tracked series with their labels, units and files")
+    listed = [(s["id"], s["label"], s["unit"], s["file"]) for s in index["series"]]
+    # Files from before a series was tracked lack it and are still served; a build may not (check_files).
+    if listed != [known for s in SERIES if (known := (s.code, s.label, s.unit, f"{s.code}.json")) in listed]:
+        found.append("series: not tracked series with their labels, units and files")
     return found + size_problems("index", index, BUDGETS["index"])
 
 
@@ -439,6 +440,9 @@ def check_files(folder):
     folder = Path(folder)
     index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
     found = [f"index.json: {p}" for p in problems_in_index(index)]
+    if not found:
+        listed = {entry["id"] for entry in index["series"]}
+        found = [f"index.json: series: lacks {s.code}" for s in SERIES if s.code not in listed]
     if found:
         return found
     allowed = {}

@@ -19,6 +19,8 @@ type Investigation = Pick<YearlyChange, "from_edition" | "to_edition"> & {
 export type Card = YearlyChange & {
   id: string; headline: string; released_on: string; unit: string; new_today: boolean;
   yearly_rule?: "mean" | "sum" | "december";
+  /** The series this card shares its place with, and that one's own move in the same year. */
+  pair?: { series_id: string; percent: number; headline: string };
   chart: [Line, Line]; explorer: string; explanation_ref: string | null; investigation?: Investigation | null;
 };
 /** `withheld` names the series whose cards were left out because the series was taken off the site. */
@@ -60,6 +62,11 @@ export function Split({ card }: { card: Card }) {
   return <p className="chart-caption">{line[0].toUpperCase() + line.slice(1)}</p>;
 }
 
+/** The move of the series that shares the card's place: Brent and WTI take one place a year. */
+export function Pair({ card }: { card: Card }) {
+  return card.pair ? <p className="chart-caption">In the same outlook: {card.pair.headline}.</p> : null;
+}
+
 /** The card's year in its two editions, with one of them in focus: by default the newer, the older drawn behind it. */
 export function CardChart({ card, focus = 1, height = 182, point, onSelect }: {
   card: Card; focus?: 0 | 1; height?: number; point: string | null; onSelect: (month: string) => void;
@@ -96,6 +103,7 @@ export function Move({ card, investigations, fresh }: { card: Card; investigatio
         {units.priceUnit && <small>{units.priceUnit}</small>}
       </div>
       <Split card={card} />
+      <Pair card={card} />
       <CardChart card={card} point={point} onSelect={select} />
       <p className="chart-caption">{caption(card)}</p>
       <ul className="chart-key">

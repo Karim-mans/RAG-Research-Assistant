@@ -9,6 +9,7 @@ from datetime import date
 import json
 
 from scripts.forecasts import SERIES
+from scripts.forecasts.cards import one_per_place
 from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
 
 NOTICES = "series.json"
@@ -74,19 +75,22 @@ def _without_hidden_day(entry, code, allowed):
 
 
 def _cards(content, allowed):
-    """The cards of the series shown, and the names of the series whose cards were left out."""
+    """The cards of the series shown, one for each place, and the names of the series whose cards were left out."""
     if "cards" not in content:
         return content
     kept, withheld = [], []
     for card in content["cards"]:
         series_id = card.get("series_id")
         if not allowed.may("show", series_id):
-            withheld.append(next((s.label for s in SERIES if s.code == series_id), "another series"))
-        elif card.get("investigation") and not allowed.may("model", series_id):
-            kept.append({**card, "investigation": None})
-        else:
-            kept.append(card)
-    return {**content, "cards": kept, **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
+            if card in one_per_place([*kept, card]):  # else a larger move shown has its place, and nothing is missing
+                withheld.append(next((s.label for s in SERIES if s.code == series_id), "another series"))
+            continue
+        if card.get("investigation") and not allowed.may("model", series_id):
+            card = {**card, "investigation": None}
+        if "pair" in card and not allowed.may("show", card["pair"]["series_id"]):
+            card = {key: value for key, value in card.items() if key != "pair"}
+        kept.append(card)
+    return {**content, "cards": one_per_place(kept), **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
 def _without_summaries(content):

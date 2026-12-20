@@ -57,6 +57,13 @@ test("prepared claims show the source and open the shared investigation with no 
   expect(request.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 });
 
+test("a card of one oil price names the other's move", async () => {
+  openPage(null, undefined, 200, undefined, { ...card, headline: "Brent 2027 average up 2.4%",
+    pair: { series_id: "WTIPUUS", percent: -0.9, headline: "WTI 2027 average down 0.9%" } });
+  const move = await screen.findByRole("article", { name: "Brent 2027 average up 2.4%" });
+  expect(move).toHaveTextContent("In the same outlook: WTI 2027 average down 0.9%.");
+});
+
 test.each([true, false])("explicit click says it uses a question, sends the card's figures and shows the claim (%s)", async reused => {
   const request = openPage("missing", { id: "saved", reused }, reused ? 200 : 202);
   const button = await screen.findByRole("button", { name: /Investigate the January 2027 revision/ });

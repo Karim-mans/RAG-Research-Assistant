@@ -354,6 +354,56 @@ class DailyRunTest(unittest.TestCase):
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(forecast_file(self.api(), name).json(), first)
 
+    def test_a_series_on_hold_is_never_searched_at_night_and_shows_what_the_command_found(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from scripts.forecasts.passages import read_cache, settings_fingerprint, write_cache
+        from scripts.forecasts.series import SERIES
+        from tests.test_forecast_files import edition
+
+        raw = edition("2026-01", "2025-12", [1.] + [2.] * 12)
+        (self.paths.archive.parent / "jan26_base.xlsx").write_bytes(raw)
+        url, digest = "https://www.eia.gov/outlooks/steo/archives/jan26.pdf", sha256(b"report").hexdigest()
+        report = document("eia_steo", url, "January outlook", date(2026, 1, 13), "source_file")
+        report["paragraphs"] = ["We expect WTI crude oil prices to fall as production grows."]
+        report["metadata"].update(source_sha256=digest, document_id=f"file:eia_steo:{url}:{digest}")
+        stamp = "2026-01-13T00:00:00+00:00"
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','workbook',?,?,?,?,?)",
+                       (url.replace(".pdf", "_base.xlsx"), sha256(raw).hexdigest(), "data/jan26_base.xlsx", stamp,
+                        json.dumps({"edition": "2026-01", "released_on": "2026-01-13"})))
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','report',?,?,?,?,?)",
+                       (url, digest, "data/jan26.pdf", stamp, json.dumps({"edition": "2026-01"})))
+            db.execute("INSERT INTO snapshots VALUES (NULL,?,?,?,?,?)", (url, stamp, digest, json.dumps(report), b"report"))
+        self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
+        self.enterContext(patch("scripts.daily.forecasts.rerank_passages",
+                                side_effect=lambda q, texts, **kw: (list(texts), 1)))
+        wti, cache_path = next(s for s in SERIES if s.code == "WTIPUUS"), self.paths.archive.parent / "forecast-passages.json"
+
+        def night():
+            record = self.run_daily()
+            self.assertEqual(record["status"], "succeeded", record["steps"])
+            january, = forecast_file(self.api(), "WTIPUUS.json").json()["editions"]
+            self.assertEqual(january["values"][0]["value"], 100.)
+            return step(record, "forecasts")["detail"]["searches"], [p["ref"] for p in january["passages"]]
+
+        self.assertEqual(night(), (6, []))  # every other series is searched, and WTI's file is built without passages
+        # What the approved command leaves in the cache (tests/test_forecast_passages.py runs it) is shown.
+        cache = read_cache(cache_path)
+        brent = cache["entries"]["2026-01 BREPUUS"]
+        cache["entries"]["2026-01 WTIPUUS"] = {**brent, "series": "WTIPUUS", "settings": settings_fingerprint(wti)}
+        write_cache(cache_path, cache)
+        self.assertEqual(night(), (0, [p["ref"] for p in brent["passages"]]))
+        self.assertTrue(brent["passages"])
+        # Once the report has changed they no longer fit it: left out, not searched for again.
+        cache["entries"]["2026-01 WTIPUUS"]["documents"] = "before the report changed"
+        write_cache(cache_path, cache)
+        self.assertEqual(night(), (0, []))
+        # Released: the build searches for it as for any other.
+        released = tuple(replace(s, searches_on_hold=False) for s in SERIES)
+        with patch("scripts.daily.forecasts.SERIES", released):
+            self.assertEqual(night()[0], 1)
+
     def test_the_latest_observations_reach_the_site_and_a_missing_key_fails_only_their_source(self):
         from hashlib import sha256
         from tests.test_eia_api import KEY, FakeApi

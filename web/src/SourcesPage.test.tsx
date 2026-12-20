@@ -105,10 +105,10 @@ test("a missing finish time does not turn into a date in 1970", async () => {
   expect(await screen.findByText("Finish time unavailable")).toBeVisible();
 });
 
-test("an outlook and its three observation dates stay distinct after a failed update", async () => {
+test("an outlook and its four observation dates stay distinct after a failed update", async () => {
   const request = vi.fn().mockReturnValue(reply(200, {
     sources: [ons], newest_edition: "2026-03", latest_observation: "2026-04-09",
-    observed_through: { NGHHUUS: "2026-04-08", BREPUUS: "2026-04-09", NGWGPUS: "2026-04-03" },
+    observed_through: { NGHHUUS: "2026-04-08", BREPUUS: "2026-04-09", WTIPUUS: "2026-04-07", NGWGPUS: "2026-04-03" },
     last_run: { status: "failed", finished_at: "2026-04-10T03:04:00Z" },
   }));
   vi.stubGlobal("fetch", request);
@@ -118,6 +118,7 @@ test("an outlook and its three observation dates stay distinct after a failed up
   for (const [label, day] of [
     [/Henry Hub natural gas/, "8 April 2026"],
     [/Brent crude oil/, "9 April 2026"],
+    [/WTI crude oil/, "7 April 2026"],
     [/Working gas in storage/, "3 April 2026"],
   ] as const) {
     expect(within(panel).getByText(label).nextElementSibling).toHaveTextContent(day);
@@ -135,7 +136,7 @@ test("a price observation never supplies a missing storage date", async () => {
   })));
   render(<SourcesPage />);
   const panel = await screen.findByRole("region", { name: "Forecast data" });
-  expect(within(panel).getAllByText("None yet")).toHaveLength(2);
+  expect(within(panel).getAllByText("None yet")).toHaveLength(3);
   expect(within(panel).getByText("9 April 2026")).toBeVisible();
 });
 
@@ -147,7 +148,7 @@ test("a series taken off the site is said to be not shown, not to have no observ
   render(<SourcesPage />);
   const panel = await screen.findByRole("region", { name: "Forecast data" });
   expect(within(panel).getByText(/Henry Hub natural gas/).nextElementSibling).toHaveTextContent("Not shown on this site at present");
-  expect(within(panel).getAllByText("None yet")).toHaveLength(1);
+  expect(within(panel).getAllByText("None yet")).toHaveLength(2);
 });
 
 test("a release without forecasts keeps publisher information available", async () => {
