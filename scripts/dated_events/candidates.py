@@ -3,7 +3,6 @@
 Everything listed is a candidate only: nothing here is shown until it is in the reviewed file (review.py).
 """
 
-from collections import defaultdict
 from datetime import date
 import hashlib
 import json
@@ -21,15 +20,16 @@ from .finder import DAY, find_events, named_day
 
 FIRST_DAY = date(2025, 1, 1)  # the replay starts with the January 2025 edition
 
-# A line in which EIA says it changed an article or an outlook's report after publishing it. Its groups are DAY's.
-_EDITED = re.compile(rf"\b(?:reposted|This (?:TIE|article) was updated)\b[^.]*? on (?:\w+day, )?{DAY.pattern}", re.I)
+# EIA saying it changed an article or an outlook's report after publishing it, often with the day (DAY's groups).
+_EDITED = re.compile(rf"\b(?:reposted|(?:TIE|article) (?:was|has been) (?:updated|modified|corrected))\b"
+                     rf"(?:[^.]*? on (?:\w+day, )?{DAY.pattern})?", re.I)
 
 
 def find_candidates(archive, corpus):
     """Every event the corpus's outlooks and articles report since 2025, oldest first, and how many sentences were
     left out because their passage does not hold them. Both databases are only read."""
     found, unverified = {}, 0
-    edits = _edit_days(corpus)
+    edited = _edited_later(corpus)
     for passage, published, period in _passages(corpus):
         source = {**evidence_record(passage), "id": passage.id}
         report = source.get("evidence_type") == "pdf_text"
@@ -46,7 +46,7 @@ def find_candidates(archive, corpus):
             if key in found:
                 continue
             level = snapshot_availability(archive, source["snapshot_id"], published)
-            if level == ESTIMATED and any(day > published for day in edits[_document(passage, published)]):
+            if level == ESTIMATED and _document(passage, published) in edited:
                 level = UNKNOWN
             found[key] = {"id": key, **_candidate(event, source, published, period), "availability": level}
     return {"candidates": sorted(found.values(), key=lambda event: (event["day"], event["published_on"], event["id"])),
@@ -82,15 +82,12 @@ def _passages(corpus):
         yield Passage(key, text, json.loads(metadata)), date.fromisoformat(published), period
 
 
-def _edit_days(corpus):
-    """The days EIA says it changed a document, which its pages carry only in words: in the article itself, or in a
-    notice beside the outlook's report."""
-    days = defaultdict(set)
-    for passage, published, _ in _passages(corpus):
-        for match in _EDITED.finditer(passage.text):
-            if day := named_day(match, "", published):
-                days[_document(passage, published)].add(day)
-    return days
+def _edited_later(corpus):
+    """The documents EIA says it changed after their date, which its pages carry only in words: in the article itself,
+    or in a notice beside the outlook's report. A notice that gives no day counts, since the change may have been later."""
+    return {_document(passage, published) for passage, published, _ in _passages(corpus)
+            for notice in _EDITED.finditer(passage.text)
+            if not notice[1] or (day := named_day(notice, "", published)) is None or day > published}
 
 
 def _document(passage, published):

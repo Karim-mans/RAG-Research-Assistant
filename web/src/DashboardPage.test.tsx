@@ -65,7 +65,7 @@ const figures = {
   feedback: [],
   events: {
     listed_at: "2026-12-14T03:04:00+00:00",
-    waiting: [{ id: "0a1b2c3d4e", day: "2026-03-02", title: "Article 7", url: "https://www.eia.gov/todayinenergy/detail.php?id=7",
+    waiting: [{ id: "0a1b2c3d4e", day: "2026-03-02", year_stated: false, title: "Article 7", url: "https://www.eia.gov/todayinenergy/detail.php?id=7",
                 quote: "The price increase followed Iran’s closure of the Strait of Hormuz on March 2.",
                 commodities: ["BREPUUS", "NGHHUUS"], published_on: "2026-03-26", availability: "estimated" }],
   },
@@ -322,7 +322,7 @@ test("lists the dated events that wait for an answer, with the sentence, its doc
   render(<DashboardPage />);
   await signIn();
   const table = within(await screen.findByRole("table", { name: "Dated events waiting for an answer" }));
-  for (const shown of ["2026-03-02", "2026-03-26", "Estimated", "Brent and US gas", "0a1b2c3d4e", figures.events.waiting[0].quote])
+  for (const shown of ["2026-03-02 (year inferred)", "2026-03-26", "Estimated", "Brent and US gas", "0a1b2c3d4e", figures.events.waiting[0].quote])
     expect(table.getByText(shown)).toBeInTheDocument();
   expect(table.getByRole("link", { name: "Article 7" })).toHaveAttribute("href", figures.events.waiting[0].url);
 });

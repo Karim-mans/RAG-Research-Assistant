@@ -20,7 +20,7 @@ Oil words make an event one for Brent (`BREPUUS`) and gas words one for US gas (
 
 `id`, `day`, `year_stated`, `commodities`, `label`, `quote`, `passage_ref`, `source_id`, `publisher`, `title`, `url`, `published_on`, `collected_on`, `availability`. The quote is checked against its passage with the check answers use, and left out if it is not there. The ID comes from the day, the quote and the document's address, so it is the same in any archive; the passage ref is that of the archive that was read.
 
-`availability` is the level of that copy on the document's own date (`scripts/ingestion/availability.py`): confirmed, estimated or unknown. A document EIA says it reposted or updated later, in the article or in a notice beside the outlook, is unknown on that date. A page that shows an event at another date must work the level out for that date.
+`availability` is the level of that copy on the document's own date (`scripts/ingestion/availability.py`): confirmed, estimated or unknown. A document EIA says it reposted or updated later, in the article or in a notice beside the outlook, is unknown on that date, and so is one whose notice gives no day. A page that shows an event at another date must work the level out for that date.
 
 ## Answers
 

@@ -256,8 +256,10 @@ export function DashboardPage() {
               <tbody>
                 {figures.events.waiting.map((event) => (
                   <tr key={event.id}>
-                    <td>{event.day}</td>
-                    <td>{event.commodities.map((code) => EVENT_SERIES[code] ?? code).join(" and ")}</td><td>{event.quote}</td><td><a href={event.url}>{event.title}</a></td>
+                    <td>{event.year_stated ? event.day : `${event.day} (year inferred)`}</td>
+                    <td>{event.commodities.map((code) => EVENT_SERIES[code] ?? code).join(" and ")}</td>
+                    <td>{event.quote}</td>
+                    <td><a href={event.url}>{event.title}</a></td>
                     <td>{event.published_on}</td><td>{label(event.availability)}</td><td>{event.id}</td>
                   </tr>
                 ))}

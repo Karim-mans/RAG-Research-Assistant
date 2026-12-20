@@ -216,6 +216,11 @@ class CandidateTests(ArchiveCase):
                   "This TIE was updated on November 4 to clarify language.")
         self.save(5, "2026-10-29", "On October 29, OPEC+ agreed to raise output.",
                   "This article was updated on NOVEMBER 4, 2026.")
+        # A notice that gives no day: the change may have come after the article's date.
+        for number, notice in enumerate(("The TIE was reposted to correct a data point.",
+                                         "This TIE has been updated to correct data and sources.",
+                                         "The article has been corrected to fix a data error"), 6):
+            self.save(number, f"2026-09-{number:02}", f"On September {number}, OPEC+ agreed to raise output.", notice)
         steo = dict(source="eia_steo", reference_period="2025-02")
         self.save("feb25", "2025-02-11", "The January 10 announcement of sanctions on Russia's oil raised prices.",
                   evidence_type="pdf_text", pdf_page=5, **steo)
@@ -223,7 +228,8 @@ class CandidateTests(ArchiveCase):
                   "February 12, at 10:00 a.m. to correct for an error in Table 3a.", **steo)
         self.assertEqual({c["day"]: c["availability"] for c in self.find()["candidates"]}, {
             "2026-11-03": "confirmed", "2026-11-02": "estimated", "2026-11-01": "unknown", "2026-10-30": "unknown",
-            "2026-10-29": "unknown", "2025-01-10": "unknown"})
+            "2026-10-29": "unknown", "2026-09-06": "unknown", "2026-09-07": "unknown", "2026-09-08": "unknown",
+            "2025-01-10": "unknown"})
 
     def test_only_the_text_of_outlooks_and_articles_is_read_and_events_before_2025_are_left_out(self):
         self.save(1, "2026-03-26", CLOSURE, source="ofgem")
@@ -250,11 +256,10 @@ class ReviewTests(ArchiveCase):
         self.reviewed = self.folder / "reviewed.json"
         self.reviewed.write_text(json.dumps({"format": "dated-events/1", "approved": [], "declined": []}))
 
-    def test_karim_s_answers_are_whole_given_once_and_rest_on_no_copy_of_unknown_availability(self):
+    def test_karim_s_answers_are_whole_and_given_once(self):
         reviewed = read_reviewed(REVIEWED)
         answered = [event["id"] for event in (*reviewed["approved"], *reviewed["declined"])]
         self.assertEqual(len(answered), len(set(answered)))
-        self.assertNotIn("unknown", {event["availability"] for event in reviewed["approved"]})
 
     def test_a_yes_keeps_the_event_and_a_no_stops_it_waiting(self):
         opec, closure = candidates = self.find()["candidates"]

@@ -168,6 +168,7 @@ export type IngestionRun = {
 export type DatedEvent = {
   id: string;
   day: string;
+  year_stated: boolean; // false when EIA gave no year and it was read from the document's date
   commodities: string[]; // series codes: BREPUUS (Brent), NGHHUUS (US gas)
   quote: string;
   title: string;
