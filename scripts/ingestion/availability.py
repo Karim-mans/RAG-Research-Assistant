@@ -32,6 +32,20 @@ def snapshot_availability(db, snapshot_id, day):
     return next(_copy_availability(copy, day) for copy in document_copies(db, document_id) if copy["id"] == snapshot_id)
 
 
+def changed_text_seen_on(db, snapshot_id):
+    """The UTC day the archive first held a saved copy's text, when that text differs from the document's first; None
+    when it is the first text, which counts from the publisher's date. A changed copy counts only from the day it was
+    first seen, whatever date it carries."""
+    document_id, = db.execute("SELECT document_id FROM document_metadata WHERE snapshot_id = ?",
+                              (snapshot_id,)).fetchone()
+    copies = document_copies(db, document_id)
+    content = next(copy["content_hash"] for copy in copies if copy["id"] == snapshot_id)
+    first = next(copy for copy in copies if copy["content_hash"] == content)  # an identical later copy adds nothing
+    if not first["changed"]:
+        return None
+    return datetime.fromisoformat(first["retrieved_at"]).astimezone(timezone.utc).date().isoformat()
+
+
 def document_at(db, document_id, day=None):
     """The newest copy of a document available by the end of `day`, with its level, or None if the archive has none or
     the publisher dates it later. When nothing shows that a copy was available by then, the first one is returned as

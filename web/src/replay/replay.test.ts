@@ -73,6 +73,16 @@ test("with as many steps for several months the latest is chosen, and a file wit
 test("the address of a place in the replay is read back as the same place", () => {
   const path = replayPath({ series: "BREPUUS", month: MONTH, step: "2026-02", revealed: true });
   expect(path).toBe("/replay?series=BREPUUS&month=2026-03&step=2026-02&view=normal&reveal=1");
-  expect(readReplay(path.split("?")[1])).toEqual({ series: "BREPUUS", month: MONTH, step: "2026-02", revealed: true });
+  const normal = { lookingBack: false, visibility: "major_and_significant" };
+  expect(readReplay(path.split("?")[1])).toEqual({ series: "BREPUUS", month: MONTH, step: "2026-02", revealed: true, ...normal });
   expect(replayPath({ series: "NGHHUUS" })).toBe("/replay?series=NGHHUUS");
+});
+
+test("the view and the events chosen are in the address, so a shared link shows the same events", () => {
+  const place = { series: "BREPUUS", month: MONTH, step: "2026-01", revealed: false, lookingBack: true, visibility: "all" as const };
+  const path = replayPath(place);
+  expect(path).toBe("/replay?series=BREPUUS&month=2026-03&step=2026-01&view=looking-back&events=all");
+  expect(readReplay(path.split("?")[1])).toEqual(place);
+  // An unknown view is the normal one, and an unknown choice of events the default.
+  expect(readReplay("?view=hindsight&events=everything")).toMatchObject({ lookingBack: false, visibility: "major_and_significant" });
 });

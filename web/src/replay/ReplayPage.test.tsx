@@ -1,15 +1,21 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { EventsFile } from "../datedEvents";
 import type { ForecastSeriesFile } from "../forecast/types";
-import type { Load } from "../publication";
+import { NotPublished, type Load } from "../publication";
+// Made-up events in the published format, kept with the tests (the Python tests prove none can reach a public file).
+import EVENTS from "./fixtures/invented-events.json";
 import { BRENT, INDEX, MONTH } from "./invented";
 import { ReplayPage } from "./ReplayPage";
 
 const FILES = import.meta.glob("../forecast/fixtures/*.json", { eager: true, import: "default" });
-const fromFixtures: Load = (name) => Promise.resolve(FILES[`../forecast/fixtures/${name}`]);
+const fromFixtures: Load = (name) => {
+  const path = `../forecast/fixtures/${name}`;
+  return path in FILES ? Promise.resolve(FILES[path]) : Promise.reject(new NotPublished(name));
+};
 
 const invented = (files: Record<string, unknown> = {}): Load => (name) => {
-  const all: Record<string, unknown> = { "index.json": INDEX, "BREPUUS.json": BRENT, ...files };
+  const all: Record<string, unknown> = { "index.json": INDEX, "BREPUUS.json": BRENT, "events.json": EVENTS, ...files };
   return name in all ? Promise.resolve(all[name]) : Promise.reject(new Error("404"));
 };
 
@@ -63,7 +69,7 @@ test("at every step nothing published later is on the page, in any text, label o
 // The highest label on the value axis, in dollars.
 const highest = (container: HTMLElement) =>
   Math.max(...[...container.querySelectorAll(".grid text")].map(t => Number(t.textContent!.replace("$", ""))));
-const lastPoint = (container: HTMLElement) => Number([...container.querySelectorAll("circle")].at(-1)!.getAttribute("cx"));
+const lastPoint = (container: HTMLElement) => Number([...container.querySelectorAll("circle.point")].at(-1)!.getAttribute("cx"));
 
 test("the value axis covers only the steps reached, and the time axis does not tell of a later release", async () => {
   const { container } = await open("?series=BREPUUS&month=2026-03");
@@ -80,7 +86,7 @@ test("the value axis covers only the steps reached, and the time axis does not t
   const march = lastPoint(container);
   await userEvent.click(button("Next"));
   // The re-issue of 20 April is past the end of March, so the axis grows only now and March's point moves left.
-  const points = [...container.querySelectorAll("circle")].map(c => Number(c.getAttribute("cx")));
+  const points = [...container.querySelectorAll("circle.point")].map(c => Number(c.getAttribute("cx")));
   expect(points[3]).toBeLessThan(march);
 });
 
@@ -304,4 +310,140 @@ test("a file with no month two editions forecast says there is nothing to replay
   history.replaceState(null, "", "/replay");
   render(<ReplayPage load={invented({ "BREPUUS.json": one })} />);
   expect(await screen.findByText(/No month of Brent crude oil spot price has been forecast by two editions yet/)).toBeInTheDocument();
+});
+
+// The invented events of Brent, by the step from which the normal view may show them (the steps come out on 7 October
+// 2025, 6 November 2025, 13 January 2026, 10 March 2026 and, re-issued, 20 April 2026); null for never. The edited one is
+// dated 8 January 2026, but its sentence is only in a copy first seen on 15 March 2026, of unknown availability.
+const FROM: Record<string, number | null> = {
+  "inv-before": 0, "inv-quota": 1, "inv-upkeep": 2, "inv-strait": 3, "inv-reissue": 4, "inv-edited": null, "inv-later": null,
+  "inv-gas": null,
+};
+const event = (id: string) => (EVENTS as EventsFile).events.find(e => e.id === id)!;
+const eventList = () => screen.getByRole("region", { name: /^Dated events/ });
+const eventItems = () => within(screen.getByRole("list", { name: "Events shown" })).getAllByRole("listitem");
+const eventNames = () => eventItems().map(item => item.querySelector("strong")!.textContent);
+const markers = (container: HTMLElement) => [...container.querySelectorAll("svg[role=group] g[role=img]")];
+
+test("at every step of the normal view no event first available later is on the page, in any text, label, count or marker", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&events=all");
+  for (let at = 0; at < 5; at++) {
+    const everything = container.innerHTML + document.title;
+    for (const [id, from] of Object.entries(FROM)) {
+      const { label, quote } = event(id);
+      const due = from !== null && from <= at;
+      expect(everything.includes(label), `${id} at step ${at}`).toBe(due);
+      expect(everything.includes(quote!), `${id}'s quote at step ${at}`).toBe(due);
+    }
+    // No count, and the pipeline fire before the first step has no place on the axis: the list gives it.
+    expect(everything).not.toMatch(/\d+ (dated )?events?\b/i);
+    expect(markers(container)).toHaveLength(Object.values(FROM).filter(from => from !== null && from >= 1 && from <= at).length);
+    expect(everything).not.toMatch(/looking back adds|published later|few dated events/i);
+    if (at < 4) await userEvent.click(button("Next"));
+  }
+});
+
+test("looking back adds what was published later, marked with its day, and keeps the steps and the outcome hidden", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2025-11&view=looking-back&events=all");
+  expect(reached()).toHaveLength(2);
+  const list = eventList();
+  expect(list).toHaveAccessibleName("Dated events, looking back");
+  const items = eventItems();
+  expect(eventNames()).toEqual(
+    ["Invented pipeline fire", "Invented quota cut", "Invented refinery upkeep", "Invented tanker seizure", "Invented strait closure",
+      "Invented export ban", "Invented ceasefire"]);
+  expect(items[0]).not.toHaveTextContent(/Published later|Not known/);
+  expect(items[2]).toHaveTextContent("Published later, on 5 December 2025.");
+  expect(items[6]).toHaveTextContent("Published later, on 2 May 2026.");
+  // A document edited later, with the event only in the edited copy: never known at the time.
+  expect(items[3]).toHaveTextContent("Not known at the time: its availability is unknown. Published 8 January 2026.");
+  expect(items[3]).toHaveTextContent("Availability unknown");
+  expect(list).toHaveTextContent("Few dated events have been approved for this series so far.");
+  expect(container.querySelectorAll(".event-mark.later").length).toBeGreaterThan(0);
+  expect(document.body).not.toHaveTextContent("124.77");
+  await waitFor(() => expect(address()).toMatchObject({ step: "2025-11", view: "looking-back", events: "all" }));
+  // Back to the normal view, the later ones go.
+  await userEvent.selectOptions(within(list).getByLabelText("View"), "As known at this step");
+  expect(eventItems()).toHaveLength(2);
+  expect(document.body).not.toHaveTextContent(/Invented ceasefire|Invented tanker seizure/);
+  expect(address()).toMatchObject({ view: "normal" });
+});
+
+test("the selector narrows the levels, major and significant by default, and its choice is in the address", async () => {
+  await open("?series=BREPUUS&month=2026-03&step=2026-01");
+  expect(within(eventList()).getByLabelText("Events")).toHaveDisplayValue("Major and significant");
+  expect(within(within(eventList()).getByLabelText("Events")).getAllByRole("option").map(o => o.textContent))
+    .toEqual(["Major only", "Major and significant", "All events"]);
+  expect(eventNames()).toEqual(["Invented pipeline fire", "Invented quota cut"]);
+  await userEvent.selectOptions(within(eventList()).getByLabelText("Events"), "Major only");
+  expect(eventNames()).toEqual(["Invented pipeline fire"]);
+  expect(address()).toMatchObject({ events: "major" });
+  await userEvent.selectOptions(within(eventList()).getByLabelText("Events"), "All events");
+  expect(eventNames()).toEqual(["Invented pipeline fire", "Invented quota cut", "Invented refinery upkeep"]);
+  // Moving on keeps the choice.
+  await userEvent.click(button("Next"));
+  expect(address()).toMatchObject({ step: "2026-03", events: "all" });
+});
+
+test("no event of the levels chosen says so without telling of later ones", async () => {
+  await open("?series=BREPUUS&month=2026-03&events=major", invented({ "events.json": { ...EVENTS, events: [event("inv-strait")] } }));
+  expect(eventList()).toHaveTextContent("No dated event at the levels chosen had been reported by this step.");
+  expect(markers(document.body)).toHaveLength(0);
+});
+
+test("each event shows its level, its availability in words, EIA's sentence and its document", async () => {
+  await open("?series=BREPUUS&month=2026-03&step=2025-11");
+  const [fire, quota] = eventItems();
+  expect(fire).toHaveTextContent("Invented pipeline fire, 14 September 2025. Major.");
+  expect(fire).toHaveTextContent("Availability estimated: the archive’s copy was collected on 19 November 2026, later than its date");
+  expect(quota).toHaveTextContent("Availability confirmed: the archive held this copy when it was published.");
+  expect(quota).toHaveTextContent(`“${event("inv-quota").quote}”`);
+  expect(quota).toHaveTextContent("Invented article 2, published 28 October 2025.");
+  expect(within(quota).getByRole("link", { name: "Read it at the EIA" })).toHaveAttribute("href", event("inv-quota").url);
+  // The level by shape as well as colour: a diamond for major, a square for significant.
+  expect(fire.querySelector("polygon.event-mark.major")).not.toBeNull();
+  expect(quota.querySelector("rect.event-mark.significant")).not.toBeNull();
+  expect(screen.getByRole("img", { name: "Significant event, 20 October 2025: Invented quota cut" })).toBeInTheDocument();
+  expect(eventList()).toHaveTextContent("timing alone is not a cause");
+  expect(eventList()).toHaveTextContent("collected later, often long after it was published");
+});
+
+test("an event is a reason for a change only with EIA's sentence saying so, shown beside the step", async () => {
+  await open("?series=BREPUUS&month=2026-03&step=2026-01");
+  expect(document.body).not.toHaveTextContent(/as a reason for this edition/);
+  await userEvent.click(button("Next"));
+  const reason = "EIA gave Invented strait closure as a reason for this edition’s change: “We raised our invented Brent forecast mainly because the invented strait closed.”";
+  expect(screen.getByRole("region", { name: "This step" })).toHaveTextContent(reason);
+  expect(within(screen.getByRole("region", { name: "This step" })).getByRole("link", { name: "Read it in the March 2026 report" }))
+    .toHaveAttribute("href", "https://example.org/invented/report-2026-03#page=5");
+  await userEvent.click(button("Next"));
+  // The re-issue has no reason; the March step in the list keeps its own.
+  expect(screen.getByRole("region", { name: "This step" })).not.toHaveTextContent(/as a reason for this edition/);
+  expect(reached()[3]).toHaveTextContent(reason);
+  // Other events near a change are only placed in time.
+  expect(document.body.textContent!.match(/as a reason for this edition/g)).toHaveLength(1);
+});
+
+test("while EIA's words may not be quoted an event keeps its label and day but not the sentence or a reason", async () => {
+  const withheld = { ...EVENTS, withheld: ["EIA"], events: EVENTS.events.map(e => ({ ...e, quote: null, title: null, reasons: [] })) };
+  await open("?series=BREPUUS&month=2026-03&step=2026-03", invented({ "events.json": withheld }));
+  expect(eventList()).toHaveTextContent("Invented strait closure");
+  expect(eventList()).toHaveTextContent("The EIA’s sentence is not shown on this site at present.");
+  expect(document.body).not.toHaveTextContent(/strait closed to tankers|as a reason for this edition/);
+});
+
+test("without an events file the replay still works and says why there are none", async () => {
+  const { unmount } = await open("?series=BREPUUS&month=2026-03",
+    (name) => name === "events.json" ? Promise.reject(new NotPublished(name)) : invented()(name));
+  expect(eventList()).toHaveTextContent("No dated events are published yet.");
+  expect(step()).toHaveTextContent("October 2025 edition");
+  unmount();
+  await open("?series=BREPUUS&month=2026-03", invented({ "events.json": { format: "something-else/9" } }));
+  expect(eventList()).toHaveTextContent("The dated events could not be read.");
+});
+
+test("an event of another series is not on this one's replay", async () => {
+  const gas = { ...BRENT, series: { ...BRENT.series, id: "NGHHUUS", label: "Henry Hub natural gas spot price" } };
+  await open("?series=NGHHUUS&month=2026-03&step=2025-11", invented({ "NGHHUUS.json": gas }));
+  expect(eventNames()).toEqual(["Invented storage leak"]);
 });
