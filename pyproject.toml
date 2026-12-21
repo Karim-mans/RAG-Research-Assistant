@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "bm25s>=0.3.16,<0.4",
-    "chromadb>=1.1,<2",
+    "chromadb==1.5.9",  # its files are read directly (scripts/indexing/chroma_store.py): upgrade only with that tested
     "cohere>=7.3,<8",
     "deepeval==4.3.4",
     "docling==2.151.1",

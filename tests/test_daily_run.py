@@ -30,6 +30,7 @@ from api.app import create_app
 from api.config import from_environment
 from api.sources import latest_releases
 from scripts.daily import checkout, cli, measure, report, run as daily, vector_search
+from scripts.dated_events.review import REVIEWED, read_reviewed
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish
 from scripts.ingestion import cli as ingestion_cli
@@ -243,6 +244,11 @@ class DailyRunTest(unittest.TestCase):
         self.collectors = Collectors()
         for fake in self.collectors.patches():
             self.enterContext(fake)
+        # The made-up outlook reports here borrow EIA's real addresses, where Karim's approved events would look for their
+        # sentences and rightly report them missing. A test that needs his answers names them.
+        answers = root / "no-answers.json"
+        answers.write_text(json.dumps({"format": "dated-events/1", "approved": [], "declined": []}))
+        self.enterContext(patch("scripts.dated_events.nightly.REVIEWED", answers))
 
     def api(self, dashboard_password=""):
         """The site's API as the server starts it (deploy/compose.yaml), with run_question and Chroma faked."""
@@ -408,9 +414,15 @@ class DailyRunTest(unittest.TestCase):
     def test_new_events_wait_on_the_dashboard_and_are_in_no_public_file(self):
         closure = "Prices rose after Iran closed the Strait of Hormuz on December 2."
         self.collectors.articles = [article(date(2026, 12, 12), "1", closure)]
-        record = self.run_daily()
+        with patch("scripts.dated_events.nightly.REVIEWED", REVIEWED):
+            record = self.run_daily()
         self.assertEqual(record["status"], "succeeded")
-        self.assertEqual(step(record, "events")["detail"], {"candidates": 1, "waiting": 1, "unverified": 0})
+        detail = step(record, "events")["detail"]
+        self.assertEqual({key: detail[key] for key in ("candidates", "waiting", "unverified")},
+                         {"candidates": 1, "waiting": 1, "unverified": 0})
+        # Karim's approved events come from the Mac's archive, whose documents this one lacks: none is shown or reported.
+        self.assertEqual(detail["approved"], {"published": 0, "not_in_archive": len(read_reviewed()["approved"]),
+                                              "left_out": 0})
         client = self.api(dashboard_password="test-dashboard-password")
         headers = {"X-Dashboard-Password": "test-dashboard-password"}
         event, = client.get("/api/dashboard", headers=headers).json()["events"]["waiting"]
@@ -427,6 +439,25 @@ class DailyRunTest(unittest.TestCase):
             self.assertNotIn(b"Strait of Hormuz on December 2", path.read_bytes(), path)
         for name in ("dated-event-candidates.json", "reviewed.json"):
             self.assertEqual(client.get(f"/api/forecasts/{name}").status_code, 404)
+
+    def test_an_approved_event_that_no_longer_checks_out_is_left_out_and_reported_and_the_rest_are_published(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Prices rose after Iran closed the Strait of "
+                                            "Hormuz on December 2. OPEC+ agreed on December 3 to raise output.")]
+        self.run_daily()
+        candidates = json.loads((self.paths.archive.parent / "dated-event-candidates.json").read_text())["candidates"]
+        good = {**candidates[0], "label": "Strait closed", "importance": "major"}
+        broken = {**good, "id": "0123456789", "label": "Misquoted", "quote": "Iran reopened the Strait of Hormuz."}
+        answers = self.paths.archive.parent / "reviewed.json"
+        answers.write_text(json.dumps({"format": "dated-events/1", "approved": [good, broken], "declined": []}))
+        with patch("scripts.dated_events.nightly.REVIEWED", answers), \
+                patch("scripts.deploy.permitted.read_reviewed", lambda: {"approved": [good, broken]}):
+            record = self.run_daily()
+            self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+            self.assertEqual(step(record, "events")["outcome"], "partial")
+            self.assertIn("Misquoted", step(record, "events")["error"])
+            self.assertIn("quote is no longer in its document", step(record, "events")["error"])
+            shown = forecast_file(self.api(), "events.json").json()["events"]
+        self.assertEqual([(event["id"], event["label"]) for event in shown], [(good["id"], "Strait closed")])
 
     def test_a_night_that_cannot_list_events_still_serves_its_index_and_is_reported(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]

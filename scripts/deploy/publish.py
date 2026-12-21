@@ -27,6 +27,7 @@ import time
 
 from filelock import FileLock
 
+from scripts.dated_events.events_file import FILE as EVENTS
 from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import OBSERVATION_FILES
 from scripts.headlines import strip
@@ -44,7 +45,7 @@ STATUS = "status.json"  # how the last nightly run went for each section, beside
 HEADLINES = strip.HEADLINES  # other outlets' headlines, beside the publications too
 # How long a publication stays after another took its place, for the pages still open on it.
 KEPT_SECONDS = 48 * 3600
-_NAMES = {"index.json", "cards.json", "documents.json", NEWS, NOTICES, DATES, *(f"{series.code}.json" for series in SERIES),
+_NAMES = {"index.json", "cards.json", "documents.json", NEWS, NOTICES, DATES, EVENTS, *(f"{series.code}.json" for series in SERIES),
           *OBSERVATION_FILES}
 
 

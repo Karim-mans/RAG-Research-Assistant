@@ -15,8 +15,9 @@ from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import SearchIndex
 from scripts.retrieval.search import SearchRequest, shown_passages
 from scripts.sources.permissions import TakenOff, WithheldText, permissions, switch
-from scripts.sources.publishers import PUBLISHERS, is_eia
-from scripts.sources.registry import REGISTRY, sources
+from scripts.deploy.permitted import permitted
+from scripts.sources.publishers import PUBLISHERS
+from scripts.sources.registry import REGISTRY, is_eia, sources
 from tests.offline_search import PretendReranker, passage, tiny_index
 from tests.test_checked_figures import FIGURES
 from tests.test_cutoff import response
@@ -102,9 +103,32 @@ class WhatIsWithheldTests(unittest.TestCase):
             (Path(root) / "series-off.json").write_text("{")
             self.assertEqual(permissions(root, registry).withheld_publishers(), EIA)
 
-    def test_every_eia_source_in_the_registry_is_told_by_its_id_or_name(self):
+    def test_every_eia_source_in_the_registry_is_told_by_the_one_rule(self):
         # Its series would otherwise not count, so switching one off would withhold nothing.
-        self.assertEqual([entry["id"] for entry in eia_sources() if not is_eia(entry["id"])], [])
+        self.assertEqual([entry["id"] for entry in eia_sources() if not is_eia(entry)], [])
+
+    def test_the_news_lists_the_assistant_and_the_mcp_server_withhold_the_same_publishers(self):
+        # Sources added later that only one of the old rules would have caught: one at EIA's address under another
+        # name, one named as EIA's but collected elsewhere, and one that records no address at all.
+        data = json.loads(REGISTRY.read_text())
+        added = {"weekly_reports": ("Weekly petroleum reports", "https://www.eia.gov/petroleum/supply/weekly/"),
+                 "gas_storage": ("U.S. Energy Information Administration (EIA), gas storage", "https://ir.example.org/ngs"),
+                 "unplaced": ("Energy briefings", None)}
+        for source_id, (publisher, url) in added.items():
+            data["sources"].append({"id": source_id, "publisher": publisher, "access": [{"url": url}] if url else []})
+        names = {source_id: publisher for source_id, (publisher, _) in added.items()}
+        with tempfile.TemporaryDirectory() as root, patch.dict(PUBLISHERS, names):
+            registry = Path(root) / "sources.json"
+            registry.write_text(json.dumps(data))
+            switch(root, ["RNGWHHD"], off=True, registry=registry)
+            allowed = permissions(root, registry)
+            withheld = allowed.withheld_publishers()  # what the Assistant and the MCP server leave out
+            self.assertEqual(withheld, EIA | set(added))
+            items = [{"source_id": source_id, "title": source_id} for source_id in sorted(PUBLISHERS)]
+            news = {"format": "news/1", "built_at": "2026-12-21T03:30:00Z", "new": items, "recent": []}
+            shown = json.loads(permitted({"news.json": json.dumps(news).encode()}, allowed)["news.json"])
+            listed = {item["source_id"] for item in shown["new"]}  # what the news list keeps
+            self.assertEqual(listed, set(PUBLISHERS) - withheld)
 
     def test_an_eia_publisher_added_later_is_withheld_with_no_list_to_edit_and_others_stay_readable(self):
         added = {"eia_weekly": "Weekly petroleum status and gas storage reports",

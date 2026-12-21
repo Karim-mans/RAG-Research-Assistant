@@ -29,8 +29,8 @@ def find_candidates(archive, corpus):
     """Every event the corpus's outlooks and articles report since 2025, oldest first, and how many sentences were
     left out because their passage does not hold them. Both databases are only read."""
     found, unverified = {}, 0
-    edited = _edited_later(corpus)
-    for passage, published, period in _passages(corpus):
+    edited = edited_later(corpus)
+    for passage, published, period in text_passages(corpus):
         source = {**evidence_record(passage), "id": passage.id}
         report = source.get("evidence_type") == "pdf_text"
         if passage.metadata["source_id"] == "eia_steo" and not report:
@@ -45,12 +45,17 @@ def find_candidates(archive, corpus):
             key = _event_id(event, source["canonical_url"])
             if key in found:
                 continue
-            level = snapshot_availability(archive, source["snapshot_id"], published)
-            if level == ESTIMATED and _document(passage, published) in edited:
-                level = UNKNOWN
-            found[key] = {"id": key, **_candidate(event, source, published, period), "availability": level}
+            found[key] = {"id": key, **_candidate(event, source, published, period),
+                          "availability": availability_on_date(archive, passage, published, edited)}
     return {"candidates": sorted(found.values(), key=lambda event: (event["day"], event["published_on"], event["id"])),
             "unverified": unverified}
+
+
+def availability_on_date(archive, passage, published, edited):
+    """The availability of a passage's copy on its document's date. `edited` is edited_later(corpus): a document EIA
+    says it changed after its date is unknown then, even where the archive shows nothing."""
+    found = snapshot_availability(archive, passage.metadata["snapshot_id"], published)
+    return UNKNOWN if found == ESTIMATED and _document(passage, published) in edited else found
 
 
 def _candidate(event, source, published, period):
@@ -69,7 +74,7 @@ def _event_id(event, url):
     return hashlib.sha256("\n".join((event.day.isoformat(), comparable(event.quote), url)).encode()).hexdigest()[:10]
 
 
-def _passages(corpus):
+def text_passages(corpus):
     """The text passages of dated outlooks and articles, with the publication day and the outlook's reference
     month. Workbook and table rows, most of the outlook's passages, are left out."""
     rows = corpus.execute("""
@@ -82,10 +87,10 @@ def _passages(corpus):
         yield Passage(key, text, json.loads(metadata)), date.fromisoformat(published), period
 
 
-def _edited_later(corpus):
+def edited_later(corpus):
     """The documents EIA says it changed after their date, which its pages carry only in words: in the article itself,
     or in a notice beside the outlook's report. A notice that gives no day counts, since the change may have been later."""
-    return {_document(passage, published) for passage, published, _ in _passages(corpus)
+    return {_document(passage, published) for passage, published, _ in text_passages(corpus)
             for notice in _EDITED.finditer(passage.text)
             if not notice[1] or (day := named_day(notice, "", published)) is None or day > published}
 

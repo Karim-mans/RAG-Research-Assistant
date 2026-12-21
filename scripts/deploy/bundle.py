@@ -27,6 +27,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 import chromadb
 from filelock import FileLock
 
+from scripts.indexing import chroma_store
 from scripts.retrieval.corpus import corpus_path, open_corpus
 from scripts.retrieval.index import SearchIndex
 from scripts.retrieval.keyword import keyword_index_path, open_keyword_index
@@ -192,6 +193,21 @@ def _collection_contents(collection):
     return _contents(rows())
 
 
+def _stored_contents(index):
+    """The collection's contents read from its store's files, without loading its vector index; None if the files
+    cannot be read as tested, and the collection is then read through Chroma."""
+    try:
+        with chroma_store.Store(index.chroma_dir) as store:
+            passages = store.collection(index.collection).passages()
+    except chroma_store.LayoutChanged as error:
+        print(f"Reading collection {index.collection} through Chroma: {error}", flush=True)
+        return None
+    for key, passage in passages.items():
+        if passage.text_sha256 is None:
+            raise BundleError(f"Passage {key} has no stored text.")
+    return _Contents({key: passage.text_sha256 for key, passage in passages.items()})
+
+
 def describe(index, version):
     """The manifest of an index, after checking that its corpus, keyword index and collection hold the same passages."""
     with closing(open_corpus(index.corpus)) as db:
@@ -199,10 +215,12 @@ def describe(index, version):
     with open_keyword_index(index.keywords) as (model, catalog):
         keywords = _corpus_contents(catalog)
         model_count = model.scores["num_docs"] if model is not None else 0
+    vectors = _stored_contents(index)
     # The client is closed afterwards, so the vector index it loaded is not still held when the next one is read.
     with closing(chromadb.PersistentClient(path=str(index.chroma_dir))) as client:
         collection = client.get_collection(index.collection)
-        vectors = _collection_contents(collection)
+        if vectors is None:
+            vectors = _collection_contents(collection)
         _check_vectors(collection, list(vectors.texts))
     for part, contents in {"keyword index": keywords, "Chroma collection": vectors}.items():
         if contents.ids_sha256 != corpus.ids_sha256:

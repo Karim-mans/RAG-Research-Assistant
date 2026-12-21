@@ -1,5 +1,6 @@
 // The replay of one month's forecast: which editions are its steps, and what its address says. Terms follow GLOSSARY.md.
 // Nothing here tells of an outcome, so that a page built from the steps reached cannot show what came later.
+import { DEFAULT_VISIBILITY, VISIBILITIES, type Visibility } from "../datedEvents";
 import type { EditionEntry, ForecastSeriesFile, SeriesEdition, Value } from "../forecast/types";
 
 /** The series that can be replayed, in the order offered. */
@@ -71,17 +72,30 @@ export interface Place {
   /** The step's edition. Not a number, which an edition added or re-issued later would move. */
   step: string | null;
   revealed: boolean;
+  /** The second view, which adds what was published after the step, marked. */
+  lookingBack?: boolean;
+  /** Which events' levels are shown. In the address, so a shared link shows the same events. */
+  visibility?: Visibility;
 }
 
-/** The address's `view` is not read: there is one view, and an unknown one means it. */
+const LOOKING_BACK = "looking-back";
+
+/** Any `view` but looking back means the normal one, and any other events choice the default. */
 export function readReplay(search: string): Place {
   const params = new URLSearchParams(search);
-  return { series: params.get("series"), month: params.get("month"), step: params.get("step"), revealed: params.get("reveal") === "1" };
+  const events = params.get("events");
+  return {
+    series: params.get("series"), month: params.get("month"), step: params.get("step"), revealed: params.get("reveal") === "1",
+    lookingBack: params.get("view") === LOOKING_BACK,
+    visibility: VISIBILITIES.find(v => v === events) ?? DEFAULT_VISIBILITY,
+  };
 }
 
-export function replayPath({ series, month, step, revealed }: { series: string } & Partial<Place>) {
+export function replayPath({ series, month, step, revealed, lookingBack, visibility }: { series: string } & Partial<Place>) {
   return "/replay?" + new URLSearchParams({
-    series, ...(month ? { month } : {}), ...(step ? { step, view: "normal" } : {}), ...(revealed ? { reveal: "1" } : {}),
+    series, ...(month ? { month } : {}), ...(step ? { step, view: lookingBack ? LOOKING_BACK : "normal" } : {}),
+    ...(step && visibility && visibility !== DEFAULT_VISIBILITY ? { events: visibility } : {}),
+    ...(revealed ? { reveal: "1" } : {}),
   });
 }
 
