@@ -18,7 +18,7 @@ def is_on(root):
         setting = json.loads((Path(root) / SETTING).read_text(encoding="utf-8"))
     except (OSError, ValueError):  # UnicodeDecodeError is a ValueError
         return False
-    return isinstance(setting, dict) and setting.get("on") is True
+    return setting == {"on": True} and setting["on"] is True  # exactly this, nothing more (1 == True)
 
 
 def described(root):

@@ -108,6 +108,9 @@ class ComputedFigure:
     input_unit: str
     inputs: tuple[str, ...]
     source_id: str
+    # The day its newest input was known (a value first seen, an edition released): a real date for the citation
+    # list and any date comparison, never a phrase. None only for figures saved before it existed.
+    known_by: str | None = None
 
     def text(self):
         return (f"{self.name}: {self.value} {self.unit}, worked out by code from {self.earlier_value} {self.input_unit} "
@@ -115,7 +118,7 @@ class ComputedFigure:
 
     def record(self):
         return {"text": self.text(), "evidence_type": FIGURE_TYPE, "source_id": self.source_id,
-                "reference_period": self.later, "title": f"Worked out: {self.name}", "published_on": "worked out by code",
+                "reference_period": self.later, "title": f"Worked out: {self.name}", "published_on": self.known_by or self.later,
                 "snapshot_id": None, "locator": "computed", "canonical_url": ""}
 
 
