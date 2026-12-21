@@ -99,10 +99,13 @@ def classify(copies, changed, published_on, nights):
 
 def is_tonights(copy, nights, served):
     """Whether no earlier night showed this copy. A file keeps the time of its download, so one that its source's failed
-    night could not prepare looks older than it is; the served index (its snapshots) lacks it."""
+    night could not prepare looks older than it is; the served index (its snapshots) lacks it. Nights that left the
+    source out change nothing: what counts is the last night that tried to read it."""
     if not nights:
         return False
-    return held_since(copy) > nights[-1].ended or nights[-1].failed(copy["source"]) and copy["id"] not in served
+    tried = [night for night in nights if copy["source"] in night.sources]
+    failing = bool(tried) and tried[-1].failed(copy["source"])
+    return held_since(copy) > nights[-1].ended or failing and copy["id"] not in served
 
 
 def saved(db, copy):

@@ -48,7 +48,7 @@ class WebServer(unittest.TestCase):
         (cls.public / "eia.sqlite3").write_text("private")
         cls.network = docker("network", "create", f"web-server-{uuid4().hex[:8]}")
         cls.addClassCleanup(docker, "network", "rm", cls.network)
-        server = docker("run", "--detach", "--network", cls.network, "--publish", "127.0.0.1::80",
+        cls.server = server = docker("run", "--detach", "--network", cls.network, "--publish", "127.0.0.1::80",
                         "--volume", f"{ROOT / 'deploy' / 'Caddyfile'}:/etc/caddy/Caddyfile:ro",
                         "--volume", f"{cls.folder / 'site'}:/srv/site:ro",
                         "--volume", f"{cls.public}:/srv/public:ro", IMAGE)
@@ -84,7 +84,21 @@ class WebServer(unittest.TestCase):
         """What daily.sh leaves in the public folder while it has stopped the API."""
         marker = self.public / "paused"
         marker.write_text(returns + "\n")
+        self.addCleanup(self.seen_inside, False)
         self.addCleanup(marker.unlink)
+        self.seen_inside(True)
+
+    def seen_inside(self, present):
+        """Wait until the server's container sees the mark as written or removed. Docker Desktop's shared folders on a
+        Mac can take some tens of milliseconds to pass a change on, and a request sent before then gets the plain
+        answer."""
+        for _ in range(50):
+            found = subprocess.run(["docker", "exec", self.server, "test", "-f", "/srv/public/paused"],
+                                   check=False).returncode == 0
+            if found == present:
+                return
+            time.sleep(0.05)
+        self.fail(f"the server's container still {'lacks' if present else 'has'} the nightly run's mark after 2.5 s")
 
 
 class WithoutApiTests(WebServer):
