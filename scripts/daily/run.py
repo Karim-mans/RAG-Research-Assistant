@@ -24,7 +24,9 @@
    switches;
 12. events: list the dated events EIA's outlooks and articles report, for Karim to answer on the dashboard
    (`scripts/dated_events`). The list stays beside the archive, in no bundle or public file; if it cannot be made,
-   the last one is kept and the index still switches;
+   the last one is kept and the index still switches. Then stage `events.json`, the events Karim approved, each
+   checked again: an event whose quote is no longer in its document, or whose document's publication date or
+   availability changed, is left out and reported (the run ends as partial), and the others are published;
 13. briefing: list what is new since the last briefing, with checked figures, and keep the list in the briefing store
    beside the archive, in no bundle or public file (`scripts/briefing`). A quiet night stops there, before any model
    call or search. Publishing briefings is off unless Karim's setting says on; if the list cannot be made, the step
@@ -37,7 +39,7 @@
 Summaries, embeddings and report searches are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
-A run in which a source, the Explorer files, an explanation or the event list failed, or vector search lost one or two sampled passages, but the
+A run in which a source, the Explorer files, an explanation, the event list or an approved event failed, or vector search lost one or two sampled passages, but the
 new index was served ends as partial, which alerts like a failure. One whose corpus grew enough to be worth a look succeeds, and
 emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served
 but the headlines (step 3), so a failed run leaves the previous bundle serving; the next run rebuilds the indexes from
@@ -377,13 +379,28 @@ class Steps:
         return Partial(detail, problem) if problem else detail
 
     def events(self):
-        """List the dated events that wait for Karim's yes or no. Nothing that goes wrong here stops the switch."""
+        """List the dated events that wait for Karim's yes or no, and stage the approved ones that still check out for
+        the pages. Nothing that goes wrong here stops the switch."""
+        detail, problems = {}, []
         try:
             # Imported here: the quote check loads the assistant, which no other step needs.
-            from scripts.dated_events.nightly import list_candidates
-            return list_candidates(self.paths.archive, self.built().corpus)
+            from scripts.dated_events.nightly import list_candidates, write_events
         except Exception as error:
-            return Partial({}, f"Dated events not listed: {type(error).__name__}: {error}")
+            return Partial({}, f"Dated events not listed or published: {type(error).__name__}: {error}")
+        try:
+            detail |= list_candidates(self.paths.archive, self.built().corpus)
+        except Exception as error:
+            problems.append(f"Dated events not listed: {type(error).__name__}: {error}")
+        try:
+            counts, dropped = write_events(self.paths.archive, self.built().corpus, self.staging / "forecasts")
+            detail["approved"] = counts
+            if dropped:
+                problems.append("Approved dated events left out: " + "; ".join(dropped))
+        except Exception as error:  # the pages then show no events, rather than yesterday's unchecked ones
+            (self.staging / "forecasts" / "events.json").unlink(missing_ok=True)
+            problems.append(f"Approved dated events not published: {type(error).__name__}: {error}")
+        self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the switch checks the staged files against it
+        return Partial(detail, "; ".join(problems)) if problems else detail
 
     def briefing(self):
         """List what a briefing could be about tonight. Nothing that goes wrong here stops the switch."""
