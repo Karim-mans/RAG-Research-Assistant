@@ -254,6 +254,17 @@ class ExplanationsSwitchTests(SiteTest):
                 self.assertEqual(self.parameter("daily-explanations"), value)
 
 
+class NewsAttentionSwitchTests(SiteTest):
+    """`site.sh news-on` and `news-off`: the parameter the nightly run reads for the weekly news history."""
+
+    def test_the_switch_stores_on_or_off_for_the_next_run(self):
+        for command, value in (("news-on", "on"), ("news-off", "off")):
+            with self.subTest(command=command):
+                result = self.site(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.parameter("daily-news-attention"), value)
+
+
 class SeriesTests(SiteTest):
     """`site.sh series off ID`: run on the server at once, with no restart, deploy or new index."""
 

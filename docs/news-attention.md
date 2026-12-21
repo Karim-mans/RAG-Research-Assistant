@@ -106,4 +106,34 @@ Repeats are the articles beyond the first of each story. Across all news they ar
 4. **Count stories, not articles**, over whole weeks, with `ECON_OILPRICE` for oil and `ENV_NATURALGAS` for gas. Leave out `ENV_OIL` (too broad) and `ECON_NATGASPRICE` (too few).
 5. **Describe the figure as news that mentions oil prices or natural gas**, not news about them.
 
-Nothing collects news attention permanently yet.
+## The weekly history
+
+GDELT's daily knowledge graph files, version 1, are the source (`scripts/news_attention`). Only two kinds of address are ever requested: a day's file (`https://data.gdeltproject.org/gkg/YYYYMMDD.gkg.csv.zip`) and GDELT's list of files (`.../gkg/filesizes`), with a generic user agent. One file at a time is downloaded to a temporary file on the data disk, read as a stream without unzipping it into memory, checked to its end (the compressed data must end where it should and its checksum match) and deleted at once. Only counts are kept, never an address or a title. The largest file of the checks, 31 MB for 9 December 2026, peaked at 49 MB of memory on the Mac.
+
+**Method `stories-v1`**, saved with every value. Changing the tags or the story rule needs a new version name, which starts a new history beside the old one, so values made two ways are never mixed.
+
+- A **story** is a group of articles that GDELT put in one row, or whose addresses carry the same headline words (the last part of the address with at least five alphabetic words, leaving out long numbers and IDs). Syndicated copies therefore count once. Stories are grouped within one day's file, so a story carried on two days counts on each.
+- **Oil** stories carry `ECON_OILPRICE`.
+- **Gas** stories carry `ENV_NATURALGAS` together with at least one oil and gas market theme: `WB_539_OIL_AND_GAS_POLICY_STRATEGY_AND_INSTITUTIONS`, `WB_548_PPP_IN_OIL_AND_GAS`, `WB_549_OIL_AND_GAS_SYSTEMS`, `WB_1751_LIQUEFIED_NATURAL_GAS`, `WB_1768_OIL_AND_GAS_PIPELINE`, `WB_544_MID_AND_DOWNSTREAM_OIL_AND_GAS`, `WB_2273_UPSTREAM_OIL_AND_GAS`, `WB_551_GAS_TRANSPORTATION_STORAGE_AND_DISTRIBUTION`, `ECON_NATGASPRICE` or `FUELPRICES`.
+- Each day keeps all unique stories, oil stories and gas stories, with articles and rows as diagnostics, and whether its file was read to its end.
+
+**Weeks** run Monday to Sunday in UTC. Attention is the week's topic stories over all its unique stories, each added up over the seven days before dividing, x 100. A week needs all seven files read to their end, each holding at least 40% of the stories usual for its weekday (the median of the same weekday in up to 8 earlier saved weeks; the first weeks, with none, are accepted). Otherwise it is missing, with its reason, and never zero. 14 June to 1 July 2025 has no files, so the weeks that touch it are missing.
+
+**Price movement** is |last price of the week / last price of the week before - 1| x 100, from EIA's daily Brent (oil) and Henry Hub (gas) prices in the archive, which is opened read-only. The direction is kept in words. Both weeks need at least three daily prices and a news figure: a movement is never measured across a missing week, so the week after one is missing too. A zero or negative last price leaves it missing. A week counts only with both figures. A week that counted keeps the figures it was made with: if EIA revises a price, the week is worked out again and saved as a new version marked revised, after the earlier one.
+
+**Storage.** One private file beside the bundles, `news-attention.json` (format `news-attention/1`), written in one step. Nothing is added to the archive.
+
+**Collection.** The nightly run's `news_attention` step, off unless switched on ([docs/aws.md](aws.md#weekly-news-history)), reads at most 10 files a night: the last complete week whose files are out (a day's file appears the next morning, after the 03:30 run), then days of the three weeks before that are still unread. Nothing it meets stops the run. Past weeks come from the backfill on the Mac, which marks the weeks it fills as backfilled:
+
+```bash
+python -m scripts.news_attention backfill --from 2024-12-16 --to 2026-12-13            # free dry run: files, size, gaps, time
+python -m scripts.news_attention backfill --from 2024-12-16 --to 2026-12-13 --download --max-gb 22 --file PATH
+```
+
+Downloading needs `--max-gb`, and stops before the file that would pass it. It resumes, skipping days already read. Two years are 710 files and 21.6 GB, read once; the dry run estimates about 5 hours. It downloads only with Karim's yes.
+
+**Spike check.** `python -m scripts.news_attention spikes --file PATH` lists the largest weeks per topic, by attention and by number of topic stories, each with the known energy events near it (Karim's approved dated events, from EIA's outlooks and articles, in the week or the three days before), and the known events not near any top week. It covers only the weeks in the file. The spike check is done by hand before the meter is shown.
+
+**Limits.** It measures news that mentions oil prices or natural gas, not news about them. The oil label mostly catches market reports that mention the oil price; the gas measure was about 60% relevant on a small hand sample of headline words. English news only. Grouping by headline words misses copies whose addresses carry other words, and joins unrelated articles only when their addresses share five or more words. Better classification (machine learning) is a separate investigation after launch.
+
+Nothing collects news attention permanently yet: the nightly step is off until Karim says yes.

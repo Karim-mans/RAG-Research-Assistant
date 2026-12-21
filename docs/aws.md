@@ -263,6 +263,16 @@ deploy/aws/site.sh news-trial plan
 
 This shows the request a night would send, without sending it. `news-trial-on` starts the trial, `news-trial report` shows what each night got and, after the seventh, whether it passed (six usable nights of seven), and `news-trial-off` switches it off. A night the server was down is not counted: the trial runs until it has asked on seven nights. It then stops asking by itself. A replaced server does not keep the switch.
 
+## Weekly news history
+
+The nightly run can read GDELT's daily news files for the weekly news history ([design and limits](news-attention.md#the-weekly-history)). It is off until you switch it on, and only Karim's yes starts it:
+
+```bash
+deploy/aws/site.sh news-on
+```
+
+`news-off` stops it; the history stays in `/data/index/news-attention.json`, beside the bundles, and nothing of it is shown to visitors. When on, each run reads at most 10 files of about 15 to 44 MB, one at a time, deleting each once it is counted (about 180 MB a week), with five seconds between requests. It reads the last complete week, Monday to Sunday, and retries days of the three weeks before that could not be read. It reads Brent and Henry Hub prices from the archive without writing to it. Whatever goes wrong is a notice in the step's detail, never a failed or partial run. The API is stopped during the run, so the step's memory (under 50 MB for the largest file on the Mac) does not compete with the site. A replaced server keeps the setting (it is a parameter), but not the history file.
+
 ## Going public
 
 Until you choose to, the site stays private: the template's `SiteDomain` parameter is empty, no port is open, and only the tunnel reaches it. Everything for going public is already in the template and on the server, so it is one stack update plus one DNS record.
