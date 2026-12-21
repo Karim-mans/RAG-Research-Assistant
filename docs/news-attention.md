@@ -137,3 +137,17 @@ Downloading needs `--max-gb`, and stops before the file that would pass it. With
 **Limits.** It measures news that mentions oil prices or natural gas, not news about them. The oil label mostly catches market reports that mention the oil price; the gas measure was about 60% relevant on a small hand sample of headline words. English news only. Grouping by headline words misses copies whose addresses carry other words, and joins unrelated articles only when their addresses share five or more words. Better classification (machine learning) is a separate investigation after launch.
 
 Nothing collects news attention permanently yet: the nightly step is off until Karim says yes.
+
+## The meter on the Oil and Gas pages
+
+`scripts/news_attention/meter.py` turns the history into the meter, and `web/src/topic/NewsMeter.tsx` shows it after the charts of the Oil and Gas pages.
+
+- **Which week.** Each topic's latest complete week (one with both figures). Weeks still waiting for EIA's prices are skipped, so it is usually the week before last, and the page names its dates.
+- **Marks.** Attention and movement are each placed among the earlier complete weeks of the same topic: at least 12, at most the latest 104, never the week itself, the same weeks for both. Percentile = (weeks lower + half the weeks equal) / weeks x 100, compared after rounding to four decimals and rounded half up to a whole number. That whole number is low below 33.3, high above 66.7, normal between (so 33 is low, 34 normal, 66 normal, 67 high). A fall and a rise of the same size score the same; the direction is shown in words.
+- **Waiting.** A topic with fewer than 13 complete weeks says how many it has. Oil and gas are independent.
+- **Sentence.** Fixed words for each pair of levels, ending with "news did not necessarily cause the move".
+- **What the page also says.** The real price change with its dates, how many weeks were compared, how many of the last 12 are unavailable (never shown as no news), the method, that it counts news that mentions oil prices or natural gas, that the gas measure is only about 60% relevant, and GDELT's credit with a link.
+
+**The public file.** `news-attention.json` in the public folder, beside the publications, served at `/api/news-attention.json` (format `news-meter/1`). It holds per topic only what the page shows: the week's dates, both marks and levels, the price change, the weeks compared, the missing weeks, the sentence, the method note and the prices' credit, plus when the nightly step last looked for files (`checked_at`; the page says Late after 36 hours). No story count, address or title. It is written by the nightly `news_attention` step after reading the files, and by every publish (`scripts/deploy/publish.py`), so switching a series rewrites it. A topic whose daily prices may not be shown (BREPUUS or NGHHUUS, or RBRTE or RNGWHHD, switched off or not permitted) is left out, and the page then shows no meter for it. With no history there is no file; a history that cannot be read takes the file down, and a topic that cannot be scored is left out while the other stays. Either is a notice of the night, never a failed step. Taking the publications down takes it down too.
+
+The meter appears on the site only once the history is on the server, so the spike check comes first.
