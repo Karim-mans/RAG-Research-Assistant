@@ -22,7 +22,16 @@
 11. explanations: prepare the explanations the largest Latest changes cards open, under their own cap per edition
    (`explanations.py`). One that fails, or a cap that is reached, leaves its card without one; the index still
    switches;
-12. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+12. events: list the dated events EIA's outlooks and articles report, for Karim to answer on the dashboard
+   (`scripts/dated_events`). The list stays beside the archive, in no bundle or public file; if it cannot be made,
+   the last one is kept and the index still switches. Then stage `events.json`, the events Karim approved, each
+   checked again: an event whose quote is no longer in its document, or whose document's publication date or
+   availability changed, is left out and reported (the run ends as partial), and the others are published;
+13. briefing: list what is new since the last briefing, with checked figures, and keep the list in the briefing store
+   beside the archive, in no bundle or public file (`scripts/briefing`). A quiet night stops there, before any model
+   call or search. Publishing briefings is off unless Karim's setting says on; if the list cannot be made, the step
+   is reported and the index still switches;
+14. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest. The pages' files are then published for the web server
    (`scripts.deploy.publish`); the start of the site that follows every run does so again, so a copy that fails or
    is killed here is finished there.
@@ -30,7 +39,7 @@
 Summaries, embeddings and report searches are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
-A run in which a source, the Explorer files or an explanation failed, or vector search lost one or two sampled passages, but the
+A run in which a source, the Explorer files, an explanation, the event list or an approved event failed, or vector search lost one or two sampled passages, but the
 new index was served ends as partial, which alerts like a failure. One whose corpus grew enough to be worth a look succeeds, and
 emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served
 but the headlines (step 3), so a failed run leaves the previous bundle serving; the next run rebuilds the indexes from
@@ -87,12 +96,12 @@ DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_data
 PAUSED_SOURCES = ("bls", "desnz", "eia_weekly")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "headlines", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
-         "explanations", "switch")
+         "explanations", "events", "briefing", "switch")
 KEEP_BACKUPS = 7
 EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
 BACKUP_SUFFIX = "-before-daily.sqlite3"
 WAIT_POLL_SECONDS = 600  # how often a run waiting for the Mac's check-in looks again
-# Statuses whose run served its new index. Partial: a source, the Explorer files or an explanation failed, or
+# Statuses whose run served its new index. Partial: a source, the Explorer files, an explanation or the event list failed, or
 # vector search lost a passage or two; the rest was published.
 PUBLISHED = ("succeeded", "partial")
 # What a step says until it ends, so it stands only if the process died in it.
@@ -123,6 +132,10 @@ class Paths:
     @property
     def records(self):
         return self.archive.parent / "daily-runs"
+
+    @property
+    def briefings(self):
+        return self.archive.parent / "briefings"
 
 
 def timestamp():
@@ -175,6 +188,7 @@ class Steps:
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
+        self.briefing_next = None  # the briefing's steps after its list (picking onwards); none are built yet
 
     @property
     def corpus(self):
@@ -364,6 +378,45 @@ class Steps:
             self.close_chroma()
         self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the cards now name their answers
         return Partial(detail, problem) if problem else detail
+
+    def events(self):
+        """List the dated events that wait for Karim's yes or no, and stage the approved ones that still check out for
+        the pages. Nothing that goes wrong here stops the switch."""
+        detail, problems = {}, []
+        try:
+            # Imported here: the quote check loads the assistant, which no other step needs.
+            from scripts.dated_events.nightly import list_candidates, write_events
+        except Exception as error:
+            return Partial({}, f"Dated events not listed or published: {type(error).__name__}: {error}")
+        try:
+            detail |= list_candidates(self.paths.archive, self.built().corpus)
+        except Exception as error:
+            problems.append(f"Dated events not listed: {type(error).__name__}: {error}")
+        try:
+            counts, dropped = write_events(self.paths.archive, self.built().corpus, self.staging / "forecasts")
+            detail["approved"] = counts
+            if dropped:
+                problems.append("Approved dated events left out: " + "; ".join(dropped))
+        except Exception as error:  # the pages then show no events, rather than yesterday's unchecked ones
+            (self.staging / "forecasts" / "events.json").unlink(missing_ok=True)
+            problems.append(f"Approved dated events not published: {type(error).__name__}: {error}")
+        self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the switch checks the staged files against it
+        return Partial(detail, "; ".join(problems)) if problems else detail
+
+    def briefing(self):
+        """List what a briefing could be about tonight. Nothing that goes wrong here stops the switch."""
+        try:
+            # Imported here: the briefing's later steps load the assistant, which no other step needs.
+            from scripts.briefing import nightly, publishing
+            root = self.paths.bundle_root
+            return nightly.brief(
+                self.built(), self.paths.archive, self.paths.briefings, records=published_runs(self.paths.records),
+                served=bundle.served(root).corpus if bundle.status(root)["current"] else None, day=self.today,
+                version=self.version, cutoff=datetime.now(UTC), registry=self.registry,
+                perms=permissions(root, self.registry), cards=self.staging / "forecasts" / "cards.json",
+                publishing=publishing.described(root), then=self.briefing_next)
+        except Exception as error:
+            return Partial({}, f"Briefing not made: {type(error).__name__}: {error}")
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""

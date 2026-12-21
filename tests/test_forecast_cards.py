@@ -4,8 +4,10 @@ from urllib.parse import parse_qs, urlsplit
 import unittest
 
 from scripts.forecasts import build_forecast_values
+from scripts.deploy.permitted import permitted
 from scripts.forecasts.cards import investigation_key, link_explanations, write_cards
 from scripts.forecasts.investigation import Change, prepare
+from scripts.sources.permissions import Permissions, series_terms
 from tests import test_forecast_files as fixtures
 from tests.test_forecast_changes import values
 from tests.test_forecast_values import steo_workbook
@@ -59,6 +61,76 @@ class CardTests(unittest.TestCase):
         first = (self.out / "cards.json").read_bytes()
         write_cards(self.out, self.out.parent / "current")
         self.assertEqual(first, (self.out / "cards.json").read_bytes())
+
+    def published(self, *off):
+        """The cards.json a visitor gets with these series switched off."""
+        files = permitted({"cards.json": (self.out / "cards.json").read_bytes()}, Permissions(series_terms(), frozenset(off)))
+        return json.loads(files["cards.json"])
+
+    def oil(self, brent, wti):
+        """Brent and WTI at 100 in January's edition, then at these values for 2026 and 2027."""
+        self.add("2026-01", "2026-01-10", BREPUUS=[100.] * 36, WTIPUUS=[100.] * 36)
+        self.add("2026-02", "2026-02-10", BREPUUS=[brent[0]] * 12 + [brent[1]] * 24, WTIPUUS=[wti[0]] * 12 + [wti[1]] * 24)
+        self.build()
+
+    def oil_cards(self, *off):
+        return [(c["headline"], c.get("pair", {}).get("headline")) for c in self.published(*off)["cards"]]
+
+    def test_the_two_oil_prices_take_one_place_a_year_the_larger_move_naming_the_other(self):
+        self.oil(brent=(110., 95.), wti=(105., 92.))
+        self.assertEqual(self.oil_cards(), [
+            ("Brent crude oil spot price 2026 average up 10.0%", "WTI 2026 average up 5.0%"),
+            ("WTI crude oil spot price 2027 average down 8.0%", "Brent 2027 average down 5.0%")])
+
+    def test_the_other_is_named_in_its_own_direction_and_below_the_size_a_card_needs(self):
+        self.oil(brent=(110., 100.03), wti=(99.95, 104.))
+        self.assertEqual(self.oil_cards(), [
+            ("Brent crude oil spot price 2026 average up 10.0%", "WTI 2026 average down less than 0.1%"),
+            ("WTI crude oil spot price 2027 average up 4.0%", "Brent 2027 average up less than 0.1%")])
+
+    def test_equal_moves_show_brent(self):
+        self.oil(brent=(110., 100.), wti=(90., 100.))
+        self.assertEqual(self.oil_cards(), [("Brent crude oil spot price 2026 average up 10.0%", "WTI 2026 average down 10.0%")])
+
+    def test_a_price_whose_other_is_unchanged_or_missing_stands_alone(self):
+        self.add("2026-01", "2026-01-10", BREPUUS=[100.] * 36, WTIPUUS=[None] * 36)
+        self.add("2026-02", "2026-02-10", BREPUUS=[110.] * 36, WTIPUUS=[130.] * 36)
+        self.add("2026-03", "2026-03-10", BREPUUS=[110.] * 36, WTIPUUS=[150.] * 36)
+        self.build()
+        self.assertEqual({headline for headline, _ in self.oil_cards()}, {
+            "WTI crude oil spot price 2026 average up 15.4%", "WTI crude oil spot price 2027 average up 15.4%"})
+        self.assertNotIn("pair", self.published()["cards"][0])
+        self.db.execute("DELETE FROM source_assets WHERE url LIKE '%mar26%'")  # February is the newest: no WTI before it
+        self.out = self.out.with_name("february")
+        self.build()
+        self.assertEqual([c["series_id"] for c in self.published()["cards"]], ["BREPUUS"] * 2)
+        self.assertNotIn("pair", self.published()["cards"][0])
+
+    def test_switched_off_the_shown_one_gives_its_place_to_the_other_if_that_moved_enough(self):
+        self.oil(brent=(110., 110.), wti=(105., 101.))
+        shown = self.published("BREPUUS")
+        self.assertEqual([c["headline"] for c in shown["cards"]], ["WTI crude oil spot price 2026 average up 5.0%"])
+        self.assertEqual(shown["withheld"], ["Brent crude oil spot price"])
+        self.assertNotIn("Brent", json.dumps(shown["cards"]))
+
+    def test_switched_off_the_named_one_leaves_no_trace_in_the_card(self):
+        self.oil(brent=(110., 110.), wti=(105., 101.))
+        cards = self.published("WTIPUUS")["cards"]
+        self.assertEqual([c["series_id"] for c in cards], ["BREPUUS"] * 2)
+        self.assertNotIn("WTI", json.dumps(cards))
+        # Its own 5% card would not have been shown beside Brent's, so nothing is said to be left out.
+        self.assertNotIn("withheld", self.published("WTIPUUS"))
+        self.assertEqual(self.published("BREPUUS", "WTIPUUS")["withheld"],
+                         ["Brent crude oil spot price", "WTI crude oil spot price"])
+        # The bundle keeps both, so that switching it on again restores them.
+        self.assertEqual([c["pair"]["headline"] for c in self.published()["cards"]],
+                         ["WTI 2026 average up 5.0%", "WTI 2027 average up 1.0%"])
+
+    def test_cards_written_before_there_were_pairs_are_published_as_they_are(self):
+        self.oil(brent=(110., 110.), wti=(100., 100.))
+        before = (self.out / "cards.json").read_bytes()
+        self.assertNotIn(b"pair", before)
+        self.assertEqual(permitted({"cards.json": before}, Permissions(series_terms(), frozenset()))["cards.json"], before)
 
     def test_an_explanation_is_linked_only_to_the_month_and_cells_it_explains(self):
         self.add("2026-01", "2026-01-10")

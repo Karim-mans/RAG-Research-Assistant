@@ -12,6 +12,7 @@ test.beforeEach(({ request }) => site(request, "switch/fixture"));
 test.afterEach(async ({ request }) => {
   await site(request, "series/on/NGHHUUS");
   await site(request, "series/on/RNGWHHD");
+  await site(request, "series/on/BREPUUS");
 });
 
 test("an open page drops a series taken off the site once the visitor comes back, and shows it again after", async ({ page, request }) => {
@@ -38,6 +39,21 @@ test("an open page drops a series taken off the site once the visitor comes back
   await page.goto("/gas");
   await expect(chart(page, /Henry Hub/)).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test("with Brent taken off the site, WTI takes its place in Latest changes and stays on the Oil page", async ({ page, request }) => {
+  const card = (name: RegExp) => page.getByRole("article", { name });
+  await page.goto("/latest");
+  await expect(card(/^Brent crude oil/).first()).toContainText("In the same outlook: WTI");
+  await expect(card(/^WTI crude oil/)).toHaveCount(0);
+  await site(request, "series/off/BREPUUS");
+  await page.reload();
+  await expect(card(/^WTI crude oil/).first()).toBeVisible();
+  await expect(card(/^Brent crude oil/)).toHaveCount(0);
+  await expect(page.locator("#moves")).not.toContainText("In the same outlook");
+  await page.goto("/oil");
+  await expect(chart(page, /WTI crude oil/)).toBeVisible();
+  await expect(page.getByText(/Brent crude oil spot price is not shown on this site at present/)).toBeVisible();
 });
 
 test("the assistant says what it cannot read, hides the answers that read it, and shows them again after", async ({ page, request }) => {
@@ -73,4 +89,26 @@ test("the daily prices carry EIA's dated credit, and the chart stays when they a
   await expect(page.getByText(/Daily Henry Hub natural gas spot price is not shown on this site at present/)).toBeVisible();
   await expect(chart(page, /Henry Hub/)).toBeVisible();
   await expect(page.getByText(/daily values through/)).toHaveCount(0);
+});
+
+test("an open Gas page drops the daily prices taken off the site, in every publication, and keeps its monthly chart", async ({ page, request }) => {
+  const daily = page.getByRole("img", { name: /^Daily values/ });
+  const { version } = await (await request.get("/api/forecasts/current.json")).json();
+  await page.goto("/gas");
+  await expect(daily).toBeVisible();
+  await site(request, "series/off/RNGWHHD");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText(/Daily Henry Hub natural gas spot price is not shown on this site at present/)).toBeVisible();
+  await expect(daily).toHaveCount(0);
+  await expect(chart(page, /Henry Hub/)).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Weekly values, Lower 48 states/ })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const now = await (await request.get("/api/forecasts/current.json")).json();
+  for (const each of [version, now.version]) {
+    expect((await request.get(`/api/forecasts/${each}/RNGWHHD.json`)).status()).toBe(404);
+  }
+  expect((await request.get(`/api/forecasts/${now.version}/NW2_EPG0_SWO_R48_BCF.json`)).status()).toBe(200);
+  await site(request, "series/on/RNGWHHD");
+  await page.reload();
+  await expect(daily).toBeVisible();
 });

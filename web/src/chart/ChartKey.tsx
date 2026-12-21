@@ -5,24 +5,28 @@ const NAMES = {
   earlier: "Earlier editions",
   outcome: "What happened",
   observed: "Latest observed (provisional)",
+  daily: "Daily values",
   "edition-marker": "Edition’s last month of history",
 };
 
 export type Mark = keyof typeof NAMES;
 
-export function ChartKey({ marks }: { marks: Mark[] }) {
+/** `names` replaces the usual name of a mark where this chart needs a more exact one. */
+export function ChartKey({ marks, names = {} }: { marks: Mark[]; names?: Partial<Record<Mark, string>> }) {
   return (
     <ul className="chart-key">
       {marks.map((mark) => (
         <li key={mark}>
-          <svg width="28" height="10" aria-hidden="true">
+          <svg width="28" height={mark === "edition-marker" ? 16 : 10} aria-hidden="true">
             {mark === "observed" ? (
               <path className="observed" d="M14,1l4,4l-4,4l-4,-4z" />
+            ) : mark === "edition-marker" ? (
+              <line className={mark} x1="14" x2="14" y1="1" y2="16" />
             ) : (
               <line className={mark} x1="0" x2="28" y1="5" y2="5" />
             )}
           </svg>
-          {NAMES[mark]}
+          {names[mark] ?? NAMES[mark]}
         </li>
       ))}
     </ul>

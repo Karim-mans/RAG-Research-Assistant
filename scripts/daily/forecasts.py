@@ -9,7 +9,7 @@ import sqlite3
 import tiktoken
 
 from scripts.daily.spend import MeteredEmbeddings
-from scripts.forecasts import build_forecast_values, passages
+from scripts.forecasts import SERIES, build_forecast_values, passages
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import dump
 from scripts.forecasts.files import write_files
@@ -38,6 +38,14 @@ def metered_search(steps, index):
     return find
 
 
+def usable(saved, reports):
+    """The saved searches of these editions. One of a series on hold that no longer fits its report is left out, since
+    it is not searched again here: the series shows what the command found for it, or nothing."""
+    on_hold = [series for series in SERIES if series.searches_on_hold]
+    outdated = {passages.key(edition, series) for edition, series in passages.to_search(saved, reports, on_hold)}
+    return {k: e for k, e in saved.get("entries", {}).items() if e["edition"] in reports and k not in outdated}
+
+
 def build(steps, out):
     archive = steps.paths.archive
     index = steps.built()
@@ -53,10 +61,11 @@ def build(steps, out):
         with open_catalog(index.keywords) as (_, catalog):
             reports = passages.edition_reports(catalog, editions)
         saved = passages.read_cache(cache_path)
-        cache = passages.cached({k: e for k, e in saved.get("entries", {}).items() if e["edition"] in reports})
-        count = passages.estimate(passages.to_search(cache, reports), reports)["searches"]
+        cache = passages.cached(usable(saved, reports))
+        searched = [series for series in SERIES if not series.searches_on_hold]
+        count = passages.estimate(passages.to_search(cache, reports, searched), reports)["searches"]
         search = metered_search(steps, index) if count else None
-        cache = passages.find_passages(cache, reports, search, save=lambda done: passages.write_cache(cache_path, done))
+        cache = passages.find_passages(cache, reports, search, searched, save=lambda done: passages.write_cache(cache_path, done))
         passages.write_cache(cache_path, cache)
         with open_catalog(index.keywords) as (_, catalog):
             texts = passages.report_texts(catalog, cache)

@@ -32,7 +32,7 @@ test("the navigation groups the energy pages under Energy and the site's own pag
   await within(navigation()).findByRole("button", { name: "Energy" });
   expect(await openBar()).toEqual([
     ["Home", "/"],
-    ["Energy", [["Gas", "/gas"], ["Electricity", "/electricity"], ["Renewables", "/renewables"]]],
+    ["Energy", [["Oil", "/oil"], ["Gas", "/gas"], ["Electricity", "/electricity"], ["Renewables", "/renewables"]]],
     ["Forecast Explorer", "/forecasts"],
     ["Latest changes", "/latest"],
     ["Research Assistant", "/ask"],
@@ -65,15 +65,16 @@ test("a menu opens from the keyboard, and Escape closes it and puts focus back o
   await userEvent.keyboard("{Enter}");
   expect(energy).toHaveAttribute("aria-expanded", "true");
   await userEvent.tab();
-  const gas = within(navigation()).getByRole("link", { name: "Gas" });
-  expect(gas).toHaveFocus();
-  expect(document.getElementById(energy.getAttribute("aria-controls")!)).toContainElement(gas);
+  const oil = within(navigation()).getByRole("link", { name: "Oil" });
+  expect(oil).toHaveFocus();
+  expect(document.getElementById(energy.getAttribute("aria-controls")!)).toContainElement(oil);
   await userEvent.keyboard("{Escape}");
   expect(energy).toHaveAttribute("aria-expanded", "false");
   expect(energy).toHaveFocus();
 
   // Tabbing on past the last page closes it, so it never covers what has the focus.
   await userEvent.keyboard(" ");
+  await userEvent.tab();
   await userEvent.tab();
   await userEvent.tab();
   await userEvent.tab();
@@ -154,7 +155,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   expect(menu).toHaveAttribute("aria-expanded", "false");
 });
 
-test("every existing path opens its page inside the layout, with the footer once; the dashboard, the chart prototype and the unavailable Forecast Explorer in no tab", () => {
+test("every existing path opens its page inside the layout, with the footer once; the dashboard, the replay, the chart prototype and the unavailable Forecast Explorer in no tab", () => {
   const pages = {
     "/": "How energy forecasts change, and why",
     "/ask": "Energy and economics research assistant",
@@ -166,9 +167,11 @@ test("every existing path opens its page inside the layout, with the footer once
     "/dashboard": "Dashboard",
     "/forecasts": "Forecast Explorer",
     "/latest": "Latest changes",
+    "/oil": "Oil",
     "/gas": "Gas",
     "/electricity": "Electricity",
     "/renewables": "Renewables",
+    "/replay": "Forecast replay",
     "/prototype/chart": "How EIA’s Henry Hub forecast moved, edition by edition",
   };
   for (const [path, title] of Object.entries(pages)) {
@@ -177,7 +180,7 @@ test("every existing path opens its page inside the layout, with the footer once
     expect(navigation()).toBeInTheDocument();
     expect(screen.getAllByRole("contentinfo")).toHaveLength(1);
     expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
-    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype|forecast/i })).not.toBeInTheDocument();
+    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype|forecast|replay/i })).not.toBeInTheDocument();
     unmount();
   }
   render(<Site path="/answers/abc123" />);

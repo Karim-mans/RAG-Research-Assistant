@@ -3,6 +3,7 @@
 from contextlib import closing
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -60,6 +61,17 @@ class SeriesFileTests(unittest.TestCase):
             "history_through": "2025-12"})
         self.assertEqual(january["values"][:2], [{"period": "2025-12", "value": 1.0, "cell": "C8"},
                                                  {"period": "2026-01", "value": 2.0, "cell": "D8"}])
+
+    def test_an_edition_says_it_was_reissued_when_a_later_month_or_a_second_workbook_shows_it(self):
+        self.save("2026-01", "2026-04-20", edition("2026-01", "2025-12", [1.0, 2.0, 2.5, 3.0]))  # after its own month
+        self.save("2026-02", "2026-02-10", edition("2026-02", "2026-01", [1.0, 4.0, 4.5, 4.0]))
+        self.save("2026-02", "2026-02-12", edition("2026-02", "2026-01", [1.0, 4.0, 4.6, 4.0]), name="feb26b_base.xlsx")
+        self.save("2026-03", "2026-03-10", edition("2026-03", "2026-02", [1.0, 5.0, 6.0, 4.0]))
+        build_forecast_values(self.db)
+        found = {e["edition"]: e for e in self.written()["editions"]}
+        self.assertEqual({name: e.get("reissued") for name, e in found.items()},
+                         {"2026-01": True, "2026-02": True, "2026-03": None})
+        self.assertEqual(found["2026-02"]["released_on"], "2026-02-12")  # the copy kept has its own date
 
     def test_outcomes_name_the_edition_and_value_of_the_latest_and_first_reported(self):
         self.three_editions()
@@ -192,7 +204,7 @@ class SeriesFileTests(unittest.TestCase):
             "edition": "2026-01", "released_on": "2026-01-13", "file_name": "jan26_base.xlsx",
             "url": "https://www.eia.gov/outlooks/steo/archives/jan26_base.xlsx"})
         self.assertEqual([s["id"] for s in index["series"]],
-                         ["NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"])
+                         ["NGHHUUS", "BREPUUS", "WTIPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"])
         self.assertEqual(index["series"][0], {
             "id": "NGHHUUS", "label": "Henry Hub natural gas spot price", "unit": "dollars per million Btu",
             "file": "NGHHUUS.json", "updated": {"edition": "2026-03", "observed_through": None}})
@@ -222,7 +234,7 @@ class SeriesFileTests(unittest.TestCase):
         again = self.out.with_name("again")
         write_files(self.db, again, built_at=BUILT_AT)
         names = sorted(p.name for p in self.out.iterdir())
-        self.assertEqual(len(names), 7)
+        self.assertEqual(len(names), 8)
         self.assertEqual(names, sorted(p.name for p in again.iterdir()))
         for name in names:
             self.assertEqual((self.out / name).read_bytes(), (again / name).read_bytes(), name)
@@ -272,6 +284,19 @@ class CommandTests(unittest.TestCase):
         (out / "BREPUUS.json").write_text(json.dumps(broken))
         with self.assertRaisesRegex(SystemExit, "BREPUUS.json: series: BREPUUS is in 'pounds per barrel'"):
             main(["--check", str(out)])
+
+
+class OlderFilesTests(unittest.TestCase):
+    def test_an_index_from_before_a_series_was_tracked_can_be_read_but_no_build_may_leave_one_out(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "older"
+        shutil.copytree(forecast_fixtures.FIXTURES, folder)
+        index = json.loads((folder / "index.json").read_text())
+        index["series"] = [s for s in index["series"] if s["id"] != "WTIPUUS"]
+        self.assertEqual(problems_in_index(index), [])
+        (folder / "index.json").write_text(json.dumps(index))
+        self.assertEqual(check_files(folder), ["index.json: series: lacks WTIPUUS"])
+        for wrong in (index["series"][::-1], [{**index["series"][0], "label": "Gas"}], [{**index["series"][0], "id": "OTHER"}]):
+            self.assertTrue(problems_in_index({**index, "series": wrong}))
 
 
 class FileCheckTests(unittest.TestCase):
@@ -352,6 +377,16 @@ class FileCheckTests(unittest.TestCase):
         band = data["accuracy"]["latest"][-1]
         self.assertEqual((band["count"], band["mean_error"]), (0, None))  # a band with no forecasts
         self.assertEqual(self.problems(data), [])
+
+    def test_files_from_before_reissues_were_marked_pass_and_a_mark_must_be_true(self):
+        data = self.henry_hub()
+        self.assertFalse(any("reissued" in e for e in data["editions"]))
+        self.assertEqual(self.problems(data), [])
+        data["editions"][0]["reissued"] = True
+        self.assertEqual(self.problems(data), [])
+        for wrong in (False, None, "yes"):
+            data["editions"][0]["reissued"] = wrong
+            self.assertTrue(self.problems(data), wrong)
 
     def test_a_reference_to_a_value_the_file_lacks_fails(self):
         data = self.henry_hub()

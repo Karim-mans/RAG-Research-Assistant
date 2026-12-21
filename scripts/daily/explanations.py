@@ -1,10 +1,10 @@
 """Prepare the explanations the Latest changes cards open: the nightly step between the Explorer files and the switch.
 
-For the newest edition's largest changes (the first MAX_EXPLANATIONS cards) it runs the investigation a visitor's
-Investigate button would: the same prepared question, checked figures and cutoff, answered from tonight's public index
-and kept in the API's run store as an ordinary shared answer. A change already explained with the same inputs is reused
-(api/investigations.py), so most nights run nothing. Each answer is linked to the card whose exact month and cells it
-explains, never to the year's figures alone.
+For the newest edition's largest changes (the first MAX_EXPLANATIONS cards the page shows) it runs the investigation
+a visitor's Investigate button would: the same prepared question, checked figures and cutoff, answered from tonight's
+public index and kept in the API's run store as an ordinary shared answer. A change already explained with the same
+inputs is reused (api/investigations.py), so most nights run nothing. Each answer is linked to the card whose exact
+month and cells it explains, never to the year's figures alone.
 
 The spend is capped per edition, apart from ingestion's daily cap. EditionSpend keeps each edition's total in its own
 file, written before every paid call with the most that call could cost and corrected once its cost is known. So a
@@ -34,7 +34,7 @@ from api.investigations import current_inputs, keep_explanation, run_options, sa
 from api.served_forecasts import Outdated, ServedForecasts
 from api.store import RunStore
 from scripts.daily.spend import CapReached, price
-from scripts.forecasts.cards import investigation_key, link_explanations
+from scripts.forecasts.cards import investigation_key, link_explanations, one_per_place
 from scripts.forecasts.investigation import Change, NotInvestigable, prepare
 from scripts.gateway import openai_endpoint, reported_cost
 from scripts.indexing.embeddings import MODEL
@@ -198,7 +198,8 @@ def prepare_explanations(folder, archive, index, run_store, cap, *, answer, open
     Returns (detail for the record, problem or None). Reaching the cap is a problem only on the night it
     happens, so the rest of the month brings no alerts."""
     payload = json.loads((folder / "cards.json").read_text(encoding="utf-8"))
-    cards = [card for card in payload["cards"] if card["investigation"]][:MAX_EXPLANATIONS]
+    # The cards as the page will show them, so that none is paid for that a larger move takes the place of.
+    cards = [card for card in one_per_place(payload["cards"]) if card["investigation"]][:MAX_EXPLANATIONS]
     if not cards:
         return {"cards": [], "dollars": 0}, None
     edition = payload["newest_edition"]

@@ -30,6 +30,7 @@ from api.app import create_app
 from api.config import from_environment
 from api.sources import latest_releases
 from scripts.daily import checkout, cli, measure, report, run as daily, vector_search
+from scripts.dated_events.review import REVIEWED, read_reviewed
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish
 from scripts.ingestion import cli as ingestion_cli
@@ -244,14 +245,20 @@ class DailyRunTest(unittest.TestCase):
         self.collectors = Collectors()
         for fake in self.collectors.patches():
             self.enterContext(fake)
+        # The made-up outlook reports here borrow EIA's real addresses, where Karim's approved events would look for their
+        # sentences and rightly report them missing. A test that needs his answers names them.
+        answers = root / "no-answers.json"
+        answers.write_text(json.dumps({"format": "dated-events/1", "approved": [], "declined": []}))
+        self.enterContext(patch("scripts.dated_events.nightly.REVIEWED", answers))
 
-    def api(self):
+    def api(self, dashboard_password=""):
         """The site's API as the server starts it (deploy/compose.yaml), with run_question and Chroma faked."""
         root = self.paths.bundle_root.parent
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": str(self.paths.bundle_root),
                                      "RAG_API_ARCHIVE": str(self.paths.archive), "RAG_API_VISITOR_KEY": "k",
                                      "RAG_API_RUN_STORE": str(root / "api" / "runs.sqlite3"),
-                                     "RAG_API_PUBLIC_DIR": str(self.paths.public)})
+                                     "RAG_API_PUBLIC_DIR": str(self.paths.public),
+                                     "RAG_API_DASHBOARD_PASSWORD": dashboard_password})
         app = create_app(settings, answer=lambda *args, **kwargs: None, open_collection=lambda index: None)
         return self.enterContext(TestClient(app))
 
@@ -354,6 +361,111 @@ class DailyRunTest(unittest.TestCase):
         bundle.rollback(self.paths.bundle_root)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(forecast_file(self.api(), name).json(), first)
+
+    def test_a_series_on_hold_is_never_searched_at_night_and_shows_what_the_command_found(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from scripts.forecasts.passages import read_cache, settings_fingerprint, write_cache
+        from scripts.forecasts.series import SERIES
+        from tests.test_forecast_files import edition
+
+        raw = edition("2026-01", "2025-12", [1.] + [2.] * 12)
+        (self.paths.archive.parent / "jan26_base.xlsx").write_bytes(raw)
+        url, digest = "https://www.eia.gov/outlooks/steo/archives/jan26.pdf", sha256(b"report").hexdigest()
+        report = document("eia_steo", url, "January outlook", date(2026, 1, 13), "source_file")
+        report["paragraphs"] = ["We expect WTI crude oil prices to fall as production grows."]
+        report["metadata"].update(source_sha256=digest, document_id=f"file:eia_steo:{url}:{digest}")
+        stamp = "2026-01-13T00:00:00+00:00"
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','workbook',?,?,?,?,?)",
+                       (url.replace(".pdf", "_base.xlsx"), sha256(raw).hexdigest(), "data/jan26_base.xlsx", stamp,
+                        json.dumps({"edition": "2026-01", "released_on": "2026-01-13"})))
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','report',?,?,?,?,?)",
+                       (url, digest, "data/jan26.pdf", stamp, json.dumps({"edition": "2026-01"})))
+            db.execute("INSERT INTO snapshots VALUES (NULL,?,?,?,?,?)", (url, stamp, digest, json.dumps(report), b"report"))
+        self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
+        self.enterContext(patch("scripts.daily.forecasts.rerank_passages",
+                                side_effect=lambda q, texts, **kw: (list(texts), 1)))
+        wti, cache_path = next(s for s in SERIES if s.code == "WTIPUUS"), self.paths.archive.parent / "forecast-passages.json"
+
+        def night():
+            record = self.run_daily()
+            self.assertEqual(record["status"], "succeeded", record["steps"])
+            january, = forecast_file(self.api(), "WTIPUUS.json").json()["editions"]
+            self.assertEqual(january["values"][0]["value"], 100.)
+            return step(record, "forecasts")["detail"]["searches"], [p["ref"] for p in january["passages"]]
+
+        self.assertEqual(night(), (6, []))  # every other series is searched, and WTI's file is built without passages
+        # What the approved command leaves in the cache (tests/test_forecast_passages.py runs it) is shown.
+        cache = read_cache(cache_path)
+        brent = cache["entries"]["2026-01 BREPUUS"]
+        cache["entries"]["2026-01 WTIPUUS"] = {**brent, "series": "WTIPUUS", "settings": settings_fingerprint(wti)}
+        write_cache(cache_path, cache)
+        self.assertEqual(night(), (0, [p["ref"] for p in brent["passages"]]))
+        self.assertTrue(brent["passages"])
+        # Once the report has changed they no longer fit it: left out, not searched for again.
+        cache["entries"]["2026-01 WTIPUUS"]["documents"] = "before the report changed"
+        write_cache(cache_path, cache)
+        self.assertEqual(night(), (0, []))
+        # Released: the build searches for it as for any other.
+        released = tuple(replace(s, searches_on_hold=False) for s in SERIES)
+        with patch("scripts.daily.forecasts.SERIES", released):
+            self.assertEqual(night()[0], 1)
+
+    def test_new_events_wait_on_the_dashboard_and_are_in_no_public_file(self):
+        closure = "Prices rose after Iran closed the Strait of Hormuz on December 2."
+        self.collectors.articles = [article(date(2026, 12, 12), "1", closure)]
+        with patch("scripts.dated_events.nightly.REVIEWED", REVIEWED):
+            record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded")
+        detail = step(record, "events")["detail"]
+        self.assertEqual({key: detail[key] for key in ("candidates", "waiting", "unverified")},
+                         {"candidates": 1, "waiting": 1, "unverified": 0})
+        # Karim's approved events come from the Mac's archive, whose documents this one lacks: none is shown or reported.
+        self.assertEqual(detail["approved"], {"published": 0, "not_in_archive": len(read_reviewed()["approved"]),
+                                              "left_out": 0})
+        client = self.api(dashboard_password="test-dashboard-password")
+        headers = {"X-Dashboard-Password": "test-dashboard-password"}
+        event, = client.get("/api/dashboard", headers=headers).json()["events"]["waiting"]
+        self.assertEqual((event["day"], event["quote"], event["availability"]), ("2026-12-02", closure, "estimated"))
+        # Nothing suggests a label or a level: both are Karim's to give.
+        self.assertFalse({"label", "importance"} & set(event))
+        # The bundle's files and the folder the web server hands out never name it.
+        public = self.paths.public
+        publish(self.paths.bundle_root, public)
+        shown = [path for folder in (self.paths.bundle_root / "current" / "forecasts", public)
+                 for path in folder.rglob("*") if path.is_file()]
+        self.assertTrue(shown)
+        for path in shown:
+            self.assertNotIn(b"Strait of Hormuz on December 2", path.read_bytes(), path)
+        for name in ("dated-event-candidates.json", "reviewed.json"):
+            self.assertEqual(client.get(f"/api/forecasts/{name}").status_code, 404)
+
+    def test_an_approved_event_that_no_longer_checks_out_is_left_out_and_reported_and_the_rest_are_published(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Prices rose after Iran closed the Strait of "
+                                            "Hormuz on December 2. OPEC+ agreed on December 3 to raise output.")]
+        self.run_daily()
+        candidates = json.loads((self.paths.archive.parent / "dated-event-candidates.json").read_text())["candidates"]
+        good = {**candidates[0], "label": "Strait closed", "importance": "major"}
+        broken = {**good, "id": "0123456789", "label": "Misquoted", "quote": "Iran reopened the Strait of Hormuz."}
+        answers = self.paths.archive.parent / "reviewed.json"
+        answers.write_text(json.dumps({"format": "dated-events/1", "approved": [good, broken], "declined": []}))
+        with patch("scripts.dated_events.nightly.REVIEWED", answers), \
+                patch("scripts.deploy.permitted.read_reviewed", lambda: {"approved": [good, broken]}):
+            record = self.run_daily()
+            self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+            self.assertEqual(step(record, "events")["outcome"], "partial")
+            self.assertIn("Misquoted", step(record, "events")["error"])
+            self.assertIn("quote is no longer in its document", step(record, "events")["error"])
+            shown = forecast_file(self.api(), "events.json").json()["events"]
+        self.assertEqual([(event["id"], event["label"]) for event in shown], [(good["id"], "Strait closed")])
+
+    def test_a_night_that_cannot_list_events_still_serves_its_index_and_is_reported(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        with patch("scripts.dated_events.nightly.find_candidates", side_effect=ValueError("bad passage")):
+            record = self.run_daily()
+        self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+        self.assertIn("bad passage", step(record, "events")["error"])
 
     def test_the_latest_observations_reach_the_site_and_a_missing_key_fails_only_their_source(self):
         from hashlib import sha256

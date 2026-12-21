@@ -3,8 +3,8 @@
 python -m scripts.deploy.fixture ROOT installs it where the app serves its bundles (ROOT/index) with an empty stand-in
 for the full archive (ROOT/archive/eia.sqlite3). Nothing is embedded and no API is called, but its collection records
 the real index's OpenAI embedding function, so OPENAI_API_KEY must be set (any value). With --forecasts DIR the bundle
-also holds those Explorer files (web/src/forecast/fixtures), with the cards made from them, an empty document list, an
-invented news list and the date each section last changed.
+also holds those Explorer files (web/src/forecast/fixtures), with the cards made from them, an empty document list, no
+dated events, an invented news list and the date each section last changed.
 """
 
 import argparse
@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 import chromadb
 
 from scripts.daily.sections import SECTIONS
+from scripts.dated_events.events_file import FILE as EVENTS, events_file
 from scripts.forecasts.cards import write_cards
 from scripts.indexing.embeddings import article_embedder
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
@@ -79,6 +80,7 @@ def main(argv=None):
         (forecasts / "documents.json").write_text(
             json.dumps({"format": "new-documents/1", "collected_on": "2026-04-08", "publishers": []}))
         (forecasts / NEWS).write_text(json.dumps(NEWS_LIST))
+        (forecasts / EVENTS).write_text(json.dumps(events_file([])))  # no made-up event goes into a publication
         (forecasts / DATES).write_text(
             json.dumps({"format": "section-dates/1", "changed": dict.fromkeys(SECTIONS, "2026-04-08T03:30:00Z")}))
     archive = root / "archive" / "eia.sqlite3"
