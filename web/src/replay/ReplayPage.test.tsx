@@ -4,7 +4,7 @@ import type { EventsFile } from "../datedEvents";
 import type { ForecastSeriesFile } from "../forecast/types";
 import { NotPublished, type Load } from "../publication";
 // Made-up events in the published format, kept with the tests (the Python tests prove none can reach a public file).
-import EVENTS from "../../../tests/fixtures/dated_events/invented-events.json";
+import EVENTS from "./fixtures/invented-events.json";
 import { BRENT, INDEX, MONTH } from "./invented";
 import { ReplayPage } from "./ReplayPage";
 

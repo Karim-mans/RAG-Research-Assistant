@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 // Made-up events, served to this page alone: the fake site's publication has no events file, as no event is invented
 // anywhere a publish could reach (tests/test_dated_events.py).
-const EVENTS = readFileSync(new URL("../../tests/fixtures/dated_events/invented-events.json", import.meta.url), "utf-8");
+const EVENTS = readFileSync(new URL("../src/replay/fixtures/invented-events.json", import.meta.url), "utf-8");
 const withEvents = (page: Page) =>
   page.route("**/api/forecasts/*/events.json", route => route.fulfill({ contentType: "application/json", body: EVENTS }));
 

@@ -319,8 +319,9 @@ class ReviewTests(ArchiveCase):
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# Made-up events in the published format, for tests only: the replay's page tests read them too.
-INVENTED = ROOT / "tests/fixtures/dated_events/invented-events.json"
+# Made-up events in the published format, for tests only. They sit beside the replay, whose page tests read them too:
+# the web image is built from web/ alone.
+INVENTED = ROOT / "web/src/replay/fixtures/invented-events.json"
 
 
 class PublishedEventsTests(ArchiveCase):
