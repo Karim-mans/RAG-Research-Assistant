@@ -12,10 +12,12 @@ import unittest
 
 from scripts.daily.forecasts import build_economy
 from scripts.economy.forecast_rules import RULES
+from scripts.economy import fed_projections
 from scripts.economy.rates import write_rates
 from scripts.ingestion.collectors import boe_database
 from scripts.ingestion.storage import prepare_database, store_article
 from tests.test_boe_database import collected as bank_collected
+from tests.test_fed_projections import HELD, RATE, hold, statements
 from tests.test_hmt_forecasts import AVERAGES, NAMED_RATE, GovUk
 from tests.test_inflation_file import collected as treasury_collected
 
@@ -156,6 +158,94 @@ class RatesFileTest(unittest.TestCase):
         problem = build_economy(steps, self.folder / "out", "rates")
         self.assertEqual((self.folder / "out" / "rates.json").read_bytes(), good)
         self.assertRegex(problem, r"^Interest rates page not rebuilt, what is served is kept: .*unable to open")
+
+
+STATEMENT = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{}a.htm"
+
+
+class FederalReserveTest(unittest.TestCase):
+    """The US part, from the statements and projection pages the archive holds (tests/fixtures/collectors/fed/held/)."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.db = self.enterContext(closing(sqlite3.connect(self.folder / "eia.sqlite3")))
+        prepare_database(self.db)
+
+    def us(self, **held):
+        hold(self.db, **held)
+        fed_projections.save(self.db)
+        self.assertEqual(write_rates(self.db, self.folder), [])
+        parts = json.loads((self.folder / "rates.json").read_text())["parts"]
+        return next(part for part in parts if part["country"] == "us")
+
+    def test_the_rate_is_the_middle_of_each_statements_target_range_with_the_statement_and_its_day(self):
+        rate = self.us()["rate"]
+        self.assertEqual((rate["series_id"], rate["unit"], rate["url"]), ("FED_TARGET_RANGE", "%", STATEMENT.format("20261028")))
+        # Read by hand from the fifteen statements: 4-1/4 to 4-1/2 percent held to July 2025, three cuts of a quarter
+        # point, held through 2026 to July, a rise in September.
+        self.assertEqual([(v["day"], v["decision"], v["low"], v["high"], v["middle"]) for v in rate["values"]], [
+            ("2025-01-29", "maintain", 4.25, 4.5, 4.375), ("2025-03-19", "maintain", 4.25, 4.5, 4.375),
+            ("2025-05-07", "maintain", 4.25, 4.5, 4.375), ("2025-06-18", "maintain", 4.25, 4.5, 4.375),
+            ("2025-07-30", "maintain", 4.25, 4.5, 4.375), ("2025-09-17", "lower", 4.0, 4.25, 4.125),
+            ("2025-10-29", "lower", 3.75, 4.0, 3.875), ("2025-12-10", "lower", 3.5, 3.75, 3.625),
+            ("2026-01-28", "maintain", 3.5, 3.75, 3.625), ("2026-03-18", "maintain", 3.5, 3.75, 3.625),
+            ("2026-04-29", "maintain", 3.5, 3.75, 3.625), ("2026-06-17", "maintain", 3.5, 3.75, 3.625),
+            ("2026-07-29", "maintain", 3.5, 3.75, 3.625), ("2026-09-16", "raise", 3.75, 4.0, 3.875),
+            ("2026-10-28", "maintain", 3.75, 4.0, 3.875)])
+        self.assertEqual(rate["values"][7]["url"], STATEMENT.format("20251210"))
+
+    def test_a_year_end_is_known_once_a_statement_of_the_next_year_is_held(self):
+        rate = self.us()["rate"]
+        # 3-1/2 to 3-3/4 percent from 10 December 2025: its middle is 3.625. 2026 has no statement of a later year yet.
+        self.assertEqual(rate["year_ends"], [{"year": "2025", "middle": 3.625, "day": "2025-12-10",
+                                              "url": STATEMENT.format("20251210")}])
+
+    def test_each_meetings_year_end_medians_come_with_the_meeting_day_the_page_and_the_rule(self):
+        projections = self.us()["projections"]
+        self.assertEqual(projections["series_id"], "FED_RATE_YEAR_END")
+        self.assertEqual([m["meeting"] for m in projections["meetings"]],
+                         ["2025-03-19", "2025-06-18", "2025-09-17", "2025-12-10", "2026-03-18", "2026-06-17", "2026-09-16"])
+        for meeting in projections["meetings"]:
+            self.assertEqual({t["period"]: (t["median"]["value"], t["lowest"]["value"], t["highest"]["value"])
+                              for t in meeting["targets"]}, RATE[meeting["edition"]])
+        last = projections["meetings"][-1]
+        self.assertEqual((last["url"], last["targets"][0]["median"]["read_from"]), (
+            "https://www.federalreserve.gov/monetarypolicy/fomcprojtabl20260916.htm", "Table 1, Federal funds rate, Median, 2026"))
+        self.assertEqual(projections["rule"], RULES["FED_RATE_YEAR_END"].shown())
+        self.assertIn("not a promise or a prediction", projections["rule"]["measures"])
+
+    def test_the_rules_words_are_the_publishers_on_every_page(self):
+        notes = [p for path in sorted(HELD.glob("fomcprojtabl*.json")) for p in json.loads(path.read_text())["paragraphs"]
+                 if p.startswith("Note: Projections of change in real")]
+        self.assertEqual(len(notes), 7)
+        for note in notes:
+            self.assertIn(RULES["FED_RATE_YEAR_END"].stated, note)
+            self.assertIn(RULES["FED_PCE_Q4"].stated.split("; ")[1], note)
+
+    def test_the_uk_part_is_written_as_before_beside_the_us_part(self):
+        bank_collected(self.db)
+        hold(self.db)
+        self.assertEqual(write_rates(self.db, self.folder), [])
+        uk, us = json.loads((self.folder / "rates.json").read_text())["parts"]
+        self.assertEqual((uk["country"], sorted(uk), us["country"], sorted(us)),
+                         ("uk", ["country", "forecasts", "rate"], "us", ["country", "projections", "rate"]))
+        self.assertEqual(uk["rate"]["series_id"], "IUDBEDR")
+
+    def test_a_statement_whose_decision_cannot_be_read_stops_the_us_part_and_says_why(self):
+        bank_collected(self.db)
+        doc = statements()[0]
+        doc["paragraphs"] = [p.replace("decided to maintain", "decided to keep") for p in doc["paragraphs"]]
+        store_article(self.db, doc, b"")
+        problems = write_rates(self.db, self.folder)
+        self.assertRegex(problems[0], r"^US part: ValueError: The statement .*monetary20250129a\.htm has 0 decisions")
+        self.assertEqual([p["country"] for p in json.loads((self.folder / "rates.json").read_text())["parts"]], ["uk"])
+
+    def test_projections_alone_or_statements_alone_give_a_us_part(self):
+        self.assertIsNone(self.us(statements_too=False)["rate"])
+        self.db.execute("DELETE FROM snapshots")
+        self.db.execute("DELETE FROM yearly_forecasts")
+        self.db.commit()
+        self.assertIsNone(self.us(meetings=())["projections"])
 
 
 if __name__ == "__main__":

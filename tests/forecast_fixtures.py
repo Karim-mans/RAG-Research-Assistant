@@ -4,7 +4,8 @@ The values are invented but shaped like STEO's: three years of months, history u
 forecasts after it, a corrected history month, a series one edition lacks, daily and weekly values from January 2025
 into April 2026, one reported Table 2 figure, and for the Inflation page UK inflation with the Treasury's collected
 forecasts and US consumer prices as the statistics office and EIA give them, without October 2025, and for the Interest
-rates page UK Bank Rate as the Bank of England Database collector saves it, with the Treasury's collected forecasts. WTI moves as Brent
+rates page UK Bank Rate as the Bank of England Database collector saves it, with the Treasury's collected forecasts, and the
+Federal Reserve's real statements and projection pages to March 2026 (tests/fixtures/collectors/fed/held/). WTI moves as Brent
 does, by a little less, so the two share a card. Some editions list invented report passages (refs, page locators and
 links shaped like the real ones); April's lists none for Brent and WTI, as before a report is searched. Rewrite the files
 after a format change with
@@ -21,6 +22,7 @@ import sqlite3
 import tempfile
 import unittest
 
+from scripts.economy import fed_projections
 from scripts.economy.inflation import write_inflation
 from scripts.economy.rates import write_rates
 from scripts.forecasts import build_forecast_values
@@ -29,6 +31,7 @@ from scripts.ingestion.collectors import boe_database
 from scripts.ingestion.storage import prepare_database, store_article
 from scripts.sources.cpi import MONTHS as MONTH_NAMES
 from tests import test_forecast_values as reader
+from tests.test_fed_projections import hold, statements
 from tests.test_forecast_values import steo_workbook
 
 FIXTURES = Path(__file__).resolve().parents[1] / "web/src/forecast/fixtures"
@@ -216,6 +219,16 @@ def us_inflation(db):
                            "metadata": {"document_id": f"bls:{name}", "document_type": "cpi_release"}}, b"")
 
 
+def federal_reserve(db):
+    """The statements and projection pages the archive holds, to the meeting of March 2026: real ones, not made up."""
+    hold(db, ("20250319", "20250618", "20250917", "20251210", "20260318"), statements_too=False)
+    for doc in statements():
+        if doc["published_on"] <= "2026-03-18":
+            store_article(db, doc, b"<the saved page>")
+    if problems := fed_projections.save(db)[1]:
+        raise ValueError("; ".join(problems))
+
+
 def write_fixtures(out):
     with closing(sqlite3.connect(":memory:")) as db:
         fixture_archive(db)
@@ -223,6 +236,7 @@ def write_fixtures(out):
         treasury_forecasts(db)
         us_inflation(db)
         bank_rate(db)
+        federal_reserve(db)
         write_files(db, out, built_at=BUILT_AT, passages=passages(),
                     reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
                              for edition, (_, name) in REPORTS.items()})

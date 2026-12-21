@@ -342,11 +342,43 @@
       "publisher": "Federal Reserve Board",
       "source_type": "Monetary policy releases",
       "coverage": "US policy decisions, target range, minutes and projections.",
-      "pilot_use": "Add for US rates",
+      "pilot_use": "US rates; the Interest rates page reads the target range from the statements and both Economy pages read Table 1 of the projections",
       "archive_coverage": "FOMC calendar lists 2025 meetings and earlier years. Follow separate statement and minutes links.",
       "publication_and_updates": "RSS timestamps include time zones. Use the minutes publication timestamp even when the meeting date is weeks earlier.",
       "public_use": "Board material is generally public domain unless marked otherwise. Attribute the Board and retain notices.",
       "terms_url": "https://www.federalreserve.gov/disclaimer.htm",
+      "series": [
+        {
+          "id": "FED_TARGET_RANGE",
+          "label": "US federal funds target range",
+          "credit": "Source: Board of Governors of the Federal Reserve System, FOMC statements, to the statement of {date}.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true,
+          "note": "Read from the policy statements held: each one's target range and its middle."
+        },
+        {
+          "id": "FED_RATE_YEAR_END",
+          "label": "Fed officials' projections of the federal funds rate",
+          "credit": "Source: Board of Governors of the Federal Reserve System, Summary of Economic Projections, Table 1, to the meeting of {date}.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true,
+          "note": "The median and range of the year-end projections, from Table 1 of each meeting's projection page. A US government work."
+        },
+        {
+          "id": "FED_PCE_Q4",
+          "label": "Fed officials' projections of PCE inflation",
+          "credit": "Source: Board of Governors of the Federal Reserve System, Summary of Economic Projections, Table 1, to the meeting of {date}.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true,
+          "note": "The median and range of PCE inflation, fourth quarter on fourth quarter, from Table 1 of each meeting's projection page. Not the consumer price index."
+        }
+      ],
       "access": [
         {
           "role": "Discover",

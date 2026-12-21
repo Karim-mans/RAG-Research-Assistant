@@ -159,19 +159,43 @@ def _forecasts(held, allowed, *fields):
     return forecasts
 
 
+RULE = ("measures", "stated", "read_in", "outcome", "error_in", "why_not_scored")
+
+
 def _rates(content, allowed):
-    """The Interest rates page's file, field by field as the Inflation page's. It has a UK part only so far."""
-    rule = ("measures", "stated", "read_in", "outcome", "error_in", "why_not_scored")
-    parts = []
+    """The Interest rates page's file, field by field as the Inflation page's: a UK and a US part, nothing else."""
+    parts = {"uk": _uk_rates, "us": _us_rates}
     for part in content["parts"]:
-        if part["country"] != "uk":
+        if part["country"] not in parts:
             raise ValueError(f"The rates file has a part nobody vouches for: {part['country']!r}")
-        if rate := _block(part["rate"], allowed, "read_on", "values"):
-            rate["values"] = [_only(day, "day", "value", "url", "changed") for day in rate["values"]]
-        if forecasts := _forecasts(part["forecasts"], allowed, "rule"):
-            forecasts["rule"] = _only(forecasts["rule"], *rule)
-        parts.append({"country": "uk", "rate": rate, "forecasts": forecasts})
-    return {"format": content["format"], "parts": parts}
+    return {"format": content["format"], "parts": [parts[part["country"]](part, allowed) for part in content["parts"]]}
+
+
+def _uk_rates(part, allowed):
+    if rate := _block(part["rate"], allowed, "read_on", "values"):
+        rate["values"] = [_only(day, "day", "value", "url", "changed") for day in rate["values"]]
+    if forecasts := _forecasts(part["forecasts"], allowed, "rule"):
+        forecasts["rule"] = _only(forecasts["rule"], *RULE)
+    return {"country": "uk", "rate": rate, "forecasts": forecasts}
+
+
+def _us_rates(part, allowed):
+    """The target range each statement set, with the year ends worked out from it, and the Fed's projections."""
+    if rate := _block(part["rate"], allowed, "values", "year_ends"):
+        rate["values"] = [_only(v, "day", "decision", "low", "high", "middle", "url") for v in rate["values"]]
+        rate["year_ends"] = [_only(end, "year", "middle", "day", "url") for end in rate["year_ends"]]
+    return {"country": "us", "rate": rate, "projections": _projections(part["projections"], allowed)}
+
+
+def _projections(held, allowed):
+    """The Fed's projections of one series: each meeting's medians and ranges with where they were read, and the rule."""
+    if projections := _block(held, allowed, "meetings", "rule"):
+        projections["meetings"] = [{**_only(meeting, "edition", "meeting", "url"), "targets": [
+            {"period": target["period"], **{each: _only(target[each], "value", "read_from")
+                                            for each in ("median", "lowest", "highest")}}
+            for target in meeting["targets"]]} for meeting in projections["meetings"]]
+        projections["rule"] = _only(projections["rule"], *RULE)
+    return projections
 
 
 def _us_part(part, allowed):
@@ -181,7 +205,9 @@ def _us_part(part, allowed):
         outlook["values"] = [{**_only(month, "period", "value", "kind", "missing"),
                               **{each: _only(month[each], "value", "cell") for each in ("index", "year_before")}}
                              for month in outlook["values"]]
-    return {"country": "us", "figures": figures, "outlook": outlook}
+    # A file built before the Fed's projections were read has no such block.
+    return {"country": "us", "figures": figures, "outlook": outlook,
+            "projections": _projections(part.get("projections"), allowed)}
 
 
 def _block(held, allowed, *fields):
@@ -217,8 +243,12 @@ def _notices(index, allowed, observed, economy):
     for part in (part for file in economy for part in file.get("parts", ())):
         if figures := part.get("figures"):
             reached[figures["series_id"]] = _month([m["period"] for m in figures["values"] if m["value"] is not None][-1])
-        if rate := part.get("rate"):  # Bank Rate is kept as the days it changed: the credit names the day it was read
-            reached[rate["series_id"]] = _day(rate["read_on"])
+        # Bank Rate is kept as the days it changed, so its credit names the day it was read; the US target range is kept
+        # as the statements that set it, so its credit names the newest one's day.
+        if rate := part.get("rate"):
+            reached[rate["series_id"]] = _day(rate["read_on"] if "read_on" in rate else rate["values"][-1]["day"])
+        if projections := part.get("projections"):  # the Fed's: the newest meeting's day
+            reached[projections["series_id"]] = _day(projections["meetings"][-1]["meeting"])
         if forecasts := part.get("forecasts"):
             reached[forecasts["series_id"]] = _month(forecasts["edition"])
         if outlook := part.get("outlook"):

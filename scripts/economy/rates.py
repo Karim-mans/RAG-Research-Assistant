@@ -1,16 +1,22 @@
 """Write the Interest rates page's file (rates.json) from the archive: UK Bank Rate and what independent forecasters
-expected it to be. Format: docs/forecast-files.md.
+expected it to be, and the US target range and what Federal Reserve officials projected. Format: docs/forecast-files.md.
 
 Bank Rate comes from the Bank of England Database, which the Bank publishes under the Open Government Licence; its
 minutes, summaries and Monetary Policy Reports are another source (`boe`), whose reuse needs the Bank's permission, and
 nothing here reads them. The forecasts are the averages and ranges HM Treasury collects. Each value carries the file it
-was read from. The US part waits for the Federal Reserve's projections.
+was read from.
+
+The US rate is the Federal Reserve's target range for the federal funds rate, as each policy statement held sets it, and
+its middle; the projections are those `fed_projections` read from the meetings' pages. The two parts share nothing.
 """
 
 from datetime import datetime
+from fractions import Fraction
 import json
+import re
 
 from scripts.deploy.permitted import RATES as FILE
+from scripts.economy import fed_projections
 from scripts.economy.forecast_rules import RULES
 from scripts.economy.inflation import newest_forecasts, write_parts
 
@@ -18,12 +24,17 @@ FORMAT = "rates/1"
 BANK_RATE = "IUDBEDR"
 BANK_RATE_SOURCE = "boe_database"  # never "boe", the Bank's own publications
 UK_FORECASTS = ("hmt_forecasts", "HMT_BANK_RATE_Q4")
+US_RATE = "FED_TARGET_RANGE"
+# The one sentence of a statement that sets the range, as "decided to lower the target range for the federal funds rate by
+# 1/4 percentage point to 3-1/2 to 3-3/4 percent". The site writes some hyphens as non-breaking ones.
+DECISION = re.compile(r"Committee decided to (maintain|lower|raise) the target range for the federal funds rate "
+                      r"(?:by [\d/-]+ percentage point )?(?:at|to) ([\d/-]+) to ([\d/-]+) percent")
 
 
 def write_rates(db, folder, served=None):
     """Write the file into a folder, or none when the archive has neither Bank Rate nor its forecasts. Returns what went
     wrong."""
-    return write_parts(db, folder / FILE, FORMAT, {"uk": uk_part}, served)
+    return write_parts(db, folder / FILE, FORMAT, {"uk": uk_part, "us": us_part}, served)
 
 
 def uk_part(db):
@@ -31,6 +42,56 @@ def uk_part(db):
     if forecasts:
         forecasts["rule"] = RULES[UK_FORECASTS[1]].shown()
     return {"country": "uk", "rate": rate, "forecasts": forecasts} if rate or forecasts else None
+
+
+def us_part(db):
+    rate, projections = target_range(db), fed_projections.meetings(db, fed_projections.RATE)
+    if projections:
+        projections["rule"] = RULES[fed_projections.RATE].shown()
+    return {"country": "us", "rate": rate, "projections": projections} if rate or projections else None
+
+
+def target_range(db):
+    """The range each held statement set, oldest first, with its middle, and the middle at each year end that is known;
+    None before any statement was collected. A statement whose decision cannot be read stops the part: a decision
+    left out would make the one before seem to stand."""
+    statements = [json.loads(raw) for raw, in db.execute(
+        "SELECT document_json FROM snapshots WHERE id IN (SELECT max(id) FROM snapshots "
+        "WHERE document_json ->> '$.source' = 'fed' AND document_json ->> '$.metadata.document_type' = 'policy_statement' "
+        "GROUP BY document_json ->> '$.metadata.document_id') ORDER BY document_json ->> '$.published_on'")]
+    if not statements:
+        return None
+    values = [{"day": doc["published_on"], **decision(doc), "url": doc["url"]} for doc in statements]
+    return {"series_id": US_RATE, "unit": "%", "url": values[-1]["url"], "values": values, "year_ends": year_ends(values)}
+
+
+def decision(doc):
+    """What a statement decided, the range's two ends and its middle, in per cent."""
+    found = [match for paragraph in doc["paragraphs"] for match in DECISION.finditer(paragraph.replace("\u2011", "-"))]
+    if len(found) != 1:
+        raise ValueError(f"The statement {doc['url']} has {len(found)} decisions on the target range, not one.")
+    verb, low, high = found[0].groups()
+    low, high = per_cent(low), per_cent(high)
+    if not 0 <= low < high:
+        raise ValueError(f"The statement {doc['url']} sets a range from {low} to {high}.")
+    return {"decision": verb, "low": float(low), "high": float(high), "middle": float((low + high) / 2)}
+
+
+def per_cent(text):
+    """ "3-3/4" is 3.75; "4" is 4. Exact, so the middle of 3-1/2 and 3-3/4 is 3.625 and no more."""
+    whole, _, part = text.partition("-")
+    return Fraction(whole) + Fraction(part or 0)
+
+
+def year_ends(values):
+    """The middle at the end of each year with a statement held, once a statement of a later year is held too: until
+    then the year's last decision may still be to come."""
+    ends = []
+    for year in sorted({int(v["day"][:4]) for v in values}):
+        last = [v for v in values if int(v["day"][:4]) <= year]
+        if any(int(v["day"][:4]) > year for v in values):
+            ends.append({"year": str(year), "middle": last[-1]["middle"], "day": last[-1]["day"], "url": last[-1]["url"]})
+    return ends
 
 
 def bank_rate(db):

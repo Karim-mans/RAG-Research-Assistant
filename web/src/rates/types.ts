@@ -1,11 +1,12 @@
 // rates.json as scripts/economy/rates.py writes it and scripts/deploy/permitted.py publishes it (docs/forecast-files.md).
 // A block is null when the archive lacks it or it may not be shown; series.json says which.
-import type { InflationForecasts } from "../inflation/types";
+import type { FedProjections, ForecastRule, InflationForecasts } from "../inflation/types";
+
+export type { ForecastRule };
 
 export interface RatesFile {
   format: "rates/1";
-  /** The UK part only, so far. */
-  parts: RatesUkPart[];
+  parts: (RatesUkPart | RatesUsPart)[];
 }
 
 export interface RatesUkPart {
@@ -40,14 +41,31 @@ export interface RateForecasts extends InflationForecasts {
   rule: ForecastRule;
 }
 
-/** scripts/economy/forecast_rules.py */
-export interface ForecastRule {
-  measures: string;
-  /** The publisher's own words. */
-  stated: string;
-  read_in: string;
-  /** What the forecast is compared with, or null while that is not settled. */
-  outcome: string | null;
-  error_in: string;
-  why_not_scored: string | null;
+export interface RatesUsPart {
+  country: "us";
+  rate: FedRate | null;
+  projections: FedProjections | null;
+}
+
+/** The target range for the federal funds rate as each statement held set it, oldest first. */
+export interface FedRate {
+  series_id: string;
+  unit: "%";
+  /** The newest statement held. */
+  url: string;
+  values: FedDecision[];
+  /** The middle at the end of each year whose last decision is held, with the statement that set it. */
+  year_ends: { year: string; middle: number; day: string; url: string }[];
+}
+
+export interface FedDecision {
+  /** YYYY-MM-DD, the statement's day. */
+  day: string;
+  decision: "maintain" | "lower" | "raise";
+  low: number;
+  high: number;
+  /** The middle of the range: what this site follows as the rate. */
+  middle: number;
+  /** The statement. */
+  url: string;
 }

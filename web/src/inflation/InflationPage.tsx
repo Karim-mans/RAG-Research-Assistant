@@ -1,17 +1,19 @@
 // The Inflation page: one part per country, with the official figures so far running into what others forecast. Everything
-// comes from one ready-made file (scripts/economy/inflation.py). Each chart holds one country's one measure.
+// comes from one ready-made file (scripts/economy/inflation.py). Each chart holds one country's one measure: the Fed's
+// projections of PCE inflation, another measure than the consumer prices charted, are a table of their own.
 import { useState, type ReactNode } from "react";
 import { ChartKey, type Mark } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { Absent, BANK_REPORT, RelatedForecasts, rowsRead } from "../economy/Economy";
+import { FedProjectionsTable, inSentence } from "../economy/FedProjections";
 import { useNotices, type SeriesNotice } from "../forecast/notices";
 import { News } from "../news/News";
 import { useFile, usePublication, type Load } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TopicLayout } from "../topic/TopicLayout";
 import type {
-  ForecastFigure, ForecastTarget, IndexCell, InflationFigures, InflationFile, InflationForecasts, UkPart, UsFigures, UsMonth, UsOutlook, UsPart,
+  FedProjections, ForecastFigure, ForecastTarget, IndexCell, InflationFigures, InflationFile, InflationForecasts, UkPart, UsFigures, UsMonth, UsOutlook, UsPart,
 } from "./types";
 import "./inflation.css";
 
@@ -144,7 +146,7 @@ function UkForecasts({ forecasts, credit }: { forecasts: InflationForecasts; cre
 type Rated = { value: number };
 const hasRate = <T extends UsMonth>(month: T): month is T & Rated => month.value !== null;
 
-function UnitedStates({ part: { figures, outlook }, notices }: { part: UsPart; notices: SeriesNotice[] }) {
+function UnitedStates({ part: { figures, outlook, projections }, notices }: { part: UsPart; notices: SeriesNotice[] }) {
   const credit = (id: string) => notices.find((n) => n.id === id)?.credit;
   const official = figures?.values.filter(hasRate) ?? [];
   return (
@@ -165,6 +167,9 @@ function UnitedStates({ part: { figures, outlook }, notices }: { part: UsPart; n
       {outlook && <UsForecast outlook={outlook} credit={credit(outlook.series_id)} />}
       {!outlook && figures && <UsOfficialChart figures={figures} />}
       {!outlook && <Absent id="CICPIUS" notices={notices}>EIA’s forecast has not been collected yet.</Absent>}
+      <h3>Fed officials’ projections of PCE inflation</h3>
+      {projections ? <PceProjections projections={projections} credit={credit(projections.series_id)} />
+        : <Absent id="FED_PCE_Q4" notices={notices}>The Fed’s projections have not been collected yet.</Absent>}
     </section>
   );
 }
@@ -247,6 +252,31 @@ function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string |
       <p className="credit">
         {credit && `${credit}. `}The cells are in sheet {outlook.sheet} of <a href={outlook.url}>{outlook.file_name}</a>.
       </p>
+    </>
+  );
+}
+
+/** Never drawn on the consumer price chart: PCE is another measure, so its projections are a table of their own. */
+function PceProjections({ projections, credit }: { projections: FedProjections; credit?: string | null }) {
+  return (
+    <>
+      <p>
+        At four meetings a year, Federal Reserve officials project inflation as measured by the price index for personal
+        consumption expenditures (PCE), from the fourth quarter of one year to the fourth quarter of the next. PCE is a
+        different measure from the consumer price index (CPI) above, so the two are never drawn together. The table gives the
+        median, the middle projection, as each meeting’s Table 1 prints it.
+      </p>
+      <p>
+        The projections page defines the figure as “{projections.rule.stated}”. Each projection is to be compared
+        with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}. This site holds no published PCE figures
+        yet, so the projections are shown without the figures that followed and without how far off they were.
+      </p>
+      <FedProjectionsTable
+        projections={projections}
+        caption="Median projection of PCE inflation, fourth quarter on fourth quarter"
+        column={(period) => `Q4 ${period.slice(0, 4)}`}
+      />
+      <p className="credit">{credit} <a href={projections.url}>The newest projections page</a></p>
     </>
   );
 }
