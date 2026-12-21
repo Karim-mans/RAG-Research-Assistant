@@ -6,8 +6,11 @@
     checking  (later work) every finished sentence is checked against what it names, repaired once or dropped
 
 Each stage stops the night early when it leaves nothing for the next: no pick that stands, no research that counts,
-no item written. The last briefing then stays. The briefing's spend cap (later work) is reserved before each paid
-call, writing's and checking's share first; until it exists the nightly run calls no model (see nightly.py).
+no item written. The last briefing then stays. Every paid step goes through the briefing's own $0.10 cap (money.py):
+planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
+skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit. A
+night run again (the same run version) shares the record, so it cannot spend the cap twice, and it reuses what it
+already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
 
 Topic and region of each item come from the news labels' plain rules (scripts/sources/news_labels.py) applied to what
 the item rests on, never from a model: the topics of all its documents and figures, and the region they share, or
@@ -34,14 +37,15 @@ from pathlib import Path
 import sqlite3
 
 from scripts.daily import news
+from scripts.daily.spend import CapReached
 from scripts.indexing.summaries import current_summaries
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.sources import news_labels
 from scripts.sources.permissions import permissions
 
-from . import picking, writing
+from . import money, picking, research, writing
 from .nightly import NIGHTS
 from .picking import figure_of
-from .research import research
 
 FORMAT = "briefing-draft/1"
 DRAFTS = "drafts"
@@ -49,12 +53,15 @@ DRAFTS = "drafts"
 
 @dataclass(frozen=True)
 class Models:
-    """What the night calls. `pick` and `write` take (instructions, input text) and return the model's raw text;
-    `research(question, **options)` is run_question with the night's index and clients. Tests pass fakes."""
+    """What the night calls. `pick` and `write` take (instructions, input text) and return the model's raw text,
+    writing at most picking.MAX_OUTPUT_TOKENS and writing.MAX_OUTPUT_TOKENS; `research(question, **options)` is
+    run_question with the night's index and clients. Real ones meter each call against the night's spend (money.py),
+    which make_models is given. `priced_as` is the provider's model the cap prices a call by. Tests pass fakes."""
     name: str
     pick: Callable[[str, str], str]
     write: Callable[[str, str], str]
     research: Callable
+    priced_as: str = ANSWER_MODEL
 
 
 class BriefingFailed(Exception):
@@ -130,13 +137,37 @@ def stage(record, store, name):
     save(store, record)
 
 
-def make_briefing(listing, *, archive, store, models, day):
+def researched(pick, by_id, models, spend, *, day, cutoff, store, index):
+    """(one pick's research record, None), or (None, why) when the money no longer fits its question. Research
+    already paid for tonight with the same inputs (question, figures, day, cutoff, index, model and prompts) is
+    reused."""
+    asked = research.inputs(pick, by_id, day=day, cutoff=cutoff)
+    step_key = money.key("research", models.name, research.prompt_version(), research.index_version(index), asked)
+    if (done := spend.reused(step_key)) and (saved := research.saved_run(store, done["bought"])):
+        found = research.research(pick, by_id, lambda question, **options: saved, day=day, cutoff=cutoff, store=store)
+        return {**found, "reused": True}, None
+    if reason := spend.why_not("research", money.QUESTION_MOST):
+        return None, reason
+
+    def paid(question, **options):
+        with spend.step("research", step_key, money.QUESTION_MOST, pick["id"]) as step:
+            saved = models.research(question, **options)
+            research.save_run(store, saved)  # on disk before the step ends, so a reuse finds it
+            step["bought"] = saved.run_id
+        return saved
+    return research.research(pick, by_id, paid, day=day, cutoff=cutoff, store=store), None
+
+
+def make_briefing(listing, *, archive, store, models, day, index=None, spend=None):
     """The night's private draft from its list. Returns what the run's record says of it; a stage that fails is
-    saved and raised as BriefingFailed. A question whose research failed is a problem of the night, not its end."""
+    saved and raised as BriefingFailed. A question whose research failed is a problem of the night, not its end.
+    `index` is the one research answers from, named in what a reuse compares; `spend` the night's record (money.py),
+    opened here when not given."""
+    spend = spend or money.NightSpend(store, listing["version"])
     record = {"format": FORMAT, "version": listing["version"], "day": day.isoformat(), "cutoff": listing["cutoff"],
               "publishing": listing["publishing"], "model": models.name,
               "prompts": {"picking": picking.PROMPT_VERSION, "writing": writing.PROMPT_VERSION},
-              "state": "started", "items": []}
+              "state": "started", "items": [], "spend": spend.summary()}
     by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing[part]}
     figure_texts = {entry["id"]: figure_of(entry).text() for entry in listing["figures"]}
     # Searches stop at the list's cutoff, on the same clock as the values' first-seen times (UTC), which can be a day
@@ -145,60 +176,82 @@ def make_briefing(listing, *, archive, store, models, day):
     current = "picking"
     try:
         stage(record, store, current)
-        record["picking"] = picking.pick(listing, summaries(archive), models.pick)
+        pick_call = spend.paid_call("picking", models.pick, model=models.priced_as,
+                                    max_output_tokens=picking.MAX_OUTPUT_TOKENS, inputs=(models.name,))
+        record["picking"] = picking.pick(listing, summaries(archive), pick_call)
         picks = record["picking"]["accepted"]
         if not picks:
-            return finish(record, store, "nothing_picked")
+            return finish(record, store, "nothing_picked", spend)
         current = "research"
         stage(record, store, current)
         record["research"] = []
         for each in picks:  # one question at a time, each record saved as it ends
-            record["research"].append(research(each, by_id, models.research, day=day, cutoff=cutoff, store=store))
+            found, skipped = researched(each, by_id, models, spend, day=day, cutoff=cutoff, store=store, index=index)
+            if found:
+                record["research"].append(found)
+            else:
+                record["picking"]["skipped_for_money"].append(
+                    {"pick": each["id"], "question": each["question"], "reason": skipped})
+            record["spend"] = spend.summary()
             save(store, record)
         found = {entry["pick"]: entry for entry in record["research"]}
-        counted = [each for each in picks if found[each["id"]]["counts"]]
+        counted = [each for each in picks if each["id"] in found and found[each["id"]]["counts"]]
         if not counted:
-            return finish(record, store, "nothing_researched")
+            return finish(record, store, "nothing_researched", spend)
         current = "writing"
         stage(record, store, current)
-        record["writing"] = writing.write(counted, found, figure_texts, models.write)
-        # Checking every finished sentence comes here (later work).
+        write_call = spend.paid_call("writing", models.write, model=models.priced_as,
+                                     max_output_tokens=writing.MAX_OUTPUT_TOKENS, inputs=(models.name,))
+        record["writing"] = writing.write(counted, found, figure_texts, write_call)
+        # Checking every finished sentence comes here (later work), paid from its own share.
         labels = openings(archive, listing)
         picks_by_id = {each["id"]: each for each in counted}
         record["items"] = [draft_item(picks_by_id[item["pick"]], found[item["pick"]], item, figure_texts,
                                       item_labels(picks_by_id[item["pick"]], by_id, labels))
                            for item in record["writing"]["items"]]
-        return finish(record, store, "drafted" if record["items"] else "nothing_written")
+        return finish(record, store, "drafted" if record["items"] else "nothing_written", spend)
+    except CapReached as error:  # the stage could not be paid for: the night ends with what it has, and no draft
+        record.update(capped_in=current, capped=str(error), items=[])
+        return finish(record, store, "capped", spend)
     except Exception as error:
-        record.update(state="failed", failed_in=current, error=f"{type(error).__name__}: {error}")
+        record.update(state="failed", failed_in=current, error=f"{type(error).__name__}: {error}",
+                      spend=spend.summary())
         save(store, record)
         raise BriefingFailed(current, f"{type(error).__name__}: {error}") from error
 
 
-def finish(record, store, state):
+def finish(record, store, state, spend):
     record["state"] = state
+    record["spend"] = spend.summary()
     record.pop("stage", None)
     save(store, record)
     found = record.get("research") or []
     problems = [f"research for {each['pick']} failed: {each['error']}" for each in found if each["outcome"] == "failed"]
+    if state == "capped":
+        problems.append(f"the briefing's ${money.CAP} cap stopped the night in {record['capped_in']}: {record['capped']}")
+    skipped = (record.get("picking") or {}).get("skipped_for_money", [])
     return {"state": state, "picked": len((record.get("picking") or {}).get("accepted", [])),
-            "researched": sum(each["counts"] for each in found), "items": len(record["items"]),
-            "draft": f"{DRAFTS}/{record['version']}.json", "problems": problems}
+            "researched": sum(each["counts"] for each in found), "skipped_for_money": len(skipped),
+            "items": len(record["items"]), "draft": f"{DRAFTS}/{record['version']}.json",
+            "spend": record["spend"], "problems": problems}
 
 
 # Its own process
 
 
 def night_from_store(make_models, *, store, version, archive, index, day, withheld):
-    """The child process's work: the night's list as saved, the models made here, and the draft. Reading the list
-    back from the store means what was given to the picking call is exactly what the night saved."""
+    """The child process's work: the night's list as saved, its spend record, the models made here to meter against
+    it, and the draft. Reading the list back from the store means what was given to the picking call is exactly what
+    the night saved."""
     listing = json.loads((Path(store) / NIGHTS / f"{version}.json").read_text(encoding="utf-8"))
-    return make_briefing(listing, archive=archive, store=store, models=make_models(index, withheld), day=day)
+    spend = money.NightSpend(store, version)
+    return make_briefing(listing, archive=archive, store=store, models=make_models(index, withheld, spend), day=day,
+                         index=index, spend=spend)
 
 
 def in_own_process(listing, *, make_models, store, archive, index, day, withheld):
     """Make the night's draft in a short-lived process, so the memory it takes is returned when it ends. A failure in
-    the child, or the child being killed, is raised here. `make_models(index, withheld)` must be importable by name
+    the child, or the child being killed, is raised here. `make_models(index, withheld, spend)` must be importable by name
     (a function at a module's top level), since the child starts afresh."""
     with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
         return pool.submit(night_from_store, make_models, store=store, version=listing["version"], archive=archive,

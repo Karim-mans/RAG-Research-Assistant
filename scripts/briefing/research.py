@@ -15,10 +15,13 @@ the passages shown and its tool calls. The record here points to it and adds wha
 claim with its quotes and the list ids they rest on, the draft claims, and those the quote check took out.
 """
 
+from hashlib import sha256
 import json
 from pathlib import Path
 
+from scripts.rag_assistant.research_agent.utils import figures as checked_figures, prompts
 from scripts.rag_assistant.research_agent.utils.figures import figure_ref, is_figure_ref
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.retrieval.corpus import SearchFilters
 
 from .picking import figure_of
@@ -110,6 +113,39 @@ def save_run(store, saved):
     partial.write_text(json.dumps(saved.to_row(), ensure_ascii=False, indent=1), encoding="utf-8")
     partial.replace(path)
     return f"{RUNS}/{path.name}"
+
+
+def saved_run(store, run_id):
+    """A run saved in the store, or None if it is not there (a night killed before saving it)."""
+    path = Path(store) / RUNS / f"{run_id}.json"
+    try:
+        return SavedRun.from_row(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+
+
+def prompt_version():
+    """A digest of the prompt texts a briefing question's answer depends on: the agent's instructions and its notes on
+    the day, the latest editions and handed-in figures. Editing any of them changes it."""
+    texts = [prompts.INSTRUCTIONS, prompts.AS_OF_NOTE, prompts.LATEST_NOTE, checked_figures.NOTE,
+             checked_figures.MIXED_NOTE]
+    return sha256(json.dumps(texts).encode()).hexdigest()[:16]
+
+
+def index_version(index):
+    """The index a night answers from: its name and keyword generation, which changes with every rebuild."""
+    if index is None:
+        return None
+    keywords = Path(index.keywords)
+    return f"{index.name}:{keywords.read_text().strip() if keywords.is_file() else ''}"
+
+
+def inputs(pick, by_id, *, day, cutoff):
+    """What a pick's research is asked with, as the reuse of a paid answer compares it: the question and the
+    handed-in figures (each by its id and the text it states, so a new version is a new input)."""
+    figure_ids = handed_in(pick, by_id)
+    return {"question": pick["question"], "figures": [[each, figure_of(by_id[each]).text()] for each in figure_ids],
+            "day": day.isoformat(), "cutoff": cutoff}
 
 
 def research(pick, by_id, ask, *, day, cutoff, store):

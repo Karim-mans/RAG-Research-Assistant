@@ -140,7 +140,8 @@ class NightTest(unittest.TestCase):
         self.pick, self.write = Model(pick), Model(write)
         models = night.Models("fake", self.pick, self.write, recorded)
         self.listed = listed or listing()
-        detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY)
+        detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
+                                     index=self.index)
         return detail, self.saved()
 
     def saved(self):
@@ -340,7 +341,7 @@ class FiguresTest(unittest.TestCase):
 # these functions, found by name.
 
 
-def fake_models(index, withheld):
+def fake_models(index, withheld, spend):
     """Pick the first document, answer from it with one claim, and write one sentence on it. The name carries the
     child's process id."""
 
@@ -364,7 +365,7 @@ def fake_models(index, withheld):
     return night.Models(f"fake-in-process-{os.getpid()}", pick, write, ask)
 
 
-def failing_models(index, withheld):
+def failing_models(index, withheld, spend):
     def pick(instructions, text):
         raise RuntimeError("the picking model is down")
     return night.Models("fake", pick, pick, None)
@@ -415,7 +416,7 @@ class NightlyRunTest(Nights):
         record = self.run_night(None)
         detail = test_daily_run.step(record, "briefing")["detail"]
         self.assertEqual(detail["state"], "listed")
-        self.assertIn("spend cap", detail["next"])
+        self.assertIn("no briefing models are switched on", detail["next"])
         self.assertFalse((self.paths.archive.parent / "briefings" / "drafts").exists())
 
 
