@@ -25,6 +25,11 @@ FIGURE_REF = "figure-"
 NOTE = """Checked figures. The assistant read these values from the outlook's own tables; they are not search results.
 State them as given, cite each by its ref with its value as the quote, and set table_value=true.
 {figures}"""
+# For a run handed other figures too (a daily briefing's question): the same rule, with where they come from in words.
+MIXED_NOTE = """Checked figures. The assistant read these values from the publishers' own tables and data service, or
+worked them out by code from such values; they are not search results. State them as given, cite each by its ref with
+its value as the quote, and set table_value=true.
+{figures}"""
 
 
 @dataclass(frozen=True)
@@ -86,7 +91,7 @@ class ObservedFigure:
     def record(self):
         return {"text": self.text(), "evidence_type": FIGURE_TYPE, "source_id": self.source_id,
                 "reference_period": self.day, "title": f"EIA data: {self.name}", "published_on": self.first_seen[:10],
-                "locator": self.locator}
+                "snapshot_id": None, "locator": self.locator, "canonical_url": ""}
 
 
 @dataclass(frozen=True)
@@ -110,7 +115,8 @@ class ComputedFigure:
 
     def record(self):
         return {"text": self.text(), "evidence_type": FIGURE_TYPE, "source_id": self.source_id,
-                "reference_period": self.later, "title": f"Worked out: {self.name}", "locator": "computed"}
+                "reference_period": self.later, "title": f"Worked out: {self.name}", "published_on": "worked out by code",
+                "snapshot_id": None, "locator": "computed", "canonical_url": ""}
 
 
 def figure_ref(number):
@@ -121,9 +127,22 @@ def is_figure_ref(ref):
     return ref.startswith(FIGURE_REF)
 
 
+KINDS = (CheckedFigure, ObservedFigure, ComputedFigure)
+
+
 def as_figures(figures):
-    """CheckedFigures from CheckedFigures or their saved dicts."""
-    return [f if isinstance(f, CheckedFigure) else CheckedFigure(**f) for f in figures or ()]
+    """Figures from figures or their saved dicts."""
+    return [f if isinstance(f, KINDS) else from_saved(f) for f in figures or ()]
+
+
+def from_saved(saved):
+    """A figure from its saved dict, told apart by its fields: a day's version (observed), inputs (worked out by code)
+    or else an outlook's cell, the only kind saved before the others existed."""
+    if "frequency" in saved:
+        return ObservedFigure(**saved)
+    if "inputs" in saved:
+        return ComputedFigure(**{**saved, "inputs": tuple(saved["inputs"])})
+    return CheckedFigure(**saved)
 
 
 def evidence(figures):
@@ -136,7 +155,8 @@ def note(figures):
     """The system prompt's block stating the figures, screened like any evidence sent to a model (a figure whose text
     fails the screen is left out)."""
     shown = {ref: evidence_for_model(record) for ref, record in evidence(figures).items()}
-    return NOTE.format(figures="\n".join(f"[{ref}] {view['text']}" for ref, view in shown.items() if view))
+    note_text = NOTE if all(isinstance(f, CheckedFigure) for f in figures) else MIXED_NOTE
+    return note_text.format(figures="\n".join(f"[{ref}] {view['text']}" for ref, view in shown.items() if view))
 
 
 def check_cutoff(figures, cutoff):
@@ -144,8 +164,14 @@ def check_cutoff(figures, cutoff):
     investigation always has one, and figures from an edition released after it."""
     if figures and not cutoff:
         raise ValueError("Checked figures need a cutoff: pass filters with published_through.")
-    if late := sorted({f.edition for f in figures if f.released_on > cutoff}):
+    cells = [f for f in figures if isinstance(f, CheckedFigure)]
+    if late := sorted({f.edition for f in cells if f.released_on > cutoff}):
         raise ValueError(f"Checked figures from editions released after the cutoff {cutoff}: {', '.join(late)}")
+    # A value's version is known to be out only from when the archive first held it. A change worked out by code
+    # carries no date of its own: it is checked through the figures it comes from, which are handed in beside it.
+    values = [f for f in figures if isinstance(f, ObservedFigure)]
+    if late := sorted({f"{f.series_id} {f.day} v{f.version}" for f in values if f.first_seen[:10] > cutoff}):
+        raise ValueError(f"Checked values first seen after the cutoff {cutoff}: {', '.join(late)}")
 
 
 def saved(figures):
@@ -161,7 +187,7 @@ def label_claims(cited, evidence_by_ref, figures):
     """The cited answer (a dict) with a label on each claim: THIS_OUTLOOK when any of its citations is a checked figure
     or a passage of an edition the figures come from, OTHER_EVIDENCE otherwise. Decided by refs alone, never by the
     model, so the same citations always get the same label."""
-    editions = {f.edition for f in figures}
+    editions = {f.edition for f in figures if isinstance(f, CheckedFigure)}
     claims = [{**claim, "label": THIS_OUTLOOK if any(from_this_outlook(evidence_by_ref.get(c["ref"], {}), editions)
                                                      for c in claim["citations"]) else OTHER_EVIDENCE}
               for claim in cited["claims"]]

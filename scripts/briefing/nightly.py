@@ -6,7 +6,8 @@ saved before anything else is done with it, so whatever a later step does, what 
 
 With nothing on the list the night ends here: no model is called and no search is made. That stop is explicit, since a
 search limited to an empty list of documents is, in the current code, not limited at all. Otherwise the list is handed
-to `then`, the steps that pick, research, write and check (built by later work; none yet).
+to `then`, the night that picks, researches and writes a private draft in a process of its own (night.py); what it
+returns joins the step's detail.
 """
 
 from contextlib import closing
@@ -21,6 +22,9 @@ from scripts.retrieval.keyword import open_catalog
 from .what_is_new import what_is_new
 
 NIGHTS = "nights"
+# Picking, research and writing make paid calls, so the nightly run makes none of them until the briefing's own spend
+# cap exists (later work): until then Steps.briefing_models stays None and the list is kept for the trials.
+HELD = "held: no model is called until the briefing's spend cap is built; the list is kept for the trials"
 
 
 def last_briefing(store, served_versions):
@@ -66,7 +70,8 @@ def brief(index, archive, store, *, records, served, day, version, cutoff, regis
     if listing["state"] == "quiet":
         return detail
     if then is not None:
-        then(listing)
+        if isinstance(made := then(listing), dict):
+            detail["briefing"] = made
     else:
-        detail["next"] = "picking is not built yet: the list is kept for the trials"
+        detail["next"] = HELD
     return detail

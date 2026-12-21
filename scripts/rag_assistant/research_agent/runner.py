@@ -88,10 +88,11 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     question): it already passed the scope check, so the default check is skipped, as on a retry. A reply is checked
     again, with the question, since it adds words of the visitor's to the prompt.
 
-    `figures` are checked figures (figures.CheckedFigure, or their saved dicts) handed in to an investigation of a
-    forecast change: stated to the model apart from retrieved text, citable as figure-1, figure-2, ... with their
-    cells, and saved with the run (also as shown passages, so the investigator can open them). Figures need a cutoff,
-    and one from an edition released after it is refused, both before any model call. With figures, each claim is
+    `figures` are checked figures (figures.CheckedFigure, ObservedFigure or ComputedFigure, or their saved dicts)
+    handed in to an investigation of a forecast change or a briefing's question: stated to the model apart from
+    retrieved text, citable as figure-1, figure-2, ... with where they were read, and saved with the run (also as shown
+    passages, so the investigator can open them). Figures need a cutoff, and one released or first seen after it is
+    refused, both before any model call. With figures, each claim is
     labelled by what it cites (figures.label_claims) and every figure is listed with its cell among the sources.
 
     `client` (an OpenAI client) and `reranker` (called as rerank.rerank_passages is) replace the defaults for every
