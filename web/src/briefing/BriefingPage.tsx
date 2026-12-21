@@ -38,13 +38,12 @@ function History({ briefing, current }: { briefing: Briefing; current: boolean }
     <section className="briefing-history" aria-label="Changes to this briefing">
       {!current && (
         <p className="briefing-notice">
-          This is version {briefing.version} of this briefing, since corrected.{" "}
+          This is version {briefing.version} of this briefing, which has changed since.{" "}
           <a href={briefingPath(briefing.date)}>Read the current version</a>
         </p>
       )}
       {current && (
-        <ul>{briefing.history.filter(change => change.change !== "withdrawn")
-          .map(change => <li key={change.version}>{changeLine(change)}</li>)}</ul>
+        <ul>{briefing.history.map(change => <li key={change.version}>{changeLine(change)}</li>)}</ul>
       )}
       {current && earlier.length > 0 && (
         <p>Earlier versions: {earlier.map((number, n) => (

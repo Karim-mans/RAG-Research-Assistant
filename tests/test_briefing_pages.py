@@ -159,6 +159,9 @@ class PublishedNightsTest(Nights):
                          {"published": "2026-12-15", "items": 1})
         revision = self.public("2026-12-15.json")
         self.assertEqual((revision["version"], revision["history"], len(revision["items"])), (1, [], 1))
+        cited, = {citation["document"] for claim in revision["items"][0]["claims"].values()
+                  for citation in claim["citations"]}
+        self.assertEqual(revision["documents"][cited]["url"], "https://www.eia.gov/todayinenergy/detail.php?id=14")
         self.assertEqual(self.public(f"{DAY}.json"), corrected)
         self.assertEqual([change["change"] for change in corrected["history"]], ["corrected"])
         # A rollback, and a start, which publishes again from the store, leave the correction and its history as they are.

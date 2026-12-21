@@ -177,10 +177,16 @@ class OffSwitchTest(BriefingCase):
         for name, shown in before.items():
             self.assertEqual(self.fetch(name), shown)
 
+    def test_a_daily_figure_goes_with_the_outlook_series_it_is_shown_beside(self):
+        # The night states Henry Hub's daily price only while its outlook series may be shown too (what_is_new.feed_rule).
+        self.series("off", "NGHHUUS")
+        shown = self.fetch(f"{DAY}.json")
+        self.assertEqual([bool(item.get("withheld")) for item in shown["items"]], [True, True, False])
+
     def test_another_publishers_text_and_an_item_of_figures_on_no_known_series_follow_the_same_rule(self):
         record = json.loads(self.command("show", DAY))
         allowed = permissions(self.root)
-        self.assertEqual(published.series_of(record["items"][1], allowed), {"RNGWHHD"})
+        self.assertEqual(published.series_of(record["items"][1], allowed), {"RNGWHHD", "NGHHUUS"})
         self.assertEqual(published.series_of(record["items"][2], allowed), set())
         odd = {**record["items"][1], "figures": {"observed-NOSUCH-2026-04-02-v1": "1 unit"}}
         self.assertFalse(published.public_copy({**record, "items": [odd]}, allowed)["items"][0]["sentences"])

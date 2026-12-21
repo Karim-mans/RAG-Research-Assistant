@@ -172,7 +172,7 @@ def change_briefings(parser, args, public):
         parser.error(f"Name the briefing's day: briefings {args.state} YYYY-MM-DD.")
     if args.state == "show":
         try:
-            record = corrections.version(args.root, args.day, args.number) if args.number else \
+            record = corrections.version(args.root, args.day, args.number) if args.number is not None else \
                 corrections.current(args.root, args.day)
         except corrections.CorrectionError as error:
             parser.exit(1, f"{error}\n")
@@ -214,7 +214,7 @@ def change_briefing(parser, args):
     elif args.state == "withdraw":
         made = corrections.withdraw(args.root, args.day, reason=args.reason, at=at)
     else:
-        if not args.number:
+        if args.number is None:
             parser.error("Choose the version to bring back with --version.")
         made = corrections.restore(args.root, args.day, args.number, at=at)
     return f"The briefing of {args.day} is now version {made['version']} ({made['history'][-1]['change']}), published."

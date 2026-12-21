@@ -64,7 +64,7 @@ export function BriefingBlock({ read, topic, leave }: { read: Read | null; topic
     </section>
   );
   const { briefing, last } = read;
-  const items = topic ? shownItems(briefing, topic) : briefing.withdrawn ? [] : briefing.items;
+  const items = shownItems(briefing, topic);
   // The night's notice is about the last briefing of all; a topic page may show an older one, and says so.
   const said = run && notice(run.state, run.checked_at, last);
   const older = briefing.date !== last && `The last briefing with an item about ${topic} is from ${dayName(briefing.date)}.`;

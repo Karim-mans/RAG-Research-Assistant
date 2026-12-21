@@ -29,7 +29,7 @@ test("a corrected briefing shows its note and its first version, and a withdrawn
   await expect(page.getByText(/ended the winter below its five-year average/).first()).toBeVisible();
   await page.getByRole("link", { name: "Version 1" }).click();
   await expect(page).toHaveURL(/\/briefings\/2026-04-08\/v1$/);
-  await expect(page.getByText(/This is version 1 of this briefing, since corrected/)).toBeVisible();
+  await expect(page.getByText(/This is version 1 of this briefing, which has changed since/)).toBeVisible();
   await expect(page.getByText(/ended the winter above its five-year average/).first()).toBeVisible();
   await request.post("http://127.0.0.1:8000/api/fake/briefings/withdraw/2026-04-08");
   await page.goto("/briefings/2026-04-08");

@@ -57,7 +57,7 @@ test("an earlier version opens at its own address, says it is not the current on
   render(<Site path="/briefings/2026-04-08/v1" />);
   await screen.findByText(/This is version 1/);
   const main = within(screen.getByRole("main"));
-  expect(main.getByText(/This is version 1 of this briefing, since corrected/)).toBeInTheDocument();
+  expect(main.getByText(/This is version 1 of this briefing, which has changed since/)).toBeInTheDocument();
   expect(main.getByRole("link", { name: "Read the current version" })).toHaveAttribute("href", "/briefings/2026-04-08");
   expect(main.getAllByRole("article")[0]).toHaveTextContent("ended the winter above its five-year average");
 });
@@ -97,6 +97,12 @@ test("a withdrawn briefing shows only the notice and reason, the list says so, a
 
 test("an item resting on a series switched off is a notice in its place, with no sources and no follow-up", async () => {
   serve(WITHHELD);
+  const topic = render(<LatestBriefing topic="gas" />);
+  const onTopic = await screen.findAllByRole("article");
+  expect(onTopic.map(item => item.getAttribute("aria-label"))).toEqual(
+    ["Gas · US: not shown at present", "Gas · US: not shown at present",
+     "Electricity · Gas · UK: Ofgem's price cap for April to June 2026 is lower than the cap before it."]);
+  topic.unmount();
   render(<Site path="/briefings/2026-04-08" />);
   const items = await screen.findAllByRole("article");
   expect(items).toHaveLength(3);
@@ -106,4 +112,14 @@ test("an item resting on a series switched off is a notice in its place, with no
     expect(within(item).queryByRole("button")).toBeNull();
   }
   expect(items[2]).toHaveTextContent("Ofgem's price cap");
+});
+
+test("a restored briefing's page still says it was withdrawn, and why, before it was brought back", async () => {
+  const restored: Briefing = { ...FIRST, version: 4, history: [...WITHDRAWN.history,
+    { version: 4, at: "2026-04-11T09:00:00+00:00", change: "restored", from_version: 1 }] };
+  serve(restored, [FIRST]);
+  render(<Site path="/briefings/2026-04-08" />);
+  await screen.findByText("Version 1 brought back on 11 April 2026.");
+  expect(screen.getByText("Withdrawn on 10 April 2026: It rested on a misread table.")).toBeInTheDocument();
+  expect(screen.getByText("Corrected on 9 April 2026: Storage ended below the average, not above.")).toBeInTheDocument();
 });

@@ -78,10 +78,11 @@ export async function readBriefing(day: string, version?: number): Promise<Brief
   return file;
 }
 
-/** The items a page shows from a briefing: none from a withdrawn one, and none switched off (they are notices). */
+/** The items a page shows from a briefing: none from a withdrawn one. One resting on a switched-off series stays, as
+ * its notice. */
 export function shownItems(briefing: Briefing, topic?: string): Item[] {
   if (briefing.withdrawn) return [];
-  return briefing.items.filter(item => !item.withheld && (!topic || item.topics.includes(topic)));
+  return briefing.items.filter(item => !topic || item.topics.includes(topic));
 }
 
 /** One item's sources in the order its sentences name them: each quote once, and each checked figure once. */

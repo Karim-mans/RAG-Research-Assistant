@@ -31,6 +31,7 @@ import shutil
 import sqlite3
 
 from scripts.forecasts import SERIES
+from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, sources
 
@@ -38,6 +39,7 @@ from . import publishing
 
 logger = logging.getLogger(__name__)
 
+HISTORY = "history"  # earlier versions of corrected briefings, beside the current ones
 STORE = "briefings"
 FORMAT = "briefing/1"
 LIST = "index.json"
@@ -271,7 +273,9 @@ def _may_show(item, documents, allowed):
 def series_of(item, allowed):
     """The series an item's figures come from. A figure's id names its series between hyphens
     (observed-RNGWHHD-2026-04-02-v1, change-…, outlook-BREPUUS-…, outlook-cell-…), so the old briefings need no
-    field of their own; an id naming no known series counts as resting on one that is not shown."""
+    field of their own; an id naming no known series counts as resting on one that is not shown. A daily or weekly
+    series also rests on the outlook series it is shown beside, as the night that stated it required
+    (what_is_new.feed_rule)."""
     known = set(allowed.terms) | {series.code for series in SERIES}
     ids = set(item["figures"]) | {citation["figure"] for claim in item["claims"].values()
                                   for citation in claim["citations"] if citation.get("figure")}
@@ -279,7 +283,19 @@ def series_of(item, allowed):
     for each in ids:
         named = known.intersection(str(each).split("-"))
         found |= named or {f"unknown:{each}"}
-    return found
+    return found | {feed.series_id for feed in FEEDS if feed.api_series in found}
+
+
+def version_path(root, day, number):
+    """Where the store keeps an earlier version of a corrected briefing (scripts/briefing/corrections.py)."""
+    return Path(root) / STORE / HISTORY / f"{day}.v{number}.json"
+
+
+def earlier_versions(root, record):
+    """A briefing's earlier versions, oldest first; one that cannot be read is left out."""
+    found = {number: whole(version_path(root, record["date"], number), record["date"])
+             for number in range(1, record["version"])}
+    return [each for number, each in found.items() if each and each["version"] == number]
 
 
 def listed(record):
@@ -292,16 +308,11 @@ def listed(record):
             "withdrawn": bool(record.get("withdrawn"))}
 
 
-def public_names(record):
-    """The public files of a briefing: its current version at the day's name, each earlier one at DAY.vN.json."""
-    return [f"{record['date']}.json", *(f"{record['date']}.v{n}.json" for n in range(1, record["version"]))]
-
 
 def write_public(root, public, registry=REGISTRY):
     """Write the public copy from the store: every published briefing and its earlier versions, through the series
     switched off now. Each file is replaced in one step, the list after the briefings it names and before those it no
     longer names are deleted, so a page never finds a listed briefing missing. The caller holds the publish lock."""
-    from . import corrections  # it builds on this module
     allowed = permissions(root, registry)
     for each in skipped(root):
         logger.warning("Published briefing %s left out of the public copy: %s.", each["file"], each["problem"])
@@ -312,7 +323,7 @@ def write_public(root, public, registry=REGISTRY):
         withdrawn = record.get("withdrawn")
         wanted[f"{record['date']}.json"] = current = public_copy(record, allowed)
         shown.append(current)
-        for earlier in corrections.earlier_versions(root, record["date"]):
+        for earlier in earlier_versions(root, record):
             wanted[f"{record['date']}.v{earlier['version']}.json"] = public_copy(earlier, allowed, withdrawn=withdrawn)
     for name, content in wanted.items():
         if read(folder / name) != content:

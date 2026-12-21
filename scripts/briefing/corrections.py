@@ -18,9 +18,6 @@ from pathlib import Path
 
 from . import published
 
-HISTORY = "history"
-
-
 class CorrectionError(ValueError):
     """A change that cannot be made; nothing was written."""
 
@@ -38,21 +35,10 @@ def version(root, day, number):
     now = current(root, day)
     if number == now["version"]:
         return now
-    record = published.whole(version_path(root, day, number), day) if 1 <= number < now["version"] else None
+    record = published.whole(published.version_path(root, day, number), day) if 1 <= number < now["version"] else None
     if record is None or record["version"] != number:
         raise CorrectionError(f"The briefing of {day} has versions 1 to {now['version']}; {number} is not one of them.")
     return record
-
-
-def earlier_versions(root, day):
-    """The day's earlier versions, oldest first, as the history keeps them; one that cannot be read is left out."""
-    now = current(root, day)
-    found = {number: published.whole(version_path(root, day, number), day) for number in range(1, now["version"])}
-    return [record for number, record in found.items() if record and record["version"] == number]
-
-
-def version_path(root, day, number):
-    return Path(root) / published.STORE / HISTORY / f"{day}.v{number}.json"
 
 
 def correct(root, day, items, *, note, at):
@@ -98,7 +84,7 @@ def _new_version(root, now, content, change, at):
     """Keep the current version in the history, then write the next one in its place, in that order: a reader finds
     either the old version alone or both."""
     number = now["version"] + 1
-    published.write(version_path(root, now["date"], now["version"]), now)
+    published.write(published.version_path(root, now["date"], now["version"]), now)
     record = {**now, **content, "version": number, "history": [*now["history"], {"version": number, "at": at, **change}]}
     record = {key: value for key, value in record.items() if value is not None}
     published.write(Path(root) / published.STORE / f"{now['date']}.json", record)
