@@ -2,10 +2,8 @@
 import { useState, type FormEvent } from "react";
 import { dayName } from "../chart/model";
 import { handOver } from "../home/AskBox";
-import { REGIONS, sourcesOf, type Briefing, type Item } from "./briefing";
+import { REGIONS, sourcesOf, topicName, type Briefing, type Item } from "./briefing";
 import "./briefing.css";
-
-const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** What every page with a briefing says of it. */
 export function AboutBriefing() {
@@ -29,7 +27,7 @@ export function BriefingItems({ briefing, items, open = false, leave }: {
 }
 
 function BriefingItem({ briefing, item, open, leave }: { briefing: Briefing; item: Item; open: boolean; leave?: (path: string) => void }) {
-  const labels = [...item.topics.map(capitalised), REGIONS[item.region] ?? item.region].join(" · ");
+  const labels = [...item.topics.map(topicName), REGIONS[item.region] ?? item.region].join(" · ");
   const { citations, figures } = sourcesOf(item);
   return (
     <article aria-label={`${labels}: ${item.sentences[0]?.text ?? ""}`}>

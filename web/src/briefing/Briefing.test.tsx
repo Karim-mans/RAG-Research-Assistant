@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Site } from "../Site";
 import { LatestBriefing } from "./LatestBriefing";
@@ -31,18 +31,24 @@ function serve({ on = true, run = status("updated", NOW) as object | null } = {}
 }
 afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
 
+/** Wait until the page has read the list and drawn what it read: a briefing that never appears is then known absent. */
+async function listRead(request: ReturnType<typeof serve>) {
+  await waitFor(() => expect(request).toHaveBeenCalledWith("/api/briefings/index.json"));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+}
+
 const briefingRegion = (name: RegExp | string = /energy briefing/i) => screen.findByRole("region", { name });
 
 test("with publishing off, Home and the topic pages show no briefing, the list is empty, and a briefing's address reads as a day that never had one", async () => {
-  serve({ on: false });
+  const request = serve({ on: false });
   const home = render(<Site path="/" />);
   await screen.findByRole("heading", { level: 1 });
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await listRead(request);
   expect(screen.queryByRole("region", { name: /briefing/i })).toBeNull();
   home.unmount();
   const gas = render(<Site path="/gas" />);
   await screen.findByRole("heading", { level: 1, name: "Gas" });
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await listRead(request);
   expect(screen.queryByRole("region", { name: /briefing/i })).toBeNull();
   gas.unmount();
   const list = render(<Site path="/briefings" />);
@@ -80,7 +86,7 @@ test("Home shows the last briefing's items with their labels, day, sources, quot
 });
 
 test("a topic page shows only the items about it, from the newest briefing that has any", async () => {
-  serve();
+  const request = serve();
   const electricity = render(<LatestBriefing topic="electricity" />);
   let items = within(await briefingRegion("From the energy briefing")).getAllByRole("article");
   expect(items.map(item => item.getAttribute("aria-label"))).toEqual([
@@ -91,9 +97,11 @@ test("a topic page shows only the items about it, from the newest briefing that 
   items = region.getAllByRole("article");
   expect(items).toHaveLength(1);
   expect(region.getByText("Briefing of 1 April 2026")).toBeInTheDocument();
+  expect(region.getByText("The last briefing with an item about renewables is from 1 April 2026.")).toBeInTheDocument();
   renewables.unmount();
+  request.mockClear();
   render(<LatestBriefing topic="oil" />);
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await listRead(request);
   expect(screen.queryByRole("region")).toBeNull();
 });
 

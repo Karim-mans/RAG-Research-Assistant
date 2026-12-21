@@ -24,6 +24,8 @@ export type Briefing = {
 export type Listed = { date: string; published_at: string; items: number; topics: string[] };
 
 export const REGIONS: Record<string, string> = { us: "US", uk: "UK", global: "Global" };
+/** A topic as a label shows it: "gas" as "Gas". */
+export const topicName = (topic: string) => topic.charAt(0).toUpperCase() + topic.slice(1);
 
 /** A briefing's own address, and the day an address names (or null). */
 export const briefingPath = (day: string) => `/briefings/${day}`;

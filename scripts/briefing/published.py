@@ -52,10 +52,10 @@ def item_day(rests_on, by_id):
     days = []
     for named in rests_on:
         entry = by_id.get(named) or {}
-        day = entry.get("published_on") or entry.get("released_on") or entry.get("day") or entry.get("known_by")
-        days.append(day or entry.get("later"))
-    days = [day for day in days if isinstance(day, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)]
-    return max(days, default=None)
+        # A worked-out move names when both its values were known (known_by), else the day of its later value.
+        days.append(entry.get("published_on") or entry.get("released_on") or entry.get("day")
+                    or entry.get("known_by") or entry.get("later"))
+    return max((day for day in days if isinstance(day, str) and _is_day(day)), default=None)
 
 
 def cited_snapshots(items):
@@ -137,6 +137,8 @@ def publish_night(root, store, version, archive, *, published_at, registry=REGIS
     if path.exists():
         return {"published": None, "reason": f"a briefing for {draft['day']} is already published"}
     listing = _read(Path(store) / "nights" / f"{version}.json")
+    if listing is None:
+        raise ValueError(f"the night's list nights/{version}.json is missing or unreadable, so the items' days are unknown")
     _write(path, briefing_of(draft, listing, archive, published_at=published_at, registry=registry))
     return {"published": draft["day"], "items": len(draft["items"])}
 
@@ -156,6 +158,9 @@ def stored(root):
 
 
 def _is_day(text):
+    """Whether a text is a calendar day as YYYY-MM-DD."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        return False
     try:
         date.fromisoformat(text)
     except ValueError:

@@ -6,7 +6,7 @@ import { dayName } from "../chart/model";
 import { LoadProblem } from "../LoadProblem";
 import { RecordPage } from "../RecordPage";
 import { AboutBriefing, BriefingItems } from "./BriefingItems";
-import { briefingPath, readBriefing, readList, type Briefing, type Listed } from "./briefing";
+import { briefingPath, readBriefing, readList, topicName, type Briefing, type Listed } from "./briefing";
 
 type Loaded<T> = { status: "loading" } | { status: "found"; data: T } | { status: "failed"; error: unknown };
 
@@ -20,8 +20,6 @@ function useLoaded<T>(read: () => Promise<T>, key: string): Loaded<T> {
   }, [key]); // `read` is a new function each render; `key` names what it reads.
   return loaded.key === key ? loaded : { status: "loading" };
 }
-
-const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 export function BriefingPage({ day, leave }: { day: string; leave?: (path: string) => void }) {
   const loaded = useLoaded(() => readBriefing(day), day);
@@ -68,7 +66,7 @@ export function BriefingsPage() {
               <li key={entry.date}>
                 <a href={briefingPath(entry.date)}>{dayName(entry.date)}</a>
                 {" · "}{entry.items === 1 ? "1 item" : `${entry.items} items`}
-                {entry.topics.length > 0 && ` · ${entry.topics.map(capitalised).join(", ")}`}
+                {entry.topics.length > 0 && ` · ${entry.topics.map(topicName).join(", ")}`}
               </li>
             ))}
           </ul>

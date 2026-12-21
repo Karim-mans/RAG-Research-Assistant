@@ -200,6 +200,9 @@ class Steps:
         # briefing_next replaces the whole night after the list (tests hand the list to a fake).
         self.briefing_models = None
         self.briefing_next = None
+        # Until the briefing step has run to its end, the pages say tonight's briefing failed: a run stopped before it
+        # made none.
+        self.briefing_failed = True
 
     @property
     def corpus(self):
@@ -433,7 +436,6 @@ class Steps:
                 perms=permissions(root, self.registry), cards=self.staging / "forecasts" / "cards.json",
                 publishing=publishing.described(root), then=then)
         except Exception as error:
-            self.not_rebuilt = self.not_rebuilt | {"briefing"}
             return Partial({}, f"Briefing not made: {type(error).__name__}: {error}")
         problems = list(detail.get("briefing", {}).get("problems") or ())  # a failed night, or a question that failed
         if problem := self.publish_briefing(detail):
@@ -448,8 +450,7 @@ class Steps:
         otherwise nothing new (the list was quiet, or nothing picked was left after checking). Returns a problem."""
         from scripts.briefing import published  # with the step's other briefing imports
         made = detail.get("briefing") or {}
-        if made.get("state") in ("failed", "capped") or detail.get("next"):
-            self.not_rebuilt = self.not_rebuilt | {"briefing"}
+        self.briefing_failed = made.get("state") in ("failed", "capped") or bool(detail.get("next"))
         root = self.paths.bundle_root
         try:
             if made.get("state") == published.DRAFTED:
@@ -462,7 +463,7 @@ class Steps:
                 with publish_lock(root):
                     published.write_public(root, self.paths.public)
         except Exception as error:
-            self.not_rebuilt = self.not_rebuilt | {"briefing"}
+            self.briefing_failed = True
             return f"not published: {type(error).__name__}: {error}"
         return None
 
@@ -649,7 +650,7 @@ def write_status(steps, record):
             published, served = False, Path(steps.paths.public) / FORECASTS / shown
         sections.write_status(steps.paths.public, served, added=steps.added, checked_at=steps.checked_at,
                               published=published, changed=steps.changed,
-                              not_rebuilt=steps.not_rebuilt,
+                              not_rebuilt=steps.not_rebuilt | ({"briefing"} if steps.briefing_failed else set()),
                               left_out=set() if briefing_publishing.is_on(steps.paths.bundle_root) else {"briefing"})
     except Exception as error:
         record["notice"] = f"The pages' status file was not written ({type(error).__name__}: {error})."

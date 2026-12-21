@@ -21,7 +21,8 @@ function notice(state: string | undefined, checked: string | null, day: string) 
   }
 }
 
-type Read = { briefing: Briefing } | "none" | "failed";
+/** The briefing shown, and the day of the last briefing of all, which a topic page's may be older than. */
+type Read = { briefing: Briefing; last: string } | "none" | "failed";
 
 export function LatestBriefing({ topic, leave }: { topic?: string; leave?: (path: string) => void }) {
   const [read, setRead] = useState<Read | null>(null);
@@ -33,7 +34,7 @@ export function LatestBriefing({ topic, leave }: { topic?: string; leave?: (path
         // A topic page shows the newest briefing that has an item about it, with that briefing's day.
         const newest = list.find(entry => !topic || entry.topics.includes(topic));
         const briefing = newest && await readBriefing(newest.date);
-        return briefing ? { briefing } : "none" as const;
+        return briefing ? { briefing, last: list[0].date } : "none" as const;
       })
       .catch(() => "failed" as const)
       .then(result => current && setRead(result));
@@ -49,14 +50,17 @@ export function LatestBriefing({ topic, leave }: { topic?: string; leave?: (path
       <p>Could not load the briefing. Please try again later.</p>
     </section>
   );
-  const { briefing } = read;
+  const { briefing, last } = read;
   const items = briefing.items.filter(item => !topic || item.topics.includes(topic));
-  const said = run && notice(run.state, run.checked_at, briefing.date);
+  // The night's notice is about the last briefing of all; a topic page may show an older one, and says so.
+  const said = run && notice(run.state, run.checked_at, last);
+  const older = briefing.date !== last && `The last briefing with an item about ${topic} is from ${dayName(briefing.date)}.`;
   return (
     <section className="briefing" aria-labelledby="briefing-heading">
       <h2 id="briefing-heading">{heading}</h2>
       <p className="section-date"><strong>Briefing of {dayName(briefing.date)}</strong></p>
       {said && <p className="briefing-notice">{said}</p>}
+      {older && <p className="briefing-notice">{older}</p>}
       <AboutBriefing />
       <BriefingItems briefing={briefing} items={items} leave={leave} />
       <p className="briefing-links">
