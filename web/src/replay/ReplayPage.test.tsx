@@ -27,7 +27,7 @@ const reached = () => within(screen.getByRole("list", { name: "Steps so far" }))
 const address = () => Object.fromEntries(new URLSearchParams(location.search));
 
 beforeEach(() => history.replaceState(null, "", "/replay"));
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 test("opens on Brent for October 2026 at its first step", async () => {
   await open("", fromFixtures);
@@ -239,8 +239,13 @@ test("play goes one step at a time, pauses, and stops at the last step without r
   expect(reached()).toHaveLength(2);
 });
 
+const investigations = (answer: object) => vi.stubGlobal("fetch", async (url: string) =>
+  url === "/api/investigations" ? Response.json(answer) : new Response(null, { status: 404 }));
+
 test("each step opens the Explorer at its edition, and a revision from the step before its investigation", async () => {
+  investigations({ available: true });
   await open("?series=BREPUUS&month=2026-03&step=2025-11");
+  await screen.findAllByRole("link", { name: /Investigate/ });
   const panel = screen.getByRole("region", { name: "This step" });
   expect(within(panel).getByRole("link", { name: /November 2025 edition in the Forecast Explorer/ }))
     .toHaveAttribute("href", "/forecasts?series=BREPUUS&edition=2025-11&from=2026&to=2026&point=2026-03");
@@ -249,6 +254,19 @@ test("each step opens the Explorer at its edition, and a revision from the step 
   expect(within(reached()[0]).getByRole("link")).toHaveAttribute("href", expect.stringContaining("edition=2025-10&"));
   await userEvent.click(button("Next"));
   expect(within(panel).queryByRole("link", { name: /Investigate/ })).toBeNull();
+});
+
+test.each([
+  ["paused", { available: false, message: "Investigations are paused while a data series is not shown on this site." }],
+  ["unreachable", null],
+])("while investigations are %s, a revision's link offers the comparison it opens, not an investigation", async (_, answer) => {
+  if (answer) investigations(answer);
+  else vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
+  await open("?series=BREPUUS&month=2026-03&step=2025-11");
+  const panel = screen.getByRole("region", { name: "This step" });
+  await waitFor(() => expect(within(panel).getByRole("link", { name: "Compare it with the October 2025 edition in the Forecast Explorer" }))
+    .toHaveAttribute("href", "/forecasts?series=BREPUUS&edition=2025-11&from=2026&to=2026&point=2026-03&overlays=2025-10"));
+  expect(screen.queryByRole("link", { name: /Investigate/ })).toBeNull();
 });
 
 const notice = { id: "BREPUUS", label: "Brent crude oil spot price", explorer_series: null, shown: false, download: false, credit: null };
