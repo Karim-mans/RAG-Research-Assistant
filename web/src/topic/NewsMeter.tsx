@@ -14,6 +14,7 @@ type Shown = { series: string; state: "shown"; week: { from: string; to: string 
   price: Price; compared: number; missing_of_last_12: number; sentence: string; method: string; credit: string };
 type Waiting = { series: string; state: "waiting"; complete_weeks: number; needed: number };
 type Meter = Shown | Waiting;
+const PRICE_SERIES = ["BREPUUS", "NGHHUUS"];
 type MeterFile = { format: string; checked_at: string | null; topics: Record<string, Meter> };
 
 // What the news counted mentions, and how far the topic's measure can be trusted (docs/news-attention.md).
@@ -57,9 +58,11 @@ function missing(count: number) {
 
 /** The meter of the topic whose price is one of `series`; none on other pages. */
 export function NewsMeter({ series }: { series: string[] }) {
-  const { data, error } = useFile<MeterFile>(usePublication().meter, "news-attention.json");
-  // The meter stays while its file is read again, so it does not blink. A file that cannot be read takes it down: the
-  // file is deleted when nothing may be shown.
+  // Only a page with one of the meter's prices asks for its file (history.TOPICS in scripts/news_attention).
+  const asks = series.some((id) => PRICE_SERIES.includes(id));
+  const { data, error } = useFile<MeterFile>(usePublication().meter, asks ? "news-attention.json" : undefined);
+  // The meter stays while its file is read again, so it does not blink. A file that cannot be read takes it down; one
+  // with no topic, or without this page's (its prices switched off), shows nothing.
   const last = useRef<MeterFile | null>(null);
   if (data !== undefined || error !== undefined) last.current = data?.format === "news-meter/1" ? data : null;
   const found = Object.entries(last.current?.topics ?? {}).find(([, meter]) => series.includes((meter as Meter)?.series));

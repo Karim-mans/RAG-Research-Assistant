@@ -28,7 +28,9 @@ const CHECKED = "2026-12-21T03:40:00+00:00";
 
 /** The web server, with these topics in the meter's file, or no such file. */
 function serve(topics: Record<string, object> | null, checked: string | null = CHECKED) {
+  const asked: string[] = [];
   vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
     const name = url.split("/").at(-1)!;
     const found = url === "/api/news-attention.json" ? topics && { format: "news-meter/1", checked_at: checked, topics } :
       name === "current.json" ? { version: "one" } :
@@ -36,6 +38,7 @@ function serve(topics: Record<string, object> | null, checked: string | null = C
     return found ? Response.json(found) : new Response(null, { status: 404 });
   });
   openPublication();
+  return asked;
 }
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T09:00:00Z") }));
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -93,7 +96,8 @@ test("a meter not checked for more than 36 hours says it is late", async () => {
     "Late Its sources have not been checked for more than 36 hours. Week of 7 to 13 December 2026");
 });
 
-test.each([["no file", null], ["the topic left out, as when its prices are switched off", { gas: GAS }],
+test.each([["no file", null], ["no topic, as before there is a history", {}],
+  ["the topic left out, as when its prices are switched off", { gas: GAS }],
   ["a file of another form", { oil: { series: "BREPUUS" } }]])("with %s the Oil page has no meter and no error", async (_, topics) => {
   serve(topics);
   render(<Site path="/oil" />);
@@ -102,9 +106,17 @@ test.each([["no file", null], ["the topic left out, as when its prices are switc
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("the Electricity page has no meter", async () => {
-  serve({ oil: OIL, gas: GAS });
-  render(<Site path="/electricity" />);
+test.each(["/electricity", "/renewables"])("%s has no meter and never asks for its file", async path => {
+  const asked = serve({ oil: OIL, gas: GAS });
+  render(<Site path={path} />);
   await screen.findAllByRole("region", { name: /^Forecast accuracy/ });
   expect(screen.queryByRole("region", { name: /News and the/ })).toBeNull();
+  expect(asked).not.toContain("/api/news-attention.json");
+});
+
+test.each(["/oil", "/gas"])("%s asks for the meter's file", async path => {
+  const asked = serve({ oil: OIL, gas: GAS });
+  render(<Site path={path} />);
+  await screen.findByRole("region", { name: /News and the/ });
+  expect(asked).toContain("/api/news-attention.json");
 });

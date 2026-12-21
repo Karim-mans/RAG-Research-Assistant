@@ -10,7 +10,8 @@ independent.
 The public file, news-attention.json in the public folder beside the publications, holds only what the page shows: no
 address, no title, no story count. A topic whose daily prices may not be shown is left out of it entirely. It is in no
 publication, so no bundle or rollback moves it, and it is written again whenever a series is switched
-(scripts/deploy/publish.py), as the headlines strip is. With no history there is no file.
+(scripts/deploy/publish.py), as the headlines strip is. It is always there, so a page asking for it is never refused:
+with no history it holds no topic.
 """
 
 from datetime import date, timedelta
@@ -124,23 +125,28 @@ def credit(allowed, series, through):
 def publish(root, public, *, registry=REGISTRY):
     """Write the public file from the history beside the bundles under `root`. The caller holds the publish lock.
 
-    With no history there is no file, and the page shows no meter. A history that cannot be read takes the meter down
-    too, and a topic that cannot be scored is left out, so that the meter never stops the publications around it; the
-    reasons are returned. Only a file that cannot be written raises."""
+    The file is always written, so a page that asks for it is never refused: with no history, or one that cannot be
+    read, it holds no topic and the page shows no meter. A topic that cannot be scored is left out and the other stays,
+    so that the meter never stops the publications around it; the reasons are returned. Only a file that cannot be
+    written raises."""
     try:
         data = history.load(Path(root) / history.FILE)
-        shown, problems = topics(data, permissions(root, registry)) if data["histories"] else (None, [])
+        shown, problems = topics(data, permissions(root, registry)) if data["histories"] else ({}, [])
     except Exception as error:  # whatever is wrong with the history, the meter is only taken down
         withdraw(public)
         return f"{type(error).__name__}: {error}"[:300]
-    if shown is None:
-        withdraw(public)
-    else:
-        # Written as the history is: in one step, so the web server never hands out half of it.
-        history.save(Path(public) / FILE, {"format": FORMAT, "checked_at": data.get("checked_at"), "topics": shown})
+    _write(public, shown, data.get("checked_at"))
     return "; ".join(problems) or None
 
 
 def withdraw(public):
-    """Take the meter down."""
-    (Path(public) / FILE).unlink(missing_ok=True)
+    """Take the meter down: a file with no topic, or none at all if even that cannot be written."""
+    try:
+        _write(public, {}, None)
+    except OSError:
+        (Path(public) / FILE).unlink(missing_ok=True)
+
+
+def _write(public, shown, checked_at):
+    # Written as the history is: in one step, so the web server never hands out half of it.
+    history.save(Path(public) / FILE, {"format": FORMAT, "checked_at": checked_at, "topics": shown})

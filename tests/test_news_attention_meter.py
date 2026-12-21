@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.deploy import publish
 from scripts.news_attention import history, meter
@@ -215,8 +216,8 @@ class PublicFileTests(unittest.TestCase):
         self.assertEqual(list(self.published()["topics"]), ["gas"])
         self.assertTrue(problem.startswith("oil: TypeError"), problem)
 
-    def test_with_no_history_or_one_that_cannot_be_read_there_is_no_file(self):
-        meter.publish(self.root, self.public)
+    def test_with_no_history_or_one_that_cannot_be_read_the_file_holds_no_topic(self):
+        # The file is always there, so a page that asks for it is never refused; it then shows no meter.
         for content in (None, "not json", '{"format": "other"}', '{"format": "news-attention/1", "histories": 3}'):
             with self.subTest(content=content):
                 path = self.root / history.FILE
@@ -225,17 +226,47 @@ class PublicFileTests(unittest.TestCase):
                 else:
                     path.write_text(content)
                 problem = meter.publish(self.root, self.public)
-                self.assertFalse((self.public / meter.FILE).exists())
+                self.assertEqual(self.published(), {"format": "news-meter/1", "checked_at": None, "topics": {}})
                 self.assertEqual(problem is None, content is None)  # no history yet is no problem
                 history.save(path, self.saved)
                 meter.publish(self.root, self.public)
-                self.assertTrue((self.public / meter.FILE).exists())
+                self.assertEqual(list(self.published()["topics"]), ["gas", "oil"])
 
-    def test_withdrawing_deletes_the_file(self):
+    def test_a_topic_switched_off_leaves_none_of_its_prices_or_figures_in_the_file(self):
+        stored = history.current(self.saved)
+        stored["weeks"]["gas"] = weeks(*ordinary(12), (3.75, 11.25, "rose", 4.85))
+        history.save(self.root / history.FILE, self.saved)
+        meter.publish(self.root, self.public)
+        text = (self.public / meter.FILE).read_text()
+        oil = ("Brent", "BREPUUS", "68.5", "74.46", "oil prices")
+        gas = ("Henry Hub", "NGHHUUS", "4.85", "11.25", "natural gas")
+        for each in (*oil, *gas):
+            self.assertIn(each, text)
+        for series, gone, kept in (("RBRTE", oil, gas), ("BREPUUS", oil, gas), ("RNGWHHD", gas, oil),
+                                   ("NGHHUUS", gas, oil)):
+            with self.subTest(series=series):
+                permissions.switch(self.root, [series], off=True)
+                meter.publish(self.root, self.public)
+                text = (self.public / meter.FILE).read_text()
+                for each in gone:
+                    self.assertNotIn(each, text)
+                for each in kept:
+                    self.assertIn(each, text)
+                permissions.switch(self.root, [series], off=False)
+        permissions.switch(self.root, ["RBRTE", "RNGWHHD"], off=True)
+        meter.publish(self.root, self.public)
+        self.assertEqual(self.published()["topics"], {})
+
+    def test_withdrawing_leaves_a_file_with_no_topic(self):
         meter.publish(self.root, self.public)
         meter.withdraw(self.public)
+        self.assertEqual(self.published(), {"format": "news-meter/1", "checked_at": None, "topics": {}})
+
+    def test_withdrawing_deletes_the_file_if_it_cannot_be_written(self):
+        meter.publish(self.root, self.public)
+        with patch("scripts.news_attention.history.save", side_effect=OSError("disk full")):
+            meter.withdraw(self.public)
         self.assertFalse((self.public / meter.FILE).exists())
-        meter.withdraw(self.public)  # nothing to delete
 
 
 class SwitchTests(test_series_switch.SeriesCase):
@@ -265,7 +296,7 @@ class SwitchTests(test_series_switch.SeriesCase):
 
     def test_taking_the_publications_down_takes_the_meter_down(self):
         publish.withdraw(self.root, self.public)
-        self.assertFalse((self.public / meter.FILE).exists())
+        self.assertEqual(json.loads((self.public / meter.FILE).read_text())["topics"], {})
 
 
 if __name__ == "__main__":
