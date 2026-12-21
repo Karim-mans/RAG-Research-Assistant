@@ -153,8 +153,45 @@ test("each meeting's year-end medians are listed with the meeting and its page, 
   expect(within(table).getByRole("link", { name: "Table 1, 10 December 2025" }))
     .toHaveAttribute("href", "https://www.federalreserve.gov/monetarypolicy/fomcprojtabl20251210.htm");
   expect(us).toHaveTextContent(/defines the figure as follows: “The projections for the federal funds rate are the value of the midpoint/);
-  expect(us).toHaveTextContent(/compared with the middle of the target range .* at the end of the year, .*, in hundredths of a percentage point\. How far off they were is not worked out yet\./);
-  expect(us).not.toHaveTextContent(/bias|size of error/i);
+  expect(us).toHaveTextContent(/compared with the middle of the target range .* at the end of the year, .*, in hundredths of a percentage point\./);
+});
+
+test("how past rate projections did is a table by lead time, with bias and size named apart and too few years saying so", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: "How past Fed rate projections did, by lead time" });
+  expect(within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Lead time", "Forecasts", "Target periods", "Years",
+      "Bias against the middle of the target range the statements set",
+      "Average size of error against the middle of the target range the statements set"],
+    // The 2025 medians of four meetings against 3.625%: one year, so counted but with no average.
+    ["0 to 5 months", "2", "1", "1 (2025), few", "no average: fewer than 3 years", "no average: fewer than 3 years"],
+    ["6 to 11 months", "2", "1", "1 (2025), few", "no average: fewer than 3 years", "no average: fewer than 3 years"],
+    ["12 to 23 months", "0", "0", "none", "none", "none"],
+    ["24 months or more", "0", "0", "none", "none", "none"],
+  ]);
+  expect(us).toHaveTextContent(/The bias is the average error with its sign: whether forecasts ran too high or too low\. The average size of error ignores the sign/);
+  expect(us).toHaveTextContent(/does not on its own mean the forecasts were accurate/);
+  expect(us).toHaveTextContent(/in hundredths of a percentage point, so a positive error means the forecast was too high\. Lead time is the months from publication to December of the target year\./);
+  expect(us).toHaveTextContent("A band resting on fewer than 5 years is marked as few, and one resting on fewer than 3 years shows no average.");
+});
+
+test("scored bands show the bias with its sign and the size without", async () => {
+  const accuracy = {
+    ...US.projections!.accuracy!,
+    bands: US.projections!.accuracy!.bands.map((band) => band.band === "6-11"
+      ? { ...band, years: ["2022", "2023", "2024", "2025"], latest: { bias: -12.5, size: 27.5 } } : band),
+    years_differ: true,
+  };
+  const us = await openUs({ projections: { ...US.projections!, accuracy } });
+  const row = within(us).getByRole("row", { name: /6 to 11 months/ });
+  expect(Array.from(row.children, (c) => c.textContent)).toEqual(["6 to 11 months", "2", "1", "4 (2022 to 2025), few", "−12.5", "27.5"]);
+  expect(us).toHaveTextContent("The bands rest on different years, so a longer lead time is not simply worse or better.");
+});
+
+test("the Treasury's Bank Rate forecasts say why they have no accuracy figure", async () => {
+  const uk = await open();
+  expect(uk).toHaveTextContent(/No accuracy figure is given\. Its data definitions add only “Official Bank Rate \(Q4\)/);
+  expect(within(uk).queryByRole("table", { name: /How past/ })).toBeNull();
 });
 
 test("the US blocks taken off the site say so, and the UK part stays as it was", async () => {

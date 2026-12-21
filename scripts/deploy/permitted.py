@@ -151,12 +151,30 @@ def _uk_part(part, allowed):
 
 
 def _forecasts(held, allowed, *fields):
-    """The Treasury's newest edition: each target's average, lowest and highest with the row it was read from."""
+    """The Treasury's newest edition: each target's average, lowest and highest with the row it was read from, and how
+    its past forecasts did."""
     if forecasts := _block(held, allowed, "edition", "targets", *fields):
         forecasts["targets"] = [{"period": target["period"],
                                  **{each: _only(target[each], "value", "read_from") for each in ("average", "lowest", "highest")}}
                                 for target in forecasts["targets"]]
+        forecasts["accuracy"] = _accuracy(held.get("accuracy"), allowed)
     return forecasts
+
+
+ACCURACY = ("outcome_series", "outcome", "error_in", "lead_time", "outcomes", "few_below", "few_in", "no_average_below",
+            "scored", "why_not_scored", "years_differ")
+BAND = ("band", "forecasts", "target_periods", "years", "few", "missing", "missing_why")
+
+
+def _accuracy(held, allowed):
+    """How a series' past forecasts did: counts and averages by lead time, never the outcomes themselves. It goes with
+    the series it compares with: while that may not be shown, neither may the comparison. A file from before accuracy
+    was worked out has none."""
+    if not held or not allowed.may("show", held["outcome_series"]):
+        return None
+    return {**_only(held, *ACCURACY), "outcomes": {name: str(held["outcomes"][name]) for name in ("latest", "first") if name in held["outcomes"]},
+            "bands": [{**_only(band, *BAND), **{each: _only(band[each], "bias", "size") for each in ("latest", "first")}}
+                      for band in held["bands"]]}
 
 
 RULE = ("measures", "stated", "read_in", "outcome", "error_in", "why_not_scored")
@@ -195,6 +213,7 @@ def _projections(held, allowed):
                                             for each in ("median", "lowest", "highest")}}
             for target in meeting["targets"]]} for meeting in projections["meetings"]]
         projections["rule"] = _only(projections["rule"], *RULE)
+        projections["accuracy"] = _accuracy(held.get("accuracy"), allowed)
     return projections
 
 
@@ -205,6 +224,7 @@ def _us_part(part, allowed):
         outlook["values"] = [{**_only(month, "period", "value", "kind", "missing"),
                               **{each: _only(month[each], "value", "cell") for each in ("index", "year_before")}}
                              for month in outlook["values"]]
+        outlook["accuracy"] = _accuracy(part["outlook"].get("accuracy"), allowed)
     if pce := _block(part.get("pce"), allowed, "values", "years"):
         pce["values"] = [{**_only(month, "period", "value", "missing"),
                           **{each: _only(month[each], "value", "seen_on") for each in ("index", "first")}}

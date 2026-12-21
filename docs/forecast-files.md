@@ -47,7 +47,7 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 ## The US price index
 
-EIA's US consumer price index (`CICPIUS`, sheet `9atab`) is read from the same workbooks into the same table, with its outcomes and changes, but it is not an Explorer series: `scripts/forecasts/series.py` keeps it in `ECONOMY`, apart from `SERIES`. It has no file here, no index entry, no card and no investigation, and no accuracy figure is worked out from it. Only the Inflation page shows it ([below](#the-inflation-pages-file)).
+EIA's US consumer price index (`CICPIUS`, sheet `9atab`) is read from the same workbooks into the same table, with its outcomes and changes, but it is not an Explorer series: `scripts/forecasts/series.py` keeps it in `ECONOMY`, apart from `SERIES`. It has no file here, no index entry, no card and no investigation, and no accuracy figure here: the Inflation page scores its yearly rate instead ([how past forecasts did](#how-past-forecasts-did)). Only the Inflation page shows it ([below](#the-inflation-pages-file)).
 
 Its registry entry states two rules of its own:
 
@@ -161,7 +161,7 @@ The nightly run writes `inflation.json` beside the Explorer's files (`scripts/ec
 | Field | Meaning |
 |---|---|
 | `figures` | The official series: `series_id`, `unit`, `url` (the publisher's page) and `values` from January 2010, `{period, value, released_on, url}`. The last two are the release that gave the month, null for a month whose release the archive does not hold. They are read from the newest saved copy of the ONS series D7G7 and from its bulletins. |
-| `forecasts` | The newest edition held: `series_id`, `unit`, `edition` (YYYY-MM), `url` (the file read) and `targets`. Each target has its `period` (`YYYY-Q4`) and an `average`, `lowest` and `highest`, each `{value, read_from}` or null. `read_from` is the row in that file. |
+| `forecasts` | The newest edition held: `series_id`, `unit`, `edition` (YYYY-MM), `url` (the file read), `accuracy` ([below](#how-past-forecasts-did)) and `targets`. Each target has its `period` (`YYYY-Q4`) and an `average`, `lowest` and `highest`, each `{value, read_from}` or null. `read_from` is the row in that file. |
 
 The US sources publish a price index, so the yearly rates are worked out when the file is written: a month's index divided by the same index twelve months earlier, less one, in per cent with ten significant digits. Both months always come from one source and one edition.
 
@@ -193,7 +193,7 @@ The Treasury's forecasts are averages and ranges of independent ones. They come 
 | `rate` | The Federal Reserve's target range for the federal funds rate (`FED_TARGET_RANGE`), from the newest saved copy of every policy statement held: `series_id`, `unit`, `url` (the newest statement), `values` `{day, decision, low, high, middle, url}`, oldest first, and `year_ends`. `decision` is the statement's own word (`maintain`, `lower`, `raise`), `low` and `high` the range it sets ("3-1/2 to 3-3/4 percent" is 3.5 and 3.75), `middle` their middle (3.625), and `url` the statement. A statement without exactly one such decision stops the part. `year_ends` `{year, middle, day, url}` is the middle at the end of each year with a statement held, once a statement of a later year is held, with the statement that set it. |
 | `projections` | The Federal Reserve's projections of the federal funds rate at the end of each year (`FED_RATE_YEAR_END`), with the fields of the Inflation page's `projections`; each target's `period` is a year (`YYYY`). |
 
-The US part is headed "Fed projections and the rate that followed" and says that the projections are what Fed officials thought appropriate policy, not a promise or a prediction. It shows the range and its middle with the day it last changed and the statements, a chart of the middle in force at the end of each month that had ended by the newest statement, every decision in a table, and each meeting's medians in a table with the middle at each year end known. No error is worked out yet.
+The US part is headed "Fed projections and the rate that followed" and says that the projections are what Fed officials thought appropriate policy, not a promise or a prediction. It shows the range and its middle with the day it last changed and the statements, a chart of the middle in force at the end of each month that had ended by the newest statement, every decision in a table, and each meeting's medians in a table with the middle at each year end known, followed by how past projections did ([below](#how-past-forecasts-did)).
 
 The UK part shows the rate with the day it last changed and the day it was read, a table of every change with its source, and a chart of the rate in force at the end of each month that had ended by `read_on`, running into each fourth-quarter forecast with its range: a collection that stops draws no month it did not see. The credit names `read_on`.
 
@@ -205,12 +205,32 @@ The UK part shows the rate with the day it last changed and the day it was read,
 
 | Series | The publisher's words | Outcome |
 |---|---|---|
-| `HMT_CPI_Q4` | "CPI (Q4 on Q4 year ago, %)", Table 2; Annex 2 names "CPI (Q4) Consumer Price Indices release, Table 2, Code D7G7" | Not settled: the quarter's index against a year earlier, or the average of its three monthly yearly rates (D7G7). |
+| `HMT_CPI_Q4` | "CPI (Q4 on Q4 year ago, %)", Table 2; Annex 2 names "CPI (Q4) Consumer Price Indices release, Table 2, Code D7G7" | Not settled (`TREASURY_CPI_READING` is None): `quarter_index`, the ONS's own fourth-quarter figure in D7G7 (the quarter against the same quarter a year earlier), or `monthly_average`, the average of the October, November and December rates. |
 | `FED_RATE_YEAR_END` | "The projections for the federal funds rate are the value of the midpoint of the projected appropriate target range for the federal funds rate or the projected appropriate target level for the federal funds rate at the end of the specified calendar year", the note to Table 1 | The middle of the target range at the end of the year, as set by the last policy statement of that year; the error in hundredths of a percentage point. |
-| `FED_PCE_Q4` | "PCE inflation"; "projections for both measures of inflation are percent changes from the fourth quarter of the previous year to the fourth quarter of the year indicated", the note to Table 1 | Published PCE inflation on the same basis, in percentage points. No PCE figure is held yet. |
-| `HMT_BANK_RATE_Q4` | "Official Bank rate (level in Q4, %)", Table 2; Annex 2: "Official Bank Rate (Q4) (Previously Bank of England repo rate (Q4)), Code BEDR" | Not settled: neither says whether the level is the rate at the end of the fourth quarter or its average over the quarter, and the forecasters collected may differ (Annex 3 has a mark, "g: end period", for a forecaster's figure given at the end of a period). No error is worked out and the page says so. |
+| `FED_PCE_Q4` | "PCE inflation"; "projections for both measures of inflation are percent changes from the fourth quarter of the previous year to the fourth quarter of the year indicated", the note to Table 1 | Published PCE inflation on the same basis, in percentage points: BEA's fourth quarter on the fourth quarter before (`pce`). |
+| `HMT_BANK_RATE_Q4` | "Official Bank rate (level in Q4, %)", Table 2; Annex 2: "Official Bank Rate (Q4) (Previously Bank of England repo rate (Q4)), Code BEDR" | Not settled: neither says whether the level is the rate at the end of the fourth quarter or its average over the quarter, and the forecasters collected may differ (Annex 3 has a mark, "g: end period", for a forecaster's figure given at the end of a period). `TREASURY_BANK_RATE_READING` is None until decided: `quarter_end`, the rate in force on 31 December, or `quarter_average`, its average over every day of October to December. No error is worked out and the page says so. |
+| `CICPIUS` | "Consumer Price Index (all urban consumers) (index, 1982-1984=1.00)", STEO Table 9a | The yearly rate in the newest outlook that records the month as history, worked out within that outlook, as for the energy series; the error in percentage points of the yearly rate. |
 
 The Treasury's two were read in HM Treasury, Forecasts for the UK economy, December 2026 (No. 473): Table 2, its accompanying data tables and Annex 2 (Data definitions), as GOV.UK served them on 2026-12-18. The publication's collection page and the database page give no other definition. The Fed's were read in the note to Table 1 on each meeting's projection page, March 2025 to September 2026. Errors, when a rule allows them, are forecast minus outcome, in percentage points for inflation and hundredths of a percentage point for policy rates.
+
+Each Treasury setting is one constant in `forecast_rules.py`. Setting it to one of its two readings fills the rule's `outcome`, clears `why_not_scored` and scores the series on the next build; anything else is refused.
+
+## How past forecasts did
+
+Every block of forecasts the Economy pages show carries `accuracy` (`scripts/economy/accuracy.py`): the Treasury's `forecasts` on both pages, EIA's `outlook` and the Fed's `projections`. It is absent from files built before it was worked out, and null when the series it is compared with may not be shown, since it would reveal what that series turned out to be.
+
+| Field | Meaning |
+|---|---|
+| `outcome_series` | The series the forecasts are compared with: `D7G7`, `IUDBEDR`, `CICPIUS` (EIA's own later outlooks), `FED_TARGET_RANGE` or `DPCERG`. |
+| `outcome`, `error_in` | From the rule. |
+| `lead_time` | How lead time is counted: months from the edition to the target month for EIA's months, from publication to December of the target year for year ends and fourth quarters. A forecast published after its target period ended is left out. |
+| `outcomes` | The outcomes scored, each with its label: `latest` always; `first` beside it where the source gives both (EIA's first outlook to record a month, the first PCE figures this site held). |
+| `few_below`, `few_in`, `no_average_below` | A band resting on fewer than 5 years (12 target months for EIA's months) is `few`; below 3 years no average is given (null for months, which keep the energy pages' limit). |
+| `scored`, `why_not_scored` | Whether any error may be worked out; if not, why: the rule's own reason, or that the outcomes are not collected (no PCE figures, no statements, no Bank Rate). `bands` is then empty. |
+| `bands` | `{band, forecasts, target_periods, years, few, missing, missing_why, latest, first}` for `0-3`, `4-6`, `7-12`, `13+` (months) or `0-5`, `6-11`, `12-23`, `24+` (year ends). `latest` and `first` are `{bias, size}` or null. `missing` counts target periods left out because the publisher never gave a figure for them, as BLS for October 2025, with `missing_why`. |
+| `years_differ` | Whether the bands with forecasts rest on different years. |
+
+An error is forecast minus outcome. The `bias` is the average error with its sign, the `size` the average of its absolute value; within a band each target period's errors are averaged first, then the periods, so ten editions for one year weigh as one. Nothing is pooled across countries, measures or sources. Only counts and averages are published, never the outcomes themselves.
 
 ## Fixtures
 

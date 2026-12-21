@@ -6,6 +6,7 @@ import { ChartKey, type Mark } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { Absent, BANK_REPORT, RelatedForecasts, rowsRead } from "../economy/Economy";
+import { Accuracy } from "../economy/Accuracy";
 import { FedProjectionsTable, inSentence } from "../economy/FedProjections";
 import { useNotices, type SeriesNotice } from "../forecast/notices";
 import { News } from "../news/News";
@@ -142,6 +143,7 @@ function UkForecasts({ forecasts, credit }: { forecasts: InflationForecasts; cre
       <p className="credit">
         {credit} The rows are those of <a href={forecasts.url}>the Treasury’s file of averages</a>.
       </p>
+      {forecasts.accuracy && <Accuracy accuracy={forecasts.accuracy} name="independent forecasts of UK inflation" />}
     </>
   );
 }
@@ -174,7 +176,7 @@ function UnitedStates({ part: { figures, outlook, pce, projections }, notices }:
       {pce ? <UsPceFigures pce={pce} credit={credit(pce.series_id)} />
         : <Absent id="DPCERG" notices={notices}>The PCE figures have not been collected yet.</Absent>}
       <h3>Fed officials’ projections of PCE inflation</h3>
-      {projections ? <PceProjections projections={projections} held={Boolean(pce)} credit={credit(projections.series_id)} />
+      {projections ? <PceProjections projections={projections} credit={credit(projections.series_id)} />
         : <Absent id="FED_PCE_Q4" notices={notices}>The Fed’s projections have not been collected yet.</Absent>}
     </section>
   );
@@ -258,12 +260,13 @@ function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string |
       <p className="credit">
         {credit && `${credit}. `}The cells are in sheet {outlook.sheet} of <a href={outlook.url}>{outlook.file_name}</a>.
       </p>
+      {outlook.accuracy && <Accuracy accuracy={outlook.accuracy} name="EIA forecasts of US consumer price inflation" />}
     </>
   );
 }
 
 /** Never drawn on the consumer price chart: PCE is another measure, so its projections are a table of their own. */
-function PceProjections({ projections, held, credit }: { projections: FedProjections; held: boolean; credit?: string | null }) {
+function PceProjections({ projections, credit }: { projections: FedProjections; credit?: string | null }) {
   return (
     <>
       <p>
@@ -274,9 +277,7 @@ function PceProjections({ projections, held, credit }: { projections: FedProject
       </p>
       <p>
         The projections page defines the figure as “{projections.rule.stated}”. Each projection is to be compared
-        with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}.{" "}
-        {held ? "The published figures are BEA’s, above." : "This site holds no published PCE figures yet, so the projections are shown "
-          + "without the figures that followed and without how far off they were."}
+        with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}.
       </p>
       <FedProjectionsTable
         projections={projections}
@@ -284,6 +285,7 @@ function PceProjections({ projections, held, credit }: { projections: FedProject
         column={(period) => `Q4 ${period.slice(0, 4)}`}
       />
       <p className="credit">{credit} <a href={projections.url}>The newest projections page</a></p>
+      {projections.accuracy && <Accuracy accuracy={projections.accuracy} name="Fed PCE inflation projections" />}
     </>
   );
 }

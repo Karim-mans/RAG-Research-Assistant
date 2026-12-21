@@ -34,6 +34,8 @@ export interface InflationFigures {
 }
 
 export interface InflationForecasts {
+  /** Absent from a file built before accuracy was worked out. */
+  accuracy?: Accuracy | null;
   series_id: string;
   unit: "%";
   /** The newest edition held, as YYYY-MM. */
@@ -71,6 +73,8 @@ export interface IndexCell { value: number; cell: string }
 
 /** EIA's newest edition: every month's rate with the two index values of that edition it is worked out from. */
 export interface UsOutlook {
+  /** Absent from a file built before accuracy was worked out. */
+  accuracy?: Accuracy | null;
   series_id: string;
   unit: "%";
   edition: string;
@@ -110,6 +114,8 @@ export interface ForecastRule {
 
 /** Federal Reserve officials' projections of one series, from Table 1 of each meeting's projection page, oldest first. */
 export interface FedProjections {
+  /** Absent from a file built before accuracy was worked out. */
+  accuracy?: Accuracy | null;
   series_id: string;
   unit: "%";
   /** The newest meeting's page. */
@@ -134,4 +140,40 @@ export interface FedTarget {
   median: ForecastFigure | null;
   lowest: ForecastFigure | null;
   highest: ForecastFigure | null;
+}
+
+/** How a series' past forecasts did, by lead time (scripts/economy/accuracy.py). Errors are forecast minus outcome. */
+export interface Accuracy {
+  /** The series the forecasts are compared with: while it may not be shown, the whole block is null. */
+  outcome_series: string;
+  /** What each forecast is compared with, or null while that is not settled. */
+  outcome: string | null;
+  error_in: string;
+  lead_time: string;
+  /** The outcomes given, each with what it is: "latest" always, "first" where the source gives both. */
+  outcomes: { latest?: string; first?: string };
+  few_below: number;
+  few_in: "years" | "target months";
+  /** Below this many years no average is shown; null for monthly targets. */
+  no_average_below: number | null;
+  scored: boolean;
+  why_not_scored: string | null;
+  bands: AccuracyBand[];
+  /** Whether the bands with forecasts rest on different years. */
+  years_differ: boolean;
+}
+
+export interface AccuracyBand {
+  /** "0-5", "6-11", "12-23", "24+" for year ends and fourth quarters; "0-3", "4-6", "7-12", "13+" for months. */
+  band: string;
+  forecasts: number;
+  target_periods: number;
+  years: string[];
+  few: boolean;
+  /** Target periods left out because the publisher never gave a figure for them, and why. */
+  missing: number;
+  missing_why: string[];
+  /** Null where there are too few years, or no forecasts. */
+  latest: { bias: number; size: number } | null;
+  first: { bias: number; size: number } | null;
 }

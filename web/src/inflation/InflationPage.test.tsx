@@ -310,14 +310,15 @@ test("PCE is never drawn on the consumer price chart", async () => {
 });
 
 test("without published PCE figures the projections come without outcomes or accuracy, and the page says so", async () => {
-  const us = await openUs({ pce: null });
-  expect(us).toHaveTextContent("This site holds no published PCE figures yet, so the projections are shown without the figures "
-    + "that followed and without how far off they were.");
+  const why = "This site holds no published PCE figures, so the projections cannot be compared with what followed.";
+  const accuracy = { ...US.projections!.accuracy!, scored: false, why_not_scored: why, bands: [] };
+  const us = await openUs({ pce: null, projections: { ...US.projections!, accuracy } });
+  expect(us).toHaveTextContent(`How past Fed PCE inflation projections didNo accuracy figure is given. ${why}`);
   expect(us).toHaveTextContent(/defines the figure as “PCE inflation; projections for both measures of inflation are percent changes from the fourth quarter/);
   expect(us).toHaveTextContent(/compared with published PCE inflation on the same basis, fourth quarter on fourth quarter, in percentage points\./);
   const table = within(us).getByRole("table", { name: "Median projection of PCE inflation, fourth quarter on fourth quarter" });
   expect(within(table).queryByRole("row", { name: /Middle|outcome|published/i })).toBeNull();
-  expect(us).not.toHaveTextContent(/bias|size of error/i);
+  expect(within(us).queryByRole("table", { name: /How past Fed PCE/ })).toBeNull();
 });
 
 test("a file from before the projections, or with them taken off, says so and keeps the CPI figures", async () => {
@@ -330,4 +331,32 @@ test("a file from before the projections, or with them taken off, says so and ke
   us = await openUs({ projections: null }, ["FED_PCE_Q4"]);
   expect(within(us).getByRole("status")).toHaveTextContent("Fed officials' projections of PCE inflation is not shown on this site at present.");
   expect(within(us).getByRole("group", { name: /US consumer prices/ })).toBeInTheDocument();
+});
+
+test("the Fed's PCE projections are scored against BEA's latest figures and the first this site held, side by side", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: "How past Fed PCE inflation projections did, by lead time" });
+  expect(Array.from(within(table).getAllByRole("row")[0].children, (c) => c.textContent)).toEqual([
+    "Lead time", "Forecasts", "Target periods", "Years", "Bias against BEA's latest figures",
+    "Average size of error against BEA's latest figures", "Bias against the first figures this site held",
+    "Average size of error against the first figures this site held",
+  ]);
+  expect(us).toHaveTextContent(/compared with published PCE inflation on the same basis, fourth quarter on fourth quarter\. Its error is the forecast minus that outcome, in percentage points/);
+});
+
+test("EIA's monthly forecasts are scored by months ahead, and those needing October 2025 are counted missing", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: "How past EIA forecasts of US consumer price inflation did, by lead time" });
+  const rows = within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent));
+  expect(rows.map((r) => r[0])).toEqual(["Lead time", "0 to 3 months", "4 to 6 months", "7 to 12 months", "13 months or more"]);
+  expect(rows[1].slice(1, 4)).toEqual(["3", "2", "1 (2026), few"]);
+  // Monthly targets keep the energy pages' limit: few, but the average is still shown.
+  expect(rows[1][4]).toMatch(/^[−+]?\d\.\d\d$/);
+  expect(us).toHaveTextContent("A band resting on fewer than 12 target months is marked as few.");
+  expect(us).toHaveTextContent(/4 to 6 months: 1 target period was left out and counted as missing, as it compares prices with October 2025, and the Bureau of Labor Statistics published no figure for October 2025/);
+});
+
+test("the Treasury's inflation forecasts say why they have no accuracy figure", async () => {
+  const uk = await open();
+  expect(uk).toHaveTextContent(/How past independent forecasts of UK inflation didNo accuracy figure is given\. Its data definitions name/);
 });

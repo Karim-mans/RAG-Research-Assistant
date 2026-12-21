@@ -9,10 +9,11 @@ give price indexes, so the yearly rates are worked out here, always from two mon
 import json
 
 from scripts.deploy.permitted import INFLATION as FILE
-from scripts.economy import fed_projections
+from scripts.economy import accuracy, fed_projections
 from scripts.economy.forecast_rules import RULES
 from scripts.forecasts.file_format import dump
 from scripts.forecasts.files import tidy
+from scripts.forecasts.outcomes import outcomes
 from scripts.forecasts.steo import next_month, one_per_edition, steo_workbooks
 from scripts.ingestion.collectors import bea, bls
 from scripts.sources.cpi import MONTHS, US_CPI_NEVER_PUBLISHED, monthly_metadata
@@ -53,8 +54,10 @@ def write_parts(db, path, form, builders, served):
 
 
 def uk_part(db):
-    figures = uk_figures(db)
-    return figures and {"country": "uk", "figures": figures, "forecasts": newest_forecasts(db, *UK_FORECASTS)}
+    figures, forecasts = uk_figures(db), newest_forecasts(db, *UK_FORECASTS)
+    if forecasts:
+        forecasts["accuracy"] = accuracy.treasury_cpi(db, uk_series(db))
+    return figures and {"country": "uk", "figures": figures, "forecasts": forecasts}
 
 
 def us_part(db):
@@ -62,20 +65,27 @@ def us_part(db):
     PCE is another measure than the consumer price index, so neither is ever drawn with the CPI figures."""
     figures, outlook, pce = us_figures(db), us_outlook(db), us_pce(db)
     projections = fed_projections.meetings(db, fed_projections.PCE)
+    if outlook:
+        outlook["accuracy"] = us_outlook_accuracy(db)
     if projections:
         projections["rule"] = RULES[fed_projections.PCE].shown()
+        projections["accuracy"] = accuracy.fed_pce(db, pce)
     if not (figures or outlook or pce or projections):
         return None
     return {"country": "us", "figures": figures, "outlook": outlook, "pce": pce, "projections": projections}
 
 
-def uk_figures(db):
-    """The newest saved copy of the ONS series: the yearly rate by month, with each month's bulletin."""
+def uk_series(db):
+    """The newest saved copy of the ONS series, as the ONS gives it, or None."""
     saved = db.execute("SELECT raw_html FROM snapshots WHERE document_json ->> '$.source' = 'ons' "
                        "AND document_json ->> '$.title' = ? ORDER BY id DESC LIMIT 1", (UK_CPI,)).fetchone()
-    if not saved:
+    return saved and json.loads(saved[0])
+
+
+def uk_figures(db):
+    """The newest saved copy of the ONS series: the yearly rate by month, with each month's bulletin."""
+    if not (series := uk_series(db)):
         return None
-    series = json.loads(saved[0])
     if series["description"]["cdid"] != UK_CPI or series["description"]["unit"] != "%":
         raise ValueError(f"The saved copy of {UK_CPI} is another series: {series['description']['title']}")
     releases = cpi_releases(db, "ons", "statistical_bulletin")
@@ -148,6 +158,35 @@ def us_outlook(db):
                        "year_before": cells.get(year_before(period)), "missing": missing})
     return {"series_id": US_OUTLOOK, "unit": "%", **{k: newest[k] for k in ("edition", "released_on", "file_name", "url")},
             "sheet": rows[0][4], "values": values}
+
+
+def us_outlook_accuracy(db):
+    """How EIA's monthly forecasts of the yearly rate did, by months ahead. Each forecast's rate and each outcome's rate
+    is worked out within one edition: the outcome's in the newest outlook that records the month as history (the latest)
+    and in the first that did. A month whose rate needs October 2025, which BLS never published, is left out of both
+    and counted as missing."""
+    index, forecasts, missing = {}, [], {}
+    for edition, period, value, kind in db.execute("SELECT edition, target_period, value, kind FROM forecast_values "
+                                                   "WHERE series_id = ?", (US_OUTLOOK,)):
+        index.setdefault(edition, {})[period] = value
+        if kind == "forecast":
+            forecasts.append({"edition": edition, "period": period})
+    for f in forecasts:
+        f["value"], why = yearly_rate(index[f["edition"]], f["period"])
+        if any(month in US_CPI_NEVER_PUBLISHED for month in (f["period"], year_before(f["period"]))):
+            missing[f["period"]] = why
+    held = {}
+    for outcome in outcomes(db):
+        if outcome["series_id"] != US_OUTLOOK or outcome["target_period"] in missing:
+            continue
+        rates = {name: yearly_rate(index[outcome[key]["edition"]], outcome["target_period"])[0]
+                 for name, key in (("latest", "latest"), ("first", "first_reported"))}
+        if None not in rates.values():
+            held[outcome["target_period"]] = rates
+    return accuracy.block(US_OUTLOOK, US_OUTLOOK, {"latest": "the newest outlook to record the month",
+                                                   "first": "the first outlook to record the month"},
+                          [f for f in forecasts if f["value"] is not None or f["period"] in missing], held, yearly=False,
+                          missing=missing)
 
 
 def us_pce(db):

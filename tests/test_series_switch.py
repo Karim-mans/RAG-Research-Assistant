@@ -16,6 +16,7 @@ from scripts.deploy import bundle
 from scripts.deploy.cli import main
 from scripts.deploy.publish import POINTER, is_public
 from scripts.economy import fed_projections, rates
+from scripts.economy.forecast_rules import RULES
 from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK, US_PCE
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import problems_in_index, problems_in_series_file
@@ -208,9 +209,11 @@ class SwitchOffTests(SeriesCase):
         data = json.loads(path.read_text())
         us = data["parts"][1]
         pce_month = next(month for month in us["pce"]["values"] if month["first"])
+        scored = us["outlook"]["accuracy"]
         for held in (us, us["figures"], us["figures"]["values"][0], us["outlook"], us["outlook"]["values"][0],
                      us["outlook"]["values"][0]["index"], us["pce"], pce_month, pce_month["index"], pce_month["first"],
-                     us["pce"]["years"][0]):
+                     us["pce"]["years"][0], scored, scored["outcomes"], scored["bands"][0], scored["bands"][0]["latest"],
+                     us["projections"]["accuracy"], data["parts"][0]["forecasts"]["accuracy"]):
             held["later"] = 98.7654
         path.write_text(json.dumps(data))
         self.run_command("publish")
@@ -226,8 +229,10 @@ class SwitchOffTests(SeriesCase):
         before = self.published()
         figures, outlook, projections = self.us()["figures"], self.us()["outlook"], self.us()["projections"]
         self.run_command("series", "off", "DPCERG")
+        # The projections stay, but not how far off they were: that would show what PCE turned out to be.
         self.assertEqual(self.us(), {"country": "us", "figures": figures, "outlook": outlook, "pce": None,
-                                     "projections": projections})
+                                     "projections": {**projections, "accuracy": None}})
+        self.assertTrue(projections["accuracy"]["scored"])
         self.assertEqual((self.notice("DPCERG")["shown"], self.notice("DPCERG")["credit"]), (False, None))
         files = self.published()
         for name in set(before) - {"inflation.json", "series.json"}:  # EIA's text stays: PCE is not EIA's
@@ -307,6 +312,17 @@ class SwitchOffTests(SeriesCase):
         self.assertFalse(self.notice("FED_TARGET_RANGE")["shown"])
         self.assertEqual(json.loads(self.published()["report_2026_04.json"]), REPORT)  # not EIA's: its text stays
 
+    def test_how_past_forecasts_did_goes_when_the_series_they_are_compared_with_is_off(self):
+        projections, uk = self.us_rates()["projections"], json.loads(self.published()["rates.json"])["parts"][0]
+        self.assertTrue(projections["accuracy"]["scored"])
+        self.assertEqual(uk["forecasts"]["accuracy"]["why_not_scored"], RULES["HMT_BANK_RATE_Q4"].why_not_scored)
+        self.run_command("series", "off", "FED_TARGET_RANGE")
+        self.assertEqual(self.us_rates()["projections"], {**projections, "accuracy": None})
+        self.run_command("series", "off", "IUDBEDR")
+        self.assertIsNone(json.loads(self.published()["rates.json"])["parts"][0]["forecasts"]["accuracy"])
+        outlook = self.us()["outlook"]
+        self.assertTrue(outlook["accuracy"]["scored"])  # EIA's forecasts are compared with EIA's own later outlooks
+
     def test_nothing_the_us_rates_part_comes_to_hold_is_published_before_it_is_named(self):
         for name, blocks in (("rates.json", lambda us: (us, us["rate"], us["rate"]["values"][0], us["rate"]["year_ends"][0],
                                                         *self.projection_parts(us["projections"]))),
@@ -333,8 +349,9 @@ class SwitchOffTests(SeriesCase):
 
     @staticmethod
     def projection_parts(projections):
-        meeting = projections["meetings"][0]
-        return projections, projections["rule"], meeting, meeting["targets"][0], meeting["targets"][0]["median"]
+        meeting, scored = projections["meetings"][0], projections["accuracy"]
+        return (projections, projections["rule"], meeting, meeting["targets"][0], meeting["targets"][0]["median"], scored,
+                scored["bands"][0])
 
     def test_switching_on_again_restores_every_file_as_it_was(self):
         before = self.pointer()

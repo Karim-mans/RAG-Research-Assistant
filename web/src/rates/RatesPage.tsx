@@ -6,6 +6,7 @@ import { ChartKey } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { Absent, BANK_REPORT, RelatedForecasts, rowsRead } from "../economy/Economy";
+import { Accuracy } from "../economy/Accuracy";
 import { FedProjectionsTable, inSentence } from "../economy/FedProjections";
 import { useNotices, type SeriesNotice } from "../forecast/notices";
 import type { ForecastFigure, ForecastTarget } from "../inflation/types";
@@ -185,6 +186,7 @@ function UkForecasts({ forecasts, credit }: { forecasts: RateForecasts; credit?:
       <p className="credit">
         {credit} The rows are those of <a href={forecasts.url}>the Treasury’s file of averages</a>.
       </p>
+      {forecasts.accuracy && <Accuracy accuracy={forecasts.accuracy} name="independent forecasts of Bank Rate" />}
     </>
   );
 }
@@ -221,10 +223,10 @@ function UnitedStates({ part: { rate, projections }, notices }: { part: RatesUsP
           />
           <p>
             The projections page defines the figure as follows: “{projections.rule.stated}”. Each projection is to be compared
-            with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}. How far off they were is not
-            worked out yet.
+            with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}.
           </p>
           <p className="credit">{credit(projections.series_id)} <a href={projections.url}>The newest projections page</a></p>
+          {projections.accuracy && <Accuracy accuracy={projections.accuracy} name="Fed rate projections" />}
         </>
       ) : <Absent id="FED_RATE_YEAR_END" notices={notices}>The Fed’s projections have not been collected yet.</Absent>}
     </section>

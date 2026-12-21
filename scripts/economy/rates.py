@@ -16,7 +16,7 @@ import json
 import re
 
 from scripts.deploy.permitted import RATES as FILE
-from scripts.economy import fed_projections
+from scripts.economy import accuracy, fed_projections
 from scripts.economy.forecast_rules import RULES
 from scripts.economy.inflation import newest_forecasts, write_parts
 
@@ -41,6 +41,7 @@ def uk_part(db):
     rate, forecasts = bank_rate(db), newest_forecasts(db, *UK_FORECASTS)
     if forecasts:
         forecasts["rule"] = RULES[UK_FORECASTS[1]].shown()
+        forecasts["accuracy"] = accuracy.treasury_bank_rate(db, rate)
     return {"country": "uk", "rate": rate, "forecasts": forecasts} if rate or forecasts else None
 
 
@@ -48,6 +49,7 @@ def us_part(db):
     rate, projections = target_range(db), fed_projections.meetings(db, fed_projections.RATE)
     if projections:
         projections["rule"] = RULES[fed_projections.RATE].shown()
+        projections["accuracy"] = accuracy.fed_rate(db, rate)
     return {"country": "us", "rate": rate, "projections": projections} if rate or projections else None
 
 
