@@ -3,10 +3,11 @@
     picking   one model call chooses up to five developments from the list (picking.py)
     research  the Research Assistant answers each pick's question, one at a time (research.py)
     writing   one model call writes the items from the verified claims and figures (writing.py)
-    checking  (later work) every finished sentence is checked against what it names, repaired once or dropped
+    checking  every finished sentence is checked against what it names, by code and then one model call per item;
+              a failing item is repaired once, then dropped (checking.py)
 
 Each stage stops the night early when it leaves nothing for the next: no pick that stands, no research that counts,
-no item written. The last briefing then stays. Every paid step goes through the briefing's own $0.10 cap (money.py):
+no item written, no item left after checking. The last briefing then stays. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit. A
 night run again (the same run version) shares the record, so it cannot spend the cap twice, and it reuses what it
@@ -43,7 +44,7 @@ from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.sources import news_labels
 from scripts.sources.permissions import permissions
 
-from . import money, picking, research, writing
+from . import checking, money, picking, research, writing
 from .nightly import NIGHTS
 from .picking import figure_of
 
@@ -53,14 +54,18 @@ DRAFTS = "drafts"
 
 @dataclass(frozen=True)
 class Models:
-    """What the night calls. `pick` and `write` take (instructions, input text) and return the model's raw text,
-    writing at most picking.MAX_OUTPUT_TOKENS and writing.MAX_OUTPUT_TOKENS; `research(question, **options)` is
-    run_question with the night's index and clients. Real ones meter each call against the night's spend (money.py),
-    which make_models is given. `priced_as` is the provider's model the cap prices a call by. Tests pass fakes."""
+    """What the night calls. `pick`, `write`, `check` and `repair` take (instructions, input text) and return the
+    model's raw text, writing at most their stage's MAX_OUTPUT_TOKENS; `research(question, **options)` is run_question
+    with the night's index and clients. Real ones meter each call against the night's spend (money.py), which
+    make_models is given. `check` and `repair` are the writer's own model (the spec keeps one model); without them no
+    item can be checked, so none is kept. `priced_as` is the provider's model the cap prices a call by. Tests pass
+    fakes."""
     name: str
     pick: Callable[[str, str], str]
     write: Callable[[str, str], str]
     research: Callable
+    check: Callable[[str, str], str] | None = None
+    repair: Callable[[str, str], str] | None = None
     priced_as: str = ANSWER_MODEL
 
 
@@ -167,7 +172,8 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
     spend = spend or money.NightSpend(store, listing["version"])
     record = {"format": FORMAT, "version": listing["version"], "day": day.isoformat(), "cutoff": listing["cutoff"],
               "publishing": listing["publishing"], "model": models.name,
-              "prompts": {"picking": picking.PROMPT_VERSION, "writing": writing.PROMPT_VERSION},
+              "prompts": {"picking": picking.PROMPT_VERSION, "writing": writing.PROMPT_VERSION,
+                          **checking.PROMPT_VERSIONS},
               "state": "started", "items": [], "spend": spend.summary()}
     by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing[part]}
     figure_texts = {entry["id"]: figure_of(entry).text() for entry in listing["figures"]}
@@ -207,13 +213,22 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
                                      max_output_tokens=writing.MAX_OUTPUT_TOKENS, inputs=(models.name,),
                                      usable=writing.answered_items)
         record["writing"] = writing.write(counted, found, figure_texts, write_call)
-        # Checking every finished sentence comes here (later work), paid from its own share.
+        if not record["writing"]["items"]:
+            return finish(record, store, "nothing_written", spend)
+        current = "checking"
+        stage(record, store, current)
+        record["checking"] = checking.check(record["writing"]["items"], record["writing"]["received"],
+                                            checking_call(spend, models, models.check, checking.CHECK_MAX_OUTPUT_TOKENS,
+                                                          checking.answered_verdicts),
+                                            checking_call(spend, models, models.repair,
+                                                          checking.REPAIR_MAX_OUTPUT_TOKENS, checking.answered_repair),
+                                            models.name)
         labels = openings(archive, listing)
         picks_by_id = {each["id"]: each for each in counted}
         record["items"] = [draft_item(picks_by_id[item["pick"]], found[item["pick"]], item, figure_texts,
                                       item_labels(picks_by_id[item["pick"]], by_id, labels))
-                           for item in record["writing"]["items"]]
-        return finish(record, store, "drafted" if record["items"] else "nothing_written", spend)
+                           for item in record["checking"]["kept"]]
+        return finish(record, store, "drafted" if record["items"] else "all_dropped", spend)
     except CapReached as error:  # the stage could not be paid for: the night ends with what it has, and no draft
         record.update(capped_in=current, capped=str(error), items=[])
         return finish(record, store, "capped", spend)
@@ -222,6 +237,14 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
                       spend=spend.summary())
         save(store, record)
         raise BriefingFailed(current, f"{type(error).__name__}: {error}") from error
+
+
+def checking_call(spend, models, call, max_output_tokens, usable):
+    """A check or repair call paid only from checking's own share; None when the night has no such model."""
+    if call is None:
+        return None
+    return spend.paid_call("checking", call, model=models.priced_as, max_output_tokens=max_output_tokens,
+                           inputs=(models.name,), usable=usable)
 
 
 def finish(record, store, state, spend):
@@ -236,7 +259,8 @@ def finish(record, store, state, spend):
     skipped = (record.get("picking") or {}).get("skipped_for_money", [])
     return {"state": state, "picked": len((record.get("picking") or {}).get("accepted", [])),
             "researched": sum(each["counts"] for each in found), "skipped_for_money": len(skipped),
-            "items": len(record["items"]), "draft": f"{DRAFTS}/{record['version']}.json",
+            "items": len(record["items"]), "dropped": len((record.get("checking") or {}).get("dropped", [])),
+            "draft": f"{DRAFTS}/{record['version']}.json",
             "spend": record["spend"], "problems": problems}
 
 

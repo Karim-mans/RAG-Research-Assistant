@@ -93,6 +93,29 @@ class Model:
         return self.answers[len(self.calls) - 1]
 
 
+class Checker(Model):
+    """A fake checking model: a sentence holding one of the `flagged` words is not supported (with the reason given),
+    every other is. Records what it was sent."""
+
+    def __init__(self, **flagged):
+        super().__init__()
+        self.flagged = flagged
+
+    def __call__(self, instructions, text):
+        self.calls.append({"instructions": instructions, "input": text})
+        verdicts = []
+        for sentence in json.loads(text)["sentences"]:
+            reason = next((why for word, why in self.flagged.items() if word in sentence["text"]), None)
+            verdicts.append({"number": sentence["number"], "verdict": "not_supported" if reason else "supported",
+                             "reason": reason or ""})
+        return json.dumps({"sentences": verdicts})
+
+
+def repair(*texts):
+    """A fake repair model's answer: these sentences, each resting on claim-1-1."""
+    return {"sentences": [{"text": text, "rests_on": ["claim-1-1"]} for text in texts]}
+
+
 def picks(*chosen):
     return {"picks": [{"development": f"Development {n}", "rests_on": list(ids), "question": f"What happened to {ids[0]}?"}
                       for n, ids in enumerate(chosen, 1)]}
@@ -129,7 +152,7 @@ class NightTest(unittest.TestCase):
         self.answers = llm.bind_tools.return_value.invoke
         self.asked = []
 
-    def night(self, pick, write, *research_answers, listed=None):
+    def night(self, pick, write, *research_answers, listed=None, check=None, fix=None):
         self.answers.side_effect = [answer for each in research_answers for answer in each]
         ask = research.assistant(self.index, self.collection, withheld=frozenset)
 
@@ -138,7 +161,8 @@ class NightTest(unittest.TestCase):
             return ask(question, **options)
 
         self.pick, self.write = Model(pick), Model(write)
-        models = night.Models("fake", self.pick, self.write, recorded)
+        self.check, self.repair = check or Checker(), fix or Model()
+        models = night.Models("fake", self.pick, self.write, recorded, self.check, self.repair)
         self.listed = listed or listing()
         detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
                                      index=self.index)
@@ -150,8 +174,8 @@ class NightTest(unittest.TestCase):
     def test_a_night_picks_researches_and_writes_a_draft_whose_sentences_name_their_claims(self):
         detail, saved = self.night(
             picks(["snapshot-41", MOVE_ID]),
-            items(("pick-1", [("Storage fell by 80 Bcf in the week to December 12.", ["claim-1-1"]),
-                              ("Henry Hub fell 9 cents to $3.98 on December 12.", ["claim-1-2", MOVE_ID])])),
+            items(("pick-1", [("Storage fell by 80 Bcf.", ["claim-1-1"]),
+                              ("Henry Hub fell by $0.09 to $3.98.", ["claim-1-2", MOVE_ID])])),
             finish({"statement": "Storage fell by 80 Bcf.", "ref": "P41.1", "quote": "fell by 80 Bcf"},
                    {"statement": "Henry Hub fell by $0.09 to $3.98.", "ref": "figure-3", "quote": "-0.09",
                     "table_value": True}))
@@ -167,7 +191,8 @@ class NightTest(unittest.TestCase):
         self.assertIn("-0.09 $/MMBTU", item["figures"][MOVE_ID])
         self.assertEqual((saved["state"], saved["publishing"], saved["cutoff"]),
                          ("drafted", "off", "2026-12-14T03:30:00+00:00"))
-        self.assertEqual(set(saved["prompts"]), {"picking", "writing"})
+        self.assertEqual(set(saved["prompts"]), {"picking", "writing", "checking", "repair"})
+        self.assertEqual(saved["checking"]["items"][0]["outcome"], "kept")  # checked by code and the model, then kept
 
     def test_topic_and_region_come_from_the_news_labels_not_the_model(self):
         _, saved = self.night(
@@ -353,7 +378,8 @@ def fake_models(index, withheld, spend):
         snapshot = int(question.removeprefix("About snapshot-").rstrip("?"))
         source = {"title": "Article 1", "date": "2026-12-13", "snapshot_id": snapshot, "locator": "paragraph 1",
                   "url": "https://www.eia.gov/todayinenergy/detail.php?id=1"}
-        claim = {"statement": "Henry Hub prices rose.", "citations": [{"ref": "P1.1", "quote": "Henry Hub prices rose."}]}
+        claim = {"statement": "PRIVATE DRAFT SENTENCE: Henry Hub prices rose.",
+                 "citations": [{"ref": "P1.1", "quote": "Henry Hub prices rose."}]}
         return SavedRun(run_id=str(uuid4()), question=question, actual_answer="Henry Hub prices rose. [P1.1]",
                         outcome="cited_answer", cited={"claims": [claim], "gap": None, "sources": {"P1.1": source}},
                         tool_calls=[{"name": "finish_answer", "args": {"claims": [{"statement": "Henry Hub prices rose."}]}}],
@@ -362,7 +388,7 @@ def fake_models(index, withheld, spend):
     def write(instructions, text):
         return json.dumps(items(("pick-1", [("PRIVATE DRAFT SENTENCE: Henry Hub prices rose.", ["claim-1-1"])])))
 
-    return night.Models(f"fake-in-process-{os.getpid()}", pick, write, ask)
+    return night.Models(f"fake-in-process-{os.getpid()}", pick, write, ask, Checker(), Model())
 
 
 def failing_models(index, withheld, spend):
