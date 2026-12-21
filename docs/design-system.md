@@ -76,6 +76,7 @@ One chart style for the whole site.
 | Outcome | `--outcome` solid line, 3 px, filled dots | What happened, as the newest edition to record the month gives it; each dot names its edition and any different first-reported value, and a line under the toggle names the editions |
 | Latest observation | `--observed` open diamonds, no line | Provisional daily or weekly values from the publisher's data service; never joined to the outcome line |
 | Daily or weekly values | `--observed` thin solid line, 1 px, no dots | On the topic pages: every daily price or weekly storage figure, joined to no monthly line |
+| Estimate | `--ink` short-dashed line, 2 px, open dots in `--ink` | A month already over that the edition has only EIA's own estimate for; a line under the chart names the months |
 | Edition marker | `--ink` dotted vertical line with the edition's name at its foot | The last month the edition in focus records as history; on the topic pages, the day the forecast was published ("Published 7 April 2026"); in the replay, the start of the month being forecast |
 
 Forecast and outcome are close in lightness, so they always differ in line style too (dashed and thin against solid and thick).
