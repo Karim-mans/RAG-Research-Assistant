@@ -1,0 +1,72 @@
+"""The nightly briefing step: list what is new, save the list, and stop on a quiet night.
+
+Each night's list is saved in the briefing store (data/briefings/nights/<run version>.json), beside the archive and in
+no bundle or public folder, so trial briefings stay private and rolling back the index removes nothing. The list is
+saved before anything else is done with it, so whatever a later step does, what it was given is on record.
+
+With nothing on the list the night ends here: no model is called and no search is made. That stop is explicit, since a
+search limited to an empty list of documents is, in the current code, not limited at all. Otherwise the list is handed
+to `then`, the steps that pick, research, write and check (built by later work; none yet).
+"""
+
+from contextlib import closing
+from datetime import datetime
+import json
+from pathlib import Path
+
+from scripts.daily import news
+from scripts.retrieval.corpus import open_corpus
+from scripts.retrieval.keyword import open_catalog
+
+from .what_is_new import what_is_new
+
+NIGHTS = "nights"
+
+
+def last_briefing(store, served_versions):
+    """The record of the newest briefing whose night served its index, or None."""
+    found = []
+    for path in (Path(store) / NIGHTS).glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if record.get("version") in served_versions and record.get("cutoff"):
+            found.append(record)
+    return max(found, key=lambda record: datetime.fromisoformat(record["cutoff"]), default=None)
+
+
+def save(store, record):
+    path = Path(store) / NIGHTS / f"{record['version']}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".partial")
+    partial.write_text(json.dumps(record, indent=1), encoding="utf-8")
+    partial.replace(path)  # a night killed while writing leaves no half record
+
+
+def brief(index, archive, store, *, records, served, day, version, cutoff, registry, perms, cards, publishing,
+          then=None):
+    """List what is new for the night `version`, save it, and hand it to `then` unless the night is quiet. `index` is
+    the new public index, `served` the corpus served until now (or None) and `records` the earlier nights that served
+    their index. Returns what the run's record says of the step."""
+    with open_catalog(index.keywords) as (_, catalog):
+        shown = news.snapshots(catalog)
+    before = set()
+    if served:
+        with closing(open_corpus(served)) as db:
+            before = news.snapshots(db)
+    previous = last_briefing(store, {record["version"] for record in records if record.get("version")})
+    with closing(open_corpus(archive)) as db:
+        listing = what_is_new(db, shown=shown, served=before, records=records, previous=previous, day=day,
+                              cutoff=cutoff, registry=registry, perms=perms, cards=cards)
+    listing = {"version": version, "publishing": publishing, **listing}
+    save(store, listing)
+    detail = {"state": listing["state"], "publishing": publishing,
+              **{part: len(listing[part]) for part in ("documents", "figures", "outlook_changes", "left_out")}}
+    if listing["state"] == "quiet":
+        return detail
+    if then is not None:
+        then(listing)
+    else:
+        detail["next"] = "picking is not built yet: the list is kept for the trials"
+    return detail

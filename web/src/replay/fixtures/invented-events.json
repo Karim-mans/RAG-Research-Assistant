@@ -1,0 +1,174 @@
+{
+ "format": "dated-events-file/1",
+ "events": [
+  {
+   "id": "inv-before",
+   "day": "2025-09-14",
+   "year_stated": true,
+   "commodities": [
+    "BREPUUS"
+   ],
+   "label": "Invented pipeline fire",
+   "importance": "major",
+   "quote": "An invented pipeline fire on September 14, 2025, stopped exports for a week.",
+   "title": "Invented article 1",
+   "publisher": "U.S. Energy Information Administration (EIA), Today in Energy",
+   "url": "https://example.org/invented/inv-before",
+   "passage_ref": "P901.2",
+   "published_on": "2025-09-20",
+   "available_on": "2025-09-20",
+   "collected_on": "2026-11-19",
+   "availability": "estimated",
+   "reasons": []
+  },
+  {
+   "id": "inv-quota",
+   "day": "2025-10-20",
+   "year_stated": true,
+   "commodities": [
+    "BREPUUS"
+   ],
+   "label": "Invented quota cut",
+   "importance": "significant",
+   "quote": "Invented producers agreed on October 20, 2025, to cut their quotas.",
+   "title": "Invented article 2",
+   "publisher": "U.S. Energy Information Administration (EIA), Today in Energy",
+   "url": "https://example.org/invented/inv-quota",
+   "passage_ref": "P902.2",
+   "published_on": "2025-10-28",
+   "available_on": "2025-10-28",
+   "collected_on": "2026-11-19",
+   "availability": "confirmed",
+   "reasons": []
+  },
+  {
+   "id": "inv-gas",
+   "day": "2025-10-21",
+   "year_stated": true,
+   "commodities": [
+    "NGHHUUS"
+   ],
+   "label": "Invented storage leak",
+   "importance": "major",
+   "quote": "An invented storage leak on October 21, 2025, closed a gas field.",
+   "title": "Invented article 3",
+   "publisher": "U.S. Energy Information Administration (EIA), Today in Energy",
+   "url": "https://example.org/invented/inv-gas",
+   "passage_ref": "P903.2",
+   "published_on": "2025-10-28",
+   "available_on": "2025-10-28",
+   "collected_on": "2026-11-19",
+   "availability": "estimated",
+   "reasons": []
+  },
+  {
+   "id": "inv-upkeep",
+   "day": "2025-12-01",
+   "year_stated": true,
+   "commodities": [
+    "BREPUUS"
+   ],
+   "label": "Invented refinery upkeep",
+   "importance": "context",
+   "quote": "Invented refinery upkeep began on December 1, 2025.",
+   "title": "Invented article 4",
+   "publisher": "U.S. Energy Information Administration (EIA), Today in Energy",
+   "url": "https://example.org/invented/inv-upkeep",
+   "passage_ref": "P904.2",
+   "published_on": "2025-12-05",
+   "available_on": "2025-12-05",
+   "collected_on": "2026-11-19",
+   "availability": "estimated",
+   "reasons": []
+  },
+  {
+   "id": "inv-edited",
+   "day": "2026-01-05",
+   "year_stated": true,
+   "commodities": [
+    "BREPUUS"
+   ],
+   "label": "Invented tanker seizure",
+   "importance": "major",
+   "quote": "An invented tanker seizure on January 5, 2026, was added when the article was edited.",
+   "title": "Invented article 5",
+   "publisher": "U.S. Energy Information Administration (EIA), Today in Energy",
+   "url": "https://example.org/invented/inv-edited",
+   "passage_ref": "P905.2",
+   "published_on": "2026-01-08",
+   "available_on": "2026-03-15",
+   "collected_on": "2026-11-19",
+   "availability": "unknown",
+   "reasons": []
+  },
+  {
+   "id": "inv-strait",
+   "day": "2026-03-02",
+   "year_stated": true,
+   "commodities": [
+    "BREPUUS"
+   ],
+   "label": "Invented strait closure",
+   "importance": "major",
+   "quote": "An invented strait closed to tankers on March 2, 2026.",
+   "title": "Invented article 6",
+   "publisher": "U.S. Energy Information Administration (EIA), Today in Energy",
+   "url": "https://example.org/invented/inv-strait",
+   "passage_ref": "P906.2",
+   "published_on": "2026-03-05",
+   "available_on": "2026-03-05",
+   "collected_on": "2026-11-19",
+   "availability": "estimated",
+   "reasons": [
+    {
+     "series": "BREPUUS",
+     "edition": "2026-03",
+     "published_on": "2026-03-10",
+     "quote": "We raised our invented Brent forecast mainly because the invented strait closed.",
+     "url": "https://example.org/invented/report-2026-03#page=5"
+    }
+   ]
+  },
+  {
+   "id": "inv-reissue",
+   "day": "2026-04-08",
+   "year_stated": true,
+   "commodities": [
+    "BREPUUS"
+   ],
+   "label": "Invented export ban",
+   "importance": "significant",
+   "quote": "An invented export ban took effect on April 8, 2026.",
+   "title": "Invented article 7",
+   "publisher": "U.S. Energy Information Administration (EIA), Today in Energy",
+   "url": "https://example.org/invented/inv-reissue",
+   "passage_ref": "P907.2",
+   "published_on": "2026-04-10",
+   "available_on": "2026-04-10",
+   "collected_on": "2026-11-19",
+   "availability": "estimated",
+   "reasons": []
+  },
+  {
+   "id": "inv-later",
+   "day": "2026-05-01",
+   "year_stated": true,
+   "commodities": [
+    "BREPUUS"
+   ],
+   "label": "Invented ceasefire",
+   "importance": "significant",
+   "quote": "An invented ceasefire was agreed on May 1, 2026.",
+   "title": "Invented article 8",
+   "publisher": "U.S. Energy Information Administration (EIA), Today in Energy",
+   "url": "https://example.org/invented/inv-later",
+   "passage_ref": "P908.2",
+   "published_on": "2026-05-02",
+   "available_on": "2026-05-02",
+   "collected_on": "2026-11-19",
+   "availability": "estimated",
+   "reasons": []
+  }
+ ],
+ "withheld": null
+}
