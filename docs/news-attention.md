@@ -1,6 +1,6 @@
 # News attention: the GDELT trial
 
-[The GDELT Project](https://www.gdeltproject.org/) monitors online news worldwide. News attention is the share of its monitored articles that mention a topic. Before anything is built on it, a seven-night trial checks whether its free search answers reliably (`python -m scripts.news_attention`; on the server, [docs/aws.md](aws.md#news-attention-trial)).
+[The GDELT Project](https://www.gdeltproject.org/) monitors online news worldwide. News attention is the share of its monitored articles that mention a topic. A trial of its free search (`python -m scripts.news_attention`, [docs/aws.md](aws.md#news-attention-trial)) was refused almost every time, so the meter uses GDELT's daily files instead (decided by Karim on 2026-12-21). The search trial was switched off after its first night.
 
 Use is free with a citation and a link to the project ([terms](https://www.gdeltproject.org/about.html)). Only counts are requested, never article titles.
 
@@ -121,14 +121,8 @@ The plain gas label is too loose: it caught a water outage at a "gas and water d
 
 **Missing and suspect days.** In the 104 weeks to 13 December 2026, the only missing files are 14 June to 1 July 2025, so 4 weeks cannot be measured. No file was below 40% of the usual size for its weekday. Since 2013 there are two other short gaps, in January and March 2014. Proposed rule: a week counts only with all seven files, each read to its end and with at least 40% of the articles usual for its weekday. Otherwise the week is saved as missing with its reason, never as zero. Each week's share and percentile use only complete weeks, and the history notes how many were missing.
 
-**The server.** On the Mac a file took 3 to 13 seconds to count and peaked at 53 MB of memory, with at most one file (up to 44 MB) on disk. A week is 7 files and about 180 MB of download. The server is a t4g.small with 2 GB of memory, most of it taken by the site. Its processor is burstable and slower, so a week might take a few minutes. That is an estimate: a three-file test on the server, in its own 192 MB container, is prepared but has not run.
+**The server.** On the Mac a file took 3 to 13 seconds to count and peaked at 53 MB of memory, with at most one file (up to 44 MB) on disk. A week is 7 files and about 180 MB of download. The server is a t4g.small with 2 GB of memory, most of it taken by the site. On 21 December at 20:15 UTC, three files (9, 13 and 16 December) were downloaded and counted on the server one after another, in a container of their own limited to 192 MB. All three succeeded. Each took 1.6 to 3.4 s to download and 0.7 to 1.4 s to count. The peak was 33 MB, and the counts matched the Mac's exactly. That count did not group stories, which took about twice the memory on the Mac. Before the test the server had only 163 MB of memory available beside the site, so the weekly step should run in a small container of its own, as this one did, and away from the nightly run.
 
-## Recommendation
+## Decision (Karim, 2026-12-21)
 
-1. **Run the seven nights.** They are free, the server's address may be treated differently, and the overlapping windows show whether past figures repeat.
-2. **Do not plan a backfill through the search.** It refused almost everything, and its reach could not be confirmed.
-3. **Prefer the daily files even if the trial passes.** They hold about ten times the articles, are fixed files rather than answers that may be refused, and give two years at once. The trial still shows how steady the search's answers are.
-4. **Count stories, not articles, as a share of all stories**, over whole weeks only. Use `ECON_OILPRICE` for oil, and for gas `ENV_NATURALGAS` together with an oil and gas market theme. Leave out `ENV_OIL` (too broad) and `ECON_NATGASPRICE` alone (too few).
-5. **Describe the figure as news that mentions oil prices or natural gas**, not news about them.
-
-Nothing collects news attention permanently yet.
+The daily files are the source. The search trial is off. Version 1 counts each story once, gives the week's attention as a percentage of all unique stories, shows missing weeks as unavailable, and checks historical spikes against known energy events. It says plainly that it measures news that mentions oil prices or natural gas, and that the gas measure is only about 60% relevant. Machine-learning classification is a separate investigation after launch. Nothing collects news attention permanently until Karim says yes.
