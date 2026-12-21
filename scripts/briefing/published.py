@@ -15,8 +15,9 @@ it ended (`publish_night`). Private drafts and trials stay in the briefing store
 nothing here copies from.
 
 The public folder's copy is written again from the store by every publish (`write_public`, from
-scripts.deploy.publish), and holds nothing while publishing is off: an empty list, and no briefing at any address, which
-then answers as a day that never had one.
+scripts.deploy.publish). It holds every published briefing whether publishing is on or off: turning it off stops new
+briefings and leaves those published as they are (taking one down is a withdrawal). Until one is published it holds an
+empty list, and every day's address answers as a day that never had one.
 """
 
 from contextlib import closing
@@ -106,7 +107,7 @@ def item_of(number, item, by_id):
 def briefing_of(draft, listing, archive, *, published_at, registry=REGISTRY):
     """The briefing a drafted night publishes, holding its own quotes, links and document copies. The development each
     pick named is the picking model's own words, never checked, so it is not kept."""
-    by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing[part]}
+    by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing.get(part, ())}
     return {"format": FORMAT, "date": draft["day"], "cutoff": draft["cutoff"], "published_at": published_at,
             "version": 1, "history": [], "night": draft["version"], "model": draft["model"],
             "prompts": draft["prompts"], "spend": draft["spend"],
@@ -180,10 +181,9 @@ def listed(record):
 
 
 def write_public(root, public):
-    """Write the public copy from the store: every briefing while publishing is on, none while it is off. Each file is
-    replaced in one step, the list after the briefings it names and before those it no longer names are deleted, so a
+    """Write the public copy from the store, every published briefing. Each file is replaced in one step, the list after the briefings it names and before those it no longer names are deleted, so a
     page never finds a listed briefing missing. The caller holds the publish lock."""
-    briefings = stored(root) if publishing.is_on(root) else []
+    briefings = stored(root)
     folder = Path(public) / STORE
     folder.mkdir(parents=True, exist_ok=True)
     wanted = {f"{record['date']}.json": public_copy(record) for record in briefings}

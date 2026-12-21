@@ -11,6 +11,9 @@ series status lists them; the decision stays beside the bundles and holds for wh
 headlines on|off ID --root DIR --public DIR has the next nightly run read another outlet's headlines for the topic
 pages, or takes them down at once (put on again, those of the last three days are back at once); headlines status
 lists the outlets. None is on until switched on.
+briefings on|off|status --root DIR --public DIR publishes the briefings of the nights after it, or keeps them as private
+trials on the dashboard (scripts/briefing/publishing.py); briefings already published stay either way, and a trial made
+while it was off is never published. Off until switched on.
 The store is a folder for now; the private S3 bucket comes later. Nothing here calls a paid API, but
 Chroma rebuilds the collection's embedding function from its saved settings, which reads OPENAI_API_KEY.
 """
@@ -25,6 +28,7 @@ from time import perf_counter
 import chromadb
 from dotenv import load_dotenv
 
+from scripts.briefing import published, publishing as briefing_publishing
 from scripts.headlines import strip
 from scripts.ingestion.storage import ROOT
 from scripts.sources.permissions import permissions, switch as switch_series
@@ -61,9 +65,11 @@ def main(argv=None):
     headlines = actions.add_parser("headlines", help="Show or take down another outlet's headlines")
     headlines.add_argument("state", choices=("off", "on", "status"))
     headlines.add_argument("ids", nargs="*", metavar="ID", help="Outlet IDs, as `headlines status` lists them")
-    for action in (install, switch, rollback, status, prune, to_public, series, headlines):
+    briefings = actions.add_parser("briefings", help="Publish the next nights' briefings, or keep them as private trials")
+    briefings.add_argument("state", choices=("off", "on", "status"))
+    for action in (install, switch, rollback, status, prune, to_public, series, headlines, briefings):
         action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
-    for action in (install, switch, rollback, to_public, series, headlines):
+    for action in (install, switch, rollback, to_public, series, headlines, briefings):
         action.add_argument("--public", type=Path,
                             help="Folder the web server hands out (default: RAG_API_PUBLIC_DIR)")
     for action in (pack, install, switch, rollback, to_public, series, headlines):
@@ -80,6 +86,9 @@ def main(argv=None):
         return
     if args.action == "headlines":
         change_headlines(parser, args, public)
+        return
+    if args.action == "briefings":
+        change_briefings(parser, args, public)
         return
     if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
         parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")
@@ -144,6 +153,23 @@ def change_headlines(parser, args, public):
     on = strip.switched_on(args.root)
     for each in outlets.values():
         print(f"{each.id:<22}{'on' if each.id in on else 'off':<13}{each.outlet}")
+
+
+def change_briefings(parser, args, public):
+    """Save the publishing setting and write the public copy again; neither a deploy nor a restart is needed."""
+    if args.state != "status":
+        if not public:
+            parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
+        try:
+            with publish_lock(args.root):
+                briefing_publishing.switch(args.root, on=args.state == "on")
+                published.write_public(args.root, public)
+        except OSError as error:
+            parser.exit(1, f"Not finished: {error}. Run this again.\n")
+    on = briefing_publishing.is_on(args.root)
+    print("Publishing briefings is on: the nights from now on publish their briefing. Trials made before stay private."
+          if on else "Publishing briefings is off: nights make private trials for the dashboard. Briefings already "
+                     "published stay as they are.")
 
 
 def change_series(parser, args, public):

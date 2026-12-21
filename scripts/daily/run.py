@@ -203,6 +203,7 @@ class Steps:
         # Until the briefing step has run to its end, the pages say tonight's briefing failed: a run stopped before it
         # made none.
         self.briefing_failed = True
+        self.briefing_held = False
 
     @property
     def corpus(self):
@@ -447,11 +448,13 @@ class Steps:
 
     def publish_briefing(self, detail):
         """Publish tonight's draft if publishing is on, and say how the night went for the pages' briefing section:
-        updated when a briefing was published, failed when the night failed, was capped or had no models to call, and
-        otherwise nothing new (the list was quiet, or nothing picked was left after checking). Returns a problem."""
+        updated when a briefing was published, failed when the night failed or was capped, held when it had no models to
+        call (and whenever publishing is off: write_status), and otherwise nothing new (the list was quiet, or nothing
+        picked was left after checking). Returns a problem."""
         from scripts.briefing import published  # with the step's other briefing imports
         made = detail.get("briefing") or {}
-        self.briefing_failed = made.get("state") in ("failed", "capped") or bool(detail.get("next"))
+        self.briefing_failed = made.get("state") in ("failed", "capped")
+        self.briefing_held = bool(detail.get("next"))  # no briefing models are switched on
         root = self.paths.bundle_root
         try:
             if made.get("state") == published.DRAFTED:
@@ -652,7 +655,8 @@ def write_status(steps, record):
         sections.write_status(steps.paths.public, served, added=steps.added, checked_at=steps.checked_at,
                               published=published, changed=steps.changed,
                               not_rebuilt=steps.not_rebuilt | ({"briefing"} if steps.briefing_failed else set()),
-                              left_out=set() if briefing_publishing.is_on(steps.paths.bundle_root) else {"briefing"})
+                              held={"briefing"} if steps.briefing_held
+                              or not briefing_publishing.is_on(steps.paths.bundle_root) else set())
     except Exception as error:
         record["notice"] = f"The pages' status file was not written ({type(error).__name__}: {error})."
 

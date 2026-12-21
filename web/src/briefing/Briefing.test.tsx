@@ -15,7 +15,8 @@ const status = (state: string, checked_at: string) =>
   ({ format: "section-status/1", sections: { briefing: { state, checked_at, changed_at: null } } });
 const NOW = new Date().toISOString();
 
-/** The site with publishing on (the briefings listed and served) or off (an empty list and no day's file). */
+/** The site with briefings published (listed and served) or with none ever published (an empty list, no day's file).
+ * Turning publishing off later leaves the published ones, so `on: false` is the state before the first. */
 function serve({ on = true, run = status("updated", NOW) as object | null } = {}) {
   const request = vi.fn(async (url: string) => {
     if (url === "/api/briefings/index.json") return Response.json({ format: "briefings/1", briefings: on ? LIST : [] });
@@ -39,7 +40,7 @@ async function listRead(request: ReturnType<typeof serve>) {
 
 const briefingRegion = (name: RegExp | string = /energy briefing/i) => screen.findByRole("region", { name });
 
-test("with publishing off, Home and the topic pages show no briefing, the list is empty, and a briefing's address reads as a day that never had one", async () => {
+test("while none has been published, Home and the topic pages show no briefing, the list is empty, and a briefing's address reads as a day that never had one", async () => {
   const request = serve({ on: false });
   const home = render(<Site path="/" />);
   await screen.findByRole("heading", { level: 1 });
@@ -108,6 +109,8 @@ test("a topic page shows only the items about it, from the newest briefing that 
 test.each([
   ["nothing_new", NOW, /^Sources were checked on .* and nothing important was new\. This is the last briefing, from 8 April 2026\.$/],
   ["failed", NOW, /^The last update of the briefing failed\. This is the last briefing, from 8 April 2026\.$/],
+  // Held on purpose (publishing off, or no models switched on): neither "failed" nor "nothing important was new".
+  ["held", NOW, /^No new briefing was written on \d+ \w+ \d{4}\. This is the last briefing, from 8 April 2026\.$/],
   ["updated", new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
     /^The briefing is late: its sources have not been checked for more than 36 hours\. This is the last briefing, from 8 April 2026\.$/],
 ])("on a %s night the last real briefing stays, with its day and the right notice", async (state, checked, said) => {

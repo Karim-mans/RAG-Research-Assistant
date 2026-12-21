@@ -286,6 +286,22 @@ class HeadlinesTests(SiteTest):
         self.assertEqual(self.log(), [])
 
 
+class BriefingsTests(SiteTest):
+    """`site.sh briefings on|off|status`: the series command's script, for the briefing's publishing setting."""
+
+    def test_one_command_switches_publishing_and_restarts_nothing(self):
+        result = self.site("briefings", "on")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (sent,) = self.log()
+        self.assertIn("bash /opt/rag/server/series.sh briefings on", sent)
+
+    def test_anything_but_one_state_is_refused_before_it_reaches_the_server(self):
+        for arguments in ((), ("of",), ("on", "now"), ("on; reboot",)):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.site("briefings", *arguments).returncode, 2)
+        self.assertEqual(self.log(), [])
+
+
 class SiteFilesTests(unittest.TestCase):
     def test_everything_the_images_copy_counts_as_a_change_to_the_site(self):
         # A path copied into an image but missing from SITE_FILES would be changed without a deploy.

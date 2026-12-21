@@ -25,6 +25,9 @@
 #   deploy/aws/site.sh headlines on|off|status [ID...]
 #                                      have the next nightly run read another outlet's headlines for the topic pages, take
 #                                      them down at once, or list the outlets with their IDs. None is on to begin with
+#   deploy/aws/site.sh briefings on|off|status
+#                                      publish the briefing of each night from now on, or keep them as private trials
+#                                      on the dashboard; published ones stay either way. Off to begin with
 #   deploy/aws/site.sh series off|on|status [ID...]
 #                                      take data series off every page at once, put them back, or list them with their
 #                                      IDs; nothing restarts, and the decision holds until it is changed here
@@ -422,6 +425,11 @@ headlines() {  # headlines on|off|status [ID...]: the same script, for the outle
   on_server "Headlines $*" "bash /opt/rag/server/series.sh headlines $*"
 }
 
+briefings() {  # briefings on|off|status: the same script, for the publishing setting of the daily briefing
+  [[ $# -eq 1 && "$1" =~ ^(off|on|status)$ ]] || { echo "Usage: site.sh briefings on|off|status" >&2; exit 2; }
+  on_server "Briefings $1" "bash /opt/rag/server/series.sh briefings $1"
+}
+
 news_trial() {  # news_trial [plan|report]: neither asks GDELT anything.
   [[ "${1:-report}" =~ ^(plan|report)$ ]] || { echo "Choose plan or report." >&2; exit 2; }
   on_server "News-attention trial" "bash /opt/rag/server/news-trial.sh ${1:-report}"
@@ -446,6 +454,7 @@ case "${1:-}" in
   daily-test-failure) load_outputs; daily_test_failure ;;
   series) load_outputs; shift; series "$@" ;;
   headlines) load_outputs; shift; headlines "$@" ;;
+  briefings) load_outputs; shift; briefings "$@" ;;
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;

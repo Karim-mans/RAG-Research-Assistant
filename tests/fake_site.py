@@ -103,7 +103,7 @@ def nightly_status(bundles, public, *, checked_at=None, not_rebuilt=frozenset(),
     """The status file as a good run that has just ended leaves it, the briefing left out while publishing is off."""
     write_status(public, bundles / "current" / FORECASTS, added={source: {} for source in DAILY_SOURCES},
                  checked_at=checked_at or timestamp(), published=True, changed=set(changed), not_rebuilt=not_rebuilt,
-                 left_out=set() if publishing.is_on(bundles) else {"briefing"})
+                 held=set() if publishing.is_on(bundles) else {"briefing"})
 
 
 def store_briefings(bundles):

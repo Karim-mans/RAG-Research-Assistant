@@ -772,7 +772,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return {"status": "ok", "index": index.name}
 
     add_dashboard(app, settings.event_store, settings.dashboard_password, store,
-                  spend_against_cap=lambda: spend_cap.against_cap(today()), archive=settings.archive)
+                  spend_against_cap=lambda: spend_cap.against_cap(today()), archive=settings.archive,
+                  bundle_root=settings.bundle_root)
     app.router.routes.append(Route("/mcp", endpoint=mcp_endpoint))
     return app
 
