@@ -3,6 +3,7 @@
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -81,10 +82,46 @@ def keyword_index_destination(path, corpus):
                 shutil.rmtree(root / previous, ignore_errors=True)
 
 
-def build_keyword_index(path, corpus_file):
+# How a generation is built. Saved in it, so an unchanged corpus is rebuilt anyway after this changes.
+RECIPE = "recipe.json"
+
+
+def _recipe():
+    return json.dumps({"bm25s": bm25s.__version__, "method": "lucene", "tokens": TOKEN_OPTIONS}, sort_keys=True)
+
+
+def _corpus_digest(db):
+    """A digest of everything a generation's catalog copies from the corpus: its tables' definitions and rows."""
+    digest = hashlib.sha256()
+    for (sql,) in db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name"):
+        digest.update(sql.encode() + b"\0")
+    for table, order in (("passages", "position"), ("releases", "snapshot_id")):
+        for row in db.execute(f"SELECT * FROM {table} ORDER BY {order}"):
+            digest.update(json.dumps(row, ensure_ascii=False).encode() + b"\n")
+    return digest.hexdigest()
+
+
+def is_current(path, corpus):
+    """Whether the current generation was built, by this recipe, from exactly this corpus (an open connection)."""
+    if not path.exists():
+        return False
+    try:
+        with open_catalog(path) as (directory, catalog):
+            recipe = directory / RECIPE
+            return (recipe.is_file() and recipe.read_text() == _recipe()
+                    and _corpus_digest(catalog) == _corpus_digest(corpus))
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def build_keyword_index(path, corpus_file, unless_unchanged=False):
+    """Build a new generation from the corpus; with unless_unchanged, keep the current one if it was built from the
+    same corpus by the same recipe. Returns the number of passages."""
     with closing(open_corpus(corpus_file)) as corpus:
         corpus.execute("BEGIN")
         count = corpus.execute("SELECT COUNT(*) FROM passages").fetchone()[0]
+        if unless_unchanged and is_current(path, corpus):
+            return count
         texts = (row[0] for row in corpus.execute("SELECT text FROM passages ORDER BY position"))
         tokens = bm25s.tokenize(texts, return_ids=True, **TOKEN_OPTIONS)
         with keyword_index_destination(path, corpus) as directory:
@@ -92,6 +129,7 @@ def build_keyword_index(path, corpus_file):
                 retriever = bm25s.BM25(method="lucene", csc_backend="auto")
                 retriever.index(tokens, show_progress=False)
                 retriever.save(directory, show_progress=False)
+            (directory / RECIPE).write_text(_recipe())
     return count
 
 
