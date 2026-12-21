@@ -164,7 +164,7 @@ uv run python -m evals.assistant.investigations --archive PATH --case brent-horm
 
 ## The daily briefing's test days
 
-The daily briefing is judged on 20 past days chosen before it first ran ([`evals/briefing/`](../evals/briefing/)): 12 development days in `development.json`, which changes are made on, and eight held-out days in `held_out.json`, run once when the design is fixed. Each day has a cutoff and a list of entries.
+The daily briefing is judged on 20 past days chosen before it first ran ([`evals/briefing/`](../evals/briefing/)): 12 development days in `development.json`, which changes are made on, and eight held-out days in `held_out.json`, run once when the design is fixed. The held-out days come after the answer model's knowledge cutoff, with a month's gap, so the model cannot know their news. Eight earlier held-out days, from before that cutoff, are kept in `older.json`: they are scored and reported on their own with the warning that the model may know them, and never mixed into the main score. They follow the rules for a single day and share no day with the other lists, but count for none of the rules about the 20. Each day has a cutoff and a list of entries.
 
 - **Entries** are `required` or optional. An optional entry earns nothing and costs nothing. Each says why it matters, where it was published, whether that is official or secondary reporting, whether the archive holds it, and the availability level of its evidence at the cutoff (`confirmed`, `estimated` or `unknown`).
 - **Facts** are what a briefing must get right about an entry, each with its own quotes, so a right story with a missing detail can be told from a wrong one. A figure the source writes another way has its `reading` explained. One briefing item may cover the facts of several entries. An entry's `grading` says which other wordings are right and what is wrong.
@@ -176,7 +176,7 @@ The daily briefing is judged on 20 past days chosen before it first ran ([`evals
 
 Coverage is reported over three groups together ([`coverage.py`](../evals/briefing/coverage.py)): every required entry (overall), those the archive holds (archive), and those from the sources the nightly run collects today (production). The archive holds Clean Energy Wire and the US inflation releases, which the nightly run does not collect, so archive coverage alone would overstate what visitors get.
 
-The held-out lists stay out of development. The everyday check verifies the held-out file's fingerprint without parsing or showing its contents. Recording a version checks both lists, and names a held-out day only by its number. Do not open the file while changing the briefing.
+The held-out and older lists stay out of development. The everyday check verifies their fingerprints without parsing or showing their contents. Recording a version checks every list, and names a held-out or older day only by its number. Do not open those files while changing the briefing.
 
 ```sh
 uv run python -m evals.briefing
@@ -184,7 +184,7 @@ uv run python -m evals.briefing --record "What changed and why"
 uv run python -m evals.briefing --approve development NAME
 ```
 
-The command only reads the archive and is free. On its own it checks the development days and that neither file changed since its version. `--record` checks both files in full: the split, every quote against the copy of the document that was available on the day, the dates and the availability levels. Quotes from pages outside the archive were copied by hand on their `checked_on` date and are not checked again. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked one list by hand, `development` or `held_out`. A list keeps its approval until it changes. The paid run that scores the briefing must refuse a list nobody has checked.
+The command only reads the archive and is free. On its own it checks the development days and that no file changed since its version. `--record` checks every file in full: the split, every quote against the copy of the document that was available on the day, the dates and the availability levels. Quotes from pages outside the archive were copied by hand on their `checked_on` date and are not checked again. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked one list by hand, `development`, `held_out` or `older`. A list keeps its approval until it changes. The paid run that scores the briefing must refuse a list nobody has checked.
 
 ## Run the quality gate
 

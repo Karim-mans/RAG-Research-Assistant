@@ -1,8 +1,10 @@
-"""The 20 past days the daily briefing is judged on, frozen before it ever ran.
+"""The 20 past days the daily briefing is judged on, frozen before it ever ran, and eight older ones kept apart.
 
 `development.json` holds the 12 days changes are made on, `held_out.json` the eight that are run once the design is
-fixed. `versions.json` holds every version of the two files with its fingerprint, so a changed list is noticed and a
-result can name the lists it was scored on. Each part loads on its own: development never opens the held-out lists.
+fixed. `older.json` holds eight earlier held-out days from before the answer model's knowledge cutoff: they are scored
+and reported on their own, never in the main score, because the model may remember their news. `versions.json` holds
+every version of the files with its fingerprint, so a changed list is noticed and a result can name the lists it was
+scored on. Each part loads on its own: development never opens the held-out or older lists.
 """
 
 from datetime import datetime, timezone
@@ -11,8 +13,8 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEVELOPMENT, HELD_OUT = "development.json", "held_out.json"
-PARTS = {"development": DEVELOPMENT, "held_out": HELD_OUT}
+DEVELOPMENT, HELD_OUT, OLDER = "development.json", "held_out.json", "older.json"
+PARTS = {"development": DEVELOPMENT, "held_out": HELD_OUT, "older": OLDER}
 VERSIONS = "versions.json"
 
 
@@ -31,8 +33,14 @@ def load_held_out(folder=HERE):
     return _load(HELD_OUT, folder)
 
 
+def load_older(folder=HERE):
+    """The eight older days and their version, for a pass reported apart from the main score: the model may know
+    their news."""
+    return _load(OLDER, folder)
+
+
 def read_days(folder=HERE):
-    """Both lists as they are, recorded or not, for checking them before a version is recorded."""
+    """Every list as it is, recorded or not, for checking them before a version is recorded."""
     return {part: json.loads((folder / name).read_bytes())["days"]
             for part, name in PARTS.items()}
 
@@ -45,15 +53,15 @@ def changed_files(folder=HERE):
     """The names of the files that differ from the current version. Their contents are hashed, never parsed or shown."""
     recorded = current_version(folder)["files"]
     return [name for name in PARTS.values()
-            if not (folder / name).exists() or _digest((folder / name).read_bytes()) != recorded[name]]
+            if not (folder / name).exists() or _digest((folder / name).read_bytes()) != recorded.get(name)]
 
 
 def record_version(note, folder=HERE):
-    """Add the two files as they are now as the next version. A list that did not change keeps its approval."""
+    """Add the files as they are now as the next version. A list that did not change keeps its approval."""
     versions = _versions(folder) if (folder / VERSIONS).exists() else []
     files = {name: _digest((folder / name).read_bytes()) for name in PARTS.values()}
     last = versions[-1] if versions else {"files": {}}
-    checked = {part: last["checked"][part] if last["files"].get(name) == files[name] else None
+    checked = {part: last["checked"].get(part) if last["files"].get(name) == files[name] else None
                for part, name in PARTS.items()}
     versions.append({"version": len(versions) + 1, "recorded_on": _today(), "note": note, "files": files,
                      "fingerprint": _digest("".join(files.values()).encode()),
@@ -82,7 +90,7 @@ def _save(versions, folder):
 
 def _load(name, folder):
     version, content = current_version(folder), (folder / name).read_bytes()
-    if _digest(content) != version["files"][name]:
+    if _digest(content) != version["files"].get(name):
         raise ReferenceChanged(f"{name} differs from version {version['version']} of the test days. Undo the change, "
                                "or record it as a new version.")
     return json.loads(content)["days"], version

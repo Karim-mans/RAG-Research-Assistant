@@ -15,7 +15,8 @@ from evals.briefing.checks import check_days, check_split
 from evals.briefing.coverage import coverage_groups
 from evals.briefing.models import shape_problems
 from evals.briefing.reference import (
-    ReferenceChanged, approve, changed_files, current_version, load_development, load_held_out, record_version)
+    ReferenceChanged, approve, changed_files, current_version, load_development, load_held_out, load_older,
+    record_version)
 from scripts.ingestion.storage import prepare_database, store_article
 
 
@@ -28,6 +29,7 @@ class FrozenFilesTests(unittest.TestCase):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.write("development", {"cutoff": "2026-03-02"})
         self.write("held_out", {"cutoff": "2026-03-09"})
+        self.write("older", {"cutoff": "2025-03-09"})
         record_version("First lists", folder=self.folder)
 
     def write(self, part, *days):
@@ -55,6 +57,26 @@ class FrozenFilesTests(unittest.TestCase):
             load_held_out(self.folder)
         self.assertNotIn("2026-03-10", str(refused.exception))
 
+    def test_the_older_days_load_on_their_own_with_the_same_version(self):
+        (self.folder / "held_out.json").unlink()
+        days, version = load_older(self.folder)
+        self.assertEqual(([day["cutoff"] for day in days], version["version"]), (["2025-03-09"], 1))
+
+    def test_a_changed_older_list_is_refused_and_named(self):
+        self.write("older", {"cutoff": "2025-03-10"})
+        self.assertEqual(changed_files(self.folder), ["older.json"])
+        with self.assertRaisesRegex(ReferenceChanged, "older.json"):
+            load_older(self.folder)
+
+    def test_a_list_added_after_a_version_counts_as_changed_until_recorded(self):
+        versions = json.loads((self.folder / "versions.json").read_text())
+        for version in versions:
+            del version["files"]["older.json"], version["checked"]["older"]
+        (self.folder / "versions.json").write_text(json.dumps(versions))
+        self.assertEqual(changed_files(self.folder), ["older.json"])
+        self.assertIsNone(record_version("Older days kept apart", folder=self.folder)["checked"]["older"])
+        self.assertEqual(changed_files(self.folder), [])
+
     def test_a_correction_is_a_new_version_and_the_earlier_one_stays(self):
         first = current_version(self.folder)
         self.write("development", {"cutoff": "2026-03-03"})
@@ -65,7 +87,8 @@ class FrozenFilesTests(unittest.TestCase):
         self.assertEqual(load_development(self.folder)[0], [{"cutoff": "2026-03-03"}])
 
     def test_each_list_is_approved_on_its_own_and_only_as_recorded(self):
-        self.assertEqual(current_version(self.folder)["checked"], {"development": None, "held_out": None})
+        self.assertEqual(current_version(self.folder)["checked"],
+                         {"development": None, "held_out": None, "older": None})
         self.write("development", {"cutoff": "2026-03-03"})
         with self.assertRaises(ReferenceChanged):
             approve("development", "Karim", folder=self.folder)
@@ -229,22 +252,29 @@ OUTCOMES = [{"response": "Reports the figure as published.", "grade": "pass"},
             {"response": "Mentions the later correction.", "grade": "leak"}]
 
 
-def a_split():
-    """12 and eight invented days that satisfy every rule."""
+def invented_part(month, busy, quiet):
+    """Invented days of one month: `busy` ones of the news kinds in turn, the first crowded, then `quiet` quiet ones."""
     kinds = ["supply_shock", "forecast_change", "storage_surprise", "rate_decision", "inflation_surprise"]
     topics = ["oil", "gas", "electricity", "renewables", "inflation_and_rates"]
+    days = []
+    for n in range(busy):
+        items = [{**an_item(), "id": f"{month}-{n}-{m}", "topic": topics[(n + m) % 5]} for m in range(3)]
+        days.append(a_day(f"2026-{month}-{n + 1:02}", [kinds[n % 5], *(["crowded"] if n == 0 else [])], items))
+    days += [a_day(f"2026-{month}-{n + 20}", ["quiet"], [], quiet_test=("empty", "restraint")[n % 2])
+             for n in range(quiet)]
+    days[0]["source_corrections"] = [{"entry": f"{month}-0-0", "what": "It was wrong.", "document_id": "eia_news:2",
+                                       "corrected_on": "2026-09-01", "quote": QUOTE, "outcomes": OUTCOMES}]
+    return days
 
-    def part(month, busy, quiet):
-        days = []
-        for n in range(busy):
-            items = [{**an_item(), "id": f"{month}-{n}-{m}", "topic": topics[(n + m) % 5]} for m in range(3)]
-            days.append(a_day(f"2026-{month}-{n + 1:02}", [kinds[n % 5], *(["crowded"] if n == 0 else [])], items))
-        days += [a_day(f"2026-{month}-{n + 20}", ["quiet"], [], quiet_test=("empty", "restraint")[n % 2])
-                 for n in range(quiet)]
-        days[0]["source_corrections"] = [{"entry": f"{month}-0-0", "what": "It was wrong.", "document_id": "eia_news:2",
-                                           "corrected_on": "2026-09-01", "quote": QUOTE, "outcomes": OUTCOMES}]
-        return days
-    return part("06", 9, 3), part("07", 6, 2)
+
+def a_split():
+    """12 and eight invented days that satisfy every rule."""
+    return invented_part("06", 9, 3), invented_part("07", 6, 2)
+
+
+def older_days():
+    """Eight invented older days."""
+    return invented_part("05", 6, 2)
 
 
 class SplitTests(unittest.TestCase):
@@ -287,6 +317,28 @@ class SplitTests(unittest.TestCase):
                 day["kinds"] = [kind for kind in day["kinds"] if kind != "rate_decision"] or ["supply_shock"]
         self.assertEqual(self.problems(no_rates), ["no day is a rate_decision"])
         self.assertEqual(self.problems(lambda development, held_out: development[1].update(kinds=["ordinary"])), [])
+
+    def test_the_older_days_keep_their_size_and_share_no_day(self):
+        development, held_out = a_split()
+        self.assertEqual(check_split(development, held_out, older_days()), [])
+        self.assertEqual(check_split(development, held_out, older_days()[:7]), ["older has 7 days, not 8"])
+        shared = older_days()
+        shared[0]["cutoff"] = held_out[0]["cutoff"]
+        self.assertEqual(check_split(development, held_out, shared), ["a day appears twice"])
+
+    def test_the_older_days_count_for_no_rule_about_the_twenty(self):
+        development, held_out = a_split()
+        del held_out[0]["source_corrections"]
+        for day in development + held_out:
+            day["kinds"] = [kind for kind in day["kinds"] if kind != "rate_decision"] or ["supply_shock"]
+        self.assertEqual(check_split(development, held_out, older_days()), [
+            "no day is a rate_decision", "fewer than 2 days have a source corrected later"])
+
+    def test_each_older_day_follows_the_rules_for_a_day(self):
+        older = older_days()
+        older[1]["items"] = []
+        self.assertEqual(check_split(*a_split(), older),
+                         ["older day 2: a day that is not quiet lists 1 to 5 entries, not 0"])
 
     def test_at_least_two_days_had_a_source_corrected_later(self):
         self.assertEqual(self.problems(lambda development, held_out: held_out[0].pop("source_corrections")),
@@ -421,7 +473,7 @@ class CommandTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.archive = self.folder / "archive.sqlite3"
-        self.parts = dict(zip(("development", "held_out"), a_split()))
+        self.parts = dict(zip(("development", "held_out", "older"), (*a_split(), older_days())))
         with closing(sqlite3.connect(self.archive)) as db:
             prepare_database(db)
             for day in (day for days in self.parts.values() for day in days if day.get("quiet_test") != "empty"):
@@ -475,10 +527,16 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(current_version(self.folder)["version"], 1)
         self.assertIsNone(current_version(self.folder)["checked"]["development"])
 
+    def test_the_older_days_are_counted_apart_with_a_warning(self):
+        printed = self.run_command("--record", "First lists")[1]
+        self.assertIn("older: 18 required entries, 18 held by the archive, 18 from sources collected nightly "
+                      "(reported apart: the model may know these days' news)", printed)
+
     def test_one_list_is_approved_by_name(self):
         self.run_command("--record", "First lists")
         printed = self.run_command("--approve", "development", "Karim")[1]
-        self.assertIn("development checked by Karim, held_out not checked by anyone yet", printed)
+        self.assertIn("development checked by Karim, held_out not checked by anyone yet, older not checked by anyone "
+                      "yet", printed)
 
     def test_a_list_changed_since_its_version_is_reported(self):
         self.run_command("--record", "First lists")

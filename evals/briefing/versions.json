@@ -63,5 +63,24 @@
       },
       "held_out": null
     }
+  },
+  {
+    "version": 5,
+    "recorded_on": "2026-12-21",
+    "note": "Eight new held-out days from after the model's knowledge cutoff; the earlier eight kept apart as older days",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "8c6e6b2cf683a8815b55475816b9cf03fb4538325f80ef03250c1c9f7dd0dbd1",
+      "older.json": "2e070007e1997614eadd7193dede43f1d0c2a538bc95db66afe409741b0c010b"
+    },
+    "fingerprint": "4373b2ce6dcb5f9d05ab994a01ca19fcf451de60c342bba4ce56af9966901bd1",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
   }
 ]

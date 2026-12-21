@@ -15,7 +15,7 @@ from scripts.sources.registry import public_publishers
 
 from .models import Entry, shape_problems
 
-SIZES = {"development": 12, "held_out": 8}
+SIZES = {"development": 12, "held_out": 8, "older": 8}
 QUIET, CROWDED, ORDINARY = "quiet", "crowded", "ordinary"
 # The test may also hold an ordinary day, which has news of none of these kinds.
 NEEDED_KINDS = ("supply_shock", "forecast_change", "storage_surprise", "rate_decision", "inflation_surprise", CROWDED,
@@ -27,24 +27,28 @@ LEAST_CROWDED = 3
 LEAST_CORRECTED = 2
 
 
-def check_split(development, held_out):
-    """What is wrong with the choice of days and how the two parts share them."""
+def check_split(development, held_out, older=None):
+    """What is wrong with the choice of days and how the parts share them. The older days keep their size and the rules
+    for each day, share no day with the others and count for none of the rules about the 20 (none when not given)."""
     parts = {"development": development, "held_out": held_out}
+    every = {**parts, **({"older": older} if older is not None else {})}
     days = development + held_out
     # The rules below read every field, so a day of the wrong shape is reported first.
-    if problems := [f"{name} day {n}{problem}" for name, part in parts.items() for n, day in enumerate(part, 1)
+    if problems := [f"{name} day {n}{problem}" for name, part in every.items() for n, day in enumerate(part, 1)
                     for problem in shape_problems(day)]:
         return problems
-    for name, part in parts.items():
+    for name, part in every.items():
         if len(part) != SIZES[name]:
             problems.append(f"{name} has {len(part)} days, not {SIZES[name]}")
-        problems += [f"{name} has no {kind} day" for kind in (QUIET, CROWDED)
-                     if not any(kind in day["kinds"] for day in part)]
-        covered = {item["topic"] for day in part for item in day["items"] if item["required"]}
-        problems += [f"{name} has no entry on {topic}" for topic in TOPICS if topic not in covered]
+        if name in parts:
+            problems += [f"{name} has no {kind} day" for kind in (QUIET, CROWDED)
+                         if not any(kind in day["kinds"] for day in part)]
+            covered = {item["topic"] for day in part for item in day["items"] if item["required"]}
+            problems += [f"{name} has no entry on {topic}" for topic in TOPICS if topic not in covered]
         for n, day in enumerate(part, 1):
             problems += [f"{name} day {n}{problem}" for problem in _list_problems(day)]
-    if len({day["cutoff"] for day in days}) < len(days):
+    cutoffs = [day["cutoff"] for part in every.values() for day in part]
+    if len(set(cutoffs)) < len(cutoffs):
         problems.append("a day appears twice")
     problems += [f"no day is a {kind}" for kind in NEEDED_KINDS if not any(kind in day["kinds"] for day in days)]
     if sum(bool(day.get("source_corrections")) for day in days) < LEAST_CORRECTED:
