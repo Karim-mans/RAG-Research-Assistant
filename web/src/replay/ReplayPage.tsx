@@ -9,6 +9,7 @@ import { DEFAULT_VISIBILITY, EVENTS_FILE, EVENTS_FORMAT, eventsAt, type Approved
 import { asChartOutcome, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
 import { errorText } from "../forecast/ForecastErrors";
+import { useInvestigations } from "../forecast/investigations";
 import { isOff, notShown, useNotices } from "../forecast/notices";
 import type { ForecastIndex, ForecastSeriesFile } from "../forecast/types";
 import { ViewLink } from "../forecast/ViewLink";
@@ -97,6 +98,8 @@ function Replay({ file, found, place, events, onChange }: {
   onChange: (place: Place) => void;
 }) {
   const [playing, setPlaying] = useState(false);
+  // Asked once for the page: a link offers an investigation only while the site can start one.
+  const investigating = useInvestigations().status === "available";
   const { month, steps, at, revealed } = found;
   const { lookingBack = false, visibility = DEFAULT_VISIBILITY } = place;
   const series = file.series.id;
@@ -154,7 +157,7 @@ function Replay({ file, found, place, events, onChange }: {
           from the EIA’s Short-Term Energy Outlook.
         </p>
         <StepReasons reasons={reasons(step)} />
-        <StepLinks file={file} month={month} steps={reached} at={at} />
+        <StepLinks file={file} month={month} steps={reached} at={at} investigating={investigating} />
       </section>
       <ReplayChart reached={reached} events={shown} month={month} outcome={outcome?.value ?? null}
         label={`${file.series.label}, ${file.series.unit}`} format={format} axis={axis} />
@@ -183,7 +186,7 @@ function Replay({ file, found, place, events, onChange }: {
               {each.skipped.length > 0 && <p>{gapText(each)}</p>}
               {error && <p>Error {errorText(error, file, format)}</p>}
               <StepReasons reasons={reasons(each)} />
-              <StepLinks file={file} month={month} steps={reached} at={i} />
+              <StepLinks file={file} month={month} steps={reached} at={i} investigating={investigating} />
             </li>
           );
         })}
@@ -229,8 +232,11 @@ function gapText({ skipped }: ReplayStep) {
     : `The ${names} editions, released between them, do not give this month.`;
 }
 
-/** The Explorer at the step's edition and, where the move can be investigated, the same view over the step before's. */
-function StepLinks({ file, month, steps, at }: { file: ForecastSeriesFile; month: string; steps: ReplayStep[]; at: number }) {
+/** The Explorer at the step's edition and, where the move can be investigated, the same view over the step before's.
+ * While investigations are paused or cannot be reached, that view is offered as a comparison, which is what it shows. */
+function StepLinks({ file, month, steps, at, investigating }: {
+  file: ForecastSeriesFile; month: string; steps: ReplayStep[]; at: number; investigating: boolean;
+}) {
   const { edition, investigable } = steps[at];
   const year = month.slice(0, 4);
   const view = { series: file.series.id, edition: edition.edition, from: year, to: year, point: month };
@@ -238,7 +244,10 @@ function StepLinks({ file, month, steps, at }: { file: ForecastSeriesFile; month
     <p className="step-links">
       <a href={editionPath(view)}>Open the {monthName(edition.edition)} edition in the Forecast Explorer</a>
       {investigable && (
-        <a href={editionPath({ ...view, overlay: steps[at - 1].edition.edition })}>Investigate the {monthName(edition.edition)} revision</a>
+        <a href={editionPath({ ...view, overlay: steps[at - 1].edition.edition })}>
+          {investigating ? `Investigate the ${monthName(edition.edition)} revision`
+            : `Compare it with the ${monthName(steps[at - 1].edition.edition)} edition`}
+        </a>
       )}
     </p>
   );
