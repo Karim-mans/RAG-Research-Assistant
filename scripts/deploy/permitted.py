@@ -8,6 +8,8 @@ say about each series, its credit or that it is not shown.
 from datetime import date
 import json
 
+from scripts.dated_events import events_file
+from scripts.dated_events.review import read_reviewed
 from scripts.forecasts import SERIES
 from scripts.forecasts.cards import one_per_place
 from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
@@ -19,16 +21,19 @@ EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id
 UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError)
 
 
-def permitted(files, allowed):
+def permitted(files, allowed, *, approved=None):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
-    holds."""
+    holds. `approved` is for tests: the events file is held against the committed reviewed.json."""
     index, inflation, observed, result = {}, {}, {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
             if not isinstance(content, dict):
                 raise ValueError("not an object")
-            kept = _kept(name, content, allowed)
+            if name == events_file.FILE:
+                kept = _events(content, allowed, read_reviewed()["approved"] if approved is None else approved)
+            else:
+                kept = _kept(name, content, allowed)
             if name == "index.json":
                 _notices(index := kept, allowed, {}, {})
             elif name == INFLATION:
@@ -73,6 +78,32 @@ def _kept(name, content, allowed):
     if content.get("latest_observations") and not allowed.shows_observations(code):
         content = {**content, "latest_observations": []}
     return _without_hidden_day(content, code, allowed)
+
+
+def _events(content, allowed, approved):
+    """The dated events that may be shown: only those Karim approved, exactly as he approved them, so an event made up
+    for a test or changed by hand never reaches a page; only the series shown; and without EIA's words while they may
+    not be quoted, since a title can state a figure too. Raises ValueError on a file that fails its check."""
+    if problems := events_file.problems_in_events(content):
+        raise ValueError(problems[0])
+    approved = {event["id"]: event for event in approved}
+    fields = ("day", "year_stated", "commodities", "label", "importance", "quote", "title", "publisher", "url",
+              "published_on", "availability")
+    quoting = may_quote(allowed)
+    kept = []
+    for event in content["events"]:
+        as_approved = approved.get(event["id"])
+        # A reason too must be one Karim approved: reviewed.json has none yet, so none is published.
+        if as_approved is None or any(event[name] != as_approved[name] for name in fields) or \
+                event["reasons"] != as_approved.get("reasons", []):
+            continue
+        commodities = [code for code in event["commodities"] if allowed.may("show", code)]
+        if not commodities:
+            continue
+        reasons = [reason for reason in event["reasons"] if quoting and reason["series"] in commodities]
+        kept.append({**event, "commodities": commodities, "reasons": reasons,
+                     **({} if quoting else {"quote": None, "title": None})})
+    return events_file.events_file(kept, None if quoting else ["EIA"])
 
 
 def _without_hidden_day(entry, code, allowed):

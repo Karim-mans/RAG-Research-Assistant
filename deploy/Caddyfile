@@ -38,7 +38,7 @@
 			header Cache-Control no-store
 			file_server
 		}
-		@public path_regexp ^/[A-Za-z0-9-]+/(index|cards|documents|news|inflation|series|sections|[A-Z][A-Z0-9_]*|report_[0-9]{4}_(0[1-9]|1[0-2]))\.json$
+		@public path_regexp ^/[A-Za-z0-9-]+/(index|cards|documents|news|inflation|series|sections|events|[A-Z][A-Z0-9_]*|report_[0-9]{4}_(0[1-9]|1[0-2]))\.json$
 		handle @public {
 			header Cache-Control no-cache
 			file_server
