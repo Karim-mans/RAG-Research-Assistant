@@ -198,6 +198,15 @@
           "model": true
         },
         {
+          "id": "WTIPUUS",
+          "label": "WTI crude oil spot price",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
           "id": "TSEOTWH",
           "label": "Total US electricity generation",
           "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
@@ -253,7 +262,7 @@
       "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Open data API",
       "source_type": "Official statistics",
-      "coverage": "Daily Henry Hub and Brent spot prices and weekly Lower 48 working gas in storage.",
+      "coverage": "Daily Henry Hub and Brent spot prices and weekly Lower 48 working gas in storage. Daily WTI is set up but not collected yet.",
       "pilot_use": "Latest observations in the Forecast Explorer only; not indexed or searched.",
       "archive_coverage": "Collected from January 2025. Each run resumes from the last observation saved.",
       "publication_and_updates": "Values are provisional and can be revised. Never use them as outcomes or in forecast errors or accuracy.",
@@ -281,6 +290,17 @@
           "quote": true,
           "model": true,
           "note": "EIA names Refinitiv as the source of its spot prices. Its reuse page allows its data with a dated credit but warns that licensed third-party material may need permission; no page settles this series by name. Shown with the dated credit (Karim, 2026-12-18)."
+        },
+        {
+          "id": "RWTC",
+          "label": "Daily WTI crude oil spot price",
+          "explorer_series": "WTIPUUS",
+          "credit": "Source: U.S. Energy Information Administration (EIA), daily values through {date}",
+          "show": true,
+          "download": false,
+          "quote": true,
+          "model": true,
+          "note": "Not collected yet; the API's name for the series is not confirmed. EIA names Refinitiv as the source of its spot prices. Its reuse page allows its data with a dated credit but warns that licensed third-party material may need permission; no page settles this series by name. No download, as for Brent, until that is decided for this series."
         },
         {
           "id": "NW2_EPG0_SWO_R48_BCF",

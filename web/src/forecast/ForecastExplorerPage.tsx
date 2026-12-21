@@ -1,4 +1,4 @@
-// The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
+// The Forecast Explorer: one of the tracked STEO series as the selected edition gives it, history and forecast, with other
 // editions' forecasts drawn behind it on request. Everything comes from the ready-made forecast files
 // (docs/forecast-files.md). Only an explicit investigation or follow-up can start research.
 import { useEffect, useState } from "react";
@@ -73,7 +73,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
       <header className="band">
         <h1>Forecast Explorer</h1>
         <p>
-          How the EIA’s Short-Term Energy Outlook saw six energy series, edition by edition: what each edition recorded
+          How the EIA’s Short-Term Energy Outlook saw seven energy series, edition by edition: what each edition recorded
           as history, what it forecast, and how its forecasts compare with earlier ones.
         </p>
       </header>

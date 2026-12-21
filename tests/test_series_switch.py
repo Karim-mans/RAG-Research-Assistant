@@ -220,16 +220,43 @@ class ItHoldsTests(SeriesCase):
         self.assertEqual(self.everywhere(DAILY[0]), [])
         self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo"})  # for the Assistant
 
-    def test_a_daily_brent_file_in_a_bundle_is_not_published_nor_after_a_rollback(self):
-        history = json.loads((FIXTURES / "RNGWHHD.json").read_text())
-        history["series"] = {"id": "RBRTE", "explorer_series": "BREPUUS", "unit": "dollars per barrel", "frequency": "daily"}
-        for version in ("one", "two"):  # built while there was such a file
-            (self.root / "bundles" / version / "forecasts/RBRTE.json").write_text(json.dumps(history))
-        for command in ("publish", "rollback"):
-            self.run_command(command)
-            self.assertEqual(list(self.public.rglob("RBRTE.json")), [])
-            self.assertEqual(self.published()["BREPUUS.json"], (FIXTURES / "BREPUUS.json").read_text())
-            self.assertRegex(self.notice("RBRTE")["credit"], "daily values through 1 April 2026$")
+    def test_each_daily_oil_price_leaves_every_publication_alone_and_a_rollback_does_not_bring_it_back(self):
+        for daily, outlook, other in (("RBRTE", "BREPUUS", "RWTC"), ("RWTC", "WTIPUUS", "RBRTE")):
+            with self.subTest(daily=daily):
+                self.assertEqual(len(list(self.public.rglob(f"{daily}.json"))), 2)
+                self.assertRegex(self.notice(daily)["credit"], "daily values through 1 April 2026$")
+                self.run_command("series", "off", daily)
+                for command in ("publish", "rollback"):
+                    self.run_command(command)
+                    self.assertEqual(list(self.public.rglob(f"{daily}.json")), [])
+                    self.assertEqual(len(list(self.public.rglob(f"{other}.json"))), 2)
+                    self.assertEqual(json.loads(self.published()[f"{outlook}.json"])["latest_observations"], [])
+                self.run_command("switch", "two")
+                self.run_command("series", "on", daily)
+
+    def test_wti_is_published_before_its_daily_prices_are_collected_and_a_bundle_from_before_it_still_is(self):
+        for version in ("one", "two"):
+            files = self.root / "bundles" / version / "forecasts"
+            (files / "RWTC.json").unlink()
+            index, wti = (json.loads((files / name).read_text()) for name in ("index.json", "WTIPUUS.json"))
+            wti["latest_observations"], wti["updated"]["observed_through"] = [], None
+            (files / "WTIPUUS.json").write_text(json.dumps(wti))
+            next(s for s in index["series"] if s["id"] == "WTIPUUS")["updated"]["observed_through"] = None
+            if version == "one":  # built before WTI was tracked
+                (files / "WTIPUUS.json").unlink()
+                index["series"] = [s for s in index["series"] if s["id"] != "WTIPUUS"]
+            (files / "index.json").write_text(json.dumps(index))
+            write_cards(files, files.parent / "none")
+        self.run_command("publish")
+        self.assertIn("WTIPUUS.json", self.published())
+        self.assertEqual((self.notice("RWTC")["shown"], self.notice("RWTC")["credit"]), (True, None))
+        self.assertIn("(7 April 2026)", self.notice("WTIPUUS")["credit"])
+        self.run_command("rollback")
+        files = self.published()
+        self.assertNotIn("WTIPUUS.json", files)
+        self.assertNotIn("WTI", files["cards.json"])
+        self.assertIn("BREPUUS", {card["series_id"] for card in json.loads(files["cards.json"])["cards"]})
+        self.assertIsNone(self.notice("WTIPUUS")["credit"])
 
     def test_neither_do_a_new_bundle_nor_a_start_with_an_empty_public_folder(self):
         self.run_command("series", "off", "RNGWHHD")
@@ -421,7 +448,11 @@ class RegistryTests(SeriesCase):
         # Its numbers may still be shown, so its card stays, as every other series' does.
         self.assertEqual(self.offered(), [(series, False, None) for series, _, _ in before])
         self.run_command("series", "off", "BREPUUS")
-        self.assertEqual(self.offered(), [(series, False, None) for series, _, _ in before if series != "BREPUUS"])
+        # WTI's cards take the places of Brent's, which shared them.
+        offered = self.offered()
+        self.assertEqual(sorted(series for series, _, _ in offered),
+                         sorted("WTIPUUS" if series == "BREPUUS" else series for series, _, _ in before))
+        self.assertTrue(all((investigation, ref) == (False, None) for _, investigation, ref in offered))
         self.run_command("series", "on", "BREPUUS")
         self.assertEqual(self.offered(), before)
 
@@ -459,7 +490,7 @@ class RegistryTests(SeriesCase):
         built = self.root / "bundles/two/forecasts"
         for name, text in self.published().items():
             self.assertTrue(is_public(name))
-            if name != "series.json":
+            if name not in ("series.json", "cards.json"):  # the cards keep one oil price a year
                 self.assertEqual(text, (built / name).read_text())
         self.assertEqual(problems_in_series_file(json.loads((FIXTURES / "BREPUUS.json").read_text()),
                                                  json.loads(self.published()["index.json"])), [])

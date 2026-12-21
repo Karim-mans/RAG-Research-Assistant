@@ -24,6 +24,7 @@ const HENRY_HUB = "Henry Hub natural gas spot price";
 const STORAGE = "Working natural gas in storage, end of month";
 
 test.each([
+  ["/oil", "Oil", ["Brent crude oil spot price, dollars per barrel", "WTI crude oil spot price, dollars per barrel"]],
   ["/gas", "Gas", [`${HENRY_HUB}, dollars per million Btu`, `${STORAGE}, billion cubic feet`]],
   ["/electricity", "Electricity", ["Total US electricity generation, billion kilowatthours", "US electricity consumption, billion kilowatthours"]],
   ["/renewables", "Renewables", ["Renewable generation in the power sector, billion kilowatthours"]],
@@ -35,6 +36,23 @@ test.each([
     .toEqual(series.map((name) => `April 2026 edition, ${name}`));
   expect(screen.getAllByRole("button", { name: /^March 2026: .*, history$/ })).toHaveLength(series.length);
   expect(screen.getAllByRole("button", { name: /^April 2026: .*, forecast$/ })).toHaveLength(series.length);
+});
+
+test("the Oil page draws WTI's monthly forecast before its daily prices are collected, and the daily prices once they are", async () => {
+  const brent = { id: "RBRTE", label: "Daily Brent crude oil spot price", explorer_series: "BREPUUS", shown: true, download: false,
+    credit: "Source: U.S. Energy Information Administration (EIA), daily values through 1 April 2026" };
+  const wti = { ...brent, id: "RWTC", label: "Daily WTI crude oil spot price", explorer_series: "WTIPUUS" };
+  const files = published(brent, { ...wti, credit: null });
+  const before = render(<TopicPage topic={TOPICS["/oil"]} load={(name) =>
+    name === "RWTC.json" ? Promise.reject(new Error("404")) : files(name)} />);
+  expect(await screen.findAllByRole("group", { name: /^April 2026 edition, / })).toHaveLength(2);
+  expect(screen.getAllByRole("img", { name: /^Daily values/ })).toHaveLength(1);
+  expect(screen.queryByText(/not shown on this site/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  before.unmount();
+  render(<TopicPage topic={TOPICS["/oil"]} load={published(brent, wti)} />);
+  const own = await screen.findByRole("region", { name: "WTI crude oil spot price" });
+  expect(within(own).getByRole("img", { name: /^Daily values/ })).toBeInTheDocument();
 });
 
 test("a chart credits EIA with the edition's date and opens the same view in the Explorer, with the month picked", async () => {

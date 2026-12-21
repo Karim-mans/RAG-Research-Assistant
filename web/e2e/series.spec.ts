@@ -12,6 +12,7 @@ test.beforeEach(({ request }) => site(request, "switch/fixture"));
 test.afterEach(async ({ request }) => {
   await site(request, "series/on/NGHHUUS");
   await site(request, "series/on/RNGWHHD");
+  await site(request, "series/on/BREPUUS");
 });
 
 test("an open page drops a series taken off the site once the visitor comes back, and shows it again after", async ({ page, request }) => {
@@ -38,6 +39,21 @@ test("an open page drops a series taken off the site once the visitor comes back
   await page.goto("/gas");
   await expect(chart(page, /Henry Hub/)).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test("with Brent taken off the site, WTI takes its place in Latest changes and stays on the Oil page", async ({ page, request }) => {
+  const card = (name: RegExp) => page.getByRole("article", { name });
+  await page.goto("/latest");
+  await expect(card(/^Brent crude oil/).first()).toContainText("In the same outlook: WTI");
+  await expect(card(/^WTI crude oil/)).toHaveCount(0);
+  await site(request, "series/off/BREPUUS");
+  await page.reload();
+  await expect(card(/^WTI crude oil/).first()).toBeVisible();
+  await expect(card(/^Brent crude oil/)).toHaveCount(0);
+  await expect(page.locator("#moves")).not.toContainText("In the same outlook");
+  await page.goto("/oil");
+  await expect(chart(page, /WTI crude oil/)).toBeVisible();
+  await expect(page.getByText(/Brent crude oil spot price is not shown on this site at present/)).toBeVisible();
 });
 
 test("the assistant says what it cannot read, hides the answers that read it, and shows them again after", async ({ page, request }) => {

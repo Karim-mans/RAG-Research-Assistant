@@ -220,6 +220,20 @@ test("the Gas page runs daily prices up to the monthly forecast, or shows monthl
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
+test("the Oil page runs both prices into the monthly forecast, in the first page of the Energy menu", async ({ page }, info) => {
+  if (info.project.name === "phone") await page.setViewportSize({ width: 375, height: 812 });
+  await asVisitor(page, info, 20);
+  await page.goto("/oil");
+  for (const name of ["Brent crude oil spot price", "WTI crude oil spot price"]) {
+    const price = page.getByRole("region", { name, exact: true });
+    await expect(price.getByRole("group", { name: /^April 2026 edition, / })).toBeVisible();
+    await expect(price.getByRole("img", { name: /^Daily values/ })).toBeVisible();
+    await expect(price).toContainText("(EIA), daily values through 1 April 2026.");
+  }
+  await page.screenshot({ path: info.outputPath("oil.png"), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
 test("the chart prototype answers taps and the edition timeline", async ({ page }, info) => {
   await asVisitor(page, info, 6);
   await page.goto("/prototype/chart");
@@ -294,7 +308,7 @@ test("Sources keeps the last successful check visible after a failed update", as
   await page.route("**/api/sources", route => route.fulfill({ json: {
     last_run: { status: "failed", day: "2026-12-15", finished_at: "2026-12-15T03:31:00Z" },
     newest_edition: "2026-12", latest_observation: "2026-12-14",
-    observed_through: { NGHHUUS: "2026-12-14", NGWGPUS: "2026-12-04" },
+    observed_through: { NGHHUUS: "2026-12-14", BREPUUS: "2026-12-14", NGWGPUS: "2026-12-04" },
     sources: [{ id: "ons", publisher: "Office for National Statistics",
       latest_release: "2026-12-11", collected_through: "2026-12-14" }],
   } }));

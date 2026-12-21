@@ -39,7 +39,7 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(found["2026-01"]["first_reported"]["edition"], "2026-02")
         self.assertEqual(found["2026-03"]["first_reported"], found["2026-03"]["latest"])
         self.assertNotIn("2026-04", found)
-        self.assertEqual(len(outcomes(self.db)), 6 * 3)  # six series, January to March each
+        self.assertEqual(len(outcomes(self.db)), 7 * 3)  # seven series, January to March each
 
     def test_a_blank_in_the_newest_edition_is_passed_over_and_observations_never_count(self):
         march = self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=every_series(3.0)))

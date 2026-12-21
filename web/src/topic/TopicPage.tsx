@@ -1,4 +1,4 @@
-// A topic page (Gas, Electricity, Renewables): its series in EIA's newest outlook, history running into the official
+// A topic page (Oil, Gas, Electricity, Renewables): its series in EIA's newest outlook, history running into the official
 // forecast, and how accurate past forecasts were. The monthly figures come from the Forecast Explorer's ready-made files;
 // daily prices and weekly storage have files of their own, and the page works without them.
 import { useEffect, useState } from "react";

@@ -32,7 +32,14 @@ Downloaded files are registered in the SQLite `source_assets` table. Each row id
 
 ## Collect latest observations
 
-`eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows those after the last recorded month as provisional values, the Gas page draws the whole history of Henry Hub and storage beside the monthly figures, and they never count as outcomes, errors or accuracy. Each run reads a series from 30 days before its last saved day, checks those values again and replaces any that EIA revised. A revision to an older value is seen only with an explicit `--since`, which checks everything from that day. The `observation_versions` table keeps every value a date has had, each with the UTC time it was first seen.
+`eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows those after the last recorded month as provisional values, the Oil and Gas pages draw the whole history beside the monthly figures, and they never count as outcomes, errors or accuracy. Each run reads a series from 30 days before its last saved day, checks those values again and replaces any that EIA revised. A revision to an older value is seen only with an explicit `--since`, which checks everything from that day. The `observation_versions` table keeps every value a date has had, each with the UTC time it was first seen.
+
+**Daily WTI is on hold.** Its feed (`RWTC`, route `petroleum/pri/spt`, $/BBL) is defined like Brent's, but no request has confirmed that name and unit, and collecting it is not approved. While `on_hold=True` stands on its line in `eia_api.py`, no run asks for it, and the Oil page shows WTI's monthly figures alone. To release it, once approved:
+
+1. Check the name and unit in one reply of the API. A reply with another series or unit is refused, not saved.
+2. Delete `on_hold=True`, and the comment above that line once the name and unit are confirmed.
+3. In the same change, correct the texts that say WTI is not collected: in `sources.json`, the `coverage` of `eia_api` ("Daily WTI is set up but not collected yet") and the first sentence of `RWTC`'s `note` ("Not collected yet; the API's name for the series is not confirmed"); the first lines of `eia_api.py`; *Latest observations* in [aws.md](aws.md); *Daily and weekly values* in [forecast-files.md](forecast-files.md); and this section. The test in `tests/test_eia_api.py` that WTI is not requested changes with them.
+4. Collect once.
 
 The API needs a free key in `EIA_API_KEY`. Without one the command stops before any request. The saved request and every error leave the key out.
 

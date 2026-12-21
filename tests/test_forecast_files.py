@@ -3,6 +3,7 @@
 from contextlib import closing
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -192,7 +193,7 @@ class SeriesFileTests(unittest.TestCase):
             "edition": "2026-01", "released_on": "2026-01-13", "file_name": "jan26_base.xlsx",
             "url": "https://www.eia.gov/outlooks/steo/archives/jan26_base.xlsx"})
         self.assertEqual([s["id"] for s in index["series"]],
-                         ["NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"])
+                         ["NGHHUUS", "BREPUUS", "WTIPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"])
         self.assertEqual(index["series"][0], {
             "id": "NGHHUUS", "label": "Henry Hub natural gas spot price", "unit": "dollars per million Btu",
             "file": "NGHHUUS.json", "updated": {"edition": "2026-03", "observed_through": None}})
@@ -222,7 +223,7 @@ class SeriesFileTests(unittest.TestCase):
         again = self.out.with_name("again")
         write_files(self.db, again, built_at=BUILT_AT)
         names = sorted(p.name for p in self.out.iterdir())
-        self.assertEqual(len(names), 7)
+        self.assertEqual(len(names), 8)
         self.assertEqual(names, sorted(p.name for p in again.iterdir()))
         for name in names:
             self.assertEqual((self.out / name).read_bytes(), (again / name).read_bytes(), name)
@@ -272,6 +273,19 @@ class CommandTests(unittest.TestCase):
         (out / "BREPUUS.json").write_text(json.dumps(broken))
         with self.assertRaisesRegex(SystemExit, "BREPUUS.json: series: BREPUUS is in 'pounds per barrel'"):
             main(["--check", str(out)])
+
+
+class OlderFilesTests(unittest.TestCase):
+    def test_an_index_from_before_a_series_was_tracked_can_be_read_but_no_build_may_leave_one_out(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "older"
+        shutil.copytree(forecast_fixtures.FIXTURES, folder)
+        index = json.loads((folder / "index.json").read_text())
+        index["series"] = [s for s in index["series"] if s["id"] != "WTIPUUS"]
+        self.assertEqual(problems_in_index(index), [])
+        (folder / "index.json").write_text(json.dumps(index))
+        self.assertEqual(check_files(folder), ["index.json: series: lacks WTIPUUS"])
+        for wrong in (index["series"][::-1], [{**index["series"][0], "label": "Gas"}], [{**index["series"][0], "id": "OTHER"}]):
+            self.assertTrue(problems_in_index({**index, "series": wrong}))
 
 
 class FileCheckTests(unittest.TestCase):
