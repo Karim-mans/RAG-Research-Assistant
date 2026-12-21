@@ -11,11 +11,12 @@ import unittest
 SERVER = Path(__file__).resolve().parents[1] / "deploy" / "aws" / "server"
 LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
 # Parameters answer "value"; every call is logged.
-# The optional EIA key is asked for with get-parameters; $FAKE/eia-key holds it once stored.
+# The optional EIA and BEA keys are asked for with get-parameters; $FAKE/eia-key and $FAKE/bea-key hold them once stored.
 FAKE_AWS = LOGGER + r'''
 [ -e "$FAKE/no-bundle-name" ] && [[ "$*" == *"/rag/bundle-version"* ]] && exit 254
 [ "$1 $2" = "ssm get-parameter" ] && echo value
 [ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/eia-api-key"* ]] && { cat "$FAKE/eia-key" 2>/dev/null || echo; }
+[ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/bea-api-key"* ]] && { cat "$FAKE/bea-key" 2>/dev/null || echo; }
 [ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/daily-explanations"* ]] \
   && { cat "$FAKE/explanations" 2>/dev/null || echo off; }
 exit 0
@@ -26,6 +27,7 @@ FAKE_DOCKER = LOGGER + r'''
 [ "$2" = stop ] && cat "$RAG_DATA/public/paused" > "$FAKE/paused-at-stop"
 if [ "$2" = run ]; then
   printf %s "$EIA_API_KEY" > "$FAKE/run-eia-key"
+  printf %s "$BEA_API_KEY" > "$FAKE/run-bea-key"
   echo "$*" > "$FAKE/run-arguments"
   if [ -e "$FAKE/takes-backup" ]; then
     mkdir -p "$RAG_DATA/archive/backups"
@@ -96,6 +98,15 @@ class DailyScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.fake / "run-eia-key").read_text(), "stored-eia-key")
         self.assertNotIn("stored-eia-key", result.stdout + result.stderr + "\n".join(self.log()))
+
+    def test_the_stored_bea_key_reaches_the_run_and_is_never_printed(self):
+        result = self.run_daily(0)
+        self.assertEqual((self.fake / "run-bea-key").read_text(), "")  # optional, like EIA's
+        (self.fake / "bea-key").write_text("stored-bea-key\n")
+        result = self.run_daily(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.fake / "run-bea-key").read_text(), "stored-bea-key")
+        self.assertNotIn("stored-bea-key", result.stdout + result.stderr + "\n".join(self.log()))
 
     def test_the_explanations_switch_reaches_the_run_and_is_off_until_set(self):
         self.run_daily(0)

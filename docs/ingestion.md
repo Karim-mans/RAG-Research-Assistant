@@ -71,6 +71,26 @@ BLS's [API terms](https://www.bls.gov/developers/termsOfService.htm) ask for a s
 
 A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 KB each, 35 months in each with October 2025 blank. They make 72 passages of about 15,000 tokens, $0.0003 to embed. A second run saved nothing. Each month's new figures would add about the same again, since a changed file is a new snapshot.
 
+## Collect US PCE prices
+
+`bea.py` reads the monthly PCE price indexes, the measure of the Federal Reserve's inflation projections, from the Bureau of Economic Analysis' [data API](https://apps.bea.gov/api/). One request asks for NIPA Table 2.8.4 (monthly, 2017=100, seasonally adjusted) from two years before the coverage start, so that the first fourth-quarter rate the Fed's projections are compared with (2025, against 2024) and 2024's own have their bases. Only two series are kept, by code, with their line checked: `DPCERG` (PCE) and `DPCCRG` (PCE excluding food and energy). A reply with another table base, a line under another name, a value that is not a number or a month twice is refused, saying what it held. BEA published October 2025, unlike BLS, so no PCE month is treated as never published.
+
+**Terms.** The [API terms](https://apps.bea.gov/API/_pdf/bea_api_tos.pdf) (read 2026-12-21) allow the data to be searched, displayed, analysed and retrieved. Every service that uses it must show prominently: "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA." The content may not be modified while still credited to BEA, no endorsement may be implied and the BEA logo may not be used. The notice is in the series' credit in `sources.json` and beside the PCE chart on the Inflation page, which shows it even without a credit. There is no key-free route: `robots.txt` disallows the NIPA flat files, and the iTable pages are an interactive application, not a download service.
+
+**Key.** Every request needs a free 36-character key (https://apps.bea.gov/api/signup/, activated by an emailed link) in `BEA_API_KEY`. Without one the command stops before any request. A request without a valid key gets status 200 and an empty body, and other errors also come with status 200 inside the reply, so a reply without the expected figures is refused. BEA repeats the key in each reply's request parameters: it is replaced by `[key]` in the reply before anything is read or saved, a reply that repeats it in any other form is refused and nothing of it kept, and the saved address and every error leave it out. On the server it is stored like EIA's, as the `bea-api-key` parameter (`deploy/aws/site.sh secrets`). Limits: 100 requests, 100 MB and 30 errors a minute; the collector makes one request.
+
+**Revisions.** BEA revises earlier months. A reply is saved as a copy only when one of the kept figures differs from the last copy from the same address (each reply states when it was made, so bytes always differ). A copy's retrieval day is the day its values were first seen, and the Inflation page reads, for each month, the first value held and the latest with the day each was first seen, from the copies in order ([format](forecast-files.md#the-inflation-pages-file)). No archive table changes. The first value is the first the site held, not necessarily BEA's first estimate.
+
+**Search.** Like the BLS series files, each saved copy is prepared as a snapshot and so exported and embedded: one copy is about 810 passages of 192,000 tokens, about $0.004, since the reply holds all 31 lines of the table. They are searchable without a publisher filter (`bea` is not one of the publishers the Assistant can name) and, with `public_index` true, in the public index too.
+
+**Dry run.** `uv run --env-file .env python -m scripts.ingestion.collectors.bea` prints what one request brings and keeps, and saves nothing. On 2026-12-21, done by hand: 1 request, 357,566 bytes, 1,426 rows (31 lines, January 2023 to October 2026); kept 46 months of each of the two series. Notes: "LastRevised: November 25, 2026". The reply is in `tests/fixtures/collectors/bea/`, the key replaced.
+
+```sh
+uv run --env-file .env python -m scripts.ingestion bea
+```
+
+The nightly run does not collect this source, as for the Treasury's forecasts: it is not in `DAILY_SOURCES`. The first real collection needs Karim's yes.
+
 ## Collect UK energy department announcements
 
 `desnz.py` reads the news stories and press releases of the Department for Energy Security and Net Zero from GOV.UK. The search API lists what is tagged with the department and the Content API gives each item's text. It is left out of the nightly run until its first collection is approved (`PAUSED_SOURCES` in `scripts/daily/run.py`).

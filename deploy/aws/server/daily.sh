@@ -57,11 +57,14 @@ image_tag=$(parameter image-tag)
 # answers a missing name with no value instead of an error, read here as empty.
 EIA_API_KEY=$(aws ssm get-parameters --names "$RAG_PARAMETERS/eia-api-key" --with-decryption \
   --query "Parameters[0].Value || ''" --output text)
+# BEA's data API key, optional in the same way. The nightly run does not collect BEA yet.
+BEA_API_KEY=$(aws ssm get-parameters --names "$RAG_PARAMETERS/bea-api-key" --with-decryption \
+  --query "Parameters[0].Value || ''" --output text)
 # Whether the run prepares the Latest changes cards' explanations (paid): "on" or "off", set with
 # deploy/aws/site.sh explanations-on or explanations-off. Never set reads as off.
 explanations=$(aws ssm get-parameters --names "$RAG_PARAMETERS/daily-explanations" \
   --query "Parameters[0].Value || 'off'" --output text)
-export OPENAI_API_KEY COHERE_API_KEY EIA_API_KEY RAG_DATA=$data RAG_PUBLIC=$data/public
+export OPENAI_API_KEY COHERE_API_KEY EIA_API_KEY BEA_API_KEY RAG_DATA=$data RAG_PUBLIC=$data/public
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag" RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
 # The compose file requires the visitor key to start the API; the run's container never uses it.

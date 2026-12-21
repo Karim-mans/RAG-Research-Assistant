@@ -84,9 +84,9 @@ env_value() {  # env_value NAME: NAME's value in the Mac's .env file (quotes rem
   sed -n "s/^$1=//p" "$file" | tail -n 1 | sed -e 's/^["'\'']//' -e 's/["'\'']$//'
 }
 
-secrets() {  # The OpenAI, Cohere and EIA keys from the Mac's .env, or pasted if it has none; the dashboard password, typed.
+secrets() {  # The OpenAI, Cohere, EIA and BEA keys from the Mac's .env, or pasted if it has none; the dashboard password, typed.
   local key name variable
-  for name in openai-api-key cohere-api-key eia-api-key; do
+  for name in openai-api-key cohere-api-key eia-api-key bea-api-key; do
     variable=$(echo "$name" | tr a-z- A-Z_)
     key=$(env_value "$variable")
     if [ -n "$key" ]; then
@@ -333,7 +333,7 @@ status() {
     printf '%s: %s\n' "$name" "$(aws ssm get-parameter --name "$prefix/$name" --query Parameter.Value \
       --output text 2>/dev/null || echo 'not published')"
   done
-  for name in openai-api-key cohere-api-key eia-api-key visitor-key dashboard-password; do
+  for name in openai-api-key cohere-api-key eia-api-key bea-api-key visitor-key dashboard-password; do
     printf '%s: %s\n' "$name" "$(has_parameter "$name" && echo stored || echo missing)"
   done
   aws ec2 describe-instances --instance-ids "$(output ServerId)" \
