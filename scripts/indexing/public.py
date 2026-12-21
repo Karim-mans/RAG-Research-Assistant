@@ -4,6 +4,11 @@ Which publishers are allowed is read from the source registry (`scripts.sources.
 the AWS index bundle also reads it: a publisher without a licence, a credit line and `"public_index": true` is left
 out. Nothing is re-exported or re-embedded: the public corpus is the full corpus minus those passages (same IDs,
 same bytes), and the public collection's vectors are copied from the full collection by passage ID.
+
+Where the store's directory is given, the two collections are compared by reading Chroma's files (`chroma_store`)
+rather than through Chroma, which would load both vector indexes into memory; a night with nothing new then writes
+nothing and loads neither. If those files are not laid out as tested, the comparison runs through Chroma as before,
+and the counts carry a notice saying so.
 """
 
 from contextlib import closing
@@ -18,6 +23,7 @@ import numpy as np
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import build_keyword_index
 
+from . import chroma_store
 from .embeddings import replacing
 
 
@@ -105,6 +111,66 @@ def copy_vectors(full, public, ids: list[str], batch_size=1000) -> dict:
     return {"vectors_written": written, "metadata_updated": updated}
 
 
+def copy_vectors_from_files(directory, full, public, ids: list[str], batch_size=1000) -> dict:
+    """copy_vectors, comparing the two collections from the store's files: the same writes, without loading either
+    vector index to compare. Only the public collection is opened through Chroma, and only when it must change.
+    Raises chroma_store.LayoutChanged, before writing anything, if the files cannot be read as tested."""
+    with chroma_store.Store(directory) as store:
+        source, target = store.collection(full.name), store.collection(public.name)
+        held, wanted = target.passages(), set(ids)
+        stale = [key for key in held if key not in wanted]
+        offered = source.passages()
+        if missing := sorted(set(ids) - set(offered)):
+            raise ValueError(f"{len(missing)} passages have no vector in the full collection, such as {missing[0]}.")
+        source_vectors, target_vectors = source.vectors(), target.vectors()
+        write, relabel = set(), set()
+        same_text = []
+        for key in ids:
+            if key not in held or held[key].text_sha256 != offered[key].text_sha256:
+                write.add(key)
+            else:
+                same_text.append(key)
+        for batch in batched(target_vectors.order(same_text), batch_size):
+            batch = list(batch)
+            differs = np.any(np.abs(source_vectors.get(batch) - target_vectors.get(batch)) > VECTOR_TOLERANCE, axis=1)
+            for key, changed in zip(batch, differs.tolist(), strict=True):
+                if changed:
+                    write.add(key)
+                elif held[key].metadata_sha256 != offered[key].metadata_sha256:
+                    relabel.add(key)
+        # Writing changes the public collection's files, so its vectors were compared above; what each batch
+        # writes is read just before it, from rows the earlier batches did not touch, so memory stays one batch.
+        for batch in batched(stale, batch_size):
+            public.delete(ids=list(batch))
+        written = updated = 0
+        for batch in batched([key for key in ids if key in write or key in relabel], batch_size):
+            batch = list(batch)
+            offered_records, held_records = source.records(batch), target.records([k for k in batch if k in held])
+            metadata = {key: replacing(held_records[key][1] if key in held_records else None, offered_records[key][1])
+                        for key in batch}
+            if rewrite := [key for key in batch if key in write]:
+                public.upsert(ids=rewrite, embeddings=source_vectors.get(rewrite),
+                              documents=[offered_records[key][0] for key in rewrite],
+                              metadatas=[metadata[key] for key in rewrite])
+            if relabelled := [key for key in batch if key not in write]:
+                public.update(ids=relabelled, metadatas=[metadata[key] for key in relabelled])
+            written += len(rewrite)
+            updated += len(relabelled)
+    return {"vectors_written": written, "metadata_updated": updated}
+
+
+def synchronise(full, public, ids, directory=None) -> dict:
+    """Bring the public collection in line with the full one, from the store's files where they can be read."""
+    if directory is not None:
+        try:
+            return copy_vectors_from_files(directory, full, public, ids)
+        except chroma_store.LayoutChanged as error:
+            notice = (f"The collections were compared through Chroma, which loads both vector indexes, because "
+                      f"its files could not be read directly: {error}")
+            return copy_vectors(full, public, ids) | {"notice": notice}
+    return copy_vectors(full, public, ids)
+
+
 # Fixed when a collection is created; ef_search can be changed later.
 BUILD_SETTINGS = ("space", "ef_construction", "max_neighbors")
 
@@ -127,18 +193,30 @@ def matching_collection(client, full, name: str, embedding_function):
     return public
 
 
-def remove_excluded(public, allowed: set[str]):
+def remove_excluded(public, allowed: set[str], directory=None):
     """Delete the vectors of every publisher not allowed, before anything else can fail, so a publisher just
-    switched off stops being searchable even if the rest of the build fails."""
+    switched off stops being searchable even if the rest of the build fails. Where the store's files show no passage
+    outside the allowed publishers (a passage without one counts as outside), Chroma's scan of every passage is
+    skipped, since it would delete nothing."""
+    if directory is not None:
+        try:
+            with chroma_store.Store(directory) as store:
+                if store.collection(public.name).where_not("source_id", allowed) == 0:
+                    return
+        except chroma_store.LayoutChanged:
+            pass
     public.delete(where={"source_id": {"$nin": sorted(allowed)}})
 
 
 def build_public_index(full_corpus: Path, full_collection, corpus: Path, keywords: Path, collection,
-                       allowed: set[str]) -> dict:
-    """Write the public corpus, its keyword index generation and its collection, beside the full index."""
-    remove_excluded(collection, allowed)
+                       allowed: set[str], store: Path | None = None) -> dict:
+    """Write the public corpus, its keyword index generation and its collection, beside the full index.
+
+    store is the Chroma store's directory, where both collections are kept; given, they are compared from its files.
+    The keyword index is built again only if the public corpus changed."""
+    remove_excluded(collection, allowed, store)
     counts = public_corpus(full_corpus, corpus, allowed)
-    build_keyword_index(keywords, corpus)
+    build_keyword_index(keywords, corpus, unless_unchanged=True)
     with closing(open_corpus(corpus)) as db:
         ids = [row[0] for row in db.execute("SELECT id FROM passages ORDER BY position")]
-    return counts | copy_vectors(full_collection, collection, ids)
+    return counts | synchronise(full_collection, collection, ids, store)

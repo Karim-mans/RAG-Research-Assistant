@@ -277,7 +277,8 @@ class Steps:
         return {**detail, "notice": notice} if notice else detail
 
     def keywords(self):
-        return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus)}
+        return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus,
+                                                unless_unchanged=True)}
 
     def embed(self):
         metered = MeteredEmbeddings(self.budget, MODEL, tiktoken.encoding_for_model(MODEL))
