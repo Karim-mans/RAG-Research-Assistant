@@ -15,18 +15,23 @@ export function AboutBriefing() {
   );
 }
 
-/** `open` shows each item's sources at once, as a briefing's own page does; elsewhere they open on request. */
-export function BriefingItems({ briefing, items, open = false, leave }: {
-  briefing: Briefing; items: Item[]; open?: boolean; leave?: (path: string) => void;
+/** `open` shows each item's sources at once, as a briefing's own page does; elsewhere they open on request. `followUp`
+ * off leaves out the follow-up question, for a trial on the dashboard that no visitor reads. */
+export function BriefingItems({ briefing, items, open = false, leave, followUp = true }: {
+  briefing: Briefing; items: Item[]; open?: boolean; leave?: (path: string) => void; followUp?: boolean;
 }) {
   return (
     <ol className="briefing-items">
-      {items.map(item => <li key={item.id}><BriefingItem briefing={briefing} item={item} open={open} leave={leave} /></li>)}
+      {items.map(item => (
+        <li key={item.id}><BriefingItem briefing={briefing} item={item} open={open} leave={leave} followUp={followUp} /></li>
+      ))}
     </ol>
   );
 }
 
-function BriefingItem({ briefing, item, open, leave }: { briefing: Briefing; item: Item; open: boolean; leave?: (path: string) => void }) {
+function BriefingItem({ briefing, item, open, leave, followUp }: {
+  briefing: Briefing; item: Item; open: boolean; leave?: (path: string) => void; followUp: boolean;
+}) {
   const labels = [...item.topics.map(topicName), REGIONS[item.region] ?? item.region].join(" · ");
   const { citations, figures } = sourcesOf(item);
   return (
@@ -53,7 +58,7 @@ function BriefingItem({ briefing, item, open, leave }: { briefing: Briefing; ite
           {figures.map(id => <li key={id}><span className="publisher">Checked figure</span>{" · "}{item.figures[id]}</li>)}
         </ul>
       </details>
-      <FollowUp item={item} leave={leave} />
+      {followUp && <FollowUp item={item} leave={leave} />}
     </article>
   );
 }

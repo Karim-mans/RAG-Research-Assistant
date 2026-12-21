@@ -1,6 +1,7 @@
 // Published briefings, read from the files the web server hands out beside the publications
-// (scripts/briefing/published.py), so they open while the API is stopped. While publishing is off the list is empty and
-// no day has a file: a page then shows no briefing, and a briefing's address reads as a day that never had one.
+// (scripts/briefing/published.py), so they open while the API is stopped. Until one is published the list is empty and
+// no day has a file: a page then shows no briefing, and a briefing's address reads as a day that never had one. Turning
+// publishing off leaves the published ones; trials are only ever on the dashboard (BriefingTrials.tsx).
 
 const FILES = "/api/briefings/";
 

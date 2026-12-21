@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { DashboardLocked, exportFeedback, fetchDashboard, Paused } from "./api";
 import { StepMeasurements } from "./StepMeasurements";
+import { BriefingTrials } from "./briefing/BriefingTrials";
 import type { Dashboard } from "./types";
 
 // Dollars to four places: a question costs a fraction of a cent.
@@ -245,6 +246,7 @@ export function DashboardPage() {
             </table>
           )}
           {figures.ingestion.measured_runs.length > 0 && <StepMeasurements runs={figures.ingestion.measured_runs} />}
+          <BriefingTrials password={password} publishing={figures.briefings.publishing} trials={figures.briefings.trials} />
           <h2>Dated events waiting for an answer</h2>
           {figures.events.waiting.length === 0 ? (
             <p>{figures.events.listed_at ? "No events wait for an answer." : "No events listed yet."}</p>

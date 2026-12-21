@@ -172,6 +172,14 @@ deploy/aws/site.sh headlines on carbon desnz
 
 The next nightly run reads their feeds and the strip appears. `headlines status` lists the outlets with their IDs, and `headlines off carbon` takes one down at once, with no deploy or restart; switched on again, headlines read in the last three days are back at once. EIA (`eia_news`) refuses the project's reader at present, so switching it on would only bring a notice by email each night. Carbon Brief's licence is for non-commercial use. The decision is the file `/data/index/headlines-on.json`, which is not in the daily backup: on a new data disk every outlet is off.
 
+Each night's daily briefing is a private trial on the dashboard until you turn publishing on:
+
+```bash
+deploy/aws/site.sh briefings on
+```
+
+From the next night, a night that drafts a briefing publishes it; trials made before stay private. `briefings off` stops new briefings and leaves the published ones as they are (taking one down is a separate withdrawal), and `briefings status` says which it is; the dashboard shows it too. Neither needs a deploy or restart. The decision is the file `/data/index/briefing-publishing.json`, which is not in the daily backup: on a new data disk publishing is off.
+
 ## Alerts when the site is down
 
 The server reports one healthy minute to CloudWatch for each minute the API answers its health check through the web server. During the nightly run, which stops the API, it asks for the home page and one data file instead. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the API away while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
