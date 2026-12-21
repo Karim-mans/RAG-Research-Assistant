@@ -1,13 +1,15 @@
 import { useState } from "react";
 
 export function ViewLink({ address }: { address: string }) {
-  const [copied, setCopied] = useState<boolean | null>(null);
+  const [tried, setTried] = useState<{ address: string; copied: boolean } | null>(null);
+  // What is said is about this address alone: the view may have moved on since the press.
+  const copied = tried?.address === address ? tried.copied : null;
   async function copy() {
     try {
       await navigator.clipboard.writeText(address);
-      setCopied(true);
+      setTried({ address, copied: true });
     } catch {
-      setCopied(false);
+      setTried({ address, copied: false });
     }
   }
   return (

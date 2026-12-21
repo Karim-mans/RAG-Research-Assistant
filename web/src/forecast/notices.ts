@@ -6,7 +6,8 @@ import type { Load } from "../publication";
 export interface SeriesNotice {
   id: string;
   label: string;
-  /** For a series whose values are the latest observations in another's Explorer file: that series. */
+  /** For a series of daily or weekly values: the outlook series whose Explorer file holds its latest observations, and
+   * beside which a topic page draws its own file. */
   explorer_series: string | null;
   shown: boolean;
   download: boolean;

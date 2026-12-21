@@ -1,13 +1,15 @@
 """The frontend's forecast fixture files: what the builder writes from a small made-up archive of four STEO editions.
 
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
-forecasts after it, a corrected history month, a series one edition lacks, daily and weekly latest observations and
-one reported Table 2 figure. Some editions list invented report passages (refs, page locators and links shaped
-like the real ones); one edition of a series lists none, as before its report is searched. Rewrite the files after a format change with `python -m tests.forecast_fixtures`; a
-test fails while they differ from what the builder writes.
+forecasts after it, a corrected history month, a series one edition lacks, daily and weekly values from January 2025
+into April 2026 and one reported Table 2 figure. WTI moves as Brent does, by a little less, so the two share a card.
+Some editions list invented report passages (refs, page locators and links shaped like the real ones); April's lists
+none for Brent and WTI, as before a report is searched. Rewrite the files after a format change with
+`python -m tests.forecast_fixtures`; a test fails while they differ from what the builder writes.
 """
 
 from contextlib import closing
+from datetime import date, timedelta
 import math
 from pathlib import Path
 import shutil
@@ -30,23 +32,23 @@ EDITIONS = (("2026-01", "2026-01-13", "2025-12"), ("2026-02", "2026-02-10", "202
 MONTHS = [f"{year}-{month:02d}" for year in (2025, 2026, 2027) for month in range(1, 13)]
 
 # Per series: a typical level, its seasonal swing and how many decimals the workbook writes.
-LEVELS = {"NGHHUUS": (3.6, 0.15, 3), "BREPUUS": (68.0, 0.04, 2), "TSEOTWH": (360.0, 0.12, 3),
+LEVELS = {"NGHHUUS": (3.6, 0.15, 3), "BREPUUS": (68.0, 0.04, 2), "WTIPUUS": (64.0, 0.04, 2), "TSEOTWH": (360.0, 0.12, 3),
           "RTEPGEN_US": (85.0, 0.15, 3), "NGWGPUS": (2900.0, 0.25, 0), "ELCOTWH": (345.0, 0.12, 3)}
 
 # Report passages found for an edition and series: (edition, code) -> pages of that edition's report.
 REPORTS = {"2026-01": (2213, "jan26"), "2026-02": (2211, "feb26"), "2026-03": (2209, "mar26"),
            "2026-04": (2207, "apr26")}
-PAGES = {"NGHHUUS": (5, 6), "BREPUUS": (3,), "TSEOTWH": (11,), "RTEPGEN_US": (12, 13), "NGWGPUS": (6,),
+PAGES = {"NGHHUUS": (5, 6), "BREPUUS": (3,), "WTIPUUS": (4,), "TSEOTWH": (11,), "RTEPGEN_US": (12, 13), "NGWGPUS": (6,),
          "ELCOTWH": (11, 12)}
 
 
 def passages():
-    """Every edition's passages for every series, except April's for Brent (not searched yet)."""
+    """Every edition's passages for every series, except April's for the two oil prices (not searched yet)."""
     return {(edition, code): [{"ref": f"P{snapshot}.page-{n}.{k}", "locator": f"PDF p. {n}",
                                "url": f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"}
                               for n in pages for k in (1, 2)]
             for edition, (snapshot, name) in REPORTS.items() for code, pages in PAGES.items()
-            if (edition, code) != ("2026-04", "BREPUUS")}
+            if edition != "2026-04" or code not in ("BREPUUS", "WTIPUUS")}
 
 
 def actual(code, month):
@@ -65,7 +67,34 @@ def value(code, edition, history_through, month):
         return round(actual(code, month) + correction, decimals)
     ahead = MONTHS.index(month) - MONTHS.index(history_through)
     lean = {"2026-01": 0.012, "2026-02": 0.008, "2026-03": -0.004, "2026-04": 0.006}[edition]
+    if code == "WTIPUUS":
+        lean *= 0.8  # so that Brent's is the larger move of the two
     return round(actual(code, month) + level * lean * ahead, decimals)
+
+
+def observations():
+    """Daily prices on weekdays and storage each Friday: the level of the months around a day, with a ripple of its own.
+    April's, which no edition records, are the last."""
+    for code, route, frequency, step in (("NGHHUUS", "natural-gas/pri/fut", "daily", 1),
+                                         ("BREPUUS", "petroleum/pri/spt", "daily", 1),
+                                         ("WTIPUUS", "petroleum/pri/spt", "daily", 1),
+                                         ("NGWGPUS", "natural-gas/stor/wkly", "weekly", 7)):
+        level, swing, decimals = LEVELS[code]
+        peak = 31 if frequency == "weekly" else 15  # storage is an end-of-month figure, a price the month's average
+        day = date(2025, 1, 3)
+        while day < date(2026, 4, 1):
+            if day.weekday() < 5:
+                season = swing * math.cos(2 * math.pi * (day.timetuple().tm_yday - peak) / 365)
+                n = day.toordinal()
+                ripple = 0 if frequency == "weekly" else 0.05 * math.sin(n * 0.9) + 0.03 * math.sin(n * 0.23)
+                yield (code, day.isoformat(), frequency, round(level * (1 + season + ripple), min(decimals, 2)),
+                       f"{route}/data?frequency={frequency}")
+            day += timedelta(days=step)
+    yield "NGHHUUS", "2026-04-01", "daily", 3.12, "natural-gas/pri/fut/data?frequency=daily"
+    yield "NGHHUUS", "2026-04-02", "daily", 3.05, "natural-gas/pri/fut/data?frequency=daily"
+    yield "BREPUUS", "2026-04-01", "daily", 66.4, "petroleum/pri/spt/data?frequency=daily"
+    yield "WTIPUUS", "2026-04-01", "daily", 62.1, "petroleum/pri/spt/data?frequency=daily"
+    yield "NGWGPUS", "2026-04-03", "weekly", 1834.0, "natural-gas/stor/wkly/data?frequency=weekly"
 
 
 def workbook(edition, history_through):
@@ -84,11 +113,8 @@ def fixture_archive(db):
         reader.ForecastValuesTests.save(saver, edition, released_on, workbook(edition, history_through))
     build_forecast_values(db)
     with db:
-        db.executemany("INSERT INTO latest_observations VALUES (?, ?, ?, ?, ?)", [
-            ("NGHHUUS", "2026-04-01", "daily", 3.12, "natural-gas/pri/fut/data?frequency=daily"),
-            ("NGHHUUS", "2026-04-02", "daily", 3.05, "natural-gas/pri/fut/data?frequency=daily"),
-            ("BREPUUS", "2026-04-01", "daily", 66.4, "petroleum/pri/spt/data?frequency=daily"),
-            ("NGWGPUS", "2026-04-03", "weekly", 1834.0, "natural-gas/stor/wkly/data?frequency=weekly")])
+        db.executemany("INSERT INTO latest_observations VALUES (?, ?, ?, ?, ?)", observations())
+        db.executemany("INSERT INTO observation_versions VALUES (?, ?, ?, ?, ?, '2026-04-08T03:10:00+00:00')", observations())
         db.execute("CREATE TABLE steo_assets (edition, released_on, kind, sha256, url, local_path, retrieved_at)")
         db.execute("CREATE TABLE steo_prices (edition, kind, sha256, series, unit, frequency, reference_period, "
                    "value, locator)")

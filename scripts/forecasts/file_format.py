@@ -16,6 +16,7 @@ import math
 from pathlib import Path
 import re
 
+from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.retrieval import refs
 
 from .accuracy import BANDS, OUTCOMES, months_between
@@ -25,12 +26,21 @@ from .steo import publication_key
 
 FORMAT = "steo-forecast-files/1"  # changes whenever a field changes meaning or is removed
 
+# The daily or weekly history of a series has a file of its own, named after EIA's data API series. The Explorer's files
+# neither hold nor name it, so it can be taken off the site alone (scripts/deploy/permitted.py).
+OBSERVATIONS_FORMAT = "observation-files/1"
+# Only a series that a page draws has one, since its whole history is public there. Publishing leaves out any other such
+# file a bundle holds.
+DRAWN = ("RNGWHHD", "RBRTE", "RWTC", "NW2_EPG0_SWO_R48_BCF")
+OBSERVATION_FILES = {f"{feed.api_series}.json": feed for feed in FEEDS if feed.api_series in DRAWN}
+
 # How each yearly rule makes a year, as the page labels the calculated figure (EIA's own may differ).
 YEARLY_LABELS = {"mean": "Calculated: mean of the twelve months", "sum": "Calculated: sum of the twelve months",
                  "december": "Calculated: the December (end-of-year) value"}
 
 # What a phone downloads (the site gzips JSON) and what it parses; see docs/forecast-files.md for the sizes today.
-BUDGETS = {"series": {"bytes": 768_000, "gzipped": 64_000}, "index": {"bytes": 32_000, "gzipped": 4_000}}
+BUDGETS = {"series": {"bytes": 768_000, "gzipped": 64_000}, "index": {"bytes": 32_000, "gzipped": 4_000},
+           "observations": {"bytes": 96_000, "gzipped": 16_000}}
 
 # Calculated numbers are written to ten significant digits, so they agree with their cells to about this fraction.
 TOLERANCE = 1e-9
@@ -43,6 +53,13 @@ def dump(data):
 
 class Nullable:
     """A field the format lets be null, such as the figure of an incomplete year."""
+
+    def __init__(self, shape):
+        self.shape = shape
+
+
+class Optional:
+    """A field the format lets be absent, as it is from files built before the field existed."""
 
     def __init__(self, shape):
         self.shape = shape
@@ -71,6 +88,11 @@ def text(v):
 def flag(v):
     if not isinstance(v, bool):
         return f"{v!r} is not true or false"
+
+
+def true(v):
+    if v is not True:
+        return f"{v!r} is not true"
 
 
 def one_of(*allowed):
@@ -103,7 +125,8 @@ SERIES_FILE = {
     "updated": {"edition": Nullable(PERIOD), "observed_through": Nullable(DATE)},
     "editions": [{**EDITION_ENTRY, "sheet": text, "history_through": Nullable(PERIOD),
                   "values": [{"period": PERIOD, "value": number, "cell": CELL}], "report_url": Nullable(URL),
-                  "passages": [{"ref": own_passage_ref, "locator": text, "url": URL}]}],
+                  "passages": [{"ref": own_passage_ref, "locator": text, "url": URL}],
+                  "reissued": Optional(true)}],
     "outcomes": [{"period": PERIOD, "latest": OUTCOME_REF, "first_reported": OUTCOME_REF}],
     "latest_observations": [{"date": DATE, "frequency": one_of("daily", "weekly"), "value": number,
                              "request": text}],
@@ -124,6 +147,12 @@ INDEX_FILE = {
                 "updated": {"edition": Nullable(PERIOD), "observed_through": Nullable(DATE)}}],
 }
 
+OBSERVATIONS_FILE = {
+    "format": text, "series": {"id": text, "explorer_series": text, "unit": text, "frequency": one_of("daily", "weekly")},
+    "observed_through": DATE, "published_by": Nullable(DATE), "request": text,
+    "values": [{"date": DATE, "value": number}],
+}
+
 
 def at(path, key):
     return f"{path}[{key}]" if isinstance(key, int) else f"{path}.{key}" if path else key
@@ -134,10 +163,13 @@ def shape_problems(data, shape, path=""):
     of the wrong kind."""
     if isinstance(shape, Nullable):
         return [] if data is None else shape_problems(data, shape.shape, path)
+    if isinstance(shape, Optional):
+        return shape_problems(data, shape.shape, path)  # it is there: a dict lets it be absent, below
     if isinstance(shape, dict):
         if not isinstance(data, dict):
             return [f"{path or 'file'}: {data!r} is not an object"]
-        found = [f"{path or 'file'}: lacks {key}" for key in shape if key not in data]
+        found = [f"{path or 'file'}: lacks {key}" for key, part in shape.items()
+                 if key not in data and not isinstance(part, Optional)]
         found += [f"{path or 'file'}: unexpected {key}" for key in data if key not in shape]
         for key in shape:
             if key in data:
@@ -185,9 +217,10 @@ def problems_in_index(index):
     newest = max(index["editions"], key=publication_key, default=None)
     if index["newest_edition"] != (newest["edition"] if newest else None):
         found.append("newest_edition: does not match publication chronology")
-    expected = [(s.code, s.label, s.unit, f"{s.code}.json") for s in SERIES]
-    if [(s["id"], s["label"], s["unit"], s["file"]) for s in index["series"]] != expected:
-        found.append("series: not the tracked series with their labels, units and files")
+    listed = [(s["id"], s["label"], s["unit"], s["file"]) for s in index["series"]]
+    # Files from before a series was tracked lack it and are still served; a build may not (check_files).
+    if listed != [known for s in SERIES if (known := (s.code, s.label, s.unit, f"{s.code}.json")) in listed]:
+        found.append("series: not tracked series with their labels, units and files")
     return found + size_problems("index", index, BUDGETS["index"])
 
 
@@ -392,11 +425,40 @@ def accuracy_problems(data, errors):
     return found
 
 
+def observation_series(feed):
+    """What a file of daily or weekly values says about its series."""
+    return {"id": feed.api_series, "explorer_series": feed.series_id,
+            "unit": next(s.unit for s in SERIES if s.code == feed.series_id), "frequency": feed.frequency}
+
+
+def problems_in_observations(data, feed):
+    """Everything wrong with one file of daily or weekly values."""
+    found = shape_problems(data, OBSERVATIONS_FILE)
+    if found:
+        return found
+    if data["format"] != OBSERVATIONS_FORMAT:
+        found.append(f"format: {data['format']!r}, expected {OBSERVATIONS_FORMAT!r}")
+    if data["series"] != observation_series(feed):
+        found.append(f"series: {data['series']}, expected {observation_series(feed)}")
+    days = [v["date"] for v in data["values"]]
+    if not days:
+        return [*found, "values: no values, so there should be no file"]
+    found += [f"values[{n}]: {day} does not come after {before}"
+              for n, (before, day) in enumerate(pairwise(days), 1) if day <= before]
+    if data["observed_through"] != days[-1]:
+        found.append(f"observed_through: {data['observed_through']}, but the last value is for {days[-1]}")
+    return found + size_problems(feed.api_series, data, BUDGETS["observations"])
+
+
 def check_files(folder):
-    """Every problem in a folder of forecast files (index.json and one file per tracked series); none if good."""
+    """Every problem in a folder of forecast files (index.json, one file per tracked series and any files of daily or
+    weekly values); none if good."""
     folder = Path(folder)
     index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
     found = [f"index.json: {p}" for p in problems_in_index(index)]
+    if not found:
+        listed = {entry["id"] for entry in index["series"]}
+        found = [f"index.json: series: lacks {s.code}" for s in SERIES if s.code not in listed]
     if found:
         return found
     allowed = {}
@@ -413,6 +475,10 @@ def check_files(folder):
             for edition in data["editions"]:
                 name = "report_" + edition["edition"].replace("-", "_") + ".json"
                 allowed.setdefault(name, set()).update(p["ref"] for p in edition["passages"])
+    for name, feed in OBSERVATION_FILES.items():
+        if (folder / name).is_file():  # there is none for a series without values
+            data = json.loads((folder / name).read_text(encoding="utf-8"))
+            found += [f"{name}: {p}" for p in problems_in_observations(data, feed)]
     if found:
         return found
     for path in folder.glob("report_*.json"):

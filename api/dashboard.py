@@ -20,6 +20,7 @@ from time import monotonic
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
+from scripts.dated_events.nightly import waiting_events
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
 from .events import (MCP_KINDS, MCP_OUTCOMES, OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback,
@@ -250,7 +251,7 @@ def load_feedback_export(text: str) -> list[dict]:
             for item in json.loads(text)["feedback"]]
 
 
-def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, spend_against_cap) -> None:
+def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, spend_against_cap, archive: Path) -> None:
     """Add the dashboard's routes to the API. Kept here rather than in create_app, so later sections land in this file."""
     lockout = Lockout()
 
@@ -280,6 +281,8 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, s
                             "uptime": uptime(read_only_health(event_store))},
                 "routing": routing(events), "ingestion": ingestion(read_only_ingestion(event_store)),
                 "feedback": feedback,
+                # Dated events no visitor sees until Karim accepts them (scripts/dated_events).
+                "events": waiting_events(archive),
                 "mcp": {"kinds": list(MCP_KINDS), "outcome_kinds": list(MCP_OUTCOMES),
                         "days": mcp_by_day(read_only_mcp_calls(event_store),
                                            read_only_day_totals(event_store, "mcp_day_totals"))}}

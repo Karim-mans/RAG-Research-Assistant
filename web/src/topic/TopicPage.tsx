@@ -1,5 +1,6 @@
-// A topic page (Gas, Electricity, Renewables): its series in EIA's newest outlook, history running into the official
-// forecast, and how accurate past forecasts were. Everything comes from the Forecast Explorer's ready-made files.
+// A topic page (Oil, Gas, Electricity, Renewables): its series in EIA's newest outlook, history running into the official
+// forecast, and how accurate past forecasts were. The monthly figures come from the Forecast Explorer's ready-made files;
+// daily prices and weekly storage have files of their own, and the page works without them.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
@@ -7,19 +8,38 @@ import { dayName, monthName } from "../chart/model";
 import { AccuracyPanel } from "../forecast/AccuracyPanel";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
-import { isOff, notShown, readNotices } from "../forecast/notices";
-import type { ForecastIndex, ForecastSeriesFile, SeriesEdition } from "../forecast/types";
+import { isOff, notShown, readNotices, type SeriesNotice } from "../forecast/notices";
+import { OBSERVATION_SCOPE } from "../forecast/observations";
+import type { ForecastIndex, ForecastSeriesFile, ObservationFile, SeriesEdition } from "../forecast/types";
 import { News } from "../news/News";
 import { usePublication, type Load } from "../publication";
+import { replayLink } from "../replay/replay";
 import { Headlines } from "./Headlines";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 
-/** A series with the newest edition that holds it. */
-type Shown = { file: ForecastSeriesFile; edition: SeriesEdition };
+/** Daily or weekly values with the credit they are shown under. */
+type Recent = { file: ObservationFile; credit: string };
+
+/** A series with the newest edition that holds it, its daily or weekly values if there are any, and the name of those
+ * that were taken off the site. */
+type Shown = { file: ForecastSeriesFile; edition: SeriesEdition; recent: Recent | null; recentOff?: string };
 
 /** What the page shows, and the names of its series that were taken off the site. */
 type Read = { shown: Shown[]; off: string[] };
+
+/** Whether a file has what the chart reads, so that a damaged one costs the page its daily line and nothing else. */
+function isDrawable(file: ObservationFile | null): file is ObservationFile {
+  return Boolean(file?.series?.frequency) && Array.isArray(file?.values) && file.values.length > 0
+    && file.values.every((v) => typeof v?.date === "string" && typeof v.value === "number");
+}
+
+/** None without a credit: the values are never shown uncredited. */
+async function readRecent(notice: SeriesNotice | undefined, load: Load): Promise<Recent | null> {
+  if (!notice?.shown || !notice.credit) return null;
+  const file = await load(`${notice.id}.json`).catch(() => null) as ObservationFile | null;
+  return isDrawable(file) ? { file, credit: notice.credit } : null;
+}
 
 /** The topic's series, in its order. One whose file is missing is left out; without the index there are none. */
 async function readSeries(topic: Topic, load: Load): Promise<Read> {
@@ -27,9 +47,11 @@ async function readSeries(topic: Topic, load: Load): Promise<Read> {
   const read = await Promise.all(topic.series.map(async (id) => {
     const entry = index.series.find((s) => s.id === id);
     if (!entry || isOff(notices, id)) return [];
-    const file = await load(entry.file).catch(() => null) as ForecastSeriesFile | null;
+    const notice = notices.find((n) => n.explorer_series === id);
+    const [file, recent] = await Promise.all([
+      load(entry.file).catch(() => null) as Promise<ForecastSeriesFile | null>, readRecent(notice, load)]);
     const edition = file?.editions.find((e) => e.edition === file.updated.edition);
-    return file && edition ? [{ file, edition }] : [];
+    return file && edition ? [{ file, edition, recent, recentOff: notice && !notice.shown ? notice.label : undefined }] : [];
   }));
   return { shown: read.flat(), off: notices.filter((n) => topic.series.includes(n.id) && !n.shown).map((n) => n.label) };
 }
@@ -67,22 +89,39 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   );
 }
 
-function SeriesChart({ file, edition }: Shown) {
+function SeriesChart({ file, edition, recent, recentOff }: Shown) {
   const [point, setPoint] = useState<string | null>(null);
+  const [monthlyOnly, setMonthlyOnly] = useState(false);
   const { id, label, unit } = file.series;
   const { format, axis } = unitFormat(unit);
   // Recent months only: from the January of the year before the edition. The Explorer has every year.
   const from = String(Number(edition.edition.slice(0, 4)) - 1);
   const to = edition.values[edition.values.length - 1].period.slice(0, 4);
   const heading = `chart-${id}`;
+  const replay = replayLink(file);
+  const daily = monthlyOnly ? null : recent;
+  const scope = daily ? OBSERVATION_SCOPE[id] : undefined;
+  const covering = scope ? `, ${scope.label}` : "";
+  const frequency = daily?.file.series.frequency;
+  const dailyName = `${frequency === "weekly" ? "Weekly" : "Daily"} values${covering}`;
+  const newest = daily?.file.values.at(-1);
   return (
     <section className="topic-chart" aria-labelledby={heading}>
       <h2 id={heading}>{label}</h2>
+      {recent && (
+        <label className="toggle">
+          <input type="checkbox" checked={monthlyOnly} onChange={(e) => setMonthlyOnly(e.target.checked)} />
+          Monthly values only
+        </label>
+      )}
       <ForecastChart
         editions={[asChartEdition(edition)]}
         focus={0}
         overlays={[]}
         showOutcome={false}
+        recent={daily ? { label: dailyName, values: daily.file.values } : undefined}
+        published={edition.released_on}
+        monthEnd={file.series.yearly_rule === "december"}
         unit={`${label}, ${unit}`}
         selected={point}
         onSelect={setPoint}
@@ -90,7 +129,18 @@ function SeriesChart({ file, edition }: Shown) {
         axis={axis}
         range={{ from: `${from}-01`, through: `${to}-12` }}
       />
-      <ChartKey marks={["history", "forecast", "edition-marker"]} />
+      <ChartKey marks={[...(daily ? ["daily" as const] : []), "history", "forecast", "edition-marker"]} names={{
+        daily: dailyName, history: `Completed months${scope ? ", US total" : ""}`,
+        forecast: `EIA’s monthly forecast${scope ? ", US total" : ""}`, "edition-marker": "Forecast published",
+      }} />
+      {daily && newest && (
+        <p className="credit">
+          Newest {frequency} value{covering}: {format(newest.value)} for {dayName(newest.date)}
+          {daily.file.published_by && `, published by EIA on or before ${dayName(daily.file.published_by)}`}.{" "}
+          {scope && `${scope.note} `}{daily.credit}.
+        </p>
+      )}
+      {recentOff && <p role="status">{notShown(recentOff)}</p>}
       <p className="credit">
         Source: EIA, Short-Term Energy Outlook, <a href={edition.url}>{monthName(edition.edition)} edition</a>, released{" "}
         {dayName(edition.released_on)}. Monthly figures, {unit}.
@@ -98,6 +148,7 @@ function SeriesChart({ file, edition }: Shown) {
       <a className="open-explorer" href={editionPath({ series: id, edition: edition.edition, from, to, point })}>
         Open {label} in the Forecast Explorer
       </a>
+      {replay && <a className="open-explorer" href={replay.href}>Replay how its forecast moved</a>}
     </section>
   );
 }

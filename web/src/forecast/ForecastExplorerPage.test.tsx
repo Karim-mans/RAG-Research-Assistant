@@ -519,3 +519,21 @@ test("storage uses only December and follows the selected year's range", async (
   expect(screen.getByText(/December 2026 · 5atab!/)).toBeVisible();
   expect(screen.queryByText(/November 2026 · 5atab!/)).toBeNull();
 });
+
+test("Brent and Henry Hub open their replay, at the chosen month where it can be replayed", async () => {
+  history.replaceState(null, "", "/forecasts?series=BREPUUS&point=2026-10");
+  const { unmount } = render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  const replay = () => screen.queryByRole("link", { name: /^Replay / });
+  expect(replay()).toHaveAttribute("href", "/replay?series=BREPUUS&month=2026-10");
+  expect(replay()).toHaveAccessibleName("Replay the forecast for October 2026, edition by edition");
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Working natural gas in storage, end of month");
+  await screen.findByRole("group", { name: /Working natural gas/ });
+  expect(replay()).toBeNull();
+  unmount();
+  history.replaceState(null, "", "/forecasts?series=NGHHUUS&point=2025-03");  // history in every edition
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  expect(replay()).toHaveAttribute("href", "/replay?series=NGHHUUS");
+  history.replaceState(null, "", "/forecasts");
+});

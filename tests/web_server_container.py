@@ -39,7 +39,7 @@ class WebServer(unittest.TestCase):
         (cls.public / "forecasts" / "index.json").write_text("private")
         (cls.folder / "site").mkdir()
         (cls.folder / "site" / "index.html").write_text("<div id=root></div>")
-        for name in ("index.json", "cards.json", "documents.json", "news.json", "series.json", "sections.json", "NGHHUUS.json",
+        for name in ("index.json", "cards.json", "documents.json", "news.json", "series.json", "sections.json", "events.json", "NGHHUUS.json",
                      "report_2026_03.json"):
             (files / name).write_text(json.dumps({"file": name}))
         # Never put there by the publish step; here to show that the pattern refuses them even so.
@@ -48,7 +48,7 @@ class WebServer(unittest.TestCase):
         (cls.public / "eia.sqlite3").write_text("private")
         cls.network = docker("network", "create", f"web-server-{uuid4().hex[:8]}")
         cls.addClassCleanup(docker, "network", "rm", cls.network)
-        server = docker("run", "--detach", "--network", cls.network, "--publish", "127.0.0.1::80",
+        cls.server = server = docker("run", "--detach", "--network", cls.network, "--publish", "127.0.0.1::80",
                         "--volume", f"{ROOT / 'deploy' / 'Caddyfile'}:/etc/caddy/Caddyfile:ro",
                         "--volume", f"{cls.folder / 'site'}:/srv/site:ro",
                         "--volume", f"{cls.public}:/srv/public:ro", IMAGE)
@@ -72,16 +72,38 @@ class WebServer(unittest.TestCase):
         finally:
             connection.close()
 
+    def seen(self, path, reply):
+        """What the server answered, and whether the nightly run's mark was there: for a failure's message, so an
+        intermittent one says what it saw."""
+        status, headers, text = reply
+        return (f"{path}: {status}, Content-Type {headers.get('Content-Type')}, Cache-Control "
+                f"{headers.get('Cache-Control')}, mark {'present' if (self.public / 'paused').exists() else 'absent'}, "
+                f"body {text[:300]!r}")
+
     def nightly_run(self, returns="05:05 UTC"):
         """What daily.sh leaves in the public folder while it has stopped the API."""
         marker = self.public / "paused"
         marker.write_text(returns + "\n")
+        self.addCleanup(self.seen_inside, False)
         self.addCleanup(marker.unlink)
+        self.seen_inside(True)
+
+    def seen_inside(self, present):
+        """Wait until the server's container sees the mark as written or removed. Docker Desktop's shared folders on a
+        Mac can take some tens of milliseconds to pass a change on, and a request sent before then gets the plain
+        answer."""
+        for _ in range(50):
+            found = subprocess.run(["docker", "exec", self.server, "test", "-f", "/srv/public/paused"],
+                                   check=False).returncode == 0
+            if found == present:
+                return
+            time.sleep(0.05)
+        self.fail(f"the server's container still {'lacks' if present else 'has'} the nightly run's mark after 2.5 s")
 
 
 class WithoutApiTests(WebServer):
     def test_the_public_files_are_served_without_the_api(self):
-        for name in ("index.json", "cards.json", "documents.json", "news.json", "series.json", "sections.json", "NGHHUUS.json",
+        for name in ("index.json", "cards.json", "documents.json", "news.json", "series.json", "sections.json", "events.json", "NGHHUUS.json",
                      "report_2026_03.json"):
             status, headers, text = self.ask(FORECASTS + name)
             self.assertEqual((status, json.loads(text)), (200, {"file": name}))
@@ -142,33 +164,38 @@ class WithoutApiTests(WebServer):
 
     def test_an_unreachable_api_is_an_error_outside_the_nightly_run(self):
         for path in ("/api/investigations", "/mcp"):
-            status, _, text = self.ask(path)
-            self.assertEqual(status, 502)
-            self.assertNotIn("paused", text)
+            reply = self.ask(path)
+            status, _, text = reply
+            self.assertEqual(status, 502, self.seen(path, reply))
+            self.assertNotIn("paused", text, self.seen(path, reply))
 
     def test_during_the_nightly_run_the_api_addresses_say_they_are_paused_and_until_when(self):
         self.nightly_run()
         for method, path in (("GET", "/api/answers"), ("GET", "/api/answers/some-id"), ("POST", "/api/questions"),
                              ("POST", "/api/investigations")):
-            status, headers, text = self.ask(path, method, "{}" if method == "POST" else None)
-            self.assertEqual(status, 503)
-            self.assertEqual(headers["Content-Type"], "application/json")
-            self.assertEqual(headers["Cache-Control"], "no-store")
+            answer = self.ask(path, method, "{}" if method == "POST" else None)
+            status, headers, text = answer
+            seen = self.seen(f"{method} {path}", answer)
+            self.assertEqual(status, 503, seen)
+            self.assertEqual(headers["Content-Type"], "application/json", seen)
+            self.assertEqual(headers["Cache-Control"], "no-store", seen)
             reply = json.loads(text)
-            self.assertEqual(reply["status"], "paused")
-            self.assertIn("nightly update", reply["message"])
-            self.assertIn("05:05 UTC", reply["message"])
+            self.assertEqual(reply["status"], "paused", seen)
+            self.assertIn("nightly update", reply["message"], seen)
+            self.assertIn("05:05 UTC", reply["message"], seen)
         self.assertEqual(self.ask("/ask")[0], 200)
 
     def test_an_mcp_caller_reads_the_same_message_as_a_json_rpc_error(self):
         self.nightly_run()
-        status, headers, text = self.ask("/mcp", "POST", '{"jsonrpc":"2.0","id":7,"method":"tools/list"}')
-        self.assertEqual((status, headers["Content-Type"]), (503, "application/json"))
+        answer = self.ask("/mcp", "POST", '{"jsonrpc":"2.0","id":7,"method":"tools/list"}')
+        status, headers, text = answer
+        seen = self.seen("POST /mcp", answer)
+        self.assertEqual((status, headers["Content-Type"]), (503, "application/json"), seen)
         reply = json.loads(text)
-        self.assertEqual((reply["jsonrpc"], reply["id"]), ("2.0", None))
-        self.assertIsInstance(reply["error"]["code"], int)
-        self.assertIn("paused for the nightly update", reply["error"]["message"])
-        self.assertIn("05:05 UTC", reply["error"]["message"])
+        self.assertEqual((reply["jsonrpc"], reply["id"]), ("2.0", None), seen)
+        self.assertIsInstance(reply["error"]["code"], int, seen)
+        self.assertIn("paused for the nightly update", reply["error"]["message"], seen)
+        self.assertIn("05:05 UTC", reply["error"]["message"], seen)
 
 
 class RunningApiTests(WebServer):
@@ -187,7 +214,8 @@ class RunningApiTests(WebServer):
 
     def test_the_apis_own_replies_pass_through(self):
         self.nightly_run()
-        self.assertEqual(self.ask("/api/health")[::2], (503, '{"status":"busy"}'))
+        reply = self.ask("/api/health")
+        self.assertEqual(reply[::2], (503, '{"status":"busy"}'), self.seen("/api/health", reply))
 
 
 if __name__ == "__main__":

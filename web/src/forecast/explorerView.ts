@@ -52,11 +52,13 @@ export function changePath([older, newer]: Figure[]) {
       : { series: older.series_id, edition: newer.edition, overlays: older.edition, ...view });
 }
 
-/** The Explorer's address for one edition of a series over a range of years, with a month picked if there is one. */
-export function editionPath({ series, edition, from, to, point }: {
-  series: string; edition: string; from: string; to: string; point: string | null;
+/** The Explorer's address for one edition of a series over a range of years, with a month picked and an
+ * earlier edition drawn behind it if there is one. */
+export function editionPath({ series, edition, from, to, point, overlay }: {
+  series: string; edition: string; from: string; to: string; point: string | null; overlay?: string;
 }) {
-  return "/forecasts?" + new URLSearchParams({ series, edition, from, to, ...(point ? { point } : {}) });
+  return "/forecasts?" + new URLSearchParams({
+    series, edition, from, to, ...(point ? { point } : {}), ...(overlay ? { overlays: overlay } : {}) });
 }
 
 const monthNumber = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5));

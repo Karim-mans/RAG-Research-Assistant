@@ -276,6 +276,11 @@ class ApiTests(ApiCase):
         self.assertNotIn("NGHHUUS", body["observed_through"])
         switch(settings["bundle_root"], ["RNGWHHD"], off=False)
         self.assertEqual(client.get("/api/sources").json()["observed_through"], dates)
+        # A bundle built before WTI was tracked is served until the next nightly run.
+        path.write_text(json.dumps({**index, "series": [s for s in index["series"] if s["id"] != "WTIPUUS"]}))
+        older = self.client(FakeAssistant(), **settings).get("/api/sources").json()
+        self.assertEqual((older["newest_edition"], older["observed_through"]), ("2026-03", dates))
+        path.write_text(json.dumps(index))
 
         def unavailable(options):
             response = self.client(FakeAssistant(), **options).get("/api/sources")

@@ -7,9 +7,9 @@ const files = index as ForecastIndex;
 const series = henryHub as ForecastSeriesFile;
 
 describe("forecast fixture files", () => {
-  it("list the six series and the editions in order", () => {
+  it("list the tracked series and the editions in order", () => {
     expect(files.series.map((s) => s.file)).toEqual([
-      "NGHHUUS.json", "BREPUUS.json", "TSEOTWH.json", "RTEPGEN_US.json", "NGWGPUS.json", "ELCOTWH.json",
+      "NGHHUUS.json", "BREPUUS.json", "WTIPUUS.json", "TSEOTWH.json", "RTEPGEN_US.json", "NGWGPUS.json", "ELCOTWH.json",
     ]);
     expect(files.editions.map((e) => e.edition)).toEqual(["2026-01", "2026-02", "2026-03", "2026-04"]);
     expect(files.newest_edition).toBe("2026-04");

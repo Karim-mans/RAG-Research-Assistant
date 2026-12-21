@@ -38,7 +38,7 @@ test("Latest changes shows its cards and documents", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-for (const path of ["/gas", "/electricity", "/renewables"]) {
+for (const path of ["/oil", "/gas", "/electricity", "/renewables"]) {
   test(`${path} shows its charts, news and forecast accuracy`, async ({ page }) => {
     await page.goto(path);
     await expect(page.getByRole("group", { name: /^April 2026 edition, / }).first()).toBeVisible();
@@ -48,6 +48,15 @@ for (const path of ["/gas", "/electricity", "/renewables"]) {
   });
 }
 
+test("the replay steps through a forecast and links back to the Explorer", async ({ page }) => {
+  await page.goto("/replay");
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("status", { name: "Current step" })).toContainText("February 2026 edition");
+  await page.getByRole("region", { name: "This step" }).getByRole("link", { name: /Forecast Explorer$/ }).click();
+  await expect(page.getByRole("group", { name: /^February 2026 edition, Brent/ })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 for (const path of ["/ask", "/answers", "/answers/shared-example"]) {
   test(`${path} says it is paused and roughly when it returns`, async ({ page }) => {
     await page.goto(path);
@@ -56,7 +65,7 @@ for (const path of ["/ask", "/answers", "/answers/shared-example"]) {
   });
 }
 
-for (const path of ["/", "/gas", "/electricity", "/renewables", "/forecasts", "/latest", "/ask", "/answers"]) {
+for (const path of ["/", "/oil", "/gas", "/electricity", "/renewables", "/forecasts", "/replay", "/latest", "/ask", "/answers"]) {
   test(`${path} fits the screen and holds still while the API is stopped`, async ({ page }) => {
     const problems: string[] = [];
     page.on("pageerror", (error) => problems.push(error.message));
