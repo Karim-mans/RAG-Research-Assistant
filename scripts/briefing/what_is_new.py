@@ -20,7 +20,7 @@ figures (scripts/news_attention) cannot reach the list.
 
 Everything left out that arrived since the cutoff is recorded with the rule that left it out, and every entry carries
 an id that later steps keep: `snapshot-N` for a document copy, `observed-SERIES-DAY-vN` for a value's version,
-`change-SERIES-FROM-TO` for a move, `outlook-SERIES-YEAR-FROM-TO` for an outlook change and `outlook-cell-...` for
+`change-SERIES-FROM-vN-TO-vN` for a move, `outlook-SERIES-YEAR-FROM-TO` for an outlook change and `outlook-cell-...` for
 its cells.
 """
 
@@ -34,7 +34,7 @@ from scripts.daily import news
 from scripts.daily.documents import public_link
 from scripts.forecasts.investigation import Change, NotInvestigable, prepare
 from scripts.forecasts.series import SERIES
-from scripts.ingestion.collectors.eia_api import FEEDS
+from scripts.ingestion.collectors.eia_api import FEEDS, LOOKBACK
 from scripts.rag_assistant.research_agent.utils.figures import ComputedFigure, ObservedFigure
 from scripts.sources.cpi import is_superseded
 from scripts.sources.registry import official_publishers, public_publishers, sources
@@ -42,8 +42,11 @@ from scripts.sources.steo import readable_title
 
 FORMAT = "briefing-night/1"
 VERSIONS = """SELECT observed_on, value, request, first_seen FROM observation_versions
-              WHERE series_id = ? ORDER BY observed_on, first_seen"""
+              WHERE series_id = ? AND frequency = ? ORDER BY observed_on, first_seen"""
 YEARLY = {"mean": "average", "sum": "total", "december": "December level"}
+# A move starts from the value before (a day's or a week's), and for a daily series also from the value a week before,
+# or the one before that if the market was shut. One further back than WEEK_AT_MOST would span a gap in the values.
+WEEK, WEEK_AT_MOST = timedelta(days=7), timedelta(days=14)
 
 
 def since_when(previous, nights):
@@ -133,7 +136,7 @@ def documents(db, shown, served, nights, since, day, registry, withheld):
 def versions(db, feed, cutoff):
     """Each day's versions up to the cutoff, oldest first, as (id, ObservedFigure, the value it replaced)."""
     by_day = {}
-    for day, value, request, seen in db.execute(VERSIONS, (feed.series_id,)):
+    for day, value, request, seen in db.execute(VERSIONS, (feed.series_id, feed.frequency)):
         if datetime.fromisoformat(seen) > cutoff:
             continue
         earlier = by_day.setdefault(day, [])
@@ -152,7 +155,8 @@ def move(feed, label, earlier, later):
                             value=float(Decimal(str(new.value)) - Decimal(str(old.value))),
                             earlier=old.day, later=new.day, earlier_value=old.value, later_value=new.value,
                             input_unit=feed.units, inputs=(from_id, to_id), source_id="eia_api")
-    return f"change-{feed.api_series}-{old.day}-{new.day}", figure
+    # Both versions are in the id, so a revised value makes a move of its own.
+    return f"change-{feed.api_series}-{old.day}-v{old.version}-{new.day}-v{new.version}", figure
 
 
 def feed_rule(perms, feed):
@@ -171,32 +175,36 @@ def entry(key, figure, *, new, **more):
             **asdict(figure), **more}
 
 
-def observed(db, since, cutoff, perms):
+def observed(db, since, cutoff, day, perms):
     """(figures, left out): each value version first seen since `since`, and the moves to the newest of them from the
     value before it and, for a daily series, from the value a week before. A value a move starts from is among the
     figures too, marked as not new."""
     figures, left = [], []
     for feed in FEEDS:
         by_day = versions(db, feed, cutoff)
-        new = [version for day in by_day.values() for version in day
-               if datetime.fromisoformat(version[1].first_seen) > since]
+        arrived = [version for each in by_day.values() for version in each
+                   if datetime.fromisoformat(version[1].first_seen) > since]
+        # The collector reads again only LOOKBACK before its last day, so a value for an older day arrives only with a
+        # first collection or a backfill: collected late, as a document would be.
+        oldest = (day - LOOKBACK).isoformat()
+        rule = feed_rule(perms, feed)
+        left += [{"id": key, "kind": "observed", "series_id": feed.api_series, "day": figure.day,
+                  "rule": rule or "collected_late"}
+                 for key, figure, _ in arrived if rule or figure.day < oldest]
+        new = [] if rule else [version for version in arrived if version[1].day >= oldest]
         if not new:
             continue
-        if rule := feed_rule(perms, feed):
-            left += [{"id": key, "kind": "observed", "series_id": feed.api_series, "day": figure.day, "rule": rule}
-                     for key, figure, _ in new]
-            continue
         label = perms.terms[feed.api_series].label
-        named = {day: [(key, replace(figure, name=label), old) for key, figure, old in each]
-                 for day, each in by_day.items()}
-        current = {day: each[-1] for day, each in named.items()}
+        named = {when: [(key, replace(figure, name=label), old) for key, figure, old in each]
+                 for when, each in by_day.items()}
+        current = {when: each[-1] for when, each in named.items()}
         shown = {key: entry(key, replace(figure, name=label), new=True, replaces=old) for key, figure, old in new}
         newest = current[max(figure.day for _, figure, _ in new)]
-        before = sorted(day for day in current if day < newest[1].day)
+        to = date.fromisoformat(newest[1].day)
+        before = sorted(each for each in current if (to - WEEK_AT_MOST).isoformat() <= each < newest[1].day)
         starts = before[-1:]
         if feed.frequency == "daily":
-            week = (date.fromisoformat(newest[1].day) - timedelta(days=7)).isoformat()
-            starts += [day for day in before if day <= week][-1:]
+            starts += [each for each in before if each <= (to - WEEK).isoformat()][-1:]
         for start in dict.fromkeys(starts):
             key, figure, old = current[start]
             shown.setdefault(key, entry(key, figure, new=False, replaces=old))
@@ -211,28 +219,32 @@ def observed(db, since, cutoff, perms):
 
 def outlook_changes(db, cards_path, previous, perms):
     """(changes, figures, left out, newest edition) from the staged cards of an outlook edition the last briefing did
-    not have. With no briefing yet, an edition is new on the night it was first served (the card's own flag)."""
+    not have. Before a briefing has seen any edition, one is new on the night it was first served (the card's own
+    flag). Without cards the last briefing's edition is kept, so the next night still knows what was briefed."""
+    seen = previous and previous.get("newest_edition")
     if not cards_path or not cards_path.is_file():
-        return [], [], [], previous and previous.get("newest_edition")
+        return [], [], [], seen
     payload = json.loads(cards_path.read_text(encoding="utf-8"))
     changes, figures, left = [], [], []
     tracked = {series.code: series for series in SERIES}
     for card in payload["cards"]:
-        is_new = card["new_today"] if previous is None else card["to_edition"] != previous.get("newest_edition")
+        is_new = card["to_edition"] != seen if seen else card["new_today"]
         if not is_new:
             continue
         series = card["series_id"]
         key = f"outlook-{series}-{card['year']}-{card['from_edition']}-{card['to_edition']}"
-        entry = {"id": key, "kind": "outlook_change", "series_id": series, "year": card["year"],
-                 "from_edition": card["from_edition"], "to_edition": card["to_edition"],
-                 "released_on": card["released_on"], "headline": card["headline"]}
-        if not may_use(perms, series):
-            left.append({**entry, "rule": refused(perms, series)})
+        item = {"id": key, "kind": "outlook_change", "series_id": series, "year": card["year"],
+                "from_edition": card["from_edition"], "to_edition": card["to_edition"],
+                "released_on": card["released_on"]}
+        if series not in tracked or not may_use(perms, series):
+            # Left out without its headline, which states the series' figures.
+            left.append({**item, "rule": refused(perms, series)})
             continue
+        item["headline"] = card["headline"]
         found = yearly_figures(card, key, tracked[series])
         found += cell_figures(db, card)
-        entry["figures"] = [figure["id"] for figure in found]
-        changes.append(entry)
+        item["figures"] = [figure["id"] for figure in found]
+        changes.append(item)
         figures += found
     return changes, figures, left, payload["newest_edition"]
 
@@ -274,9 +286,12 @@ def what_is_new(db, *, shown, served, records, previous, day, cutoff, registry, 
     listed, left, figures = [], [], []
     if since is not None:
         listed, left = documents(db, shown, served, nights, since, day, registry, perms.withheld_publishers())
-        figures, left_figures = observed(db, since, cutoff, perms)
+        figures, left_figures = observed(db, since, cutoff, day, perms)
         left += left_figures
+    # With no good night yet nothing can be new, an outlook included; its edition is still noted for the next night.
     changes, outlook, left_outlook, newest = outlook_changes(db, cards, previous, perms)
+    if since is None:
+        changes, outlook, left_outlook = [], [], []
     quiet = not (listed or changes or any(figure["new"] for figure in figures))
     return {"format": FORMAT, "day": day.isoformat(), "cutoff": cutoff.isoformat(),
             "since": since and since.isoformat(), "newest_edition": newest, "state": "quiet" if quiet else "listed",

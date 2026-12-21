@@ -160,20 +160,30 @@ class WhatIsNewTest(Nights):
         self.assertEqual(price["request"], "route/data/?facets[series][]=NGHHUUS&start=2026-12-12")
         self.assertEqual(figures["observed-RNGWHHD-2026-12-11-v2"]["replaces"], 4.05)
         # A week's move in storage, and a day's and a week's move in the price, each from two listed values.
-        week = figures["change-NW2_EPG0_SWO_R48_BCF-2026-12-05-2026-12-12"]
+        week = figures["change-NW2_EPG0_SWO_R48_BCF-2026-12-05-v1-2026-12-12-v1"]
         self.assertEqual((week["value"], week["unit"]), (-80., "BCF"))
         self.assertEqual(week["inputs"], ["observed-NW2_EPG0_SWO_R48_BCF-2026-12-05-v1",
                                           "observed-NW2_EPG0_SWO_R48_BCF-2026-12-12-v1"])
         self.assertFalse(figures["observed-NW2_EPG0_SWO_R48_BCF-2026-12-05-v1"]["new"])
-        self.assertEqual(figures["change-RNGWHHD-2026-12-11-2026-12-12"]["value"], -0.09)
-        self.assertEqual(figures["change-RNGWHHD-2026-12-04-2026-12-12"]["value"], -0.32)
-        self.assertEqual(figures["change-RNGWHHD-2026-12-11-2026-12-12"]["inputs"][0], "observed-RNGWHHD-2026-12-11-v2")
+        self.assertEqual(figures["change-RNGWHHD-2026-12-11-v2-2026-12-12-v1"]["value"], -0.09)
+        self.assertEqual(figures["change-RNGWHHD-2026-12-04-v1-2026-12-12-v1"]["value"], -0.32)
+        self.assertEqual(figures["change-RNGWHHD-2026-12-11-v2-2026-12-12-v1"]["inputs"][0], "observed-RNGWHHD-2026-12-11-v2")
         # Handed to a run, a value is stated with its day, unit, version and where it was read.
         stated = evidence([ObservedFigure(**{k: v for k, v in price.items() if k not in ("id", "type", "new", "replaces")})])
         self.assertEqual(stated["figure-1"]["text"],
                          "Daily Henry Hub natural gas spot price (RNGWHHD) for 2026-12-12: 3.98 $/MMBTU, a past daily "
                          "value (version 1, first seen 2026-12-13); EIA open data API, "
                          "route/data/?facets[series][]=NGHHUUS&start=2026-12-12")
+
+    def test_a_value_for_a_day_older_than_the_collector_rereads_is_collected_late(self):
+        self.night(13)
+        self.observed("BREPUUS", "2026-10-01", 70.1, 10, 13)  # a backfill
+        self.observed("BREPUUS", "2026-12-12", 61.2, 10, 13)
+        record = self.night(14)
+        self.assertEqual([f["id"] for f in self.saved(record)["figures"] if f["type"] == "observed"],
+                         ["observed-RBRTE-2026-12-12-v1"])
+        late = [(e["id"], e["rule"]) for e in self.saved(record)["left_out"] if e["kind"] == "observed"]
+        self.assertEqual(late, [("observed-RBRTE-2026-10-01-v1", "collected_late")])
 
     def test_a_switched_off_series_is_never_on_the_list_or_among_the_figures(self):
         self.night(13)
@@ -240,11 +250,16 @@ class OutlookChangesTest(unittest.TestCase):
     def test_an_edition_already_briefed_brings_nothing(self):
         self.assertEqual(self.changes({"newest_edition": "2026-02"})[:3], ([], [], []))
 
+    def test_a_briefing_that_saw_no_edition_does_not_make_every_later_card_new(self):
+        changes, *_ = self.changes({"newest_edition": None})
+        self.assertEqual(changes, [])  # no card was new the night it was first served here
+
     def test_a_switched_off_outlook_series_is_left_out_with_its_figures(self):
         changes, figures, left, _ = self.changes({"newest_edition": "2026-01"}, "NGHHUUS")
         self.assertEqual([c["series_id"] for c in changes], ["NGWGPUS"])
         self.assertNotIn("NGHHUUS", json.dumps(figures))
         self.assertEqual([(e["series_id"], e["rule"]) for e in left], [("NGHHUUS", "switched_off")])
+        self.assertNotIn("headline", left[0])
 
 
 class PublishingSettingTest(unittest.TestCase):
