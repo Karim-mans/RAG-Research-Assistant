@@ -1,5 +1,6 @@
 // The site while the nightly run has stopped the API. By default the fake site's API is cut off in the browser, with the
-// web server's reply in its place (deploy/Caddyfile; tests/web_server_container.py checks the real one). With SITE_URL
+// web server's reply in its place (deploy/Caddyfile; tests/web_server_container.py checks the real one). The files the
+// web server hands out itself (publications, status, headlines and published briefings) still answer. With SITE_URL
 // set, the same checks run on a real web server whose API is stopped, as CI does.
 import { expect, test } from "@playwright/test";
 
@@ -7,7 +8,7 @@ const PAUSED = /paused for the nightly update\. It should be back at about 05:05
 
 test.beforeEach(async ({ page }) => {
   if (process.env.SITE_URL) return;
-  await page.route(/\/api\/(?!forecasts\/|status\.json|headlines\.json)/, (route) => route.fulfill({ status: 503, json: {
+  await page.route(/\/api\/(?!forecasts\/|status\.json|headlines\.json|briefings\/)/, (route) => route.fulfill({ status: 503, json: {
     status: "paused", message: "This part of the site is paused for the nightly update. It should be back at about 05:05 UTC." } }));
 });
 
