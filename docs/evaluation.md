@@ -190,6 +190,22 @@ It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either 
 A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
 are corrected, then checked on a second sample that leaves the first one out (and, for a third, `--exclude` the second: what that one left out stays out).
 
+The first check (2026-12-21) passed on oil, gas and region and failed on electricity and renewables. The agreed fixes (wind, solar
+and hydro are electricity only when the item is about electricity itself; Great British Energy is renewables; nuclear fusion and
+electric or hybrid cars are no topic) are checked on a recheck of 20 fresh items instead of 50:
+
+```sh
+uv run python -m evals.news_labels sample --recheck --archive PATH --out FOLDER_2 --exclude FOLDER
+```
+
+It takes the items, outside the development half and every excluded sample, whose title or opening words name electricity, wind,
+solar, hydro, nuclear, electric cars (EVs) or Great British Energy. These are found by the words, not by the rules' labels, so the
+rules cannot choose items they get right. The publishers are taken in turn, each in an order of chance fixed by the attempt, so a
+publisher with few such items gives all it has. The rule is saved with the sample. `compare` sees that it is a recheck and passes it when
+electricity and renewables are each at least 80% right on both counts, all topics together at least 90%, no UK item is labelled US or
+the other way round, and at most 1 of 20 regions is wrong. The verdict says that oil, gas and region rest on the first check. A recheck
+of fewer than 20 items can fail but not pass.
+
 ## Run the quality gate
 
 The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.
