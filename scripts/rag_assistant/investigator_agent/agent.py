@@ -18,7 +18,7 @@ from .utils.tools import LOOKUPS, TOOLS, answers_file
 
 agent = create_agent(
     # Its messages are returned and can be saved, so they carry no response headers (the gateway's cost, but also the
-    # provider's account headers); its calls are not costed per run.
+    # provider's account headers); its calls are priced from their tokens (monitoring.ModelCalls).
     model=llm.model_copy(update={"max_tokens": 5000, "include_response_headers": False}),
     tools=TOOLS,
     system_prompt=agent_system_prompt,
