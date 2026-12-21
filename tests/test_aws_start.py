@@ -104,8 +104,9 @@ class ServerTest(unittest.TestCase):
         (self.data / "archive" / "eia.sqlite3").write_text("archive")
         tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER, "curl": FAKE_CURL, "systemctl": FAKE_SYSTEMCTL,
                  "install": FAKE_INSTALL}
-        for name in ("cp", "chown", "flock", "swapon", "swapoff", "fallocate", "mkswap"):
+        for name in ("cp", "chown", "flock", "swapon", "swapoff", "mkswap"):
             tools[name] = LOGGER
+        tools["fallocate"] = LOGGER + 'touch "$3"\n'
         for name, text in tools.items():
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
@@ -161,6 +162,12 @@ class ServerTest(unittest.TestCase):
 
 
 class StartTests(ServerTest):
+    def test_a_deploy_keeps_the_nightly_run_s_installed_units_current(self):
+        (self.fake / "log").unlink()
+        self.assertEqual(self.script("start.sh").returncode, 0)
+        self.assertTrue([line for line in (self.fake / "log").read_text().splitlines()
+                         if line.startswith("cp ") and "daily-run.service" in line])
+
     def test_a_new_bundle_recreates_only_the_api(self):
         self.publish(bundle="v2")
         result = self.script("start.sh")

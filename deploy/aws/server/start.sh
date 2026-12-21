@@ -19,9 +19,13 @@ fi
 # What a nightly run killed outright left behind: the web server would go on calling the site paused (daily.sh).
 bash "$here/daily-running.sh" || rm -f "$data/public/paused"
 
-# The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so they run
+# The server's timers (rag-*.timer beside this script: the health heartbeat among them) are installed first, so they run
 # however far this script gets; the heartbeat reports only while the site answers.
 cp "$here"/rag-*.service "$here"/rag-*.timer /etc/systemd/system/
+# The nightly run's own are switched on by hand (site.sh daily-on); once they are installed, a deploy keeps them current.
+if systemctl cat daily-run.timer >/dev/null 2>&1; then
+  cp "$here"/daily-run.service "$here"/daily-run.timer /etc/systemd/system/
+fi
 systemctl daemon-reload
 for timer in "$here"/rag-*.timer; do systemctl enable --now "$(basename "$timer")"; done
 
