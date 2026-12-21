@@ -111,7 +111,7 @@ class StagingTests(unittest.TestCase):
             data.write_bytes(b"PRIVATE DRAFT " * (data.stat().st_size // 14) + b"\0" * (data.stat().st_size % 14))
             staged = bundle.stage(index, root / "staged")
             copied = staged.chroma_dir / segment.name
-            _, _, _, count, size = struct.unpack("<IQQQQ", (copied / "header.bin").read_bytes()[:36])
+            _, _, _, count = struct.unpack("<IQQQ", (copied / "header.bin").read_bytes()[:28])
             self.assertEqual(count, 0)
             for name in ("data_level0.bin", "length.bin"):
                 self.assertEqual(set((copied / name).read_bytes()), {0}, name)
