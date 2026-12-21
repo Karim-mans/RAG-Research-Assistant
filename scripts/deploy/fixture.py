@@ -82,7 +82,8 @@ def main(argv=None):
         (forecasts / NEWS).write_text(json.dumps(NEWS_LIST))
         (forecasts / EVENTS).write_text(json.dumps(events_file([])))  # no made-up event goes into a publication
         (forecasts / DATES).write_text(
-            json.dumps({"format": "section-dates/1", "changed": dict.fromkeys(SECTIONS, "2026-04-08T03:30:00Z")}))
+            json.dumps({"format": "section-dates/1", "changed": dict.fromkeys(
+                [name for name, section in SECTIONS.items() if section.built_field], "2026-04-08T03:30:00Z")}))
     archive = root / "archive" / "eia.sqlite3"
     archive.parent.mkdir(parents=True, exist_ok=True)
     sqlite3.connect(archive).close()

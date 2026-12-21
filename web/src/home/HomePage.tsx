@@ -1,6 +1,7 @@
-// The site's front page: the newest outlook's biggest change, the next three, and a box to ask a question. Opening it
-// reads ready-made files and asks whether investigations are available; a model runs only when a visitor asks or
-// investigates.
+// The site's front page: the last energy briefing (once publishing is on), the newest outlook's biggest change, the
+// next three, and a box to ask a question. Opening it reads ready-made files and asks whether investigations are
+// available; a model runs only when a visitor asks or investigates.
+import { LatestBriefing } from "../briefing/LatestBriefing";
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
 import { News } from "../news/News";
@@ -19,6 +20,7 @@ export function HomePage() {
           questions answered with cited sources.</p>
       </header>
       <div className="chart-page">
+        <LatestBriefing />
         <Changes />
         <AskBox />
         <News />

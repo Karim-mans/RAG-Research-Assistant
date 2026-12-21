@@ -1,0 +1,80 @@
+// A briefing's items: what is new and why it matters, its labels and day, and the quotes and links each rests on.
+import { useState, type FormEvent } from "react";
+import { dayName } from "../chart/model";
+import { handOver } from "../home/AskBox";
+import { REGIONS, sourcesOf, type Briefing, type Item } from "./briefing";
+import "./briefing.css";
+
+const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
+/** What every page with a briefing says of it. */
+export function AboutBriefing() {
+  return (
+    <p className="about-briefing">
+      Written by AI from checked sources: every sentence was checked against the quotes it rests on, shown with it.
+      Not financial advice.
+    </p>
+  );
+}
+
+/** `open` shows each item's sources at once, as a briefing's own page does; elsewhere they open on request. */
+export function BriefingItems({ briefing, items, open = false, leave }: {
+  briefing: Briefing; items: Item[]; open?: boolean; leave?: (path: string) => void;
+}) {
+  return (
+    <ol className="briefing-items">
+      {items.map(item => <li key={item.id}><BriefingItem briefing={briefing} item={item} open={open} leave={leave} /></li>)}
+    </ol>
+  );
+}
+
+function BriefingItem({ briefing, item, open, leave }: { briefing: Briefing; item: Item; open: boolean; leave?: (path: string) => void }) {
+  const labels = [...item.topics.map(capitalised), REGIONS[item.region] ?? item.region].join(" · ");
+  const { citations, figures } = sourcesOf(item);
+  return (
+    <article aria-label={`${labels}: ${item.sentences[0]?.text ?? ""}`}>
+      <p className="stamp">{labels}{item.day && ` · ${dayName(item.day)}`}</p>
+      <p>{item.sentences.map(sentence => sentence.text).join(" ")}</p>
+      <details open={open}>
+        <summary>Sources and quotes</summary>
+        <ul className="briefing-sources">
+          {citations.map((citation, n) => {
+            const copy = citation.document ? briefing.documents[citation.document] : undefined;
+            const title = copy?.title ?? citation.title ?? "Original document";
+            const url = copy?.url ?? citation.url;
+            const day = copy?.published_on ?? citation.date;
+            return (
+              <li key={n}>
+                {copy && <><span className="publisher">{copy.publisher}</span>{" · "}</>}
+                {url ? <a href={url} target="_blank" rel="noopener noreferrer">{title}</a> : title}
+                {day && <span className="date"> · {dayName(day.slice(0, 10))}</span>}
+                <blockquote>“{citation.quote}”</blockquote>
+              </li>
+            );
+          })}
+          {figures.map(id => <li key={id}><span className="publisher">Checked figure</span>{" · "}{item.figures[id]}</li>)}
+        </ul>
+      </details>
+      <FollowUp item={item} leave={leave} />
+    </article>
+  );
+}
+
+/** A follow-up opens in the Research Assistant, which answers it with its own checked quotes. */
+function FollowUp({ item, leave }: { item: Item; leave?: (path: string) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [question, setQuestion] = useState(`About “${item.sentences[0]?.text ?? ""}”: `);
+  const field = `follow-up-${item.id}`;
+  if (!asking) return <button type="button" className="follow-up" onClick={() => setAsking(true)}>Ask a follow-up question</button>;
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    handOver(question, leave);
+  }
+  return (
+    <form className="follow-up" onSubmit={submit}>
+      <label htmlFor={field}>Your follow-up question</label>
+      <textarea id={field} rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} />
+      <button type="submit" disabled={!question.trim()}>Ask in the Research Assistant</button>
+    </form>
+  );
+}

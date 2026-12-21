@@ -13,11 +13,15 @@ the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e
 switch leaves the status file that the pages read for each section's state; a rollback leaves it as it is.
 /api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts), and /api/fake/headlines/off/<ID> an
 outlet of the headline strip, which holds the headlines of tests/fixtures/headlines (web/e2e/headlines.spec.ts).
+Two invented briefings (web/src/briefing/fixtures) are in the store of published briefings, with publishing off:
+POST /api/fake/briefings/publishing/on (or off) turns it on, and /api/fake/briefings/night/<state> says the last night's
+briefing was updated, nothing_new, failed or late (its sources last checked three days ago).
 """
 
 import argparse
 from contextlib import closing, redirect_stdout
 from dataclasses import asdict, replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 import io
 import json
@@ -35,6 +39,7 @@ import uvicorn
 from api.app import create_app
 from api.config import Settings
 from api.store import RunStore
+from scripts.briefing import published, publishing
 from scripts.daily.explanations import prepare_explanations
 from scripts.daily.run import DAILY_SOURCES, timestamp
 from scripts.daily.sections import SECTIONS, write_status
@@ -53,6 +58,7 @@ THINKING_SECONDS = 1.5
 SHARED_QUESTION = "How much gas was in US storage in February?"
 FEEDS = Path(__file__).resolve().parent / "fixtures" / "headlines"
 FORECAST_FIXTURES = Path(__file__).resolve().parent.parent / "web" / "src" / "forecast" / "fixtures"
+BRIEFING_FIXTURES = Path(__file__).resolve().parent.parent / "web" / "src" / "briefing" / "fixtures"
 
 
 def answer(question, *, detail=None, hint=None, thinking=THINKING_SECONDS, **options):
@@ -93,10 +99,19 @@ def install_next(bundles):
     manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "version": "next"}))
 
 
-def nightly_status(bundles, public):
-    """The status file as a good run that has just ended leaves it."""
+def nightly_status(bundles, public, *, checked_at=None, not_rebuilt=frozenset(), changed=frozenset(SECTIONS)):
+    """The status file as a good run that has just ended leaves it, the briefing left out while publishing is off."""
     write_status(public, bundles / "current" / FORECASTS, added={source: {} for source in DAILY_SOURCES},
-                 checked_at=timestamp(), published=True, changed=set(SECTIONS))
+                 checked_at=checked_at or timestamp(), published=True, changed=set(changed), not_rebuilt=not_rebuilt,
+                 left_out=set() if publishing.is_on(bundles) else {"briefing"})
+
+
+def store_briefings(bundles):
+    """The invented briefings, as nights that published them leave them beside the bundles."""
+    store = bundles / published.STORE
+    store.mkdir(exist_ok=True)
+    for path in BRIEFING_FIXTURES.glob("*.json"):
+        shutil.copy(path, store / path.name)
 
 
 def read_headlines(bundles):
@@ -131,6 +146,23 @@ def add_switches(app, bundles, public):
         strip.switch(bundles, [outlet], on=state == "on", now=timestamp())
         publish(bundles, public)
 
+    @app.post("/api/fake/briefings/publishing/{state}")
+    def briefing_publishing(state: str):
+        (bundles / publishing.SETTING).write_text(json.dumps({"on": state == "on"}))
+        publish(bundles, public)
+        nightly_status(bundles, public)
+
+    @app.post("/api/fake/briefings/night/{state}")
+    def briefing_night(state: str):
+        """How the last nightly run went for the briefing: updated, nothing_new, failed, or late."""
+        others = set(SECTIONS) - {"briefing"}
+        if state == "late":
+            three_days_ago = (datetime.now(UTC) - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            nightly_status(bundles, public, checked_at=three_days_ago)
+        else:
+            nightly_status(bundles, public, changed=others | ({"briefing"} if state == "updated" else set()),
+                           not_rebuilt={"briefing"} if state == "failed" else set())
+
     @app.post("/api/fake/forget")
     def forget():
         """Remove every publication but the current one, as if pages had stayed open for days."""
@@ -159,6 +191,7 @@ def create_fake_app(folder: Path):
     assert not problem and all("answer" in card for card in prepared["cards"]), (problem, prepared)
     # Published as the server publishes them; investigations are checked against that copy.
     read_headlines(bundles)
+    store_briefings(bundles)
     publish(bundles, folder / "public")
     nightly_status(bundles, folder / "public")
     install_next(bundles)

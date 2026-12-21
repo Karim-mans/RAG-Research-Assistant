@@ -77,7 +77,9 @@ class ContentTests(PublishTest):
         version = self.publish()
         self.assertEqual(self.files(), {name: f"one {name}" for name in PUBLIC})
         self.assertEqual({path.name for path in self.forecasts.iterdir()}, {POINTER, version})
-        self.assertEqual({path.name for path in self.public.iterdir()}, {"forecasts", "headlines.json"})
+        self.assertEqual({path.name for path in self.public.iterdir()}, {"forecasts", "headlines.json", "briefings"})
+        # Publishing briefings is off, so their folder holds an empty list and nothing else.
+        self.assertEqual([path.name for path in (self.public / "briefings").iterdir()], ["index.json"])
 
     def test_a_bundle_without_forecast_files_publishes_none(self):
         self.serve("one", {"index.json"})

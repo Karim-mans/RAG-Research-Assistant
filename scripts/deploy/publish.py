@@ -8,6 +8,8 @@ model or index, only files.
     forecasts/<version>/<name>  one publication, complete before the pointer names it and never changed after
     status.json                 how the last nightly run went for each section, written by the run itself
     headlines.json              other outlets' headlines (scripts/headlines/strip.py)
+    briefings/                  the published briefings and their list, none while publishing is off
+                                (scripts/briefing/published.py)
 
 A page reads the pointer once and takes every file from that version, so it never mixes two publications, whatever is
 switched, rolled back or killed meanwhile.
@@ -27,6 +29,7 @@ import time
 
 from filelock import FileLock
 
+from scripts.briefing import published as briefings
 from scripts.dated_events.events_file import FILE as EVENTS
 from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import OBSERVATION_FILES
@@ -86,6 +89,7 @@ def publish(root, public, *, registry=REGISTRY):
                 _delete(forecasts / old)
         _prune(forecasts)
         strip.publish(root, public, registry=registry)
+        briefings.write_public(root, public)
     return sorted(files)
 
 
