@@ -51,8 +51,9 @@ if [ "$2" = run ]; then
 fi
 exit 0
 '''
-# The nightly timer is on unless $FAKE/switched-off exists.
-FAKE_SYSTEMCTL = LOGGER.replace("\n", '\n[ "$1" = is-enabled ] && { [ ! -e "$FAKE/switched-off" ]; exit; }\n', 1)
+# The nightly timer is on unless $FAKE/switched-off exists, and installed unless $FAKE/not-installed does.
+FAKE_SYSTEMCTL = LOGGER.replace("\n", '\n[ "$1" = is-enabled ] && { [ ! -e "$FAKE/switched-off" ]; exit; }\n'
+                                 '[ "$1" = cat ] && { [ ! -e "$FAKE/not-installed" ]; exit; }\n', 1)
 FAKE_FALLOCATE = LOGGER + 'touch "$3"\n[ ! -e "$FAKE/disk-full" ]\n'
 
 
@@ -274,13 +275,16 @@ class MorningCheckTests(ServerScripts):
     def test_a_server_replaced_without_its_timer_is_reported_as_that(self):
         self.last_ended(self.night - timedelta(hours=20))
         (self.fake / "switched-off").touch()
+        (self.fake / "not-installed").touch()
         (email,) = self.morning()
         self.assertIn("site.sh daily-on", email)
 
     def test_a_run_switched_off_on_purpose_is_not_reported(self):
-        (self.fake / "switched-off").touch()  # site.sh daily-off also removes the mark
+        self.last_ended(self.night - timedelta(hours=20))
+        (self.fake / "switched-off").touch()
         self.assertEqual(self.morning(), [])
-        self.assertFalse(self.ended.exists())
+        (self.fake / "switched-off").unlink()  # on again: the nights it was off are not missed ones
+        self.assertEqual(self.morning(), [])
 
     def test_the_first_morning_only_starts_the_count(self):
         self.assertEqual(self.morning(), [])

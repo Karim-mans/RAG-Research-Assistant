@@ -2,8 +2,8 @@
 # Every morning (rag-daily-watch.timer, after the longest a night can take): emails when no nightly run has ended since
 # 03:30 UTC. A run that ends badly emails for itself (daily.sh); this notices the ones that cannot: never started,
 # killed outright with the script, or unable to send. daily.sh writes the mark this reads as it ends.
-#   deploy/aws/site.sh daily-off removes the mark, so a run switched off on purpose is not missed. A mark with the timer
-#   off is a server that was replaced, which does not keep the switch.
+# Quiet while the nightly run is switched off on purpose (deploy/aws/site.sh daily-off): its timer is then installed but
+# off. A mark on the data disk with no timer installed is a server that was replaced, which does not keep the switch.
 set -euo pipefail
 
 : "${RAG_PARAMETERS:?}"
@@ -12,6 +12,10 @@ night=${RAG_DAILY_NIGHT:-03:30}
 
 on=yes
 systemctl is-enabled --quiet daily-run.timer || on=no
+if [ "$on" = no ] && systemctl cat daily-run.timer >/dev/null 2>&1; then
+  rm -f "$ended"  # the count starts again once it is switched on
+  exit 0
+fi
 if [ ! -e "$ended" ]; then
   # Nothing to compare with yet, so the first morning only starts the count.
   [ "$on" = no ] || date -u +%FT%TZ > "$ended"
