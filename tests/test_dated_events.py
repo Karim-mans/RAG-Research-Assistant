@@ -8,6 +8,7 @@ from datetime import date
 import io
 import json
 from pathlib import Path
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -15,8 +16,13 @@ from unittest.mock import patch
 
 from scripts.dated_events.__main__ import main
 from scripts.dated_events.candidates import find_candidates
+from scripts.dated_events.events_file import FILE as EVENTS, problems_in_events
 from scripts.dated_events.finder import find_events
+from scripts.dated_events.nightly import write_events
 from scripts.dated_events.review import REVIEWED, approve, decline, read_reviewed, waiting
+from scripts.deploy.permitted import permitted
+from scripts.deploy.publish import is_public
+from scripts.sources.permissions import Permissions, series_terms
 from scripts.ingestion.storage import prepare_database, store_article
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.retrieval.index import public_corpus_path
@@ -161,7 +167,8 @@ class ArchiveCase(unittest.TestCase):
         url = url or f"https://www.eia.gov/todayinenergy/detail.php?id={number}"
         doc = {"source": source, "url": url, "title": f"Article {number}", "published_on": published,
                "paragraphs": list(texts),
-               "metadata": {"document_id": name, "document_type": "article", "updated_at": meta.pop("updated_at", None)}}
+               "metadata": {"document_id": name, "document_type": "article", "updated_at": meta.pop("updated_at", None),
+                            "published_at": None, "published_at_source": None}}
         with closing(sqlite3.connect(self.archive)) as db:
             store_article(db, doc, b"<html>", retrieved_at=f"{collected}T19:20:00+00:00")
             snapshot, = db.execute("SELECT max(id) FROM snapshots").fetchone()
@@ -309,6 +316,182 @@ class ReviewTests(ArchiveCase):
         with self.assertRaises(SystemExit):
             command("--approve", "0123456789", "--label", "Name", "--importance", "major")
         self.assertEqual(self.archive.read_bytes(), before)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+# Made-up events in the published format, for tests only: the replay's page tests read them too.
+INVENTED = ROOT / "tests/fixtures/dated_events/invented-events.json"
+
+
+class PublishedEventsTests(ArchiveCase):
+    """events.json: what the nightly run writes of Karim's approved events, each checked again in tonight's archive."""
+
+    def setUp(self):
+        super().setUp()
+        self.reviewed = self.folder / "reviewed.json"
+        self.reviewed.write_text(json.dumps({"format": "dated-events/1", "approved": [], "declined": []}))
+        self.out = self.folder / "forecasts"
+        self.out.mkdir()
+
+    def approve_all(self, *labels):
+        """Approve every candidate, oldest first, with the labels given and the level significant."""
+        for candidate, label in zip(self.find()["candidates"], labels, strict=True):
+            approve(self.reviewed, candidate, label=label, importance="significant")
+        return read_reviewed(self.reviewed)
+
+    def answers(self, *approved):
+        """Another answers file holding these approved events."""
+        path = self.folder / "other-answers.json"
+        path.write_text(json.dumps({"format": "dated-events/1", "approved": list(approved), "declined": []}))
+        return path
+
+    def publish(self, reviewed=None):
+        save_corpus(public_corpus_path(self.archive), self.passages)
+        counts, dropped = write_events(self.archive, public_corpus_path(self.archive), self.out, reviewed or self.reviewed)
+        return counts, dropped, json.loads((self.out / EVENTS).read_text())
+
+    def test_an_approved_event_is_published_as_approved_with_the_day_it_counts_from(self):
+        snapshot = self.save(7, "2026-03-26", "Tankers waited.", CLOSURE)
+        approved, = self.approve_all("Strait of Hormuz closed")["approved"]
+        counts, dropped, published = self.publish()
+        self.assertEqual((counts, dropped), ({"published": 1, "not_in_archive": 0, "left_out": 0}, []))
+        self.assertEqual(problems_in_events(published), [])
+        event, = published["events"]
+        # The label and level are Karim's, unchanged; no reason is ever read from a quote.
+        self.assertEqual({key: event[key] for key in ("id", "label", "importance", "quote", "day", "availability")},
+                         {key: approved[key] for key in ("id", "label", "importance", "quote", "day", "availability")})
+        self.assertEqual((event["published_on"], event["available_on"], event["passage_ref"], event["reasons"]),
+                         ("2026-03-26", "2026-03-26", f"P{snapshot}.2", []))
+
+    def test_a_quote_no_longer_in_its_document_is_left_out_and_reported_and_the_rest_stay(self):
+        self.save(7, "2026-03-26", CLOSURE)
+        self.save(2, "2026-01-13", OPEC)
+        self.approve_all("OPEC+ holds output", "Strait of Hormuz closed")
+        # The article is edited: its new copy no longer holds the sentence, and the corpus holds the new copy.
+        self.passages = [p for p in self.passages if not p.metadata["document_id"].endswith(":7")]
+        self.save(7, "2026-03-26", "The price increase followed a closure of the strait.", collected="2026-11-25")
+        counts, dropped, published = self.publish()
+        self.assertEqual(counts, {"published": 1, "not_in_archive": 0, "left_out": 1})
+        self.assertEqual([event["label"] for event in published["events"]], ["OPEC+ holds output"])
+        message, = dropped
+        self.assertIn("Strait of Hormuz closed", message)
+        self.assertIn("quote is no longer in its document", message)
+
+    def test_a_changed_publication_date_or_availability_leaves_the_event_out(self):
+        self.save(7, "2026-03-26", CLOSURE)
+        approved, = self.approve_all("Strait of Hormuz closed")["approved"]
+        for name, value, words in (("published_on", "2026-03-20", "publication date is now 2026-03-26"),
+                                   ("availability", "confirmed", "availability is now estimated")):
+            with self.subTest(name):
+                counts, dropped, published = self.publish(self.answers(approved | {name: value}))
+                self.assertEqual((counts["left_out"], published["events"]), (1, []))
+                self.assertIn(words, dropped[0])
+
+    def test_a_quote_only_in_an_edited_copy_counts_from_the_day_that_copy_was_first_seen(self):
+        self.save(7, "2026-03-26", "Tankers waited.")
+        self.passages = []  # the corpus holds the newest copy alone
+        self.save(7, "2026-03-26", "Tankers waited.", CLOSURE, collected="2026-11-25")
+        approved, = self.approve_all("Strait of Hormuz closed")["approved"]
+        self.assertEqual(approved["availability"], "unknown")
+        _, _, published = self.publish()
+        event, = published["events"]
+        self.assertEqual((event["published_on"], event["available_on"], event["availability"]),
+                         ("2026-03-26", "2026-11-25", "unknown"))
+
+    def test_an_event_whose_document_this_archive_lacks_is_counted_not_reported(self):
+        self.save(7, "2026-03-26", CLOSURE)
+        approved, = self.approve_all("Strait of Hormuz closed")["approved"]
+        elsewhere = {**approved, "id": "0123456789", "url": "https://www.eia.gov/todayinenergy/detail.php?id=99"}
+        counts, dropped, _ = self.publish(self.answers(approved, elsewhere))
+        self.assertEqual((counts, dropped), ({"published": 1, "not_in_archive": 1, "left_out": 0}, []))
+
+    def test_an_answers_file_that_is_not_whole_publishes_nothing_and_leaves_no_earlier_file(self):
+        self.save(7, "2026-03-26", CLOSURE)
+        self.approve_all("Strait of Hormuz closed")
+        self.publish()
+        answers = json.loads(self.reviewed.read_text())
+        answers["approved"][0]["label"] = None  # the nightly run never fills one in
+        self.reviewed.write_text(json.dumps(answers))
+        with self.assertRaisesRegex(ValueError, "no label"):
+            write_events(self.archive, public_corpus_path(self.archive), self.out, self.reviewed)
+        self.assertFalse((self.out / EVENTS).exists())
+
+
+def invented_file():
+    return INVENTED.read_bytes()
+
+
+def allowed(off=(), not_eia=()):
+    return Permissions(series_terms(), frozenset(off), frozenset(not_eia))
+
+
+class EventsFilePermissionsTests(unittest.TestCase):
+    """What publishing lets through of an events file, whatever a bundle holds."""
+
+    def published(self, raw=None, approved=None, **permissions):
+        raw = invented_file() if raw is None else raw
+        approved = json.loads(invented_file())["events"] if approved is None else approved
+        files = permitted({EVENTS: raw}, allowed(**permissions), approved=approved)
+        return json.loads(files[EVENTS]) if EVENTS in files else None
+
+    def test_the_file_is_public_and_kept_byte_for_byte_when_nothing_is_withheld(self):
+        self.assertTrue(is_public(EVENTS))
+        caddy = (ROOT / "deploy/Caddyfile").read_text()
+        pattern = re.search(r"@public path_regexp (\S+)", caddy)[1]
+        self.assertRegex("/v1-0123456789ab/" + EVENTS, pattern)
+        files = permitted({EVENTS: invented_file()}, allowed(), approved=json.loads(invented_file())["events"])
+        self.assertEqual(files[EVENTS], invented_file())
+
+    def test_only_events_approved_exactly_as_published_get_through(self):
+        events = json.loads(invented_file())["events"]
+        relabelled = [{**event, "label": "Another name"} if event["id"] == "inv-quota" else event for event in events]
+        shown = self.published(approved=relabelled[:-1])
+        self.assertEqual([event["id"] for event in shown["events"]],
+                         [event["id"] for event in events[:-1] if event["id"] != "inv-quota"])
+
+    def test_a_series_taken_off_takes_its_events_and_eia_s_words_with_it(self):
+        shown = self.published(off=("NGHHUUS",))
+        self.assertNotIn("inv-gas", [event["id"] for event in shown["events"]])
+        self.assertEqual(shown["withheld"], ["EIA"])
+        for event in shown["events"]:
+            self.assertEqual((event["quote"], event["title"], event["reasons"]), (None, None, []))
+            self.assertTrue(event["label"])
+        self.assertEqual(problems_in_events(shown), [])
+
+    def test_a_file_that_fails_its_check_is_not_published(self):
+        data = json.loads(invented_file())
+        data["events"][0]["importance"] = "critical"
+        with redirect_stdout(io.StringIO()):
+            self.assertIsNone(self.published(json.dumps(data).encode()))
+
+    def test_the_check_refuses_an_event_shown_before_its_document_or_a_reason_without_its_sentence(self):
+        data = json.loads(invented_file())
+        early = {**data["events"][0], "available_on": "2025-09-19"}
+        bare = {**data["events"][5], "quote": None}
+        self.assertTrue(problems_in_events({**data, "events": [early]}))
+        self.assertTrue(problems_in_events({**data, "events": [bare]}))
+        self.assertTrue(problems_in_events({**data, "events": [data["events"][0]] * 2}))
+
+
+class InventedEventsTests(unittest.TestCase):
+    """The made-up events of the tests can reach no public file."""
+
+    def test_none_is_among_karim_s_answers(self):
+        invented = json.loads(invented_file())["events"]
+        answered = read_reviewed(REVIEWED)
+        known = {event["id"] for event in (*answered["approved"], *answered["declined"])}
+        self.assertFalse(known & {event["id"] for event in invented})
+        self.assertFalse({event["label"] for event in answered["approved"]} & {event["label"] for event in invented})
+
+    def test_publishing_drops_them_from_any_bundle_against_the_committed_answers(self):
+        files = permitted({EVENTS: invented_file()}, allowed())
+        self.assertEqual(json.loads(files[EVENTS])["events"], [])
+
+    def test_no_code_that_builds_or_serves_files_reads_them(self):
+        readers = [path for folder in ("scripts", "api", "deploy", "web/src")
+                   for path in (ROOT / folder).rglob("*") if path.is_file() and path.suffix in (".py", ".ts", ".tsx")
+                   and ".test." not in path.name and "invented-events" in path.read_text(encoding="utf-8")]
+        self.assertEqual(readers, [])
 
 
 if __name__ == "__main__":
