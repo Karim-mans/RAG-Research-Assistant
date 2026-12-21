@@ -477,8 +477,11 @@ class DailyRunTest(unittest.TestCase):
         with patch("scripts.dated_events.nightly.REVIEWED", answers), \
                 patch("scripts.deploy.permitted.read_reviewed", lambda: {"approved": approved}):
             self.run_daily()
-            self.assertTrue((self.paths.bundle_root / "current" / "forecasts" / "events.json").exists())
-            # The Explorer files are kept from the night before, its events among them.
+            served = self.paths.bundle_root / "current" / "forecasts"
+            self.assertTrue((served / "events.json").exists())
+            # The Explorer files (these runs have no workbook, so only their list) are kept from the night before, its
+            # events among them.
+            (served / "index.json").write_text('{"series": []}')
             with patch("scripts.daily.forecasts.build", side_effect=ValueError("bad workbook")), \
                     patch.dict(sys.modules, {"scripts.dated_events.nightly": None}):
                 record = self.run_daily()
