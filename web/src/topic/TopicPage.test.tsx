@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ForecastIndex } from "../forecast/types";
+import { openPublication } from "../publication";
 import { TopicLayout } from "./TopicLayout";
 import { TopicPage } from "./TopicPage";
 import { TOPICS } from "./topics";
@@ -48,11 +49,15 @@ test("the Oil page draws WTI's monthly forecast before its daily prices are coll
   expect(await screen.findAllByRole("group", { name: /^April 2026 edition, / })).toHaveLength(2);
   expect(screen.getAllByRole("img", { name: /^Daily values/ })).toHaveLength(1);
   expect(screen.queryByText(/not shown on this site/)).toBeNull();
+  expect(screen.getByRole("region", { name: "WTI crude oil spot price" }))
+    .toHaveTextContent("Daily WTI crude oil spot price: not collected yet, so this chart has monthly values only.");
+  expect(screen.getAllByText(/not collected yet/)).toHaveLength(1);
   expect(screen.queryByRole("alert")).toBeNull();
   before.unmount();
   render(<TopicPage topic={TOPICS["/oil"]} load={published(brent, wti)} />);
   const own = await screen.findByRole("region", { name: "WTI crude oil spot price" });
   expect(within(own).getByRole("img", { name: /^Daily values/ })).toBeInTheDocument();
+  expect(screen.queryByText(/not collected yet/)).toBeNull();
 });
 
 test("a chart credits EIA with the edition's date and opens the same view in the Explorer, with the month picked", async () => {
@@ -90,6 +95,39 @@ test("weekly storage is labelled as the Lower 48, apart from the outlook's US to
   expect(storage).toHaveTextContent("EIA’s weekly storage covers the Lower 48 states; the outlook’s end-of-month figure is the US total");
 });
 
+test.each([
+  ["/gas", HENRY_HUB, "Latest daily price: $3.05 per million Btu on 2 April 2026. EIA’s April 2026 outlook averages $3.93 for 2027, against $3.68 for 2026."],
+  ["/gas", STORAGE, "Latest weekly figure, Lower 48 states: 1,834 Bcf on 3 April 2026. EIA’s April 2026 outlook has 3,893 Bcf at the end of 2027, against 3,685 Bcf at the end of 2026 (US total)."],
+  ["/oil", "WTI crude oil spot price", "EIA’s April 2026 outlook averages $68.76 per barrel for 2027, against $65.15 for 2026."],
+  ["/electricity", "Total US electricity generation", "EIA’s April 2026 outlook adds up to 4,721.8 billion kWh for 2027, against 4,417.2 billion kWh for 2026."],
+])("%s says above the chart of %s where it stands and what the outlook has for next year", async (path, name, line) => {
+  render(<TopicPage topic={TOPICS[path]} load={published(DAILY, WEEKLY)} />);
+  expect(within(await screen.findByRole("region", { name })).getByText(line)).toBeInTheDocument();
+});
+
+test("a year the outlook does not cover is left out of the line, never guessed", async () => {
+  const short = async (name: string) => {
+    const file = await fromFixtures(name);
+    return name === "WTIPUUS.json" ? { ...file as object, yearly: [] } : file;
+  };
+  render(<TopicPage topic={TOPICS["/oil"]} load={short} />);
+  const wti = await screen.findByRole("region", { name: "WTI crude oil spot price" });
+  expect(wti).not.toHaveTextContent(/outlook (averages|adds|has)/);
+  expect(wti).not.toHaveTextContent(/NaN|null|undefined/);
+});
+
+test("the page says once when its figures last changed, and that they are late when no check has run", async () => {
+  vi.stubGlobal("fetch", async (url: string) => url !== "/api/status.json" ? new Response(null, { status: 404 }) : Response.json({
+    format: "section-status/1", sections: { explorer: { state: "nothing_new", checked_at: "2026-04-08T05:00:00Z", changed_at: null } } }));
+  openPublication();
+  render(<TopicPage topic={TOPICS["/gas"]} load={fromFixtures} />);
+  const late = await screen.findByText(/have not been checked for more than 36 hours/);
+  expect(late).toHaveTextContent("Last checked 8 April 2026, 05:00 UTC");
+  expect(late.compareDocumentPosition(screen.getByRole("region", { name: HENRY_HUB })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  vi.unstubAllGlobals();
+  openPublication();
+});
+
 test("a chart can show monthly values only", async () => {
   render(<TopicPage topic={TOPICS["/gas"]} load={published(DAILY, WEEKLY)} />);
   const price = await screen.findByRole("region", { name: HENRY_HUB });
@@ -101,15 +139,18 @@ test("a chart can show monthly values only", async () => {
   expect(screen.getByRole("img", { name: /^Weekly values/ })).toBeInTheDocument();
 });
 
+const NOT_COLLECTED = `${DAILY.label}: not collected yet, so this chart has monthly values only.`;
+const UNAVAILABLE = `${DAILY.label}: not available at the moment, so this chart has monthly values only.`;
+
 test.each([
   ["were taken off the site", published({ ...DAILY, shown: false, credit: null }, WEEKLY), `${DAILY.label} is not shown on this site at present.`],
-  ["have no credit to show beside them", published({ ...DAILY, credit: null }, WEEKLY), null],
-  ["have a file without values", withDaily({ values: undefined }), null],
-  ["have a file with no value in it", withDaily({ values: [] }), null],
-  ["have a file with values in another form", withDaily({ values: [3.05] }), null],
-  ["have a file that does not name its series", withDaily({ series: undefined }), null],
-  ["have a file with its series in another form", withDaily({ series: "RNGWHHD" }), null],
-  ["have no file", (name: string) => name === "RNGWHHD.json" ? Promise.reject(new Error("404")) : published(DAILY, WEEKLY)(name), null],
+  ["have no credit to show beside them", published({ ...DAILY, credit: null }, WEEKLY), NOT_COLLECTED],
+  ["have a file without values", withDaily({ values: undefined }), UNAVAILABLE],
+  ["have a file with no value in it", withDaily({ values: [] }), UNAVAILABLE],
+  ["have a file with values in another form", withDaily({ values: [3.05] }), UNAVAILABLE],
+  ["have a file that does not name its series", withDaily({ series: undefined }), UNAVAILABLE],
+  ["have a file with its series in another form", withDaily({ series: "RNGWHHD" }), UNAVAILABLE],
+  ["have no file", (name: string) => name === "RNGWHHD.json" ? Promise.reject(new Error("404")) : published(DAILY, WEEKLY)(name), UNAVAILABLE],
 ])("the page works without daily prices that %s", async (_why, load, said) => {
   render(<TopicPage topic={TOPICS["/gas"]} load={load} />);
   const price = await screen.findByRole("region", { name: HENRY_HUB });
@@ -117,7 +158,7 @@ test.each([
   expect(within(price).queryByRole("img")).toBeNull();
   expect(within(price).queryByRole("checkbox")).toBeNull();
   expect(price).not.toHaveTextContent("Newest daily value");
-  expect(within(price).queryAllByRole("status").map((each) => each.textContent)).toEqual(said ? [said] : []);
+  expect(within(price).queryAllByRole("status").map((each) => each.textContent)).toEqual([said]);
   expect(screen.getByRole("img", { name: /^Weekly values/ })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
 });
