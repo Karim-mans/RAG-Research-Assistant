@@ -31,6 +31,8 @@ def sample(args):
         sys.exit(f"{args.out} is not empty. A sample is never written over: choose another folder.")
     if missing := [str(path) for path in args.archive if not path.is_file()]:
         sys.exit(f"No such archive: {', '.join(missing)}")
+    if args.recheck and not args.exclude:
+        sys.exit("A recheck follows a first check: name its folder with --exclude, so that none of its items is drawn again.")
     earlier = [read(folder / PRIVATE) for folder in args.exclude]
     # An earlier sample's own exclusions stay out too, so that naming the last one is enough.
     excluded = {key for each in earlier for key in each["excluded"]} | {

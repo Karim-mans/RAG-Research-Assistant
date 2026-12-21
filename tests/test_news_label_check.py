@@ -288,6 +288,12 @@ class RecheckTest(SampleCase):
         self.assertEqual((private["check"], private["too_small"]), ("recheck", []))
         self.assertEqual((folder / "sheet.json").read_bytes(), (self.recheck("again") / "sheet.json").read_bytes())
 
+    def test_it_needs_the_first_check_to_leave_out(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.sample("re", "--recheck")
+        self.assertIn("--exclude", str(stopped.exception))
+        self.assertFalse((self.root / "re").exists())
+
     def test_the_choice_does_not_depend_on_the_rules_labels(self):
         keys = {item["key"] for item in read(self.recheck() / PRIVATE)["items"]}
         with patch("evals.news_labels.sample.labels", return_value={"topics": [], "region": "us"}):
@@ -297,8 +303,9 @@ class RecheckTest(SampleCase):
     def test_the_same_labels_pass_and_the_verdict_names_what_was_checked(self):
         code, result = self.compare(folder=self.recheck())
         self.assertEqual(code, 0)
-        self.assertTrue(result["verdict"].startswith("passed"))
-        self.assertIn("oil, gas and region rest on the first check", result["verdict"])
+        self.assertEqual(result["verdict"], "passed")
+        self.assertIn("oil, gas and region rest on the first check", result["checked"])
+        self.assertIn("oil, gas and region rest on the first check", self.printed)
         self.assertEqual([rule["rule"] for rule in result["rules"]],
                          ["region", "no UK and US mix-up", "all topics", "electricity", "renewables"])
         self.assertIn("20 of 20", self.printed)
@@ -311,7 +318,7 @@ class RecheckTest(SampleCase):
             return change
         self.assertEqual(self.compare(wrong(1), self.recheck())[0], 0)
         code, result = self.compare(wrong(2), self.recheck("two"))
-        self.assertEqual((code, result["verdict"].split(":")[0]), (1, "failed"))
+        self.assertEqual((code, result["verdict"]), (1, "failed"))
 
     def test_electricity_below_80_percent_fails(self):
         def change(items):
@@ -322,12 +329,12 @@ class RecheckTest(SampleCase):
         _, result = self.compare(change, self.recheck())
         failed = [rule["rule"] for rule in result["rules"] if rule["state"] == "failed"]
         self.assertIn("electricity", failed)
-        self.assertTrue(result["verdict"].startswith("failed"))
+        self.assertEqual(result["verdict"], "failed")
 
     def test_a_short_recheck_cannot_pass(self):
         small = archive(self.root / "small.sqlite3", [("eia_news", EIA_TITLES, 60), ("desnz", UK_TITLES, 20)])
         code, result = self.compare(folder=self.recheck(archives=[small]))
-        self.assertEqual((code, result["verdict"].split(":")[0]), (1, "undecided"))
+        self.assertEqual((code, result["verdict"]), (1, "undecided"))
         self.assertIn("fewer than 20", self.printed)
 
 

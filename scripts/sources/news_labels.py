@@ -13,7 +13,7 @@ Coal, hydrogen, nuclear fusion, electric and hybrid cars, and "clean energy" in 
 and the other renewable sources are renewables, and electricity only when the item is about electricity itself: its
 generation, grid, prices or storage. So "Wind farm approved" is renewables and "Solar generation passed coal" both.
 Nuclear power and coal-fired power are electricity. Great British Energy, the UK's publicly owned clean power company,
-is renewables.
+is renewables, but its nuclear arm (Great British Energy – Nuclear) is electricity.
 """
 
 import re
@@ -42,15 +42,22 @@ NOTE_ABOUT_THE_ARTICLE = re.compile(r"(the|this)?\s*(TIE|article)\b.*\b(updated|
 # Every edition of the outlook has a chapter on each topic, which its title does not say.
 COVERS = {"eia_steo": TOPICS}
 
-# Names that hold another topic's word, and the word each one is read as. Electric cars are sold to drivers and fusion
-# makes no power yet, so neither is news about electricity.
+# Electric and hybrid cars and their batteries, which are sold to drivers and are no news about electricity. One form a
+# line, the longer before the shorter that starts the same way.
+CAR_FORMS = [
+    r"(EVs?|electric[- ](vehicles?|cars?)) batter(y|ies)",
+    r"(hybrid|battery|plug-in)( hybrid)?[- ]electric( vehicles?| cars?| sales)?",  # "plug-in hybrid electric vehicles"
+    r"(electric|hybrid|plug-in)( and plug-in| or hybrid)?( hybrid)?[- ](vehicles?|cars?|vans?|trucks?|bus(es)?|SUVs?)",
+    r"hybrid( vehicle| car)? sales|hybrids|EVs?",
+]
+CARS = "|".join(CAR_FORMS)
+# Names that hold another topic's word, and the word each one is read as. Fusion makes no power yet, so it is no news
+# about electricity either. Great British Energy is the UK's clean power company, but its nuclear arm is electricity.
 READ_AS = [(re.compile(rf"\b({names})\b", re.I), word) for names, word in (
     (r"greenhouse gas(es)?|nuclear decommissioning authority|national grid|heat batter(y|ies)|wind[- ]?down", ""),
-    (r"(nuclear )?fusion( energy| power)?|EVs?|(hybrid|battery|plug-in)( hybrid)?[- ]electric( vehicles?| cars?| sales)?"
-     r"|(electric|hybrid|plug-in)( and plug-in| or hybrid)?( hybrid)? (vehicles?|cars?|vans?|trucks?|buses)"
-     r"|hybrid( vehicle| car)? sales|hybrids", ""),
-    (r"(a|the|next|new|younger|future) generations? of|next[- ]generation|future generations", ""),
-    (r"Great British Energy", "renewables"),
+    (rf"(nuclear )?fusion( energy| power| reactors?| plants?)?|{CARS}", ""),
+    (r"Great British Energy\W+Nuclear", "nuclear"),
+    (r"Great British Energy|GB Energy", "renewables"),
     (r"biodiesel|renewable diesel|ethanol|sustainable aviation fuel|biomass", "biofuel"),
     (r"(natural|hydrocarbon) gas( plant)? liquids|liquefied petroleum gas(es)?", "petroleum"))]
 WORDS = {
@@ -60,7 +67,8 @@ WORDS = {
     "electricity": r"electric|electrical|electricity|electrify"
                    r"|power (plants?|stations?|grid|sector|generat\w+|prices?|demand|consumption|supply|markets?|cable)"
                    r"|(coal|gas)-fired|nuclear|reactors?|grid|pylons?|batter(y|ies)|price cap|cap rates"
-                   r"|generation|generating|generators?",
+                   r"|(electric|electricity|power|nuclear|coal|gas|fossil|oil|petroleum|renewables?|solar|wind|hydro"
+                   r"|hydropower|geothermal)[- ]generat(ion|ing|ed|es?)|generating (capacity|units?|plants?)",
     "renewables": r"renewables?|solar|wind|hydro|hydropower|hydroelectric(ity)?|geothermal|tidal|biofuels?",
 }
 

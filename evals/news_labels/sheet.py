@@ -21,7 +21,7 @@ EXPLANATION = [
                     "nuclear power, coal- and gas-fired power. Wind, sun and water count only when the item is about the "
                     "electricity itself, such as how much they generate."],
     ["renewables", "Wind, sun, water and other renewable sources, biofuels, and Great British Energy (the UK's publicly "
-                   "owned clean power company)."],
+                   "owned clean power company; its nuclear arm, Great British Energy – Nuclear, is electricity)."],
     ["none", "Everything else: energy in general with no source named (bills, clean energy, energy security), coal mining, "
              "hydrogen, nuclear fusion, electric and hybrid cars and their sales, carbon capture, inflation, interest rates."],
     ["Short-Term Energy Outlook", "EIA's monthly forecasts. Every edition and its data tables have chapters on oil, natural "

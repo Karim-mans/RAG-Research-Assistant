@@ -199,12 +199,12 @@ uv run python -m evals.news_labels sample --recheck --archive PATH --out FOLDER_
 ```
 
 It takes the items, outside the development half and every excluded sample, whose title or opening words name electricity, wind,
-solar, hydro, nuclear, electric cars (EVs) or Great British Energy. These are found by the words, not by the rules' labels, so the
+solar, hydro (not "wind down"), nuclear, electric or hybrid cars (EVs) or Great British Energy (GB Energy). These are found by the words, not by the rules' labels, so the
 rules cannot choose items they get right. The publishers are taken in turn, each in an order of chance fixed by the attempt, so a
 publisher with few such items gives all it has. The rule is saved with the sample. `compare` sees that it is a recheck and passes it when
 electricity and renewables are each at least 80% right on both counts, all topics together at least 90%, no UK item is labelled US or
 the other way round, and at most 1 of 20 regions is wrong. The verdict says that oil, gas and region rest on the first check. A recheck
-of fewer than 20 items can fail but not pass.
+of fewer than 20 items can fail but not pass, and `sample --recheck` refuses to run without `--exclude`.
 
 ## Run the quality gate
 

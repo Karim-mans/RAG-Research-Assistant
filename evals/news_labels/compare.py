@@ -9,7 +9,7 @@ ALL_TOPICS, EACH_TOPIC = 90, 80  # percent, of the labels given that are right a
 # corrected, measures those two on 20 items that name them; the region is checked again only so that a fix cannot have
 # broken it unseen.
 CHECKS = {
-    "full": {"size": SIZE, "wrong_regions": 2, "topics": TOPICS, "scope": ""},
+    "full": {"size": SIZE, "wrong_regions": 2, "topics": TOPICS, "scope": f"every topic and the region on {SIZE} items"},
     "recheck": {"size": RECHECK_SIZE, "wrong_regions": 1, "topics": ("electricity", "renewables"),
                 "scope": f"a recheck of electricity and renewables (and all topics together) on {RECHECK_SIZE} items that "
                          "name them, with no US and UK mix-up and at most 1 wrong region; oil, gas and region rest on the "
@@ -33,9 +33,8 @@ def compare(own, theirs, too_small, check="full"):
         _topic_rule("all topics", total, ALL_TOPICS),
         *(_topic_rule(topic, topics[topic], EACH_TOPIC) for topic in limits["topics"]),
     ]
-    verdict = _verdict(len(pairs), limits["size"], rules, too_small)
-    return {"check": check, "verdict": f"{verdict}: {limits['scope']}" if limits["scope"] else verdict, "rules": rules,
-            "topics": topics, "too_small": too_small,
+    return {"check": check, "verdict": _verdict(len(pairs), limits["size"], rules, too_small), "checked": limits["scope"],
+            "rules": rules, "topics": topics, "too_small": too_small,
             "differences": [{**{name: a[name] for name in ("number", "publisher", "title", "link")},
                              "rules": {name: a[name] for name in ("topics", "region")},
                              "person": {name: b[name] for name in ("topics", "region")}}
@@ -74,7 +73,7 @@ def _verdict(size, needed, rules, too_small):
 def report(result, size):
     """The comparison in words."""
     needed = CHECKS[result["check"]]["size"]
-    lines = [f"Verdict: {result['verdict']}.", *(f"- {r['rule']}: {r['state']}; {r['found']}" for r in result["rules"])]
+    lines = [f"Verdict: {result['verdict']}. Checked: {result['checked']}.", *(f"- {r['rule']}: {r['state']}; {r['found']}" for r in result["rules"])]
     if size < needed:
         lines.append(f"The sample has {size} items, fewer than {needed}. The limits are for {needed}, so it can fail but not pass.")
     if result["too_small"]:

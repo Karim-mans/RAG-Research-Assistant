@@ -19,8 +19,8 @@ RECHECK_SIZE = 20
 # The words of the items whose labels the fixes after the first check changed, or could have. They are read in what the
 # sheet shows (title and opening words), never in the rules' labels: rules that chose their own items could pick the
 # ones they get right.
-RECHECK_WORDS = re.compile(r"\b(electric|electricity|electrical|wind|solar|hydro|hydropower|hydroelectric(ity)?|nuclear"
-                           r"|EVs?|Great British Energy)\b", re.I)
+RECHECK_WORDS = re.compile(r"\b(electric|electricity|electrical|wind(?![- ]?down)|solar|hydro|hydropower"
+                           r"|hydroelectric(ity)?|nuclear|EVs?|hybrids?|Great British Energy|GB Energy)\b", re.I)
 RECHECK_RULE = (f"Items whose title or opening words match {RECHECK_WORDS.pattern} (case ignored), taken in turn from "
                 f"each publisher, each in an order of chance fixed by the attempt, until there are {RECHECK_SIZE}.")
 

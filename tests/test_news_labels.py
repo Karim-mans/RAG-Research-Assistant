@@ -59,7 +59,11 @@ class TopicTest(unittest.TestCase):
             "Solar and wind generated a record share of U.S. electricity": ["electricity", "renewables"],
             "Distributed solar generating capacity grew": ["electricity", "renewables"],
             "Solar farm to connect to the grid": ["electricity", "renewables"],
+            "Wind and solar generated more than gas": ["gas", "electricity", "renewables"],
+            "Fossil generation could rise": ["electricity"],
             "A generation of young people will get clean energy jobs": [],
+            "Solar industry generating thousands of jobs": ["renewables"],
+            "Revenue generation from offshore wind leases": ["renewables"],
             "Next generation nuclear project endorsed": ["electricity"],
         }.items():
             with self.subTest(title):
@@ -68,13 +72,17 @@ class TopicTest(unittest.TestCase):
     def test_great_british_energy_is_renewables(self):
         self.assertEqual(topics("desnz", "Great British Energy board appointed"), ["renewables"])
         self.assertEqual(topics("desnz", "Great British Energy puts solar panels on schools"), ["renewables"])
+        self.assertEqual(topics("desnz", "GB Energy chair appointed"), ["renewables"])
+        self.assertEqual(topics("desnz", "Great British Energy – Nuclear picks sites for small reactors"), ["electricity"])
         self.assertEqual(region("desnz", "Great British Energy board appointed"), "uk")
 
     def test_fusion_and_electric_cars_are_no_topic(self):
         for title in ("Britain to lead the nuclear fusion race", "UK and US fusion energy partnership",
                       "Hybrid vehicle sales rose as electric and plug-in vehicle shares stayed flat",
                       "Hybrid sales rise while battery electric sales fall", "EV sales passed a million",
-                      "Grants for electric cars extended"):
+                      "Grants for electric cars extended", "Nuclear fusion reactor reaches a milestone",
+                      "Electric-vehicle sales rose", "Electric bus fleet expands", "Electric SUVs sell well",
+                      "EV batteries get cheaper"):
             with self.subTest(title):
                 self.assertEqual(topics("eia_news", title), [])
         opening = "A fifth of new vehicles sold were hybrid electric, battery electric, or plug-in hybrid electric vehicles."
