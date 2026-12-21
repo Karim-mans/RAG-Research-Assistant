@@ -98,12 +98,37 @@ Repeats are the articles beyond the first of each story. Across all news they ar
 - **The two categories are distinct enough:** 12% of oil price articles are also in a gas category.
 - **The search tells a different story.** On the 12 days both cover, its oil share and the files' oil price share do not move together (correlation 0.03). The search counted only 1,545 to 8,983 articles a day, so its daily share is probably mostly noise.
 
+### Checks of 21 December 2026
+
+Run on the Mac on files already allowed (6 to 19 December), keeping only counts. Nothing ran on the server.
+
+**Why the files count ten times more than the search.** The search's own total of monitored articles was 3.2% to 10.1% of the files' English articles on the same day. It also covers every language, so it should be the larger of the two. Its totals do not even follow the weekly rhythm of the files (correlation 0.56). It most likely answers from a small part of GDELT's collection that changes from day to day, consistent with GDELT's note that its search is struggling. This cannot be confirmed without more requests, and the search's daily share is not a usable measure.
+
+**Shares, not counts.** On all 14 days, the number of oil price stories varied by 39% from day to day (coefficient of variation). As a share of all stories it varied by 22%, because the share removes the swing between weekdays (about 53,000 stories a day) and weekends (about 28,000). For gas the figures are 36% and 17%. A busy news week therefore does not look like more interest in energy. Between Monday-to-Sunday weeks the swing is smaller, but a week with more news in general would still inflate a raw count.
+
+**Do the labels pick relevant articles?** One address per story was drawn at random, and its headline words were judged by hand. These are relevant (about the energy market, supply or prices), passing (a wider market or economy report that touches it) or unrelated. Addresses without headline words were set aside.
+
+| Label | Judged | Relevant | Passing | Unrelated | Set aside |
+|---|---|---|---|---|---|
+| Oil price (`ECON_OILPRICE`), 9 and 16 December | 42 | 16 (38%) | 17 (40%) | 9 (21%) | 8 |
+| Natural gas (`ENV_NATURALGAS`), 9 and 16 December | 43 | 10 (23%) | 15 (35%) | 18 (42%) | 7 |
+| Natural gas with an oil and gas market theme, 9 December | 23 | 14 (61%) | 3 (13%) | 6 (26%) | 7 |
+| Oil price with `ENV_OIL`, 9 December | 26 | 3 (12%) | 18 (69%) | 5 (19%) | 4 |
+
+The plain gas label is too loose: it caught a water outage at a "gas and water department", a war update and a scandal. Requiring one of GDELT's oil and gas market themes as well (`WB_539`, `WB_548`, `WB_549`, `WB_1751`, `WB_1768`, `WB_544`, `WB_2273`, `WB_551`, `ECON_NATGASPRICE` or `FUELPRICES`) keeps 56% of the gas stories and lifts the relevant share to about 60%. For oil, the price label mostly measures market reports that mention oil. Narrowing it with `ENV_OIL` did not help. One person judged headline words only, on small samples, so the shares are rough.
+
+**Repeated stories.** 35% to 40% of the articles in each label repeat a story already counted (see the explosion above). Stories, grouped by headline words and GDELT's rows, are the steadier unit.
+
+**Missing and suspect days.** In the 104 weeks to 13 December 2026, the only missing files are 14 June to 1 July 2025, so 4 weeks cannot be measured. No file was below 40% of the usual size for its weekday. Since 2013 there are two other short gaps, in January and March 2014. Proposed rule: a week counts only with all seven files, each read to its end and with at least 40% of the articles usual for its weekday. Otherwise the week is saved as missing with its reason, never as zero. Each week's share and percentile use only complete weeks, and the history notes how many were missing.
+
+**The server.** On the Mac a file took 3 to 13 seconds to count and peaked at 53 MB of memory, with at most one file (up to 44 MB) on disk. A week is 7 files and about 180 MB of download. The server is a t4g.small with 2 GB of memory, most of it taken by the site. Its processor is burstable and slower, so a week might take a few minutes. That is an estimate: a three-file test on the server, in its own 192 MB container, is prepared but has not run.
+
 ## Recommendation
 
 1. **Run the seven nights.** They are free, the server's address may be treated differently, and the overlapping windows show whether past figures repeat.
 2. **Do not plan a backfill through the search.** It refused almost everything, and its reach could not be confirmed.
 3. **Prefer the daily files even if the trial passes.** They hold about ten times the articles, are fixed files rather than answers that may be refused, and give two years at once. The trial still shows how steady the search's answers are.
-4. **Count stories, not articles**, over whole weeks, with `ECON_OILPRICE` for oil and `ENV_NATURALGAS` for gas. Leave out `ENV_OIL` (too broad) and `ECON_NATGASPRICE` (too few).
+4. **Count stories, not articles, as a share of all stories**, over whole weeks only. Use `ECON_OILPRICE` for oil, and for gas `ENV_NATURALGAS` together with an oil and gas market theme. Leave out `ENV_OIL` (too broad) and `ECON_NATGASPRICE` alone (too few).
 5. **Describe the figure as news that mentions oil prices or natural gas**, not news about them.
 
 Nothing collects news attention permanently yet.
