@@ -150,7 +150,7 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 | `partly_checked` | Nothing new in the sources that could be read; one of its sources could not be. |
 | `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index or publish its files (until a start publishes them, the dates are those of the files the pages still read). The last good content stays. |
 
-`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, the new documents on every other daily source, the news on those whose publishers date their documents (not the Bank of England Database), and the Inflation page on the ONS, the outlook and, once they are collected nightly, the Treasury and BLS. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
+`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, the new documents on every other daily source, the news on those whose publishers date their documents (not the Bank of England Database), the Inflation page on the ONS, the outlook and, once they are collected nightly, the Treasury and BLS, and the Interest rates page (`rates`) on the Bank of England Database and, once it is collected nightly, the Treasury. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
 
 ## The Inflation page's file
 
@@ -173,6 +173,30 @@ The US sources publish a price index, so the yearly rates are worked out when th
 `missing` is null for a month with a rate, and otherwise says why there is none (`value` is then null). The rates for October 2025 and October 2026 are always missing, even in an edition with an estimate for October 2025.
 
 The Treasury's forecasts are averages and ranges of independent ones. They come from the archive's `yearly_forecasts` table, which can hold no single forecaster's figure ([ingestion.md](ingestion.md#collect-the-treasurys-forecasts)).
+
+## The Interest rates page's file
+
+`rates.json` is written the same way as `inflation.json`, by the same nightly step (`scripts/economy/rates.py`, `build_economy` in `scripts/daily/forecasts.py`): a part that cannot be built keeps the one served, with neither Bank Rate nor its forecasts there is no file, and the page stays out of the navigation. `{"format": "rates/1", "parts": [...]}` has a `uk` part only. The US part waits for the Federal Reserve's projections; until then the page is about the UK alone and says so in its opening line. Publishing passes on only these fields, and refuses a file with any other part.
+
+| Field (`uk`) | Meaning |
+|---|---|
+| `rate` | Bank Rate from the Bank of England Database (`IUDBEDR`, Open Government Licence): `series_id`, `unit`, `url` (the Database's download of the newest year held), `read_on` and `values` `{day, value, url, changed}`, oldest first. `read_on` is the last day the Database was read: the newest day any of its series was saved, since every run reads Bank Rate first and stops at a failure, while Bank Rate's own year is saved again only when the rate changes. The first is the first day held, with `changed` false, since nobody can say when that rate was set; each later one is a day the rate changed, with `changed` true. `url` is the Database's download of that year. The collector saves each year as its first business day and its changes, so a year's first day is a change only when it differs from the year before and that year is held. The newest copy of each year is read. |
+| `forecasts` | The Treasury's newest edition of its Bank Rate figures (`HMT_BANK_RATE_Q4`), with the same fields as on the Inflation page, and `rule`: what the figure is by the publisher's own words ([below](#forecast-rules)). |
+
+The page shows the rate with the day it last changed and the day it was read, a table of every change with its source, and a chart of the rate in force at the end of each month that had ended by `read_on`, running into each fourth-quarter forecast with its range: a collection that stops draws no month it did not see. The credit names `read_on`.
+
+**No Bank of England minutes or forecasts.** The Bank's minutes, summaries and Monetary Policy Reports are the source `boe`, whose reuse needs the Bank's permission. It is outside the public index, so it is in no news list, and `rates.py` reads only `boe_database` snapshots of `IUDBEDR`; a test puts minutes and a report in the archive and finds nothing of them in the file. Both Economy pages link to the Bank's own report instead.
+
+## Forecast rules
+
+`scripts/economy/forecast_rules.py` writes down, for each economy forecast, what it measures, the publisher's own words for it and where they were read, what it is compared with and in what unit an error is given. It is written before any comparison: while `outcome` is null nobody may work out an error, and `why_not_scored` says why. The pages' files carry the rule with the forecasts.
+
+| Series | The publisher's words | Outcome |
+|---|---|---|
+| `HMT_CPI_Q4` | "CPI (Q4 on Q4 year ago, %)", Table 2; Annex 2 names "CPI (Q4) Consumer Price Indices release, Table 2, Code D7G7" | Not settled: the quarter's index against a year earlier, or the average of its three monthly yearly rates (D7G7). |
+| `HMT_BANK_RATE_Q4` | "Official Bank rate (level in Q4, %)", Table 2; Annex 2: "Official Bank Rate (Q4) (Previously Bank of England repo rate (Q4)), Code BEDR" | Not settled: neither says whether the level is the rate at the end of the fourth quarter or its average over the quarter, and the forecasters collected may differ (Annex 3 has a mark, "g: end period", for a forecaster's figure given at the end of a period). No error is worked out and the page says so. |
+
+Both were read in HM Treasury, Forecasts for the UK economy, December 2026 (No. 473): Table 2, its accompanying data tables and Annex 2 (Data definitions), as GOV.UK served them on 2026-12-18. The publication's collection page and the database page give no other definition. Errors, when a rule allows them, are forecast minus outcome, in percentage points for inflation and hundredths of a percentage point for Bank Rate.
 
 ## Fixtures
 
@@ -237,6 +261,17 @@ beside `documents.json`, from the archive and limited to what the public index h
 `documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
 (404), and then the pages show no news section. Home and the topic pages show the same list, which says that it covers every
 subject: items carry no topic yet.
+
+**Economy topics.** `scripts/sources/economy_news.py` decides whether an item is about inflation or interest rates, by the
+same principle as the energy topics on their own branch: from the title, and only when the title names no subject at all
+from the opening words, and then only for publishers whose opening is the news (EIA's articles and weekly reports, and
+GOV.UK announcements). Statistics offices, central banks and Ofgem are read by title alone. So an ONS inflation bulletin
+or a Fed statement counts, and an EIA article on oil companies whose first sentence mentions interest rates, or an Ofgem
+price cap announcement that explains itself with inflation, does not. Its switch `SHOW_ECONOMY_TOPICS` is off until the
+rules have been checked by hand on real items. With it on, the file says `"economy_topics": true`, each item has
+`economy_topics` (a list of `inflation` and `interest_rates`), and `recent` also holds the ten newest of each topic, among
+all publishers and among those besides EIA. The Inflation and Interest rates pages then list their own items; until then
+they show the shared list, as the energy pages do.
 
 `{"format": "news/1", "built_at", "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
 `published_on` (the publisher's own date, never null), `class` and `collected_on` (UTC day the archive first held it, or the

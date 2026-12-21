@@ -9,6 +9,7 @@ import { InflationPage } from "./inflation/InflationPage";
 import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
 import { PrivacyPage } from "./PrivacyPage";
+import { RatesPage } from "./rates/RatesPage";
 import { usePublication } from "./publication";
 import { ReplayPage } from "./replay/ReplayPage";
 import { sharedAnswerId } from "./ShareLink";
@@ -36,6 +37,7 @@ function pageFor(path: string): ReactNode {
   if (path === "/replay") return <ReplayPage />;
   if (path in TOPICS) return <TopicPage topic={TOPICS[path]} />;
   if (path === "/inflation") return <InflationPage />;
+  if (path === "/interest-rates") return <RatesPage />;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;
   if (path === "/privacy") return <PrivacyPage />;
@@ -56,15 +58,17 @@ export function Site({ path }: { path: string }) {
   const [forecasts, setForecasts] = useState(false);
   const [latest, setLatest] = useState(false);
   const [inflation, setInflation] = useState(false);
+  const [rates, setRates] = useState(false);
   const { has } = usePublication();
   useEffect(() => {
     let current = true;
     has("index.json").catch(() => false).then(found => current && setForecasts(found));
     has("documents.json").catch(() => false).then(found => current && setLatest(found));
     has("inflation.json").catch(() => false).then(found => current && setInflation(found));
+    has("rates.json").catch(() => false).then(found => current && setRates(found));
     return () => { current = false; };
   }, [has]);
-  const published = { "index.json": forecasts, "documents.json": latest, "inflation.json": inflation };
+  const published = { "index.json": forecasts, "documents.json": latest, "inflation.json": inflation, "rates.json": rates };
   const tabs = TABS.filter(tab => tab.on && (!tab.needs || published[tab.needs]));
   return (
     <>

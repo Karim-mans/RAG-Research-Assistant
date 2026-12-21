@@ -16,6 +16,8 @@ from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_o
 
 NOTICES = "series.json"
 INFLATION = "inflation.json"
+RATES = "rates.json"
+ECONOMY = (INFLATION, RATES)  # the Economy pages' files, one part per country
 # The files that list what publishers put out: the field that names an item's source, and the lists.
 EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
 UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError)
@@ -24,7 +26,7 @@ UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, V
 def permitted(files, allowed, *, approved=None):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
     holds. `approved` is for tests: the events file is held against the committed reviewed.json."""
-    index, inflation, observed, result = {}, {}, {}, {}
+    index, economy, observed, result = {}, {}, {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
@@ -35,9 +37,10 @@ def permitted(files, allowed, *, approved=None):
             else:
                 kept = _kept(name, content, allowed)
             if name == "index.json":
-                _notices(index := kept, allowed, {}, {})
-            elif name == INFLATION:
-                _notices({}, allowed, {}, inflation := kept)
+                _notices(index := kept, allowed, {}, [])
+            elif name in ECONOMY:
+                _notices({}, allowed, {}, [kept])
+                economy[name] = kept
             elif feed := OBSERVATION_FILES.get(name):
                 if problems := problems_in_observations(content, feed):
                     raise ValueError(problems[0])
@@ -46,12 +49,12 @@ def permitted(files, allowed, *, approved=None):
         except UNREADABLE as error:
             print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
             index = {} if name == "index.json" else index
-            inflation = {} if name == INFLATION else inflation
+            economy.pop(name, None)
             continue
         if kept is not None:
             result[name] = raw if kept == content else dump(kept).encode()
     if result:
-        result[NOTICES] = dump(_notices(index, allowed, observed, inflation)).encode()
+        result[NOTICES] = dump(_notices(index, allowed, observed, list(economy.values()))).encode()
     return result
 
 
@@ -64,6 +67,8 @@ def _kept(name, content, allowed):
         return _cards(content, allowed)
     if name == INFLATION:
         return _inflation(content, allowed)
+    if name == RATES:
+        return _rates(content, allowed)
     if name.startswith("report_"):
         return content if may_quote(allowed) else {}
     if name in EIA_ITEMS and not may_quote(allowed):
@@ -142,11 +147,31 @@ def _inflation(content, allowed):
 def _uk_part(part, allowed):
     if figures := _block(part["figures"], allowed, "values"):
         figures["values"] = [_only(month, "period", "value", "released_on", "url") for month in figures["values"]]
-    if forecasts := _block(part["forecasts"], allowed, "edition", "targets"):
+    return {"country": "uk", "figures": figures, "forecasts": _forecasts(part["forecasts"], allowed)}
+
+
+def _forecasts(held, allowed, *fields):
+    """The Treasury's newest edition: each target's average, lowest and highest with the row it was read from."""
+    if forecasts := _block(held, allowed, "edition", "targets", *fields):
         forecasts["targets"] = [{"period": target["period"],
                                  **{each: _only(target[each], "value", "read_from") for each in ("average", "lowest", "highest")}}
                                 for target in forecasts["targets"]]
-    return {"country": "uk", "figures": figures, "forecasts": forecasts}
+    return forecasts
+
+
+def _rates(content, allowed):
+    """The Interest rates page's file, field by field as the Inflation page's. It has a UK part only so far."""
+    rule = ("measures", "stated", "read_in", "outcome", "error_in", "why_not_scored")
+    parts = []
+    for part in content["parts"]:
+        if part["country"] != "uk":
+            raise ValueError(f"The rates file has a part nobody vouches for: {part['country']!r}")
+        if rate := _block(part["rate"], allowed, "read_on", "values"):
+            rate["values"] = [_only(day, "day", "value", "url", "changed") for day in rate["values"]]
+        if forecasts := _forecasts(part["forecasts"], allowed, "rule"):
+            forecasts["rule"] = _only(forecasts["rule"], *rule)
+        parts.append({"country": "uk", "rate": rate, "forecasts": forecasts})
+    return {"format": content["format"], "parts": parts}
 
 
 def _us_part(part, allowed):
@@ -184,13 +209,16 @@ def may_quote(allowed):
     return allowed.may_all_eia("quote")
 
 
-def _notices(index, allowed, observed, inflation):
+def _notices(index, allowed, observed, economy):
     """Each registered series: whether it is shown and, if so, its credit with the date its values go to. `observed` is
-    the last day in each file of daily or weekly values; the index knows only days that no edition's month covers."""
+    the last day in each file of daily or weekly values; the index knows only days that no edition's month covers.
+    `economy` holds the Economy pages' files."""
     reached = {}  # the Inflation page's series go to a month, not a day, but for EIA's outlook
-    for part in inflation.get("parts", ()):
-        if figures := part["figures"]:
+    for part in (part for file in economy for part in file.get("parts", ())):
+        if figures := part.get("figures"):
             reached[figures["series_id"]] = _month([m["period"] for m in figures["values"] if m["value"] is not None][-1])
+        if rate := part.get("rate"):  # Bank Rate is kept as the days it changed: the credit names the day it was read
+            reached[rate["series_id"]] = _day(rate["read_on"])
         if forecasts := part.get("forecasts"):
             reached[forecasts["series_id"]] = _month(forecasts["edition"])
         if outlook := part.get("outlook"):

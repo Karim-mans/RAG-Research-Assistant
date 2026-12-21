@@ -35,7 +35,7 @@ from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
 from . import bundle
-from .permitted import INFLATION, NOTICES, permitted
+from .permitted import ECONOMY, NOTICES, permitted
 
 FORECASTS = "forecasts"
 POINTER = "current.json"
@@ -45,7 +45,7 @@ STATUS = "status.json"  # how the last nightly run went for each section, beside
 HEADLINES = strip.HEADLINES  # other outlets' headlines, beside the publications too
 # How long a publication stays after another took its place, for the pages still open on it.
 KEPT_SECONDS = 48 * 3600
-_NAMES = {"index.json", "cards.json", "documents.json", NEWS, INFLATION, NOTICES, DATES, EVENTS,
+_NAMES = {"index.json", "cards.json", "documents.json", NEWS, *ECONOMY, NOTICES, DATES, EVENTS,
           *(f"{series.code}.json" for series in SERIES), *OBSERVATION_FILES}
 
 

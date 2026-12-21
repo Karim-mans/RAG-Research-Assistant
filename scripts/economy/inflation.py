@@ -25,12 +25,17 @@ US_OUTLOOK = "CICPIUS"
 
 
 def write_inflation(db, folder, served=None):
-    """Write the file into a folder, or none when the archive has no inflation figures. A country whose part cannot be
-    built keeps the one in `served`, the content of the file being shown, and never holds up the other. Returns what
-    went wrong, one line per country."""
+    """Write the file into a folder, or none when the archive has no inflation figures. Returns what went wrong."""
+    return write_parts(db, folder / FILE, FORMAT, {"uk": uk_part, "us": us_part}, served)
+
+
+def write_parts(db, path, form, builders, served):
+    """Write an Economy page's file, one part per country, or none when no country has anything. A country whose part
+    cannot be built keeps the one in `served`, the content of the file being shown, and never holds up the other.
+    Returns what went wrong, one line per country."""
     before = {part["country"]: part for part in (served or {}).get("parts", ())}
     parts, problems = [], []
-    for country, build in (("uk", uk_part), ("us", us_part)):
+    for country, build in builders.items():
         try:
             part = build(db)
         except Exception as error:
@@ -39,7 +44,7 @@ def write_inflation(db, folder, served=None):
         if part:
             parts.append(part)
     if parts:
-        (folder / FILE).write_text(dump({"format": FORMAT, "parts": parts}), encoding="utf-8")
+        path.write_text(dump({"format": form, "parts": parts}), encoding="utf-8")
     return problems
 
 

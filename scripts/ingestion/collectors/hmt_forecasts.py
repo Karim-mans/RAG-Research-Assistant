@@ -1,4 +1,5 @@
-"""Average, highest and lowest independent forecast of UK inflation, as HM Treasury collects them each month.
+"""Average, highest and lowest independent forecast of UK inflation and Bank Rate, as HM Treasury collects them each
+month.
 
 "Forecasts for the UK economy" compares forecasts by banks and research groups. Its averages and ranges may be
 reproduced; one forecaster's figures may not without that forecaster's permission (sources.json). GOV.UK lists two files:
@@ -27,10 +28,13 @@ SOURCE = "hmt_forecasts"
 AVERAGES = "Database of Average Forecasts for the UK Economy"
 FILE_HOST = "assets.publishing.service.gov.uk"
 MAX_BYTES = 12_000_000  # about three times the file of November 2026
-MAX_SINGLE = 0.2  # the share of ranges whose two ends may be one number (14 of 395 in November 2026)
+# The share of ranges for a quarter still ahead whose two ends may be one number. In the file of November 2026 that is
+# 35 of 736; another 18 are for a quarter already over. Bank Rate has more than inflation: it stood still for years, and
+# 12 of its ranges read 0 to 0 in 2018 and 2019.
+MAX_SINGLE = 0.2
 
-# The file's own names, and what the archive calls them.
-SERIES = {"CPI (Q4)": "HMT_CPI_Q4"}
+# The file's own names, and what the archive calls them. What each figure measures is in scripts/economy/forecast_rules.py.
+SERIES = {"CPI (Q4)": "HMT_CPI_Q4", "Official Bank rate (Q4)": "HMT_BANK_RATE_Q4"}
 STATISTICS = {"Independent": "average", "Highest": "highest", "Lowest": "lowest"}
 COLUMNS = ["date_forecasted", "date_publication", "date_submission", "forecaster", "value", "variable", "table_number"]
 
@@ -79,21 +83,30 @@ def parse(raw):
 
 def without_single_figures(figures):
     """The figures without each range whose ends are one number, and the forecasts those were for. Such a range may be
-    one forecaster's figure, and so may an average that is the same number, which goes too. The Treasury's file has 14,
-    in editions of 2018 and 2019. Many more mean that the file has changed, and it is refused."""
+    one forecaster's figure, and so may an average that is the same number, which goes too. A range given with no
+    average counts as well. The Treasury’s file has 53. Those for a fourth quarter already over when the edition came
+    out are expected, since the forecasters then agree on what is known. Many of the others mean that the file has
+    changed, and it is refused."""
     kept, single = dict(figures), []
-    averages = [key[:3] for key in figures if key[3] == "average"]
-    for key in averages:
+    ranges = sorted({key[:3] for key in figures if key[3] in ("lowest", "highest")})
+    for key in ranges:
         average, low, high = (figures.get((*key, each), (None,))[0] for each in ("average", "lowest", "highest"))
         if low is not None and low == high:
             single.append(key)
             for each in ("lowest", "highest", *(["average"] if average == low else [])):
                 del kept[(*key, each)]
-        elif (low is not None and average < low) or (high is not None and average > high):
+        elif average is not None and ((low is not None and average < low) or (high is not None and average > high)):
             raise ValueError(f"The average for {key} is outside its range: {average} is not in {low} to {high}.")
-    if len(single) > len(averages) * MAX_SINGLE:
-        raise ValueError(f"{len(single)} of the {len(averages)} ranges are one number, {single[-1]} among them.")
+    ahead = [key for key in ranges if not ended(key)]
+    if len(unexpected := [key for key in single if not ended(key)]) > len(ahead) * MAX_SINGLE:
+        raise ValueError(f"{len(unexpected)} of the {len(ahead)} ranges are one number, {unexpected[-1]} among them.")
     return kept, single
+
+
+def ended(key):
+    """Whether a forecast's fourth quarter was over when its edition came out, as in January's for the year before."""
+    _, edition, target = key[:3]
+    return target[:4] < edition[:4]
 
 
 def editions(keys):
@@ -139,8 +152,8 @@ def dry_run(read):
     figures, single = without_single_figures(parse(read(url)))
     held = sorted(editions(figures))
     print(f"{len(held)} editions, {held[0]} to {held[-1]}; {len(figures):,} figures would be kept.")
-    for _, edition, target in single:
-        print(f"Range left out, as its highest and lowest are one number: edition {edition}, forecast for {target}.")
+    for series, edition, target in single:
+        print(f"Range left out, as its highest and lowest are one number: {series}, edition {edition}, forecast for {target}.")
 
 
 if __name__ == "__main__":

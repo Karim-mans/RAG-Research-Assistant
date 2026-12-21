@@ -4,7 +4,9 @@ import { useState, type ReactNode } from "react";
 import { ChartKey, type Mark } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
-import { notShown, useNotices, type SeriesNotice } from "../forecast/notices";
+import { Absent, BANK_REPORT, RelatedForecasts, rowsRead } from "../economy/Economy";
+import { useNotices, type SeriesNotice } from "../forecast/notices";
+import { News } from "../news/News";
 import { useFile, usePublication, type Load } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TopicLayout } from "../topic/TopicLayout";
@@ -17,7 +19,6 @@ const PAGE = {
   title: "Inflation",
   opening: "How fast consumer prices are rising in the UK and the US, and what forecasters expected.",
 };
-const BANK_REPORT = "https://www.bankofengland.co.uk/monetary-policy-report/monetary-policy-report";
 
 const percent = (value: number) => `${value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}%`;
 
@@ -29,20 +30,15 @@ export function InflationPage({ load: given }: { load?: Load }) {
   const load = given ?? published.load;
   const { data, error } = useFile<InflationFile>(load, "inflation.json");
   const notices = useNotices(load);
+  const around = { topic: PAGE, news: <News topic={{ id: "inflation", name: "inflation" }} />, related: <RelatedForecasts /> };
   if (error) return (
-    <TopicLayout topic={PAGE} charts={<p role="alert">The inflation data is not available yet. Please try again later.</p>} />
+    <TopicLayout {...around} charts={<p role="alert">The inflation data is not available yet. Please try again later.</p>} />
   );
-  if (!data || !notices) return <TopicLayout topic={PAGE} charts={<p className="loading">Loading the inflation data…</p>} />;
+  if (!data || !notices) return <TopicLayout {...around} charts={<p className="loading">Loading the inflation data…</p>} />;
   // A country the archive holds nothing for is absent from the file; its section says so.
   const uk = data.parts.find((part) => part.country === "uk") ?? { country: "uk", figures: null, forecasts: null };
   const us = data.parts.find((part) => part.country === "us") ?? { country: "us", figures: null, outlook: null };
-  return <TopicLayout topic={PAGE} charts={<><UnitedKingdom part={uk} notices={notices} /><UnitedStates part={us} notices={notices} /></>} />;
-}
-
-/** In place of a series without data: that it was taken off the site, or else that it is yet to be collected. */
-function Absent({ id, notices, children }: { id: string; notices: SeriesNotice[]; children: string }) {
-  const notice = notices.find((n) => n.id === id);
-  return notice?.shown === false ? <p role="status">{notShown(notice.label)}</p> : <p>{children}</p>;
+  return <TopicLayout {...around} charts={<><UnitedKingdom part={uk} notices={notices} /><UnitedStates part={us} notices={notices} /></>} />;
 }
 
 function UnitedKingdom({ part: { figures, forecasts }, notices }: { part: UkPart; notices: SeriesNotice[] }) {
@@ -143,12 +139,6 @@ function UkForecasts({ forecasts, credit }: { forecasts: InflationForecasts; cre
       </p>
     </>
   );
-}
-
-/** "rows 12, 14, 10": the average's, the lowest's and the highest's, in the table's order. */
-function rowsRead({ average, lowest, highest }: ForecastTarget) {
-  const rows = [average, lowest, highest].flatMap((figure) => figure ? [figure.read_from.replace("row ", "")] : []);
-  return `row${rows.length === 1 ? "" : "s"} ${rows.join(", ")}`;
 }
 
 type Rated = { value: number };

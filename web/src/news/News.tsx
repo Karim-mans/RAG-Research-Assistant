@@ -9,21 +9,32 @@ import "./news.css";
 type Item = {
   source_id: string; publisher: string; title: string; url: string; published_on: string;
   class: "new" | "revised" | "collected_late"; collected_on: string;
+  /** Only in a file with `economy_topics`. */
+  economy_topics?: string[];
 };
-/** `withheld` names the publishers whose items were left out because a data series was taken off the site. */
-type NewsFile = { built_at: string; new: Item[]; recent: Item[]; withheld?: string[] };
+/** `economy_topics` says that each item has its topics among inflation and interest rates (scripts/sources/economy_news.py);
+ * without it no Economy page can pick its own. `withheld` names the publishers whose items were left out because a data
+ * series was taken off the site. */
+type NewsFile = { built_at: string; new: Item[]; recent: Item[]; economy_topics?: boolean; withheld?: string[] };
+/** An Economy page's topic: its name in the news file, and in words. */
+export type NewsTopic = { id: "inflation" | "interest_rates"; name: string };
+
+/** What a quiet night shows. A file with topics holds this many of each besides the newest of all. */
+const RECENT = 10;
 
 const FIELDS = ["source_id", "publisher", "title", "url", "published_on", "class", "collected_on"] as const;
 // dayName shows other text as "Invalid Date", or as a day of some other year.
 const isDay = (day: string) => /^\d{4}-\d\d-\d\d$/.test(day) && !Number.isNaN(Date.parse(`${day}T12:00:00Z`));
 const isItem = (item: Item | null) =>
   FIELDS.every(field => typeof item?.[field] === "string") && isDay(item!.published_on) && isDay(item!.collected_on);
+const hasTopics = (item: Item) => Array.isArray(item.economy_topics) && item.economy_topics.every(t => typeof t === "string");
 /** Whether both lists are as the format says: drawing a broken item would take the whole page down. */
-const isReadable = (file: NewsFile) => [file.new, file.recent].every(list => Array.isArray(list) && list.every(isItem));
+const isReadable = (file: NewsFile) => [file.new, file.recent].every(list =>
+  Array.isArray(list) && list.every(isItem) && (!file.economy_topics || list.every(hasTopics)));
 
-/** The same list on Home and on every topic page: items carry no topic yet. A topic's own choice of
- * items belongs here, on both lists. `recent` is the newest few of every subject, so it will then need some of each. */
-export function News() {
+/** Home and the energy pages list every item. An Economy page lists those on its topic once the file has topics, and
+ * until then the same list as every other page. */
+export function News({ topic }: { topic?: NewsTopic }) {
   const feed = useFeed<NewsFile>("news.json", "news/1", "new", "built_at");
   // An older publication has no such file, and the list takes no room until it is there.
   if (feed === "loading" || feed === "missing") return null;
@@ -32,21 +43,26 @@ export function News() {
       <h2 id="news-heading">News from official publishers</h2>
       {/* No alert or status role: those belong to the page's own figures, which can fail at the same time. */}
       {feed === "failed" || !isReadable(feed.data)
-        ? <p>Could not load the news. Please try again later.</p> : <List {...feed.data} />}
+        ? <p>Could not load the news. Please try again later.</p>
+        : <List file={feed.data} topic={feed.data.economy_topics ? topic : undefined} />}
     </section>
   );
 }
 
-function List({ new: fresh, recent, built_at, withheld }: NewsFile) {
+function List({ file, topic }: { file: NewsFile; topic?: NewsTopic }) {
+  const { built_at, withheld } = file;
+  const [fresh, listed] = [file.new, file.recent].map(list => topic ? list.filter(item => item.economy_topics!.includes(topic.id)) : list);
+  const recent = listed.slice(0, RECENT);
+  const about = topic ? ` about ${topic.name}` : "";
   const items = fresh.length ? fresh : recent;
   return (
     <>
       <SectionDate section="news" built={fresh.length ? built_at : null} hidden={Boolean(withheld) && !fresh.length} />
-      <p>Official releases on every subject this site follows.{" "}
+      <p>Official releases{about || " on every subject this site follows"}.{" "}
         {fresh.length > 0 && "Published or revised since the previous successful update of each source."}</p>
       {withheld && <p>{notShown(`News from ${withheld.join(", ")}`)}</p>}
       {!fresh.length && !withheld && <p>{recent.length
-        ? "Nothing new was found in the last update. The most recent items:" : "No news has been collected yet."}</p>}
+        ? `Nothing new${about} was found in the last update. The most recent items:` : `No news${about} has been collected yet.`}</p>}
       {/* What was left out may have been new, so this claims nothing about the last update. */}
       {!fresh.length && withheld && recent.length > 0 && <p>The most recent items from other publishers:</p>}
       <ul>

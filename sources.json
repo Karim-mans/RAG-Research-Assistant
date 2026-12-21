@@ -465,9 +465,9 @@
       "credit": "Source: HM Treasury, Forecasts for the UK economy. Averages and ranges of independent forecasts; the underlying data remain the copyright of the organisations providing them.",
       "publisher": "HM Treasury · Forecasts for the UK economy",
       "source_type": "Collected independent forecasts",
-      "coverage": "Average, highest and lowest independent forecast of UK consumer price inflation in the fourth quarter.",
-      "pilot_use": "Inflation page only; not indexed or searched.",
-      "archive_coverage": "The file holds 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019); 198 of them forecast the fourth quarter's inflation.",
+      "coverage": "Average, highest and lowest independent forecast of UK consumer price inflation and of Bank Rate in the fourth quarter.",
+      "pilot_use": "Inflation and Interest rates pages only; not indexed or searched.",
+      "archive_coverage": "The file holds 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019); 198 of them forecast the fourth quarter's inflation and Bank Rate.",
       "publication_and_updates": "Monthly, on the third Wednesday. The file of averages can trail the newest edition, and earlier editions can be corrected in it.",
       "public_use": "The publication (November 2026, page 2) lets its averages and ranges be reproduced free of charge, accurately and not in a misleading context. One forecaster's figures need permission from HM Treasury and that forecaster: they are dropped while reading, and the file that holds them is never downloaded. Do not use the Treasury crest.",
       "terms_url": "https://www.gov.uk/government/collections/data-forecasts",
@@ -475,6 +475,16 @@
         {
           "id": "HMT_CPI_Q4",
           "label": "Independent forecasts of UK inflation",
+          "credit": "Source: HM Treasury, Forecasts for the UK economy, {date} edition. Averages and ranges of independent forecasts.",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "The permission covers averages and ranges, not the publication's text."
+        },
+        {
+          "id": "HMT_BANK_RATE_Q4",
+          "label": "Independent forecasts of UK Bank Rate",
           "credit": "Source: HM Treasury, Forecasts for the UK economy, {date} edition. Averages and ranges of independent forecasts.",
           "show": true,
           "download": true,
@@ -508,6 +518,18 @@
       "publication_and_updates": "The Database gives no revision dates. A changed series year is saved as a new snapshot dated the day it was found. Bank Rate is kept as its change dates.",
       "public_use": "Database data is reproducible under OGL v3.0 per the Bank's legal page. Selected exchange rate series (third-party licensed) and Isle of Man, Guernsey and Jersey MFI data are excluded and refused by the collector. SONIA data needs the Bank's own attribution statement, included in the credit line.",
       "terms_url": "https://www.bankofengland.co.uk/legal",
+      "series": [
+        {
+          "id": "IUDBEDR",
+          "label": "UK Bank Rate",
+          "credit": "Source: Bank of England Database, Official Bank Rate (IUDBEDR), as read on {date}. Licensed under the Open Government Licence v3.0.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true,
+          "note": "Database data only; the Bank's minutes and reports are the separate source boe and are not shown."
+        }
+      ],
       "access": [
         {
           "role": "Series URL template",
