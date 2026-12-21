@@ -372,9 +372,12 @@ class Steps:
     def events(self):
         """List the dated events that wait for Karim's yes or no, and stage the approved ones that still check out for
         the pages. Nothing that goes wrong here stops the switch."""
-        # Imported here: the quote check loads the assistant, which no other step needs.
-        from scripts.dated_events.nightly import list_candidates, write_events
         detail, problems = {}, []
+        try:
+            # Imported here: the quote check loads the assistant, which no other step needs.
+            from scripts.dated_events.nightly import list_candidates, write_events
+        except Exception as error:
+            return Partial({}, f"Dated events not listed or published: {type(error).__name__}: {error}")
         try:
             detail |= list_candidates(self.paths.archive, self.built().corpus)
         except Exception as error:
@@ -385,8 +388,9 @@ class Steps:
             if dropped:
                 problems.append("Approved dated events left out: " + "; ".join(dropped))
         except Exception as error:  # the pages then show no events, rather than yesterday's unchecked ones
+            (self.staging / "forecasts" / "events.json").unlink(missing_ok=True)
             problems.append(f"Approved dated events not published: {type(error).__name__}: {error}")
-        self.forecasts_sha256 = bundle.forecast_digest(self.staging)
+        self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the switch checks the staged files against it
         return Partial(detail, "; ".join(problems)) if problems else detail
 
     def switch(self):

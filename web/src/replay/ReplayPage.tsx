@@ -4,7 +4,8 @@
 // events (docs/dated-events.md) are narrowed to the step by eventsAt before any part of the page is given them.
 import { useEffect, useState } from "react";
 import { dayName, monthName } from "../chart/model";
-import { DEFAULT_VISIBILITY, EVENTS_FILE, EVENTS_FORMAT, eventsAt, type ApprovedEvent, type EventsFile } from "../datedEvents";
+import { DEFAULT_VISIBILITY, EVENTS_FILE, EVENTS_FORMAT, eventsAt, type ApprovedEvent, type EventsFile,
+  type Reason } from "../datedEvents";
 import { asChartOutcome, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
 import { errorText } from "../forecast/ForecastErrors";
@@ -128,8 +129,8 @@ function Replay({ file, found, place, events, onChange }: {
   const single = (to: number) => { setPlaying(false); go(to); };
   // The events this view shows on the step's release day, and nothing else: every part below is given only these.
   const shown = Array.isArray(events) ? eventsAt(events, { asOf: step.edition.released_on, lookingBack, visibility }) : [];
-  // A reason belongs to a step that has a change, and is shown once its report was out.
-  const reasons = ({ edition, move }: ReplayStep) => move === null ? [] : shown.flatMap(({ event }) => event.reasons
+  // A reason belongs to a step that has a change, and is shown once its report was out, for an event known by then.
+  const reasons = ({ edition, move }: ReplayStep) => move === null ? [] : shown.flatMap(({ event, knownThen }) => !knownThen ? [] : event.reasons
     .filter(r => r.series === series && r.edition === edition.edition && r.published_on <= step.edition.released_on)
     .map(reason => ({ event, reason })));
   return (
@@ -200,7 +201,7 @@ function Replay({ file, found, place, events, onChange }: {
 
 /** Where EIA's own report gave an event as a reason for this edition's change, with that sentence. Nothing else links
  * an event to a change: timing alone is not a cause. */
-function StepReasons({ reasons }: { reasons: { event: ApprovedEvent; reason: ApprovedEvent["reasons"][number] }[] }) {
+function StepReasons({ reasons }: { reasons: { event: ApprovedEvent; reason: Reason }[] }) {
   return reasons.map(({ event, reason }) => (
     <p key={event.id} className="step-reason">
       EIA gave <strong>{event.label}</strong> as a reason for this edition’s change: “{reason.quote}”{" "}

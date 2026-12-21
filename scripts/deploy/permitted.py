@@ -81,12 +81,15 @@ def _events(content, allowed, approved):
     if problems := events_file.problems_in_events(content):
         raise ValueError(problems[0])
     approved = {event["id"]: event for event in approved}
-    fields = ("day", "commodities", "label", "importance", "quote", "title", "url", "published_on", "availability")
+    fields = ("day", "year_stated", "commodities", "label", "importance", "quote", "title", "publisher", "url",
+              "published_on", "availability")
     quoting = may_quote(allowed)
     kept = []
     for event in content["events"]:
         as_approved = approved.get(event["id"])
-        if as_approved is None or any(event[name] != as_approved[name] for name in fields if event[name] is not None):
+        # A reason too must be one Karim approved: reviewed.json has none yet, so none is published.
+        if as_approved is None or any(event[name] != as_approved[name] for name in fields) or \
+                event["reasons"] != as_approved.get("reasons", []):
             continue
         commodities = [code for code in event["commodities"] if allowed.may("show", code)]
         if not commodities:

@@ -7,7 +7,7 @@ import { LinePath } from "@visx/shape";
 import { ChartKey } from "../chart/ChartKey";
 import { useWidth } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
-import type { Importance, ShownEvent } from "../datedEvents";
+import { LEVEL_NAMES, type Importance, type ShownEvent } from "../datedEvents";
 import type { ReplayStep } from "./replay";
 
 const MARGIN = { top: 24, right: 16, bottom: 34, left: 44 };
@@ -20,8 +20,6 @@ function following(month: string) {
   const [year, number] = month.split("-").map(Number);
   return new Date(Date.UTC(year, number, 1)).toISOString().slice(0, 7);
 }
-
-export const LEVEL_NAMES: Record<Importance, string> = { major: "Major", significant: "Significant", context: "Context" };
 
 /** An event's marker: its level shows by size and shape as well as colour, so colour is never the only sign. One not
  * known at the step is drawn hollow. */

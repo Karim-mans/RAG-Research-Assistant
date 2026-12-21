@@ -2,8 +2,8 @@
 // sentence, and what the page can and cannot say about them. It is given only the events eventsAt kept for the step, so
 // nothing in it (a count, an option or an empty place) can tell of a later one.
 import { dayName } from "../chart/model";
-import { VISIBILITIES, type ApprovedEvent, type ShownEvent, type Visibility } from "../datedEvents";
-import { EventMark, LEVEL_NAMES } from "./ReplayChart";
+import { LEVEL_NAMES, LEVELS, VISIBILITIES, type ApprovedEvent, type ShownEvent, type Visibility } from "../datedEvents";
+import { EventMark } from "./ReplayChart";
 
 /** A series' events, or why there are none to give. */
 export type EventsState = ApprovedEvent[] | "loading" | "missing" | "failed";
@@ -72,7 +72,7 @@ export function EventList({ status, shown, few, lookingBack, visibility, onChang
 function EventKey() {
   return (
     <ul className="event-key" aria-label="Event markers">
-      {(["major", "significant", "context"] as const).map(level => (
+      {LEVELS.map(level => (
         <li key={level}><Mark importance={level} />{LEVEL_NAMES[level]}</li>
       ))}
     </ul>

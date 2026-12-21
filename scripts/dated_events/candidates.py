@@ -46,12 +46,12 @@ def find_candidates(archive, corpus):
             if key in found:
                 continue
             found[key] = {"id": key, **_candidate(event, source, published, period),
-                          "availability": level(archive, passage, published, edited)}
+                          "availability": availability_on_date(archive, passage, published, edited)}
     return {"candidates": sorted(found.values(), key=lambda event: (event["day"], event["published_on"], event["id"])),
             "unverified": unverified}
 
 
-def level(archive, passage, published, edited):
+def availability_on_date(archive, passage, published, edited):
     """The availability of a passage's copy on its document's date. `edited` is edited_later(corpus): a document EIA
     says it changed after its date is unknown then, even where the archive shows nothing."""
     found = snapshot_availability(archive, passage.metadata["snapshot_id"], published)

@@ -13,7 +13,7 @@ from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.refs import passage_ref
 from scripts.retrieval.search import evidence_record
 
-from .candidates import edited_later, find_candidates, level, text_passages
+from .candidates import availability_on_date, edited_later, find_candidates, text_passages
 from .events_file import FILE as EVENTS, events_file, problems_in_events
 from .review import REVIEWED, read_reviewed, waiting
 
@@ -102,7 +102,7 @@ def _as_found(archive, passage, published, edited):
     # A quote only in a changed copy counts from the day that copy was first seen, never from the document's date.
     seen = changed_text_seen_on(archive, passage.metadata["snapshot_id"])
     return {"passage_ref": passage_ref(passage.id), "published_on": day, "available_on": max(day, seen or day),
-            "availability": level(archive, passage, published, edited)}
+            "availability": availability_on_date(archive, passage, published, edited)}
 
 
 def _changed(event, now):

@@ -449,6 +449,16 @@ class EventsFilePermissionsTests(unittest.TestCase):
         self.assertEqual([event["id"] for event in shown["events"]],
                          [event["id"] for event in events[:-1] if event["id"] != "inv-quota"])
 
+    def test_a_reason_karim_did_not_approve_keeps_its_event_off_the_site(self):
+        events = json.loads(invented_file())["events"]
+        without_reasons = [{key: value for key, value in event.items() if key != "reasons"} for event in events]
+        shown = self.published(approved=without_reasons)
+        self.assertNotIn("inv-strait", [event["id"] for event in shown["events"]])
+        self.assertEqual(len(shown["events"]), len(events) - 1)
+        # Nor does a sentence taken out by hand pass as already withheld.
+        bare = {**json.loads(invented_file()), "events": [{**events[0], "quote": None}]}
+        self.assertEqual(self.published(json.dumps(bare).encode())["events"], [])
+
     def test_a_series_taken_off_takes_its_events_and_eia_s_words_with_it(self):
         shown = self.published(off=("NGHHUUS",))
         self.assertNotIn("inv-gas", [event["id"] for event in shown["events"]])

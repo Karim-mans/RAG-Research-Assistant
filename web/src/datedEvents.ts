@@ -25,12 +25,15 @@ export const EVENTS_FILE = "events.json";
 export const EVENTS_FORMAT = "dated-events-file/1";
 export type EventsFile = { format: string; events: ApprovedEvent[]; withheld: string[] | null };
 
+export const LEVELS: Importance[] = ["major", "significant", "context"];
+export const LEVEL_NAMES: Record<Importance, string> = { major: "Major", significant: "Significant", context: "Context" };
+
 export type Visibility = "major" | "major_and_significant" | "all";
 // The selector's three choices and the levels each one shows.
 const VISIBLE: Record<Visibility, Importance[]> = {
   major: ["major"],
   major_and_significant: ["major", "significant"],
-  all: ["major", "significant", "context"],
+  all: LEVELS,
 };
 export const VISIBILITIES = Object.keys(VISIBLE) as Visibility[];
 export const DEFAULT_VISIBILITY: Visibility = "major_and_significant";
