@@ -306,14 +306,15 @@ const seenText = ({ value, seen_on }: Seen, format: (v: number) => string) => `$
  * rate rests on the latest figures held; what the site held first is shown beside a figure BEA has revised since. */
 function UsPceFigures({ pce, credit }: { pce: UsPce; credit?: string | null }) {
   const rated = pce.values.filter(hasRate);
+  const latest = rated.length ? rated[rated.length - 1] : null;
   const last = pce.values[pce.values.length - 1].period;
   const revised = pce.values.filter((v) => v.first && v.index);
   return (
     <>
-      {rated.length > 0 && (
+      {latest && (
         <p className="latest-figure">
-          PCE prices {rated[rated.length - 1].value < 0 ? "fell" : "rose"} <strong>{Math.abs(rated[rated.length - 1].value).toFixed(1)}%</strong> in
-          the year to {monthName(rated[rated.length - 1].period)}.
+          PCE prices {latest.value < 0 ? "fell" : "rose"} <strong>{Math.abs(latest.value).toFixed(1)}%</strong> in
+          the year to {monthName(latest.period)}.
         </p>
       )}
       <p>
@@ -326,6 +327,10 @@ function UsPceFigures({ pce, credit }: { pce: UsPce; credit?: string | null }) {
         edition={{ id: last, lastHistory: last }} values={pce.values} from={last} name="US PCE inflation" marks={["history"]}
         unit="yearly change in US PCE prices, per cent"
       />
+      {/* BEA's terms want the notice prominent, so it sits right under the chart. */}
+      <p className="credit">
+        {credit?.includes(BEA_NOTICE) ? credit : [credit, BEA_NOTICE].filter(Boolean).join(" ")} <a href={pce.url}>BEA’s PCE price index</a>
+      </p>
       {pce.values.filter((v) => !hasRate(v) && v.period >= firstShown(last)).map((v) => <NoRate key={v.period} month={v} />)}
       <div className="forecast-table">
         <table>
@@ -366,9 +371,6 @@ function UsPceFigures({ pce, credit }: { pce: UsPce; credit?: string | null }) {
           </div>
         </details>
       )}
-      <p className="credit">
-        {credit?.includes(BEA_NOTICE) ? credit : [credit, BEA_NOTICE].filter(Boolean).join(" ")} <a href={pce.url}>BEA’s PCE price index</a>
-      </p>
     </>
   );
 }

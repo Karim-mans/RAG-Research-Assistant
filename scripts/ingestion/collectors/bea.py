@@ -110,10 +110,11 @@ def describe(error):
                      for e in errors)[:300]
 
 
-def saved_copy(run, url):
-    """The file last saved from this address, or None if there is none here."""
-    row = run.db.execute("SELECT local_path FROM source_assets WHERE source_id=? AND url=? "
-                         "ORDER BY retrieved_at DESC LIMIT 1", (SOURCE, url)).fetchone()
+def saved_copy(run):
+    """The copy of the table saved last, whatever years it was asked for, or None if there is none here. A new year
+    or a run by hand changes the address but no figure, and saves nothing."""
+    row = run.db.execute("SELECT local_path FROM source_assets WHERE source_id=? AND metadata_json->>'$.series_id'=? "
+                         "ORDER BY retrieved_at DESC LIMIT 1", (SOURCE, TABLE)).fetchone()
     path = asset_path(row[0], run.data_dir) if row else None
     return path.read_bytes() if path and path.is_file() else None
 
@@ -134,7 +135,7 @@ def collect(run):
     run.processed += sum(len(values) for values in figures.values())
     url = f"{endpoints(SOURCE)['API']}?{request}"
     # Every reply states when it was made, so the bytes differ even when no figure does.
-    saved = saved_copy(run, url)
+    saved = saved_copy(run)
     if saved is None or parse(saved) != figures:
         run.asset(SOURCE, "index_series", url, raw, Path("research_sources/bea"), TABLE + ".json", series_id=TABLE)
 

@@ -251,8 +251,14 @@ test("a month BEA revised shows the figure first held beside the latest, each wi
   ]);
 });
 
-test("BEA's notice stands beside the PCE figures", async () => {
-  expect(await openUs()).toHaveTextContent(`Source: BEA, values through February 2026. ${BEA_NOTICE} BEA’s PCE price index`);
+test("BEA's notice stands right under the PCE chart", async () => {
+  const us = await openUs();
+  expect(us).toHaveTextContent(`Source: BEA, values through February 2026. ${BEA_NOTICE} BEA’s PCE price index`);
+  const chart = within(us).getByRole("group", { name: /US PCE inflation/ });
+  const notice = within(us).getByText((_, element) => element?.className === "credit" && element.textContent!.includes(BEA_NOTICE));
+  const table = within(us).getByRole("table", { name: /Fed’s projections/ });
+  expect(chart.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test("BEA's notice stays when no credit is given", async () => {

@@ -149,6 +149,8 @@ class BeaCollectorTest(unittest.TestCase):
         # A line not kept changes: nothing kept did.
         self.bea.reply = changed(REPLY, "DGDSRG", "2026M10", "1.0")
         self.assertEqual(self.collect().files, 0)
+        # Asked for other years, by hand, with the same figures.
+        self.assertEqual(self.collect(since=date(2026, 1, 1)).files, 0)
         self.bea.reply = changed(REPLY, "DPCERG", "2026M09", "129.001")
         self.assertEqual(self.collect().files, 1)
         self.assertEqual(len(self.copies()), 2)
@@ -185,8 +187,8 @@ class PceFiguresTest(unittest.TestCase):
         years = {year["year"]: year for year in pce["years"]}
         # Worked by hand: Q4 2023 averages 121.651, Q4 2024 124.711 and Q4 2025 128.097, as in BEA's quarterly
         # Table 2.4.4.
-        self.assertAlmostEqual(years["2024"]["value"], 2.515, places=2)
-        self.assertAlmostEqual(years["2025"]["value"], 2.715, places=2)
+        self.assertAlmostEqual(years["2024"]["value"], 2.5151184, places=6)  # 124.711 / 121.651, shown as 2.5%
+        self.assertAlmostEqual(years["2025"]["value"], 2.7150845, places=6)  # 128.097 / 124.711, shown as 2.7%
         self.assertEqual((years["2025"]["missing"], years["2025"]["seen_on"], years["2025"]["first"]),
                          (None, "2026-12-21", None))
         # November and December 2026 are not out yet.
@@ -199,6 +201,12 @@ class PceFiguresTest(unittest.TestCase):
         for year in ("2024", "2025"):
             self.assertEqual((years[year]["value"], years[year]["missing"]),
                              (None, "the site holds no figure for November 2024"))
+
+    def test_copies_without_a_year_of_months_give_no_pce_block(self):
+        data = json.loads(REPLY)
+        data["BEAAPI"]["Results"]["Data"] = [r for r in data["BEAAPI"]["Results"]["Data"] if r["TimePeriod"] >= "2026M01"]
+        with self.assertRaises(FileNotFoundError):  # nor any US part, with nothing else held
+            self.pce(("2026-12-21", json.dumps(data).encode()))
 
     def test_october_2025_has_a_rate_since_bea_published_it(self):
         months = {m["period"]: m for m in self.pce(("2026-12-21", REPLY))["values"]}
@@ -218,7 +226,7 @@ class PceFiguresTest(unittest.TestCase):
         # The rate shown is the latest; the first rate published for the year is kept beside it.
         year = next(y for y in pce["years"] if y["year"] == "2025")
         self.assertEqual((year["seen_on"], year["first"]["seen_on"]), ("2027-01-23", "2026-12-21"))
-        self.assertAlmostEqual(year["first"]["value"], 2.715, places=2)
+        self.assertAlmostEqual(year["first"]["value"], 2.7150845, places=6)
         self.assertGreater(year["value"], year["first"]["value"])
 
 

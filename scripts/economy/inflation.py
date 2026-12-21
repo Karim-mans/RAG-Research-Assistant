@@ -146,15 +146,17 @@ def us_pce(db):
         "AND document_json ->> '$.title' = ? ORDER BY id", (bea.TABLE,))]
     if not copies:
         return None
-    held = versions(copies)
+    held = first_and_latest(copies)
     index = {period: latest["value"] for period, (_, latest) in held.items()}
-    rates = versions([(day, fourth_quarter_rates(values)) for day, values in copies])
+    rates = first_and_latest([(day, fourth_quarter_rates(values)) for day, values in copies])
     values = []
     for period in months_with_a_base(index):
         rate, missing = yearly_rate(index, period, never_published={})
         first, latest = held.get(period, (None, None))
         values.append({"period": period, "value": rate, "missing": missing, "index": latest,
                        "first": first if first != latest else None})
+    if not values:
+        return None  # no month has a base a year earlier
     years = []
     for year in range(int(min(index)[:4]) + 1, int(max(index)[:4]) + 1):
         first, latest = rates.get(year, (None, None))
@@ -165,7 +167,7 @@ def us_pce(db):
     return {"series_id": US_PCE, "unit": "%", "url": US_PCE_PAGE, "values": values, "years": years}
 
 
-def versions(copies):
+def first_and_latest(copies):
     """{key: (first, latest)} from (day, {key: value}) in the order they were saved, each {value, seen_on}: the latest
     with the day it first appeared, which a later copy holding the same value does not move."""
     held = {}
