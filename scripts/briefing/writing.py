@@ -95,13 +95,19 @@ def checked_items(answer, payload):
     return items, rejected
 
 
+def answered_items(raw):
+    """The list of items in a raw answer; anything else raises ValueError."""
+    answer = answer_json(raw).get("items")
+    if not isinstance(answer, list):
+        raise ValueError(f"The writing answer has no list of items: {raw[:200]!r}")
+    return answer
+
+
 def write(picks, research, figure_texts, model):
     """Ask the model once and return the writing record: what it received, its raw answer, each sentence kept with
     the ids it names, and what was rejected and why."""
     payload, screened_out = writer_input(picks, research, figure_texts)
     raw = model(INSTRUCTIONS, model_input(payload))
-    answer = answer_json(raw).get("items")
-    if not isinstance(answer, list):
-        raise ValueError(f"The writing answer has no list of items: {raw[:200]!r}")
+    answer = answered_items(raw)
     items, rejected = checked_items(answer, payload)
     return {"received": payload, "screened_out": screened_out, "raw_answer": raw, "items": items, "rejected": rejected}

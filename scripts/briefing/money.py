@@ -192,15 +192,21 @@ class NightSpend:
                 "by_stage": {stage: round(self.spent(stage), 6) for stage in SHARES},
                 "record": f"{SPEND}/{self.version}.json"}
 
-    def paid_call(self, stage, call, *, model, max_output_tokens, inputs=()):
+    def paid_call(self, stage, call, *, model, max_output_tokens, inputs=(), usable):
         """`call(instructions, text)` made a paid step of `stage`: reused when the same instructions and text were
-        already answered tonight, else planned at the most it can cost first."""
+        already answered tonight, else planned at the most it can cost first. Only an answer `usable(answer)` accepts
+        without a ValueError is kept for reuse, so a night run again asks again after an answer it could not read."""
 
         def ask(instructions, text):
             step_key = key(stage, model, *inputs, instructions, text)
             if done := self.reused(step_key):
                 return done["bought"]
             with self.step(stage, step_key, call_most(model, instructions, text, max_output_tokens), stage) as step:
-                step["bought"] = answer = call(instructions, text)
+                answer = call(instructions, text)
+                try:
+                    usable(answer)
+                    step["bought"] = answer
+                except ValueError:
+                    pass  # paid for all the same; the stage raises when it reads it
             return answer
         return ask

@@ -137,12 +137,13 @@ def stage(record, store, name):
     save(store, record)
 
 
-def researched(pick, by_id, models, spend, *, day, cutoff, store, index):
+def researched(pick, by_id, models, spend, *, day, cutoff, store, index, withheld):
     """(one pick's research record, None), or (None, why) when the money no longer fits its question. Research
-    already paid for tonight with the same inputs (question, figures, day, cutoff, index, model and prompts) is
-    reused."""
+    already paid for tonight with the same inputs (question, figures, day, cutoff, index, the publishers withheld now,
+    model and prompts) is reused, so an answer is never reused once a publisher it could read is switched off."""
     asked = research.inputs(pick, by_id, day=day, cutoff=cutoff)
-    step_key = money.key("research", models.name, research.prompt_version(), research.index_version(index), asked)
+    step_key = money.key("research", models.name, research.prompt_version(), research.index_version(index),
+                         sorted(withheld()), asked)
     if (done := spend.reused(step_key)) and (saved := research.saved_run(store, done["bought"])):
         found = research.research(pick, by_id, lambda question, **options: saved, day=day, cutoff=cutoff, store=store)
         return {**found, "reused": True}, None
@@ -158,11 +159,11 @@ def researched(pick, by_id, models, spend, *, day, cutoff, store, index):
     return research.research(pick, by_id, paid, day=day, cutoff=cutoff, store=store), None
 
 
-def make_briefing(listing, *, archive, store, models, day, index=None, spend=None):
+def make_briefing(listing, *, archive, store, models, day, index=None, spend=None, withheld=frozenset):
     """The night's private draft from its list. Returns what the run's record says of it; a stage that fails is
     saved and raised as BriefingFailed. A question whose research failed is a problem of the night, not its end.
-    `index` is the one research answers from, named in what a reuse compares; `spend` the night's record (money.py),
-    opened here when not given."""
+    `index` is the one research answers from and `withheld()` the publishers it may not read now, both named in what
+    a reuse compares; `spend` is the night's record (money.py), opened here when not given."""
     spend = spend or money.NightSpend(store, listing["version"])
     record = {"format": FORMAT, "version": listing["version"], "day": day.isoformat(), "cutoff": listing["cutoff"],
               "publishing": listing["publishing"], "model": models.name,
@@ -177,7 +178,8 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
     try:
         stage(record, store, current)
         pick_call = spend.paid_call("picking", models.pick, model=models.priced_as,
-                                    max_output_tokens=picking.MAX_OUTPUT_TOKENS, inputs=(models.name,))
+                                    max_output_tokens=picking.MAX_OUTPUT_TOKENS, inputs=(models.name,),
+                                    usable=picking.answered_picks)
         record["picking"] = picking.pick(listing, summaries(archive), pick_call)
         picks = record["picking"]["accepted"]
         if not picks:
@@ -186,7 +188,8 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         stage(record, store, current)
         record["research"] = []
         for each in picks:  # one question at a time, each record saved as it ends
-            found, skipped = researched(each, by_id, models, spend, day=day, cutoff=cutoff, store=store, index=index)
+            found, skipped = researched(each, by_id, models, spend, day=day, cutoff=cutoff, store=store, index=index,
+                                        withheld=withheld)
             if found:
                 record["research"].append(found)
             else:
@@ -201,7 +204,8 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         current = "writing"
         stage(record, store, current)
         write_call = spend.paid_call("writing", models.write, model=models.priced_as,
-                                     max_output_tokens=writing.MAX_OUTPUT_TOKENS, inputs=(models.name,))
+                                     max_output_tokens=writing.MAX_OUTPUT_TOKENS, inputs=(models.name,),
+                                     usable=writing.answered_items)
         record["writing"] = writing.write(counted, found, figure_texts, write_call)
         # Checking every finished sentence comes here (later work), paid from its own share.
         labels = openings(archive, listing)
@@ -246,7 +250,7 @@ def night_from_store(make_models, *, store, version, archive, index, day, withhe
     listing = json.loads((Path(store) / NIGHTS / f"{version}.json").read_text(encoding="utf-8"))
     spend = money.NightSpend(store, version)
     return make_briefing(listing, archive=archive, store=store, models=make_models(index, withheld, spend), day=day,
-                         index=index, spend=spend)
+                         index=index, spend=spend, withheld=withheld)
 
 
 def in_own_process(listing, *, make_models, store, archive, index, day, withheld):

@@ -134,14 +134,20 @@ def checked_picks(answer, payload, listing):
     return accepted, rejected, merged
 
 
+def answered_picks(raw):
+    """The list of picks in a raw answer; anything else raises ValueError."""
+    answer = answer_json(raw).get("picks")
+    if not isinstance(answer, list):
+        raise ValueError(f"The picking answer has no list of picks: {raw[:200]!r}")
+    return answer
+
+
 def pick(listing, summaries, model):
     """Ask the model once and return the picking record: the exact list it received, its raw answer, and the
     accepted, rejected and merged picks with reasons."""
     payload, screened_out = model_list(listing, summaries)
     raw = model(INSTRUCTIONS, model_input(payload))
-    answer = answer_json(raw).get("picks")
-    if not isinstance(answer, list):
-        raise ValueError(f"The picking answer has no list of picks: {raw[:200]!r}")
+    answer = answered_picks(raw)
     accepted, rejected, merged = checked_picks(answer, payload, listing)
     # Questions the money left no room for: the night fills it as it researches (night.py).
     return {"received": payload, "screened_out": screened_out, "raw_answer": raw, "accepted": accepted,

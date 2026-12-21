@@ -79,14 +79,14 @@ def five_items(count):
 class MoneyTest(unittest.TestCase):
     setUp = test_briefing_night.NightTest.setUp  # the archive, store and offline index of the night tests
 
-    def run_night(self, pick, write, researcher, listed=None, index=None):
+    def run_night(self, pick, write, researcher, listed=None, index=None, withheld=frozenset):
         self.listed = listed or listing()
         self.pick, self.write, self.researcher = pick, write, researcher
         self.spend = money.NightSpend(self.store, self.listed["version"])
         researcher.spend = researcher.spend or self.spend
         models = night.Models("fake", pick, write, researcher)
         return night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
-                                   index=index or self.index, spend=self.spend)
+                                   index=index or self.index, spend=self.spend, withheld=withheld)
 
     def record(self):
         return json.loads((self.store / "spend" / f"{self.listed['version']}.json").read_text())
@@ -270,6 +270,27 @@ class MoneyTest(unittest.TestCase):
                                listed=listed, index=index)
                 self.assertEqual(len(self.researcher.asked), 1)
         self.assertLessEqual(self.total(), money.CAP)
+
+    def test_research_is_not_reused_once_a_publisher_is_switched_off(self):
+        self.normal()
+        self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), Researcher(),
+                       withheld=lambda: frozenset({"ofgem"}))
+        self.assertEqual(len(self.researcher.asked), 1)
+
+    def test_an_answer_that_cannot_be_read_is_paid_for_but_not_reused(self):
+        for stage in ("picking", "writing"):
+            with self.subTest(stage):
+                listed = listing(version=f"daily-unreadable-{stage}")
+                bad = Model("Sorry, I cannot help with that.")
+                with self.assertRaises(night.BriefingFailed):
+                    self.run_night(bad if stage == "picking" else Model(picks(["snapshot-41"])),
+                                   bad if stage == "writing" else Model(five_items(1)), Researcher(), listed=listed)
+                detail = self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), Researcher(),
+                                        listed=listed)
+                self.assertEqual(detail["state"], "drafted")
+                asked = self.pick if stage == "picking" else self.write
+                self.assertEqual(len(asked.calls), 1)  # asked again, not given the unreadable answer back
+                self.assertLessEqual(self.total(), money.CAP)
 
     # An unreadable record, the other caps and the cap itself
 
