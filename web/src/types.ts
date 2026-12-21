@@ -164,6 +164,19 @@ export type IngestionRun = {
   added: Record<string, { documents?: number; checked?: number; files?: number }>;
 };
 
+// A dated event EIA reports, waiting for Karim's yes or no (scripts/dated_events): no other page shows it.
+export type DatedEvent = {
+  id: string;
+  day: string;
+  year_stated: boolean; // false when EIA gave no year and it was read from the document's date
+  commodities: string[]; // series codes: BREPUUS (Brent), NGHHUUS (US gas)
+  quote: string;
+  title: string;
+  url: string;
+  published_on: string;
+  availability: "confirmed" | "estimated" | "unknown";
+};
+
 // What one step of a run took. A figure the machine does not report is null, with the reason in unread; a step that did
 // not run, or that the run was killed in, has none of them.
 export type MeasuredStep = {
@@ -195,6 +208,7 @@ export type Dashboard = {
   // Today's spend as the cap counts it (the gateway's when it is on); null when it cannot be read, which caps.
   spend_cap: { day: string; cap_usd: number; spent_usd: number | null; reached: boolean };
   feedback: FeedbackReview[];
+  events: { listed_at: string | null; waiting: DatedEvent[] };
   mcp: { kinds: string[]; outcome_kinds: string[]; days: McpDay[] };
 };
 

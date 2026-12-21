@@ -6,6 +6,7 @@
     {
       "id": "eia_news",
       "public_index": true,
+      "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Today in Energy",
@@ -16,6 +17,13 @@
       "publication_and_updates": "RSS pubDate includes a zone. Use the archive and page date to resolve missing links. Keep article corrections as new snapshots.",
       "public_use": "Credit EIA and publication date for eligible EIA text. Exclude separately credited third-party content and photos.",
       "terms_url": "https://www.eia.gov/todayinenergy/about.php",
+      "headlines": {
+        "outlet": "EIA",
+        "feed": "https://www.eia.gov/rss/todayinenergy.xml",
+        "link": "https://www\\.eia\\.gov/todayinenergy/detail\\.php\\?id=\\d+",
+        "time": "published",
+        "credit": "Source: U.S. Energy Information Administration (EIA)."
+      },
       "access": [
         {
           "role": "Discover",
@@ -38,6 +46,7 @@
     {
       "id": "clew",
       "public_index": true,
+      "official": false,
       "licence": "CC BY 4.0",
       "credit": "Clean Energy Wire, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
       "publisher": "Clean Energy Wire",
@@ -62,6 +71,7 @@
     {
       "id": "commons_library",
       "public_index": true,
+      "official": true,
       "licence": "Open Parliament Licence v3.0",
       "credit": "Contains Parliamentary information licensed under the Open Parliament Licence v3.0 (https://www.parliament.uk/site-information/copyright-parliament/open-parliament-licence/)",
       "publisher": "House of Commons Library",
@@ -86,22 +96,32 @@
     {
       "id": "desnz",
       "public_index": true,
+      "official": true,
+      "licence": "Open Government Licence v3.0",
+      "credit": "UK Department for Energy Security and Net Zero. Contains public sector information licensed under the Open Government Licence v3.0 (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).",
       "publisher": "UK Department for Energy Security and Net Zero",
       "source_type": "Official announcements",
       "coverage": "UK energy policy, renewables auctions, security and industry announcements.",
       "pilot_use": "Start now",
       "archive_coverage": "January 2025 query returned DESNZ releases. Page using start and count.",
       "publication_and_updates": "Search public_timestamp can reflect an update. Read first_published_at, public_updated_at and change history on each content item.",
-      "public_use": "Reuse eligible Crown text under OGL v3.0 with attribution. Check item-specific exclusions and third-party material.",
+      "public_use": "Most GOV.UK content is under the Open Government Licence v3.0 with attribution (terms read on 2026-12-20). No field marks third-party material: the terms say its author or copyright holder is usually credited. Pictures and attachments are not collected.",
       "terms_url": "https://www.gov.uk/help/terms-conditions",
+      "headlines": {
+        "outlet": "GOV.UK",
+        "feed": "https://www.gov.uk/government/organisations/department-for-energy-security-and-net-zero.atom",
+        "link": "https://www\\.gov\\.uk/government/(news|speeches|publications|consultations)/[a-z0-9-]+",
+        "time": "updated",
+        "credit": "Contains public sector information licensed under the Open Government Licence v3.0."
+      },
       "access": [
         {
           "role": "Discover and backfill",
           "format": "JSON API",
-          "url": "https://www.gov.uk/api/search.json?filter_organisations=department-for-energy-security-and-net-zero&filter_format=news_story&filter_format=press_release&order=-public_timestamp&fields=title,link,public_timestamp,format&count=5",
+          "url": "https://www.gov.uk/api/search.json?filter_organisations=department-for-energy-security-and-net-zero&filter_format=news_story&filter_format=press_release&order=-public_timestamp&fields=title,link,public_timestamp,format,primary_publishing_organisation",
           "authentication": "No key",
           "verification": "Direct GET 200, parsed",
-          "usage": "Page through both news formats with start and count. For a date range, pass filter_public_timestamp. Each result supplies the relative link for the Content API."
+          "usage": "Page through both news formats with start and count. For a date range, pass filter_public_timestamp. The filter also lists items other bodies published and tagged with the department; primary_publishing_organisation tells them apart. Each result supplies the relative link for the Content API."
         },
         {
           "role": "Fetch article",
@@ -116,6 +136,7 @@
     {
       "id": "eco",
       "public_index": true,
+      "official": false,
       "publisher": "Economics Observatory",
       "source_type": "Independent academic analysis",
       "coverage": "UK and international macroeconomics. Especially useful for explanations of inflation, rates and policy.",
@@ -146,6 +167,7 @@
     {
       "id": "eia_steo",
       "public_index": true,
+      "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Short-Term Energy Outlook",
@@ -169,6 +191,15 @@
         {
           "id": "BREPUUS",
           "label": "Brent crude oil spot price",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        },
+        {
+          "id": "WTIPUUS",
+          "label": "WTI crude oil spot price",
           "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
           "show": true,
           "download": true,
@@ -235,11 +266,12 @@
     {
       "id": "eia_api",
       "public_index": true,
+      "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
       "publisher": "EIA · Open data API",
       "source_type": "Official statistics",
-      "coverage": "Daily Henry Hub and Brent spot prices and weekly Lower 48 working gas in storage.",
+      "coverage": "Daily Henry Hub and Brent spot prices and weekly Lower 48 working gas in storage. Daily WTI is set up but not collected yet.",
       "pilot_use": "Latest observations in the Forecast Explorer only; not indexed or searched.",
       "archive_coverage": "Collected from January 2025. Each run resumes from the last observation saved.",
       "publication_and_updates": "Values are provisional and can be revised. Never use them as outcomes or in forecast errors or accuracy.",
@@ -269,6 +301,17 @@
           "note": "EIA names Refinitiv as the source of its spot prices. Its reuse page allows its data with a dated credit but warns that licensed third-party material may need permission; no page settles this series by name. Shown with the dated credit (Karim, 2026-12-18)."
         },
         {
+          "id": "RWTC",
+          "label": "Daily WTI crude oil spot price",
+          "explorer_series": "WTIPUUS",
+          "credit": "Source: U.S. Energy Information Administration (EIA), daily values through {date}",
+          "show": true,
+          "download": false,
+          "quote": true,
+          "model": true,
+          "note": "Not collected yet; the API's name for the series is not confirmed. EIA names Refinitiv as the source of its spot prices. Its reuse page allows its data with a dated credit but warns that licensed third-party material may need permission; no page settles this series by name. No download, as for Brent, until that is decided for this series."
+        },
+        {
           "id": "NW2_EPG0_SWO_R48_BCF",
           "label": "Weekly working gas in storage, Lower 48 states",
           "explorer_series": "NGWGPUS",
@@ -293,6 +336,7 @@
     {
       "id": "fed",
       "public_index": true,
+      "official": true,
       "licence": "Public domain unless marked otherwise",
       "credit": "Source: Board of Governors of the Federal Reserve System",
       "publisher": "Federal Reserve Board",
@@ -325,6 +369,7 @@
     {
       "id": "ons",
       "public_index": true,
+      "official": true,
       "licence": "Open Government Licence v3.0",
       "credit": "Office for National Statistics. Contains public sector information licensed under the Open Government Licence v3.0.",
       "series_ids": ["D7G7", "L55O"],
@@ -374,6 +419,7 @@
     {
       "id": "boe",
       "public_index": false,
+      "official": true,
       "licence": "Bank of England copyright; public reuse of minutes and summaries needs permission (Database series: Open Government Licence v3.0)",
       "credit": "Source: Bank of England",
       "publisher": "Bank of England",
@@ -414,6 +460,7 @@
     {
       "id": "hmt_forecasts",
       "public_index": true,
+      "official": true,
       "licence": "HM Treasury permission to reproduce the averages and ranges",
       "credit": "Source: HM Treasury, Forecasts for the UK economy. Averages and ranges of independent forecasts; the underlying data remain the copyright of the organisations providing them.",
       "publisher": "HM Treasury · Forecasts for the UK economy",
@@ -450,6 +497,7 @@
     {
       "id": "boe_database",
       "public_index": true,
+      "official": true,
       "licence": "Open Government Licence v3.0",
       "credit": "Source: Bank of England Database, licensed under the Open Government Licence v3.0 (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). SONIA and/or SONIA Compounded Index data licensed under the Open Government Licence v3.0 and copyright the Governor and Company of the Bank of England.",
       "publisher": "Bank of England Database",
@@ -474,6 +522,7 @@
     {
       "id": "bls",
       "public_index": true,
+      "official": true,
       "licence": "Public domain",
       "credit": "Source: U.S. Bureau of Labor Statistics. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
       "series_ids": ["CUUR0000SA0", "CUUR0000SA0E", "CUUR0000SA0L1E"],
@@ -534,6 +583,7 @@
     {
       "id": "ofgem",
       "public_index": true,
+      "official": true,
       "licence": "Open Government Licence v3.0 except where stated",
       "credit": "Ofgem. Contains public sector information licensed under the Open Government Licence v3.0.",
       "publisher": "Ofgem",
@@ -566,14 +616,23 @@
     {
       "id": "carbon",
       "public_index": false,
+      "official": false,
+      "licence": "CC BY-NC-ND 4.0",
       "publisher": "Carbon Brief",
       "source_type": "Independent journalism and analysis",
       "coverage": "UK climate and energy policy, electricity, fossil fuels and international climate policy.",
       "pilot_use": "Discover by link",
       "archive_coverage": "A January 2025 analysis is publicly indexed. Use the site archive or topics for older stories. Keep RSS for new items.",
       "publication_and_updates": "RSS pubDate includes an offset. Cross-check the canonical page for corrections before showing a historical version.",
-      "public_use": "Record public links and metadata. Site membership terms reserve content rights. A general permission for this public full-text index was not verified.",
+      "public_use": "Titles with links only, as headlines. The site states that its content is under a Creative Commons licence, CC BY-NC-ND 4.0: unadapted material may be reproduced in full for non-commercial use, credited 'Carbon Brief' with a link to the article; commercial use needs permission (read 2026-12-20). No derivatives, so nothing is written from its text, and it is not indexed or given to a model.",
       "terms_url": "https://www.carbonbrief.org/carbon-brief-membership-terms-of-service",
+      "headlines": {
+        "outlet": "Carbon Brief",
+        "feed": "https://www.carbonbrief.org/feed",
+        "link": "https://(www|interactive)\\.carbonbrief\\.org/[!-\\[\\]-~]+",
+        "time": "published",
+        "credit": "Carbon Brief, published under CC BY-NC-ND 4.0 (https://creativecommons.org/licenses/by-nc-nd/4.0/)."
+      },
       "access": [
         {
           "role": "Discover",
@@ -596,6 +655,7 @@
     {
       "id": "guardian",
       "public_index": false,
+      "official": false,
       "publisher": "The Guardian",
       "source_type": "General news publisher",
       "coverage": "Independent UK and US macro and energy coverage, including reaction to rate and inflation releases.",
@@ -626,6 +686,7 @@
     {
       "id": "reuters",
       "public_index": false,
+      "official": false,
       "publisher": "Reuters Connect",
       "source_type": "Licensed newswire",
       "coverage": "International breaking news, macroeconomic releases, commodities and market reaction.",

@@ -5,21 +5,27 @@
    gate, as `python -m scripts.ingestion SOURCE --server` does; a missed day is caught up by the next run, and a
    failed collection does not advance its checkpoint. A source that fails is recorded and the others carry on; the
    step fails only if every source does;
-3. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
+3. headlines: the feeds of the outlets Karim switched on, for the topic pages' strip (`scripts/headlines`). They are kept
+   apart from the archive and published at once. A feed that fails is a notice;
+4. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
-4. export, 5. keywords, 6. embed (paid, new or changed passages only), 7. public_index: as `python -m
+5. export, 6. keywords, 7. embed (paid, new or changed passages only), 8. public_index: as `python -m
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public. The export stops the
    run before anything is embedded if the corpus grew far more than a release explains (`growth.py`);
-8. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
+9. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
    text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`), and its
    vector search reaches a sample of its passages (`vector_search.py`);
-9. forecasts: stage the checked Explorer files and the daily public document list under the same spend cap. If the
-   Explorer files cannot be built (a workbook fails its checks, a search fails or the cap is reached), the served
-   bundle's files are staged again instead, so the index still switches;
-10. explanations: prepare the explanations the largest Latest changes cards open, under their own cap per edition
+10. forecasts: stage the checked Explorer files, the daily public document list and the news list (`news.py`),
+   under the same spend cap. If the Explorer files cannot be built (a workbook fails its checks, a search fails or
+   the cap is reached), the served bundle's files are staged again instead, so the index still switches. The served
+   news list is kept the same way;
+11. explanations: prepare the explanations the largest Latest changes cards open, under their own cap per edition
    (`explanations.py`). One that fails, or a cap that is reached, leaves its card without one; the index still
    switches;
-11. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+12. events: list the dated events EIA's outlooks and articles report, for Karim to answer on the dashboard
+   (`scripts/dated_events`). The list stays beside the archive, in no bundle or public file; if it cannot be made,
+   the last one is kept and the index still switches;
+13. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest. The pages' files are then published for the web server
    (`scripts.deploy.publish`); the start of the site that follows every run does so again, so a copy that fails or
    is killed here is finished there.
@@ -27,11 +33,11 @@
 Summaries, embeddings and report searches are held under ingestion's own daily spend cap (`spend.py`): a paid call that would pass
 it is not sent, and the run stops there as capped, like a failure. The record keeps what the run spent per model.
 
-A run in which a source, the Explorer files or an explanation failed, or vector search lost one or two sampled passages, but the
+A run in which a source, the Explorer files, an explanation or the event list failed, or vector search lost one or two sampled passages, but the
 new index was served ends as partial, which alerts like a failure. One whose corpus grew enough to be worth a look succeeds, and
-emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served, so a failed run leaves the
-previous bundle serving; the next run rebuilds the indexes from the whole archive, so it picks up whatever the
-failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
+emails a notice. Otherwise the run stops at the first failed step. Nothing before the switch touches what is served
+but the headlines (step 3), so a failed run leaves the previous bundle serving; the next run rebuilds the indexes from
+the whole archive, so it picks up whatever the failed one collected. Every run, failed or not, is recorded in data/daily-runs/<version>.json with each step's
 outcome, time and memory (`measure.py`), what was added and, for a successful run, each publisher's coverage dates.
 """
 
@@ -50,7 +56,7 @@ import traceback
 import chromadb
 import tiktoken
 
-from scripts.daily import documents, forecasts, sections
+from scripts.daily import documents, forecasts, news, sections
 from scripts.daily.checks import CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
@@ -59,7 +65,8 @@ from scripts.daily.measure import machine, measured
 from scripts.daily.spend import JOURNAL, Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
-from scripts.deploy.publish import FORECASTS, pointed, publish
+from scripts.deploy.publish import FORECASTS, pointed, publish, publish_lock
+from scripts.headlines import feeds, strip
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
@@ -76,18 +83,18 @@ from scripts.sources.registry import REGISTRY, public_publishers
 # Bank of England Database and EIA's data API that is one download per series, for the Commons Library a few feed pages.
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
-                 "eia_api")
-# Left out of the nightly run until its first real collection is approved: the collector reads the monthly price
-# indexes again, but not the release text (docs/ingestion.md). `--sources bls` collects it by hand.
-PAUSED_SOURCES = ("bls",)
+                 "desnz", "eia_api")
+# Left out of the nightly run until the first real collection of each is approved; `--sources bls` collects one by
+# hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
+PAUSED_SOURCES = ("bls", "desnz")
 SUMMARIZED = ("eia_news",)
-STEPS = ("backup", "collect", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
-         "explanations", "switch")
+STEPS = ("backup", "collect", "headlines", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
+         "explanations", "events", "switch")
 KEEP_BACKUPS = 7
 EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
 BACKUP_SUFFIX = "-before-daily.sqlite3"
 WAIT_POLL_SECONDS = 600  # how often a run waiting for the Mac's check-in looks again
-# Statuses whose run served its new index. Partial: a source, the Explorer files or an explanation failed, or
+# Statuses whose run served its new index. Partial: a source, the Explorer files, an explanation or the event list failed, or
 # vector search lost a passage or two; the rest was published.
 PUBLISHED = ("succeeded", "partial")
 # What a step says until it ends, so it stands only if the process died in it.
@@ -166,6 +173,7 @@ class Steps:
         self.added = {}
         self.coverage = None  # set once the new index is served
         self._chroma = None
+        self.read_feed = feeds.read  # tests answer in the outlets' place
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
@@ -202,6 +210,27 @@ class Steps:
         if len(failed) == len(self.sources):
             raise RuntimeError(reason)
         return Partial(self.added, reason)
+
+    def headlines(self):
+        """Read the outlets Karim switched on and publish their headlines. They rest on no later step, so a night that
+        fails after this one still refreshes them, and nothing that goes wrong here stops the run."""
+        if not self.paths.public:
+            return {"skipped": "no public folder"}
+        root, detail = self.paths.bundle_root, {}
+        try:
+            on = [outlet for outlet in strip.outlets(self.registry) if outlet in strip.switched_on(root)]
+            found, failed = strip.refresh(on, timestamp(), read=self.read_feed, registry=self.registry)
+            detail = {"read": {outlet: len(each["headlines"]) for outlet, each in found.items()}} if on else \
+                {"skipped": "no outlet is switched on"}
+            if failed:
+                detail["notice"] = ("Headlines not read, so the last ones stay until they are three days old: "
+                                    + "; ".join(f"{outlet} ({error})" for outlet, error in failed.items()) + ".")
+            with publish_lock(root):
+                strip.save(root, found)
+                strip.publish(root, self.paths.public, registry=self.registry)
+        except Exception as error:
+            detail["notice"] = f"The headlines were not updated ({type(error).__name__}: {error})."
+        return detail
 
     def summarize(self):
         if self.summary_client is None:
@@ -286,6 +315,8 @@ class Steps:
                 self.not_rebuilt = self.not_rebuilt | {"inflation"}
             details["documents"] = documents.write_documents(
                 self.built(), out, self.today, self.registry, since=last_published(self.paths.records))
+            if news_problem := self.write_news(out, details):
+                problem = "; ".join(filter(None, (problem, news_problem)))
             try:
                 self.changed = sections.write_change_dates(out, self.served_files, timestamp())
             except Exception as error:  # only words on the pages: the index still switches
@@ -295,6 +326,22 @@ class Steps:
         except BaseException:
             shutil.rmtree(self.staging, ignore_errors=True)
             raise
+
+    def write_news(self, out, details):
+        """Stage the news list; what went wrong, or None. The index still switches without it, with the served list,
+        and the next night takes over what this one would have listed (news.FAILED)."""
+        root = self.paths.bundle_root
+        try:
+            served = bundle.served(root).corpus if bundle.status(root)["current"] else None
+            details["news"] = news.write_news(self.built(), self.paths.archive, out, published_runs(self.paths.records),
+                                              self.today, self.registry, served=served, built_at=timestamp())
+        except Exception as error:
+            (out / news.NEWS).unlink(missing_ok=True)
+            if (kept := self.served_files / news.NEWS).is_file():
+                shutil.copyfile(kept, out / news.NEWS)
+            details[news.FAILED] = True
+            self.not_rebuilt = self.not_rebuilt | {"news"}
+            return f"The news list was not rebuilt, the served one is kept: {type(error).__name__}: {error}"
 
     def explanations(self):
         """Prepare the staged cards' explanations. Nothing that goes wrong here stops the switch."""
@@ -312,7 +359,8 @@ class Steps:
             index = public_index(self.paths.archive, self.registry)
             detail, problem = prepare_explanations(
                 self.staging / "forecasts", self.paths.archive, index, self.run_store, self.explanations_cap,
-                answer=self.assistant or run_question, allowed=permissions(self.paths.bundle_root, self.registry),
+                answer=self.assistant or run_question,
+                withheld=lambda: permissions(self.paths.bundle_root, self.registry).withheld_publishers(),
                 open_collection=lambda: self.chroma().get_collection(
                     index.collection, embedding_function=self.embedder or article_embedder()))
         except Exception as error:
@@ -321,6 +369,15 @@ class Steps:
             self.close_chroma()
         self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the cards now name their answers
         return Partial(detail, problem) if problem else detail
+
+    def events(self):
+        """List the dated events that wait for Karim's yes or no. Nothing that goes wrong here stops the switch."""
+        try:
+            # Imported here: the quote check loads the assistant, which no other step needs.
+            from scripts.dated_events.nightly import list_candidates
+            return list_candidates(self.paths.archive, self.built().corpus)
+        except Exception as error:
+            return Partial({}, f"Dated events not listed: {type(error).__name__}: {error}")
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
@@ -354,18 +411,23 @@ def clear_stale_staging(root):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def last_published(records):
-    """When the last run that served its index ended, or None before the first. Its record is saved before the next
-    run starts, so a run never counts itself."""
-    ended = []
+def published_runs(records):
+    """The records of the runs that served their index, in no order. A run's record is saved before the next run
+    starts, so a run never finds itself."""
+    found = []
     for path in Path(records).glob("*.json"):
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
         if record.get("status") in PUBLISHED and record.get("ended_at"):
-            ended.append(datetime.fromisoformat(record["ended_at"]))
-    return max(ended, default=None)
+            found.append(record)
+    return found
+
+
+def last_published(records):
+    """When the last run that served its index ended, or None before the first."""
+    return max((datetime.fromisoformat(record["ended_at"]) for record in published_runs(records)), default=None)
 
 
 def coverage(paths):

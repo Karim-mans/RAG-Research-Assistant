@@ -9,17 +9,20 @@ from datetime import date
 import json
 
 from scripts.forecasts import SERIES
-from scripts.forecasts.file_format import dump
+from scripts.forecasts.cards import one_per_place
+from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
 
 NOTICES = "series.json"
 INFLATION = "inflation.json"
+# The files that list what publishers put out: the field that names an item's source, and the lists.
+EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
 UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError)
 
 
 def permitted(files, allowed):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
     holds."""
-    index, inflation, result = {}, {}, {}
+    index, inflation, observed, result = {}, {}, {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
@@ -27,9 +30,14 @@ def permitted(files, allowed):
                 raise ValueError("not an object")
             kept = _kept(name, content, allowed)
             if name == "index.json":
-                _notices(index := kept, {}, allowed)
-            if name == INFLATION:
-                _notices({}, inflation := kept, allowed)
+                _notices(index := kept, allowed, {}, {})
+            elif name == INFLATION:
+                _notices({}, allowed, {}, inflation := kept)
+            elif feed := OBSERVATION_FILES.get(name):
+                if problems := problems_in_observations(content, feed):
+                    raise ValueError(problems[0])
+                _day(content["observed_through"])  # its credit states it
+                observed[feed.api_series] = content["observed_through"]
         except UNREADABLE as error:
             print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
             index = {} if name == "index.json" else index
@@ -38,7 +46,7 @@ def permitted(files, allowed):
         if kept is not None:
             result[name] = raw if kept == content else dump(kept).encode()
     if result:
-        result[NOTICES] = dump(_notices(index, inflation, allowed)).encode()
+        result[NOTICES] = dump(_notices(index, allowed, observed, inflation)).encode()
     return result
 
 
@@ -52,9 +60,11 @@ def _kept(name, content, allowed):
     if name == INFLATION:
         return _inflation(content, allowed)
     if name.startswith("report_"):
-        return content if _may_quote(allowed) else {}
-    if name == "documents.json":
-        return content if _may_quote(allowed) else _without_summaries(content)
+        return content if may_quote(allowed) else {}
+    if name in EIA_ITEMS and not may_quote(allowed):
+        return _without_eia(content, *EIA_ITEMS[name], allowed)
+    if name in OBSERVATION_FILES:
+        return content if allowed.shows_observations(OBSERVATION_FILES[name].series_id) else None
     code = name.removesuffix(".json")
     if code not in {series.code for series in SERIES}:
         return content
@@ -73,19 +83,22 @@ def _without_hidden_day(entry, code, allowed):
 
 
 def _cards(content, allowed):
-    """The cards of the series shown, and the names of the series whose cards were left out."""
+    """The cards of the series shown, one for each place, and the names of the series whose cards were left out."""
     if "cards" not in content:
         return content
     kept, withheld = [], []
     for card in content["cards"]:
         series_id = card.get("series_id")
         if not allowed.may("show", series_id):
-            withheld.append(next((s.label for s in SERIES if s.code == series_id), "another series"))
-        elif card.get("investigation") and not allowed.may("model", series_id):
-            kept.append({**card, "investigation": None})
-        else:
-            kept.append(card)
-    return {**content, "cards": kept, **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
+            if card in one_per_place([*kept, card]):  # else a larger move shown has its place, and nothing is missing
+                withheld.append(next((s.label for s in SERIES if s.code == series_id), "another series"))
+            continue
+        if allowed.withheld_publishers():  # an explanation rests on EIA's text, whatever series it is about
+            card = {**card, "investigation": None, "explanation_ref": None}
+        if "pair" in card and not allowed.may("show", card["pair"]["series_id"]):
+            card = {key: value for key, value in card.items() if key != "pair"}
+        kept.append(card)
+    return {**content, "cards": one_per_place(kept), **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
 def _inflation(content, allowed):
@@ -124,22 +137,25 @@ def _only(held, *fields):
     return held and {field: held[field] for field in fields}
 
 
-def _without_summaries(content):
-    """The new documents' titles and links alone."""
-    return {**content, "publishers": [{**group, "documents": [{**each, "summary": None} for each in group["documents"]]}
-                                      for group in content["publishers"]]}
+def _without_eia(content, source, lists, allowed):
+    """The lists without EIA's items, and that they were left out: else the page would say that nothing is new. The whole
+    item goes, as its title can state a figure."""
+    kept = {name: [item for item in content[name] if item[source] in allowed.not_eia] for name in lists}
+    left_out = any(len(kept[name]) < len(content[name]) for name in lists)
+    return {**content, **kept, **({"withheld": ["EIA"]} if left_out else {})}
 
 
-def _may_quote(allowed):
-    """Whether EIA's own text may be published. It is withheld whole while any series may not be quoted: a passage found
-    for one series, or a news summary, can state another's figures in words no rule would catch. Other publishers'
-    series have no say: their figures are not EIA's."""
-    eia = {terms.id for terms in allowed.terms.values() if terms.source.startswith("eia_")}
-    return all(allowed.may("quote", each) for each in {*eia, *(series.code for series in SERIES)})
+def may_quote(allowed):
+    """Whether EIA's own text, its items in the news and document lists, and other outlets' headlines may be published.
+    They are withheld while any of EIA's series may not be quoted: a passage found for one series, the title of an
+    article or a headline can state another's figures in words no rule would catch. Other publishers' series have no
+    say: their figures are not EIA's."""
+    return allowed.may_all_eia("quote")
 
 
-def _notices(index, inflation, allowed):
-    """Each registered series: whether it is shown and, if so, its credit with the date its values go to."""
+def _notices(index, allowed, observed, inflation):
+    """Each registered series: whether it is shown and, if so, its credit with the date its values go to. `observed` is
+    the last day in each file of daily or weekly values; the index knows only days that no edition's month covers."""
     reached = {}  # the Inflation page's series go to a month, not a day, but for EIA's outlook
     for part in inflation.get("parts", ()):
         if figures := part["figures"]:
@@ -155,7 +171,7 @@ def _notices(index, inflation, allowed):
         shown = allowed.may("show", terms.id)
         if terms.explorer_series:
             shown = shown and allowed.shows_observations(terms.explorer_series)
-            day = updated.get(terms.explorer_series, {}).get("observed_through")
+            day = observed.get(terms.id) or updated.get(terms.explorer_series, {}).get("observed_through")
         else:
             day = released.get(updated.get(terms.id, {}).get("edition"))
         until = _day(day) if day else reached.get(terms.id)

@@ -22,6 +22,7 @@ from scripts.forecasts.series import SERIES
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.sources.permissions import DECISIONS, permissions
 from scripts.sources.registry import REGISTRY
+from tests.test_withheld_text import registry_with_another_publishers_series
 
 FIXTURES = Path(__file__).resolve().parents[1] / "web" / "src" / "forecast" / "fixtures"
 # Values put into the bundles that no other series holds: two daily Henry Hub prices, and a monthly forecast of it.
@@ -30,6 +31,21 @@ DAILY, MONTHLY = ("3.1877", "3.0655"), "3.8722"
 REPORT = {"P1.page-1": "The Henry Hub spot price averages $3.8722 this year.", "P1.page-2": "Brent averages $70 a barrel.",
           "P1.page-3": "Gas-fired plants then pay $3.8722/MMBtu by winter."}  # about generation, yet it holds the price
 NEWS = {"title": "Gas in April", "url": "https://www.eia.gov/a", "published_on": None, "summary": "It costs $3.8722."}
+
+
+def listed(source, title, kind="new"):
+    """An item of the news list (scripts/daily/news.py)."""
+    return {"source_id": source, "publisher": source, "title": title, "url": f"https://example.org/{source}/{title[:5]}",
+            "published_on": "2026-04-02", "class": kind, "collected_on": "2026-04-03"}
+
+
+# The two lists of what publishers put out, with titles that state a figure, and what is left of them without EIA's.
+NEWS_LIST = {"new": [listed("eia_news", "U.S. gas falls to $3.8722"), listed("ofgem", "Price cap rises to £1,900")],
+             "recent": [listed("eia_steo", "Outlook: $3.8722 by June", "collected_late"), listed("fed", "FOMC statement", "collected_late")]}
+OTHER_NEWS = {"new": NEWS_LIST["new"][1:], "recent": NEWS_LIST["recent"][1:], "withheld": ["EIA"]}
+OFGEM = {"id": "ofgem", "documents": [{**NEWS, "title": "Price cap rises to £1,900", "summary": None}]}
+DOCUMENTS = {"publishers": [{"id": "eia_news", "documents": [{**NEWS, "title": "U.S. gas falls to $3.8722"}]}, OFGEM]}
+OTHER_DOCUMENTS = {"publishers": [OFGEM], "withheld": ["EIA"]}
 
 
 def steo(files):
@@ -64,11 +80,15 @@ class SeriesCase(unittest.TestCase):
         data["parts"][0]["figures"]["values"][-1]["value"] = float(UK_RATE)
         data["parts"][0]["forecasts"]["targets"][0]["average"]["value"] = float(UK_AVERAGE)
         inflation.write_text(json.dumps(data))
+        history = json.loads((files / "RNGWHHD.json").read_text())
+        for observation, value in zip(history["values"][-2:], DAILY, strict=True):
+            observation["value"] = float(value)
+        (files / "RNGWHHD.json").write_text(json.dumps(history))
         (files / "report_2026_04.json").write_text(json.dumps(REPORT))
         write_cards(files, directory / "none")
         (files / "documents.json").write_text(json.dumps(
-            {"format": "new-documents/1", "collected_on": f"2026-04-0{len(version)}", "publishers": [{"id": "eia_news", "documents": [NEWS]}],
-             "from": version}))
+            {"format": "new-documents/1", "collected_on": f"2026-04-0{len(version)}", **DOCUMENTS, "from": version}))
+        (files / "news.json").write_text(json.dumps({"format": "news/1", "built_at": f"2026-04-0{len(version)}T04:00:00Z", **NEWS_LIST}))
 
     def run_command(self, *arguments, registry=REGISTRY):
         said = io.StringIO()
@@ -87,13 +107,19 @@ class SeriesCase(unittest.TestCase):
         """The files, of any publication, in which a visitor can find a value."""
         return sorted({path.name for path in self.forecasts.rglob("*.json") if value in path.read_text()})
 
+    def lists(self, version=None):
+        """What the news list and the new documents of a publication hold, without their dates."""
+        files = self.published(version)
+        return tuple({part: content[part] for part in ("new", "recent", "publishers", "withheld") if part in content}
+                     for content in (json.loads(files[name]) for name in ("news.json", "documents.json")))
+
     def notice(self, series_id):
         return next(s for s in json.loads(self.published()["series.json"])["series"] if s["id"] == series_id)
 
 
 class SwitchOffTests(SeriesCase):
-    def test_daily_prices_leave_the_explorers_files_of_the_current_and_the_previous_publication(self):
-        self.assertEqual([self.everywhere(value) for value in DAILY], [["NGHHUUS.json"]] * 2)
+    def test_daily_prices_leave_every_file_of_the_current_and_the_previous_publication(self):
+        self.assertEqual([self.everywhere(value) for value in DAILY], [["NGHHUUS.json", "RNGWHHD.json"]] * 2)
         self.run_command("series", "off", "RNGWHHD")
         self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
         self.assertIsNotNone(self.pointer()["previous"])
@@ -105,17 +131,20 @@ class SwitchOffTests(SeriesCase):
             self.assertIsNone(steo(files)["updated"]["observed_through"])
             self.assertIsNone(next(s for s in index["series"] if s["id"] == "NGHHUUS")["updated"]["observed_through"])
             self.assertNotEqual(steo(files)["editions"], [])
+            self.assertNotIn("RNGWHHD.json", files)
+            self.assertIn("NW2_EPG0_SWO_R48_BCF.json", files)
             self.assertNotEqual(json.loads(files["BREPUUS.json"])["latest_observations"], [])
         self.assertFalse(self.notice("RNGWHHD")["shown"])
 
     def test_an_outlook_series_leaves_its_own_file_the_cards_and_the_report_text_about_it(self):
-        self.assertEqual(self.everywhere(MONTHLY), ["NGHHUUS.json", "cards.json", "documents.json", "report_2026_04.json"])
+        self.assertEqual(self.everywhere(MONTHLY), ["NGHHUUS.json", "cards.json", "documents.json", "news.json",
+                                                    "report_2026_04.json"])
         self.run_command("series", "off", "NGHHUUS")
         self.assertEqual([self.everywhere(value) for value in (MONTHLY, *DAILY)], [[], [], []])
         files = self.published()
-        self.assertNotIn("NGHHUUS.json", files)
+        self.assertTrue({"NGHHUUS.json", "RNGWHHD.json"}.isdisjoint(files))  # its daily prices have no chart without it
         self.assertEqual(json.loads(files["report_2026_04.json"]), {})
-        self.assertEqual(json.loads(files["documents.json"])["publishers"][0]["documents"], [{**NEWS, "summary": None}])
+        self.assertEqual(self.lists(), (OTHER_NEWS, OTHER_DOCUMENTS))
         cards = json.loads(files["cards.json"])
         self.assertEqual(cards["withheld"], ["Henry Hub natural gas spot price"])
         self.assertNotIn("NGHHUUS", {card["series_id"] for card in cards["cards"]})
@@ -281,6 +310,45 @@ class ItHoldsTests(SeriesCase):
         self.run_command("rollback")
         self.assertEqual(json.loads(self.published()["documents.json"])["from"], "one")
         self.assertEqual(self.everywhere(DAILY[0]), [])
+        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo"})  # for the Assistant
+
+    def test_each_daily_oil_price_leaves_every_publication_alone_and_a_rollback_does_not_bring_it_back(self):
+        for daily, outlook, other in (("RBRTE", "BREPUUS", "RWTC"), ("RWTC", "WTIPUUS", "RBRTE")):
+            with self.subTest(daily=daily):
+                self.assertEqual(len(list(self.public.rglob(f"{daily}.json"))), 2)
+                self.assertRegex(self.notice(daily)["credit"], "daily values through 1 April 2026$")
+                self.run_command("series", "off", daily)
+                for command in ("publish", "rollback"):
+                    self.run_command(command)
+                    self.assertEqual(list(self.public.rglob(f"{daily}.json")), [])
+                    self.assertEqual(len(list(self.public.rglob(f"{other}.json"))), 2)
+                    self.assertEqual(json.loads(self.published()[f"{outlook}.json"])["latest_observations"], [])
+                self.run_command("switch", "two")
+                self.run_command("series", "on", daily)
+
+    def test_wti_is_published_before_its_daily_prices_are_collected_and_a_bundle_from_before_it_still_is(self):
+        for version in ("one", "two"):
+            files = self.root / "bundles" / version / "forecasts"
+            (files / "RWTC.json").unlink()
+            index, wti = (json.loads((files / name).read_text()) for name in ("index.json", "WTIPUUS.json"))
+            wti["latest_observations"], wti["updated"]["observed_through"] = [], None
+            (files / "WTIPUUS.json").write_text(json.dumps(wti))
+            next(s for s in index["series"] if s["id"] == "WTIPUUS")["updated"]["observed_through"] = None
+            if version == "one":  # built before WTI was tracked
+                (files / "WTIPUUS.json").unlink()
+                index["series"] = [s for s in index["series"] if s["id"] != "WTIPUUS"]
+            (files / "index.json").write_text(json.dumps(index))
+            write_cards(files, files.parent / "none")
+        self.run_command("publish")
+        self.assertIn("WTIPUUS.json", self.published())
+        self.assertEqual((self.notice("RWTC")["shown"], self.notice("RWTC")["credit"]), (True, None))
+        self.assertIn("(7 April 2026)", self.notice("WTIPUUS")["credit"])
+        self.run_command("rollback")
+        files = self.published()
+        self.assertNotIn("WTIPUUS.json", files)
+        self.assertNotIn("WTI", files["cards.json"])
+        self.assertIn("BREPUUS", {card["series_id"] for card in json.loads(files["cards.json"])["cards"]})
+        self.assertIsNone(self.notice("WTIPUUS")["credit"])
 
     def test_neither_do_a_new_bundle_nor_a_start_with_an_empty_public_folder(self):
         self.run_command("series", "off", "RNGWHHD")
@@ -290,6 +358,7 @@ class ItHoldsTests(SeriesCase):
         shutil.rmtree(self.public)
         self.run_command("publish")  # every start of the server, so every deploy and restart
         self.assertEqual(self.everywhere(DAILY[0]), [])
+        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo"})
 
     def test_a_decision_that_cannot_be_read_counts_as_off_for_every_series(self):
         for damaged in ("", "{", "[]", "{}", '{"off": ["RNGWHHD"]}', '{"off": null}'):
@@ -309,6 +378,95 @@ class ItHoldsTests(SeriesCase):
         self.assertEqual(self.everywhere(MONTHLY), [])
 
 
+class ListsOfPublicationsTests(SeriesCase):
+    """A title can state a figure in words no rule would catch, so while any series is off neither the news list nor the
+    new documents hold an item by EIA. The other publishers' stay."""
+
+    def rebuild(self, name, **content):
+        path = self.root / "bundles/two/forecasts" / name
+        path.write_text(json.dumps({**json.loads(path.read_text()), **content}))
+        return path
+
+    def test_eias_items_leave_every_publication_at_once_and_come_back(self):
+        before = self.pointer()
+        files = [self.published(version) for version in before.values()]
+        self.assertEqual(self.lists(), (NEWS_LIST, DOCUMENTS))
+        self.run_command("series", "off", "RBRTE")  # no title is about Brent: it does not matter which series it is
+        self.assertTrue(all(self.pointer().values()))
+        for version in self.pointer().values():
+            self.assertEqual(self.lists(version), (OTHER_NEWS, OTHER_DOCUMENTS))
+        self.run_command("series", "on", "RBRTE")
+        self.assertEqual([self.published(version) for version in before.values()], files)
+
+    def test_they_stay_out_through_a_rollback_a_new_bundle_and_a_start(self):
+        self.run_command("series", "off", "RNGWHHD")
+        self.run_command("rollback")
+        self.assertEqual(json.loads(self.published()["documents.json"])["from"], "one")
+        self.assertEqual(self.lists(), (OTHER_NEWS, OTHER_DOCUMENTS))
+        self.install("three")
+        self.run_command("switch", "three")  # what a nightly run and a new bundle from the Mac both end with
+        self.assertEqual(json.loads(self.published()["documents.json"])["from"], "three")
+        self.assertEqual(self.lists(), (OTHER_NEWS, OTHER_DOCUMENTS))
+        shutil.rmtree(self.public)
+        self.run_command("publish")  # every start of the server, so every deploy and restart
+        self.assertEqual(self.lists(), (OTHER_NEWS, OTHER_DOCUMENTS))
+
+    def test_a_publication_whose_bundle_is_gone_goes_on_saying_what_was_left_out(self):
+        shutil.rmtree(self.root / "bundles" / "one")
+        self.run_command("series", "off", "RNGWHHD")
+        self.run_command("series", "off", "RBRTE")  # reads the lists it left the time before
+        self.assertEqual(self.lists(self.pointer()["previous"]), (OTHER_NEWS, OTHER_DOCUMENTS))
+
+    def test_a_decision_that_cannot_be_read_leaves_them_out(self):
+        (self.root / DECISIONS).write_text("{")
+        self.run_command("publish")
+        self.assertEqual(self.lists(), (OTHER_NEWS, OTHER_DOCUMENTS))
+
+    def test_a_list_without_eias_items_is_published_as_it_was_built(self):
+        files = [self.rebuild("news.json", new=[], recent=OTHER_NEWS["recent"]), self.rebuild("documents.json", publishers=[])]
+        self.run_command("series", "off", "RNGWHHD")
+        for path in files:
+            self.assertEqual(self.published()[path.name], path.read_text())
+
+    def test_a_list_that_cannot_be_read_is_not_published(self):
+        folder = self.root / "bundles/two/forecasts"
+        for name, other, shapes in (
+                ("news.json", "documents.json", ("[", "[]", '{"new": []}', '{"new": [{"title": "$3"}], "recent": []}',
+                                                 '{"new": [null], "recent": []}', '{"new": {"a": 1}, "recent": []}')),
+                ("documents.json", "news.json", ("[", "[]", "{}", '{"publishers": [{"documents": []}]}', '{"publishers": null}'))):
+            good = (folder / name).read_text()
+            for damaged in shapes:
+                with self.subTest(name=name, damaged=damaged):
+                    (folder / name).write_text(damaged)
+                    self.run_command("series", "off", "RNGWHHD")
+                    self.assertNotIn(name, self.published())
+                    self.assertIn(other, self.published())
+            (folder / name).write_text(good)
+
+    def test_an_eia_source_added_later_is_recognised_and_one_nobody_can_place_counts_as_eias(self):
+        data = json.loads(REGISTRY.read_text())
+        news = next(source for source in data["sources"] if source["id"] == "eia_news")
+        # Nothing in its names or credit says EIA. Its address does, which its collector could not work without.
+        data["sources"].append({**news, "id": "weekly", "publisher": "Weekly storage report", "credit": "Source: the agency",
+                                "terms_url": "", "access": [{"role": "Report", "url": "https://ir.eia.gov/ngs/ngs.html"}]})
+        data["sources"].append({**news, "id": "no_address", "terms_url": None, "access": []})
+        data["sources"].append({**news, "id": "no_host", "terms_url": "www.eia.gov/about", "access": []})
+        registry = self.root / "sources.json"
+        registry.write_text(json.dumps(data))
+        sources = ("weekly", "no_address", "no_host", "unregistered")
+        items, groups = [listed(each, "Stocks fell") for each in sources], [{"id": each, "documents": [NEWS]} for each in sources]
+        self.rebuild("news.json", new=items)
+        self.rebuild("documents.json", publishers=[*groups, OFGEM])
+        self.run_command("publish", registry=registry)
+        self.assertEqual([self.lists()[0]["new"], self.lists()[1]["publishers"]], [items, [*groups, OFGEM]])
+        self.run_command("series", "off", "RNGWHHD", registry=registry)
+        self.assertEqual(self.lists(), ({**OTHER_NEWS, "new": []}, OTHER_DOCUMENTS))
+
+    def test_the_registrys_own_sources_are_told_apart(self):
+        known = {source["id"] for source in json.loads(REGISTRY.read_text())["sources"]}
+        self.assertEqual(known - permissions().not_eia, {each for each in known if each.startswith("eia_")})
+
+
 class DamagedFileTests(SeriesCase):
     def test_a_damaged_file_is_left_out_and_does_not_stop_the_switch(self):
         files = self.root / "bundles/two/forecasts"
@@ -319,6 +477,16 @@ class DamagedFileTests(SeriesCase):
         self.assertIn("cards.json cannot be read", said)
         self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
         self.assertTrue({"index.json", "cards.json", "documents.json"}.isdisjoint(self.published()))
+
+    def test_a_damaged_file_of_daily_values_is_left_out_and_the_rest_is_published(self):
+        path = self.root / "bundles/two/forecasts/RNGWHHD.json"
+        good = json.loads(path.read_text())
+        for damaged in ({k: v for k, v in good.items() if k != "values"}, {**good, "values": []},
+                        {**good, "series": {**good["series"], "id": "RBRTE"}}, {**good, "observed_through": "2026-02-31"}):
+            path.write_text(json.dumps(damaged))
+            self.assertIn("RNGWHHD.json cannot be read", self.run_command("publish"))
+            self.assertNotIn("RNGWHHD.json", self.published())
+            self.assertIn("NGHHUUS.json", self.published())
 
 
 class RegistryTests(SeriesCase):
@@ -357,10 +525,40 @@ class RegistryTests(SeriesCase):
         self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
         self.assertIn("NGHHUUS.json", self.published())
 
-    def test_a_card_offers_no_investigation_of_a_series_the_model_may_not_be_given(self):
+    def offered(self):
+        """Which cards offer an investigation or link a prepared explanation."""
+        return [(card["series_id"], card["investigation"] is not None, card.get("explanation_ref"))
+                for card in json.loads(self.published()["cards.json"])["cards"]]
+
+    def test_no_card_offers_an_investigation_or_explanation_while_a_series_may_not_be_given_to_the_model(self):
+        path = self.root / "bundles/two/forecasts/cards.json"
+        cards = json.loads(path.read_text())
+        path.write_text(json.dumps({**cards, "cards": [{**card, "explanation_ref": "saved"} for card in cards["cards"]]}))
+        self.run_command("publish")
+        before = self.offered()
+        self.assertTrue(all(investigation and ref for _, investigation, ref in before))
         self.run_command("publish", registry=self.registry(lambda e: {**e, "model": e["id"] != "NGHHUUS"}))
-        for card in json.loads(self.published()["cards.json"])["cards"]:
-            self.assertEqual(card["investigation"] is None, card["series_id"] == "NGHHUUS")
+        # Its numbers may still be shown, so its card stays, as every other series' does.
+        self.assertEqual(self.offered(), [(series, False, None) for series, _, _ in before])
+        self.run_command("series", "off", "BREPUUS")
+        # WTI's cards take the places of Brent's, which shared them.
+        offered = self.offered()
+        self.assertEqual(sorted(series for series, _, _ in offered),
+                         sorted("WTIPUUS" if series == "BREPUUS" else series for series, _, _ in before))
+        self.assertTrue(all((investigation, ref) == (False, None) for _, investigation, ref in offered))
+        self.run_command("series", "on", "BREPUUS")
+        self.assertEqual(self.offered(), before)
+
+    def test_another_publishers_series_leaves_eias_report_text_and_the_investigations_whether_it_is_on_or_off(self):
+        before = self.published()
+        registry = registry_with_another_publishers_series(self.root)
+        for arguments in (["publish"], ["series", "off", "UK_FORECAST"]):
+            self.run_command(*arguments, registry=registry)
+            files = self.published()
+            for name in ("report_2026_04.json", "documents.json", "cards.json"):
+                self.assertEqual(files[name], before[name], (arguments, name))
+        self.run_command("series", "off", "RNGWHHD", registry=registry)
+        self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
 
     def test_the_daily_prices_carry_the_dated_credit_and_the_registry_names_refinitiv(self):
         self.assertEqual(self.notice("RNGWHHD"), {
@@ -372,11 +570,20 @@ class RegistryTests(SeriesCase):
         for price in ("RNGWHHD", "RBRTE"):
             self.assertIn("Refinitiv", entries[price]["note"])
 
+    def test_the_credit_is_dated_by_the_daily_file_when_an_edition_already_records_the_newest_days_month(self):
+        files = self.root / "bundles/two/forecasts"
+        index = json.loads((files / "index.json").read_text())
+        for series in index["series"]:
+            series["updated"]["observed_through"] = None
+        (files / "index.json").write_text(json.dumps(index))
+        self.run_command("publish")
+        self.assertRegex(self.notice("RNGWHHD")["credit"], "daily values through 2 April 2026$")
+
     def test_what_is_not_withheld_is_published_exactly_as_it_was_built(self):
         built = self.root / "bundles/two/forecasts"
         for name, text in self.published().items():
             self.assertTrue(is_public(name))
-            if name != "series.json":
+            if name not in ("series.json", "cards.json"):  # the cards keep one oil price a year
                 self.assertEqual(text, (built / name).read_text())
         self.assertEqual(problems_in_series_file(json.loads((FIXTURES / "BREPUUS.json").read_text()),
                                                  json.loads(self.published()["index.json"])), [])

@@ -6,7 +6,7 @@ import { dayName, monthName } from "../chart/model";
 import { unitFormat } from "../forecast/display";
 import type { Investigations } from "../forecast/investigations";
 import { Explanation } from "../latest/Explanation";
-import { caption, CardChart, CardLinks, Split, type Card } from "../latest/LatestPage";
+import { caption, CardChart, CardLinks, Pair, Split, type Card } from "../latest/LatestPage";
 
 // What the yearly figure is, by the series' yearly rule.
 const FIGURES = { mean: "on average for", sum: "in total for", december: "at the end of" };
@@ -57,6 +57,7 @@ export function Featured({ card, investigations, partial }: {
       <p className="stamp">Biggest change {partial && "shown here "}in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
       <h2 id="featured-heading">{card.headline}</h2>
       <Split card={card} />
+      <Pair card={card} />
       <ol className="story">
         {story.map((step, i) => (
           <li key={step.title}>

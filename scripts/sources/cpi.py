@@ -21,6 +21,11 @@ def month_key(match):
     return f"{match[2]}-{MONTHS.index(match[1].title()) + 1:02}"
 
 
+def is_superseded(source, url):
+    """Whether this is an earlier version of a corrected ONS bulletin, which the ONS keeps under /previous/vN."""
+    return source == "ons" and "/previous/v" in urlsplit(url).path
+
+
 def monthly_metadata(doc):
     """Leave the fields unknown when publisher identifiers disagree or are absent."""
     meta, title = doc["metadata"], doc["title"]

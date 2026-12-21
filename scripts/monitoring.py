@@ -157,6 +157,9 @@ class AgentRun:
     # The scope check's verdict, model tokens and seconds (see question_checks.scope_verdict); None when not run.
     scope_check: dict | None = None
     searches: dict = field(default_factory=dict)
+    # The publishers of searches refused because the index holds nothing of theirs. Those never ran, so they are not
+    # among the searches; only the finish step reads this, and it is not saved.
+    turned_away: list = field(default_factory=list)
     bm25_ms: float | None = None
     vector_ms: float | None = None
     rerank_calls: int = 0

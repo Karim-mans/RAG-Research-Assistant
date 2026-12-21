@@ -77,8 +77,8 @@ def weights(rule, year):
     raise ValueError(f"Unknown yearly rule {rule!r}")
 
 
-# The units the legacy price table writes for the report's Table 2 yearly figures. Table 2 holds prices, so of the
-# tracked series only Henry Hub and Brent appear there.
+# The units the legacy price table writes for the report's Table 2 yearly figures. Of the tracked series it holds only
+# Henry Hub and Brent.
 TABLE_2_UNITS = {"NGHHUUS": "USD/MMBtu", "BREPUUS": "USD/barrel"}
 
 

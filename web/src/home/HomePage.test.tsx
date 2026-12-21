@@ -50,6 +50,13 @@ test("the biggest change of the newest outlook is featured with its saved explan
   expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
 });
 
+test("the featured oil price names the other's move, as do the cards below it", async () => {
+  const pair = { series_id: "WTIPUUS", percent: 0.9, headline: "WTI 2027 average up 0.9%" };
+  openHome([{ ...card, pair }, { ...smaller(1), pair: { ...pair, headline: "WTI 2026 average down 0.4%" } }]);
+  expect(await screen.findByRole("region", { name: card.headline })).toHaveTextContent("In the same outlook: WTI 2027 average up 0.9%.");
+  expect(screen.getByRole("article", { name: "Smaller change 1" })).toHaveTextContent("In the same outlook: WTI 2026 average down 0.4%.");
+});
+
 test("the featured change is told in steps: the older outlook, the newer one, the month that moved most", async () => {
   openHome([card]);
   const featured = within(await screen.findByRole("region", { name: card.headline }));

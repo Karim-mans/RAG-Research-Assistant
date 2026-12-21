@@ -64,6 +64,16 @@ def one_per_edition(workbooks):
     return sorted((workbook for _, workbook in latest.values()), key=publication_key)
 
 
+def reissued_editions(db):
+    """The editions whose kept workbook is a re-issue. EIA issues each edition in its own month, so a copy released in
+    a later month is one, and so is the last of several workbooks the archive registers for an edition."""
+    copies = {}
+    for workbook in registered_workbooks(db):
+        copies.setdefault(workbook["edition"], set()).add(workbook["sha256"])
+    return {w["edition"] for w in one_per_edition(registered_workbooks(db))
+            if len(copies[w["edition"]]) > 1 or w["released_on"][:7] > w["edition"]}
+
+
 def edition_chronology(db):
     """Edition chronology: the archive's editions by reference month, oldest first. This is the order EIA first
     issued them, so a re-issued edition keeps its original's place. Consecutive editions (and so every change

@@ -33,7 +33,7 @@ from scripts.daily import checkout, cli, measure, report, run as daily, vector_s
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_api, eia_news, eia_steo, fed, ofgem, ons
+from scripts.ingestion.collectors import bls, boe_database, commons_library, desnz, eia_api, eia_news, eia_steo, fed, ofgem, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
@@ -86,7 +86,7 @@ def article(day, slug, text):
 
 
 MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
-           "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api}
+           "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api, "desnz": desnz}
 collect_observations = eia_api.collect  # the real collector, for the tests that fake the API instead
 
 
@@ -244,13 +244,14 @@ class DailyRunTest(unittest.TestCase):
         for fake in self.collectors.patches():
             self.enterContext(fake)
 
-    def api(self):
+    def api(self, dashboard_password=""):
         """The site's API as the server starts it (deploy/compose.yaml), with run_question and Chroma faked."""
         root = self.paths.bundle_root.parent
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": str(self.paths.bundle_root),
                                      "RAG_API_ARCHIVE": str(self.paths.archive), "RAG_API_VISITOR_KEY": "k",
                                      "RAG_API_RUN_STORE": str(root / "api" / "runs.sqlite3"),
-                                     "RAG_API_PUBLIC_DIR": str(self.paths.public)})
+                                     "RAG_API_PUBLIC_DIR": str(self.paths.public),
+                                     "RAG_API_DASHBOARD_PASSWORD": dashboard_password})
         app = create_app(settings, answer=lambda *args, **kwargs: None, open_collection=lambda index: None)
         return self.enterContext(TestClient(app))
 
@@ -353,6 +354,86 @@ class DailyRunTest(unittest.TestCase):
         bundle.rollback(self.paths.bundle_root)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(forecast_file(self.api(), name).json(), first)
+
+    def test_a_series_on_hold_is_never_searched_at_night_and_shows_what_the_command_found(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from scripts.forecasts.passages import read_cache, settings_fingerprint, write_cache
+        from scripts.forecasts.series import SERIES
+        from tests.test_forecast_files import edition
+
+        raw = edition("2026-01", "2025-12", [1.] + [2.] * 12)
+        (self.paths.archive.parent / "jan26_base.xlsx").write_bytes(raw)
+        url, digest = "https://www.eia.gov/outlooks/steo/archives/jan26.pdf", sha256(b"report").hexdigest()
+        report = document("eia_steo", url, "January outlook", date(2026, 1, 13), "source_file")
+        report["paragraphs"] = ["We expect WTI crude oil prices to fall as production grows."]
+        report["metadata"].update(source_sha256=digest, document_id=f"file:eia_steo:{url}:{digest}")
+        stamp = "2026-01-13T00:00:00+00:00"
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','workbook',?,?,?,?,?)",
+                       (url.replace(".pdf", "_base.xlsx"), sha256(raw).hexdigest(), "data/jan26_base.xlsx", stamp,
+                        json.dumps({"edition": "2026-01", "released_on": "2026-01-13"})))
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','report',?,?,?,?,?)",
+                       (url, digest, "data/jan26.pdf", stamp, json.dumps({"edition": "2026-01"})))
+            db.execute("INSERT INTO snapshots VALUES (NULL,?,?,?,?,?)", (url, stamp, digest, json.dumps(report), b"report"))
+        self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
+        self.enterContext(patch("scripts.daily.forecasts.rerank_passages",
+                                side_effect=lambda q, texts, **kw: (list(texts), 1)))
+        wti, cache_path = next(s for s in SERIES if s.code == "WTIPUUS"), self.paths.archive.parent / "forecast-passages.json"
+
+        def night():
+            record = self.run_daily()
+            self.assertEqual(record["status"], "succeeded", record["steps"])
+            january, = forecast_file(self.api(), "WTIPUUS.json").json()["editions"]
+            self.assertEqual(january["values"][0]["value"], 100.)
+            return step(record, "forecasts")["detail"]["searches"], [p["ref"] for p in january["passages"]]
+
+        self.assertEqual(night(), (6, []))  # every other series is searched, and WTI's file is built without passages
+        # What the approved command leaves in the cache (tests/test_forecast_passages.py runs it) is shown.
+        cache = read_cache(cache_path)
+        brent = cache["entries"]["2026-01 BREPUUS"]
+        cache["entries"]["2026-01 WTIPUUS"] = {**brent, "series": "WTIPUUS", "settings": settings_fingerprint(wti)}
+        write_cache(cache_path, cache)
+        self.assertEqual(night(), (0, [p["ref"] for p in brent["passages"]]))
+        self.assertTrue(brent["passages"])
+        # Once the report has changed they no longer fit it: left out, not searched for again.
+        cache["entries"]["2026-01 WTIPUUS"]["documents"] = "before the report changed"
+        write_cache(cache_path, cache)
+        self.assertEqual(night(), (0, []))
+        # Released: the build searches for it as for any other.
+        released = tuple(replace(s, searches_on_hold=False) for s in SERIES)
+        with patch("scripts.daily.forecasts.SERIES", released):
+            self.assertEqual(night()[0], 1)
+
+    def test_new_events_wait_on_the_dashboard_and_are_in_no_public_file(self):
+        closure = "Prices rose after Iran closed the Strait of Hormuz on December 2."
+        self.collectors.articles = [article(date(2026, 12, 12), "1", closure)]
+        record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded")
+        self.assertEqual(step(record, "events")["detail"], {"candidates": 1, "waiting": 1, "unverified": 0})
+        client = self.api(dashboard_password="test-dashboard-password")
+        headers = {"X-Dashboard-Password": "test-dashboard-password"}
+        event, = client.get("/api/dashboard", headers=headers).json()["events"]["waiting"]
+        self.assertEqual((event["day"], event["quote"], event["availability"]), ("2026-12-02", closure, "estimated"))
+        # Nothing suggests a label or a level: both are Karim's to give.
+        self.assertFalse({"label", "importance"} & set(event))
+        # The bundle's files and the folder the web server hands out never name it.
+        public = self.paths.public
+        publish(self.paths.bundle_root, public)
+        shown = [path for folder in (self.paths.bundle_root / "current" / "forecasts", public)
+                 for path in folder.rglob("*") if path.is_file()]
+        self.assertTrue(shown)
+        for path in shown:
+            self.assertNotIn(b"Strait of Hormuz on December 2", path.read_bytes(), path)
+        for name in ("dated-event-candidates.json", "reviewed.json"):
+            self.assertEqual(client.get(f"/api/forecasts/{name}").status_code, 404)
+
+    def test_a_night_that_cannot_list_events_still_serves_its_index_and_is_reported(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        with patch("scripts.dated_events.nightly.find_candidates", side_effect=ValueError("bad passage")):
+            record = self.run_daily()
+        self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+        self.assertIn("bad passage", step(record, "events")["error"])
 
     def test_the_latest_observations_reach_the_site_and_a_missing_key_fails_only_their_source(self):
         from hashlib import sha256
@@ -674,8 +755,8 @@ class DailyRunTest(unittest.TestCase):
 
         record = self.run_daily(summarize=summarize)
         self.assertEqual(record["status"], "failed")
-        self.assertEqual(record["steps"][2]["outcome"], "failed")
-        self.assertIn("document_summaries", record["steps"][2]["error"])
+        self.assertEqual(step(record, "summarize")["outcome"], "failed")
+        self.assertIn("document_summaries", step(record, "summarize")["error"])
 
     def test_a_coverage_failure_after_the_switch_does_not_mark_the_served_run_failed(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
@@ -700,7 +781,7 @@ class DailyRunTest(unittest.TestCase):
             raise OSError("no route")
 
         record = self.run_daily(embed=embed)
-        ran, not_run = record["steps"][:6], record["steps"][6:]
+        ran, not_run = record["steps"][:7], record["steps"][7:]
         self.assertEqual((ran[-1]["step"], ran[-1]["outcome"]), ("embed", "failed"))
         for entry in ran:
             self.assertGreaterEqual(entry["seconds"], 0)
@@ -811,7 +892,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(record["status"], "capped")
         outcomes = {step["step"]: step["outcome"] for step in record["steps"]}
         self.assertEqual(outcomes["summarize"], "capped")
-        self.assertTrue(all(outcomes[step] == "not run" for step in daily.STEPS[3:]))
+        self.assertTrue(all(outcomes[step] == "not run" for step in daily.STEPS[daily.STEPS.index("summarize") + 1:]))
         self.assertIn("cap", next(s["error"] for s in record["steps"] if s["step"] == "summarize"))
         self.assertEqual(record["spend"]["dollars"], 0)
         self.assertEqual(self.summaries(), 1)  # the first day's only
@@ -1289,7 +1370,7 @@ class NewDailySourcesTest(unittest.TestCase):
         with closing(sqlite3.connect(archive)) as db:
             prepare_database(db)
         self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served", root / "public")
-        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api")).patches():
+        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api", "desnz")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))

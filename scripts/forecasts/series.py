@@ -23,6 +23,12 @@ class Series:
     never_published: tuple[str, ...] = ()  # months that office gave no figure for, so any value is an estimate
     no_figure: str | None = None  # the text the workbook writes for such a month; any other text is an error
 
+    # Series that usually move together share a place: one card a year among the ranked changes (cards.py).
+    place: str | None = None
+    # True while the paid searches for its report passages are not approved. The nightly build then makes none and uses
+    # what `python -m scripts.forecasts --find-passages` has found. Deleting it from the series' line lets the build search.
+    searches_on_hold: bool = False
+
     def is_history(self, period, value, history_through):
         """Whether a workbook's value for a month is what happened, given its last historical month."""
         if period > history_through or period in self.never_published:
@@ -32,7 +38,9 @@ class Series:
 
 SERIES = (
     Series("NGHHUUS", "Henry Hub natural gas spot price", "dollars per million Btu", "2tab", "mean", "Henry Hub"),
-    Series("BREPUUS", "Brent crude oil spot price", "dollars per barrel", "2tab", "mean", "Brent"),
+    Series("BREPUUS", "Brent crude oil spot price", "dollars per barrel", "2tab", "mean", "Brent", place="oil"),
+    Series("WTIPUUS", "WTI crude oil spot price", "dollars per barrel", "2tab", "mean", "WTI", place="oil",
+           searches_on_hold=True),
     Series("TSEOTWH", "Total US electricity generation", "billion kilowatthours", "7atab", "sum",
            "US electricity generation"),
     Series("RTEPGEN_US", "Renewable generation in the power sector", "billion kilowatthours", "7d(1)tab", "sum",

@@ -1,6 +1,6 @@
 # Forecast data files
 
-The Forecast Explorer reads ready-made JSON files: an index and one file per tracked STEO series. They are written from the archive by plain Python (no model, no paid call) and every number in them leads back to a workbook cell. Terms follow `GLOSSARY.md`: edition, target period, revision, realisation, correction, outcome, first-reported outcome, latest observation, forecast error.
+The Forecast Explorer reads ready-made JSON files: an index and one file per tracked STEO series. They are written from the archive by plain Python (no model, no paid call) and every number in them leads back to a workbook cell. The topic pages also read a file of daily or weekly values for the series that have them (below), whose numbers lead back to a request to EIA's data API. Terms follow `GLOSSARY.md`: edition, target period, revision, realisation, correction, outcome, first-reported outcome, latest observation, forecast error.
 
 ```bash
 uv run python -m scripts.forecasts --db data/eia.sqlite3 --files OUT   # rebuild the table, then write the files into OUT (a new folder)
@@ -9,7 +9,7 @@ uv run python -m scripts.forecasts --check FOLDER                      # check a
 
 `--built-at` sets the build time the index states (default: now). The same archive and build time give byte-identical files; the series files do not depend on the build time at all. Series files carry no build time, so their bytes change only when the data does; `updated` says which edition and observation they reach. The files are written beside `OUT`, checked, and moved into place only if the check passes, so a failed build leaves nothing at `OUT`. Staging them in the nightly bundle is the nightly build's job.
 
-Format name: `steo-forecast-files/1`, in every file's `format` field. It changes whenever a field is removed or changes meaning. Types for the frontend: `web/src/forecast/types.ts`.
+Format name: `steo-forecast-files/1`, in the `format` field of the index and the series files. It changes whenever a field is removed or changes meaning. Types for the frontend: `web/src/forecast/types.ts`.
 
 ## Conventions
 
@@ -26,7 +26,7 @@ Format name: `steo-forecast-files/1`, in every file's `format` field. It changes
 | `built_at` | When the files were built (UTC). |
 | `newest_edition` | The newest edition by publication chronology (release date, then reference month); its history gives the latest outcomes. Null only for an empty archive. |
 | `editions` | Every edition in edition chronology (by reference month): `edition`, `released_on`, `file_name`, `url` (EIA's tables workbook). Changes between consecutive editions follow this order. |
-| `series` | The six energy series in registry order: `id` (STEO code), `label`, `unit`, `file`, and `updated` as in the series file. |
+| `series` | The seven tracked series in registry order (`scripts/forecasts/series.py`); files built before a series was tracked lack it and are still served: `id` (STEO code), `label`, `unit`, `file`, and `updated` as in the series file. |
 
 ## One file per series (`NGHHUUS.json`, ...)
 
@@ -34,7 +34,7 @@ Format name: `steo-forecast-files/1`, in every file's `format` field. It changes
 |---|---|
 | `series` | `id`, `label`, `unit`, `sheet`, `yearly_rule` (`mean` for prices, `sum` for generation and consumption, `december` for storage, the end-of-year value) and `yearly_label`, the label to show beside a calculated yearly figure ("Calculated: mean of the twelve months"). |
 | `updated` | `edition`: the newest edition holding the series; `observed_through`: the last latest observation's day, *or null* when there is none. |
-| `editions` | Each edition holding the series, in edition chronology: the index entry plus `sheet`, `history_through` (*or null* when the edition records no month as history) and `values`: `{period, value, cell}` for every month it gives, in order. A blank cell leaves a gap (that month is absent), never a zero. An edition lacking the series is left out, so no change is made across it. `report_url`: EIA's link to the edition's report PDF, *or null* until the report has been found in the search index. `passages`: the passages of that edition's report that discuss the series, best first, `{ref, locator, url}` (passage ref, place in the report, EIA's link to the report); empty until the edition's report has been searched. See *Report passages* below. |
+| `editions` | Each edition holding the series, in edition chronology: the index entry plus `sheet`, `history_through` (*or null* when the edition records no month as history) and `values`: `{period, value, cell}` for every month it gives, in order. A blank cell leaves a gap (that month is absent), never a zero. An edition lacking the series is left out, so no change is made across it. `report_url`: EIA's link to the edition's report PDF, *or null* until the report has been found in the search index. `passages`: the passages of that edition's report that discuss the series, best first, `{ref, locator, url}` (passage ref, place in the report, EIA's link to the report); empty until the edition's report has been searched. See *Report passages* below. `reissued`: true, and present only then, when the workbook is a re-issue: it was released in a month after the edition's own, or the archive registers more than one workbook for the edition. Files built before this field lack it. |
 | `outcomes` | Per target period recorded as history somewhere: `latest` and `first_reported`, each `{edition, value}`, a value reference. The latest outcome is the default. |
 | `latest_observations` | EIA data API values for months after the last month any edition records: `{date, frequency (daily or weekly), value, request}`. `request` is the API request without its key. Working gas is the weekly Lower 48 figure, about 1% below the outlook's US total, which includes Alaska. Never outcomes, never in errors or accuracy. |
 | `changes` | Each change between consecutive editions: `{period, from_edition, to_edition, kind (revision, realisation or correction), size}`, size = newer minus older. A month that stays forecast or stays history unchanged is left out, and so is a difference smaller than one ten-millionth of the value: EIA's workbooks sometimes rewrite an unchanged value with other last digits (351.05317197, then 351.053172). A realisation is always listed, even of size 0. |
@@ -54,23 +54,46 @@ Its registry entry states two rules of its own:
 - **An EIA estimate is not an outcome.** The outlook comes out before the Bureau of Labor Statistics (BLS) publishes its last "historical" month, so EIA fills that month in itself, sometimes the last two. BLS publishes three decimals on 1982-84=100, so a published value has at most five on EIA's scale; the estimates have more. A month with more is recorded as a forecast, and so is an earlier edition's value for a month a later edition still estimates (an estimate can have few decimals by chance). The realisation is then the change to the first edition that holds the published figure.
 - **October 2025 was never published.** Any value for it is an estimate, whatever its decimals, so it never has an outcome. From the February 2026 edition on the cell holds `-`, which is read as no figure for this series; any other text still fails the build.
 
+## Daily and weekly values (`RNGWHHD.json`, `RBRTE.json`, `RWTC.json`, `NW2_EPG0_SWO_R48_BCF.json`)
+
+The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files are unchanged by these and never name them, so one can be taken off the site alone. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
+
+| Field | Meaning |
+|---|---|
+| `format` | `observation-files/1`. |
+| `series` | `id` (EIA's data API series), `explorer_series` (the outlook series it is drawn beside), `unit`, `frequency` (`daily` or `weekly`). |
+| `observed_through` | The day the newest value is for. It dates the credit in `series.json`. |
+| `published_by` | The UTC day the archive first held the newest value as it stands. EIA's replies do not say when it published a value, so the page says "on or before". *Null* where the archive does not say. |
+| `request` | One copy: the API request, without its key, that the newest value came from. Earlier values came from the same request over earlier dates. |
+| `values` | `{date, value}` in order of day. |
+
+A file may be at most 96 KB and 16 KB gzipped; a year of daily prices adds about 8 KB.
+
 ## Report passages
 
 `python -m scripts.forecasts --find-passages CACHE` searches each edition's report once per series with the Explorer's own selection (`scripts/forecasts/passages.py`), which leaves the research agent's search policy unchanged. It takes hybrid candidates (keyword and vector) limited to the publisher and to that edition's report snapshots: its PDF and notices, never its workbook or another edition. Table passages, and passages that never use the series' words (a regular expression per series, beside its query), are dropped before ranking; the rest are ranked by the reranker on the series' query and the best five kept. An edition whose report has nothing about the series keeps no passage rather than an unrelated one. The results go into the cache file and are reused until the edition's report passages (their IDs and text) or the selection settings (a series' query or words, the pool, models, counts) change; a changed series' settings search that series again and no other, and a rerun with unchanged inputs makes no paid call. `--series CODE` searches one series alone; the price index (`CICPIUS`) has a query and words of its own and is searched only that way, never by the nightly run, and its passages are not published. Without `--paid` the command only prints what the searches still to make would cost at most: one rerank search and one query embedding each, about $0.0025 per search. After a paid run it prints the spend, keeping what the gateway reported, what was priced from usage Cohere and OpenAI reported, and calls that reported nothing apart. `--files DIR --passages CACHE` then lists them in the files, with no search. Passage refs are the archive's own (`P<snapshot>.<position>`). The build reads the matching keyword catalog (override with `--index-archive`) and saves screened text keyed by selected ref in `report_YYYY_MM.json` per edition with selections. Serve these files beside the series under `/api/forecasts/`. The viewer requests one file on demand and retains the original link if text is unavailable.
 
+**WTI is on hold.** Its past searches, one for each of the 23 editions, are not approved: at most 23 x $0.0025 = $0.0575, plus a fraction of a cent for the query embeddings. While `searches_on_hold=True` stands on its line in `scripts/forecasts/series.py`, the nightly build makes none of them. WTI's file then lists no passages, as for any report not searched yet, and everything else is built. The rest is done with the command above, which covers every series whatever is on hold:
+
+1. Without `--paid` it prints the estimate and pays nothing. It counts every search still to make, so with a cache that is out of date for other series the total is more than WTI's.
+2. With `--paid` it makes every search it counted, for all series, and no cap applies to it. So once WTI's searches are approved, use it only when the estimate counts WTI's alone (`1 series`, 23 searches or fewer); otherwise go to step 3. It saves them in the cache it is given, and the nightly run reads the one beside its own archive.
+3. To release the hold, delete `searches_on_hold=True` from WTI's line. The nightly run then makes WTI's missing searches, and those of each new edition, with any other series' that are out of date, each counted under its daily cap before it is sent. If the cap stops them, the previous Explorer files stay and the next night carries on. In the same change, correct this section and *Passage cache* in [aws.md](aws.md), and the test of the hold in `tests/test_daily_run.py`.
+
+The report's "crude oil prices" are Brent's, so a WTI passage must name WTI or West Texas Intermediate and a price. Table notes and captions that do so (data sources, futures prices) are left out. Reports that mention WTI only there keep no passage.
+
 ## The check
 
-`scripts/forecasts/file_format.py` holds the format and its check, which every build runs and which `--check` runs on any folder. It refuses a file with a missing or unexpected field, a null where a value is required, a unit, label, sheet or yearly rule other than the registry's, months out of order, a value without a cell, a passage that is not a passage ref, a reference that does not resolve, a calculated number that disagrees with its cells (changes, errors and their percentages, yearly figures and their history months, yearly changes and their parts, and each accuracy band's counts, evaluation period and means), a latest observation for a month with an outcome, or a file over its size budget.
+`scripts/forecasts/file_format.py` holds the format and its check, which every build runs and which `--check` runs on any folder. It refuses a file with a missing or unexpected field, a null where a value is required, a unit, label, sheet or yearly rule other than the registry's, months out of order, a value without a cell, a passage that is not a passage ref, a reference that does not resolve, a calculated number that disagrees with its cells (changes, errors and their percentages, yearly figures and their history months, yearly changes and their parts, and each accuracy band's counts, evaluation period and means), a latest observation for a month with an outcome, or a file over its size budget. A file of daily or weekly values is refused when it is empty, out of order, about another series, unit or frequency, or when `observed_through` is not its last day; publishing makes the same check and leaves such a file out.
 
 **Size budget.** A series file may be at most 768 KB and 64 KB gzipped (the site serves JSON gzipped); the index 32 KB and 4 KB gzipped. On the archive's 23 editions (January 2025 to November 2026) a series file is 245 to 275 KB, 16 to 27 KB gzipped; each edition adds about 12 KB, plus about 0.5 KB for its report passages, so the budget lasts about forty editions.
 
 ## On the site
 
-The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<version>/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` puts the served bundle's public files into the public folder, without the series that may not be shown (below), and the web server hands that folder out itself, so the pages work while the API is stopped. Each publication is complete in a folder named after its version before the small pointer `/api/forecasts/current.json` names it. A page reads the pointer once and takes every file from that version (`web/src/publication.ts`), so a switch or rollback never mixes two publications on one page. The current and the previous publication always stay, and any other for at least 48 hours after another took its place (except when a series is taken off). A page whose version is gone reads the pointer again and starts over. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. Without an index these pages say the forecast data is not available and their navigation tabs are hidden. The Gas, Electricity and Renewables pages (`web/src/topic/`) read the same files: each series' newest edition and its accuracy. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
+The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`) reads the index and then one series file at a time from `/api/forecasts/<version>/<file name>`. The nightly build stages them in the bundle, so they roll back with it. `python -m scripts.deploy publish` puts the served bundle's public files into the public folder, without the series that may not be shown (below), and the web server hands that folder out itself, so the pages work while the API is stopped. Each publication is complete in a folder named after its version before the small pointer `/api/forecasts/current.json` names it. A page reads the pointer once and takes every file from that version (`web/src/publication.ts`), so a switch or rollback never mixes two publications on one page. The current and the previous publication always stay, and any other for at least 48 hours after another took its place (except when a series is taken off). A page whose version is gone reads the pointer again and starts over. The same copy is what the API checks an investigation against. Only the names in `scripts/deploy/publish.py` are copied, and the web server answers only names of that form (`deploy/Caddyfile`); anything else is not found. With no web server in front, in development, the API serves the files at the same address. Without an index these pages say the forecast data is not available and their navigation tabs are hidden. The Oil, Gas, Electricity and Renewables pages (`web/src/topic/`) read the same files: each series' newest edition and its accuracy, with the daily or weekly values below where the series has them, and the news list below. The forecast replay (`/replay`, `web/src/replay/`) has no file of its own: it reads the Brent and Henry Hub series files, so it goes with a series taken off the site. The browser smoke test serves the fixtures below at that path (`tests/fake_site.py`). "Reveal what happened" draws `outcomes` (the latest, naming the first-reported value where it differs), `latest_observations` as provisional marks, and the drawn editions' `errors` exactly as the file gives them; latest observations are never scored.
 
 ## Permissions and the off switch
 
-`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it. The Inflation page's four series, `D7G7` (ONS), `HMT_CPI_Q4` (HM Treasury), `CUUR0000SA0` (BLS) and `CICPIUS` (EIA), each take only their own block out of `inflation.json`; `CICPIUS` is one of EIA's, so with it off the report text is withheld too.
+`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `RWTC`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it. The Inflation page's four series, `D7G7` (ONS), `HMT_CPI_Q4` (HM Treasury), `CUUR0000SA0` (BLS) and `CICPIUS` (EIA), each take only their own block out of `inflation.json`; `CICPIUS` is one of EIA's, so with it off the report text is withheld too.
 
 ```bash
 uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
@@ -79,19 +102,44 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 `series on` puts the series back and `series status` lists them all. On the server, use `deploy/aws/site.sh series` (docs/aws.md).
 
 - **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
-- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards and its latest observations. While any of EIA's series may not be quoted, no report text and no news summary is published either, for any series: a passage about electricity can state a gas price, and no list of words would catch them all. Titles and links to EIA's originals stay. The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
-- **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. The pages name what is not shown.
-- **Saved answers.** The API reads the decision on every request. It hides saved answers about a figure of a series that is off and refuses to investigate one; the nightly run writes no explanation for it.
+- **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards, its latest observations and its file of daily or weekly values (which also goes when the outlook series it is drawn beside is off). While any of EIA's series may not be quoted, no report text is published, and no item by EIA in the new documents or the news list, titles included, for any series: a passage about electricity or the title of an article can state a gas price, and no list of words would catch them all. Other publishers' items stay. In these lists a source counts as EIA's if an address in its `sources.json` entry is at eia.gov, so one added later is covered without a change here; so does a source with no address or no entry (`publishers_besides_eia` in `scripts/sources/registry.py`). The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
+- **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. `documents.json` and `news.json` get `"withheld": ["EIA"]` when an item was left out; the nightly files never have the field. The pages name what is not shown. Where no other publisher's new items are left, they do not say that nothing was new, and the section's date line gives only the last check, since the last change may be of something left out.
+- **EIA's reports and articles.** While any of EIA's series may not be quoted or given to the model, all text of EIA's publishers (now `eia_steo` and `eia_news`) is withheld, whichever of its series is off, for the same reason as above (`Permissions.withheld_publishers`). A publisher counts as EIA's by its ID or name in `scripts/sources/publishers.py`, so one added later is withheld too, and a series as EIA's by the source it is listed under in `sources.json`. Another publisher's series withholds nothing here. The API and the MCP server read the decision on every request and during a run, so nothing restarts.
+- **The Research Assistant and the MCP search** search the other publishers. The withheld passages are left out before candidates are picked, so they never reach the reranker, the answer model or the investigator, and others take their place. A search of one of EIA's publishers, or a reading of its text by ref, is empty and says why. The Assistant's page says that EIA's reports are not available (`GET /api/notice`).
+- **Work already under way.** A run that has read EIA's text stops before its next model call. The visitor is told why and gets the question back. A run that has read none carries on without it. Feedback's investigation stops in the same way and says so; a stopped retry leaves the first answer.
+- **Saved answers.** An answer is hidden if its run was shown EIA's text, cited or not, or if its record does not say what it was shown, as with old runs. Its link says it is not shown at present. A retry after feedback is hidden too unless it was made while the text was withheld, because the investigator's hint may repeat what it read. Other answers stay, and an answer being streamed is checked again before each claim.
+- **Investigations.** Meanwhile none starts and the nightly run prepares no explanation, for any series. The Explorer and the cards say why and keep their charts.
+- **Switching on again** brings all of it back. A run made meanwhile records in `withheld` what it could not read, and is never reused as an explanation. Other runs do not have that field.
 
 **A page that is already open** keeps what it has drawn until it next loads data or the visitor comes back to it (the window regains focus), when it finds its version gone and starts again on the new one. Nothing can reach a page that stays in view untouched, a screenshot or a copy someone saved. Browsers and the web server's answers are never reused without asking again (`Cache-Control: no-cache`).
 
-**What the switch does not cover.** It covers the data series the pages publish, not EIA's documents: the Research Assistant and the MCP search still read its reports and articles, so their answers, and a saved explanation of another series, can state the same figures. A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
+**What the switch does not cover.**
+
+- Answers on a page that is already open, and copies that visitors or callers of the MCP server kept.
+- A figure a visitor types into a question, or one the model states without a source.
+- Another publisher's own words: a CLEW or Ofgem text may mention a gas price.
+- Server images older than this rule. After a rollback to one, the Assistant and the MCP search read EIA's reports again, although the pages still leave the series out.
+- The owner's feedback export, behind the dashboard's password, which holds whole runs.
+- Text already sent to a model or the reranker when the series was taken off.
+- The nightly run's own preparation: it still summarises and embeds new EIA articles and ranks a new outlook's passages for the Explorer, so that everything is complete when the series is back. Publishing leaves that text out meanwhile, and no visitor, answer model or investigator receives it.
+
+A kept publication whose bundle has been deleted loses the series for good. In development, with no public folder, the API serves the bundle's files as they are.
+
+## Headlines from other outlets
+
+The topic pages end with a strip of other outlets' headlines (`web/src/topic/Headlines.tsx`): title, outlet, time and a link, never article text or a picture. They are not evidence. They stay in files of their own, outside the archive, the search index, every bundle and everything given to a model (`tests/test_headlines.py` checks each).
+
+- **Outlets.** A source's `headlines` entry in `sources.json` names the outlet, its feed, a pattern every link must match whole, what the feed's times mean and the credit. Carbon Brief, EIA and GOV.UK have one. GOV.UK's pattern takes the energy department's pages under `/government/news/`, `speeches/`, `publications/` and `consultations/`, whatever their kind: guidance and letters filed under `publications/` appear (as "Guidance: …"), while pages under `/guidance/` or `/government/statistics/` do not. GOV.UK's feed gives only the time of an item's last change, so the page says "Updated".
+- **The switch.** No outlet is read or shown until it is switched on with `python -m scripts.deploy headlines on ID` (on the server `deploy/aws/site.sh headlines on ID`, see [aws.md](aws.md#headlines-from-other-outlets)). `headlines off` takes one down at once and the run stops asking it. The decision is `headlines-on.json` beside the bundles; no file, or one that cannot be read, means that every outlet is off.
+- **The nightly run** asks each outlet once for its feed (`scripts/headlines/feeds.py`) and keeps the newest three headlines of each. It refuses a reply over 3 MB, gives up after a minute, refuses a redirect to another host and an XML document type, and leaves out an entry without a full date, or whose link is not the outlet's own. A feed that fails sends a notice by email, keeps its last headlines and changes nothing else in the run.
+- **The public file** is `/api/headlines.json`: `{"format": "headlines/1", "outlets": [{"id", "outlet", "time", "credit", "refreshed_at", "headlines": [{"title", "url", "at"}]}]}`, beside the publications, so no rollback moves it. The page hides an outlet last read more than three days ago, and the whole strip when none is left.
+- **With a data series switched off** the strip is empty until no series is off, since a headline can state a price in words. A page that is already open reads the file again when its tab comes back into view, unless it read it less than a minute before, so an outlet switched off goes then; a page that stays in view keeps it until it is loaded again.
 
 ## When each section changed
 
 There is no one "updated" date for the site: each section gives its own (`web/src/SectionDate.tsx`), from two small files that `scripts/daily/sections.py` writes.
 
-- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ..., "inflation": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
+- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ..., "news": ..., "inflation": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents or no news. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
 - `/api/status.json` sits beside the publications, so no switch or rollback moves it: `{"format": "section-status/1", "sections": {"explorer": {"state", "checked_at", "changed_at"}, ...}}`. Every run writes it as it ends, whatever its result.
 
 | `state` | Meaning |
@@ -102,7 +150,7 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 | `partly_checked` | Nothing new in the sources that could be read; one of its sources could not be. |
 | `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index or publish its files (until a start publishes them, the dates are those of the files the pages still read). The last good content stays. |
 
-`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, the new documents on every other daily source, and the Inflation page on the ONS, the outlook and, once they are collected nightly, the Treasury and BLS. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
+`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, the new documents on every other daily source, the news on those whose publishers date their documents (not the Bank of England Database), and the Inflation page on the ONS, the outlook and, once they are collected nightly, the Treasury and BLS. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
 
 ## The Inflation page's file
 
@@ -128,7 +176,9 @@ The Treasury's forecasts are averages and ranges of independent ones. They come 
 
 ## Fixtures
 
-`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, renewable generation missing from February's workbook, daily and weekly latest observations, one Table 2 figure, UK inflation with collected forecasts, and US consumer prices from both sources. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
+## Fixtures
+
+`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, WTI moving as Brent does but by less, no passages yet for April's oil prices, renewable generation missing from February's workbook, daily and weekly values from January 2025 into April 2026, one Table 2 figure, UK inflation with collected forecasts, and US consumer prices from both sources. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
 
 ## Latest changes number cards
 
@@ -142,6 +192,17 @@ the series rule, old and new figures and the revision, realisation and correctio
 uses the absolute previous value as denominator. A zero denominator has no card. The threshold is strictly
 above 2% in magnitude before rounding, calculated from the workbook cells. Ties sort by series ID then year.
 
+**One place for oil.** Brent and WTI usually move together, so they take one place a year (`place` on their lines in
+`scripts/forecasts/series.py`): the page shows the card of the larger move in percent, Brent's if they are equal. The
+bundle's `cards.json` keeps the card of each that passed the threshold. Where the other series has a yearly change too,
+however small, a card names it in `pair`: `{series_id, percent, headline}`, such as "WTI 2027 average down 0.9%".
+Publishing picks one card for each place after it has left out what is switched off (`scripts/deploy/permitted.py`). So
+if the shown price is off, the other takes the place if it passed the threshold; if the named one is off, `pair` goes.
+A publication kept for pages still open on it, whose bundle has been deleted, holds only the card it showed: if that
+one is switched off, its place there stays empty.
+Cards written before there were pairs have no `pair` and are published as they are. `pair` is not part of the card's
+ID. In development, with no public folder, the bundle's file is served as it is, with both cards.
+
 Each card includes both monthly lines with workbook links and cell references, a headline, an Explorer path
 and an optional explanation reference. The ID hashes the displayed evidence and metadata before adding the
 badge and explanation. The explanation provider must check its own cutoff, prompt, model and evidence freshness.
@@ -154,6 +215,9 @@ The daily build writes `documents.json` in the same staged directory as the numb
 there are no STEO workbooks. GET and HEAD use `/api/forecasts/<version>/documents.json`. An older bundle may return 404.
 The Explorer availability probe still uses `index.json`. Document cards do not enable the Explorer.
 
+While a data series is off the site, EIA's group is left out of the published file, which then has `withheld`
+(see [the off switch](#permissions-and-the-off-switch)).
+
 The `new-documents/1` payload names the run day in `collected_on` and groups `publishers` in registry order.
 Each group includes `id`, `publisher`, `licence`, `credit` and `documents`. Each document has `title`, `url`,
 nullable `published_on` and nullable `summary`. Label EIA news summaries as AI-generated and render fields as
@@ -164,6 +228,47 @@ Eligibility uses the UTC retrieval date in the checked public catalog. A late co
 publication date. Same-day retries retain those documents. On a quiet new day the publisher array is empty.
 Multiple passages produce one card per document, with the highest snapshot ID winning within the day.
 There is no separate generation call. The nightly forecasts step records the count under `detail.documents`.
+
+## News
+
+`news.json` lists what official publishers put out (`scripts/daily/news.py`), by plain rules and no model. The nightly run writes it
+beside `documents.json`, from the archive and limited to what the public index holds of official publishers: those with
+`"official": true` in `sources.json`. An independent outlet such as Clean Energy Wire stays in the index, in search and in
+`documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
+(404), and then the pages show no news section. Home and the topic pages show the same list, which says that it covers every
+subject: items carry no topic yet.
+
+`{"format": "news/1", "built_at", "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
+`published_on` (the publisher's own date, never null), `class` and `collected_on` (UTC day the archive first held it, or the
+revised text). `new` is this night's news; `recent` the ten most recent other items, which the pages show when `new` is empty.
+
+| `class` | Meaning |
+|---|---|
+| `new` | Its publication day is that of the previous good night for its source, or later. |
+| `revised` | Its title, text or tables differ from a copy that an earlier good night served. Changed links or pictures do not count. |
+| `collected_late` | Anything else. Never in `new`. |
+
+- **Good night.** A run that served its index and a news list. A failed night moves nothing, so what it collected is news on
+  the next good one. A source that could not be read keeps its own older point until it is read again, so after a long outage
+  `new` can hold items that are weeks old, each with its date. A night that left a source out on purpose (paused) does move its point.
+  A text changed before any good night served the document is not `revised`: it is classed by its date.
+- **Files prepared late.** A file downloaded on a night that could not read it is news on the night that can.
+- **Days.** Publishers give a day, not a moment, so a document dated the (UTC) day of the previous night counts as new: that
+  night did not find it.
+- **No date.** A document whose publisher gives no date is left out: BLS and ONS series downloads, an Ofgem file with no date on its page or in its text (a replacement takes the date of the copy before it),
+  and the Bank of England Database, where the date is the day the collector found the values. So is one dated after the run.
+  They stay in `documents.json`.
+- **Backfill.** Old documents collected at once are `collected_late`. On the first night ever there is nothing to be new since,
+  so `new` is empty.
+- **Superseded editions.** The copy the ONS keeps of a bulletin it corrected is left out; the corrected bulletin is `revised`.
+
+Short-Term Energy Outlook files, which the archive names after the file (`nov26.pdf`), get a readable title
+(`scripts/sources/steo.py`). If the list cannot be built, the run is partial, the served list stays, and the next night takes
+over what this one would have listed (`news_failed` in the run's record).
+
+While a data series is off the site, EIA's items are left out of both lists of the published file, which then has `withheld`
+(see [the off switch](#permissions-and-the-off-switch)). The bundle keeps the whole list, and the nightly run compares with
+that one, so the filter never counts as a change.
 
 ## Latest changes
 
@@ -185,7 +290,7 @@ monthly investigation if GET /api/investigations says they are available (see "I
 the Explorer's investigation panel: the same notice that a new run uses a daily question, progress steps, and the
 server's own message when a request is refused, a run fails or the archive has no explanation.
 
-The nightly run prepares explanations for the first five cards (`scripts/daily/explanations.py`), just before the switch. Each is the investigation the button would start, kept in the API's run store as a shared answer and linked by its exact month, cutoff and two cells. One already saved with the same inputs is reused without a call. A refusal is kept for the button but not linked. A draft the assistant returned because a later call failed is stored as failed, never linked or listed, and tried again. A change that gives no usable answer is tried on three nights at most. An edition pays for at most five changes over all its nights (the cards can change as history arrives), kept in the spend file under `explained`; trying one of those again does not count twice.
+The nightly run prepares explanations for the first five cards the page shows, so the two oil prices count as one a year (`scripts/daily/explanations.py`), before the switch. Each is the investigation the button would start, kept in the API's run store as a shared answer and linked by its exact month, cutoff and two cells. One already saved with the same inputs is reused without a call. A refusal is kept for the button but not linked. A draft the assistant returned because a later call failed is stored as failed, never linked or listed, and tried again. A change that gives no usable answer is tried on three nights at most. An edition pays for at most five changes over all its nights (the cards can change as history arrives), kept in the spend file under `explained`; trying one of those again does not count twice.
 
 Preparation is off unless `RAG_DAILY_EXPLANATIONS` is `on`; the rest of the nightly run does not depend on it. On the server, `deploy/aws/site.sh explanations-on` (or `explanations-off`) sets it for the next run.
 
@@ -205,7 +310,7 @@ GET /api/sources adds three top-level fields alongside sources and last_run.
 | `latest_observation` | Most recent observed day in any served series (YYYY-MM-DD), or null. |
 | `observed_through` | Series codes mapped to their latest observed days. Missing series have no current observation in the index. |
 
-Use each series' date when labelling Henry Hub, Brent and weekly storage. A recent price
+Use each series' date when labelling Henry Hub, Brent, WTI and weekly storage. A recent price
 cannot establish how current storage is. Observations cover only periods beyond STEO
 history. Collection checkpoints and the last run's finish time are separate.
 
@@ -216,7 +321,7 @@ or the deployment does not serve STEO, the dates are null and the map is empty.
 
 ### Investigating an Explorer point
 
-The page asks `GET /api/investigations`, which answers `{"available": true}` while forecast files are published. During
+The page asks `GET /api/investigations`, which answers `{"available": true}` while forecast files are published, or false with a message while EIA's text is withheld. During
 the nightly run the web server answers for the stopped API with status 503 and `{"status": "paused", "message": ...}`,
 and the page shows that message where the button would be. Any other failure shows as an error.
 Opening the chart starts no research. A visitor chooses a change, or reveals outcomes and chooses an error.

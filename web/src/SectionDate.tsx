@@ -4,7 +4,7 @@ import { dayName } from "./chart/model";
 import { useFile, usePublication } from "./publication";
 
 /** A section's name in both files (SECTIONS in scripts/daily/sections.py). */
-type SectionName = "explorer" | "forecast_changes" | "new_documents" | "inflation";
+type SectionName = "explorer" | "forecast_changes" | "new_documents" | "news" | "inflation";
 
 // The publication's own dates, which a rollback brings back with the data.
 type ChangeDates = { format: string; changed: Record<string, string | null> };
@@ -35,8 +35,9 @@ function shownState({ state, checked_at, changed_at }: Run, changed: string | nu
   return state;
 }
 
-/** `built` is the date of the section's own file, for a publication from before there were change dates. */
-export function SectionDate({ section, built = null }: { section: SectionName; built?: string | null }) {
+/** `built` is the date of the section's own file, for a publication from before there were change dates. `hidden` says
+ * that the last change may be one the page leaves out (permitted.py): then it names only the checks. */
+export function SectionDate({ section, built = null, hidden = false }: { section: SectionName; built?: string | null; hidden?: boolean }) {
   const publication = usePublication();
   const dates = useFile<ChangeDates>(publication.load, "sections.json");
   const status = useFile<Status>(publication.status, "status.json");
@@ -45,9 +46,10 @@ export function SectionDate({ section, built = null }: { section: SectionName; b
   if (!settled) return <p className="section-date" aria-hidden="true">&nbsp;</p>;
   const changed = dates.data?.changed?.[section] ?? built;
   const run = status.data?.sections?.[section];
-  const [label, note] = (run && STATES[shownState(run, changed)]) ?? [];
+  const state = run && shownState(run, changed);
+  const [label, note] = (state && !(hidden && state === "updated") && STATES[state]) || [];
   const facts = [
-    changed && `Last change ${dayName(changed.slice(0, 10))}`,
+    changed && !hidden && `Last change ${dayName(changed.slice(0, 10))}`,
     run?.checked_at && `Last checked ${dayName(run.checked_at.slice(0, 10))}, ${run.checked_at.slice(11, 16)} UTC`,
   ].filter(Boolean).join(" · ");
   return (

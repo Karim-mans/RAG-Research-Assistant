@@ -1,0 +1,24 @@
+/* The replay's own parts, in the tokens of docs/design-system.md; the chart and selects are the Explorer's. */
+.ledger .replay-title { margin: 24px 0 12px; font-size: 20px; font-weight: 600; }
+.replay-buttons { display: flex; gap: 8px; }
+.replay-buttons button, .replay-end button {
+  min-width: 120px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--forecast); border-radius: 2px;
+  background: var(--panel); color: var(--forecast); font-weight: 600;
+}
+.replay-buttons button[aria-disabled="true"] { border-color: var(--rule); color: var(--soft); cursor: default; }
+/* Three equal buttons, so that "Play" turning into "Play again" moves none of them. */
+@media (max-width: 600px) { .replay-buttons button { flex: 1 1 0; min-width: 0; padding-inline: 8px; } }
+.replay-step { margin: 16px 0; padding: 16px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
+.replay-step p { margin: 0 0 8px; max-width: 68ch; }
+.replay-step [role="status"] { font-size: 17px; font-variant-numeric: tabular-nums; }
+.replay-step .source { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+.replay-step a, .replay-steps a { color: var(--forecast); text-underline-offset: 3px; }
+.replay-step .source a { padding-block: 12px; } /* a 44 px target without stretching its line */
+.replay-step .step-links, .replay-steps .step-links { display: flex; flex-wrap: wrap; gap: 0 24px; margin: 0; }
+.step-links a { display: inline-flex; align-items: center; min-height: 44px; }
+.replay-end { margin: 16px 0; }
+.replay-end p { margin: 12px 0 0; max-width: 68ch; }
+.replay-steps { margin: 0; padding-left: 24px; font-variant-numeric: tabular-nums; }
+.replay-steps li { padding: 12px 0 4px; border-top: 1px solid var(--rule); }
+.replay-steps p { margin: 0 0 4px; max-width: 68ch; }
+.replay-note { margin: 16px 0 0; max-width: 68ch; font-size: 14px; color: var(--soft); }

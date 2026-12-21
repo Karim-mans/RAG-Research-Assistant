@@ -19,7 +19,7 @@ from scripts.retrieval.refs import passage_ref
 from tests.offline_search import PretendReranker, tiny_index
 from tests import test_forecast_files
 
-HENRY_HUB = SERIES[0]
+HENRY_HUB, WTI, STORAGE = (next(s for s in SERIES if s.code == code) for code in ("NGHHUUS", "WTIPUUS", "NGWGPUS"))
 
 
 def page(snapshot, month, page_number, body, *, kind="pdf_text", url=None):
@@ -193,7 +193,6 @@ class ReportSearchTests(unittest.TestCase):
         self.assertEqual(reranker.calls[0]["query"], SELECTION[HENRY_HUB.code].query)
 
     def test_chart_text_and_other_inventories_are_not_words_about_gas_storage(self):
-        storage = SERIES[4]
         keywords, collection = self.index([
             page(10, "2026-01", 25, "-35\n\n-25\n\n-15\n\n5\n\n15 net storage builds\n\nnet storage withdrawals\n\n"
                                     "2021 2022 2023 2024 2025"),
@@ -205,7 +204,7 @@ class ReportSearchTests(unittest.TestCase):
             page(10, "2026-01", 9, "This October, U.S. inventories ended the month 4% above the five-year average. "
                                    "Natural gas production grew.")])
         reranker = PretendReranker()
-        shown = ReportSearch(keywords, collection, reranker)(storage, [10])
+        shown = ReportSearch(keywords, collection, reranker)(STORAGE, [10])
         self.assertEqual(sorted(reranker.calls[0]["passages"]), ["P10.page-12.1", "P10.page-9.1"])
         self.assertEqual(sorted(shown), ["P10.page-12.1", "P10.page-9.1"])
 
@@ -222,6 +221,22 @@ class ReportSearchTests(unittest.TestCase):
             page(10, "2026-01", 11, "Residential electricity prices rise by about the same as the expected rate of inflation.")])
         shown = ReportSearch(keywords, collection, PretendReranker())(ECONOMY[0], [10])
         self.assertEqual(list(shown), ["P10.page-16.1"])
+
+    def test_wti_is_found_by_its_own_name_and_not_by_crude_oil_prices_or_a_table_note(self):
+        keywords, collection = self.index([
+            page(10, "2026-01", 3, "WTI prices average $62 per barrel in our forecast, down from $70 per barrel."),
+            # The report's lines break inside the name.
+            page(10, "2026-01", 4, "We expect the West\nTexas Intermediate price to fall next year."),
+            page(10, "2026-01", 5, "We expect crude oil prices to fall. The Brent crude oil price averages $74 per barrel."),
+            page(10, "2026-01", 6, "Operators drill fewer wells in the Permian, where most WTI is produced."),
+            page(10, "2026-01", 36, "WTI and Brent crude oil spot prices, the Mt. Belvieu propane spot price, and the Henry "
+                                    "Hub natural gas spot price are from Refinitiv."),
+            page(10, "2026-01", 60, "EIA defines surplus capacity as production brought online within 30 days. WTI Front "
+                                    "Month Futures Price ($ per barrel) 69.95 71.21.")])
+        reranker = PretendReranker()
+        shown = ReportSearch(keywords, collection, reranker)(WTI, [10])
+        self.assertEqual(sorted(reranker.calls[0]["passages"]), ["P10.page-3.1", "P10.page-4.1"])
+        self.assertEqual(sorted(shown), ["P10.page-3.1", "P10.page-4.1"])
 
     def test_with_nothing_about_the_series_it_shows_nothing_and_ranks_nothing(self):
         keywords, collection = self.index([page(10, "2026-01", 5, "Gasoline prices fall as crude oil prices decline."),
@@ -269,7 +284,7 @@ class CommandTests(unittest.TestCase):
     def test_without_paid_it_prints_the_estimate_and_searches_nothing(self):
         with mock.patch("scripts.forecasts.passages.index_search", side_effect=AssertionError("searched")):
             printed = self.command()
-        self.assertIn("12 searches to make (2 editions with a report, 6 series), at most about $0.03 (estimate)", printed)
+        self.assertIn("14 searches to make (2 editions with a report, 7 series), at most about $0.04 (estimate)", printed)
         self.assertFalse(self.cache.exists())
 
     def test_the_price_index_is_searched_only_when_named(self):
@@ -291,9 +306,9 @@ class CommandTests(unittest.TestCase):
             search = FakeSearch(catalog)
             with mock.patch("scripts.forecasts.passages.index_search", return_value=search):
                 self.command("--paid")
-        self.assertEqual(len(search.calls), 12)
+        self.assertEqual(len(search.calls), 14)
         cache = json.loads(self.cache.read_text())
-        self.assertEqual(len(cache["entries"]), 18)  # March, without a report in the index, keeps none for now
+        self.assertEqual(len(cache["entries"]), 21)  # March, without a report in the index, keeps none for now
         with mock.patch("scripts.forecasts.passages.index_search", side_effect=AssertionError("searched")):
             printed = self.command("--paid")
         self.assertIn("No searches to make", printed)

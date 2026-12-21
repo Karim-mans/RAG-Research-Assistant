@@ -5,7 +5,7 @@ import { useInvestigations, type Investigations } from "../forecast/investigatio
 import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Value, YearlyChange } from "../forecast/types";
 import { SectionDate } from "../SectionDate";
-import { NotPublished, useFile, usePublication } from "../publication";
+import { useFeed } from "../publication";
 import { Explanation } from "./Explanation";
 import "./latest.css";
 
@@ -19,21 +19,17 @@ type Investigation = Pick<YearlyChange, "from_edition" | "to_edition"> & {
 export type Card = YearlyChange & {
   id: string; headline: string; released_on: string; unit: string; new_today: boolean;
   yearly_rule?: "mean" | "sum" | "december";
+  /** The series this card shares its place with, and that one's own move in the same year. */
+  pair?: { series_id: string; percent: number; headline: string };
   chart: [Line, Line]; explorer: string; explanation_ref: string | null; investigation?: Investigation | null;
 };
 /** `withheld` names the series whose cards were left out because the series was taken off the site. */
 type Cards = { built_at: string; cards: Card[]; withheld?: string[] };
 type Document = { title: string; published_on: string | null; url: string; summary: string | null };
-type Documents = { collected_on: string; publishers: {
+/** `withheld` names the publishers whose documents were left out for the same reason. */
+type Documents = { withheld?: string[]; collected_on: string; publishers: {
   id: string; publisher: string; credit: string; documents: Document[];
 }[] };
-
-function useFeed<T extends object>(name: string, format: string, list: keyof T, date: keyof T): { data: T } | "loading" | "missing" | "failed" {
-  const { data, error } = useFile<T & { format?: string }>(usePublication().load, name);
-  if (error) return error instanceof NotPublished ? "missing" : "failed";
-  if (data === undefined) return "loading";
-  return data?.format === format && Array.isArray(data[list]) && typeof data[date] === "string" ? { data } : "failed";
-}
 
 /** The number cards, biggest change first. Home shows the first few of the same feed. */
 export const useCards = () => useFeed<Cards>("cards.json", "steo-cards/1", "cards", "built_at");
@@ -58,6 +54,11 @@ export function Split({ card }: { card: Card }) {
   if (shown.length < 2) return null;
   const line = shown.map(part => `${PARTS[part.kind]} ${part.sign}${part.size}`).join(", ");
   return <p className="chart-caption">{line[0].toUpperCase() + line.slice(1)}</p>;
+}
+
+/** The move of the series that shares the card's place: Brent and WTI take one place a year. */
+export function Pair({ card }: { card: Card }) {
+  return card.pair ? <p className="chart-caption">In the same outlook: {card.pair.headline}.</p> : null;
 }
 
 /** The card's year in its two editions, with one of them in focus: by default the newer, the older drawn behind it. */
@@ -96,6 +97,7 @@ export function Move({ card, investigations, fresh }: { card: Card; investigatio
         {units.priceUnit && <small>{units.priceUnit}</small>}
       </div>
       <Split card={card} />
+      <Pair card={card} />
       <CardChart card={card} point={point} onSelect={select} />
       <p className="chart-caption">{caption(card)}</p>
       <ul className="chart-key">
@@ -149,8 +151,10 @@ export function LatestPage() {
             {docs.data.publishers.length > 0 && docs.data.collected_on === today &&
               <p className="stamp"><strong>New today</strong></p>}
             {/* The list is one night's arrivals, so the date of an empty one is not that of a change. */}
-            <SectionDate section="new_documents" built={docs.data.publishers.length ? docs.data.collected_on : null} />
-            {!docs.data.publishers.length && <p>No new documents in this run.</p>}
+            <SectionDate section="new_documents" built={docs.data.publishers.length ? docs.data.collected_on : null}
+              hidden={Boolean(docs.data.withheld) && !docs.data.publishers.length} />
+            {docs.data.withheld && <p role="status">New documents from {docs.data.withheld.join(", ")} are not shown on this site at present.</p>}
+            {!docs.data.publishers.length && !docs.data.withheld && <p>No new documents in this run.</p>}
             {docs.data.publishers.map(group => (
               <section className="document-publisher" key={group.id}>
                 <h3>{group.publisher}</h3>

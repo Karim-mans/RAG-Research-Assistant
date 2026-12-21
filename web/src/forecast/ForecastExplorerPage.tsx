@@ -1,4 +1,4 @@
-// The Forecast Explorer: one of the six STEO series as the selected edition gives it, history and forecast, with other
+// The Forecast Explorer: one of the tracked STEO series as the selected edition gives it, history and forecast, with other
 // editions' forecasts drawn behind it on request. Everything comes from the ready-made forecast files
 // (docs/forecast-files.md). Only an explicit investigation or follow-up can start research.
 import { useEffect, useState } from "react";
@@ -19,6 +19,7 @@ import { DataStamp, RevealNote } from "./Notes";
 import { isOff, notShown, useNotices } from "./notices";
 import { PointDetails } from "./PointDetails";
 import { ViewLink } from "./ViewLink";
+import { replayLink } from "../replay/replay";
 import { YearlyFigures } from "./YearlyFigures";
 import type { ForecastIndex, ForecastSeriesFile } from "./types";
 import "../chart/chart.css";
@@ -64,6 +65,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
   function pick(point: string) {
     if (view) setView({ ...view, point, outcome: null });
   }
+  const replay = file && replayLink(file, selected);
   const changes = file?.changes.filter(c => c.to_edition === view?.edition && c.from_edition === previous &&
     c.period >= range.from && c.period <= range.through) ?? [];
   const outcomes = file && revealed ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
@@ -73,7 +75,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
       <header className="band">
         <h1>Forecast Explorer</h1>
         <p>
-          How the EIA’s Short-Term Energy Outlook saw six energy series, edition by edition: what each edition recorded
+          How the EIA’s Short-Term Energy Outlook saw seven energy series, edition by edition: what each edition recorded
           as history, what it forecast, and how its forecasts compare with earlier ones.
         </p>
       </header>
@@ -143,7 +145,12 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                     ...(revealed && file.latest_observations.length > 0 ? ["observed" as const] : []), "edition-marker",
                   ]}
                 />
-                {address && <ViewLink key={address} address={address} />}
+                {address && <ViewLink address={address} />}
+                {replay && (
+                  <a className="open-replay" href={replay.href}>
+                    Replay {replay.month ? `the forecast for ${monthName(replay.month)}` : "one month’s forecast"}, edition by edition
+                  </a>
+                )}
                 <label className="toggle">
                   <input type="checkbox" checked={revealed} onChange={e => setView({ ...view, revealed: e.target.checked, first: false })} />
                   Reveal what happened
