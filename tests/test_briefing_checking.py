@@ -180,6 +180,15 @@ class CodeCheckTest(unittest.TestCase):
                          ["the unit % is not in the claims or figures it names",
                           "the name Ofgem is not in the claims or figures it names"])
 
+    def test_a_month_is_its_name_not_a_word_that_starts_like_it(self):
+        support = checking.plain("Output declined 5% in the market, which may fall in July, EIA said.")
+        for text in ("Output declined 5% in December.", "Output declined 5% in March.", "EIA said in May."):
+            with self.subTest(text):
+                self.assertEqual(checking.code_problems(text, support)[-1:],
+                                 [f"the date {text.split()[-1].rstrip('.')} is not in the claims or figures it names"])
+        self.assertEqual(checking.code_problems("Junior output declined 5% in Jul.", support),
+                         ["the name Junior is not in the claims or figures it names"])  # a name, not June
+
     def test_a_number_inside_another_does_not_count(self):
         self.assertEqual(self.problems("Henry Hub was $3.9."),
                          ["the number 3.9 is not in the claims or figures it names"])

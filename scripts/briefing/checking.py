@@ -31,7 +31,7 @@ import re
 from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.utils.citations import comparable, contains
 
-from .screening import AS_DATA, answer_json, for_model, model_input
+from .screening import AS_DATA, answered_list, for_model, model_input
 from .writing import sentence_problem
 
 SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
@@ -88,7 +88,10 @@ UNITS = {"%": r"%", "cents": r"\bcents?\b", "pence": r"\bpence\b|\d ?p\b", "Bcf"
          "trillion": r"\btrillion\b"}
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December")
-_MONTH = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)[a-z]*\.?(?=\W|$)")
+ABBREVIATIONS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept?", "Oct", "Nov", "Dec")
+# A month as a sentence writes it: its whole name or its abbreviation, in capitals, so "market", "declined" and the
+# verb "may" are no month.
+_MONTH = re.compile(rf"\b(?:{'|'.join(MONTHS)}|{'|'.join(ABBREVIATIONS)})\b")
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 # A capitalised word: a place, a publisher, a series or a person.
 _NAME = re.compile(r"\b[A-Z][A-Za-z&-]*(?:'s)?")
@@ -96,6 +99,11 @@ _NAME = re.compile(r"\b[A-Z][A-Za-z&-]*(?:'s)?")
 OPENERS = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "in", "on", "at", "by", "for", "from",
            "with", "after", "before", "over", "under", "and", "but", "as", "while", "meanwhile", "also", "still",
            "prices", "price", "there", "both", "each", "all", "most", "some"}
+
+
+def is_claim(entry):
+    """A claim as the writer received it has a statement; a figure has only its text."""
+    return "statement" in entry
 
 
 def plain(text):
@@ -110,14 +118,19 @@ def support_text(rests_on, given):
     for each in rests_on:
         entry = given[each]
         parts += [entry["statement"], *(source["title"] or "" for source in entry.get("sources") or ())] \
-            if "statement" in entry else [entry["text"]]
+            if is_claim(entry) else [entry["text"]]
     return plain(" \n ".join(parts))
+
+
+def month_of(written):
+    """The month a matched name or abbreviation stands for ("Sept" is September)."""
+    return next(month for month in MONTHS if month.startswith(written[:3]))
 
 
 def has_month(month, support):
     """True when the support names the month, in words or in an ISO date (2026-12-12 is December)."""
     number = MONTHS.index(month) + 1
-    return (re.search(rf"\b{month[:3]}", support, re.I) is not None
+    return (any(month_of(found.group()) == month for found in _MONTH.finditer(support))
             or re.search(rf"\b\d{{4}}-{number:02d}\b", support) is not None)
 
 
@@ -133,14 +146,14 @@ def code_problems(text, support):
     for unit, pattern in UNITS.items():
         if re.search(pattern, measured) and not re.search(pattern, held):
             problems.append(f"the unit {unit} is not in the claims or figures it names")
-    months = {next(m for m in MONTHS if m.startswith(found.group(1)[:3])) for found in _MONTH.finditer(sentence)}
+    months = {month_of(found.group()) for found in _MONTH.finditer(sentence)}
     for month in sorted(months, key=MONTHS.index):
         if not has_month(month, support):
             problems.append(f"the date {month} is not in the claims or figures it names")
     lowered = support.lower()
     for found in _NAME.finditer(sentence):
         word = found.group().removesuffix("'s")
-        if word.rstrip(".") in MONTHS or _MONTH.fullmatch(word) or word.lower() in OPENERS and found.start() == 0:
+        if _MONTH.fullmatch(word) or word.lower() in OPENERS and found.start() == 0:
             continue
         if not contains(lowered, word.lower()):
             kind = "day" if word in WEEKDAYS else "name"
@@ -155,16 +168,13 @@ def checker_input(sentences, given):
     """What the check call is sent: the item's numbered sentences and the claims and figures they name."""
     named = list(dict.fromkeys(each for sentence in sentences for each in sentence["rests_on"]))
     return {"sentences": [{"number": n, "text": s["text"], "rests_on": s["rests_on"]} for n, s in enumerate(sentences, 1)],
-            "claims": [given[each] for each in named if "statement" in given[each]],
-            "figures": [given[each] for each in named if "statement" not in given[each]]}
+            "claims": [given[each] for each in named if is_claim(given[each])],
+            "figures": [given[each] for each in named if not is_claim(given[each])]}
 
 
 def answered_verdicts(raw):
     """The list of verdicts in a raw check answer; anything else raises ValueError."""
-    answer = answer_json(raw).get("sentences")
-    if not isinstance(answer, list):
-        raise ValueError(f"The check answer has no list of sentences: {raw[:200]!r}")
-    return answer
+    return answered_list(raw, "sentences", "check")
 
 
 def verdicts_of(raw, count):
@@ -177,9 +187,9 @@ def verdicts_of(raw, count):
     by_number = {each.get("number"): each for each in answer if isinstance(each, dict)}
     verdicts = []
     for number in range(1, count + 1):
-        given = by_number.get(number) or {}
-        verdict = given.get("verdict")
-        reason = str(given.get("reason") or "")
+        answered = by_number.get(number) or {}
+        verdict = answered.get("verdict")
+        reason = str(answered.get("reason") or "")
         if verdict not in (SUPPORTED, NOT_SUPPORTED):
             verdict, reason = NOT_SUPPORTED, f"no readable verdict for sentence {number}"
         verdicts.append({"verdict": verdict, "reason": reason})
@@ -194,8 +204,8 @@ def checked_version(label, sentences, given, check_call, versions):
     its code problems and its verdict, and whether the version passed. The model is asked only when every sentence
     passed code. The version is on record before the call, so one the money stops still shows its sentences."""
     shown = [{"text": s["text"], "rests_on": s["rests_on"],
-              "claims": {each: given[each]["statement"] for each in s["rests_on"] if "statement" in given[each]},
-              "figures": {each: given[each]["text"] for each in s["rests_on"] if "statement" not in given[each]},
+              "claims": {each: given[each]["statement"] for each in s["rests_on"] if is_claim(given[each])},
+              "figures": {each: given[each]["text"] for each in s["rests_on"] if not is_claim(given[each])},
               "code": code_problems(s["text"], support_text(s["rests_on"], given))} for s in sentences]
     version = {"version": label, "sentences": shown, "passed": False}
     versions.append(version)
@@ -220,10 +230,7 @@ def checked_version(label, sentences, given, check_call, versions):
 
 def answered_repair(raw):
     """The list of sentences in a raw repair answer; anything else raises ValueError."""
-    answer = answer_json(raw).get("sentences")
-    if not isinstance(answer, list):
-        raise ValueError(f"The repair answer has no list of sentences: {raw[:200]!r}")
-    return answer
+    return answered_list(raw, "sentences", "repair")
 
 
 def repaired(sentences, given, reasons, repair_call):
@@ -231,8 +238,8 @@ def repaired(sentences, given, reasons, repair_call):
     from and the reasons it failed; its sentences are held to the same rules as the writer's (writing.py)."""
     payload = for_model({"sentences": [{"number": n, "text": s["text"], "rests_on": s["rests_on"]}
                                        for n, s in enumerate(sentences, 1)],
-                         "claims": [entry for entry in given.values() if "statement" in entry],
-                         "figures": [entry for entry in given.values() if "statement" not in entry],
+                         "claims": [entry for entry in given.values() if is_claim(entry)],
+                         "figures": [entry for entry in given.values() if not is_claim(entry)],
                          "failed_because": reasons})
     if payload is None:
         return [], {"skipped": "screened out"}

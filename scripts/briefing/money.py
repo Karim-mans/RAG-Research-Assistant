@@ -3,7 +3,7 @@
 A night is one run version: a night run again after a kill or a failure shares its record
 (data/briefings/spend/<run version>.json) and so cannot spend the cap twice.
 
-Each paid step (the picking call, one question's research, the writing call) is planned at the most it can cost and
+Each paid step (the picking call, one question's research, the writing call, each check or repair call) is planned at the most it can cost and
 written to the record, fsynced, before it starts; once it ends its cost replaces that most. A step that never ended (a
 kill) keeps counting at its most. The night's total is what ended steps cost plus what unended ones planned.
 
@@ -12,7 +12,8 @@ The money is split into shares, one per stage, that the stages cannot take from 
     picking   $0.008   the one picking call
     research  $0.060   the questions, one at a time
     writing   $0.012   the one writing call
-    checking  $0.020   checking and repairing each sentence (later work; its share is never spent on anything else)
+    checking  $0.020   one check per item, its one repair and the repaired item's check (never spent on anything else;
+                       an item whose check or repair no longer fits is dropped, never kept unchecked)
 
 Writing's and checking's shares are set aside before anything is spent, so no picking or research can use them. A
 question is planned at the most a Research Assistant answer can cost,

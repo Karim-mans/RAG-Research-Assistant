@@ -12,13 +12,13 @@ figures it rests on. Code then rejects:
 - a sentence that names any id that was not given for its own item.
 
 An item left with no sentence is dropped. Whether each kept sentence says only what its claims say is checked after
-this (later work: code checks of numbers, units, dates, places and names, then one model check per item, with one
+this (checking.py: code checks of numbers, units, dates, places and names, then one model check per item, with one
 repair before an item is dropped).
 """
 
 from hashlib import sha256
 
-from .screening import AS_DATA, answer_json, for_model, model_input
+from .screening import AS_DATA, answered_list, for_model, model_input
 
 INSTRUCTIONS = f"""You write tonight's energy briefing. The input JSON gives developments, each with claims (statements
 already checked against quoted sources) and figures (values read from the publishers' data, or worked out by code).
@@ -97,10 +97,7 @@ def checked_items(answer, payload):
 
 def answered_items(raw):
     """The list of items in a raw answer; anything else raises ValueError."""
-    answer = answer_json(raw).get("items")
-    if not isinstance(answer, list):
-        raise ValueError(f"The writing answer has no list of items: {raw[:200]!r}")
-    return answer
+    return answered_list(raw, "items", "writing")
 
 
 def write(picks, research, figure_texts, model):

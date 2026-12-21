@@ -55,3 +55,11 @@ def answer_json(raw):
     if not isinstance(answer, dict):
         raise ValueError(f"The answer is not a JSON object: {str(raw)[:200]!r}")
     return answer
+
+
+def answered_list(raw, key, call):
+    """The list under `key` in a model's JSON answer; anything else raises ValueError with what was seen."""
+    answer = answer_json(raw).get(key)
+    if not isinstance(answer, list):
+        raise ValueError(f"The {call} answer has no list of {key}: {raw[:200]!r}")
+    return answer
