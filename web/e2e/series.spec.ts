@@ -101,7 +101,7 @@ test("the Inflation page opens from the Economy menu, and its forecasts can be t
   const menu = page.getByRole("button", { name: "Menu" });
   if (await menu.isVisible()) await menu.click();
   await page.getByRole("button", { name: "Economy" }).click();
-  await page.getByRole("link", { name: "Inflation" }).click();
+  await page.getByRole("link", { name: "Inflation", exact: true }).click();
   await expect(page).toHaveURL(/\/inflation$/);
   await expect(chart(page, /UK inflation/)).toBeVisible();
   await expect(page.getByRole("img", { name: /^Forecast for Q4 2026: average 2\.4%/ })).toBeVisible();
