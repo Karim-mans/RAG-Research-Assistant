@@ -180,6 +180,14 @@ class CodeCheckTest(unittest.TestCase):
                          ["the unit % is not in the claims or figures it names",
                           "the name Ofgem is not in the claims or figures it names"])
 
+    def test_a_figure_only_in_a_quoted_documents_title_is_not_support(self):
+        claim = {"statement": "Storage fell by 80 Bcf.", "citations": [],
+                 "sources": [{"title": "Storage fell 95 Bcf in Texas"}]}
+        support = checking.support_text(["claim-1-1"], {"claim-1-1": claim})
+        self.assertEqual(checking.code_problems("Storage fell by 95 Bcf in Texas.", support),
+                         ["the number 95 is not in the claims or figures it names",
+                          "the name Texas is not in the claims or figures it names"])
+
     def test_a_month_is_its_name_not_a_word_that_starts_like_it(self):
         support = checking.plain("Output declined 5% in the market, which may fall in July, EIA said.")
         for text in ("Output declined 5% in December.", "Output declined 5% in March.", "EIA said in May."):

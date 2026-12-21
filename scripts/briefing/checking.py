@@ -113,12 +113,10 @@ def plain(text):
 
 
 def support_text(rests_on, given):
-    """What a sentence may draw on: the claims' statements and the titles they quote, and the figures' texts."""
-    parts = []
-    for each in rests_on:
-        entry = given[each]
-        parts += [entry["statement"], *(source["title"] or "" for source in entry.get("sources") or ())] \
-            if is_claim(entry) else [entry["text"]]
+    """What a sentence may draw on: the claims' statements and the figures' texts. Not the titles of the documents a
+    claim quotes, though the writer saw them: a figure or name in a title is not a claim, and the check holds a
+    sentence to its claims."""
+    parts = [given[each]["statement"] if is_claim(given[each]) else given[each]["text"] for each in rests_on]
     return plain(" \n ".join(parts))
 
 
