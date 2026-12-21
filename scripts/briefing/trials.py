@@ -93,7 +93,7 @@ def one_trial(store, name, *, root, archive):
 
 def unreadable(name, draft, error):
     day = draft.get("day") if isinstance(draft, dict) else None
-    return {"night": name, "day": day if isinstance(day, str) else name[6:14], "state": "unreadable",
+    return {"night": name, "day": day if isinstance(day, str) else f"{name[6:10]}-{name[10:12]}-{name[12:14]}", "state": "unreadable",
             "failed_in": None, "error": f"The draft could not be read: {error!r}", "publishing": None,
             "published": False, "considered": considered({}), "picked": [], "dropped": [], "cost": None,
             "briefing": None, "mark": None}

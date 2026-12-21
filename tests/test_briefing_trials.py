@@ -217,7 +217,7 @@ class TrialsOfTheStoreTest(unittest.TestCase):
             ("daily-20261216T033000Z", "unreadable"), ("daily-20261215T033000Z", "nothing_picked"),
             ("daily-20261214T033000Z", "unreadable")])
         self.assertEqual((shown[1]["briefing"], shown[1]["considered"]["documents"]), (None, []))
-        self.assertEqual(shown[2]["day"], "20261214")
+        self.assertEqual(shown[2]["day"], "2026-12-14")
 
     def test_everything_set_aside_after_the_list_is_named_with_its_stage_and_reason(self):
         draft = {"picking": {"rejected": [{"id": "pick-4", "reason": "names nothing new tonight"}],

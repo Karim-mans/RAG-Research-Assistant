@@ -220,8 +220,9 @@ def listed(record):
 
 
 def write_public(root, public):
-    """Write the public copy from the store, every published briefing. Each file is replaced in one step, the list after the briefings it names and before those it no longer names are deleted, so a
-    page never finds a listed briefing missing. The caller holds the publish lock."""
+    """Write the public copy from the store, every published briefing. Each file is replaced in one step, the list
+    after the briefings it names and before those it no longer names are deleted, so a page never finds a listed
+    briefing missing. The caller holds the publish lock."""
     briefings = stored(root)
     for each in skipped(root):
         logger.warning("Published briefing %s left out of the public copy: %s.", each["file"], each["problem"])
