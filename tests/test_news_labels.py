@@ -25,11 +25,13 @@ class TopicTest(unittest.TestCase):
             "Power plants burned more natural gas in June": ["gas", "electricity"],
             "Electricity demand set a record": ["electricity"],
             "Two reactors return to service": ["electricity"],
-            "Wind and solar output grew": ["electricity", "renewables"],
+            "Wind and solar output grew": ["renewables"],
+            "Solar generation passed coal": ["electricity", "renewables"],
             "Coal exports fell": [],
             "Power consumption will hit a record": ["electricity"],
             "Data centers raise electrical load": ["electricity"],
-            "Hydro output fell in the drought": ["electricity", "renewables"],
+            "Hydro output fell in the drought": ["renewables"],
+            "Hydroelectricity met a third of demand": ["renewables"],
         }.items():
             with self.subTest(title):
                 self.assertEqual(topics("eia_news", title), expected)
@@ -49,6 +51,35 @@ class TopicTest(unittest.TestCase):
         }.items():
             with self.subTest(title):
                 self.assertEqual(topics("desnz", title), expected)
+
+    def test_a_renewable_source_is_electricity_only_when_the_item_is_about_electricity_itself(self):
+        for title, expected in {
+            "Offshore wind farm approved": ["renewables"],
+            "Rooftop solar for new builds": ["renewables"],
+            "Solar and wind generated a record share of U.S. electricity": ["electricity", "renewables"],
+            "Distributed solar generating capacity grew": ["electricity", "renewables"],
+            "Solar farm to connect to the grid": ["electricity", "renewables"],
+            "A generation of young people will get clean energy jobs": [],
+            "Next generation nuclear project endorsed": ["electricity"],
+        }.items():
+            with self.subTest(title):
+                self.assertEqual(topics("desnz", title), expected)
+
+    def test_great_british_energy_is_renewables(self):
+        self.assertEqual(topics("desnz", "Great British Energy board appointed"), ["renewables"])
+        self.assertEqual(topics("desnz", "Great British Energy puts solar panels on schools"), ["renewables"])
+        self.assertEqual(region("desnz", "Great British Energy board appointed"), "uk")
+
+    def test_fusion_and_electric_cars_are_no_topic(self):
+        for title in ("Britain to lead the nuclear fusion race", "UK and US fusion energy partnership",
+                      "Hybrid vehicle sales rose as electric and plug-in vehicle shares stayed flat",
+                      "Hybrid sales rise while battery electric sales fall", "EV sales passed a million",
+                      "Grants for electric cars extended"):
+            with self.subTest(title):
+                self.assertEqual(topics("eia_news", title), [])
+        opening = "A fifth of new vehicles sold were hybrid electric, battery electric, or plug-in hybrid electric vehicles."
+        self.assertEqual(topics("eia_news", "Vehicle sales shifted", opening), [])
+        self.assertEqual(topics("eia_news", "Electric bills rose"), ["electricity"])
 
     def test_the_opening_words_decide_only_when_the_title_names_no_topic(self):
         text = "Output of crude oil and natural gas rose."

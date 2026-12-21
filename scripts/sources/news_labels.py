@@ -9,13 +9,18 @@ An item has any of four topics, or none (then it is listed on Home only), and on
    global. Between the US and the UK the publisher's own country wins. The opening words are read the same way when the
    title names no place; with none there either, the region is the publisher's own country.
 
-Coal, hydrogen and "clean energy" in general are no topic. Nuclear power and coal-fired power are electricity.
+Coal, hydrogen, nuclear fusion, electric and hybrid cars, and "clean energy" in general are no topic. Wind, solar, hydro
+and the other renewable sources are renewables, and electricity only when the item is about electricity itself: its
+generation, grid, prices or storage. So "Wind farm approved" is renewables and "Solar generation passed coal" both.
+Nuclear power and coal-fired power are electricity. Great British Energy, the UK's publicly owned clean power company,
+is renewables.
 """
 
 import re
 
 # Whether the news file carries the labels, and so whether the pages show them and pick a topic's own items. Off until
-# they have been checked by hand on 50 real items (evals/news_labels/).
+# they have been checked by hand on 50 real items and, after the fixes that check led to, on a recheck of 20
+# (evals/news_labels/).
 SHOW_LABELS = False
 
 TOPICS = ("oil", "gas", "electricity", "renewables")
@@ -37,9 +42,15 @@ NOTE_ABOUT_THE_ARTICLE = re.compile(r"(the|this)?\s*(TIE|article)\b.*\b(updated|
 # Every edition of the outlook has a chapter on each topic, which its title does not say.
 COVERS = {"eia_steo": TOPICS}
 
-# Names that hold another topic's word, and the word each one is read as.
+# Names that hold another topic's word, and the word each one is read as. Electric cars are sold to drivers and fusion
+# makes no power yet, so neither is news about electricity.
 READ_AS = [(re.compile(rf"\b({names})\b", re.I), word) for names, word in (
     (r"greenhouse gas(es)?|nuclear decommissioning authority|national grid|heat batter(y|ies)|wind[- ]?down", ""),
+    (r"(nuclear )?fusion( energy| power)?|EVs?|(hybrid|battery|plug-in)( hybrid)?[- ]electric( vehicles?| cars?| sales)?"
+     r"|(electric|hybrid|plug-in)( and plug-in| or hybrid)?( hybrid)? (vehicles?|cars?|vans?|trucks?|buses)"
+     r"|hybrid( vehicle| car)? sales|hybrids", ""),
+    (r"(a|the|next|new|younger|future) generations? of|next[- ]generation|future generations", ""),
+    (r"Great British Energy", "renewables"),
     (r"biodiesel|renewable diesel|ethanol|sustainable aviation fuel|biomass", "biofuel"),
     (r"(natural|hydrocarbon) gas( plant)? liquids|liquefied petroleum gas(es)?", "petroleum"))]
 WORDS = {
@@ -49,8 +60,8 @@ WORDS = {
     "electricity": r"electric|electrical|electricity|electrify"
                    r"|power (plants?|stations?|grid|sector|generat\w+|prices?|demand|consumption|supply|markets?|cable)"
                    r"|(coal|gas)-fired|nuclear|reactors?|grid|pylons?|batter(y|ies)|price cap|cap rates"
-                   r"|solar|wind|hydro|hydropower|hydroelectric",
-    "renewables": r"renewables?|solar|wind|hydro|hydropower|hydroelectric|geothermal|tidal|biofuels?",
+                   r"|generation|generating|generators?",
+    "renewables": r"renewables?|solar|wind|hydro|hydropower|hydroelectric(ity)?|geothermal|tidal|biofuels?",
 }
 
 # Places, as capitalised names: "us" is a word and "US" a country.
