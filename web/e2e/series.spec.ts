@@ -16,6 +16,7 @@ test.afterEach(async ({ request }) => {
   await site(request, "series/on/HMT_CPI_Q4");
   await site(request, "series/on/CICPIUS");
   await site(request, "series/on/CUUR0000SA0");
+  await site(request, "series/on/DPCERG");
 });
 
 test("an open page drops a series taken off the site once the visitor comes back, and shows it again after", async ({ page, request }) => {
@@ -111,7 +112,7 @@ test("the Inflation page opens from the Economy menu, and its forecasts can be t
   await page.reload();
   await expect(page.getByText(/Independent forecasts of UK inflation is not shown on this site at present/)).toBeVisible();
   await expect(chart(page, /UK inflation/)).toBeVisible();
-  await expect(page.getByRole("table")).toHaveCount(0);
+  await expect(page.getByRole("table", { name: /Expected rise in consumer prices in the fourth quarter/ })).toHaveCount(0);
   await page.goto("/gas");
   await expect(chart(page, /Henry Hub/)).toBeVisible();
   expect(problems).toEqual([]);
@@ -141,6 +142,22 @@ test("the US part has its own chart, opens on its cells, and each of its two sou
   await expect(us.getByRole("group", { name: /April 2026 edition/ })).toBeVisible();
   await expect(page.getByRole("region", { name: "United Kingdom" }).getByRole("group", { name: /UK inflation/ })).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test("PCE inflation has its own chart and table, and taking it off removes both and leaves consumer prices", async ({ page, request }) => {
+  await page.goto("/inflation");
+  const us = page.getByRole("region", { name: "United States" });
+  const pceChart = us.getByRole("group", { name: /US PCE inflation/ });
+  const pceTable = us.getByRole("table", { name: /Rise in PCE prices in the fourth quarter/ });
+  await expect(pceChart).toBeVisible();
+  await expect(pceTable).toBeVisible();
+  await expect(us.getByText(/not endorsed or certified by BEA/)).toBeVisible();
+  await site(request, "series/off/DPCERG");
+  await page.reload();
+  await expect(us.getByText(/US PCE inflation is not shown on this site at present/)).toBeVisible();
+  await expect(pceChart).toHaveCount(0);
+  await expect(pceTable).toHaveCount(0);
+  await expect(us.getByRole("group", { name: /April 2026 edition/ })).toBeVisible();
 });
 
 test("an open Gas page drops the daily prices taken off the site, in every publication, and keeps its monthly chart", async ({ page, request }) => {
