@@ -156,7 +156,13 @@ def _us_part(part, allowed):
         outlook["values"] = [{**_only(month, "period", "value", "kind", "missing"),
                               **{each: _only(month[each], "value", "cell") for each in ("index", "year_before")}}
                              for month in outlook["values"]]
-    return {"country": "us", "figures": figures, "outlook": outlook}
+    if pce := _block(part.get("pce"), allowed, "values", "years"):
+        pce["values"] = [{**_only(month, "period", "value", "missing"),
+                          **{each: _only(month[each], "value", "seen_on") for each in ("index", "first")}}
+                         for month in pce["values"]]
+        pce["years"] = [{**_only(year, "year", "value", "seen_on", "missing"), "first": _only(year["first"], "value", "seen_on")}
+                        for year in pce["years"]]
+    return {"country": "us", "figures": figures, "outlook": outlook, "pce": pce}
 
 
 def _block(held, allowed, *fields):
@@ -195,6 +201,8 @@ def _notices(index, allowed, observed, inflation):
             reached[forecasts["series_id"]] = _month(forecasts["edition"])
         if outlook := part.get("outlook"):
             reached[outlook["series_id"]] = _day(outlook["released_on"])
+        if pce := part.get("pce"):
+            reached[pce["series_id"]] = _month([m["period"] for m in pce["values"] if m["index"]][-1])
     released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []

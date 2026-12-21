@@ -3,7 +3,8 @@
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
 forecasts after it, a corrected history month, a series one edition lacks, daily and weekly values from January 2025
 into April 2026, one reported Table 2 figure, and for the Inflation page UK inflation with the Treasury's collected
-forecasts and US consumer prices as the statistics office and EIA give them, without October 2025. WTI moves as Brent
+forecasts, US consumer prices as the statistics office and EIA give them, without October 2025, and US PCE prices from
+two saved copies of BEA's table, the second revising January 2026. WTI moves as Brent
 does, by a little less, so the two share a card. Some editions list invented report passages (refs, page locators and
 links shaped like the real ones); April's lists none for Brent and WTI, as before a report is searched. Rewrite the files
 after a format change with
@@ -195,12 +196,29 @@ def us_inflation(db):
                            "metadata": {"document_id": f"bls:{name}", "document_type": "cpi_release"}}, b"")
 
 
+def us_pce(db):
+    """BEA's monthly PCE price index to February 2026, from the real reply cut to its two kept series: a copy of
+    27 February 2026 to January, and one of 27 March to February that revises January."""
+    real = json.loads((Path(__file__).parent / "fixtures/collectors/bea/T20804_M_2023-2026.json").read_text())
+    rows = [row for row in real["BEAAPI"]["Results"]["Data"]
+            if row["SeriesCode"] in ("DPCERG", "DPCCRG") and row["TimePeriod"] <= "2026M02"]
+    for day, last, january in (("2026-02-27", "2026M01", "126.300"), ("2026-03-27", "2026M02", None)):
+        kept = [row if january is None or row["TimePeriod"] != "2026M01" else {**row, "DataValue": january}
+                for row in rows if row["TimePeriod"] <= last]
+        reply = {"BEAAPI": {**real["BEAAPI"], "Results": {**real["BEAAPI"]["Results"], "Data": kept}}}
+        store_article(db, {"source": "bea", "title": "T20804", "published_on": None,
+                           "url": "https://apps.bea.gov/api/data?method=GetData&DataSetName=NIPA&TableName=T20804",
+                           "metadata": {"document_id": f"file:bea:{day}", "document_type": "source_file"}},
+                      json.dumps(reply).encode(), retrieved_at=f"{day}T21:00:00+00:00")
+
+
 def write_fixtures(out):
     with closing(sqlite3.connect(":memory:")) as db:
         fixture_archive(db)
         uk_inflation(db)
         treasury_forecasts(db)
         us_inflation(db)
+        us_pce(db)
         write_files(db, out, built_at=BUILT_AT, passages=passages(),
                     reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
                              for edition, (_, name) in REPORTS.items()})

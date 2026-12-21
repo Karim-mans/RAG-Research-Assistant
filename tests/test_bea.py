@@ -1,5 +1,6 @@
 """US PCE price indexes from the Bureau of Economic Analysis' data API, collected from a saved copy of the real reply
-(tests/fixtures/collectors/bea/, 2026-12-21, the key replaced by "[key]")."""
+(tests/fixtures/collectors/bea/, 2026-12-21, the key replaced by "[key]"), and the Inflation page's PCE figures
+worked out from the copies the collector keeps."""
 
 from contextlib import closing, redirect_stdout
 from datetime import date
@@ -14,8 +15,10 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
+from scripts.economy.inflation import write_inflation
 from scripts.ingestion import cli
 from scripts.ingestion.collectors import bea
+from scripts.ingestion.storage import prepare_database, store_article
 
 REPLY = (Path(__file__).parent / "fixtures" / "collectors" / "bea" / "T20804_M_2023-2026.json").read_bytes()
 KEY = "0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9"  # 36 characters, like a real UserID
@@ -149,6 +152,74 @@ class BeaCollectorTest(unittest.TestCase):
         self.bea.reply = changed(REPLY, "DPCERG", "2026M09", "129.001")
         self.assertEqual(self.collect().files, 1)
         self.assertEqual(len(self.copies()), 2)
+
+
+def without(reply, series, month):
+    """The reply without one month of one series, as before BEA published it."""
+    data = json.loads(reply)
+    rows = data["BEAAPI"]["Results"]["Data"]
+    rows[:] = [r for r in rows if (r["SeriesCode"], r["TimePeriod"]) != (series, month)]
+    return json.dumps(data).encode()
+
+
+class PceFiguresTest(unittest.TestCase):
+    """The Inflation page's PCE block, from copies saved on given days."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def pce(self, *copies):
+        with closing(sqlite3.connect(self.folder / "eia.sqlite3")) as db:
+            prepare_database(db)
+            for n, (day, raw) in enumerate(copies):
+                store_article(db, {"source": "bea", "title": "T20804", "url": SAVED_URL, "published_on": None,
+                                   "metadata": {"document_id": f"file:bea:{n}", "document_type": "source_file"}},
+                              raw, retrieved_at=f"{day}T21:00:00+00:00")
+            self.assertEqual(write_inflation(db, self.folder), [])
+        us, = json.loads((self.folder / "inflation.json").read_text())["parts"]
+        return us["pce"]
+
+    def test_fourth_quarter_rates_compare_the_october_to_december_average_with_a_year_earlier(self):
+        pce = self.pce(("2026-12-21", REPLY))
+        self.assertEqual({k: pce[k] for k in ("series_id", "unit")}, {"series_id": "DPCERG", "unit": "%"})
+        years = {year["year"]: year for year in pce["years"]}
+        # Worked by hand: Q4 2023 averages 121.651, Q4 2024 124.711 and Q4 2025 128.097, as in BEA's quarterly
+        # Table 2.4.4.
+        self.assertAlmostEqual(years["2024"]["value"], 2.515, places=2)
+        self.assertAlmostEqual(years["2025"]["value"], 2.715, places=2)
+        self.assertEqual((years["2025"]["missing"], years["2025"]["seen_on"], years["2025"]["first"]),
+                         (None, "2026-12-21", None))
+        # November and December 2026 are not out yet.
+        self.assertEqual((years["2026"]["value"], years["2026"]["missing"]),
+                         (None, "the site holds no figure for November 2026"))
+        self.assertEqual(list(years), ["2024", "2025", "2026"])
+
+    def test_a_month_missing_from_the_fourth_quarter_leaves_the_years_rate_missing(self):
+        years = {y["year"]: y for y in self.pce(("2026-12-21", without(REPLY, "DPCERG", "2024M11")))["years"]}
+        for year in ("2024", "2025"):
+            self.assertEqual((years[year]["value"], years[year]["missing"]),
+                             (None, "the site holds no figure for November 2024"))
+
+    def test_october_2025_has_a_rate_since_bea_published_it(self):
+        months = {m["period"]: m for m in self.pce(("2026-12-21", REPLY))["values"]}
+        self.assertEqual(months["2025-10"]["index"], {"value": 127.79, "seen_on": "2026-12-21"})
+        self.assertIsNone(months["2025-10"]["missing"])
+        self.assertIsNotNone(months["2026-10"]["value"])
+        self.assertEqual((min(months), max(months)), ("2024-01", "2026-10"))
+
+    def test_a_revision_keeps_the_first_value_beside_the_latest_each_with_the_day_first_seen(self):
+        revised = changed(REPLY, "DPCERG", "2025M11", "128.500")
+        pce = self.pce(("2026-12-21", REPLY), ("2027-01-05", REPLY), ("2027-01-23", revised), ("2027-02-01", revised))
+        months = {m["period"]: m for m in pce["values"]}
+        self.assertEqual((months["2025-11"]["index"], months["2025-11"]["first"]),
+                         ({"value": 128.5, "seen_on": "2027-01-23"}, {"value": 128.045, "seen_on": "2026-12-21"}))
+        self.assertIsNone(months["2025-10"]["first"])  # never revised
+        self.assertEqual(months["2025-10"]["index"]["seen_on"], "2026-12-21")
+        # The rate shown is the latest; the first rate published for the year is kept beside it.
+        year = next(y for y in pce["years"] if y["year"] == "2025")
+        self.assertEqual((year["seen_on"], year["first"]["seen_on"]), ("2027-01-23", "2026-12-21"))
+        self.assertAlmostEqual(year["first"]["value"], 2.715, places=2)
+        self.assertGreater(year["value"], year["first"]["value"])
 
 
 if __name__ == "__main__":

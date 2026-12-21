@@ -12,7 +12,7 @@ from scripts.deploy.permitted import INFLATION as FILE
 from scripts.forecasts.file_format import dump
 from scripts.forecasts.files import tidy
 from scripts.forecasts.steo import next_month, one_per_edition, steo_workbooks
-from scripts.ingestion.collectors import bls
+from scripts.ingestion.collectors import bea, bls
 from scripts.sources.cpi import MONTHS, US_CPI_NEVER_PUBLISHED, monthly_metadata
 
 FORMAT = "inflation/1"
@@ -22,6 +22,8 @@ UK_FORECASTS = ("hmt_forecasts", "HMT_CPI_Q4")
 US_CPI = "CUUR0000SA0"  # not seasonally adjusted, the index the official yearly rate is worked out from
 US_CPI_PAGE = f"https://data.bls.gov/timeseries/{US_CPI}"
 US_OUTLOOK = "CICPIUS"
+US_PCE = "DPCERG"  # PCE, seasonally adjusted: the measure of the Federal Reserve's inflation projections
+US_PCE_PAGE = "https://www.bea.gov/data/personal-consumption-expenditures-price-index"
 
 
 def write_inflation(db, folder, served=None):
@@ -49,8 +51,8 @@ def uk_part(db):
 
 
 def us_part(db):
-    figures, outlook = us_figures(db), us_outlook(db)
-    return {"country": "us", "figures": figures, "outlook": outlook} if figures or outlook else None
+    figures, outlook, pce = us_figures(db), us_outlook(db), us_pce(db)
+    return {"country": "us", "figures": figures, "outlook": outlook, "pce": pce} if figures or outlook or pce else None
 
 
 def uk_figures(db):
@@ -134,6 +136,68 @@ def us_outlook(db):
             "sheet": rows[0][4], "values": values}
 
 
+def us_pce(db):
+    """PCE inflation from the saved copies of BEA's table, each month's and each year's fourth quarter on the fourth
+    quarter before. A copy is saved only when a figure changed, on the day it was first seen, so a month's first and
+    latest index come from reading the copies in order. Rates use the latest index; a year's first rate is the one the
+    earliest copy able to work it out gave. Nothing here says what was known before the first copy."""
+    copies = [(retrieved_at[:10], bea.parse(raw)[US_PCE]) for raw, retrieved_at in db.execute(
+        "SELECT raw_html, retrieved_at FROM snapshots WHERE document_json ->> '$.source' = 'bea' "
+        "AND document_json ->> '$.title' = ? ORDER BY id", (bea.TABLE,))]
+    if not copies:
+        return None
+    held = versions(copies)
+    index = {period: latest["value"] for period, (_, latest) in held.items()}
+    rates = versions([(day, fourth_quarter_rates(values)) for day, values in copies])
+    values = []
+    for period in months_with_a_base(index):
+        rate, missing = yearly_rate(index, period, never_published={})
+        first, latest = held.get(period, (None, None))
+        values.append({"period": period, "value": rate, "missing": missing, "index": latest,
+                       "first": first if first != latest else None})
+    years = []
+    for year in range(int(min(index)[:4]) + 1, int(max(index)[:4]) + 1):
+        first, latest = rates.get(year, (None, None))
+        lacking = next((m for m in quarter_months(year - 1) + quarter_months(year) if m not in index), None)
+        years.append({"year": str(year), "value": latest and latest["value"], "seen_on": latest and latest["seen_on"],
+                      "first": first if first != latest else None,
+                      "missing": lacking and f"the site holds no figure for {month_name(lacking)}"})
+    return {"series_id": US_PCE, "unit": "%", "url": US_PCE_PAGE, "values": values, "years": years}
+
+
+def versions(copies):
+    """{key: (first, latest)} from (day, {key: value}) in the order they were saved, each {value, seen_on}: the latest
+    with the day it first appeared, which a later copy holding the same value does not move."""
+    held = {}
+    for day, values in copies:
+        for key, value in values.items():
+            first, latest = held.get(key, (None, None))
+            if latest is None or latest["value"] != value:
+                latest = {"value": value, "seen_on": day}
+            held[key] = (first or latest, latest)
+    return held
+
+
+def quarter_months(year):
+    return [f"{year}-{month}" for month in ("10", "11", "12")]
+
+
+def fourth_quarter_rates(index):
+    """{year: per cent} for each year whose October to December and the year before's are all in the index: the
+    average of the three months against the same average a year earlier, the Fed's fourth quarter on fourth quarter."""
+    def average(year):
+        months = quarter_months(year)
+        return sum(index[m] for m in months) / 3 if all(m in index for m in months) else None
+
+    years = sorted({int(period[:4]) for period in index})
+    return {year: tidy(100 * (average(year) / average(year - 1) - 1)) for year in years
+            if average(year) is not None and average(year - 1) is not None}
+
+
+def month_name(period):
+    return f"{MONTHS[int(period[5:]) - 1]} {period[:4]}"
+
+
 def year_before(period):
     return f"{int(period[:4]) - 1}{period[4:]}"
 
@@ -150,17 +214,18 @@ def months_with_a_base(index):
     return months
 
 
-def yearly_rate(index, period):
+def yearly_rate(index, period, never_published=US_CPI_NEVER_PUBLISHED):
     """A month's index against the same index twelve months earlier, in per cent, and None; or None and the reason. A
-    month the statistics office never published gives no rate, even where the index holds an estimate for it."""
+    month the statistics office never published gives no rate, even where the index holds an estimate for it. BLS's
+    missing October 2025 is the default; BEA published that month, so the PCE rates pass none."""
     before = year_before(period)
-    lacking = next((m for m in (period, before) if m in US_CPI_NEVER_PUBLISHED or index.get(m) is None), None)
+    lacking = next((m for m in (period, before) if m in never_published or index.get(m) is None), None)
     if lacking is None:
         return tidy(100 * (index[period] / index[before] - 1)), None
-    name = f"{MONTHS[int(lacking[5:]) - 1]} {lacking[:4]}"
-    if lacking not in US_CPI_NEVER_PUBLISHED:
+    name = month_name(lacking)
+    if lacking not in never_published:
         return None, f"the site holds no figure for {name}"
-    why = US_CPI_NEVER_PUBLISHED[lacking]
+    why = never_published[lacking]
     return None, why if lacking == period else f"it compares prices with {name}, and {why}"
 
 

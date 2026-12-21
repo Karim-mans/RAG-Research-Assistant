@@ -82,7 +82,7 @@ SECTIONS = {
     "new_documents": Section(_new_documents, lambda names: names - WITHOUT_DOCUMENTS, ("documents.json", "collected_on")),
     # Publishers with no dates of their own never reach the list, so they say nothing about it.
     "news": Section(_news, lambda names: names - WITHOUT_DOCUMENTS - DATED_BY_COLLECTION, (NEWS, "built_at")),
-    "inflation": Section(_inflation, lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo"}),
+    "inflation": Section(_inflation, lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo", "bea"}),
 }
 
 

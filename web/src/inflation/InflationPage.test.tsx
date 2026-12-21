@@ -11,7 +11,12 @@ const NOTICES = [
   { id: "HMT_CPI_Q4", label: "Independent forecasts of UK inflation", shown: true, credit: "Source: HM Treasury, March 2026 edition." },
   { id: "CUUR0000SA0", label: "US consumer price inflation", shown: true, credit: "Source: BLS, values through February 2026." },
   { id: "CICPIUS", label: "EIA’s forecast of US consumer prices", shown: true, credit: "Source: EIA, Short-Term Energy Outlook (7 April 2026)" },
+  {
+    id: "DPCERG", label: "US PCE inflation", shown: true,
+    credit: "Source: BEA, values through February 2026. This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
+  },
 ];
+const BEA_NOTICE = "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.";
 
 function openWith(parts: unknown[], off: string[] = []) {
   const files: Record<string, unknown> = {
@@ -137,7 +142,7 @@ test("the page says which US measure this is and that it is not the Federal Rese
 test("each country has a chart of its own, and the US one draws EIA's edition alone", async () => {
   const us = await openUs();
   const chart = within(us).getByRole("group", { name: "April 2026 edition, yearly change in US consumer prices, per cent" });
-  expect(within(us).getAllByRole("group", { name: /per cent/ })).toHaveLength(1);
+  expect(within(us).getAllByRole("group", { name: /consumer prices, per cent/ })).toHaveLength(1);
   expect(within(chart).getByRole("button", { name: "February 2026: 3.3%, history" })).toBeInTheDocument();
   expect(within(chart).getByRole("button", { name: "December 2026: 3.6%, forecast" })).toBeInTheDocument();
   expect(within(chart).queryByRole("button", { name: /UK|October 2025|October 2026/ })).toBeNull();
@@ -176,7 +181,8 @@ test("an edition with its own estimate of October 2025 has it labelled, not used
     ? { ...v, kind: "estimate" as const, index: { value: 3.2612345678, cell: "X6" } } : v);
   const us = await openUs({ outlook: { ...US.outlook!, values } });
   expect(us).toHaveTextContent(/No rate is shown for October 2025:.*EIA’s own estimate of the index for October 2025, 3\.2612345678 \(X6\), which is not a published figure/);
-  expect(within(us).queryByRole("button", { name: /October 2025/ })).toBeNull();
+  const chart = within(us).getByRole("group", { name: /April 2026 edition/ });
+  expect(within(chart).queryByRole("button", { name: /October 2025/ })).toBeNull();
 });
 
 test("without EIA's forecast the official rates are drawn alone", async () => {
@@ -210,4 +216,58 @@ test("a country the file lacks says so and leaves the other alone", async () => 
   expect(uk).toHaveTextContent("The official UK figures have not been collected yet.");
   expect(screen.getByRole("region", { name: "United States" })).toHaveTextContent("rose 3.3%");
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("PCE inflation has a chart of its own, apart from consumer prices, saying what it is", async () => {
+  const us = await openUs();
+  const chart = within(us).getByRole("group", { name: "US PCE inflation, yearly change in US PCE prices, per cent" });
+  // BEA published October 2025, so PCE has a rate for it where the consumer price index has none.
+  expect(within(chart).getByRole("button", { name: "October 2025: 2.7%, history" })).toBeInTheDocument();
+  expect(within(chart).getByRole("button", { name: "February 2026: 2.8%, history" })).toBeInTheDocument();
+  const prices = within(us).getByRole("group", { name: /April 2026 edition, yearly change in US consumer prices/ });
+  expect(within(prices).queryByRole("button", { name: /2\.8%/ })).toBeNull();
+  expect(us).toHaveTextContent("PCE prices rose 2.8% in the year to February 2026.");
+  expect(us).toHaveTextContent(/measure that the Federal Reserve’s 2% target and its projections refer to/);
+  expect(us).toHaveTextContent(/not always what was known at the time/);
+});
+
+test("each year's fourth quarter on the fourth quarter before is given with the day it was first held", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: /fourth quarter.*Fed’s projections/ });
+  expect(within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Year", "Latest", "First held by this site"],
+    ["October to December 2024", "2.5% (held since 27 February 2026)", "the same"],
+    ["October to December 2025", "2.7% (held since 27 February 2026)", "the same"],
+    ["October to December 2026", "none: the site holds no figure for October 2026", "the same"],
+  ]);
+});
+
+test("a month BEA revised shows the figure first held beside the latest, each with its day", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: /first held and the latest/, hidden: true });
+  expect(within(table).getAllByRole("row", { hidden: true }).map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Month", "First held", "Latest"],
+    ["January 2026", "126.3 (held since 27 February 2026)", "128.845 (held since 27 March 2026)"],
+  ]);
+});
+
+test("BEA's notice stands beside the PCE figures", async () => {
+  expect(await openUs()).toHaveTextContent(`Source: BEA, values through February 2026. ${BEA_NOTICE} BEA’s PCE price index`);
+});
+
+test("BEA's notice stays when no credit is given", async () => {
+  render(<InflationPage load={(name) => Promise.resolve(name === "series.json" ? { series: [] } : { ...INFLATION, parts: [UK, US] })} />);
+  expect(await screen.findByRole("region", { name: "United States" })).toHaveTextContent(`${BEA_NOTICE} BEA’s PCE price index`);
+});
+
+test("PCE taken off the site is named, and consumer prices stay", async () => {
+  const us = await openUs({ pce: null }, ["DPCERG"]);
+  expect(within(us).getByRole("status")).toHaveTextContent("US PCE inflation is not shown on this site at present.");
+  expect(within(us).queryByRole("group", { name: /PCE/ })).toBeNull();
+  expect(within(us).getByRole("group", { name: /US consumer prices/ })).toBeInTheDocument();
+  expect(us).not.toHaveTextContent(BEA_NOTICE);
+});
+
+test("before PCE is collected the page says so", async () => {
+  expect(await openUs({ pce: null })).toHaveTextContent("The PCE figures have not been collected yet.");
 });

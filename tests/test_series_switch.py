@@ -15,7 +15,7 @@ from unittest.mock import patch
 from scripts.deploy import bundle
 from scripts.deploy.cli import main
 from scripts.deploy.publish import POINTER, is_public
-from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK
+from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK, US_PCE
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import problems_in_index, problems_in_series_file
 from scripts.forecasts.series import SERIES
@@ -174,18 +174,18 @@ class SwitchOffTests(SeriesCase):
 
     def test_the_official_us_series_leaves_alone_and_takes_no_eia_text_with_it(self):
         before = self.published()
-        outlook = self.us()["outlook"]
+        outlook, pce = self.us()["outlook"], self.us()["pce"]
         self.run_command("series", "off", "CUUR0000SA0")
-        self.assertEqual(self.us(), {"country": "us", "figures": None, "outlook": outlook})
+        self.assertEqual(self.us(), {"country": "us", "figures": None, "outlook": outlook, "pce": pce})
         self.assertFalse(self.notice("CUUR0000SA0")["shown"])
         files = self.published()
         for name in set(before) - {"inflation.json", "series.json"}:
             self.assertEqual(files[name], before[name], name)
 
     def test_eias_price_index_leaves_the_inflation_file_and_its_report_text_goes_as_for_any_eia_series(self):
-        figures = self.us()["figures"]
+        figures, pce = self.us()["figures"], self.us()["pce"]
         self.run_command("series", "off", "CICPIUS")
-        self.assertEqual(self.us(), {"country": "us", "figures": figures, "outlook": None})
+        self.assertEqual(self.us(), {"country": "us", "figures": figures, "outlook": None, "pce": pce})
         self.assertFalse(self.notice("CICPIUS")["shown"])
         self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
         self.assertIn("NGHHUUS.json", self.published())
@@ -204,13 +204,30 @@ class SwitchOffTests(SeriesCase):
         path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
         data = json.loads(path.read_text())
         us = data["parts"][1]
+        pce_month = next(month for month in us["pce"]["values"] if month["first"])
         for held in (us, us["figures"], us["figures"]["values"][0], us["outlook"], us["outlook"]["values"][0],
-                     us["outlook"]["values"][0]["index"]):
+                     us["outlook"]["values"][0]["index"], us["pce"], pce_month, pce_month["index"], pce_month["first"],
+                     us["pce"]["years"][0]):
             held["later"] = 98.7654
         path.write_text(json.dumps(data))
         self.run_command("publish")
         self.assertEqual(self.everywhere("98.7654"), [])
         self.assertIsNotNone(self.us()["outlook"])
+        self.assertIsNotNone(self.us()["pce"])
+
+    def test_pce_leaves_alone_and_its_credit_carries_beas_notice_and_last_month(self):
+        notice = self.notice("DPCERG")
+        self.assertIn("values through February 2026", notice["credit"])
+        self.assertIn("This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified "
+                      "by BEA.", notice["credit"])
+        before = self.published()
+        figures, outlook = self.us()["figures"], self.us()["outlook"]
+        self.run_command("series", "off", "DPCERG")
+        self.assertEqual(self.us(), {"country": "us", "figures": figures, "outlook": outlook, "pce": None})
+        self.assertEqual((self.notice("DPCERG")["shown"], self.notice("DPCERG")["credit"]), (False, None))
+        files = self.published()
+        for name in set(before) - {"inflation.json", "series.json"}:  # EIA's text stays: PCE is not EIA's
+            self.assertEqual(files[name], before[name], name)
 
     def test_an_inflation_file_without_months_does_not_stop_the_energy_files(self):
         path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
@@ -503,7 +520,7 @@ class RegistryTests(SeriesCase):
     def test_every_series_the_site_publishes_has_an_entry_with_its_credit_and_permissions(self):
         allowed = permissions()
         self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS}
-                         | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK})
+                         | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK, US_PCE})
         self.assertEqual({t.explorer_series: t.id for t in allowed.terms.values() if t.explorer_series},
                          {f.series_id: f.api_series for f in FEEDS})
         for series in SERIES:

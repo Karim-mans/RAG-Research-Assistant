@@ -17,6 +17,8 @@ export interface UsPart {
   country: "us";
   figures: UsFigures | null;
   outlook: UsOutlook | null;
+  /** Absent from files written before PCE was collected. */
+  pce?: UsPce | null;
 }
 
 export interface InflationFigures {
@@ -75,4 +77,18 @@ export interface UsOutlook {
   url: string;
   /** `kind` is that of the month's own index: "estimate" is EIA's, for a month already over; null is no figure. */
   values: (UsMonth & { kind: "history" | "estimate" | "forecast" | null; index: IndexCell | null; year_before: IndexCell | null })[];
+}
+
+/** A figure as the site held it, with the day it was first seen there (not BEA's release day). */
+export interface Seen { value: number; seen_on: string }
+
+/** PCE prices from the Bureau of Economic Analysis, seasonally adjusted: the measure of the Fed's inflation projections.
+ * Rates use the latest index; `first` is what the site held first, where that differs. */
+export interface UsPce {
+  series_id: string;
+  unit: "%";
+  url: string;
+  values: (UsMonth & { index: Seen | null; first: Seen | null })[];
+  /** Each year's fourth quarter on the fourth quarter before. */
+  years: { year: string; value: number | null; seen_on: string | null; missing: string | null; first: Seen | null }[];
 }
