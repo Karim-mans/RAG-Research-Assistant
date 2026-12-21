@@ -95,7 +95,7 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 - **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
 - **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards, its latest observations and its file of daily or weekly values (which also goes when the outlook series it is drawn beside is off). While any of EIA's series may not be quoted, no report text is published, and no item by EIA in the new documents or the news list, titles included, for any series: a passage about electricity or the title of an article can state a gas price, and no list of words would catch them all. Other publishers' items stay. In these lists a source counts as EIA's if an address in its `sources.json` entry is at eia.gov, so one added later is covered without a change here; so does a source with no address or no entry (`publishers_besides_eia` in `scripts/sources/registry.py`). The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
 - **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. `documents.json` and `news.json` get `"withheld": ["EIA"]` when an item was left out; the nightly files never have the field. `events.json` loses the events of a series that is off, and while EIA's text may not be quoted every event keeps its label, level and day but not its sentence, title or reasons, with `"withheld": ["EIA"]`. The pages name what is not shown. Where no other publisher's new items are left, they do not say that nothing was new, and the section's date line gives only the last check, since the last change may be of something left out.
-- **EIA's reports and articles.** While any of EIA's series may not be quoted or given to the model, all text of EIA's publishers (now `eia_steo` and `eia_news`) is withheld, whichever of its series is off, for the same reason as above (`Permissions.withheld_publishers`). A publisher counts as EIA's by its ID or name in `scripts/sources/publishers.py`, so one added later is withheld too, and a series as EIA's by the source it is listed under in `sources.json`. Another publisher's series withholds nothing here. The API and the MCP server read the decision on every request and during a run, so nothing restarts.
+- **EIA's reports and articles.** While any of EIA's series may not be quoted or given to the model, all text of EIA's publishers (now `eia_steo`, `eia_news` and `eia_weekly`) is withheld, whichever of its series is off, for the same reason as above (`Permissions.withheld_publishers`). A publisher counts as EIA's by its ID or name in `scripts/sources/publishers.py`, so one added later is withheld too, and a series as EIA's by the source it is listed under in `sources.json`. Another publisher's series withholds nothing here. The API and the MCP server read the decision on every request and during a run, so nothing restarts.
 - **The Research Assistant and the MCP search** search the other publishers. The withheld passages are left out before candidates are picked, so they never reach the reranker, the answer model or the investigator, and others take their place. A search of one of EIA's publishers, or a reading of its text by ref, is empty and says why. The Assistant's page says that EIA's reports are not available (`GET /api/notice`).
 - **Work already under way.** A run that has read EIA's text stops before its next model call. The visitor is told why and gets the question back. A run that has read none carries on without it. Feedback's investigation stops in the same way and says so; a stopped retry leaves the first answer.
 - **Saved answers.** An answer is hidden if its run was shown EIA's text, cited or not, or if its record does not say what it was shown, as with old runs. Its link says it is not shown at present. A retry after feedback is hidden too unless it was made while the text was withheld, because the investigator's hint may repeat what it read. Other answers stay, and an answer being streamed is checked again before each claim.
@@ -203,7 +203,7 @@ beside `documents.json`, from the archive and limited to what the public index h
 `"official": true` in `sources.json`. An independent outlet such as Clean Energy Wire stays in the index, in search and in
 `documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
 (404), and then the pages show no news section. Home and the topic pages show the same list, which says that it covers every
-subject: items carry no topic yet.
+subject: the items' topics and region are not published yet (see [topics and region](#topics-and-region)).
 
 `{"format": "news/1", "built_at", "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
 `published_on` (the publisher's own date, never null), `class` and `collected_on` (UTC day the archive first held it, or the
@@ -236,6 +236,31 @@ over what this one would have listed (`news_failed` in the run's record).
 While a data series is off the site, EIA's items are left out of both lists of the published file, which then has `withheld`
 (see [the off switch](#permissions-and-the-off-switch)). The bundle keeps the whole list, and the nightly run compares with
 that one, so the filter never counts as a change.
+
+### Topics and region
+
+Word rules give each item its topics (oil, gas, electricity, renewables; several or none) and a region (`us`, `uk`,
+`global`), with no model (`scripts/sources/news_labels.py`). They read the title, and for EIA's articles and weekly reports and the UK energy department also the
+publisher's own opening words, up to 500 characters. EIA's articles also have summaries written by a model in the archive;
+the rules do not use them.
+
+- **Topics** come from the title, and from the opening words only when the title names none. Every edition of the
+  Short-Term Energy Outlook has all four, and the price cap has gas and electricity.
+- **Region** is that of the place named first, in the title or else in the opening words; another country, several or the world
+  is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.
+
+**They are off.** `SHOW_LABELS` in that module stays `False` until the rules have passed a check against 50 items labelled by hand
+([how](evaluation.md#check-the-news-labels)). While it is off, `news.json` and every page are as described above. Once on, from the next
+nightly run:
+
+- the file has `"labels": true`, and every item has `topics` and `region`. The format stays `news/1`, and the pages still read a
+  file without them, such as a bundle rolled back to;
+- each item shows US, UK or Global. Home lists every item and a topic page its own, and each says which;
+- `recent` holds the ten newest other items and the ten newest of each topic, newest first, and the same again among the
+  publishers besides EIA. Home and each topic page show their first ten.
+
+The off switch for a data series leaves EIA's items out of a labelled file in the same way, and what is left is still the newest of
+the other publishers.
 
 ## Latest changes
 
