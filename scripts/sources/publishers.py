@@ -1,7 +1,5 @@
 """Publisher names written into passage headings, so keyword and dense search can match a publisher by name."""
 
-import re
-
 PUBLISHERS = {
     "eia_news": "U.S. Energy Information Administration (EIA), Today in Energy",
     "eia_steo": "U.S. Energy Information Administration (EIA), Short-Term Energy Outlook",
@@ -32,17 +30,6 @@ DESCRIPTIONS = {
     "desnz": "UK energy department news stories and press releases on energy policy, projects, auctions and household schemes",
 }
 SOURCE_IDS = tuple(PUBLISHERS)
-
-
-def is_eia(source_id):
-    """Whether a registry source is EIA's, told by its ID or name, so one added later needs no list edited."""
-    name = PUBLISHERS.get(source_id, "")
-    return source_id.startswith("eia") or bool(re.search(r"\bEIA\b|Energy Information Administration", name))
-
-
-def eia_publishers():
-    """EIA's publishers, whose text can state the figures of any of its data series (permissions.py)."""
-    return frozenset(filter(is_eia, PUBLISHERS))
 
 
 def source_id_help():
