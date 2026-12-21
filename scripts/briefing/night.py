@@ -39,6 +39,7 @@ from scripts.sources import news_labels
 from scripts.sources.permissions import permissions
 
 from . import picking, writing
+from .nightly import NIGHTS
 from .picking import figure_of
 from .research import research
 
@@ -138,6 +139,9 @@ def make_briefing(listing, *, archive, store, models, day):
               "state": "started", "items": []}
     by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing[part]}
     figure_texts = {entry["id"]: figure_of(entry).text() for entry in listing["figures"]}
+    # Searches stop at the list's cutoff, on the same clock as the values' first-seen times (UTC), which can be a day
+    # after the run's local date.
+    cutoff = listing["cutoff"][:10]
     current = "picking"
     try:
         stage(record, store, current)
@@ -149,7 +153,7 @@ def make_briefing(listing, *, archive, store, models, day):
         stage(record, store, current)
         record["research"] = []
         for each in picks:  # one question at a time, each record saved as it ends
-            record["research"].append(research(each, by_id, models.research, day=day, store=store))
+            record["research"].append(research(each, by_id, models.research, day=day, cutoff=cutoff, store=store))
             save(store, record)
         found = {entry["pick"]: entry for entry in record["research"]}
         counted = [each for each in picks if found[each["id"]]["counts"]]
@@ -188,7 +192,7 @@ def finish(record, store, state):
 def night_from_store(make_models, *, store, version, archive, index, day, withheld):
     """The child process's work: the night's list as saved, the models made here, and the draft. Reading the list
     back from the store means what was given to the picking call is exactly what the night saved."""
-    listing = json.loads((Path(store) / "nights" / f"{version}.json").read_text(encoding="utf-8"))
+    listing = json.loads((Path(store) / NIGHTS / f"{version}.json").read_text(encoding="utf-8"))
     return make_briefing(listing, archive=archive, store=store, models=make_models(index, withheld), day=day)
 
 

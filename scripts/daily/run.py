@@ -430,7 +430,7 @@ class Steps:
                 publishing=publishing.described(root), then=then)
         except Exception as error:
             return Partial({}, f"Briefing not made: {type(error).__name__}: {error}")
-        if problems := detail.get("briefing", {}).get("problems"):
+        if problems := detail.get("briefing", {}).get("problems"):  # a failed night, or a question that failed
             return Partial(detail, "Briefing: " + "; ".join(problems))
         return detail
 

@@ -61,7 +61,7 @@ def sentence_problem(sentence, given):
     if not isinstance(sentence, dict) or not isinstance(sentence.get("text"), str) or not sentence["text"].strip():
         return "has no text"
     named = sentence.get("rests_on")
-    if not isinstance(named, list) or not named:
+    if not isinstance(named, list) or not named or not all(isinstance(each, str) for each in named):
         return "names no claim or figure"
     if unknown := [str(each) for each in named if each not in given]:
         return f"names {', '.join(unknown)}, which it was not given"

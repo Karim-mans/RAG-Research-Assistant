@@ -2,8 +2,8 @@
 
 Each question is answered by run_question as any question is, with its own searches and quote check, and with:
 
-- the night's day as the day it takes as today, and as the publication cutoff of every search (`published_through`),
-  so nothing dated later is read;
+- the night's day as the day it takes as today, and the date of the list's cutoff (UTC) as the publication cutoff of
+  every search (`published_through`), so nothing dated later is read;
 - the pick's checked figures handed in as figures, stated apart from retrieved text and citable as figure-1, ...: the
   figures it names, the figures of an outlook change it names, and the two values of a move it names.
 
@@ -112,7 +112,7 @@ def save_run(store, saved):
     return f"{RUNS}/{path.name}"
 
 
-def research(pick, by_id, ask, *, day, store):
+def research(pick, by_id, ask, *, day, cutoff, store):
     """One pick's research record. `ask(question, **options)` is run_question with the night's index and clients.
     A run that raises is recorded as failed, so one question costs the night nothing else."""
     number = pick["id"].removeprefix("pick-")
@@ -121,7 +121,7 @@ def research(pick, by_id, ask, *, day, store):
     record = {"pick": pick["id"], "question": pick["question"], "figures": refs}
     try:
         saved = ask(pick["question"], figures=[figure_of(by_id[each]) for each in figure_ids], as_of=day.isoformat(),
-                    filters=SearchFilters(published_through=day.isoformat()))
+                    filters=SearchFilters(published_through=cutoff))
     except Exception as error:
         return {**record, "outcome": "failed", "counts": False, "run_id": getattr(error, "run_id", None),
                 "error": f"{type(error).__name__}: {error}"}

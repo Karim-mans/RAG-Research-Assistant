@@ -70,7 +70,11 @@ def brief(index, archive, store, *, records, served, day, version, cutoff, regis
     if listing["state"] == "quiet":
         return detail
     if then is not None:
-        if isinstance(made := then(listing), dict):
+        try:
+            made = then(listing)
+        except Exception as error:  # the list's own detail stays in the run's record beside the failure
+            made = {"state": "failed", "problems": [f"{type(error).__name__}: {error}"]}
+        if isinstance(made, dict):
             detail["briefing"] = made
     else:
         detail["next"] = HELD

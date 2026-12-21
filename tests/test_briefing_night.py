@@ -188,7 +188,8 @@ class NightTest(unittest.TestCase):
         # The saved run is kept whole in the store, with its searches and shown passages, and the record points to it.
         run = json.loads((self.store / found["run"]).read_text())
         self.assertEqual((run["run_id"], run["cutoff"], run["as_of"]), (found["run_id"], "2026-12-14", "2026-12-14"))
-        self.assertTrue(run["searches"])
+        [search] = run["searches"].values()  # each search's candidates, their ranks and the passages shown
+        self.assertEqual((search["candidate_refs"][0], search["selected_refs"][0]), ("P41.1", "P41.1"))
         self.assertEqual(as_figures(run["figures"]), [OLD, NEW, MOVE])
         self.assertEqual(found["claims"][0]["citations"][0]["entry"], NEW_ID)
 
@@ -247,6 +248,7 @@ class NightTest(unittest.TestCase):
             picks(["snapshot-41"], ["snapshot-42"]),
             items(("pick-1", [("Storage fell by 80 Bcf.", ["claim-1-1"]),
                               ("Prices will double.", ["claim-9-9"]),
+                              ("Not an id.", [{"id": "claim-1-1"}]),
                               ("Henry Hub fell.", [NEW_ID]),
                               ("The cap rises.", ["claim-2-1"]),
                               ("No support at all.", [])]),
@@ -259,9 +261,9 @@ class NightTest(unittest.TestCase):
         self.assertEqual(set(given["developments"][0]), {"pick", "development", "claims", "figures"})
         self.assertEqual([s["text"] for s in saved["items"][0]["sentences"]], ["Storage fell by 80 Bcf."])
         reasons = [r["reason"] for r in saved["writing"]["rejected"]]
-        self.assertEqual(reasons, ["names claim-9-9, which it was not given", f"names {NEW_ID}, which it was not given",
-                                   "names claim-2-1, which it was not given", "names no claim or figure",
-                                   "for a pick it was not given"])
+        self.assertEqual(reasons, ["names claim-9-9, which it was not given", "names no claim or figure",
+                                   f"names {NEW_ID}, which it was not given", "names claim-2-1, which it was not given",
+                                   "names no claim or figure", "for a pick it was not given"])
 
     def test_an_item_left_with_no_sentence_leaves_nothing_written(self):
         detail, saved = self.night(
@@ -402,6 +404,7 @@ class NightlyRunTest(Nights):
         entry = test_daily_run.step(record, "briefing")
         self.assertEqual(entry["outcome"], "partial")
         self.assertIn("the picking stage failed: RuntimeError: the picking model is down", entry["error"])
+        self.assertEqual((entry["detail"]["state"], entry["detail"]["documents"]), ("listed", 1))  # the list's detail
         self.assertEqual(test_daily_run.daily.bundle.status(self.paths.bundle_root)["current"], record["version"])
         subject, body = report.alert(record)
         self.assertIn("at briefing", subject)
