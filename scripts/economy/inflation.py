@@ -9,6 +9,8 @@ give price indexes, so the yearly rates are worked out here, always from two mon
 import json
 
 from scripts.deploy.permitted import INFLATION as FILE
+from scripts.economy import fed_projections
+from scripts.economy.forecast_rules import RULES
 from scripts.forecasts.file_format import dump
 from scripts.forecasts.files import tidy
 from scripts.forecasts.steo import next_month, one_per_edition, steo_workbooks
@@ -27,12 +29,17 @@ US_PCE_PAGE = "https://www.bea.gov/data/personal-consumption-expenditures-price-
 
 
 def write_inflation(db, folder, served=None):
-    """Write the file into a folder, or none when the archive has no inflation figures. A country whose part cannot be
-    built keeps the one in `served`, the content of the file being shown, and never holds up the other. Returns what
-    went wrong, one line per country."""
+    """Write the file into a folder, or none when the archive has no inflation figures. Returns what went wrong."""
+    return write_parts(db, folder / FILE, FORMAT, {"uk": uk_part, "us": us_part}, served)
+
+
+def write_parts(db, path, form, builders, served):
+    """Write an Economy page's file, one part per country, or none when no country has anything. A country whose part
+    cannot be built keeps the one in `served`, the content of the file being shown, and never holds up the other.
+    Returns what went wrong, one line per country."""
     before = {part["country"]: part for part in (served or {}).get("parts", ())}
     parts, problems = [], []
-    for country, build in (("uk", uk_part), ("us", us_part)):
+    for country, build in builders.items():
         try:
             part = build(db)
         except Exception as error:
@@ -41,7 +48,7 @@ def write_inflation(db, folder, served=None):
         if part:
             parts.append(part)
     if parts:
-        (folder / FILE).write_text(dump({"format": FORMAT, "parts": parts}), encoding="utf-8")
+        path.write_text(dump({"format": form, "parts": parts}), encoding="utf-8")
     return problems
 
 
@@ -51,8 +58,15 @@ def uk_part(db):
 
 
 def us_part(db):
+    """The official CPI figures, EIA's forecast of them, BEA's PCE figures and the Fed's projections of PCE inflation.
+    PCE is another measure than the consumer price index, so neither is ever drawn with the CPI figures."""
     figures, outlook, pce = us_figures(db), us_outlook(db), us_pce(db)
-    return {"country": "us", "figures": figures, "outlook": outlook, "pce": pce} if figures or outlook or pce else None
+    projections = fed_projections.meetings(db, fed_projections.PCE)
+    if projections:
+        projections["rule"] = RULES[fed_projections.PCE].shown()
+    if not (figures or outlook or pce or projections):
+        return None
+    return {"country": "us", "figures": figures, "outlook": outlook, "pce": pce, "projections": projections}
 
 
 def uk_figures(db):

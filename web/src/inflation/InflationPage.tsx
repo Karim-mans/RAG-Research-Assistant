@@ -1,16 +1,20 @@
 // The Inflation page: one part per country, with the official figures so far running into what others forecast. Everything
-// comes from one ready-made file (scripts/economy/inflation.py). Each chart holds one country's one measure.
+// comes from one ready-made file (scripts/economy/inflation.py). Each chart holds one country's one measure: the Fed's
+// projections of PCE inflation, another measure than the consumer prices charted, are a table of their own.
 import { useState, type ReactNode } from "react";
 import { ChartKey, type Mark } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
-import { notShown, useNotices, type SeriesNotice } from "../forecast/notices";
+import { Absent, BANK_REPORT, RelatedForecasts, rowsRead } from "../economy/Economy";
+import { FedProjectionsTable, inSentence } from "../economy/FedProjections";
+import { useNotices, type SeriesNotice } from "../forecast/notices";
+import { News } from "../news/News";
 import { useFile, usePublication, type Load } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TopicLayout } from "../topic/TopicLayout";
 import type {
-  ForecastFigure, ForecastTarget, IndexCell, InflationFigures, InflationFile, InflationForecasts, Seen, UkPart, UsFigures, UsMonth, UsOutlook,
-  UsPart, UsPce,
+  FedProjections, ForecastFigure, ForecastTarget, IndexCell, InflationFigures, InflationFile, InflationForecasts, Seen, UkPart, UsFigures,
+  UsMonth, UsOutlook, UsPart, UsPce,
 } from "./types";
 import "./inflation.css";
 
@@ -18,7 +22,6 @@ const PAGE = {
   title: "Inflation",
   opening: "How fast consumer prices are rising in the UK and the US, and what forecasters expected.",
 };
-const BANK_REPORT = "https://www.bankofengland.co.uk/monetary-policy-report/monetary-policy-report";
 // The notice BEA's API terms require of every service that uses it, shown beside its figures.
 const BEA_NOTICE = "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.";
 
@@ -32,20 +35,15 @@ export function InflationPage({ load: given }: { load?: Load }) {
   const load = given ?? published.load;
   const { data, error } = useFile<InflationFile>(load, "inflation.json");
   const notices = useNotices(load);
+  const around = { topic: PAGE, news: <News topic={{ id: "inflation", name: "inflation" }} />, related: <RelatedForecasts /> };
   if (error) return (
-    <TopicLayout topic={PAGE} charts={<p role="alert">The inflation data is not available yet. Please try again later.</p>} />
+    <TopicLayout {...around} charts={<p role="alert">The inflation data is not available yet. Please try again later.</p>} />
   );
-  if (!data || !notices) return <TopicLayout topic={PAGE} charts={<p className="loading">Loading the inflation data…</p>} />;
+  if (!data || !notices) return <TopicLayout {...around} charts={<p className="loading">Loading the inflation data…</p>} />;
   // A country the archive holds nothing for is absent from the file; its section says so.
   const uk = data.parts.find((part) => part.country === "uk") ?? { country: "uk", figures: null, forecasts: null };
   const us = data.parts.find((part) => part.country === "us") ?? { country: "us", figures: null, outlook: null };
-  return <TopicLayout topic={PAGE} charts={<><UnitedKingdom part={uk} notices={notices} /><UnitedStates part={us} notices={notices} /></>} />;
-}
-
-/** In place of a series without data: that it was taken off the site, or else that it is yet to be collected. */
-function Absent({ id, notices, children }: { id: string; notices: SeriesNotice[]; children: string }) {
-  const notice = notices.find((n) => n.id === id);
-  return notice?.shown === false ? <p role="status">{notShown(notice.label)}</p> : <p>{children}</p>;
+  return <TopicLayout {...around} charts={<><UnitedKingdom part={uk} notices={notices} /><UnitedStates part={us} notices={notices} /></>} />;
 }
 
 function UnitedKingdom({ part: { figures, forecasts }, notices }: { part: UkPart; notices: SeriesNotice[] }) {
@@ -148,16 +146,10 @@ function UkForecasts({ forecasts, credit }: { forecasts: InflationForecasts; cre
   );
 }
 
-/** "rows 12, 14, 10": the average's, the lowest's and the highest's, in the table's order. */
-function rowsRead({ average, lowest, highest }: ForecastTarget) {
-  const rows = [average, lowest, highest].flatMap((figure) => figure ? [figure.read_from.replace("row ", "")] : []);
-  return `row${rows.length === 1 ? "" : "s"} ${rows.join(", ")}`;
-}
-
 type Rated = { value: number };
 const hasRate = <T extends UsMonth>(month: T): month is T & Rated => month.value !== null;
 
-function UnitedStates({ part: { figures, outlook, pce }, notices }: { part: UsPart; notices: SeriesNotice[] }) {
+function UnitedStates({ part: { figures, outlook, pce, projections }, notices }: { part: UsPart; notices: SeriesNotice[] }) {
   const credit = (id: string) => notices.find((n) => n.id === id)?.credit;
   const official = figures?.values.filter(hasRate) ?? [];
   return (
@@ -181,6 +173,9 @@ function UnitedStates({ part: { figures, outlook, pce }, notices }: { part: UsPa
       <h3>PCE inflation, the Federal Reserve’s measure</h3>
       {pce ? <UsPceFigures pce={pce} credit={credit(pce.series_id)} />
         : <Absent id="DPCERG" notices={notices}>The PCE figures have not been collected yet.</Absent>}
+      <h3>Fed officials’ projections of PCE inflation</h3>
+      {projections ? <PceProjections projections={projections} held={Boolean(pce)} credit={credit(projections.series_id)} />
+        : <Absent id="FED_PCE_Q4" notices={notices}>The Fed’s projections have not been collected yet.</Absent>}
     </section>
   );
 }
@@ -263,6 +258,32 @@ function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string |
       <p className="credit">
         {credit && `${credit}. `}The cells are in sheet {outlook.sheet} of <a href={outlook.url}>{outlook.file_name}</a>.
       </p>
+    </>
+  );
+}
+
+/** Never drawn on the consumer price chart: PCE is another measure, so its projections are a table of their own. */
+function PceProjections({ projections, held, credit }: { projections: FedProjections; held: boolean; credit?: string | null }) {
+  return (
+    <>
+      <p>
+        At four meetings a year, Federal Reserve officials project inflation as measured by the price index for personal
+        consumption expenditures (PCE), from the fourth quarter of one year to the fourth quarter of the next. PCE is a
+        different measure from the consumer price index (CPI) above, so the two are never drawn together. The table gives the
+        median, the middle projection, as each meeting’s Table 1 prints it.
+      </p>
+      <p>
+        The projections page defines the figure as “{projections.rule.stated}”. Each projection is to be compared
+        with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}.{" "}
+        {held ? "The published figures are BEA’s, above." : "This site holds no published PCE figures yet, so the projections are shown "
+          + "without the figures that followed and without how far off they were."}
+      </p>
+      <FedProjectionsTable
+        projections={projections}
+        caption="Median projection of PCE inflation, fourth quarter on fourth quarter"
+        column={(period) => `Q4 ${period.slice(0, 4)}`}
+      />
+      <p className="credit">{credit} <a href={projections.url}>The newest projections page</a></p>
     </>
   );
 }

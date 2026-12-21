@@ -13,11 +13,16 @@ source that could not be read keeps its older point until it is read again, sinc
 Publishers give a day, not a moment. A document dated the day of the previous night counts as new: that night did not
 find it, so it most likely came out later that day. One without a publisher's date is left out of the list, because
 nobody can say when it came out; it still appears among the new documents on Latest changes.
+
+With SHOW_ECONOMY_TOPICS (scripts/sources/economy_news.py) the file says `economy_topics`, each item has its topics among
+inflation and interest rates, and the recent items hold the newest of each topic too, so that an Economy page has its own
+items to show on a quiet night.
 """
 
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import product
 import json
 import sqlite3
 
@@ -26,12 +31,13 @@ from scripts.deploy.publish import NEWS
 from scripts.forecasts.file_format import dump
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import open_catalog
+from scripts.sources import economy_news
 from scripts.sources.cpi import is_superseded
 from scripts.sources.file_dates import publisher_date
-from scripts.sources.registry import official_publishers, public_publishers, sources
+from scripts.sources.registry import official_publishers, public_publishers, publishers_besides_eia, sources
 from scripts.sources.steo import readable_title
 
-RECENT = 10  # what a quiet night shows
+RECENT = 10  # what a quiet night shows, on Home and on each Economy page
 # In a night's record when its news list could not be built: the next one takes over what it would have listed.
 FAILED = "news_failed"
 
@@ -151,12 +157,37 @@ def news_items(db, shown, served, records, day, registry):
         item = {"source_id": source, "publisher": names[source], "title": readable_title(source, latest["title"]),
                 "url": latest["url"], "published_on": published, "class": kind,
                 "collected_on": held_since(copies[changed]).astimezone(timezone.utc).date().isoformat()}
+        if economy_news.SHOW_ECONOMY_TOPICS:
+            item["economy_topics"] = economy_topics(db, item, latest)
         is_news = kind != "collected_late" and is_tonights(copies[changed], nights, served)
         (tonight if is_news else others).append(item)
     for items in (tonight, others):
         items.sort(key=lambda item: (item["publisher"], item["title"], item["url"]))
         items.sort(key=lambda item: item["published_on"], reverse=True)
+    if economy_news.SHOW_ECONOMY_TOPICS:
+        return {"economy_topics": True, "new": tonight,
+                "recent": list(newest_of_each(others, publishers_besides_eia(registry)))}
     return {"new": tonight, "recent": others[:RECENT]}
+
+
+def economy_topics(db, item, copy):
+    # A publisher read by title alone needs no look at its document, and an outlook's workbook is a large one.
+    opens = item["source_id"] in economy_news.OPENS_WITH_THE_NEWS
+    return economy_news.topics(item["title"], economy_news.opening_words(saved(db, copy)) if opens else "")
+
+
+def newest_of_each(items, besides_eia):
+    """The newest few of all and of each Economy topic, from items that come newest first. EIA's are left out of the
+    published file while a series is off (scripts/deploy/permitted.py), so the same is picked among the other
+    publishers' alone."""
+    left = {(among, topic): RECENT for among in ("all", "besides EIA") for topic in (None, *economy_news.TOPICS)}
+    for item in items:
+        among = ("all", "besides EIA") if item["source_id"] in besides_eia else ("all",)
+        places = [place for place in product(among, (None, *item["economy_topics"])) if left[place]]
+        for place in places:
+            left[place] -= 1
+        if places:
+            yield item
 
 
 def snapshots(catalog):

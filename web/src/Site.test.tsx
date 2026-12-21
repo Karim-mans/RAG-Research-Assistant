@@ -33,7 +33,7 @@ test("the navigation groups the energy pages under Energy and the site's own pag
   expect(await openBar()).toEqual([
     ["Home", "/"],
     ["Energy", [["Oil", "/oil"], ["Gas", "/gas"], ["Electricity", "/electricity"], ["Renewables", "/renewables"]]],
-    ["Economy", [["Inflation", "/inflation"]]],
+    ["Economy", [["Inflation", "/inflation"], ["Interest rates", "/interest-rates"]]],
     ["Forecast Explorer", "/forecasts"],
     ["Latest changes", "/latest"],
     ["Research Assistant", "/ask"],

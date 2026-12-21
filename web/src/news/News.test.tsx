@@ -131,3 +131,57 @@ describe.each(["/", "/gas"])("on %s", path => {
       { name: path === "/" ? /question/i : "Henry Hub natural gas spot price" })).toBeInTheDocument();
   });
 });
+
+describe("on the Economy pages", () => {
+  const about = (title: string, topics: string[], source_id = "ons") =>
+    ({ ...item(title, "2026-12-19"), source_id, publisher: "Office for National Statistics", economy_topics: topics });
+
+  test.each(["/inflation", "/interest-rates"])("%s shows the shared list while the items carry no topics", async path => {
+    serve({ new: [item("Gas storage fell", "2026-12-19")], recent: [] });
+    render(<Site path={path} />);
+    const section = await news();
+    expect(section.getByRole("link", { name: /Gas storage fell/ })).toBeVisible();
+    expect(section.getByText(/on every subject this site follows/)).toBeVisible();
+  });
+
+  test.each([
+    ["/inflation", "about inflation", ["Consumer price inflation, UK: November 2026", "Fed holds rates as inflation eases"]],
+    ["/interest-rates", "about interest rates", ["FOMC policy statement", "Fed holds rates as inflation eases"]],
+    ["/gas", "on every subject this site follows", ["Consumer price inflation, UK: November 2026", "FOMC policy statement",
+      "Fed holds rates as inflation eases", "Gas storage fell"]],
+  ])("%s lists its own items once they carry topics", async (path, words, titles) => {
+    serve({ economy_topics: true, new: [
+      about("Consumer price inflation, UK: November 2026", ["inflation"]), about("FOMC policy statement", ["interest_rates"], "fed"),
+      about("Fed holds rates as inflation eases", ["inflation", "interest_rates"], "fed"),
+      { ...item("Gas storage fell", "2026-12-19"), economy_topics: [] },
+    ], recent: [] });
+    render(<Site path={path} />);
+    const section = await news();
+    expect(section.getByText(new RegExp(`Official releases ${words}`))).toBeVisible();
+    expect(section.getAllByRole("link").map(link => link.textContent!.replace(" ↗", ""))).toEqual(titles);
+  });
+
+  test("a quiet night shows the page's own recent items, and says when it has none", async () => {
+    serve({ economy_topics: true, new: [], recent: [about("Consumer price inflation, UK: October 2026", ["inflation"])] });
+    render(<Site path="/inflation" />);
+    expect((await news()).getByText("Nothing new about inflation was found in the last update. The most recent items:")).toBeVisible();
+    document.body.innerHTML = "";
+    openPublication();
+    render(<Site path="/interest-rates" />);
+    expect((await news()).getByText("No news about interest rates has been collected yet.")).toBeVisible();
+  });
+
+  test("a file with topics that an item lacks is reported", async () => {
+    serve({ economy_topics: true, new: [item("Gas storage fell", "2026-12-19")], recent: [] });
+    render(<Site path="/inflation" />);
+    expect(await screen.findByText("Could not load the news. Please try again later.")).toBeVisible();
+  });
+
+  test.each(["/inflation", "/interest-rates"])("%s links to the energy pages whose forecasts bear on it", async path => {
+    serve({ new: [], recent: [] });
+    render(<Site path={path} />);
+    const related = await screen.findByRole("region", { name: "Related energy forecasts" });
+    expect(within(related).getAllByRole("link").map(link => [link.textContent, link.getAttribute("href")]))
+      .toEqual([["Oil", "/oil"], ["Gas", "/gas"]]);
+  });
+});
