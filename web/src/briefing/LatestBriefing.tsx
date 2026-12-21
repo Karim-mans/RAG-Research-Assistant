@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { dayName } from "../chart/model";
 import { useSectionRun } from "../SectionDate";
 import { AboutBriefing, BriefingItems } from "./BriefingItems";
-import { briefingPath, readBriefing, readList, type Briefing } from "./briefing";
+import { briefingPath, readBriefing, readList, shownItems, type Briefing } from "./briefing";
 
 /** What a page says of the last nightly run when the briefing shown is not tonight's. */
 function notice(state: string | undefined, checked: string | null, day: string) {
@@ -33,10 +33,12 @@ export function useLatestBriefing(topic?: string): Read | null {
     let current = true;
     readList()
       .then(async list => {
-        // A topic page shows the newest briefing that has an item about it, with that briefing's day.
-        const newest = list.find(entry => !topic || entry.topics.includes(topic));
+        // A topic page shows the newest briefing that has an item about it, with that briefing's day; a withdrawn one
+        // is in the list only to mark it, and is left out here as it has nothing to show.
+        const shown = list.filter(entry => !entry.withdrawn);
+        const newest = shown.find(entry => !topic || entry.topics.includes(topic));
         const briefing = newest && await readBriefing(newest.date);
-        return briefing ? { briefing, last: list[0].date } : "none" as const;
+        return briefing ? { briefing, last: shown[0].date } : "none" as const;
       })
       .catch(() => "failed" as const)
       .then(result => current && setRead(result));
@@ -62,7 +64,7 @@ export function BriefingBlock({ read, topic, leave }: { read: Read | null; topic
     </section>
   );
   const { briefing, last } = read;
-  const items = briefing.items.filter(item => !topic || item.topics.includes(topic));
+  const items = topic ? shownItems(briefing, topic) : briefing.withdrawn ? [] : briefing.items;
   // The night's notice is about the last briefing of all; a topic page may show an older one, and says so.
   const said = run && notice(run.state, run.checked_at, last);
   const older = briefing.date !== last && `The last briefing with an item about ${topic} is from ${dayName(briefing.date)}.`;

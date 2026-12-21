@@ -19,6 +19,9 @@ turns it off and takes them out again, so every other spec starts from a site wi
 server, published ones stay). /api/fake/briefings/night/<state> says the last night's briefing was updated,
 nothing_new, failed, held or late (its sources last checked three days ago). Trials for the dashboard
 (GET /api/dashboard, password FAKE_DASHBOARD_PASSWORD) are invented nights in the private store beside the archive.
+With publishing on, POST /api/fake/briefings/correct/<DAY> corrects the day's first sentence with a note,
+.../withdraw/<DAY> withdraws it with a reason and .../restore/<DAY> brings back version 1, each through the same
+command Karim runs (scripts/briefing/corrections.py), so /briefings/<DAY> and /briefings/<DAY>/v1 show the result.
 """
 
 import argparse
@@ -42,7 +45,7 @@ import uvicorn
 from api.app import create_app
 from api.config import Settings
 from api.store import RunStore
-from scripts.briefing import published, publishing
+from scripts.briefing import corrections, published, publishing
 from scripts.daily.explanations import prepare_explanations
 from scripts.daily.run import DAILY_SOURCES, timestamp
 from scripts.daily.sections import SECTIONS, write_status
@@ -204,6 +207,21 @@ def add_switches(app, bundles, public):
         store_briefings(bundles, on=state == "on")
         publish(bundles, public)
         nightly_status(bundles, public)
+
+    @app.post("/api/fake/briefings/{change}/{day}")
+    def briefing_change(change: str, day: str):
+        """Correct, withdraw or restore an invented briefing as `python -m scripts.deploy briefings ...` does."""
+        at = timestamp()
+        if change == "correct":
+            items = corrections.current(bundles, day)["items"]
+            first = items[0]["sentences"][0]
+            first["text"] = first["text"].replace(" above ", " below ")
+            corrections.correct(bundles, day, items, note="Storage ended below the five-year average, not above.", at=at)
+        elif change == "withdraw":
+            corrections.withdraw(bundles, day, reason="It rested on a misread table.", at=at)
+        else:
+            corrections.restore(bundles, day, 1, at=at)
+        publish(bundles, public)
 
     @app.post("/api/fake/briefings/night/{state}")
     def briefing_night(state: str):

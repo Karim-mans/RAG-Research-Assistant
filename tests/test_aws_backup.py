@@ -112,6 +112,8 @@ class BackupTests(unittest.TestCase):
         briefings = runs.parent / "index" / "briefings"
         briefings.mkdir(parents=True)
         (briefings / "2026-12-14.json").write_text('{"date": "2026-12-14"}')
+        (briefings / "history").mkdir()  # a corrected briefing's earlier versions (scripts/briefing/corrections.py)
+        (briefings / "history" / "2026-12-14.v1.json").write_text('{"version": 1}')
         self.run_script("backup.sh", data=runs.parent)
 
         fresh = self.disk("new")
@@ -120,6 +122,7 @@ class BackupTests(unittest.TestCase):
         self.run_script("restore.sh", day, data=fresh.parent)
         restored = fresh.parent / "index" / "briefings"
         self.assertEqual((restored / "2026-12-14.json").read_text(), '{"date": "2026-12-14"}')
+        self.assertEqual((restored / "history" / "2026-12-14.v1.json").read_text(), '{"version": 1}')
         (aside,) = (fresh.parent / "index").glob("briefings-replaced-*")
         self.assertEqual((aside / "2026-12-20.json").read_text(), "newer")
 

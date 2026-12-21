@@ -67,11 +67,11 @@
 	}
 
 	# Published briefings and their list (scripts/briefing/published.py), beside the publications too: no rollback
-	# moves them, and they open while the API is stopped. Only the list and a day's file are answered; while publishing
-	# is off the folder holds no briefing, so every day answers "not found" as one that never had a briefing does.
+	# moves them, and they open while the API is stopped. Only the list, a day's file and an earlier version's file
+	# (DAY.vN.json) are answered; any other name answers "not found" as a day that never had a briefing does.
 	handle_path /api/briefings/* {
 		root * /srv/public/briefings
-		@briefing path_regexp ^/(index|[0-9]{4}-[0-9]{2}-[0-9]{2})\.json$
+		@briefing path_regexp ^/(index|[0-9]{4}-[0-9]{2}-[0-9]{2}(\.v[1-9][0-9]*)?)\.json$
 		handle @briefing {
 			header Cache-Control no-cache
 			file_server

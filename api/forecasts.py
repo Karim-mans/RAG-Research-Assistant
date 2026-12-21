@@ -86,9 +86,9 @@ def mount_forecasts(app, published: PublishedFiles):
 
     @app.api_route("/api/briefings/{name}", methods=["GET", "HEAD"])
     def briefing_file(name: str):
-        """A published briefing or their list, from the public folder's copy (scripts/briefing/published.py): none
-        while publishing is off, so every briefing's address answers as a day that never had one."""
-        if name != briefings.LIST and not briefings.DAY_NAME.fullmatch(name):
+        """A published briefing, an earlier version of one, or their list, from the public folder's copy
+        (scripts/briefing/published.py): any other name answers as a day that never had a briefing."""
+        if name != briefings.LIST and not briefings.DAY_NAME.fullmatch(name) and not briefings.VERSION_NAME.fullmatch(name):
             raise HTTPException(404)
         path = published.public and published.public / briefings.STORE / name
         if not path or path.is_symlink() or not path.is_file():

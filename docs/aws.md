@@ -180,6 +180,17 @@ deploy/aws/site.sh briefings on
 
 From the next night, a night that drafts a briefing publishes it; trials made before stay private. `briefings off` stops new briefings and leaves the published ones as they are (taking one down is a separate withdrawal), and `briefings status` says which it is; the dashboard shows it too. Neither needs a deploy or restart. The decision is the file `/data/index/briefing-publishing.json`, which is not in the daily backup: on a new data disk publishing is off.
 
+A published briefing can be corrected, withdrawn or brought back to an earlier version, each published at once with no deploy, restart or nightly run:
+
+```bash
+deploy/aws/site.sh briefings show 2026-12-14 > corrected.json      # edit the items' sentences in corrected.json
+deploy/aws/site.sh briefings correct 2026-12-14 --file corrected.json --note "The rise was 3%, not 4%."
+deploy/aws/site.sh briefings withdraw 2026-12-14 --reason "It rested on a misread table."
+deploy/aws/site.sh briefings restore 2026-12-14 --version 1
+```
+
+`show` prints the briefing as the store keeps it (`--version N` an earlier one; the server's run output wraps it, so keep only the JSON). `correct` sends the file through the bucket into `archive/briefings/corrections/` on the server, where it stays as the record of what was sent, and makes it the next version: the page shows the note with its day and links to every earlier version (`/briefings/DAY/vN`). `withdraw` keeps the address and shows only the reason, and the list marks the day withdrawn; `restore` makes the chosen version current again, as a new version. Every version is kept in `index/briefings/history/`, which the daily backup includes. A publisher's own revision of a document is not a correction: the next night lists the revised document and may write a new item about it, in that night's briefing.
+
 ## Alerts when the site is down
 
 The server reports one healthy minute to CloudWatch for each minute the API answers its health check through the web server. During the nightly run, which stops the API, it asks for the home page and one data file instead. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the API away while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.

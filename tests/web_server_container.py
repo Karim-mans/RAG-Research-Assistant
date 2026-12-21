@@ -50,6 +50,9 @@ class WebServer(unittest.TestCase):
         briefings.mkdir()
         (briefings / "index.json").write_text(json.dumps({"briefings": [{"date": "2026-12-14"}]}))
         (briefings / "2026-12-14.json").write_text(json.dumps({"date": "2026-12-14"}))
+        (briefings / "2026-12-14.v1.json").write_text(json.dumps({"date": "2026-12-14", "version": 1}))
+        (briefings / "history").mkdir()  # where the store keeps versions; the public copy never has it
+        (briefings / "history" / "2026-12-14.v1.json").write_text("private")
         # Never put there by the publish step either: a half-written copy and a stray folder.
         (briefings / ".2026-12-14.json").write_text("private")
         (briefings / "drafts").mkdir()
@@ -168,14 +171,16 @@ class WithoutApiTests(WebServer):
 
     def test_published_briefings_open_without_the_api_and_every_other_name_is_not_found(self):
         for name, content in (("index.json", {"briefings": [{"date": "2026-12-14"}]}),
-                              ("2026-12-14.json", {"date": "2026-12-14"})):
+                              ("2026-12-14.json", {"date": "2026-12-14"}),
+                              ("2026-12-14.v1.json", {"date": "2026-12-14", "version": 1})):
             status, headers, text = self.ask(f"/api/briefings/{name}")
             self.assertEqual((status, json.loads(text), headers["Cache-Control"]), (200, content, "no-cache"))
         never = self.ask("/api/briefings/1999-01-01.json")[:1]
         self.assertEqual(never, (404,))
         for name in (".2026-12-14.json", "drafts/daily.json", "drafts", "2026-12-14", "2026-12-14.json.partial",
                      "../eia.sqlite3", "%2e%2e/eia.sqlite3", "..%2fdrafts/daily.json", "../forecasts/current.json",
-                     "2026-12-14.json/../drafts/daily.json", ""):
+                     "2026-12-14.json/../drafts/daily.json", "", "2026-12-14.v0.json", "2026-12-14.v01.json",
+                     "2026-12-14.v.json", "2026-12-14.v1.json.partial", "history/2026-12-14.v1.json"):
             with self.subTest(name=name):
                 status, _, text = self.ask(f"/api/briefings/{name}")
                 self.assertEqual(status, 404)

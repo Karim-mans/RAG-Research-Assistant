@@ -30,6 +30,8 @@ import re
 import shutil
 import sqlite3
 
+from scripts.forecasts import SERIES
+from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, sources
 
 from . import publishing
@@ -40,8 +42,10 @@ STORE = "briefings"
 FORMAT = "briefing/1"
 LIST = "index.json"
 LIST_FORMAT = "briefings/1"
-# A briefing's file and address are its day; nothing else is ever read or served from either folder.
+# A briefing's file and address are its day; nothing else is ever read or served from either folder, but an earlier
+# version's public copy, at its day and number.
 DAY_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.json")
+VERSION_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.v[1-9][0-9]*\.json")
 # Kept in the store, not shown: which night made it and what it cost.
 PRIVATE = ("night", "spend")
 # The draft states in which the night made a briefing to publish.
@@ -118,7 +122,7 @@ def briefing_of(draft, listing, archive, *, published_at, registry=REGISTRY):
             "documents": document_copies(archive, cited_snapshots(draft["items"]), registry)}
 
 
-def _read(path):
+def read(path):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -132,7 +136,7 @@ def publish_night(root, store, version, archive, *, published_at, registry=REGIS
     openly, never by a night run again."""
     if not publishing.is_on(root):
         return {"published": None, "reason": "publishing is off"}
-    draft = _read(Path(store) / "drafts" / f"{version}.json")
+    draft = read(Path(store) / "drafts" / f"{version}.json")
     if not draft or draft.get("state") != DRAFTED or not draft.get("items"):
         return {"published": None, "reason": "the night drafted no briefing"}
     if draft.get("publishing") != "on":  # a trial stays a trial, whatever the setting says since
@@ -140,10 +144,10 @@ def publish_night(root, store, version, archive, *, published_at, registry=REGIS
     path = Path(root) / STORE / f"{draft['day']}.json"
     if path.exists():
         return {"published": None, "reason": f"a briefing for {draft['day']} is already published"}
-    listing = _read(Path(store) / "nights" / f"{version}.json")
+    listing = read(Path(store) / "nights" / f"{version}.json")
     if listing is None:
         raise ValueError(f"the night's list nights/{version}.json is missing or unreadable, so the items' days are unknown")
-    _write(path, briefing_of(draft, listing, archive, published_at=published_at, registry=registry))
+    write(path, briefing_of(draft, listing, archive, published_at=published_at, registry=registry))
     return {"published": draft["day"], "items": len(draft["items"])}
 
 
@@ -165,36 +169,48 @@ def skipped(root):
 def _checked(root):
     """Each file of the store, its briefing, and what makes it not a whole briefing (None if nothing does)."""
     for path in sorted((Path(root) / STORE).glob("*.json")):
-        record = _read(path)
+        record = read(path)
         yield path, record, _problem(path, record)
 
 
-def _problem(path, record):
+def _problem(path, record, day=None):
     """Why a stored file cannot be published as it is: every field the list and the pages read must be there."""
-    if not DAY_NAME.fullmatch(path.name) or not _is_day(path.stem):
+    day = day or path.stem
+    if day == path.stem and not DAY_NAME.fullmatch(path.name) or not _is_day(day):
         return "its name is not a day"
     if record is None:
         return "it cannot be read as a JSON object"
-    if record.get("format") != FORMAT or record.get("date") != path.stem:
-        return f"it is not a {FORMAT} briefing of {path.stem}"
+    if record.get("format") != FORMAT or record.get("date") != day:
+        return f"it is not a {FORMAT} briefing of {day}"
     if not isinstance(record.get("published_at"), str) or not isinstance(record.get("documents"), dict):
         return "it has no publication time or document copies"
+    if not isinstance(record.get("version"), int) or record["version"] < 1 or not isinstance(record.get("history"), list):
+        return "it has no version or history"
     items = record.get("items")
     if not isinstance(items, list):
         return "it has no list of items"
     for number, item in enumerate(items, 1):
-        if not _whole_item(item):
+        if not whole_item(item):
             return f"item {number} is not well formed"
     return None
 
 
-def _whole_item(item):
+def whole_item(item):
     """Whether an item holds what the pages show: its id, topics, region, sentences, claims and figures."""
     return (isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("region"), str)
             and isinstance(item.get("topics"), list) and all(isinstance(each, str) for each in item["topics"])
             and isinstance(item.get("sentences"), list)
             and all(isinstance(each, dict) and isinstance(each.get("text"), str) for each in item["sentences"])
-            and isinstance(item.get("claims"), dict) and isinstance(item.get("figures"), dict))
+            and isinstance(item.get("claims"), dict) and isinstance(item.get("figures"), dict)
+            and all(_whole_claim(claim) for claim in item["claims"].values()))
+
+
+def _whole_claim(claim):
+    """A claim with its quotes, each naming the document copy or the figure it rests on (or neither)."""
+    return isinstance(claim, dict) and isinstance(claim.get("citations"), list) and all(
+        isinstance(each, dict) and isinstance(each.get("quote"), str)
+        and all(isinstance(each.get(key), (str, type(None))) for key in ("document", "figure"))
+        for each in claim["citations"])
 
 
 def _is_day(text):
@@ -208,31 +224,100 @@ def _is_day(text):
     return True
 
 
-def public_copy(record):
-    return {key: value for key, value in record.items() if key not in PRIVATE}
+def whole(path, day=None):
+    """The briefing in a store file, or None unless it is a whole briefing of its own day (`day`, for an earlier
+    version's file, else the file's name)."""
+    record = read(path)
+    return record if _problem(Path(path), record, day) is None else None
+
+
+# What a visitor may see of a version: never a withdrawn text, never an item resting on a series that is off
+
+
+def public_copy(record, allowed, *, withdrawn=None):
+    """A version as its public file shows it. `withdrawn` is the current version's withdrawal, which every version's
+    copy shows in place of its text. Otherwise an item resting on a series not shown now (or on EIA's text while any of
+    EIA's series may not be quoted, as for the news list, scripts/deploy/permitted.py) is replaced by a notice, and
+    the document copies only the shown items quote are kept. The store keeps every item, so switching a series on
+    again brings them back with the next publish."""
+    shown = {key: value for key, value in record.items() if key not in PRIVATE}
+    withdrawn = withdrawn or record.get("withdrawn")
+    if withdrawn:
+        return {**shown, "withdrawn": withdrawn, "items": [], "documents": {}}
+    items = [item if _may_show(item, record["documents"], allowed) else _withheld(item) for item in record["items"]]
+    quoted = {citation["document"] for item in items for claim in item["claims"].values()
+              for citation in claim["citations"] if citation.get("document")}
+    return {**shown, "items": items,
+            "documents": {key: copy for key, copy in record["documents"].items() if key in quoted}}
+
+
+WITHHELD = "This item is not shown at present: it rests on data that is not on this site now."
+
+
+def _withheld(item):
+    return {"id": item["id"], "day": item.get("day"), "topics": item["topics"], "region": item["region"],
+            "withheld": WITHHELD, "sentences": [], "claims": {}, "figures": {}}
+
+
+def _may_show(item, documents, allowed):
+    """Whether every series the item's figures come from is shown, and EIA's text may be quoted if it quotes any."""
+    if not all(allowed.may("show", series) for series in series_of(item, allowed)):
+        return False
+    sources = {(documents.get(citation["document"]) or {}).get("source_id")
+               for claim in item["claims"].values() for citation in claim["citations"] if citation.get("document")}
+    return allowed.may_all_eia("quote") or sources <= set(allowed.not_eia)
+
+
+def series_of(item, allowed):
+    """The series an item's figures come from. A figure's id names its series between hyphens
+    (observed-RNGWHHD-2026-04-02-v1, change-…, outlook-BREPUUS-…, outlook-cell-…), so the old briefings need no
+    field of their own; an id naming no known series counts as resting on one that is not shown."""
+    known = set(allowed.terms) | {series.code for series in SERIES}
+    ids = set(item["figures"]) | {citation["figure"] for claim in item["claims"].values()
+                                  for citation in claim["citations"] if citation.get("figure")}
+    found = set()
+    for each in ids:
+        named = known.intersection(str(each).split("-"))
+        found |= named or {f"unknown:{each}"}
+    return found
 
 
 def listed(record):
-    """A briefing as the list names it: its day, how many items, and their topics."""
-    topics = {topic for item in record["items"] for topic in item["topics"]}
-    return {"date": record["date"], "published_at": record["published_at"], "items": len(record["items"]),
-            "topics": sorted(topics)}
+    """A briefing as the list names it, from its public copy: its day and version, how many items are shown, their
+    topics, and whether it was corrected or withdrawn."""
+    items = [item for item in record["items"] if not item.get("withheld")]
+    return {"date": record["date"], "published_at": record["published_at"], "items": len(items),
+            "topics": sorted({topic for item in items for topic in item["topics"]}), "version": record["version"],
+            "corrected": any(change.get("change") == "corrected" for change in record["history"]),
+            "withdrawn": bool(record.get("withdrawn"))}
 
 
-def write_public(root, public):
-    """Write the public copy from the store, every published briefing. Each file is replaced in one step, the list
-    after the briefings it names and before those it no longer names are deleted, so a page never finds a listed
-    briefing missing. The caller holds the publish lock."""
-    briefings = stored(root)
+def public_names(record):
+    """The public files of a briefing: its current version at the day's name, each earlier one at DAY.vN.json."""
+    return [f"{record['date']}.json", *(f"{record['date']}.v{n}.json" for n in range(1, record["version"]))]
+
+
+def write_public(root, public, registry=REGISTRY):
+    """Write the public copy from the store: every published briefing and its earlier versions, through the series
+    switched off now. Each file is replaced in one step, the list after the briefings it names and before those it no
+    longer names are deleted, so a page never finds a listed briefing missing. The caller holds the publish lock."""
+    from . import corrections  # it builds on this module
+    allowed = permissions(root, registry)
     for each in skipped(root):
         logger.warning("Published briefing %s left out of the public copy: %s.", each["file"], each["problem"])
     folder = Path(public) / STORE
     folder.mkdir(parents=True, exist_ok=True)
-    wanted = {f"{record['date']}.json": public_copy(record) for record in briefings}
+    wanted, shown = {}, []
+    for record in stored(root):
+        withdrawn = record.get("withdrawn")
+        wanted[f"{record['date']}.json"] = current = public_copy(record, allowed)
+        shown.append(current)
+        for earlier in corrections.earlier_versions(root, record["date"]):
+            wanted[f"{record['date']}.v{earlier['version']}.json"] = public_copy(earlier, allowed, withdrawn=withdrawn)
     for name, content in wanted.items():
-        if _read(folder / name) != content:
-            _write(folder / name, content)
-    _write(folder / LIST, {"format": LIST_FORMAT, "briefings": [listed(record) for record in briefings]})
+        if read(folder / name) != content:
+            write(folder / name, content)
+    write(folder / LIST, {"format": LIST_FORMAT, "briefings": [listed(record) for record in shown]})
     for path in folder.iterdir():
         if path.name not in wanted and path.name != LIST:
             # A briefing no longer published, or anything else that has no place here.
@@ -243,7 +328,7 @@ def write_public(root, public):
     return sorted(wanted)
 
 
-def _write(path, content):
+def write(path, content):
     """In one step, and on the disk before anything is served from it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f".{path.name}")

@@ -172,7 +172,7 @@ class PublishingCommandTest(unittest.TestCase):
         store.mkdir()
         (store / "2026-12-14.json").write_text(json.dumps({"format": published.FORMAT, "date": "2026-12-14",
                                                            "published_at": "2026-12-14T03:40:00Z", "items": [],
-                                                           "documents": {}}))
+                                                           "documents": {}, "version": 1, "history": []}))
         (store / "2026-12-15.json").write_text("{half a fi")
 
     def command(self, state):
