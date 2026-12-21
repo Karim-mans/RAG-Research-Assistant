@@ -208,7 +208,7 @@ function StepLinks({ file, month, steps, at, investigating }: {
       {investigable && (
         <a href={editionPath({ ...view, overlay: steps[at - 1].edition.edition })}>
           {investigating ? `Investigate the ${monthName(edition.edition)} revision`
-            : `Compare it with the ${monthName(steps[at - 1].edition.edition)} edition in the Forecast Explorer`}
+            : `Compare it with the ${monthName(steps[at - 1].edition.edition)} edition`}
         </a>
       )}
     </p>

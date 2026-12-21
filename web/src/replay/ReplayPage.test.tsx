@@ -264,7 +264,7 @@ test.each([
   else vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
   await open("?series=BREPUUS&month=2026-03&step=2025-11");
   const panel = screen.getByRole("region", { name: "This step" });
-  await waitFor(() => expect(within(panel).getByRole("link", { name: "Compare it with the October 2025 edition in the Forecast Explorer" }))
+  await waitFor(() => expect(within(panel).getByRole("link", { name: "Compare it with the October 2025 edition" }))
     .toHaveAttribute("href", "/forecasts?series=BREPUUS&edition=2025-11&from=2026&to=2026&point=2026-03&overlays=2025-10"));
   expect(screen.queryByRole("link", { name: /Investigate/ })).toBeNull();
 });
