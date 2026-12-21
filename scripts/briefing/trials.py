@@ -10,29 +10,20 @@ in the public folder; marking again replaces it. Drafts, research runs and marks
 """
 
 from datetime import UTC, datetime
-import json
-import os
+import logging
 from pathlib import Path
 import re
 
 from . import published
 
+logger = logging.getLogger(__name__)
+
 DRAFTS = "drafts"
 NIGHTS = "nights"
 MARKS = "marks"
-# The newest nights the dashboard shows; older ones stay in the store.
-SHOWN = 14
 # A night's name, as the daily run gives it (daily-20261214T033000Z, -2 for a second run that second).
 NIGHT = re.compile(r"daily-[0-9]{8}T[0-9]{6}Z(-[0-9]+)?")
 REASON_LENGTH = 2000
-
-
-def _read(path):
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def considered(listing):
@@ -65,11 +56,11 @@ def dropped(draft):
 
 
 def trial(draft, listing, *, root, archive, mark):
-    """One night as the dashboard shows it."""
+    """One night as the dashboard shows it. `root` holds the published briefings, or is None where none can be."""
     briefing = None
     if draft.get("items"):
         briefing = published.briefing_of(draft, listing, archive, published_at=None)
-    shown = _read(Path(root) / published.STORE / f"{draft['day']}.json")
+    shown = root and published._read(Path(root) / published.STORE / f"{draft['day']}.json")
     picking = draft.get("picking") or {}
     return {"night": draft["version"], "day": draft["day"], "state": draft.get("state"),
             "failed_in": draft.get("failed_in") or draft.get("capped_in"), "error": draft.get("error") or draft.get("capped"),
@@ -80,17 +71,32 @@ def trial(draft, listing, *, root, archive, mark):
             "dropped": dropped(draft), "cost": draft.get("spend"), "briefing": briefing, "mark": mark}
 
 
-def trials(store, *, root, archive, shown=SHOWN):
-    """The newest nights' trials, newest first. A draft that cannot be read is left out."""
+def trials(store, *, root, archive):
+    """Every night's trial, newest first. A draft that cannot be read, or not as a draft, is shown as unreadable, so
+    one odd file neither hides the others nor stops the dashboard."""
     store = Path(store)
     names = sorted((path.stem for path in (store / DRAFTS).glob("*.json") if NIGHT.fullmatch(path.stem)), reverse=True)
-    found = []
-    for name in names[:shown]:
-        draft = _read(store / DRAFTS / f"{name}.json")
-        if draft and draft.get("version") == name and draft.get("day"):
-            listing = _read(store / NIGHTS / f"{name}.json") or {}
-            found.append(trial(draft, listing, root=root, archive=archive, mark=_read(store / MARKS / f"{name}.json")))
-    return found
+    return [one_trial(store, name, root=root, archive=archive) for name in names]
+
+
+def one_trial(store, name, *, root, archive):
+    draft = published._read(store / DRAFTS / f"{name}.json")
+    try:
+        if not draft or draft.get("version") != name or not draft.get("day"):
+            raise ValueError("not a night's draft")
+        listing = published._read(store / NIGHTS / f"{name}.json") or {}
+        return trial(draft, listing, root=root, archive=archive, mark=published._read(store / MARKS / f"{name}.json"))
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        logger.warning("Briefing trial %s could not be read: %r", name, error)
+        return unreadable(name, draft, error)
+
+
+def unreadable(name, draft, error):
+    day = draft.get("day") if isinstance(draft, dict) else None
+    return {"night": name, "day": day if isinstance(day, str) else name[6:14], "state": "unreadable",
+            "failed_in": None, "error": f"The draft could not be read: {error!r}", "publishing": None,
+            "published": False, "considered": considered({}), "picked": [], "dropped": [], "cost": None,
+            "briefing": None, "mark": None}
 
 
 class NoSuchTrial(Exception):
@@ -108,9 +114,5 @@ def mark(store, night, *, good, reason, now=None):
         raise ValueError(f"Give a reason, at most {REASON_LENGTH} characters.")
     saved = {"good": good, "reason": reason.strip(),
              "marked_at": now or datetime.now(UTC).isoformat(timespec="seconds")}
-    path = Path(store) / MARKS / f"{night}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(f".{path.name}")
-    partial.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(partial, path)
+    published._write(Path(store) / MARKS / f"{night}.json", saved)
     return saved

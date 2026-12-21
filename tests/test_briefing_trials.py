@@ -14,7 +14,10 @@ from contextlib import redirect_stdout
 
 from api.dashboard import PASSWORD_HEADER
 from scripts.briefing import money, published, publishing, trials
+from api.mcp import Refused, archive_reading
+from scripts.deploy import bundle
 from scripts.deploy.cli import main
+from scripts.retrieval.keyword import search_bm25
 from tests import test_daily_run
 from tests.test_briefing_night import failing_models, fake_models
 from tests.test_briefing_pages import GUESSES
@@ -127,10 +130,28 @@ class TrialsTest(Nights):
         # The dashboard itself, and the mark, without the password or with a wrong one.
         for password in (None, "guess"):
             headers = {PASSWORD_HEADER: password} if password else {}
-            same("/api/dashboard", "/api/dashboard", headers=headers)
+            refused = client.get("/api/dashboard", headers=headers)
+            self.assertEqual(refused.status_code, 401)
+            self.assertNotIn(SENTENCE, refused.content)
             same(f"/api/dashboard/briefings/{record['version']}/mark", f"/api/dashboard/briefings/{never_night}/mark",
                  method="post", json={"good": True, "reason": "Fine."}, headers=headers)
-        # Search and the MCP server read only the served index and the archive: no trace of the trial in either.
+        # Search and the MCP server: a keyword search for the trial's own words finds what a search for words never
+        # written finds, and reading around its claim or night answers as for a ref that names nothing.
+        index = bundle.served_index(self.paths.bundle_root, self.paths.archive)
+        for query in ("PRIVATE DRAFT SENTENCE", record["version"], "claim-1-1"):
+            self.assertEqual(search_bm25(query, index_path=index.keywords),
+                             search_bm25("zzyzx qwerty", index_path=index.keywords), query)
+        read = archive_reading(index)
+
+        def reading(ref):
+            try:
+                return repr(read(ref)).replace(ref, "REF")
+            except Refused as error:
+                return f"refused: {error}".replace(ref, "REF")
+
+        for ref, made_up in (("claim-1-1", "claim-9-9"), (record["version"], never_night), ("pick-1", "pick-9")):
+            self.assertEqual(reading(ref), reading(made_up), ref)
+        # Neither holds any trace of the trial, nor does the public folder.
         for path in [*Path(self.paths.bundle_root).rglob("*"), *Path(self.paths.public).rglob("*"), self.paths.archive]:
             self.assertNotIn(SENTENCE, _bytes(path), path)
         self.assertFalse((self.paths.bundle_root / published.STORE).exists())
@@ -150,7 +171,9 @@ class PublishingCommandTest(unittest.TestCase):
         store = self.root / published.STORE
         store.mkdir()
         (store / "2026-12-14.json").write_text(json.dumps({"format": published.FORMAT, "date": "2026-12-14",
-                                                           "published_at": "2026-12-14T03:40:00Z", "items": []}))
+                                                           "published_at": "2026-12-14T03:40:00Z", "items": [],
+                                                           "documents": {}}))
+        (store / "2026-12-15.json").write_text("{half a fi")
 
     def command(self, state):
         said = io.StringIO()
@@ -162,7 +185,9 @@ class PublishingCommandTest(unittest.TestCase):
         return [entry["date"] for entry in json.loads((self.public / "briefings" / "index.json").read_text())["briefings"]]
 
     def test_off_until_turned_on_and_either_way_a_published_briefing_stays(self):
-        self.assertIn("is off", self.command("status"))
+        said = self.command("status")
+        self.assertIn("is off", said)
+        self.assertIn("Left out of the public copy: 2026-12-15.json, because it cannot be read as a JSON object.", said)
         self.assertFalse((self.root / publishing.SETTING).exists())
         self.assertIn("is on", self.command("on"))
         self.assertEqual(json.loads((self.root / publishing.SETTING).read_text()), {"on": True})
@@ -176,16 +201,23 @@ class PublishingCommandTest(unittest.TestCase):
 class TrialsOfTheStoreTest(unittest.TestCase):
     """What the dashboard reads when the store holds odd files: they are left out, never shown half."""
 
-    def test_unreadable_drafts_and_other_files_are_left_out(self):
+    def test_a_draft_that_cannot_be_read_is_shown_as_unreadable_and_other_files_are_left_out(self):
         store = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (store / "drafts").mkdir()
         (store / "drafts" / "daily-20261214T033000Z.json").write_text("{not json")
         (store / "drafts" / "notes.json").write_text("{}")
         (store / "drafts" / "daily-20261215T033000Z.json").write_text(json.dumps(
             {"version": "daily-20261215T033000Z", "day": "2026-12-15", "state": "nothing_picked", "items": []}))
-        (shown,) = trials.trials(store, root=store / "none", archive=store / "archive.sqlite3")
-        self.assertEqual((shown["night"], shown["briefing"], shown["considered"]["documents"]),
-                         ("daily-20261215T033000Z", None, []))
+        (store / "drafts" / "daily-20261216T033000Z.json").write_text(json.dumps(
+            {"version": "daily-20261216T033000Z", "day": "2026-12-16", "state": "drafted", "items": [{"pick": "p"}],
+             "picking": {"rejected": [{"id": "pick-2"}]}}))  # an older or hand-edited draft, missing its keys
+        with self.assertLogs("scripts.briefing.trials", "WARNING"):
+            shown = trials.trials(store, root=None, archive=store / "archive.sqlite3")
+        self.assertEqual([(each["night"], each["state"]) for each in shown], [
+            ("daily-20261216T033000Z", "unreadable"), ("daily-20261215T033000Z", "nothing_picked"),
+            ("daily-20261214T033000Z", "unreadable")])
+        self.assertEqual((shown[1]["briefing"], shown[1]["considered"]["documents"]), (None, []))
+        self.assertEqual(shown[2]["day"], "20261214")
 
     def test_everything_set_aside_after_the_list_is_named_with_its_stage_and_reason(self):
         draft = {"picking": {"rejected": [{"id": "pick-4", "reason": "names nothing new tonight"}],

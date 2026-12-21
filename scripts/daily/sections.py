@@ -118,7 +118,10 @@ def write_status(public, served, *, added, checked_at, published, changed=frozen
     """Say how the run went for each section. `added` is what each source gave or its error, `checked_at` when they
     were read, `published` whether the run's index is served, `not_rebuilt` the sections it kept as they were, and
     `held` those it kept back on purpose, which are "held" whatever their sources did: the briefing while publishing is
-    off (so not even a trial's failure is told) or while no briefing models are switched on."""
+    off (so not even a trial's failure is told) or while no briefing models are switched on.
+
+    The last check moves only when one of the section's sources could be read (a publisher that refuses us was not
+    checked), or for a held section, to the run that held it."""
     public = Path(public)
     before, dates = _read(public / STATUS).get("sections", {}), change_dates(served)
     sections = {}

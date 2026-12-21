@@ -466,6 +466,9 @@ class Steps:
             if self.paths.public:  # at once, so the briefing opens while the rest of the run goes on
                 with publish_lock(root):
                     published.write_public(root, self.paths.public)
+            if skipped := published.skipped(root):  # left out of the public copy; the rest is published
+                detail["skipped_briefings"] = skipped
+                return f"left out of the public copy: {', '.join(f'{s['file']} ({s['problem']})' for s in skipped)}"
         except Exception as error:
             self.briefing_failed = True
             return f"not published: {type(error).__name__}: {error}"

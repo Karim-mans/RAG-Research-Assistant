@@ -8,15 +8,15 @@ import { BriefingItems } from "./BriefingItems";
 const STATES: Record<string, string> = {
   drafted: "Drafted", nothing_picked: "Nothing picked", nothing_researched: "No research counted",
   nothing_written: "Nothing written", all_dropped: "Every item dropped by the check", capped: "Stopped by the spend cap",
-  failed: "Failed", started: "Did not finish",
+  failed: "Failed", started: "Did not finish", unreadable: "Could not be read",
 };
 
 // A night's spend to four places, or why it is unknown.
 const cost = (trial: Trial) =>
   trial.cost?.dollars == null ? "unknown" : `$${trial.cost.dollars.toFixed(4)} of $${trial.cost.cap.toFixed(2)}`;
 
-export function BriefingTrials({ password, publishing, trials }: {
-  password: string; publishing: "on" | "off"; trials: Trial[];
+export function BriefingTrials({ password, publishing, skipped, trials }: {
+  password: string; publishing: "on" | "off"; skipped: { file: string; problem: string }[]; trials: Trial[];
 }) {
   return (
     <section aria-labelledby="trials">
@@ -27,6 +27,12 @@ export function BriefingTrials({ password, publishing, trials }: {
           : "Publishing is off: each night's briefing is a private trial, shown only here. Published briefings stay."}
         {" "}Switch with <code>deploy/aws/site.sh briefings on</code> or <code>off</code>.
       </p>
+      {skipped.length > 0 && (
+        <div className="notice" role="alert">
+          <p>Published briefings left out of the public copy, since they are not whole briefings:</p>
+          <ul>{skipped.map(each => <li key={each.file}>{each.file}: {each.problem}</li>)}</ul>
+        </div>
+      )}
       {trials.length === 0 && <p>No trial has been made yet.</p>}
       {trials.map(trial => <TrialView key={trial.night} password={password} trial={trial} />)}
     </section>

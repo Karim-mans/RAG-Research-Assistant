@@ -166,6 +166,8 @@ def change_briefings(parser, args, public):
                 published.write_public(args.root, public)
         except OSError as error:
             parser.exit(1, f"Not finished: {error}. Run this again.\n")
+    for each in published.skipped(args.root):
+        print(f"Left out of the public copy: {each['file']}, because {each['problem']}.")
     on = briefing_publishing.is_on(args.root)
     print("Publishing briefings is on: the nights from now on publish their briefing. Trials made before stay private."
           if on else "Publishing briefings is off: nights make private trials for the dashboard. Briefings already "

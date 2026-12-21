@@ -211,7 +211,8 @@ export type Dashboard = {
   feedback: FeedbackReview[];
   events: { listed_at: string | null; waiting: DatedEvent[] };
   mcp: { kinds: string[]; outcome_kinds: string[]; days: McpDay[] };
-  briefings: { publishing: "on" | "off"; trials: Trial[] };
+  // `skipped`: published files the public copy leaves out because they are not whole briefings.
+  briefings: { publishing: "on" | "off"; skipped: { file: string; problem: string }[]; trials: Trial[] };
 };
 
 // A night's briefing as Karim reads it before anyone else (scripts/briefing/trials.py): its briefing as it would be

@@ -70,7 +70,7 @@ const figures = {
                 quote: "The price increase followed Iran’s closure of the Strait of Hormuz on March 2.",
                 commodities: ["BREPUUS", "NGHHUUS"], published_on: "2026-03-26", availability: "estimated" }],
   },
-  briefings: { publishing: "off", trials: [] },
+  briefings: { publishing: "off", skipped: [], trials: [] },
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -351,7 +351,7 @@ const trial = {
 };
 
 test("each trial shows its briefing with sources, what was considered, picked and dropped, its cost, and the publishing setting", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, briefings: { publishing: "off", trials: [trial] } })));
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, briefings: { publishing: "off", skipped: [], trials: [trial] } })));
   render(<DashboardPage />);
   await signIn();
   const shown = within(await screen.findByRole("article", { name: "Trial of 2026-04-01" }));
@@ -369,7 +369,7 @@ test("each trial shows its briefing with sources, what was considered, picked an
 
 test("a trial is marked good or not with a reason, sent with the password in a header", async () => {
   const fetch = vi.fn((url: string) => url === "/api/dashboard"
-    ? reply(200, { ...figures, briefings: { publishing: "on", trials: [trial] } })
+    ? reply(200, { ...figures, briefings: { publishing: "on", skipped: [], trials: [trial] } })
     : reply(200, { status: "saved", mark: { good: false, reason: "Too vague.", marked_at: "2026-12-21T09:00:00+00:00" } }));
   vi.stubGlobal("fetch", fetch);
   render(<DashboardPage />);
@@ -391,7 +391,7 @@ test("a trial is marked good or not with a reason, sent with the password in a h
 
 test("a refused mark says why", async () => {
   vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/dashboard"
-    ? reply(200, { ...figures, briefings: { publishing: "off", trials: [{ ...trial, mark: { good: true, reason: "Fine.", marked_at: "2026-12-20T09:00:00+00:00" } }] } })
+    ? reply(200, { ...figures, briefings: { publishing: "off", skipped: [], trials: [{ ...trial, mark: { good: true, reason: "Fine.", marked_at: "2026-12-20T09:00:00+00:00" } }] } })
     : reply(422, { status: "refused", message: "Give a reason, at most 2000 characters." })));
   render(<DashboardPage />);
   await signIn();
@@ -400,4 +400,13 @@ test("a refused mark says why", async () => {
   expect(shown.getByLabelText("Good")).toBeChecked();
   await userEvent.click(shown.getByRole("button", { name: "Save the mark" }));
   expect(await shown.findByRole("alert")).toHaveTextContent("Give a reason, at most 2000 characters.");
+});
+
+test("published files left out of the public copy are named with why", async () => {
+  const skipped = [{ file: "2026-12-10.json", problem: "it has no list of items" }];
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, briefings: { publishing: "on", skipped, trials: [] } })));
+  render(<DashboardPage />);
+  await signIn();
+  expect(await screen.findByText("2026-12-10.json: it has no list of items")).toBeInTheDocument();
+  expect(screen.getByText("No trial has been made yet.")).toBeInTheDocument();
 });

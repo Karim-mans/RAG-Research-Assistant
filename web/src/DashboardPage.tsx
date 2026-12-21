@@ -246,7 +246,8 @@ export function DashboardPage() {
             </table>
           )}
           {figures.ingestion.measured_runs.length > 0 && <StepMeasurements runs={figures.ingestion.measured_runs} />}
-          <BriefingTrials password={password} publishing={figures.briefings.publishing} trials={figures.briefings.trials} />
+          <BriefingTrials password={password} publishing={figures.briefings.publishing}
+            skipped={figures.briefings.skipped} trials={figures.briefings.trials} />
           <h2>Dated events waiting for an answer</h2>
           {figures.events.waiting.length === 0 ? (
             <p>{figures.events.listed_at ? "No events wait for an answer." : "No events listed yet."}</p>
