@@ -16,9 +16,8 @@ import time
 
 from . import collect, daily_files, history
 
-# Measured on the Mac on 2026-12-21: 14 files (362 MB) downloaded and counted in 315 s. A day earlier one 31 MB file
-# downloaded in 5.4 s, so the connection varies; this errs on the slow side.
-SECONDS_PER_MB = 0.9
+# Measured on the Mac on 2026-12-21: the same 14 files (362 MB) downloaded and counted in 315 s, then in 451 s.
+SECONDS_PER_MB = 1.25
 
 
 def spans(days):
@@ -67,10 +66,6 @@ def within_limit(to_read, max_bytes):
     return kept
 
 
-def last_sunday(day):
-    return day - timedelta(days=(day.weekday() - 6) % 7)
-
-
 def main(argv=None, *, read_listing=daily_files.listing_text, fetch=collect.fetch, sleep=time.sleep):
     parser = argparse.ArgumentParser(prog="python -m scripts.news_attention backfill", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -94,6 +89,7 @@ def main(argv=None, *, read_listing=daily_files.listing_text, fetch=collect.fetc
         print("Nothing was downloaded (a dry run). Add --download --max-gb N --file PATH to read them.")
         return 0
     days = within_limit(to_read, args.max_gb * 1e9)
+    sleep(collect.SPACING)  # GDELT's list was the last request
     for day in absent:
         history.record_day(data, day, {"read_to_end": False, "error": "not in GDELT's list of files"},
                            at=collect.now(), backfilled=True)
@@ -101,7 +97,7 @@ def main(argv=None, *, read_listing=daily_files.listing_text, fetch=collect.fetc
     failed = collect.read_days(data, days, args.file.parent, fetch=fetch, sleep=sleep, backfilled=True,
                                after_each=lambda day: (print(f"{day} read.", flush=True), history.save(args.file, data)))
     prices = history.read_prices(args.db) if args.db else {topic: {} for topic in history.TOPICS}
-    history.build_weeks(data, prices, last_sunday(args.last), now=collect.now())
+    history.build_weeks(data, prices, history.last_sunday(args.last), now=collect.now())
     history.save(args.file, data)
     print(f"Read {len(days) - len(failed)} files into {args.file}.")
     for day, error in failed.items():

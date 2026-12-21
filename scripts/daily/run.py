@@ -7,7 +7,7 @@
    step fails only if every source does;
 3. headlines: the feeds of the outlets Karim switched on, for the topic pages' strip (`scripts/headlines`). They are kept
    apart from the archive and published at once. A feed that fails is a notice;
-   news_attention: GDELT's daily files still needed for the weekly news history (`scripts/news_attention`), off
+3b. news_attention: GDELT's daily files still needed for the weekly news history (`scripts/news_attention`), off
    unless Karim's setting says on. The history is a private file beside the bundles, published nowhere, and the
    archive is only read, for prices. Whatever goes wrong is a notice;
 4. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary

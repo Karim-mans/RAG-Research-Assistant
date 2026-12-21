@@ -106,6 +106,19 @@ class NewsStepTests(unittest.TestCase):
         self.assertIn("News attention was not updated", entry["detail"]["notice"])
         self.assertEqual(self.file.read_text(), "not json")  # an unreadable file is left for Karim, not overwritten
 
+    def test_days_read_are_kept_even_if_the_prices_cannot_be_read(self):
+        self.paths.archive.unlink()
+        detail = self.step(Downloader())
+        self.assertIn("News attention was not updated", detail["notice"])
+        self.assertEqual(len(history.current(history.load(self.file))["days"]), 10)
+
+    def test_a_file_left_by_a_killed_run_is_removed(self):
+        self.file.parent.mkdir(parents=True)
+        leftover = self.file.parent / ".gdelt-killed.zip"
+        leftover.write_bytes(b"part of a file")
+        self.step(Downloader())
+        self.assertEqual(sorted(path.name for path in self.file.parent.iterdir()), [history.FILE])
+
     def test_prices_come_from_the_archive_without_writing_to_it(self):
         with closing(sqlite3.connect(self.paths.archive)) as db, db:
             db.execute("CREATE TABLE latest_observations (series_id TEXT, observed_on TEXT, frequency TEXT, "

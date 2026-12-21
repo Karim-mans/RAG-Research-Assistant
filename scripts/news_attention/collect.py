@@ -30,8 +30,7 @@ def now():
 
 def last_complete_sunday(today):
     """The Sunday ending the last week whose seven files are out by the night of `today`."""
-    newest = today - FILE_DELAY
-    return newest - timedelta(days=(newest.weekday() - 6) % 7)
+    return history.last_sunday(today - FILE_DELAY)
 
 
 def nightly_days(data, today):
@@ -48,6 +47,8 @@ def nightly_days(data, today):
 def read_days(data, days, folder, *, fetch=fetch, sleep=time.sleep, backfilled=False, after_each=None):
     """Read each day's file and save its counts, or why it could not be read. Returns {day: error} for the days that
     failed. after_each(day) runs once a day is saved, so a long backfill can keep what it has."""
+    for leftover in Path(folder).glob(".gdelt-*.zip"):  # from a run that was killed while reading
+        leftover.unlink(missing_ok=True)
     failed, started = {}, None
     for day in days:
         if started is not None:  # the next request starts at least SPACING seconds after the last one did
@@ -77,6 +78,7 @@ def nightly(file, archive, today, *, fetch=fetch, sleep=time.sleep):
     days = nightly_days(data, today)
     file.parent.mkdir(parents=True, exist_ok=True)
     failed = read_days(data, days, file.parent, fetch=fetch, sleep=sleep)
+    history.save(file, data)  # what was read is kept, whatever happens next
     sunday = last_complete_sunday(today)
     history.build_weeks(data, history.read_prices(archive), sunday, now=now())
     history.save(file, data)

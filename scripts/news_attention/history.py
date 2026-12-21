@@ -13,7 +13,7 @@ A changed method is a new history beside the old one, so values made two ways ar
 
 A week's attention is its topic stories over all its unique stories, each added up over the seven days before
 dividing, x 100. It needs all seven days read to their end, each with at least 40% of the stories usual for its
-weekday (the median of the same weekday in up to 8 earlier saved weeks; with none, any number). Otherwise it is
+weekday (the median of the same weekday on the last 8 days saved before it; with none, any number). Otherwise it is
 missing, with its reason, and never zero.
 
 Its price movement is |last price of the week / last price of the week before - 1| x 100, from EIA's daily prices in
@@ -21,8 +21,9 @@ the archive (Brent for oil, Henry Hub for gas), with the direction in words. Bot
 and both need their attention: a movement is never measured across a missing week. A zero or negative last price
 leaves the movement missing. A week counts (complete) only with both figures.
 
-Each week keeps a list of versions. A week that counted keeps the figures it was made with: when they change, as when
-EIA revises a price, a new version marked revised is added. A week that did not count yet is simply replaced.
+Each week keeps a list of versions. A week that counted keeps the figures it was made with: when EIA revises a price
+it used, the week is worked out again and added as a new version marked revised. Any other change, such as a price
+that arrived late or a day read since, replaces the last version.
 """
 
 from contextlib import closing
@@ -111,6 +112,11 @@ def monday_of(day):
     return day - timedelta(days=day.weekday())
 
 
+def last_sunday(day):
+    """The Sunday on or before a day."""
+    return day - timedelta(days=(day.weekday() - 6) % 7)
+
+
 def build_weeks(data, prices, through, *, now, method=METHOD):
     """Work out every week from the first saved day's to the one ending on or before `through`, for both topics."""
     stored = current(data, method)
@@ -124,31 +130,35 @@ def build_weeks(data, prices, through, *, now, method=METHOD):
         monday += timedelta(weeks=1)
     days = stored["days"]
     for topic in TOPICS:
-        own = {monday: own_figures(days, monday, topic, prices[topic]) for monday in mondays}
+        own = {monday: own_figures(days, monday, topic, prices[topic], first) for monday in mondays}
         for monday in mondays:
             week = with_movement(own[monday], own.get(monday - timedelta(weeks=1)))
-            add_version(stored["weeks"][topic].setdefault(monday.isoformat(), []), week, now)
+            add_version(stored["weeks"][topic].setdefault(monday.isoformat(), []), week, now, prices[topic])
 
 
-def day_problem(days, day):
-    """Why a day cannot count, or None."""
+def day_problem(days, day, first):
+    """Why a day cannot count, or None. Its usual volume is the median of the same weekday on the last USUAL_WEEKS
+    days saved before it, however far back (to `first`, the first saved day's Monday)."""
     saved = days.get(day.isoformat())
     if not saved:
         return f"{day}: no file read"
     if not saved.get("read_to_end"):
         return f"{day}: {saved.get('error', 'not read to its end')}"
-    earlier = [days[d.isoformat()]["stories"] for d in (day - timedelta(weeks=n) for n in range(1, USUAL_WEEKS + 1))
-               if days.get(d.isoformat(), {}).get("read_to_end")]
+    earlier, back = [], day - timedelta(weeks=1)
+    while back >= first and len(earlier) < USUAL_WEEKS:
+        if days.get(back.isoformat(), {}).get("read_to_end"):
+            earlier.append(days[back.isoformat()]["stories"])
+        back -= timedelta(weeks=1)
     if earlier and saved["stories"] < MIN_SHARE_OF_USUAL * (usual := median(earlier)):
         return (f"{day} held {saved['stories']:,} stories, under {MIN_SHARE_OF_USUAL:.0%} of the {usual:,.0f} usual "
                 f"for a {day:%A}")
     return None
 
 
-def own_figures(days, monday, topic, prices):
+def own_figures(days, monday, topic, prices, first):
     """A week's attention and prices, before its movement, which needs the week before."""
     week = [monday + timedelta(days=n) for n in range(7)]
-    problems = [problem for day in week if (problem := day_problem(days, day))]
+    problems = [problem for day in week if (problem := day_problem(days, day, first))]
     figures = {"stories": None, "topic_stories": None, "attention": None, "attention_missing": None}
     if problems:
         figures["attention_missing"] = "; ".join(problems)
@@ -192,12 +202,21 @@ def with_movement(figures, before):
     return week
 
 
-def add_version(versions, week, now):
-    """Keep a week that counted as it was made: changed figures add a version marked revised. A week that did not
-    count yet is replaced."""
+def revised(saved, prices):
+    """Whether EIA has since changed a price that a week which counted was made with."""
+    if not saved["complete"]:
+        return False
+    used = (saved["movement"]["last"], saved["movement"]["previous"])
+    return any(prices.get(date.fromisoformat(price["on"])) != price["value"] for price in used)
+
+
+def add_version(versions, week, now, prices):
+    """Keep a week that counted as it was made: if a price it used was revised, the week as worked out again is added
+    as a new version marked revised. Any other change (a day read since, a price that came in late) replaces the
+    last version, which keeps its mark."""
     if versions and {k: v for k, v in versions[-1].items() if k not in ("made_at", "revised")} == week:
         return
-    if versions and versions[-1]["complete"]:
+    if versions and revised(versions[-1], prices):
         versions.append({**week, "made_at": now, "revised": True})
     else:
-        versions[-1:] = [{**week, "made_at": now, "revised": len(versions) > 1}]
+        versions[-1:] = [{**week, "made_at": now, "revised": bool(versions) and versions[-1]["revised"]}]

@@ -33,8 +33,9 @@ METHOD = {
     "version": "stories-v1",
     "oil": {"all_of": list(OIL_TAGS)},
     "gas": {"all_of": list(GAS_TAGS), "one_of": list(GAS_MARKET_TAGS)},
-    "story": ("Articles that GDELT put in one row, or whose addresses carry the same headline words (at least five "
-              "alphabetic words), count as one story. Stories are grouped within one day's file."),
+    "story": ("Articles that GDELT put in one row, rows that share an article, and articles whose addresses carry the "
+              "same headline words (at least five alphabetic words) count as one story, which is about a topic if any "
+              "of its rows carries the topic's tags. Stories are grouped within one day's file."),
 }
 MIN_SLUG_WORDS = 5
 
@@ -96,7 +97,7 @@ def lines(file):
     Raises Unreadable unless the compressed data ends where it should and its checksum matches."""
     head = file.read(30)
     if len(head) < 30 or head[:4] != b"PK\x03\x04":
-        raise Unreadable("not a zip file")
+        raise Unreadable(f"not a zip file: it starts with {head[:4]!r}")
     flags, method = struct.unpack("<HH", head[6:10])
     crc, = struct.unpack("<I", head[14:18])
     name_length, extra_length = struct.unpack("<HH", head[26:30])
@@ -113,7 +114,7 @@ def lines(file):
     if not inflate.eof:
         raise Unreadable("the file ended before its compressed data did")
     if not flags & 0x08 and checksum != crc:  # bit 3: the checksum follows the data instead
-        raise Unreadable("its checksum does not match")
+        raise Unreadable(f"its checksum is {checksum:08x}, not the {crc:08x} the zip gives")
     if rest:
         yield rest
 
@@ -160,41 +161,43 @@ def topics(tags):
 def count_day(path):
     """All unique stories, oil stories and gas stories in one day's file, with articles and rows as diagnostics.
 
-    An article is a distinct address (ignoring http or https and www.). Only a row's articles not seen before count,
-    so a row whose articles all came earlier adds no story. Raises Unreadable if the file is cut short."""
-    stories, seen, by_slug = Stories(), set(), {}
-    counted, oil_rows, gas_rows = [], [], []  # rows that added an article
+    An article is a distinct address (ignoring http or https and www.). Rows that share an article, or headline words in
+    an address, are one story; a story is about a topic if any of its rows carries the topic's tags. Raises Unreadable
+    if the file is cut short."""
+    stories, first_row, by_slug = Stories(), {}, {}  # first_row: the row each article was first seen in
+    counted, oil_rows, gas_rows = [], [], []  # rows with at least one article
     articles = bad_rows = 0
     with open(path, "rb") as file:
         rows = lines(file)
         header = next(rows, b"").decode("utf-8", "replace").split("\t")
         if "THEMES" not in header or "SOURCEURLS" not in header:
-            raise Unreadable("no THEMES and SOURCEURLS columns")
+            raise Unreadable(f"no THEMES and SOURCEURLS columns in its header: {header[:12]}")
         themes, addresses = header.index("THEMES"), header.index("SOURCEURLS")
         for line in rows:
             cells = line.split(b"\t")
             if len(cells) != len(header):
                 bad_rows += 1
                 continue
-            row, new = stories.add(), 0
+            row, has_articles = stories.add(), False
             for url in cells[addresses].decode("utf-8", "replace").split("<UDIV>"):
                 if not url.startswith("http"):
                     continue
+                has_articles = True
                 # Hashes, not addresses, are kept while the file is read: a collision would merge two articles of
                 # 90,000 about once in 10^9 days.
                 key = hash(re.sub(r"^https?://(www\.)?|:443", "", url))
-                if key in seen:
+                if key in first_row:  # the same article in another row: one story
+                    stories.join(row, first_row[key])
                     continue
-                seen.add(key)
-                new += 1
+                first_row[key] = row
+                articles += 1
                 if headline := slug(url):
                     headline = hash(headline)
                     if headline in by_slug:
                         stories.join(row, by_slug[headline])
                     else:
                         by_slug[headline] = row
-            if new:
-                articles += new
+            if has_articles:
                 counted.append(row)
                 oil, gas = topics(set(cells[themes].decode("ascii", "replace").split(";")))
                 if oil:

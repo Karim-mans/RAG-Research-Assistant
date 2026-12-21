@@ -172,6 +172,25 @@ class WeekTests(unittest.TestCase):
         self.assertEqual([v["movement"]["percent"] for v in versions], [10.0, 12.5])
         self.assertEqual([v["revised"] for v in versions], [False, True])
 
+    def test_a_price_that_arrives_late_updates_the_week_without_marking_it_revised(self):
+        full_week(self.saved, MONDAY)
+        full_week(self.saved, MONDAY + timedelta(weeks=1))
+        self.archive.add("BREPUUS", daily_prices(MONDAY, [60, 61, 62, 63, 64]))
+        self.archive.add("BREPUUS", daily_prices(MONDAY + timedelta(weeks=1), [60, 61, 70.4]))  # Thursday on: not yet
+        self.weeks(through=MONDAY + timedelta(weeks=2, days=-1))
+        self.archive.add("BREPUUS", {MONDAY + timedelta(weeks=1, days=4): 72.0})  # Friday's price arrives
+        self.weeks(through=MONDAY + timedelta(weeks=2, days=-1))
+        versions = history.current(self.saved)["weeks"]["oil"]["2026-11-09"]
+        self.assertEqual([(v["movement"]["percent"], v["revised"]) for v in versions], [(12.5, False)])
+
+    def test_the_usual_volume_comes_from_the_last_eight_saved_weekdays_however_far_back(self):
+        full_week(self.saved, MONDAY, stories=1000)
+        # The nine weeks between were never read; the Tuesday ten weeks on is compared with the first week's.
+        full_week(self.saved, MONDAY + timedelta(weeks=10), stories=1000)
+        history.record_day(self.saved, MONDAY + timedelta(weeks=10, days=1), counts(stories=300), at=NOW)
+        weeks = self.weeks(through=MONDAY + timedelta(weeks=11, days=-1))
+        self.assertIn("under 40% of the 1,000 usual", weeks["2027-01-11"]["attention_missing"])
+
     def test_a_week_that_becomes_complete_replaces_its_missing_entry(self):
         for n in range(6):
             history.record_day(self.saved, MONDAY + timedelta(days=n), counts(), at=NOW)

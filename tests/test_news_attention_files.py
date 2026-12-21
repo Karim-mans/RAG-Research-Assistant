@@ -44,6 +44,14 @@ class CountDayTests(unittest.TestCase):
         counts = daily_files.count_day(path)
         self.assertEqual((counts["stories"], counts["oil"], counts["articles"]), (2, 1, 4))
 
+    def test_rows_that_share_an_article_are_one_story_about_every_topic_tagged_in_them(self):
+        path = day_file(self.folder,
+                        row(["TAX_FNCACT"], "https://a.com/1", "https://b.com/2"),
+                        row(["ECON_OILPRICE"], "https://b.com/2", "https://c.com/3"),  # b.com/2 again
+                        row(["ECON_OILPRICE"], "https://a.com/1"))  # nothing new, still the same story
+        counts = daily_files.count_day(path)
+        self.assertEqual((counts["stories"], counts["oil"], counts["articles"]), (1, 1, 3))
+
     def test_natural_gas_counts_only_with_an_oil_and_gas_market_tag(self):
         path = day_file(self.folder,
                         row(["ENV_NATURALGAS"], "https://a.com/1"),
