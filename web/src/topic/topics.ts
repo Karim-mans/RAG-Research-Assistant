@@ -16,6 +16,7 @@ export const TOPICS: Record<string, Topic> = {
     title: "Oil",
     opening: "How oil prices are developing, Brent for the world and WTI for the US, and what the EIA expects next.",
     series: ["BREPUUS", "WTIPUUS"],
+    news: "oil",
   },
   "/gas": {
     title: "Gas",
