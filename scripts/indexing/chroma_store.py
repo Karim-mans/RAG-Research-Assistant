@@ -19,13 +19,16 @@ else raises LayoutChanged, and callers then do what they did before, through Chr
 Nothing here writes to the store. Nothing may write to it meanwhile; the daily run holds the archive's writer lock.
 """
 
+from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
 import pickle
+import shutil
 import sqlite3
 import struct
+from tempfile import TemporaryDirectory
 
 import chromadb
 import numpy as np
@@ -332,3 +335,77 @@ class Vectors:
     def order(self, ids):
         """These IDs in the order their vectors lie in the file, so reading them goes forward through it."""
         return sorted(ids, key=lambda key: self.rows.get(key, -1))
+
+
+# Reading a store must not write to it. Chroma does in one case: a vector index that holds no flushed vectors yet
+# (its header counts none, or it has no files) while the log holds some is written out whenever a read applies the
+# log to it, unused space included, and that space holds whatever the process's memory held there. A store that is a
+# bundle, or is copied into one, would then carry the reading process's memory. Such a store has fewer vectors than
+# Chroma's sync threshold (1,000), so a private copy is opened instead; a store whose vectors are flushed is opened
+# in place, where reading changes only Chroma's lock row in its database.
+_COPIES = {}  # (store, its database's size and time) -> private copy, removed when the process exits
+
+
+def rewrites_on_read(directory) -> bool:
+    """Whether reading this store through Chroma would rewrite a vector index's files. True when it cannot tell."""
+    directory = Path(directory)
+    path = directory / DATABASE
+    if not path.is_file():
+        return False  # no store: Chroma would make a new, empty one
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            segments = db.execute("SELECT id, collection FROM segments WHERE type = ?", (VECTOR_SEGMENT,)).fetchall()
+            for segment, collection in segments:
+                if _flushed(directory / segment):
+                    continue
+                logged = db.execute("SELECT 1 FROM embeddings_queue WHERE topic LIKE ? LIMIT 1",
+                                    (f"%/{collection}",)).fetchone()
+                if logged:
+                    return True
+        return False
+    except (sqlite3.Error, OSError, struct.error):
+        return True
+
+
+def _flushed(folder):
+    """Whether a vector index's files hold at least one vector."""
+    header = folder / "header.bin"
+    if not header.is_file():
+        return False
+    _, _, _, count = struct.unpack("<IQQQ", header.read_bytes()[:28])
+    return count > 0
+
+
+def readable(directory) -> Path:
+    """The directory to open a store from with Chroma to read it: the store itself, or a private copy if reading it
+    in place would rewrite its files (rewrites_on_read). Such a store is small; its copy lasts until the process ends."""
+    directory = Path(directory)
+    if not rewrites_on_read(directory):
+        return directory
+    stat = (directory / DATABASE).stat()
+    key = (directory.resolve(), stat.st_size, stat.st_mtime_ns)
+    if key not in _COPIES:  # one copy per state of the store, however often a process opens it
+        copy = TemporaryDirectory(prefix="chroma-read-")
+        shutil.copytree(directory, Path(copy.name) / directory.name)
+        _COPIES[key] = copy
+    return Path(_COPIES[key].name) / directory.name
+
+
+def zero_unused(folder):
+    """Overwrite with zeros the space a copied vector index holds beyond its vectors, which Chroma may have filled
+    from a process's memory: past the counted elements in data_level0.bin and past their lengths in length.bin."""
+    header = folder / "header.bin"
+    if not header.is_file():
+        return
+    _, _, _, count, size = struct.unpack("<IQQQQ", header.read_bytes()[:36])
+    for name, used in (("data_level0.bin", count * size), ("length.bin", 4 * count)):
+        path = folder / name
+        if not path.is_file() or path.stat().st_size <= used:
+            continue
+        with open(path, "r+b") as file:
+            file.seek(used)
+            remaining = path.stat().st_size - used
+            while remaining:
+                chunk = min(remaining, 1 << 20)
+                file.write(bytes(chunk))
+                remaining -= chunk
