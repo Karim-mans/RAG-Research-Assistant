@@ -22,11 +22,11 @@ function notice(state: string | undefined, checked: string | null, day: string) 
 }
 
 /** The briefing shown, and the day of the last briefing of all, which a topic page's may be older than. */
-type Read = { briefing: Briefing; last: string } | "none" | "failed";
+export type Read = { briefing: Briefing; last: string } | "none" | "failed";
 
-export function LatestBriefing({ topic, leave }: { topic?: string; leave?: (path: string) => void }) {
+/** The briefing a page shows: null while it loads, "none" when nothing is published (or nothing about the topic). */
+export function useLatestBriefing(topic?: string): Read | null {
   const [read, setRead] = useState<Read | null>(null);
-  const run = useSectionRun("briefing");
   useEffect(() => {
     let current = true;
     readList()
@@ -40,7 +40,16 @@ export function LatestBriefing({ topic, leave }: { topic?: string; leave?: (path
       .then(result => current && setRead(result));
     return () => { current = false; };
   }, [topic]);
+  return read;
+}
 
+export function LatestBriefing({ topic, leave }: { topic?: string; leave?: (path: string) => void }) {
+  return <BriefingBlock read={useLatestBriefing(topic)} topic={topic} leave={leave} />;
+}
+
+/** The briefing once read; Home reads it itself, so that it can hold what follows until the briefing is in place. */
+export function BriefingBlock({ read, topic, leave }: { read: Read | null; topic?: string; leave?: (path: string) => void }) {
+  const run = useSectionRun("briefing");
   // Nothing published, or not while it loads: the place takes no room. A list that cannot be read hides nothing else.
   if (read === null || read === "none") return null;
   const heading = topic ? "From the energy briefing" : "Energy briefing";
