@@ -1,4 +1,9 @@
-"""Checked figures: forecast values read from an outlook's own tables, handed in to a run as facts.
+"""Checked figures: values read by code from a publisher's own tables or data service, handed in to a run as facts.
+
+Three kinds. A CheckedFigure is a cell of an EIA outlook. An ObservedFigure is a daily or weekly value from EIA's data
+API (a spot price, working gas in storage), with the day it is for, its version and the request it was read from. A
+ComputedFigure is a change worked out by code from two other figures (such as a week's move), so a model never does
+the arithmetic.
 
 An investigation of a forecast change gives the agent the two values being explained with their cells. They come
 from the forecast values table, not from search, so they are stated to the model apart from retrieved text and
@@ -47,6 +52,66 @@ class CheckedFigure:
         return (f"{self.name} ({self.series_id}) for {self.target_period}: {self.value} {self.unit}, {self.kind} in "
                 f"the STEO {self.edition} edition released {self.released_on}; {self.locator}")
 
+    def record(self):
+        """Shaped like a passage's record, so the citation check's source entry shows the cell."""
+        return {"text": self.text(), "evidence_type": FIGURE_TYPE, "source_id": "eia_steo",
+                "reference_period": self.edition, "title": f"STEO {self.edition} edition: {self.name}",
+                "published_on": self.released_on, "snapshot_id": self.snapshot_id, "locator": self.locator,
+                "canonical_url": self.url}
+
+
+@dataclass(frozen=True)
+class ObservedFigure:
+    """One daily or weekly value of EIA's data API, as one version of it was first seen. EIA's replies do not say when
+    it published a value, so `first_seen` (when the archive first held this version) is the latest it can have been."""
+    series_id: str  # the API's series, as the permissions name it (sources.json)
+    name: str
+    unit: str
+    frequency: str  # daily or weekly
+    day: str  # YYYY-MM-DD, the day or week the value is for
+    value: float
+    version: int  # 1 for the value first seen for this day, 2 once EIA revised it, ...
+    first_seen: str  # ISO time
+    request: str  # the API request it was read from, without the key
+    source_id: str = "eia_api"
+
+    @property
+    def locator(self):
+        return f"EIA open data API, {self.request}"
+
+    def text(self):
+        return (f"{self.name} ({self.series_id}) for {self.day}: {self.value} {self.unit}, a past {self.frequency} value "
+                f"(version {self.version}, first seen {self.first_seen[:10]}); {self.locator}")
+
+    def record(self):
+        return {"text": self.text(), "evidence_type": FIGURE_TYPE, "source_id": self.source_id,
+                "reference_period": self.day, "title": f"EIA data: {self.name}", "published_on": self.first_seen[:10],
+                "locator": self.locator}
+
+
+@dataclass(frozen=True)
+class ComputedFigure:
+    """The difference between two figures, worked out by code: later minus earlier, or as a percentage of the
+    earlier. `inputs` are the ids of the figures it comes from, where they are figures of their own."""
+    name: str
+    unit: str  # the change's unit: the values' own, or %
+    value: float
+    earlier: str  # what the earlier figure is, in words (a day, an edition)
+    later: str
+    earlier_value: float
+    later_value: float
+    input_unit: str
+    inputs: tuple[str, ...]
+    source_id: str
+
+    def text(self):
+        return (f"{self.name}: {self.value} {self.unit}, worked out by code from {self.earlier_value} {self.input_unit} "
+                f"({self.earlier}) to {self.later_value} {self.input_unit} ({self.later})")
+
+    def record(self):
+        return {"text": self.text(), "evidence_type": FIGURE_TYPE, "source_id": self.source_id,
+                "reference_period": self.later, "title": f"Worked out: {self.name}", "locator": "computed"}
+
 
 def figure_ref(number):
     return f"{FIGURE_REF}{number}"
@@ -62,12 +127,9 @@ def as_figures(figures):
 
 
 def evidence(figures):
-    """{ref: record} for the citation check, shaped like a passage's record so its source entry shows the cell."""
-    return {figure_ref(n): {"text": f.text(), "evidence_type": FIGURE_TYPE, "source_id": "eia_steo",
-                            "reference_period": f.edition, "title": f"STEO {f.edition} edition: {f.name}",
-                            "published_on": f.released_on, "snapshot_id": f.snapshot_id, "locator": f.locator,
-                            "canonical_url": f.url}
-            for n, f in enumerate(figures, 1)}
+    """{ref: record} for the citation check, shaped like a passage's record so its source entry shows where the figure
+    was read."""
+    return {figure_ref(n): f.record() for n, f in enumerate(figures, 1)}
 
 
 def note(figures):
