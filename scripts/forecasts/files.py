@@ -18,7 +18,7 @@ from .file_format import (FORMAT, OBSERVATION_FILES, OBSERVATIONS_FORMAT, YEARLY
                           observation_series)
 from .outcomes import outcomes
 from .series import SERIES
-from .steo import edition_chronology, one_per_edition, steo_workbooks
+from .steo import edition_chronology, one_per_edition, reissued_editions, steo_workbooks
 
 # EIA's workbooks sometimes write an unchanged value with different last digits from one edition to the next
 # (351.05317197, then 351.053172). A change smaller than this fraction of the value is such a rounding difference
@@ -48,7 +48,8 @@ def calculations(db):
     """Everything the files hold, calculated once for all series and grouped by series."""
     # Workbooks in publication chronology (one_per_edition's order), so the last is the newest edition.
     return {"workbooks": {w["edition"]: w for w in one_per_edition(steo_workbooks(db))},
-            "edition_chronology": edition_chronology(db), "outcomes": by_series(outcomes(db)), "changes": by_series(changes(db)),
+            "edition_chronology": edition_chronology(db),
+            "reissued": reissued_editions(db), "outcomes": by_series(outcomes(db)), "changes": by_series(changes(db)),
             "yearly": by_series(yearly_figures(db)), "yearly_changes": by_series(yearly_changes(db)),
             "errors": by_series(forecast_errors(db)),
             "accuracy": {outcome: by_series(accuracy(db, outcome=outcome)) for outcome in OUTCOMES}}
@@ -65,7 +66,8 @@ def series_editions(db, series, calc, passages, reports):
         entry = editions.setdefault(edition, {
             "edition": edition, "released_on": workbook["released_on"], "file_name": workbook["file_name"],
             "url": workbook["url"], "sheet": series.sheet, "history_through": None, "values": [],
-            "report_url": reports.get(edition), "passages": passages.get((edition, series.code), [])})
+            "report_url": reports.get(edition), "passages": passages.get((edition, series.code), []),
+            **({"reissued": True} if edition in calc["reissued"] else {})})
         if kind == "history":
             entry["history_through"] = period
         entry["values"].append({"period": period, "value": value, "cell": cell})

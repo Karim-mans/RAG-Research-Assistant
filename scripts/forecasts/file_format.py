@@ -58,6 +58,13 @@ class Nullable:
         self.shape = shape
 
 
+class Optional:
+    """A field the format lets be absent, as it is from files built before the field existed."""
+
+    def __init__(self, shape):
+        self.shape = shape
+
+
 def matches(pattern, name):
     regex = re.compile(pattern)
     return lambda v: None if isinstance(v, str) and regex.fullmatch(v) else f"{v!r} is not {name}"
@@ -81,6 +88,11 @@ def text(v):
 def flag(v):
     if not isinstance(v, bool):
         return f"{v!r} is not true or false"
+
+
+def true(v):
+    if v is not True:
+        return f"{v!r} is not true"
 
 
 def one_of(*allowed):
@@ -113,7 +125,8 @@ SERIES_FILE = {
     "updated": {"edition": Nullable(PERIOD), "observed_through": Nullable(DATE)},
     "editions": [{**EDITION_ENTRY, "sheet": text, "history_through": Nullable(PERIOD),
                   "values": [{"period": PERIOD, "value": number, "cell": CELL}], "report_url": Nullable(URL),
-                  "passages": [{"ref": own_passage_ref, "locator": text, "url": URL}]}],
+                  "passages": [{"ref": own_passage_ref, "locator": text, "url": URL}],
+                  "reissued": Optional(true)}],
     "outcomes": [{"period": PERIOD, "latest": OUTCOME_REF, "first_reported": OUTCOME_REF}],
     "latest_observations": [{"date": DATE, "frequency": one_of("daily", "weekly"), "value": number,
                              "request": text}],
@@ -150,10 +163,13 @@ def shape_problems(data, shape, path=""):
     of the wrong kind."""
     if isinstance(shape, Nullable):
         return [] if data is None else shape_problems(data, shape.shape, path)
+    if isinstance(shape, Optional):
+        return shape_problems(data, shape.shape, path)  # it is there: a dict lets it be absent, below
     if isinstance(shape, dict):
         if not isinstance(data, dict):
             return [f"{path or 'file'}: {data!r} is not an object"]
-        found = [f"{path or 'file'}: lacks {key}" for key in shape if key not in data]
+        found = [f"{path or 'file'}: lacks {key}" for key, part in shape.items()
+                 if key not in data and not isinstance(part, Optional)]
         found += [f"{path or 'file'}: unexpected {key}" for key in data if key not in shape]
         for key in shape:
             if key in data:

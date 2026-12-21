@@ -9,6 +9,7 @@ import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
 import { PrivacyPage } from "./PrivacyPage";
 import { usePublication } from "./publication";
+import { ReplayPage } from "./replay/ReplayPage";
 import { sharedAnswerId } from "./ShareLink";
 import { SharedAnswerPage } from "./SharedAnswerPage";
 import { SharedAnswersPage } from "./SharedAnswersPage";
@@ -30,6 +31,8 @@ function pageFor(path: string): ReactNode {
   if (path in NEW_PAGES && TABS.some((tab) => tab.on && tab.path === path)) return NEW_PAGES[path];
   if (path === "/") return <HomePage />;
   if (path === "/forecasts") return <ForecastExplorerPage />;
+  // Reached from the Oil and Gas pages and the Explorer; in no tab.
+  if (path === "/replay") return <ReplayPage />;
   if (path in TOPICS) return <TopicPage topic={TOPICS[path]} />;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;
