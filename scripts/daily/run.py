@@ -25,7 +25,11 @@
 12. events: list the dated events EIA's outlooks and articles report, for Karim to answer on the dashboard
    (`scripts/dated_events`). The list stays beside the archive, in no bundle or public file; if it cannot be made,
    the last one is kept and the index still switches;
-13. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+13. briefing: list what is new since the last briefing, with checked figures, and keep the list in the briefing store
+   beside the archive, in no bundle or public file (`scripts/briefing`). A quiet night stops there, before any model
+   call or search. Publishing briefings is off unless Karim's setting says on; if the list cannot be made, the step
+   is reported and the index still switches;
+14. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest. The pages' files are then published for the web server
    (`scripts.deploy.publish`); the start of the site that follows every run does so again, so a copy that fails or
    is killed here is finished there.
@@ -89,7 +93,7 @@ DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_data
 PAUSED_SOURCES = ("bls", "desnz")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "headlines", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
-         "explanations", "events", "switch")
+         "explanations", "events", "briefing", "switch")
 KEEP_BACKUPS = 7
 EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
 BACKUP_SUFFIX = "-before-daily.sqlite3"
@@ -125,6 +129,10 @@ class Paths:
     @property
     def records(self):
         return self.archive.parent / "daily-runs"
+
+    @property
+    def briefings(self):
+        return self.archive.parent / "briefings"
 
 
 def timestamp():
@@ -177,6 +185,7 @@ class Steps:
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
+        self.briefing_next = None  # the briefing's steps after its list (picking onwards); none are built yet
 
     @property
     def corpus(self):
@@ -375,6 +384,21 @@ class Steps:
             return list_candidates(self.paths.archive, self.built().corpus)
         except Exception as error:
             return Partial({}, f"Dated events not listed: {type(error).__name__}: {error}")
+
+    def briefing(self):
+        """List what a briefing could be about tonight. Nothing that goes wrong here stops the switch."""
+        try:
+            # Imported here: the briefing's later steps load the assistant, which no other step needs.
+            from scripts.briefing import nightly, publishing
+            root = self.paths.bundle_root
+            return nightly.brief(
+                self.built(), self.paths.archive, self.paths.briefings, records=published_runs(self.paths.records),
+                served=bundle.served(root).corpus if bundle.status(root)["current"] else None, day=self.today,
+                version=self.version, cutoff=datetime.now(UTC), registry=self.registry,
+                perms=permissions(root, self.registry), cards=self.staging / "forecasts" / "cards.json",
+                publishing=publishing.described(root), then=self.briefing_next)
+        except Exception as error:
+            return Partial({}, f"Briefing not made: {type(error).__name__}: {error}")
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
