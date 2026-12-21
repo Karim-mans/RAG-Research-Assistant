@@ -16,13 +16,28 @@ SIZE = 50
 PER_PUBLISHER, PER_TOPIC, PER_REGION, SEVERAL, NONE = 2, 8, 8, 5, 5
 
 RECHECK_SIZE = 20
-# The words of the items whose labels the fixes after the first check changed, or could have. They are read in what the
-# sheet shows (title and opening words), never in the rules' labels: rules that chose their own items could pick the
-# ones they get right.
-RECHECK_WORDS = re.compile(r"\b(electric|electricity|electrical|wind(?![- ]?down)|solar|hydro|hydropower"
-                           r"|hydroelectric(ity)?|nuclear|EVs?|hybrids?|Great British Energy|GB Energy)\b", re.I)
-RECHECK_RULE = (f"Items whose title or opening words match {RECHECK_WORDS.pattern} (case ignored), taken in turn from "
-                f"each publisher, each in an order of chance fixed by the attempt, until there are {RECHECK_SIZE}.")
+# Words of the items each fix after the first check changed, with how many items must name them. They are read in what
+# the sheet shows (title and opening words), never in the rules' labels: rules that chose their own items could pick the
+# ones they get right. An item counts towards every group whose words it names.
+RENEWABLE_SOURCE = r"wind(?![- ]?down)|solar|hydro|hydropower|hydroelectric(ity)?|geothermal|tidal"
+FUSION = r"fusion"
+CARS = r"EVs?|hybrids?|(electric|plug-in)[- ]?(vehicles?|cars?|vans?|trucks?|bus(es)?|SUVs?)|battery[- ]electric"
+RECHECK_WORDS = {
+    "renewable source": (4, RENEWABLE_SOURCE),
+    "Great British Energy": (3, r"Great British Energy|GB Energy"),
+    "fusion": (3, FUSION),
+    "electric or hybrid cars": (3, CARS),
+    # Electricity on its own: an item that also names a renewable source, fusion or cars is in that group instead.
+    "electricity without a renewable source": (4, r"electric|electricity|electrical|grid|nuclear|power (plants?|stations?)"
+                                                  r"|batter(y|ies)"),
+}
+WITHOUT = re.compile(rf"\b({RENEWABLE_SOURCE}|{FUSION}|{CARS})\b", re.I)
+RECHECK_RULE = (
+    "Items whose title or opening words (case ignored) match each group's words: "
+    + "; ".join(f"at least {needed} {name} ({words})" for name, (needed, words) in RECHECK_WORDS.items())
+    + f"; the last naming none of {WITHOUT.pattern}. Group by group, in an order that takes the publishers in turn, each "
+    f"in an order of chance fixed by the attempt, the next items are taken until the group has enough; then items that "
+    f"name any group's words, in the same order, until there are {RECHECK_SIZE}.")
 
 
 def digest(text):
@@ -68,31 +83,41 @@ def draw(found, excluded=(), attempt=1, registry=REGISTRY):
     """(the chosen documents, every group with its count). The documents stand in an order of chance, a fixed one for each
     attempt. Group by group, the next ones that belong are taken until it has enough; the last group is the whole."""
     pool = _pool(found, excluded, attempt)
-    chosen = {}
-    for _, needed, belongs in groups(registry):
-        missing = needed - sum(map(belongs, chosen.values()))
-        more = [item for item in pool if belongs(item) and item["key"] not in chosen]
-        for item in more[:max(0, min(missing, SIZE - len(chosen)))]:
-            chosen[item["key"]] = item
-    return _shuffled(chosen.values(), attempt), _counts(groups(registry), chosen.values(), pool, found)
+    chosen = _take(groups(registry), pool, SIZE)
+    return _shuffled(chosen, attempt), _counts(groups(registry), chosen, pool, found)
 
 
-def names_a_changed_word(item):
-    return bool(RECHECK_WORDS.search(f"{item['title']} {item['extract']}"))
+def recheck_groups():
+    """(name, how many are needed, whether a document belongs) of each word group of the recheck; the last is the whole."""
+    def names(words, without=None):
+        pattern = re.compile(rf"\b({words})\b", re.I)
+        return lambda item: bool(pattern.search(text := f"{item['title']} {item['extract']}")) and not (
+            without and without.search(text))
+    named = [(name, needed, names(words, WITHOUT if name.startswith("electricity") else None))
+             for name, (needed, words) in RECHECK_WORDS.items()]
+    return [*named, ("all items", RECHECK_SIZE, lambda item: any(belongs(item) for _, _, belongs in named))]
 
 
 def draw_recheck(found, excluded=(), attempt=1):
     """(the chosen documents, the groups with their counts) for the recheck: RECHECK_RULE. Taking the publishers in turn
-    spreads the items over them, where the order of chance alone would give most to the one with the most items."""
-    pool = [item for item in _pool(found, excluded, attempt) if names_a_changed_word(item)]
+    spreads each group over them, where the order of chance alone would give most to the one with the most items."""
+    pool = _pool(found, excluded, attempt)
     publishers = sorted({item["source_id"] for item in pool}, key=lambda source: digest(f"{attempt}|{source}"))
     queues = [[item for item in pool if item["source_id"] == source] for source in publishers]
-    chosen = [item for turn in zip_longest(*queues) for item in turn if item][:RECHECK_SIZE]
-    recheck_groups = [
-        *((f"publisher {source}", 0, lambda item, source=source: item["source_id"] == source and names_a_changed_word(item))
-          for source in sorted(publishers)),
-        ("all items", RECHECK_SIZE, names_a_changed_word)]
-    return _shuffled(chosen, attempt), _counts(recheck_groups, chosen, pool, found)
+    in_turn = [item for turn in zip_longest(*queues) for item in turn if item]
+    chosen = _take(recheck_groups(), in_turn, RECHECK_SIZE)
+    return _shuffled(chosen, attempt), _counts(recheck_groups(), chosen, pool, found)
+
+
+def _take(named_groups, pool, size):
+    """Group by group, the next documents of the pool that belong, until the group has enough or `size` are taken."""
+    chosen = {}
+    for _, needed, belongs in named_groups:
+        missing = needed - sum(map(belongs, chosen.values()))
+        more = [item for item in pool if belongs(item) and item["key"] not in chosen]
+        for item in more[:max(0, min(missing, size - len(chosen)))]:
+            chosen[item["key"]] = item
+    return list(chosen.values())
 
 
 def _pool(found, excluded, attempt):

@@ -190,18 +190,21 @@ It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either 
 A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
 are corrected, then checked on a second sample that leaves the first one out (and, for a third, `--exclude` the second: what that one left out stays out).
 
-The first check (2026-12-21) passed on oil, gas and region and failed on electricity and renewables. The agreed fixes (wind, solar
-and hydro are electricity only when the item is about electricity itself; Great British Energy is renewables; nuclear fusion and
+The first check (2026-12-21) passed on oil, gas and region and failed on electricity and renewables. The agreed fixes (an item about wind,
+sun, water or another renewable source is renewables, not electricity, even when it is about the electricity they make; Great British Energy is renewables; nuclear fusion and
 electric or hybrid cars are no topic) are checked on a recheck of 20 fresh items instead of 50:
 
 ```sh
 uv run python -m evals.news_labels sample --recheck --archive PATH --out FOLDER_2 --exclude FOLDER
 ```
 
-It takes the items, outside the development half and every excluded sample, whose title or opening words name electricity, wind,
-solar, hydro (not "wind down"), nuclear, electric or hybrid cars (EVs) or Great British Energy (GB Energy). These are found by the words, not by the rules' labels, so the
-rules cannot choose items they get right. The publishers are taken in turn, each in an order of chance fixed by the attempt, so a
-publisher with few such items gives all it has. The rule is saved with the sample. `compare` sees that it is a recheck and passes it when
+It takes items outside the development half and every excluded sample so that each fix is exercised: at least 4 whose title or
+opening words name a renewable source (wind but not "wind down", solar, hydro, geothermal, tidal), 3 naming Great British Energy or
+GB Energy, 3 naming fusion, 3 naming electric or hybrid cars or EVs, and 4 naming electricity (electric, grid, nuclear, power plants,
+batteries) and none of the other groups' words; then any item naming these words, up to 20. An item counts towards every group it
+names. The groups are found by the words, not by the rules' labels, so the rules cannot choose items they get right. Within each group
+the publishers are taken in turn, each in an order of chance fixed by the attempt. A group with too few items is named with its count,
+and the rule is saved with the sample. `compare` sees that it is a recheck and passes it when
 electricity and renewables are each at least 80% right on both counts, all topics together at least 90%, no UK item is labelled US or
 the other way round, and at most 1 of 20 regions is wrong. The verdict says that oil, gas and region rest on the first check. A recheck
 of fewer than 20 items can fail but not pass, and `sample --recheck` refuses to run without `--exclude`.

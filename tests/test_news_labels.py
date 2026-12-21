@@ -26,7 +26,7 @@ class TopicTest(unittest.TestCase):
             "Electricity demand set a record": ["electricity"],
             "Two reactors return to service": ["electricity"],
             "Wind and solar output grew": ["renewables"],
-            "Solar generation passed coal": ["electricity", "renewables"],
+            "Solar generation passed coal": ["renewables"],
             "Coal exports fell": [],
             "Power consumption will hit a record": ["electricity"],
             "Data centers raise electrical load": ["electricity"],
@@ -52,15 +52,21 @@ class TopicTest(unittest.TestCase):
             with self.subTest(title):
                 self.assertEqual(topics("desnz", title), expected)
 
-    def test_a_renewable_source_is_electricity_only_when_the_item_is_about_electricity_itself(self):
+    def test_an_item_about_a_renewable_source_is_renewables_and_not_electricity(self):
         for title, expected in {
-            "Offshore wind farm approved": ["renewables"],
+            "Wind farm approved": ["renewables"],
             "Rooftop solar for new builds": ["renewables"],
-            "Solar and wind generated a record share of U.S. electricity": ["electricity", "renewables"],
-            "Distributed solar generating capacity grew": ["electricity", "renewables"],
-            "Solar farm to connect to the grid": ["electricity", "renewables"],
-            "Wind and solar generated more than gas": ["gas", "electricity", "renewables"],
+            "Electricity generation from solar could exceed coal": ["renewables"],
+            "Solar generation with battery storage rises": ["renewables"],
+            "Solar power plants approved": ["renewables"],
+            "Solar and wind generated a record share of U.S. electricity": ["renewables"],
+            "Distributed solar generating capacity grew": ["renewables"],
+            "Solar farm to connect to the grid": ["renewables"],
+            "Wind and solar generated more than gas": ["gas", "renewables"],
+            "Nuclear and coal plants retire": ["electricity"],
+            "Power prices rose": ["electricity"],
             "Fossil generation could rise": ["electricity"],
+            "Coal generating capacity retired": ["electricity"],
             "A generation of young people will get clean energy jobs": [],
             "Solar industry generating thousands of jobs": ["renewables"],
             "Revenue generation from offshore wind leases": ["renewables"],

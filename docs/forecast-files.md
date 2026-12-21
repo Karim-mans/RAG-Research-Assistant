@@ -245,9 +245,9 @@ publisher's own opening words, up to 500 characters. EIA's articles also have su
 the rules do not use them.
 
 - **Topics** come from the title, and from the opening words only when the title names none. Every edition of the
-  Short-Term Energy Outlook has all four, and the price cap has gas and electricity. Wind, solar, hydro and the other
-  renewable sources are renewables, and also electricity only when the item names electricity itself (generation, the grid,
-  power prices, batteries): "Wind farm approved" is renewables, "Solar generation passed coal" both. Nuclear and coal- or
+  Short-Term Energy Outlook has all four, and the price cap has gas and electricity. An item about wind, sun, water or
+  another renewable source is renewables, not electricity, even when it is about the electricity they make: "Solar
+  generation passed coal" is renewables only. Nuclear and coal- or
   gas-fired power are electricity, Great British Energy is renewables (its nuclear arm electricity), and nuclear fusion and electric or hybrid cars are no topic.
 - **Region** is that of the place named first, in the title or else in the opening words; another country, several or the world
   is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.

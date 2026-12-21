@@ -18,10 +18,11 @@ EXPLANATION = [
     ["oil", "Crude oil and what is made or sold with it: petrol, diesel, jet fuel, heating oil, propane."],
     ["gas", "Natural gas, piped or liquefied."],
     ["electricity", "Making, moving, storing, using or pricing electricity: generation, the grid, batteries, power prices, "
-                    "nuclear power, coal- and gas-fired power. Wind, sun and water count only when the item is about the "
-                    "electricity itself, such as how much they generate."],
+                    "nuclear power, coal- and gas-fired power. Not wind, sun, water or other renewable sources: see "
+                    "renewables."],
     ["renewables", "Wind, sun, water and other renewable sources, biofuels, and Great British Energy (the UK's publicly "
-                   "owned clean power company; its nuclear arm, Great British Energy – Nuclear, is electricity)."],
+                   "owned clean power company; its nuclear arm, Great British Energy – Nuclear, is electricity). An item about a "
+                   "renewable source is renewables, not electricity, even when it is about the electricity it makes."],
     ["none", "Everything else: energy in general with no source named (bills, clean energy, energy security), coal mining, "
              "hydrogen, nuclear fusion, electric and hybrid cars and their sales, carbon capture, inflation, interest rates."],
     ["Short-Term Energy Outlook", "EIA's monthly forecasts. Every edition and its data tables have chapters on oil, natural "

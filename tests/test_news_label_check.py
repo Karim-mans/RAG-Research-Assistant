@@ -25,6 +25,9 @@ PRIVATE = "do-not-open-before-labelling.json"
 EIA_TITLES = ("Crude oil output rose", "Natural gas storage fell", "Electricity demand grew", "Wind output grew",
               "Coal exports fell", "Global oil and natural gas demand grew", "Brazil built solar plants")
 UK_TITLES = ("New reactor approved", "Offshore wind lease signed", "Gas field plan published", "Board member appointed")
+# One title for each word group of the recheck that the titles above do not name.
+RECHECK_TITLES = ("Great British Energy board appointed", "Fusion plant site chosen", "Grants for electric cars extended",
+                  "Grid upgrade approved")
 
 
 def archive(path, sources):
@@ -43,6 +46,8 @@ def archive(path, sources):
 class SampleCase(unittest.TestCase):
     """Two made-up archives, and the commands run on them."""
 
+    UK = (UK_TITLES, 80)
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.archives = [
@@ -51,7 +56,7 @@ class SampleCase(unittest.TestCase):
                 ("eia_steo", ["Short-Term Energy Outlook"], 12), ("fed", ["Minutes"], 12), ("bls", ["Consumer Price Index"], 12),
                 ("ons", ["Consumer price inflation, UK"], 12), ("ofgem", ["Energy price cap will fall"], 12),
                 ("commons_library", ["Interest rates"], 12), ("clew", ["Outlet story"], 12)]),
-            archive(self.root / "uk.sqlite3", [("desnz", UK_TITLES, 80)])]
+            archive(self.root / "uk.sqlite3", [("desnz", *self.UK)])]
 
     def run_command(self, *args):
         with redirect_stdout(StringIO()) as out:
@@ -265,28 +270,44 @@ class LabelCheckTest(SampleCase):
 class RecheckTest(SampleCase):
     """The recheck after the rules for electricity and renewables were corrected: 20 fresh items that name them."""
 
+    UK = (UK_TITLES + RECHECK_TITLES, 160)
+
     def recheck(self, name="re", archives=None):
         first = self.root / "first"
         if not first.exists():
             self.sample("first", archives=archives)
         return self.sample(name, "--recheck", "--exclude", first, archives=archives)
 
-    def test_it_draws_20_fresh_items_that_name_the_changed_words_spread_over_publishers(self):
+    def test_it_draws_20_fresh_items_with_enough_of_each_fix_over_both_publishers(self):
         folder = self.recheck()
         private = read(folder / PRIVATE)
         items = private["items"]
         first = {item["key"] for item in read(self.root / "first" / PRIVATE)["items"]}
         self.assertEqual(len({item["key"] for item in items}), 20)
-        self.assertEqual({item["title"].split(" (")[0] for item in items},
-                         {"Electricity demand grew", "Wind output grew", "Brazil built solar plants", "Offshore wind lease signed"})
         self.assertFalse({item["key"] for item in items} & first)
         self.assertFalse([item["key"] for item in items if development(item["key"])])
-        # Taken in turn: the publisher with fewer such items gives all it has, and the other the rest.
-        desnz = next(group for group in private["groups"] if group["group"] == "publisher desnz")["available"]
-        self.assertLess(desnz, 10)
-        self.assertEqual(Counter(item["source_id"] for item in items), {"eia_news": 20 - desnz, "desnz": desnz})
+        titles = Counter(item["title"].split(" (")[0] for item in items)
+        self.assertGreaterEqual(titles["Wind output grew"] + titles["Brazil built solar plants"]
+                                + titles["Offshore wind lease signed"], 4)
+        self.assertGreaterEqual(titles["Great British Energy board appointed"], 3)
+        self.assertGreaterEqual(titles["Fusion plant site chosen"], 3)
+        self.assertGreaterEqual(titles["Grants for electric cars extended"], 3)
+        self.assertGreaterEqual(titles["Electricity demand grew"] + titles["Grid upgrade approved"], 4)
+        # Every item names a fix's words: none of the titles that name none is drawn.
+        self.assertFalse(set(titles) & {"Crude oil output rose", "Gas field plan published", "New reactor approved",
+                                        "Board member appointed", "Coal exports fell"})
+        self.assertEqual({item["source_id"] for item in items}, {"eia_news", "desnz"})
         self.assertEqual((private["check"], private["too_small"]), ("recheck", []))
+        self.assertIn("at least 3 fusion", private["rule"])
         self.assertEqual((folder / "sheet.json").read_bytes(), (self.recheck("again") / "sheet.json").read_bytes())
+
+    def test_a_word_group_with_too_few_items_is_named(self):
+        without = archive(self.root / "without.sqlite3", [("desnz", UK_TITLES, 80)])
+        private = read(self.recheck(archives=[self.archives[0], without]) / PRIVATE)
+        short = {group["group"]: (group["chosen"], group["needed"]) for group in private["too_small"]}
+        self.assertEqual(short["fusion"], (0, 3))
+        self.assertEqual(short["Great British Energy"], (0, 3))
+        self.assertNotIn("renewable source", short)
 
     def test_it_needs_the_first_check_to_leave_out(self):
         with self.assertRaises(SystemExit) as stopped:

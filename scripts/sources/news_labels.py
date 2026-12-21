@@ -9,10 +9,9 @@ An item has any of four topics, or none (then it is listed on Home only), and on
    global. Between the US and the UK the publisher's own country wins. The opening words are read the same way when the
    title names no place; with none there either, the region is the publisher's own country.
 
-Coal, hydrogen, nuclear fusion, electric and hybrid cars, and "clean energy" in general are no topic. Wind, solar, hydro
-and the other renewable sources are renewables, and electricity only when the item is about electricity itself: its
-generation, grid, prices or storage. So "Wind farm approved" is renewables and "Solar generation passed coal" both.
-Nuclear power and coal-fired power are electricity. Great British Energy, the UK's publicly owned clean power company,
+Coal, hydrogen, nuclear fusion, electric and hybrid cars, and "clean energy" in general are no topic. An item about wind,
+sun, water or another renewable source is renewables, not electricity, even when it is about the electricity they make:
+"Solar generation passed coal" is renewables. Nuclear power and coal-fired power are electricity. Great British Energy, the UK's publicly owned clean power company,
 is renewables, but its nuclear arm (Great British Energy – Nuclear) is electricity.
 """
 
@@ -67,8 +66,7 @@ WORDS = {
     "electricity": r"electric|electrical|electricity|electrify"
                    r"|power (plants?|stations?|grid|sector|generat\w+|prices?|demand|consumption|supply|markets?|cable)"
                    r"|(coal|gas)-fired|nuclear|reactors?|grid|pylons?|batter(y|ies)|price cap|cap rates"
-                   r"|(electric|electricity|power|nuclear|coal|gas|fossil|oil|petroleum|renewables?|solar|wind|hydro"
-                   r"|hydropower|geothermal)[- ]generat(ion|ing|ed|es?)|generating (capacity|units?|plants?)",
+                   r"|(coal|gas|fossil|oil|petroleum)[- ]generat(ion|ing|ed|es?)|generating (capacity|units?|plants?)",
     "renewables": r"renewables?|solar|wind|hydro|hydropower|hydroelectric(ity)?|geothermal|tidal|biofuels?",
 }
 
@@ -114,7 +112,10 @@ def labels(source, title, text):
 def topics_in(text):
     for names, word in READ_AS:
         text = names.sub(word, text)
-    return [topic for topic in TOPICS if IS_ABOUT[topic].search(text)]
+    found = [topic for topic in TOPICS if IS_ABOUT[topic].search(text)]
+    # The renewables page holds what renewable sources make, their electricity included, so the electricity page need
+    # not hold it twice.
+    return [topic for topic in found if not (topic == "electricity" and "renewables" in found)]
 
 
 def region_in(text, home):
