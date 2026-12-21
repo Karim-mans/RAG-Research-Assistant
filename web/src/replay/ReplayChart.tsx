@@ -1,11 +1,13 @@
 // One month's forecast as each edition gave it, over the days the editions came out, in the site's chart style
-// (docs/design-system.md). It is given only the steps reached, so neither its axes nor its labels can tell of a later one.
+// (docs/design-system.md). It is given only the steps reached and the events the view shows, so neither its axes nor its
+// labels nor its markers can tell of a later one.
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
 import { ChartKey } from "../chart/ChartKey";
 import { useWidth } from "../chart/ForecastChart";
-import { monthName } from "../chart/model";
+import { dayName, monthName } from "../chart/model";
+import type { Importance, ShownEvent } from "../datedEvents";
 import type { ReplayStep } from "./replay";
 
 const MARGIN = { top: 24, right: 16, bottom: 34, left: 44 };
@@ -19,8 +21,23 @@ function following(month: string) {
   return new Date(Date.UTC(year, number, 1)).toISOString().slice(0, 7);
 }
 
-export function ReplayChart({ reached, month, outcome, label, format, axis }: {
+export const LEVEL_NAMES: Record<Importance, string> = { major: "Major", significant: "Significant", context: "Context" };
+
+/** An event's marker: its level shows by size and shape as well as colour, so colour is never the only sign. One not
+ * known at the step is drawn hollow. */
+export function EventMark({ importance, x, y, later = false }: { importance: Importance; x: number; y: number; later?: boolean }) {
+  const className = `event-mark ${importance}${later ? " later" : ""}`;
+  if (importance === "major") {
+    return <polygon className={className} points={`${x},${y - 8} ${x + 8},${y} ${x},${y + 8} ${x - 8},${y}`} />;
+  }
+  if (importance === "significant") return <rect className={className} x={x - 5} y={y - 5} width={10} height={10} />;
+  return <circle className={className} cx={x} cy={y} r={3.5} />;
+}
+
+export function ReplayChart({ reached, events, month, outcome, label, format, axis }: {
   reached: ReplayStep[];
+  /** The events the view shows at this step. */
+  events: ShownEvent[];
   month: string;
   /** What happened, once the visitor has asked for it. */
   outcome: number | null;
@@ -47,6 +64,8 @@ export function ReplayChart({ reached, month, outcome, label, format, axis }: {
   const every = Math.ceil(months.length / (narrow ? 3 : 8));
   const target = monthStart(month) >= points[0].at ? x(monthStart(month)) : null;
   const labelLeft = x(current.at) > innerWidth / 2;
+  // An event before the first step's release, or after the axis's end, has no place on it: the list still gives it.
+  const marked = events.filter(({ event }) => time(event.day) >= points[0].at && time(event.day) <= end);
 
   return (
     <>
@@ -77,6 +96,12 @@ export function ReplayChart({ reached, month, outcome, label, format, axis }: {
               <line className="outcome" x1={0} x2={innerWidth} y1={y(outcome)} y2={y(outcome)} role="img"
                 aria-label={`What happened: ${format(outcome)}`} />
             )}
+            {marked.map(({ event, knownThen }) => (
+              <g key={event.id} role="img" aria-label={`${LEVEL_NAMES[event.importance]} event, ${dayName(event.day)}: ${event.label}${knownThen ? "" : ", not known at this step"}`}>
+                <line className="event-rule" x1={x(time(event.day))} x2={x(time(event.day))} y1={8} y2={innerHeight} />
+                <EventMark importance={event.importance} x={x(time(event.day))} y={0} later={!knownThen} />
+              </g>
+            ))}
             <LinePath className="forecast" data={points} x={p => x(p.at)} y={p => y(p.value)} />
             {points.map(p => (
               <circle key={p.id} className="point forecast" cx={x(p.at)} cy={y(p.value)} r={p === current ? 6 : 3} role="img"
