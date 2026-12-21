@@ -1,13 +1,18 @@
 """The server's daily backup and its restore (deploy/aws/server/backup.sh, restore.sh) against a fake `aws`, `docker`,
 `systemctl` and `chown`: a backup of the run store, taken while it is open, restores onto an empty data disk with
-its runs and feedback, and the files a restore replaces are kept aside. Nothing reaches AWS."""
+its runs and feedback, and the files a restore replaces are kept aside. The same for the archive
+(restore-archive.sh). Nothing reaches AWS."""
 
+from contextlib import closing
+import fcntl
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
 import unittest
+
+from scripts.daily.checks import RESTORED
 
 SERVER = Path(__file__).resolve().parents[1] / "deploy" / "aws" / "server"
 
@@ -42,7 +47,7 @@ class BackupTests(unittest.TestCase):
 
     def run_script(self, script, *args, data, check=True):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
-               "RAG_BUCKET": "site-bucket", "RAG_DATA": str(data)}
+               "RAG_BUCKET": "site-bucket", "RAG_DATA": str(data), "RAG_DAILY_LOCK": str(self.root / "daily.lock")}
         result = subprocess.run(check=False, args=["bash", str(SERVER / script), *args], env=env, capture_output=True, text=True,
                                 timeout=60)
         if check:
@@ -112,6 +117,71 @@ class BackupTests(unittest.TestCase):
         self.assertNotEqual(self.run_script("restore.sh", "2026-01-01", data=runs.parent, check=False).returncode, 0)
         self.assertEqual((runs / "runs.sqlite3").read_text(), "live")
         self.assertFalse([line for line in self.log() if line.startswith(("docker", "systemctl"))])
+
+
+class ArchiveRestoreTests(BackupTests):
+    def setUp(self):
+        super().setUp()
+        self.data = self.root / "data"
+        for folder in ("archive", "index"):
+            (self.data / folder).mkdir(parents=True)
+        self.archive = self.data / "archive" / "eia.sqlite3"
+        self.save(self.archive, "damaged")
+        (self.data / "archive" / "eia.sqlite3-wal").write_text("of the damaged one")
+        self.copy = self.fake / "bucket" / "backups" / "2026-12-15" / "eia.sqlite3"
+        self.copy.parent.mkdir(parents=True)
+        self.save(self.copy, "good")
+
+    def save(self, path, text):
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE snapshots (text TEXT)")
+            db.execute("INSERT INTO snapshots VALUES (?)", (text,))
+
+    def held(self, path):
+        with closing(sqlite3.connect(path)) as db:
+            return db.execute("SELECT text FROM snapshots").fetchone()[0]
+
+    def restore(self, day="2026-12-15"):
+        return self.run_script("restore-archive.sh", day, data=self.data, check=False)
+
+    def assert_nothing_changed(self, result):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.held(self.archive), "damaged")
+        self.assertEqual({path.name for path in (self.data / "archive").iterdir()} - {"eia.sqlite3-wal"},
+                         {"eia.sqlite3"} | ({"eia.sqlite3.checkout.json"} if "Mac" in result.stderr else set()))
+        self.assertFalse((self.data / "index" / "archive-restored").exists())
+        log = self.log() if (self.fake / "log").exists() else []
+        self.assertFalse([line for line in log if line.startswith(("docker", "systemctl"))])
+
+    def test_a_nights_copy_replaces_the_archive_which_is_kept_and_the_next_run_is_told(self):
+        result = self.restore()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.held(self.archive), "good")
+        self.assertFalse((self.data / "archive" / "eia.sqlite3-wal").exists())
+        (aside,) = (self.data / "archive").glob("replaced-*")
+        self.assertEqual({path.name for path in aside.iterdir()}, {"eia.sqlite3", "eia.sqlite3-wal"})
+        self.assertTrue((self.data / "index" / RESTORED).exists())
+        log = self.log()
+        self.assertLess(log.index("docker compose --project-name rag-assistant stop api"),
+                        log.index("systemctl restart rag-assistant"))
+
+    def test_a_copy_that_is_missing_or_damaged_changes_nothing(self):
+        self.assert_nothing_changed(self.restore("2026-12-01"))
+        self.copy.write_text("cut off")
+        self.assert_nothing_changed(self.restore())
+
+    def test_nothing_changes_while_the_daily_run_or_the_mac_holds_the_archive(self):
+        with open(self.root / "daily.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assert_nothing_changed(self.restore())
+        (self.data / "archive" / "eia.sqlite3.checkout.json").write_text("{}")
+        self.assert_nothing_changed(self.restore())
+
+
+# The runs' own tests are BackupTests' alone; the archive's borrow only its fakes.
+for _name in dir(BackupTests):
+    if _name.startswith("test_"):
+        setattr(ArchiveRestoreTests, _name, None)
 
 
 if __name__ == "__main__":

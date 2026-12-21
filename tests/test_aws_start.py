@@ -22,6 +22,7 @@ name=$(arg --name "$@")
 case "$1 $2" in
   "ssm get-parameter") cat "$FAKE/parameters/${name##*/}" 2>/dev/null || echo value ;;
   "ssm put-parameter") arg --value "$@" > "$FAKE/parameters/${name##*/}" ;;
+  "s3api list-objects-v2") [ ! -e "$FAKE/no-listing" ] || exit 254; cat "$FAKE/newest-copy" 2>/dev/null || echo None ;;
   "ssm get-parameters") [[ "$*" == *site-domain* ]] && echo None || echo ;;
 esac
 exit 0
@@ -161,6 +162,25 @@ class ServerTest(unittest.TestCase):
 
 
 class StartTests(ServerTest):
+    def test_an_empty_data_disk_gets_the_newest_nights_archive_and_the_macs_only_before_the_first_night(self):
+        archive = self.data / "archive" / "eia.sqlite3"
+        for newest, fetched in (("backups/2026-12-20/eia.sqlite3\n", "s3://b/backups/2026-12-20/eia.sqlite3"),
+                                ("None\n", "s3://b/archive/eia.sqlite3")):
+            archive.unlink()
+            (self.fake / "newest-copy").write_text(newest)
+            self.script("start.sh")
+            (line,) = [line for line in (self.fake / "log").read_text().splitlines()
+                       if line.startswith("aws s3 cp") and "eia.sqlite3" in line]
+            self.assertIn(fetched, line)
+            (self.fake / "log").unlink()
+            archive.write_text("archive")
+
+    def test_a_listing_that_fails_does_not_bring_back_the_macs_old_archive(self):
+        (self.data / "archive" / "eia.sqlite3").unlink()
+        (self.fake / "no-listing").touch()
+        self.assertNotEqual(self.script("start.sh").returncode, 0)
+        self.assertNotIn("archive/eia.sqlite3 ", (self.fake / "log").read_text())
+
     def test_a_new_bundle_recreates_only_the_api(self):
         self.publish(bundle="v2")
         result = self.script("start.sh")
