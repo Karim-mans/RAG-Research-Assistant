@@ -133,7 +133,8 @@ def write_status(public, served, *, added, checked_at, published, changed=frozen
         collected = sources - failed
         sections[name] = {
             # A section kept outside the bundles was published by its own step, whatever became of the switch.
-            "state": _state((published or not section.built_field) and name not in not_rebuilt, name in changed, collected, failed, last.get("state")),
+            "state": _state((published or not section.built_field) and name not in not_rebuilt, name in changed,
+                            collected, failed, last.get("state")),
             "checked_at": checked_at if collected else last.get("checked_at"),
             "changed_at": dates.get(name)}
     public.mkdir(parents=True, exist_ok=True)
