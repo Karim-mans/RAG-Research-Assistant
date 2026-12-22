@@ -92,11 +92,13 @@ _NUMBER = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
 # Each unit as it may be written; a sentence's unit must appear in its support in one of these forms. "Per cent" is
 # read as "%" first, so "cents" does not match it.
 _PERCENT = re.compile(r"\bper ?cent\b", re.I)
+# Both texts are read with their units written one way first (units_one_way), as the amount check reads them.
 UNITS = {"%": r"%", "percentage points": r"\bpercentage points?\b", "cents": r"\bcents?\b",
-         "pence": r"\bpence\b|\d ?p\b", "Bcf": r"\bbcf\b", "Tcf": r"\btcf\b", "cubic feet": r"\bcubic f(?:ee|oo)t\b",
+         "pence": r"\bpence\b|\d ?p\b", "cubic feet": r"\bcubic f(?:ee|oo)t\b",
          "cubic metres": r"\bcubic met(?:re|er)s?\b", "MMBtu": r"mmbtu\b", "barrels": r"\bbarrels?\b|\bbbl\b",
-         "b/d": r"\bb/d\b|\bbarrels? (?:a|per) day\b", "gallons": r"\bgallons?\b", "kWh": r"\bkwh\b",
-         "MWh": r"\bmwh\b", "GWh": r"\bgwh\b", "TWh": r"\btwh\b", "kW": r"\bkw\b", "MW": r"\bmw\b", "GW": r"\bgw\b",
+         "b/d": r"\bb/d\b|\bbarrels? (?:a|per) day\b", "gallons": r"\bgallons?\b",
+         "kWh": r"\bkwh\b", "MWh": r"\bmwh\b", "GWh": r"\bgwh\b", "TWh": r"\btwh\b", "kW": r"\bkw\b",
+         "MW": r"\bmw\b", "GW": r"\bgw\b",
          "tonnes": r"\b(?:tonnes?|tons?)\b", "$": r"\$|\bdollars?\b|\busd\b", "£": r"£|\bpounds?\b|\bgbp\b",
          "€": r"€|\beuros?\b|\beur\b", "thousand": r"\bthousand\b", "million": r"\bmillion\b",
          "billion": r"\bbillion\b", "trillion": r"\btrillion\b"}
@@ -141,6 +143,18 @@ def plain(text):
     text = re.sub(r"\bmillion British thermal units?\b", "MMBtu", text, flags=re.I)
     text = _SEASON.sub(season, text)
     return re.sub(r"\b(\d+(?:\.\d+)?)(gw|mw|kw|twh|gwh|mwh|kwh|bcf|tcf|bbl)\b", r"\1 \2", text, flags=re.I)
+
+
+_WATT_HOURS = {"kilo": "kWh", "mega": "MWh", "giga": "GWh", "tera": "TWh"}
+
+
+def units_one_way(text):
+    """Each unit the amount check treats as one written one way, so the unit and name checks agree with it: Bcf and
+    Tcf as their words ("3,988 Bcf" is "3,988 billion cubic feet"), watt-hours by their symbols ("billion
+    kilowatthours" is "billion kWh")."""
+    text = re.sub(r"\bbcf\b", "billion cubic feet", text, flags=re.I)
+    text = re.sub(r"\btcf\b", "trillion cubic feet", text, flags=re.I)
+    return re.sub(r"\b(kilo|mega|giga|tera)watt-?hours?\b", lambda m: _WATT_HOURS[m[1].lower()], text, flags=re.I)
 
 
 # A season of two years in a row ("2025-26", "2025/26", "2025 to 2026"), written one way with both years whole
@@ -365,7 +379,8 @@ def code_problems(text, support):
     for word in dict.fromkeys(found.group().lower() for found in _WORD_NUMBER.finditer(sentence)):
         if not contains(lowered, word):
             problems.append(f"the number word {word} is not in the claims or figures it names")
-    measured, held = _PERCENT.sub("%", sentence).lower(), _PERCENT.sub("%", support).lower()
+    measured = _PERCENT.sub("%", units_one_way(sentence)).lower()
+    held = _PERCENT.sub("%", units_one_way(support)).lower()
     for unit, pattern in UNITS.items():
         if re.search(pattern, measured) and not re.search(pattern, held) and not (
                 unit in SMALLER and re.search(UNITS[SMALLER[unit]], held)):
@@ -380,7 +395,7 @@ def code_problems(text, support):
             continue
         if any(match.start() <= found.start() < match.end() for match in codes):
             continue
-        if not contains(lowered, word.lower()):
+        if not contains(lowered, word.lower()) and not contains(held, units_one_way(word).lower()):
             kind = "day" if word in WEEKDAYS else "name"
             problems.append(f"the {kind} {word} is not in the claims or figures it names")
     return list(dict.fromkeys(problems))

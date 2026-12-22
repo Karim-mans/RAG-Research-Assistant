@@ -378,6 +378,21 @@ class CodeCheckTest(unittest.TestCase):
             with self.subTest(sentence):
                 self.assertIn("after 'by'", " ".join(checking.code_problems(sentence, checking.plain(support))))
 
+    def test_a_unit_may_be_written_short_or_in_words(self):
+        cases = [("Storage is forecast at 3,987.6 billion cubic feet.", "Storage is forecast at 3,988 Bcf."),
+                 ("Storage fell by 80 BCF.", "Storage fell by 80 billion cubic feet."),
+                 ("Storage was 3.5 trillion cubic feet.", "Storage was 3.5 Tcf."),
+                 ("Exports rose to 15.18 billion cubic feet per day.", "Exports rose to 15.2 Bcf/d."),
+                 ("Generation was 412.3 billion kilowatthours.", "Generation was 412 billion kWh."),
+                 ("Generation was 412 billion kWh.", "Generation was 412 billion kilowatthours."),
+                 ("Demand was 40 megawatthours.", "Demand was 40 MWh.")]
+        for support, sentence in cases:
+            with self.subTest(sentence):
+                self.assertEqual(checking.code_problems(sentence, checking.plain(support)), [])
+        self.assertNotEqual(checking.code_problems("Storage fell by 80 trillion cubic feet.",
+                                                   checking.plain("Storage fell by 80 Bcf.")), [])
+        self.assertNotEqual(checking.code_problems("Demand was 40 MWh.", checking.plain("Demand was 40 MW.")), [])
+
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
         self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)
