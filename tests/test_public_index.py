@@ -7,13 +7,14 @@ import sqlite3
 import tempfile
 from typing import ClassVar
 import unittest
+from unittest.mock import patch
 
 import chromadb
 import numpy as np
 from chromadb.config import Settings
 
 from scripts.indexing.embeddings import index_passages
-from scripts.indexing.public import build_public_index, matching_collection
+from scripts.indexing.public import build_public_index, drop_collection, matching_collection
 from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages, save_corpus
 from scripts.retrieval.index import INDEXES, serves
 from scripts.retrieval.keyword import keyword_index_path, search_bm25
@@ -22,6 +23,60 @@ from tests.offline_search import WordCounts, passage, tiny_index
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class DropCollectionTests(unittest.TestCase):
+    """Removing a collection with its vector folder, beside others that must keep theirs."""
+
+    def setUp(self):
+        self.store = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.folders = {}
+        with closing(chromadb.PersistentClient(path=str(self.store))) as client:
+            for name in ("full", "public", "another"):
+                before = self.on_disk()
+                collection = client.create_collection(name, embedding_function=None, configuration={
+                    "hnsw": {"batch_size": 2, "sync_threshold": 3}})  # small, so the vector index is written to disk
+                for number in range(8):
+                    collection.add(ids=[f"{name}-{number}"], embeddings=[[number, 1.0]], documents=[name])
+                (self.folders[name],) = self.on_disk() - before
+
+    def on_disk(self):
+        return {path.name for path in self.store.iterdir() if path.is_dir()}
+
+    def contents(self):
+        return {name: {path.name: path.read_bytes() for path in (self.store / self.folders[name]).iterdir()}
+                for name in ("full", "another")}
+
+    def test_only_the_dropped_collection_s_folder_goes(self):
+        (self.store / "00000000-0000-0000-0000-000000000000").mkdir()  # nobody's, but not this collection's either
+        kept, others = self.contents(), self.on_disk() - {self.folders["public"]}
+        drop_collection(self.store, "public")
+        self.assertEqual(self.on_disk(), others)
+        self.assertEqual(self.contents(), kept)
+        with closing(chromadb.PersistentClient(path=str(self.store))) as client:
+            self.assertEqual({each.name for each in client.list_collections()}, {"full", "another"})
+            for name in ("full", "another"):
+                found = client.get_collection(name, embedding_function=None).query(query_embeddings=[[7.0, 1.0]],
+                                                                                   n_results=1)
+                self.assertEqual(found["ids"], [[f"{name}-7"]])
+
+    def test_a_collection_that_is_not_there_changes_nothing(self):
+        kept, folders = self.contents(), self.on_disk()
+        drop_collection(self.store, "never-built")
+        self.assertEqual((self.contents(), self.on_disk()), (kept, folders))
+
+    def test_a_delete_that_fails_removes_no_folder(self):
+        folders = self.on_disk()
+        with patch("chromadb.api.client.Client.delete_collection", side_effect=RuntimeError("locked")), \
+                self.assertRaises(RuntimeError):
+            drop_collection(self.store, "public")
+        self.assertEqual(self.on_disk(), folders)
+
+    def test_a_folder_the_store_still_names_after_the_delete_stays(self):
+        folders = self.on_disk()
+        with patch("chromadb.api.client.Client.delete_collection"):  # says it deleted, and did not
+            drop_collection(self.store, "public")
+        self.assertEqual(self.on_disk(), folders)
 
 
 class PublicPublisherTests(unittest.TestCase):

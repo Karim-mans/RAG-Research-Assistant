@@ -125,7 +125,7 @@ class WithoutApiTests(WebServer):
         self.assertEqual(headers["Cache-Control"], "no-store")
 
     def test_the_status_of_the_last_run_and_the_headlines_are_served_afresh_and_only_at_their_own_address(self):
-        for name in ("status.json", "headlines.json"):
+        for name in ("status.json", "headlines.json", "news-attention.json"):
             self.assertEqual(self.ask(f"/api/{name}")[0], 404)  # before the first nightly run or publish
             beside = self.public / name
             beside.write_text('{"sections": {}}')

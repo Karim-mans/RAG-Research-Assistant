@@ -121,7 +121,7 @@ What this does not cover: the pages are down whenever the server, Docker, the we
 
 ## Automatic deploys from GitHub
 
-After each merge to `main`, once the offline tests have passed, the `Deploy` workflow (`.github/workflows/deploy.yml`) runs `deploy/aws/site.sh deploy` on a GitHub ARM machine (free for a public repository): it builds both images, pushes them, uploads the server's start-up files, and asks the server through Session Manager's run command to restart onto them. A merge that changes nothing the site runs (only evals, docs or tests; the list is `SITE_FILES` in `site.sh`) is not deployed. Release tags are not deployed.
+After each merge to `main`, once the offline tests have passed, the `Deploy` workflow (`.github/workflows/deploy.yml`) runs `deploy/aws/site.sh deploy` on a GitHub ARM machine (free for a public repository): it builds both images, pushes them, uploads the server's start-up files, and asks the server through Session Manager's run command to restart onto them. A merge that changes nothing the site runs (only evals, docs or tests, the page's own tests in `web/` included; the lists are `SITE_FILES` and `PAGE_TESTS` in `site.sh`) is not deployed. Release tags are not deployed.
 
 The server has room for only one copy of the API, so a deploy replaces the running containers one after the other. **The pages are away for seconds**, while the web server is replaced. **What needs the API is away or slow until the new API has loaded its index**, which takes minutes ([what stays up](#what-stays-up-without-the-api)). If the new API never passes its health check (the start script waits up to 20 minutes), the server is restarted onto the images and start-up files that were running and the workflow fails, so a failed deploy shows as a red run on GitHub. If GitHub's run is cut off before it can do that, the server keeps retrying the new images every two minutes; run `rollback` then. A commit older than the one being served is never deployed (tests for two merges can finish out of order).
 
@@ -219,17 +219,15 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 - **Latest observations.** The run reads daily prices and weekly storage from EIA's data API, which is free but needs a key. Daily WTI is not requested yet ([why](ingestion.md#collect-latest-observations)). Register at https://www.eia.gov/opendata/register.php (EIA emails the key), add it to the main checkout's `.env` as `EIA_API_KEY=...`, then run `deploy/aws/site.sh secrets`. The next run reads it; the site needs no restart. Without a stored key the run still updates everything else, ends as partial and emails that `EIA_API_KEY` is not set.
 - **Spend.** Query and document embeddings, reranking and summaries stop at `INGESTION_DAILY_CAP_USD`, $0.20 a day for the nightly run. Prepared explanations have a cap of their own, $0.25 for each STEO edition ([forecast files](forecast-files.md)), and are off until `deploy/aws/site.sh explanations-on` (`explanations-off` stops them; nothing else in the run changes). The night a new edition arrives, the run takes a few minutes longer while they are written.
 - **Growth limits.** Before anything is embedded, the run counts the passages that are new or changed since the served index. Above 5,000 it carries on and emails you; above 25,000, or 15,000 in one file, it stops as failed, names the largest files and spends nothing on embedding. An ordinary quarter's Ofgem files are about 12,000 passages and an outlook edition about 4,000. If the files do belong in the index, run once by hand with `deploy/aws/site.sh daily-run 1.00 allow-growth`; the spend cap still applies.
-- **A run that does not succeed emails you** through the same alert topic as the site-down alarm, with the step and the reason. A run killed before it could say why (137 is out of memory) still emails its exit status, and the dashboard shows the step it was killed in with the time and memory of the steps before it ([usage](usage.md#what-each-step-took)). A failed run leaves the previous index serving; a partial run (a source, the Explorer files or an explanation failed, the corpus grew a lot, or vector search lost one or two sampled passages) serves the new index and still emails.
+- **A run that does not succeed emails you** through the same alert topic as the site-down alarm, with the step and the reason. A run killed before it could say why (137 is out of memory) still emails its exit status, one that stops before it touches the site (a parameter that cannot be read, no room for the swap file) emails what it was doing, and the dashboard shows the step it was killed in with the time and memory of the steps before it ([usage](usage.md#what-each-step-took)). A failed run leaves the previous index serving; a partial run (a source, the Explorer files or an explanation failed, the corpus grew a lot, or vector search lost one or two sampled passages) serves the new index and still emails.
+- **A night that never ran emails you in the morning.** Each night leaves the time it ended in `/data/daily-run-ended`, unless it could not send its email. At 08:30 UTC the server checks that time (`deploy/aws/server/daily-watch.sh`) and emails if no night has ended since 03:30: the run never started, was killed together with its script, or could not send its own email. It also notices a replaced server, which does not keep the nightly switch. While the nightly run is switched off (`daily-off`, for a supervised night say) the check stays quiet, and counts again from the first morning after `daily-on`. The first morning after this is installed only starts the count.
+- **Stopping a run.** `sudo systemctl stop daily-run` on the server, or the run's own limit of 4 hours, ends its container first (within about 20 seconds), then emails you and starts the site again.
 - **No down email for the nightly stop.** While the run is going, and until the API is back, the heartbeat checks that the home page and one data file are served. The `SiteDown` alarm stays quiet if they are, and goes off if the web server dies in the night. A run that fails sends its own email. If the API does not come back after the run, the pause ends, the parts that need it show an error, and the alarm goes off.
 - **Deploys wait for the run.** A deploy, `bundle`, `restart` or rollback during the run is refused and changes nothing (the server answers with status 75); run it again once the run has ended and the site is back. A run that would start while a deploy is starting the site is skipped and emails you.
 - **EIA's weekly petroleum and gas storage reports are left out of the nightly run** until a dry run has checked their collector against the real pages and their first collection is approved ([what to run](ingestion.md#collect-eias-weekly-reports)). The Sources page already lists them, with no release yet.
 - **BLS is left out of the nightly run** (paused by Karim, 2026-12-15) until its first real collection is approved. Its collector reads the monthly price indexes again, from BLS's data API, but no release text ([why](ingestion.md#collect-us-consumer-prices)). `PAUSED_SOURCES` in `scripts/daily/run.py` lists it. The archive keeps the CPI releases it has.
 - **The UK energy department's announcements are left out too**, until their first collection is approved ([what it would take](ingestion.md#collect-uk-energy-department-announcements)). The Sources page already lists the department, with no release yet. Until then a search of it, by the Research Assistant or over MCP, says that the index holds nothing from it and names the publishers that can be searched.
-- **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. To bring an archive back (not during a run), put a day's copy in place on the server, then restart the site from the Mac with `deploy/aws/site.sh restart`:
-  ```bash
-  sudo bash -c 'set -a; . /opt/rag/site.env; aws s3 cp s3://$RAG_BUCKET/backups/2026-12-15/eia.sqlite3 /data/archive/.eia.restore && chown 1000:1000 /data/archive/.eia.restore && mv /data/archive/.eia.restore /data/archive/eia.sqlite3'
-  ```
-  The next nightly run rebuilds the corpus and indexes from it.
+- **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. [How to bring one back](#restoring-the-archive).
 - **Disk.** At its peak a run needs about 24 GB on the data disk (vector store about 6 GB, corpus and keyword index about 2.4 GB, 7 archive copies about 3 GB, 2 GB of swap, two installed index bundles and the run's new one), so the disk is 40 GB (Karim, 2026-12-15: about $1.60 a month more than 20 GB).
 - **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before. If the run is killed before it can do that, the next start does it (`deploy/aws/server/record-bundle.sh`).
 
@@ -260,9 +258,39 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
    ```bash
    deploy/aws/site.sh daily-on
    ```
-   A replaced server does not keep this switch: run `daily-on` again on it.
+   A replaced server does not keep this switch: run `daily-on` again on it (the morning check emails you until you do).
+
+### Restoring the archive
+
+To undo damage to the archive, pick a day from the bucket's `backups/` folder and run on the server, not during the nightly run:
+
+```bash
+sudo bash /opt/rag/server/restore-archive.sh 2026-12-15
+```
+
+A day's copy was taken before that night's run changed anything. The script checks the copy, stops the API, moves the present archive to `/data/archive/replaced-TIME/` (nothing is deleted; remove the folder once you are satisfied, as it takes about as much disk as the archive), puts the copy in place and restarts the site. It refuses, and changes nothing, while the run is going or while the Mac has the archive checked out.
+
+**The search index is newer than a restored archive, and is brought in line by the next run.** You need not roll it back, and `rollback-bundle` alone would not do it, since only one earlier bundle is kept. The run collects again what the copy lacks, and those documents get other numbers in the archive. The script therefore leaves a note, `/data/index/archive-restored`, and the run then compares texts instead of numbers, once, until an index built from the restored archive is served. It also builds the public vector collection anew from the full one, because the switch refuses a collection that has had passages deleted; that costs nothing but makes the run longer. Do not restore by copying the file by hand: without the note every later run fails its `existing_passages` check. (If that has happened, `echo by-hand | sudo tee /data/index/archive-restored` lets the next run through.)
+
+- **Until that run**, searches and answers work as before, but opening the text around a passage collected after the copy gives an error. It never shows another document's text. `deploy/aws/site.sh daily-run` closes the gap at once.
+- **If a source cannot be read that night** and passages of the served index are still missing, the run fails with an email and the present index keeps serving, until a night on which every source can be read.
+- **Texts a publisher has replaced since** cannot be collected again. The run leaves them out and emails how many.
+
+### If the data disk is lost
+
+The bucket holds the archive's nightly copies and visitors' runs for 7 days, but not the nightly indexes, the vector store, the downloaded workbooks or the site's switches. With a new, empty disk mounted at `/data`:
+
+1. The start script fetches the newest nightly copy of the archive by itself. The site does not start yet, because the index it was serving was built on the lost disk.
+2. On the Mac, publish the newest bundle in `~/rag-bundles` with `deploy/aws/site.sh bundle VERSION`, or pack a new one with `deploy/aws/site.sh bundle`. The site comes up on that older index.
+3. Bring back visitors' runs with `restore.sh` ([above](#daily-backup)), and switch off again any series that was off and on any headlines that were on.
+4. Copy the vector store from the Mac with `deploy/aws/site.sh chroma`, and the workbooks under the Mac's `data/` to `/data/archive/`. Without the workbooks a run keeps the Explorer files of the bundle being served.
+5. Run `deploy/aws/site.sh daily-run 1.00 allow-growth`: everything newer than the Mac's vector store is embedded again, which costs money and can pass the nightly limits. If the server was replaced too, switch the nightly run on again with `deploy/aws/site.sh daily-on`.
+
+These steps for a lost disk have not been rehearsed on the server.
 
 ## News-attention trial
+
+Switched off on 2026-12-21 after one night, all refused; the meter uses GDELT's daily files instead ([why](news-attention.md)). The commands below stay for the record.
 
 For seven nights the server can ask GDELT, a free project that counts the world's news, how many articles mentioned oil. It decides whether GDELT is reliable enough to use ([what is asked and what is known so far](news-attention.md)). It runs at 01:30 UTC in a small container of its own, beside the running site: it holds no keys, reads no archive, costs nothing, and visitors see nothing of it. It ends before the 03:00 backup and the daily ingestion.
 
@@ -271,6 +299,16 @@ deploy/aws/site.sh news-trial plan
 ```
 
 This shows the request a night would send, without sending it. `news-trial-on` starts the trial, `news-trial report` shows what each night got and, after the seventh, whether it passed (six usable nights of seven), and `news-trial-off` switches it off. A night the server was down is not counted: the trial runs until it has asked on seven nights. It then stops asking by itself. A replaced server does not keep the switch.
+
+## Weekly news history
+
+The nightly run can read GDELT's daily news files for the weekly news history ([design and limits](news-attention.md#the-weekly-history)). It is off until you switch it on, and only Karim's yes starts it:
+
+```bash
+deploy/aws/site.sh news-on
+```
+
+`news-on` also shows the Oil and Gas pages' news meter at once, and `news-off` stops the reading and takes the meter down at once (an empty `/data/public/news-attention.json`); the history stays in `/data/index/news-attention.json`, beside the bundles. The meter's copy of the setting is `/data/index/news-meter-on.json`, which every publish reads (a switch, a rollback, a start of the site) and every nightly run writes again from the parameter; without it the meter is off, so a history copied onto the server shows nothing until `news-on`. When on, each run reads at most 10 files of about 15 to 44 MB, one at a time, deleting each once it is counted (about 180 MB a week), with five seconds between requests. It reads the last complete week, Monday to Sunday, and retries days of the three weeks before that could not be read. It reads Brent and Henry Hub prices from the archive without writing to it. Whatever goes wrong is a notice in the step's detail, never a failed or partial run. The API is stopped during the run, so the step's memory (under 50 MB for the largest file on the Mac) does not compete with the site. A replaced server keeps the setting (it is a parameter), but not the history file.
 
 ## Going public
 
