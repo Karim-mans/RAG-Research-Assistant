@@ -7,6 +7,9 @@
    step fails only if every source does;
 3. headlines: the feeds of the outlets Karim switched on, for the topic pages' strip (`scripts/headlines`). They are kept
    apart from the archive and published at once. A feed that fails is a notice;
+3b. news_attention: GDELT's daily files still needed for the weekly news history (`scripts/news_attention`), off
+   unless Karim's setting says on. The history is a private file beside the bundles, published nowhere, and the
+   archive is only read, for prices. Whatever goes wrong is a notice;
 4. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
 5. export, 6. keywords, 7. embed (paid, new or changed passages only), 8. public_index: as `python -m
@@ -78,6 +81,7 @@ from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
 from scripts.indexing.summaries import summarize_source
 from scripts.ingestion.cli import refresh
+from scripts.news_attention import collect as news_collect, history as news_history
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
@@ -95,7 +99,7 @@ DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_data
 # EIA's weekly reports also wait for a dry run: their collector was written without seeing the pages.
 PAUSED_SOURCES = ("bls", "desnz", "eia_weekly")
 SUMMARIZED = ("eia_news",)
-STEPS = ("backup", "collect", "headlines", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
+STEPS = ("backup", "collect", "headlines", "news_attention", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "events", "briefing", "switch")
 KEEP_BACKUPS = 7
 EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
@@ -159,13 +163,14 @@ class Steps:
     sets the budget from it once it holds the archive. run_store is the API's run store, where prepared explanations
     are kept as shared answers; without one none are prepared. explanations=False switches their preparation off
     while ingestion runs as usual (cli.py reads it from its own setting, off unless set to "on"). explanations_cap is
-    their cap per edition in dollars, and assistant answers them (run_question by default). Tests pass a fake embedder and summary client, and fake
-    collectors through the collector modules.
+    their cap per edition in dollars, and assistant answers them (run_question by default). news_attention=True reads
+    GDELT's daily files for the news history (cli.py: off unless its setting is "on"). Tests pass a fake embedder and
+    summary client, fake collectors through the collector modules, and a fake GDELT as fetch_news_file.
     """
 
     def __init__(self, paths, *, spend_cap, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
                  summary_client=None, sanity_searches=None, run_store=None, explanations=True,
-                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None, allow_growth=False):
+                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None, allow_growth=False, news_attention=False):
         self.paths = paths
         self.spend_cap = spend_cap
         self.budget = None
@@ -185,6 +190,8 @@ class Steps:
         self.coverage = None  # set once the new index is served
         self._chroma = None
         self.read_feed = feeds.read  # tests answer in the outlets' place
+        self.reads_news_attention = news_attention
+        self.fetch_news_file, self.news_sleep = news_collect.fetch, time.sleep  # tests answer in GDELT's place
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
@@ -243,6 +250,16 @@ class Steps:
         except Exception as error:
             detail["notice"] = f"The headlines were not updated ({type(error).__name__}: {error})."
         return detail
+
+    def news_attention(self):
+        """Read the GDELT files the weekly news history still needs. Nothing that goes wrong here stops the run."""
+        if not self.reads_news_attention:
+            return {"skipped": "switched off (RAG_DAILY_NEWS_ATTENTION is not on)"}
+        try:
+            return news_collect.nightly(self.paths.bundle_root / news_history.FILE, self.paths.archive, self.today,
+                                        fetch=self.fetch_news_file, sleep=self.news_sleep)
+        except Exception as error:
+            return {"notice": f"News attention was not updated ({type(error).__name__}: {error})."[:500]}
 
     def summarize(self):
         if self.summary_client is None:

@@ -813,7 +813,7 @@ class DailyRunTest(unittest.TestCase):
             raise OSError("no route")
 
         record = self.run_daily(embed=embed)
-        ran, not_run = record["steps"][:7], record["steps"][7:]
+        ran, not_run = record["steps"][:8], record["steps"][8:]
         self.assertEqual((ran[-1]["step"], ran[-1]["outcome"]), ("embed", "failed"))
         for entry in ran:
             self.assertGreaterEqual(entry["seconds"], 0)

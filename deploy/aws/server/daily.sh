@@ -61,6 +61,10 @@ EIA_API_KEY=$(aws ssm get-parameters --names "$RAG_PARAMETERS/eia-api-key" --wit
 # deploy/aws/site.sh explanations-on or explanations-off. Never set reads as off.
 explanations=$(aws ssm get-parameters --names "$RAG_PARAMETERS/daily-explanations" \
   --query "Parameters[0].Value || 'off'" --output text)
+# Whether the run reads GDELT's daily files for the weekly news history (free, at most 10 files a night): "on" or
+# "off", set with deploy/aws/site.sh news-on or news-off. Never set reads as off.
+news_attention=$(aws ssm get-parameters --names "$RAG_PARAMETERS/daily-news-attention" \
+  --query "Parameters[0].Value || 'off'" --output text)
 export OPENAI_API_KEY COHERE_API_KEY EIA_API_KEY RAG_DATA=$data RAG_PUBLIC=$data/public
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag" RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
@@ -123,7 +127,7 @@ echo "$back" > "$paused"
 docker compose stop api
 status=0
 docker compose run --rm --no-deps -e INGESTION_DAILY_CAP_USD="$cap" -e RAG_DAILY_EXPLANATIONS="$explanations" \
-  -e RAG_DAILY_ALLOW_GROWTH="$allow_growth" \
+  -e RAG_DAILY_ALLOW_GROWTH="$allow_growth" -e RAG_DAILY_NEWS_ATTENTION="$news_attention" \
   -e RAG_DAILY_ALERT_FILE=/srv/rag/archive/.daily-alert.txt api \
   python -m scripts.daily --bundle-root /srv/rag/index --db /srv/rag/archive/eia.sqlite3 \
   --chroma-dir /srv/rag/chroma || status=$?
