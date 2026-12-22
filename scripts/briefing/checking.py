@@ -31,8 +31,9 @@ An amount (a number with its unit beside it) must be one of the support's amount
 up to the decimals the sentence shows (never one at an exact half, where rounding rules disagree, and never to zero). Cents and pence may give a dollar or pound amount; Bcf is
 billion cubic feet and kWh kilowatthours. A dated day must be a dated day of the support, a month with its year one of
 its months, and a bare number is never read from a date. A season ("winter 2025-26") is its two years however either
-side writes it. Words with digits ("Q3", "CO2") and numbers, multiples and parts in words ("doubled", "nine",
-"tenfold", "a third", "first quarter") must appear as written. A sentence may name the publisher of a figure it rests
+side writes it. Words with digits ("Q3", "CO2") must appear as written, and numbers, multiples and parts in words
+("doubled", "nine", "tenfold", "sextupled", "by half", "a third", "first quarter") as written or in an equal form ("a
+third", "one third" and "one-third"; "twofold" and "two-fold"). A sentence may name the publisher of a figure it rests
 on (EIA for an outlook cell or a value of EIA's data API), and no other name the support lacks. Where unsure, code
 rejects: a true sentence it cannot match is repaired or dropped.
 
@@ -143,20 +144,23 @@ OPENERS = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "in"
            "last", "next", "during", "across", "between", "according", "compared", "demand", "supply", "output",
            "production", "storage", "inventories", "stocks", "imports", "exports", "consumption", "gas", "oil", "power",
            "electricity", "coal", "crude", "natural", "wholesale", "retail", "energy", "inflation", "spot", "futures"}
-# Numbers, multiples ("tenfold"), parts ("a third") and parts of a year in words, which code cannot compare: each must
-# be in the support as written ("one" alone is left out, as it is more often a pronoun than an amount).
-# Multiples come first, so "two-fold" is read whole, not as "two". "And a half" is no part ("one and a half times").
+# Numbers, multiples ("tenfold"), parts ("a third", "by half") and parts of a year in words, which code cannot compare:
+# each must be in the support, written as there or in an equal form (word_form; "one" alone is left out, as it is more
+# often a pronoun than an amount). Multiples come first, so "two-fold" is read whole, not as "two". "And a half" is no
+# part ("one and a half times", "one-and-a-half times").
+_PARTS = r"(?:quarter|third|half|fifth|sixth|eighth|tenth)"
 _WORD_NUMBER = re.compile(r"\b(?:(?:two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)-?fold|"
                           r"two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|"
                           r"sixty|seventy|eighty|ninety|hundreds?|dozens?|doubled?|doubling|halved?|halving|tripled?|"
-                          r"trebled?|quadrupled?|quintupled?|twice|"
-                          r"(?<!\band )(?:a|one) (?:quarter|third|half|fifth|tenth)|"
+                          r"trebled?|quadrupled?|quintupled?|sextupled?|twice|by half|"
+                          rf"(?<!\band[ -])(?:an?|one)[ -]{_PARTS}|"
                           r"(?:first|second|third|fourth|final|last) (?:quarter|half))\b", re.I)
 
 
 def word_form(text):
-    """A number word written one way: "one third" as "a third", "two-fold" as "twofold"."""
-    text = re.sub(r"\bone (quarter|third|half|fifth|tenth)\b", r"a \1", text)
+    """A number word written one way: "one third", "one-third" and "an eighth" as "a third" and "a eighth",
+    "two-fold" as "twofold"."""
+    text = re.sub(rf"\b(?:an?|one)[ -]({_PARTS})\b", r"a \1", text, flags=re.I)
     return re.sub(r"-fold\b", "fold", text)
 
 

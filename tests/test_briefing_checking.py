@@ -506,6 +506,32 @@ class CodeCheckTest(unittest.TestCase):
                 problems = checking.code_problems(sentence, checking.plain(support))
                 self.assertEqual([p for p in problems if "number word" in p], [])
 
+    def test_a_part_or_multiple_the_support_lacks_is_held_however_it_is_written(self):
+        for sentence in ("Output fell by one-third.", "Output fell by half.", "Output fell by a sixth.",
+                         "Output fell by an eighth.", "Output fell by one-fifth.", "Output sextupled."):
+            with self.subTest(sentence):
+                self.assertIn("number word", " ".join(checking.code_problems(sentence,
+                                                                             checking.plain("Output is 5 GW."))))
+
+    def test_a_part_written_another_accepted_way_passes(self):
+        for support, sentence in (("Output fell by one-third.", "Output fell by a third."),
+                                  ("Output fell by a third.", "Output fell by one-third."),
+                                  ("Output fell by one sixth.", "Output fell by a sixth."),
+                                  ("Output fell by one-eighth.", "Output fell by an eighth."),
+                                  ("Output fell by one-half.", "Output fell by a half."),
+                                  ("Output fell by half.", "Output fell by half."),
+                                  ("Output sextupled.", "Output sextupled."),
+                                  # "a half" inside "one and a half" is no part; a half or quarter of a year is read whole.
+                                  ("Output was 1.5 times higher.", "Output was one and a half times higher."),
+                                  ("Output was 1.5 times higher.", "Output was one-and-a-half times higher."),
+                                  ("Output rose in the first half.", "Output rose in the first half."),
+                                  ("Output rose in the second quarter.", "Output rose in the second quarter.")):
+            with self.subTest(sentence):
+                problems = checking.code_problems(sentence, checking.plain(support))
+                self.assertEqual([p for p in problems if "number word" in p], [])
+        self.assertIn("number word", " ".join(checking.code_problems("Output rose in the second half.",
+                                                                     checking.plain("Output rose in the first half."))))
+
     def test_a_value_is_never_rounded_to_nothing(self):
         for support, sentence in (("The price was $0.40.", "The price was $0."), ("Growth was 0.4%.", "Growth was 0%."),
                                   ("Growth was 0.04%.", "Growth was 0.0%.")):
