@@ -1,7 +1,8 @@
 #!/bin/bash
 # series.sh off|on|status [ID...]: take data series off every published file at once, or put them back
 # (python -m scripts.deploy series). series.sh headlines off|on|status [ID...] does the same for the outlets of the
-# headline strip. Run from the Mac with deploy/aws/site.sh series, or headlines. It starts a container of its own
+# headline strip, and series.sh news-meter on|off|status for the Oil and Gas pages' news meter. Run from the Mac with
+# deploy/aws/site.sh series, headlines, news-on or news-off. It starts a container of its own
 # beside whatever is running, so it works during the nightly run too, and neither the API nor the web server restarts.
 set -euo pipefail
 
@@ -9,7 +10,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 data=${RAG_DATA:-/data}
 what=series
-if [ "${1:-}" = headlines ]; then what=headlines; shift; fi
+case "${1:-}" in headlines|news-meter) what=$1; shift ;; esac
 
 image_tag=$(aws ssm get-parameter --name "$RAG_PARAMETERS/image-tag" --query Parameter.Value --output text)
 export RAG_DATA=$data RAG_PUBLIC=$data/public

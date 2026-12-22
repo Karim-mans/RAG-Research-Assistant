@@ -15,6 +15,7 @@ from scripts.sources import permissions
 from tests import test_series_switch
 
 FIRST = date(2026, 1, 5)  # a Monday
+NOW = "2026-12-22T09:00:00+00:00"
 
 
 def week(monday, attention, movement=2.0, direction="rose", last=70.0, *, complete=True):
@@ -153,9 +154,32 @@ class PublicFileTests(unittest.TestCase):
         stored["weeks"]["gas"] = weeks(*ordinary(5))
         self.saved["checked_at"] = "2026-12-21T03:40:00+00:00"
         history.save(self.root / history.FILE, self.saved)
+        meter.switch(self.root, on=True, now=NOW)
 
     def published(self):
         return json.loads((self.public / meter.FILE).read_text())
+
+    def test_the_meter_shows_only_while_the_setting_is_on(self):
+        # A history loaded onto the server shows nothing until news attention is switched on.
+        (self.root / meter.DECISION).unlink()
+        for decision, shown in ((None, []), ('{"on": false}', []), ('{"on": true}', ["gas", "oil"]),
+                                ("not json", []), ('{"on": "yes"}', []), ('["on"]', [])):
+            with self.subTest(decision=decision):
+                if decision is not None:
+                    (self.root / meter.DECISION).write_text(decision)
+                meter.publish(self.root, self.public)
+                self.assertEqual(list(self.published()["topics"]), shown)
+                if not shown:
+                    self.assertEqual(self.published(), {"format": "news-meter/1", "checked_at": None, "topics": {}})
+
+    def test_the_setting_is_saved_with_when_it_changed_and_rewritten_only_when_it_changes(self):
+        self.assertTrue(meter.switched_on(self.root))
+        meter.switch(self.root, on=True, now="2026-12-23T03:30:00+00:00")
+        self.assertEqual(json.loads((self.root / meter.DECISION).read_text()), {"on": True, "changed_at": NOW})
+        meter.switch(self.root, on=False, now="2026-12-23T03:30:00+00:00")
+        self.assertFalse(meter.switched_on(self.root))
+        self.assertEqual(json.loads((self.root / meter.DECISION).read_text()),
+                         {"on": False, "changed_at": "2026-12-23T03:30:00+00:00"})
 
     def test_oil_is_shown_while_gas_waits_with_only_what_the_page_shows(self):
         meter.publish(self.root, self.public)
@@ -279,7 +303,7 @@ class SwitchTests(test_series_switch.SeriesCase):
         stored["weeks"]["oil"] = weeks(*ordinary(13))
         stored["weeks"]["gas"] = weeks(*ordinary(13))
         history.save(self.root / history.FILE, saved)
-        self.run_command("publish")
+        self.run_command("news-meter", "on")
 
     def shown(self):
         return list(json.loads((self.public / meter.FILE).read_text())["topics"])
@@ -292,6 +316,19 @@ class SwitchTests(test_series_switch.SeriesCase):
             self.run_command(*command)
             self.assertEqual(self.shown(), ["oil"])
         self.run_command("series", "on", "RNGWHHD")
+        self.assertEqual(self.shown(), ["gas", "oil"])
+
+    def test_the_setting_holds_through_a_switch_a_rollback_and_a_start_and_on_again_shows_it(self):
+        self.assertEqual(self.shown(), ["gas", "oil"])
+        self.assertRegex(self.run_command("news-meter", "off"), r"The news meter is off")
+        self.assertEqual(self.shown(), [])
+        for command in (["switch", "one"], ["rollback"], ["publish"]):  # publish is what every start of the site runs
+            self.run_command(*command)
+            self.assertEqual(self.shown(), [])
+        self.assertRegex(self.run_command("news-meter", "status"), r"The news meter is off")
+        self.assertRegex(self.run_command("news-meter", "on"), r"The news meter is on")
+        self.assertEqual(self.shown(), ["gas", "oil"])
+        self.run_command("rollback")
         self.assertEqual(self.shown(), ["gas", "oil"])
 
     def test_taking_the_publications_down_takes_the_meter_down(self):

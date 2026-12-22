@@ -23,8 +23,9 @@
 #                                      most $0.25 per outlook edition); off until this is run
 #   deploy/aws/site.sh explanations-off stop preparing them; the rest of the nightly run is unchanged
 #   deploy/aws/site.sh news-on         let the nightly run read GDELT's daily files for the weekly news history (free,
-#                                      at most 10 files a night, nothing shown to visitors); off until this is run
-#   deploy/aws/site.sh news-off        stop reading them; the history file stays on the server
+#                                      at most 10 files a night), and show the Oil and Gas pages' news meter from it at
+#                                      once; off until this is run
+#   deploy/aws/site.sh news-off        stop reading them and take the meter down at once; the history file stays
 #   deploy/aws/site.sh headlines on|off|status [ID...]
 #                                      have the next nightly run read another outlet's headlines for the topic pages, take
 #                                      them down at once, or list the outlets with their IDs. None is on to begin with
@@ -416,6 +417,9 @@ explanations() {  # explanations on|off: read by the next nightly run (deploy/aw
 news_attention() {  # news_attention on|off: read by the next nightly run (deploy/aws/server/daily.sh)
   printf %s "$1" | put_parameter daily-news-attention String
   echo "The weekly news history is $1 from the next nightly run."
+  # The meter's copy of the setting, which every publish reads (scripts/news_attention/meter.py). Should this fail, the
+  # next nightly run writes it from the parameter.
+  on_server "News meter $1" "bash /opt/rag/server/series.sh news-meter $1"
 }
 
 series() {  # series off|on|status [ID...]: see deploy/aws/server/series.sh

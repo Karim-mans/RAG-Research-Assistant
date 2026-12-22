@@ -119,7 +119,7 @@ class NewsStepTests(unittest.TestCase):
         leftover = self.file.parent / ".gdelt-killed.zip"
         leftover.write_bytes(b"part of a file")
         self.step(Downloader())
-        self.assertEqual(sorted(path.name for path in self.file.parent.iterdir()), [".publish.lock", history.FILE])
+        self.assertEqual(sorted(path.name for path in self.file.parent.iterdir()), [".publish.lock", history.FILE, meter.DECISION])
 
     def test_prices_come_from_the_archive_without_writing_to_it(self):
         with closing(sqlite3.connect(self.paths.archive)) as db, db:
@@ -141,6 +141,21 @@ class NewsStepTests(unittest.TestCase):
         self.assertEqual(published["topics"]["oil"], {"series": "BREPUUS", "state": "waiting", "complete_weeks": 0,
                                                       "needed": 13})  # one week read, with no prices yet
         self.assertEqual(published["checked_at"], history.load(self.file)["checked_at"])
+
+    def test_each_night_sets_the_meter_by_the_setting_off_on_and_off_again(self):
+        meter_file = self.paths.public / meter.FILE
+        self.step(Downloader(), on=False)
+        self.assertEqual(json.loads(meter_file.read_text())["topics"], {})  # never switched on
+        self.assertFalse(meter.switched_on(self.paths.bundle_root))
+        self.step(Downloader())
+        self.assertEqual(list(json.loads(meter_file.read_text())["topics"]), ["gas", "oil"])
+        self.assertTrue(meter.switched_on(self.paths.bundle_root))
+        downloader = Downloader()
+        self.assertEqual(self.step(downloader, on=False), {"skipped": "switched off (RAG_DAILY_NEWS_ATTENTION is not on)"})
+        self.assertEqual(downloader.asked, [])
+        self.assertEqual(json.loads(meter_file.read_text()), {"format": "news-meter/1", "checked_at": None, "topics": {}})
+        self.assertFalse(meter.switched_on(self.paths.bundle_root))  # so a start or a rollback publishes none either
+        self.assertTrue(self.file.exists())  # the history stays
 
     def test_a_meter_that_cannot_be_published_is_a_notice_and_the_night_is_kept(self):
         with patch("scripts.news_attention.meter.publish", side_effect=OSError("disk full")):
