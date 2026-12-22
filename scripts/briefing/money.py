@@ -261,3 +261,16 @@ def briefing_reranker(spend, client=None):
             spend.settle(RERANK_MODEL, unit, units * unit)
         return ranked, units
     return rerank
+
+
+def cap_reached_inside(error):
+    """The CapReached an error was raised from, or None. The OpenAI client turns a refused reservation in its request
+    hook into APIConnectionError, which would otherwise end a capped night as failed, or count as a failed check
+    call."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, CapReached):
+            return error
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return None

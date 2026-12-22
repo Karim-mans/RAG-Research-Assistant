@@ -20,9 +20,9 @@ that lost any to a failed call fails in checking (night.py), so an outage of the
 night where nothing passed.
 
 An amount (a number with its unit beside it) must be one of the support's amounts with the same unit and scale; after
-"to" or "from" the same range word; after "by" a change, never an amount the support gives after "to" or "from"; and
-with the same value or the support's value rounded half up to the decimals the sentence shows (never one at an exact
-half, where rounding rules disagree, and never to zero). Cents and pence may give a dollar or pound amount; Bcf is
+"to" or "from" the same range word; after "by" a change, never an amount the support gives after "to" or "from"
+(but for a rate in percent, which is itself a change); and with the same value or the support's value rounded half
+up to the decimals the sentence shows (never one at an exact half, where rounding rules disagree, and never to zero). Cents and pence may give a dollar or pound amount; Bcf is
 billion cubic feet and kWh kilowatthours. A dated day must be a dated day of the support, a month with its year one of
 its months, and a bare number is never read from a date. A season ("winter 2025-26") is its two years however either
 side writes it. Words with digits ("Q3", "CO2") and numbers, multiples and parts in words ("doubled", "nine",
@@ -47,7 +47,9 @@ import re
 
 from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.utils.citations import comparable, contains
+from scripts.sources.publishers import FIGURE_PUBLISHERS
 
+from .money import cap_reached_inside
 from .screening import AS_DATA, answered_list, for_model, model_input
 from .writing import sentence_problem
 
@@ -132,12 +134,19 @@ OPENERS = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "in"
            "electricity", "coal", "crude", "natural", "wholesale", "retail", "energy", "inflation", "spot", "futures"}
 # Numbers, multiples ("tenfold"), parts ("a third") and parts of a year in words, which code cannot compare: each must
 # be in the support as written ("one" alone is left out, as it is more often a pronoun than an amount).
-_WORD_NUMBER = re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|"
+# Multiples come first, so "two-fold" is read whole, not as "two". "And a half" is no part ("one and a half times").
+_WORD_NUMBER = re.compile(r"\b(?:(?:two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)-?fold|"
+                          r"two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|"
                           r"sixty|seventy|eighty|ninety|hundreds?|dozens?|doubled?|doubling|halved?|halving|tripled?|"
                           r"trebled?|quadrupled?|quintupled?|twice|"
-                          r"(?:two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)-?fold|"
-                          r"(?:a|one) (?:quarter|third|half|fifth|tenth)|"
+                          r"(?<!\band )(?:a|one) (?:quarter|third|half|fifth|tenth)|"
                           r"(?:first|second|third|fourth|final|last) (?:quarter|half))\b", re.I)
+
+
+def word_form(text):
+    """A number word written one way: "one third" as "a third", "two-fold" as "twofold"."""
+    text = re.sub(r"\bone (quarter|third|half|fifth|tenth)\b", r"a \1", text)
+    return re.sub(r"-fold\b", "fold", text)
 
 
 def is_claim(entry):
@@ -180,14 +189,6 @@ def season(match):
     return f"{first}-{first + 1}"
 
 
-# How a sentence may name the publisher of a figure it rests on. A figure's text names the data it is (an outlook's
-# STEO cell, a value of the data API, a move worked out by code), not always who published it, so without this "EIA
-# raised its forecast" fails against EIA's own figures. Only the figure's own publisher is added: a name no claim or
-# figure is from still fails.
-FIGURE_PUBLISHERS = {"eia_steo": "EIA, the Energy Information Administration, Short-Term Energy Outlook",
-                     "eia_api": "EIA, the Energy Information Administration"}
-
-
 def support_text(rests_on, given, sources=None):
     """What a sentence may draw on: the claims' statements, and the figures' texts with their publisher's names
     (`sources` gives each figure's source id). Not the titles of the documents a claim quotes, though the writer saw
@@ -197,6 +198,8 @@ def support_text(rests_on, given, sources=None):
         if is_claim(given[each]):
             parts.append(given[each]["statement"])
         else:
+            # A figure's text names the data it is (an outlook's STEO cell, a move worked out by code), not always
+            # who published it, so without its publisher "EIA raised its forecast" fails against EIA's own figures.
             publisher = FIGURE_PUBLISHERS.get((sources or {}).get(each))
             parts.append(given[each]["text"] + (f" ({publisher})" if publisher else ""))
     return plain(" \n ".join(parts))
@@ -343,7 +346,9 @@ def rounds_to(given, shown):
 def same_amount(written, held):
     if written["scale"] != held["scale"] or (written["range"] in ("to", "from") and written["range"] != held["range"]):
         return False
-    if written["range"] == "by" and held["range"] in ("to", "from"):  # a change, never a level the support moved to
+    # After "by" a change, never a level the support moved to; a rate in percent is itself a change ("rose by 3.8%"
+    # where inflation "rose to 3.8%"), so it is left to the model.
+    if written["range"] == "by" and written["unit"] != "%" and held["range"] in ("to", "from"):
         return False
     shown, given = abs(value(written["number"])), abs(value(held["number"]))
     if written["unit"] == held["unit"]:
@@ -395,16 +400,17 @@ def code_problems(text, support):
                  if not contains(lowered, match.group().lower())]
     skip = [span for span, _ in dates] + [match.span() for match in codes]
     problems += amount_problems(sentence, support, skip)
-    counted = undated(support)
+    undated_support = undated(support)
     for found in _NUMBER.finditer(sentence):
         number = found.group()
         if any(start <= found.start() < end for start, end in skip):
             continue
-        if not (contains(counted, number) or contains(counted.replace(",", ""), number.replace(",", ""))
+        if not (contains(undated_support, number)
+                or contains(undated_support.replace(",", ""), number.replace(",", ""))
                 or any(each["number"] == number for each in amounts(sentence, skip) if each["unit"])):
             problems.append(f"the number {number} is not in the claims or figures it names")
     for word in dict.fromkeys(found.group().lower() for found in _WORD_NUMBER.finditer(sentence)):
-        if not contains(lowered, word):
+        if not contains(word_form(lowered), word_form(word)):
             problems.append(f"the number word {word} is not in the claims or figures it names")
     measured = _PERCENT.sub("%", units_one_way(sentence)).lower()
     held = _PERCENT.sub("%", units_one_way(support)).lower()
@@ -554,6 +560,8 @@ def check_item(item, given, sources, check_call, repair_call):
     except CapReached as error:  # a check or repair that no longer fits leaves the item unchecked, and so dropped
         return {**record, "outcome": "dropped", "reason": f"unchecked: {error}"}
     except Exception as error:  # a provider's error loses this item only, not the items checked before it
+        if refused := cap_reached_inside(error):  # the cap's refusal, wrapped by the provider's client: no outage
+            return {**record, "outcome": "dropped", "reason": f"unchecked: {refused}"}
         failed = f"{type(error).__name__}: {error}"
         return {**record, "outcome": "dropped", "failed_call": failed,
                 "reason": f"unchecked: a check or repair call failed: {failed}"}

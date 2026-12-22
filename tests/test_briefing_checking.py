@@ -202,6 +202,19 @@ class CheckingTest(unittest.TestCase):
                                fix=Model(repair("Storage fell by 90 Bcf.")))
         self.assertEqual((detail["state"], detail["problems"]), ("all_dropped", []))
 
+    def test_a_cap_refusal_wrapped_by_the_providers_client_is_the_cap_not_an_outage(self):
+        class Refused(Checker):
+            def __call__(self, instructions, text):
+                self.calls.append((instructions, text))
+                try:
+                    raise money.CapReached("checking's $0.02 share is spent")
+                except money.CapReached as refusal:
+                    raise ConnectionError("Connection error.") from refusal
+
+        detail = self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 80 Bcf."], check=Refused())
+        self.assertEqual((detail["state"], detail["problems"]), ("all_dropped", []))
+        self.assertIn("checking's $0.02 share is spent", self.draft()["checking"]["dropped"][0]["reason"])
+
     def test_contradicting_or_malformed_verdicts_are_not_supported(self):
         both = json.dumps({"sentences": [{"number": 1, "verdict": "not_supported", "reason": "direction wrong"},
                                          {"number": 1, "verdict": "supported", "reason": "scope fine"}]})
@@ -367,6 +380,9 @@ class CodeCheckTest(unittest.TestCase):
                 (change, "The 2025 Henry Hub forecast was raised by 65 cents."),
                 (output, "The 2026 US crude oil production forecast was cut by 0.2 million barrels per day."),
                 ("Demand rose 3% in 2026.", "Demand rose by 3% in 2026."),
+                # A rate in percent is already a change, so its level after "to" may be given after "by".
+                ("CPI inflation rose to 3.8% in the 12 months to October 2025.",
+                 "Prices rose by 3.8% in the 12 months to October 2025."),
                 ("Storage fell by 80 Bcf.", "Storage fell by 80 Bcf.")]
         for support, sentence in true:
             with self.subTest(sentence):
@@ -400,6 +416,15 @@ class CodeCheckTest(unittest.TestCase):
                 self.assertNotEqual(checking.code_problems(sentence, checking.plain("Output is 5 GW.")), [])
         self.assertEqual(checking.code_problems("Output rose tenfold, by a third of the total.",
                                                 checking.plain("Output rose tenfold, by a third of the total.")), [])
+
+    def test_a_multiple_or_part_may_be_written_either_way(self):
+        for support, sentence in (("Output rose by one third.", "Output rose by a third."),
+                                  ("Output rose by a third.", "Output rose by one third."),
+                                  ("Output rose twofold.", "Output rose two-fold."),
+                                  ("Output was 1.5 times higher.", "Output was 1.5 times higher, one and a half times.")):
+            with self.subTest(sentence):
+                problems = checking.code_problems(sentence, checking.plain(support))
+                self.assertEqual([p for p in problems if "number word" in p], [])
 
     def test_a_value_is_never_rounded_to_nothing(self):
         for support, sentence in (("The price was $0.40.", "The price was $0."), ("Growth was 0.4%.", "Growth was 0%."),
