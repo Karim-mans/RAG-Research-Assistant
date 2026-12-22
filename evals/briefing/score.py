@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
-from scripts.daily.spend import price
+from scripts.daily.spend import parse_cap, price
 from scripts.ingestion.storage import ROOT
 
 from .reference import HERE, PARTS, ReferenceChanged
@@ -42,7 +42,7 @@ def main(argv=None):
     parser.add_argument("--demo", action="store_true", help="score invented days with fake models and a fake judge")
     parser.add_argument("--out", type=Path, help="where the demo, or a paid pass, saves its result")
     parser.add_argument("--judge-model", help="the judge's model for a paid pass (no default)")
-    parser.add_argument("--most", type=float, help="the paid pass's hard cap in dollars, the judge included")
+    parser.add_argument("--most", type=parse_cap, help="the paid pass's hard cap in dollars, the judge included")
     parser.add_argument("--yes", action="store_true", help="run the paid pass (it waits for Karim's yes)")
     args = parser.parse_args(argv)
     if args.demo:

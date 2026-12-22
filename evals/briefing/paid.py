@@ -2,9 +2,10 @@
 
 Each run (a day's archive or production run) gets the night's real models (scripts/briefing/models.py: make_models)
 made against that run's own NightSpend, the one make_briefing plans on, in that run's own store under the result
-folder, so the two runs of a day and two passes never share a record or reuse what another bought. Research reads the
-archive's full index (keyword index and Chroma beside the archive, as the scorer's passage corpus is), withholding
-from the production run every publisher outside the nightly sources.
+folder, so the two runs of a day and two passes never share a record or reuse what another bought. The archive run's
+research reads the archive's full index (keyword index and Chroma beside the archive, as the scorer's passage corpus
+is); the production run's reads the public index the nightly run reads, withholding every publisher outside the
+nightly sources as well.
 
 The judge (ModelJudge) is one model, named on the command line, called through a metered client against its own
 spend with its own hard cap (JUDGE_CAP). The pass's cap (`--most`) covers both: before each run's night starts, the
@@ -13,7 +14,8 @@ spend, could pass it. It then stops, saves what was scored and says in the repor
 
 The model version is frozen for the pass (Versions): every reply's reported model is recorded, and the pass stops the
 same way after a run whose replies reported an unexpected briefing model or a version other than the pass's first,
-for the briefing or the judge. That run itself finished and is saved, and the report names it.
+for the briefing or the judge. That run itself finished and is saved, but left out of the figures, and the report
+names it.
 
 Nothing here runs until Karim says yes to a paid run.
 """
@@ -23,11 +25,11 @@ import re
 from pathlib import Path
 from threading import Lock
 
-from scripts.briefing import money
+from scripts.briefing import money, screening
 from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.retrieval.corpus import corpus_path
-from scripts.retrieval.index import archive_index
+from scripts.retrieval.index import archive_index, public_index
 from scripts.retrieval.keyword import ARCHIVE
 
 from . import judge as judging
@@ -97,13 +99,15 @@ class Versions:
         with self.lock:
             if reported not in self.seen[who]:
                 self.seen[who].append(reported)
-        if len(self.seen[who]) > 1:
+            seen = list(self.seen[who])
+        if len(seen) > 1:
             name = "briefing model" if who == "briefing" else "judge's model"
             self.stopping(f"the {name} changed partway through the pass: its replies reported "
-                          f"{', then '.join(map(str, self.seen[who]))}")
+                          f"{', then '.join(map(str, seen))}")
 
     def stopping(self, why):
-        self.stop = self.stop or why  # the first reason stands
+        with self.lock:
+            self.stop = self.stop or why  # the first reason stands
 
     def record(self):
         """The version of each (the first reply's), and every one seen."""
@@ -153,7 +157,7 @@ class ModelJudge:
     that fails, stops the pass (PassStopped): the client never retries, so a failed call is not paid twice."""
 
     def __init__(self, client, model):
-        self.client, self.model, self.name = client, model, model
+        self.client, self.name = client, model
 
     def facts(self, items, entry):
         return self.ask("facts", {"items": items, "entry": entry})
@@ -165,9 +169,14 @@ class ModelJudge:
         return self.ask("outcome", {"items": items, "listed": listed})
 
     def ask(self, call, payload):
+        # Screened as everything the briefing sends a model is: personal data redacted, and an input holding text that
+        # tries to give the model instructions is not sent at all.
+        shown = screening.for_model(payload)
+        if shown is None:
+            return {"unreadable": "not sent: the judge's input holds text that tries to give a model instructions"}
         try:
             response = self.client.responses.create(
-                model=self.model, instructions=judging.INSTRUCTIONS[call], input=json.dumps(payload, ensure_ascii=False),
+                model=self.name, instructions=judging.INSTRUCTIONS[call], input=screening.model_input(shown),
                 max_output_tokens=JUDGE_MAX_OUTPUT_TOKENS, store=False)
         except Exception as error:
             if capped := money.cap_reached_inside(error):
@@ -194,17 +203,17 @@ def make_judge(model, spend, *, transport=None, seen=None):
 # The paid pass
 
 
-def models_for(index, seen=None):
+def models_for(indexes, seen=None):
     """`models_for(day, kind, withheld)` for score_part: each run's real models, made when its night starts against
-    that run's own NightSpend (the same one make_briefing plans on), reading `index` without `withheld`. `seen` is told
-    the model each reply reports."""
+    that run's own NightSpend (the same one make_briefing plans on), reading its kind's index in `indexes` without
+    `withheld`. `seen` is told the model each reply reports."""
 
     def made(day, kind, withheld):
         def make(spend):
             from scripts.briefing.models import make_models  # only a paid run loads the real models
 
-            return make_models(index, lambda: withheld, spend, seen=seen)
-        return NightModels(ANSWER_MODEL, make, index, priced_as=ANSWER_MODEL)
+            return make_models(indexes[kind], lambda: withheld, spend, seen=seen)
+        return NightModels(ANSWER_MODEL, make, indexes[kind], priced_as=ANSWER_MODEL)
     return made
 
 
@@ -217,11 +226,14 @@ def most_it_could_spend(part, *, folder=HERE, repo):
 
 
 def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHIVE, corpus=None, transport=None):
-    """One paid pass of a part; returns its result folder. Research reads the archive's full index, the one the
-    passage corpus beside the archive belongs to. Tests pass a mock `transport` for the judge's provider."""
+    """One paid pass of a part; returns its result folder. The archive run's research reads the archive's full index
+    (the one the passage corpus beside the archive belongs to); the production run's reads the public index, as the
+    nightly run's does (scripts/daily/run.py), with the non-nightly publishers withheld as well. Tests pass a mock
+    `transport` for the judge's provider."""
     archive = Path(archive)
     judge_spend, versions = JudgeSpend(), Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
+    indexes = {"archive": archive_index(archive), "production": public_index(archive)}
     return score_part(part, folder=folder, archive=archive, corpus=corpus or corpus_path(archive),
-                      models_for=models_for(archive_index(archive), seen=versions.briefing),
+                      models_for=models_for(indexes, seen=versions.briefing),
                       judge=make_judge(judge_model, judge_spend, transport=transport, seen=versions.judge), out=out,
                       repo=repo, model_name=ANSWER_MODEL, guard=PassGuard(most, judge_spend, versions))

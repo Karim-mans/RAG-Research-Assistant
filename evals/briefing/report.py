@@ -11,6 +11,12 @@ RUN_NAMES = {"archive": "Archive run (every archived source)",
              "production": "Production-equivalent run (only the nightly sources)"}
 
 
+# What became of the run a pass stopped at.
+STOPPED = {"before": "That run did not start, nor any after it.",
+           "during": "That run's night ran and is counted in the spend, but it was not scored; no run after it started.",
+           "after": "That run is saved under days/ but left out of the figures; no run after it started."}
+
+
 def percent(found):
     """A share with its counts, or "not available" for a group with no entry."""
     if found["share"] is None:
@@ -40,8 +46,8 @@ def report(scores, manifest):
     if stopped := manifest.get("stopped"):
         runs = manifest["runs"]
         lines += [f"Stopped {stopped['when']} the {stopped['day']} {stopped['run']} run: {stopped['why']}. "
-                  f"{runs['scored']} of {runs['planned']} runs scored; the rest did not run, and the figures below "
-                  "cover only the runs scored.", ""]
+                  + STOPPED[stopped["when"]] + f" {runs['scored']} of {runs['planned']} runs scored; the figures "
+                  "below cover only those.", ""]
     lines += ["## Coverage of the reference by the sources", ""]
     for group, found in scores["coverage"].items():
         lines.append(f"- {group}: {found['entries']} required entries ({levels(found['levels'])})")

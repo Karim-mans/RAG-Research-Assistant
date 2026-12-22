@@ -271,12 +271,17 @@ def quiet_result(day, listing, draft, calls, store):
     return {"test": test, "passed": not problems, "why": "; ".join(problems) or "as required"}
 
 
+def run_store(folder, cutoff, kind):
+    """The briefing store of one run: its drafts, research runs and spend record (money.NightSpend, by the day)."""
+    return Path(folder) / cutoff / kind / "store"
+
+
 def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, folder, withheld=frozenset()):
     """Replay, brief and grade one day for one run kind; returns its record, also saved as day.json. `withheld` are
     the publishers its research may not read (the models were built with them too)."""
     when = date.fromisoformat(day["cutoff"])
-    here = Path(folder) / day["cutoff"] / kind
-    store = here / "store"
+    store = run_store(folder, day["cutoff"], kind)
+    here = store.parent
     here.mkdir(parents=True)
     with closing(sqlite3.connect(f"file:{archive}?mode=ro", uri=True)) as db:
         listing = replay.replay_list(db, corpus, when, sources, version=f"replay-{day['cutoff']}-{kind}")
@@ -407,9 +412,11 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
         except PassStopped as error:
             stopped = {"day": day["cutoff"], "run": kind, "when": "during", "why": str(error)}
         if guard:
-            store = result / "days" / day["cutoff"] / kind / "store"
+            store = run_store(result / "days", day["cutoff"], kind)
             guard.night_ended(f"{day['cutoff']} {kind}", money.NightSpend(store, day["cutoff"]).spent())
             if not stopped and (why := guard.problem()):
+                # Its replies came from a model version the pass may not use: saved, but left out of the figures.
+                results.pop()
                 stopped = {"day": day["cutoff"], "run": kind, "when": "after", "why": why}
         if stopped:
             break
