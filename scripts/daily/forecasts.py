@@ -28,7 +28,7 @@ def metered_search(steps, index):
         steps.budget.reserve_search(RERANK_MODEL, usd_per_search())
         return rerank_passages(*args, **kwargs)
 
-    collection = steps.chroma().get_collection(index.collection, embedding_function=steps.embedder or article_embedder())
+    collection = steps.public_chroma().get_collection(index.collection, embedding_function=steps.embedder or article_embedder())
     search = passages.ReportSearch(index.keywords, collection, reranker=rerank)
 
     def find(series, snapshots):

@@ -79,7 +79,7 @@ from scripts.indexing.export import export_corpus
 from scripts.indexing.summaries import summarize_source
 from scripts.ingestion.cli import refresh
 from scripts.retrieval.corpus import corpus_path
-from scripts.retrieval.index import public_index, public_name
+from scripts.retrieval.index import public_index, public_name, public_store
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
@@ -183,6 +183,7 @@ class Steps:
         self.added = {}
         self.coverage = None  # set once the new index is served
         self._chroma = None
+        self._public_chroma = None
         self.read_feed = feeds.read  # tests answer in the outlets' place
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
@@ -197,6 +198,14 @@ class Steps:
         if self._chroma is None:
             self._chroma = chromadb.PersistentClient(path=str(self.paths.chroma))
         return self._chroma
+
+    def public_chroma(self):
+        """The client of the store holding the public collection: its own store once it has one."""
+        if public_store(self.paths.chroma) == Path(self.paths.chroma):
+            return self.chroma()
+        if self._public_chroma is None:
+            self._public_chroma = chromadb.PersistentClient(path=str(public_store(self.paths.chroma)))
+        return self._public_chroma
 
     def backup(self):
         return {"file": back_up(self.paths.archive, self.version, BACKUP_SUFFIX, KEEP_BACKUPS).name}
@@ -271,11 +280,11 @@ class Steps:
         return {"embedded": added, "already_embedded": skipped}
 
     def public_index(self):
-        return build_public(self.chroma(), self.paths.archive, self.embedder, self.registry)
+        return build_public(self.chroma(), self.paths.archive, self.embedder, self.registry, self.public_chroma())
 
     def built(self):
         """The public index the public_index step builds."""
-        return bundle.Index(public_name(self.paths.archive), self.paths.chroma,
+        return bundle.Index(public_name(self.paths.archive), public_store(self.paths.chroma),
                             public_index(self.paths.archive, self.registry).collection)
 
     def check(self):
@@ -302,6 +311,9 @@ class Steps:
         if self._chroma is not None:
             self._chroma.close()
             self._chroma = None
+        if self._public_chroma is not None:
+            self._public_chroma.close()
+            self._public_chroma = None
 
     def forecasts(self):
         # Release the full and public indexes before opening workbooks on the small server.
@@ -370,7 +382,7 @@ class Steps:
                 self.staging / "forecasts", self.paths.archive, index, self.run_store, self.explanations_cap,
                 answer=self.assistant or run_question,
                 withheld=lambda: permissions(self.paths.bundle_root, self.registry).withheld_publishers(),
-                open_collection=lambda: self.chroma().get_collection(
+                open_collection=lambda: self.public_chroma().get_collection(
                     index.collection, embedding_function=self.embedder or article_embedder()))
         except Exception as error:
             detail, problem = {}, f"Explanations not prepared: {type(error).__name__}: {error}"

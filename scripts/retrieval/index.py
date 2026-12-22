@@ -75,12 +75,29 @@ def public_corpus_path(archive: Path) -> Path:
     return corpus_path(public_name(archive))
 
 
+# The public collection's own Chroma store, beside the full one's. Until it exists (python -m scripts.deploy.public_store
+# --move), the public collection is kept in the full one's store, as it always was; renaming it away goes back to that.
+SEPARATE_STORE_SUFFIX = "-public"
+
+
+def separate_public_store(chroma: Path) -> Path:
+    """Where the public collection's own store goes, beside the full collection's store at chroma."""
+    chroma = Path(chroma)
+    return chroma.with_name(chroma.name + SEPARATE_STORE_SUFFIX)
+
+
+def public_store(chroma: Path) -> Path:
+    """The Chroma store holding the public collection: its own store once it has one, else the full one's."""
+    separate = separate_public_store(chroma)
+    return separate if (separate / "chroma.sqlite3").is_file() else Path(chroma)
+
+
 def public_index(archive: Path, registry=REGISTRY) -> SearchIndex:
     """An archive's public index: the publishers whose text may go on a public site, built beside the full index by
     `python -m scripts.indexing --build-public`. Lookups by reference read the full archive but refuse the others.
     """
     return SearchIndex("public", archive, keyword_index_path(public_name(archive)), f"{COLLECTION}-public",
-                       archive.parent / "chroma", public_publishers(registry))
+                       public_store(archive.parent / "chroma"), public_publishers(registry))
 
 
 FULL = archive_index(ARCHIVE)

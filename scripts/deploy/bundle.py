@@ -290,40 +290,54 @@ def stage(index, directory):
 
 def _copy_store(source, collection, target):
     """Copy one collection's Chroma store as files, so no vector index is loaded into memory: the store's database
-    and only this collection's segment folders. The other collections (the full index, Bank of England included)
-    are then deleted from the copied database, which is compacted into the target so none of their text remains.
-    Nothing may write to the source store meanwhile; the daily run holds the archive's writer lock."""
+    and only this collection's segment folders. The database is compacted into the target (VACUUM INTO), so pages
+    freed by deleted passages are not copied. Where the store holds other collections (the full index, Bank of England
+    included), they are first deleted from a copy of the database; a store holding this collection alone (the public
+    collection's own store) is compacted straight into the target. Nothing may write to the source store meanwhile;
+    the daily run holds the archive's writer lock."""
     with closing(sqlite3.connect((source / CHROMA_DB).as_uri() + "?mode=ro", uri=True)) as db:
         segments = [row[0] for row in db.execute(
             "SELECT s.id FROM segments s JOIN collections c ON c.id = s.collection WHERE c.name = ?", (collection,))]
         if not segments:
             raise BundleError(f"The Chroma store at {source} has no collection {collection}.")
-        full = target.with_name(target.name + "-full")  # the copy that still holds the other collections
-        full.mkdir()
-        with closing(sqlite3.connect(full / CHROMA_DB)) as copy:
-            db.backup(copy)
-    try:
-        target.mkdir()
-        for segment in segments:
-            if (source / segment).is_dir():  # a small collection may not have written its vector index yet
-                shutil.copytree(source / segment, target / segment)
-                # Space past the vectors holds whatever the writing process's memory held: none of it is shipped.
-                chroma_store.zero_unused(target / segment)
-                _refuse_deleted(_deleted_vectors(target / segment), collection)
-        with closing(chromadb.PersistentClient(path=str(full))) as client:
-            for other in client.list_collections():
-                if other.name != collection:
-                    client.delete_collection(other.name)
-        # VACUUM INTO writes the compacted copy straight to the target, with no temporary copy of the whole database.
-        with closing(sqlite3.connect(full / CHROMA_DB)) as db:
+        alone = [row[0] for row in db.execute("SELECT name FROM collections")] == [collection]
+        if alone:
+            _copy_segments(source, segments, collection, target)
+            # VACUUM INTO writes the compacted copy straight to the target, reading the store without changing it.
             db.execute("VACUUM INTO ?", (str(target / CHROMA_DB),))
-    finally:
-        shutil.rmtree(full)
+        else:
+            full = target.with_name(target.name + "-full")  # the copy that still holds the other collections
+            full.mkdir()
+            with closing(sqlite3.connect(full / CHROMA_DB)) as copy:
+                db.backup(copy)
+    if not alone:
+        try:
+            _copy_segments(source, segments, collection, target)
+            with closing(chromadb.PersistentClient(path=str(full))) as client:
+                for other in client.list_collections():
+                    if other.name != collection:
+                        client.delete_collection(other.name)
+            # VACUUM INTO writes the compacted copy straight to the target, with no temporary copy of the database.
+            with closing(sqlite3.connect(full / CHROMA_DB)) as db:
+                db.execute("VACUUM INTO ?", (str(target / CHROMA_DB),))
+        finally:
+            shutil.rmtree(full)
     with closing(sqlite3.connect(target / CHROMA_DB)) as db:
         # Chroma's log keeps the text of passages deleted since it was last purged.
         logged = db.execute("SELECT count(*) FROM embeddings_queue WHERE id NOT IN "
                             "(SELECT embedding_id FROM embeddings)").fetchone()[0]
     _refuse_deleted(logged, collection)
+
+
+def _copy_segments(source, segments, collection, target):
+    """Copy a collection's vector index folders into a new target folder, with nothing past their vectors."""
+    target.mkdir()
+    for segment in segments:
+        if (source / segment).is_dir():  # a small collection may not have written its vector index yet
+            shutil.copytree(source / segment, target / segment)
+            # Space past the vectors holds whatever the writing process's memory held: none of it is shipped.
+            chroma_store.zero_unused(target / segment)
+            _refuse_deleted(_deleted_vectors(target / segment), collection)
 
 
 def _deleted_vectors(folder):

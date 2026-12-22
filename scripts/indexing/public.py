@@ -111,12 +111,13 @@ def copy_vectors(full, public, ids: list[str], batch_size=1000) -> dict:
     return {"vectors_written": written, "metadata_updated": updated}
 
 
-def copy_vectors_from_files(directory, full, public, ids: list[str], batch_size=1000) -> dict:
-    """copy_vectors, comparing the two collections from the store's files: the same writes, without loading either
+def copy_vectors_from_files(directory, full, public, ids: list[str], batch_size=1000, public_directory=None) -> dict:
+    """copy_vectors, comparing the two collections from the stores' files: the same writes, without loading either
     vector index to compare. Only the public collection is opened through Chroma, and only when it must change.
+    public_directory is the public collection's own store, if it is not kept in the full collection's.
     Raises chroma_store.LayoutChanged, before writing anything, if the files cannot be read as tested."""
-    with chroma_store.Store(directory) as store:
-        source, target = store.collection(full.name), store.collection(public.name)
+    with chroma_store.Store(directory) as store, chroma_store.Store(public_directory or directory) as public_store:
+        source, target = store.collection(full.name), public_store.collection(public.name)
         held, wanted = target.passages(), set(ids)
         stale = [key for key in held if key not in wanted]
         offered = source.passages()
@@ -159,11 +160,11 @@ def copy_vectors_from_files(directory, full, public, ids: list[str], batch_size=
     return {"vectors_written": written, "metadata_updated": updated}
 
 
-def synchronise(full, public, ids, directory=None) -> dict:
-    """Bring the public collection in line with the full one, from the store's files where they can be read."""
+def synchronise(full, public, ids, directory=None, public_directory=None) -> dict:
+    """Bring the public collection in line with the full one, from the stores' files where they can be read."""
     if directory is not None:
         try:
-            return copy_vectors_from_files(directory, full, public, ids)
+            return copy_vectors_from_files(directory, full, public, ids, public_directory=public_directory)
         except chroma_store.LayoutChanged as error:
             notice = (f"The collections were compared through Chroma, which loads both vector indexes, because "
                       f"its files could not be read directly: {error}")
@@ -209,14 +210,16 @@ def remove_excluded(public, allowed: set[str], directory=None):
 
 
 def build_public_index(full_corpus: Path, full_collection, corpus: Path, keywords: Path, collection,
-                       allowed: set[str], store: Path | None = None) -> dict:
+                       allowed: set[str], store: Path | None = None, public_store: Path | None = None) -> dict:
     """Write the public corpus, its keyword index generation and its collection, beside the full index.
 
-    store is the Chroma store's directory, where both collections are kept; given, they are compared from its files.
-    The keyword index is built again only if the public corpus changed."""
-    remove_excluded(collection, allowed, store)
+    store is the full collection's Chroma store directory, and public_store the public collection's (by default the
+    same); given, the collections are compared from their files. The keyword index is built again only if the public
+    corpus changed."""
+    public_store = public_store or store
+    remove_excluded(collection, allowed, public_store)
     counts = public_corpus(full_corpus, corpus, allowed)
     build_keyword_index(keywords, corpus, unless_unchanged=True)
     with closing(open_corpus(corpus)) as db:
         ids = [row[0] for row in db.execute("SELECT id FROM passages ORDER BY position")]
-    return counts | synchronise(full_collection, collection, ids, store)
+    return counts | synchronise(full_collection, collection, ids, store, public_store)

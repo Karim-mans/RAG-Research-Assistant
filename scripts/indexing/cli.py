@@ -19,7 +19,7 @@ import tiktoken
 from scripts.ingestion.sections import source_location
 from scripts.ingestion.storage import ROOT
 from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages
-from scripts.retrieval.index import public_corpus_path, public_index
+from scripts.retrieval.index import public_corpus_path, public_index, public_store
 from scripts.retrieval.hybrid import CANDIDATES, RESULTS, hybrid_search
 from scripts.retrieval.keyword import TOKEN_OPTIONS, build_keyword_index, keyword_hits, keyword_index_path, open_keyword_index
 from scripts.sources.registry import REGISTRY
@@ -81,16 +81,53 @@ def embed(client, db_path, corpus):
     embed_corpus(client, corpus)
 
 
-def build_public(client, db_path, embedder=None, registry=REGISTRY):
-    """Build the public index from the full corpus and collection: the publishers sources.json marks public."""
+class MixedStore(Exception):
+    """The public collection's own store holds another collection."""
+
+
+def public_client(client):
+    """The client of the store holding the public collection, and whether it is a client of its own (to close).
+
+    Once the public collection has its own store (scripts.indexing.public_store), it is written there and nowhere
+    else; that store may hold nothing but the public collection."""
+    settings = client.get_settings()
+    if not settings.is_persistent:
+        return client, False
+    store = public_store(Path(settings.persist_directory))
+    if store == Path(settings.persist_directory):
+        return client, False
+    return chromadb.PersistentClient(path=str(store)), True
+
+
+def check_separate(client, name):
+    """Refuse a public store that holds any collection but the public one: the full index never goes there."""
+    if others := sorted(collection.name for collection in client.list_collections() if collection.name != name):
+        raise MixedStore(f"The public collection's own store also holds {', '.join(others)}. It must hold "
+                         f"{name} alone, since it is copied into bundles; find out how they got there first.")
+
+
+def build_public(client, db_path, embedder=None, registry=REGISTRY, public=None):
+    """Build the public index from the full corpus and collection: the publishers sources.json marks public.
+    public is the client of the public collection's store, when the caller holds one; by default it is found."""
     index = public_index(db_path, registry)
     embedder = embedder or article_embedder()
     full = client.get_collection(COLLECTION, embedding_function=embedder)
-    public = matching_collection(client, full, index.collection, embedder)
-    settings = client.get_settings()  # a store on disk is compared from its files, without loading vector indexes
-    store = Path(settings.persist_directory) if settings.is_persistent else None
-    counts = build_public_index(corpus_path(db_path), full, public_corpus_path(db_path), index.keywords, public,
-                                index.publishers, store)
+    own = False
+    if public is None:
+        public, own = public_client(client)
+    try:
+        if public is not client:
+            check_separate(public, index.collection)
+        collection = matching_collection(public, full, index.collection, embedder)
+        settings = client.get_settings()  # a store on disk is compared from its files, without loading vector indexes
+        store = Path(settings.persist_directory) if settings.is_persistent else None
+        public_settings = public.get_settings()
+        public_dir = Path(public_settings.persist_directory) if public_settings.is_persistent else None
+        counts = build_public_index(corpus_path(db_path), full, public_corpus_path(db_path), index.keywords,
+                                    collection, index.publishers, store, public_dir)
+    finally:
+        if own:
+            public.close()
     print(f"Public index: kept {counts['kept']:,} passages, left out {counts['left_out']:,} "
           f"(publishers not marked public in sources.json). Collection {index.collection}, keywords {index.keywords.parent}. "
           f"Wrote {counts['vectors_written']:,} new or changed vectors and {counts['metadata_updated']:,} metadata changes.")

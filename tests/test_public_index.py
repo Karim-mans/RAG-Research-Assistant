@@ -69,6 +69,7 @@ class BuildPublicIndexTests(unittest.TestCase):
     """Through Chroma, as when the store's files cannot be read directly; the subclass below compares from the files."""
 
     FROM_FILES = False
+    SEPARATE = False  # the public collection in its own store, beside the full one's
     RECORDS: ClassVar[list] = [
         passage("ons", 1, 1, "UK consumer prices rose 3.0 percent.", month="2025-04"),
         passage("boe", 2, 1, "The Monetary Policy Committee voted seven to two to hold Bank Rate."),
@@ -80,14 +81,23 @@ class BuildPublicIndexTests(unittest.TestCase):
     def store(self, root):
         return root / "chroma" if self.FROM_FILES else None
 
+    def stores(self, root):
+        """Where build_public_index reads each collection's files from."""
+        public = root / ("chroma-public" if self.SEPARATE else "chroma")
+        return {"store": self.store(root), "public_store": public if self.FROM_FILES else None}
+
+    def public_client(self, root):
+        return chromadb.PersistentClient(path=str(root / ("chroma-public" if self.SEPARATE else "chroma")),
+                                         settings=Settings(anonymized_telemetry=False))
+
     def build_public_index(self, root, *args):
-        counts = build_public_index(*args, store=self.store(root))
+        counts = build_public_index(*args, **self.stores(root))
         self.assertNotIn("notice", counts)  # the files were read as tested, or not read at all
         return counts
 
     def build(self, root):
         keywords, full = tiny_index(root, self.RECORDS)
-        client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
+        client = self.public_client(root)
         public = matching_collection(client, full, "public", WordCounts())  # cosine, as the full collection
         public_corpus = corpus_path(root / "public.sqlite3")
         public_keywords = keyword_index_path(root / "public.sqlite3")
@@ -143,7 +153,7 @@ class BuildPublicIndexTests(unittest.TestCase):
             self.assertEqual({hit.id for hit in hits}, {"boe:2:h:1"})
 
     def build_again(self, root, full):
-        client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
+        client = self.public_client(root)
         public = matching_collection(client, full, "public", WordCounts())
         public.add(ids=["boe:2:h:1"], documents=["left over from an older build"])
         for _ in range(2):
@@ -164,7 +174,7 @@ class BuildPublicIndexTests(unittest.TestCase):
                 change(full)
             if records:
                 save_corpus(corpus_path(root / "archive.sqlite3"), records)
-            with closing(sqlite3.connect(root / "chroma/chroma.sqlite3")) as db:
+            with closing(sqlite3.connect(root / ("chroma-public" if self.SEPARATE else "chroma") / "chroma.sqlite3")) as db:
                 before = db.execute("SELECT max(seq_id) FROM embeddings_queue").fetchone()[0]
                 counts = self.build_public_index(root, corpus_path(root / "archive.sqlite3"), full, public_corpus,
                                                  public_keywords, public, {"ons", "eia_news"})
@@ -240,14 +250,14 @@ class BuildPublicIndexTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _, full = tiny_index(root, self.RECORDS)
-            client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
+            client = self.public_client(root)
             public = matching_collection(client, full, "public", WordCounts())
             public.add(ids=["boe:2:h:1"], documents=["from a build when the Bank was still public"])
             full.delete(ids=["ons:4:h:1"])  # a kept passage not embedded yet
             with self.assertRaises(ValueError):
                 build_public_index(corpus_path(root / "archive.sqlite3"), full, corpus_path(root / "public.sqlite3"),
                                    keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"},
-                                   store=self.store(root))
+                                   **self.stores(root))
             self.assertEqual(public.get(ids=["boe:2:h:1"], include=[])["ids"], [])
 
 
@@ -255,14 +265,14 @@ class BuildPublicIndexTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _, full = tiny_index(root, self.RECORDS)
-            client = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
+            client = self.public_client(root)
             public = matching_collection(client, full, "public", WordCounts())
             boe = full.get(ids=["boe:2:h:1"], include=["embeddings", "documents", "metadatas"])
             public.add(ids=boe["ids"], embeddings=boe["embeddings"], documents=boe["documents"], metadatas=boe["metadatas"])
             with self.assertRaises(sqlite3.OperationalError):
                 build_public_index(root / "missing.passages.sqlite3", full, corpus_path(root / "public.sqlite3"),
                                    keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"},
-                                   store=self.store(root))
+                                   **self.stores(root))
             self.assertEqual(public.get(ids=["boe:2:h:1"], include=[])["ids"], [])
 
 
@@ -270,6 +280,19 @@ class BuildPublicIndexFromFilesTests(BuildPublicIndexTests):
     """The same builds, comparing the collections from the store's files: the same counts, writes and contents."""
 
     FROM_FILES = True
+
+
+class BuildPublicIndexInItsOwnStoreTests(BuildPublicIndexFromFilesTests):
+    """The same builds, with the public collection in its own store: the same counts, writes and contents, and the
+    full collection's store gains nothing."""
+
+    SEPARATE = True
+
+    def build(self, root):
+        built = super().build(root)
+        full_store = chromadb.PersistentClient(path=str(root / "chroma"), settings=Settings(anonymized_telemetry=False))
+        self.assertEqual([collection.name for collection in full_store.list_collections()], [built[1].name])
+        return built
 
 
 class MatchingCollectionTests(unittest.TestCase):
