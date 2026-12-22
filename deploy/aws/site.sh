@@ -465,13 +465,15 @@ briefings() {  # the same script, for the daily briefing: its publishing setting
     withdraw) [ -n "$reason" ] || briefings_usage
       on_server "Withdraw the briefing of $day" "bash $script briefings withdraw $day --reason $(encoded "$reason")" ;;
     correct) [ -n "$note" ] && [ -f "$file" ] || briefings_usage
-      # Through the bucket into the private briefing store, where it stays as the record of what was changed.
+      # Through the bucket into the private briefing store, where it stays as the record of what was changed. It goes
+      # under backups/, the one prefix the server may read that the Mac writes and the bucket empties after 7 days
+      # (template.yaml), so the server copies it without needing a right to delete.
       local name bucket
       name="$day-$(date -u +%Y%m%dT%H%M%SZ).json"
       bucket=$(output BucketName)
-      aws s3 cp "$file" "s3://$bucket/briefing-corrections/$name"
+      aws s3 cp "$file" "s3://$bucket/backups/briefing-corrections/$name"
       on_server "Correct the briefing of $day" "mkdir -p /data/archive/briefings/corrections \
-        && aws s3 mv --only-show-errors s3://\$RAG_BUCKET/briefing-corrections/$name /data/archive/briefings/corrections/$name \
+        && aws s3 cp --only-show-errors s3://\$RAG_BUCKET/backups/briefing-corrections/$name /data/archive/briefings/corrections/$name \
         && chown -R 1000:1000 /data/archive/briefings/corrections \
         && bash $script briefings correct $day --file /srv/rag/archive/briefings/corrections/$name --note $(encoded "$note")" ;;
   esac

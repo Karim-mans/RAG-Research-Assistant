@@ -304,10 +304,10 @@ class BriefingsTests(SiteTest):
         result = self.site("briefings", "correct", "2026-04-08", "--file", str(corrected), "--note", note)
         self.assertEqual(result.returncode, 0, result.stderr)
         upload, sent = self.log()
-        self.assertRegex(upload, r"^upload briefing-corrections/2026-04-08-[0-9]{8}T[0-9]{6}Z\.json$")
+        self.assertRegex(upload, r"^upload backups/briefing-corrections/2026-04-08-[0-9]{8}T[0-9]{6}Z\.json$")
         name = upload.rsplit("/", 1)[1]
         script = json.loads(sent)["commands"][0]
-        self.assertIn(f"s3://$RAG_BUCKET/briefing-corrections/{name} /data/archive/briefings/corrections/{name}", script)
+        self.assertIn(f"s3://$RAG_BUCKET/backups/briefing-corrections/{name} /data/archive/briefings/corrections/{name}", script)
         self.assertIn(f"series.sh briefings correct 2026-04-08 --file /srv/rag/archive/briefings/corrections/{name}",
                       script)
         self.assertNotIn("reboot", script)  # the note travels encoded, so nothing in it runs

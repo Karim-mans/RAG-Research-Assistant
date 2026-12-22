@@ -1,8 +1,8 @@
 #!/bin/bash
 # Once a day (rag-backup.timer): copy visitors' saved runs and feedback, and the question log, off the server, to
-# s3://BUCKET/backups/DAY/runs.tar.gz, the published briefings to backups/DAY/briefings.tar.gz and, apart from them, the
-# private briefing store (drafts, night lists, research runs, spend and marks) to backups/DAY/briefing-trials.tar.gz. The bucket
-# deletes backups after 7 days (template.yaml), so nothing outlives the 90-day retention rule by more than a week. It
+# s3://BUCKET/backups/DAY/runs.tar.gz, the published briefings to backups/DAY/briefings.tar.gz and, apart from them,
+# the private briefing store (drafts, night lists, research runs, spend and marks) to
+# backups/DAY/briefing-trials.tar.gz. The bucket deletes backups after 7 days (template.yaml), so nothing outlives the 90-day retention rule by more than a week. It
 # runs as the API's user (rag-backup.service), so any file SQLite creates beside the live databases stays writable by
 # the API.
 # Each success counts one backup in CloudWatch; the BackupMissing alarm emails when none has arrived for 26 hours.
