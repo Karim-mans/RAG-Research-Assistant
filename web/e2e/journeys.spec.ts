@@ -169,8 +169,10 @@ async function oilJourney(page: Page, state: State, keyboard: boolean, problems:
   await arrived(page, problems);
   await expect(page.getByRole("group", { name: /^April 2026 edition, / }).first()).toBeVisible();
   const meter = page.getByRole("region", { name: /News and the Brent price/ });
-  if (state.meter === "shown" && !state.seriesOff) await expect(meter).toContainText("Week of 30 March to 5 April 2026");
-  else if (!state.meter) await expect(meter).toHaveCount(0);
+  // Dropped (the fake site's file holds no topic), waiting for weeks, or shown: none of them stops the journey.
+  if (state.meter === "shown") await expect(meter).toContainText("Week of 30 March to 5 April 2026");
+  else if (state.meter === "waiting") await expect(meter).toContainText("The meter starts once 13 complete weeks are saved");
+  else await expect(meter).toHaveCount(0);
   const replay = page.getByRole("link", { name: "Replay how its forecast moved" });
   if (state.seriesOff) {
     // Brent is off: WTI stays, which has no replay, so the visitor goes to the Explorer instead.
@@ -219,11 +221,18 @@ async function inflationJourney(page: Page, state: State, keyboard: boolean, pro
     await expect(uk.getByRole("link", { name: "the Treasury’s file of averages" })).toHaveAttribute("href", /^https:\/\/[^/]*gov\.uk\//);
   }
   await expect(us.getByRole("table", { name: /^How past EIA forecasts of US consumer price inflation did/ })).toBeVisible();
-  // Out to the BLS series the US figures come from.
-  const bls = us.getByRole("link", { name: "The BLS series" });
-  const href = await bls.getAttribute("href");
-  expect(href).toMatch(/^https:\/\/[^/]*bls\.gov\//);
-  await press(page, bls, keyboard);
+  if (state.labels) {
+    // Energy labels on, Economy topics off: this page cannot pick its own items, so it lists every subject's.
+    const news = page.getByRole("region", { name: "News from official publishers" });
+    await expect(news).toContainText("Official releases on every subject this site follows.");
+    await expect(news.getByRole("listitem")).toHaveCount(2);
+  }
+  // Out to the file the scored forecasts come from: the Treasury's averages, or with those off the BLS series.
+  const source = state.seriesOff ? us.getByRole("link", { name: "The BLS series" })
+    : uk.getByRole("link", { name: "the Treasury’s file of averages" });
+  const href = await source.getAttribute("href");
+  expect(href).toMatch(/^https:\/\/[^/]*(bls\.gov|gov\.uk)\//);
+  await press(page, source, keyboard);
   await expect(page).toHaveURL(href!);
   await expect(page.getByRole("heading", { name: "Outside page" })).toBeVisible();
 }
@@ -282,7 +291,7 @@ async function askJourney(page: Page, state: State, keyboard: boolean, problems:
   }
   await expect(answer).toBeVisible({ timeout: 15_000 });
   await expect(answer.getByRole("link").first()).toHaveAttribute("href", /^https:\/\//);
-  await expect(page.getByRole("link", { name: /Link to this answer|answers\// }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Link to this answer" })).toHaveAttribute("href", /^\/answers\//);
   await arrived(page, problems);
 }
 
@@ -318,7 +327,7 @@ for (const journey of JOURNEYS) {
 const OLD_ADDRESSES: [string, RegExp][] = [
   ["/", /How energy forecasts change/], ["/forecasts", /Forecast Explorer/], ["/latest", /Latest changes/],
   ["/ask", /research assistant/i], ["/answers", /Shared answers/], ["/sources", /Sources/], ["/how-it-works", /How It Works/],
-  ["/mcp-server", /Use the archive from your AI assistant/], ["/privacy", /Privacy/], ["/answers/shared-example", /storage/],
+  ["/mcp-server", /Use the archive from your AI assistant/], ["/privacy", /Privacy/], ["/dashboard", /Dashboard/], ["/answers/shared-example", /storage/],
   ["/forecasts?series=NGHHUUS&edition=2026-04&point=2027-12", /Forecast Explorer/],
   ["/replay?series=BREPUUS&month=2026-03&step=2026-02", /replay/i],
 ];
@@ -362,6 +371,9 @@ test("every link from one page of the site to another opens a page", async ({ pa
     await expect(title).toHaveCount(1);
     const text = await title.textContent();
     if (/not found|No briefing for this day/i.test(text ?? "")) broken.push(`${address} (linked from ${from}): ${text}`);
+    else if (await page.getByRole("main").getByRole("alert").count()) {
+      broken.push(`${address} (linked from ${from}): ${await page.getByRole("main").getByRole("alert").first().textContent()}`);
+    }
   }
   expect(broken).toEqual([]);
   expect(found.size).toBeGreaterThan(20);
