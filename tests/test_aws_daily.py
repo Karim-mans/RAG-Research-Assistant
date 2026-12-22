@@ -2,10 +2,13 @@
 tools: whatever the run did, the failure email goes out and the site is restarted, and the archive copy the run
 took goes to the bucket. Nothing reaches AWS or starts a container."""
 
+from datetime import UTC, datetime, timedelta
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 SERVER = Path(__file__).resolve().parents[1] / "deploy" / "aws" / "server"
@@ -13,6 +16,9 @@ LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
 # Parameters answer "value"; every call is logged.
 # The optional EIA key is asked for with get-parameters; $FAKE/eia-key holds it once stored.
 FAKE_AWS = LOGGER + r'''
+[ "$1 $2" = "sns publish" ] && [[ "${@: -1}" == file://* ]] && message="${@: -1}" && cp "${message#file://}" "$FAKE/last-email"
+[ -e "$FAKE/no-images" ] && [[ "$*" == *"/rag/image-tag"* ]] && exit 254
+[ -e "$FAKE/no-email" ] && [ "$1 $2" = "sns publish" ] && exit 1
 [ -e "$FAKE/no-bundle-name" ] && [[ "$*" == *"/rag/bundle-version"* ]] && exit 254
 [ "$1 $2" = "ssm get-parameter" ] && echo value
 [ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/eia-api-key"* ]] && { cat "$FAKE/eia-key" 2>/dev/null || echo; }
@@ -25,6 +31,16 @@ exit 0
 # `docker compose run` is the run itself: it exits with $FAKE/run-status and, if $FAKE/takes-backup exists, leaves
 # the archive copy its backup step makes.
 FAKE_DOCKER = LOGGER + r'''
+[ "$2" = stop ] && [ -e "$FAKE/api-will-not-stop" ] && exit 1
+[ "$1 $2" = "stop --time" ] && { touch "$FAKE/container-stopped"; exit 0; }
+if [ "$2" = run ] && [ -e "$FAKE/runs-on" ]; then  # as the real one: only `docker stop` ends the container
+  trap '' TERM
+  touch "$FAKE/container-started"
+  until [ -e "$FAKE/container-stopped" ]; do sleep 0.05; done
+  sleep 0.3
+  echo "container gone" >> "$FAKE/log"
+  exit 137
+fi
 [ "$2" = stop ] && cat "$RAG_DATA/public/paused" > "$FAKE/paused-at-stop"
 if [ "$2" = run ]; then
   printf %s "$EIA_API_KEY" > "$FAKE/run-eia-key"
@@ -37,9 +53,13 @@ if [ "$2" = run ]; then
 fi
 exit 0
 '''
+# The nightly timer is on unless $FAKE/switched-off exists, and installed unless $FAKE/not-installed does.
+FAKE_SYSTEMCTL = LOGGER.replace("\n", '\n[ "$1" = is-enabled ] && { [ ! -e "$FAKE/switched-off" ]; exit; }\n'
+                                 '[ "$1" = cat ] && { [ ! -e "$FAKE/not-installed" ]; exit; }\n', 1)
+FAKE_FALLOCATE = LOGGER + 'touch "$3"\n[ ! -e "$FAKE/disk-full" ]\n'
 
 
-class DailyScriptTests(unittest.TestCase):
+class ServerScripts(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.fake = self.root / "fake"
@@ -49,26 +69,39 @@ class DailyScriptTests(unittest.TestCase):
         (self.data / "archive").mkdir()
         (self.data / "index").mkdir()
         tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER}
-        for name in ("systemctl", "flock", "swapon", "swapoff", "fallocate", "mkswap"):
+        for name in ("flock", "swapon", "swapoff", "mkswap"):
             tools[name] = LOGGER
+        tools |= {"systemctl": FAKE_SYSTEMCTL, "fallocate": FAKE_FALLOCATE}
         for name, text in tools.items():
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
 
-    def run_daily(self, status, **settings):
-        (self.fake / "run-status").write_text(str(status))
-        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
+    def environment(self, **settings):
+        return {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_BUCKET": "site-bucket", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
                "RAG_PROXY_REPOSITORY": "r/proxy", "RAG_DAILY_DATA": str(self.data),
                "RAG_DAILY_PID_FILE": str(self.root / "daily.pid"), "RAG_DAILY_LOCK": str(self.root / "daily.lock"), **settings}
-        return subprocess.run(["bash", str(SERVER / "daily.sh")], env=env, capture_output=True, text=True, timeout=60,
-                              check=False)
+
+    def script(self, name, **settings):
+        return subprocess.run(["bash", str(SERVER / name)], env=self.environment(**settings), capture_output=True,
+                              text=True, timeout=60, check=False)
+
+    def run_daily(self, status, **settings):
+        (self.fake / "run-status").write_text(str(status))
+        return self.script("daily.sh", **settings)
 
     def log(self):
         return (self.fake / "log").read_text().splitlines()
 
     def emails(self):
         return [line for line in self.log() if line.startswith("aws sns publish")]
+
+    @property
+    def ended(self):
+        return self.data / "daily-run-ended"
+
+
+class DailyScriptTests(ServerScripts):
 
     def test_a_run_that_stops_before_its_backup_still_emails_and_brings_the_site_back(self):
         result = self.run_daily(2)
@@ -156,6 +189,120 @@ class DailyScriptTests(unittest.TestCase):
         self.assertFalse([line for line in self.log() if line.startswith("docker")])  # the API was never stopped
         self.assertNotIn("systemctl restart rag-assistant", self.log())
         self.assertFalse((self.root / "daily.pid").exists())
+
+    def assert_did_not_start(self, doing):
+        (self.fake / "log").unlink(missing_ok=True)
+        self.assertNotEqual(self.run_daily(0).returncode, 0)
+        (email,) = self.emails()
+        self.assertIn("--subject Daily ingestion did not start", email)
+        self.assertIn(doing, (self.fake / "last-email").read_text())
+        self.assertFalse([line for line in self.log() if line.startswith("docker")])  # the site was never touched
+        self.assertNotIn("systemctl restart rag-assistant", self.log())
+        self.assertFalse((self.root / "daily.pid").exists())
+        self.assertTrue(self.ended.exists())  # Karim has been told, so the morning's check need not say it again
+
+    def test_a_run_without_a_vector_store_emails(self):
+        (self.data / "chroma").rmdir()
+        self.assert_did_not_start("while looking for the vector store")
+
+    def test_a_run_that_cannot_read_a_parameter_emails(self):
+        (self.fake / "no-images").touch()
+        self.assert_did_not_start("while reading the site's parameters")
+
+    def test_a_run_with_no_room_for_its_swap_emails_every_night_until_there_is(self):
+        (self.fake / "disk-full").touch()
+        for _ in range(2):  # what the first left half made does not pass for a swap file on the second
+            self.assert_did_not_start("is the disk full?")
+        self.assertFalse(list(self.data.glob("swapfile*")))
+        (self.fake / "disk-full").unlink()
+        self.assertEqual(self.run_daily(0).returncode, 0)
+
+    def test_a_run_that_cannot_stop_the_api_emails_and_restarts_the_site(self):
+        (self.fake / "api-will-not-stop").touch()
+        self.assertNotEqual(self.run_daily(0).returncode, 0)
+        (email,) = self.emails()
+        self.assertIn("Daily ingestion stopped without a report", email)
+        self.assertIn("while stopping the API", (self.fake / "last-email").read_text())
+        self.assertIn("systemctl restart rag-assistant", self.log())
+
+    def test_a_run_told_to_stop_ends_its_container_before_the_api_starts_again(self):
+        (self.fake / "runs-on").touch()
+        run = subprocess.Popen(["bash", str(SERVER / "daily.sh")], env=self.environment(), stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+        self.addCleanup(run.stdout.close)
+        self.addCleanup(run.kill)
+        deadline = time.monotonic() + 30
+        while not (self.fake / "container-started").exists():
+            self.assertLess(time.monotonic(), deadline, "the run's container never started")
+            time.sleep(0.05)
+        run.send_signal(signal.SIGTERM)
+        self.assertNotEqual(run.wait(timeout=30), 0)
+        log = self.log()
+        self.assertLess(log.index("container gone"), log.index("systemctl restart rag-assistant"))
+        (email,) = self.emails()
+        self.assertIn("Daily ingestion was stopped", email)
+
+    def test_a_night_is_marked_ended_only_while_the_timer_is_on_and_its_email_went_out(self):
+        (self.fake / "switched-off").touch()  # a run by hand
+        self.run_daily(0)
+        self.assertFalse(self.ended.exists())
+        (self.fake / "switched-off").unlink()
+        (self.fake / "no-email").touch()
+        self.run_daily(1)
+        self.assertFalse(self.ended.exists())
+        (self.fake / "no-email").unlink()
+        self.run_daily(1)
+        self.assertTrue(self.ended.exists())
+
+
+class MorningCheckTests(ServerScripts):
+    """deploy/aws/server/daily-watch.sh, which emails when no night has ended since 03:30 UTC."""
+
+    def setUp(self):
+        super().setUp()
+        (self.fake / "log").touch()
+        # The night began an hour ago, whatever the time now. Just after midnight UTC an hour ago was yesterday.
+        self.night = max(datetime.now(UTC) - timedelta(hours=1), datetime.now(UTC).replace(hour=0, minute=0, second=0))
+
+    def morning(self):
+        result = self.script("daily-watch.sh", RAG_DAILY_NIGHT=f"{self.night:%H:%M}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.emails()
+
+    def last_ended(self, when):
+        self.ended.write_text(f"{when:%Y-%m-%dT%H:%M:%SZ}\n")
+
+    def test_a_night_that_ended_is_not_reported(self):
+        self.last_ended(datetime.now(UTC))
+        self.assertEqual(self.morning(), [])
+
+    def test_a_night_that_never_ran_is_reported(self):
+        self.last_ended(self.night - timedelta(hours=20))
+        (email,) = self.morning()
+        self.assertIn("Daily ingestion did not run last night", email)
+
+    def test_a_server_replaced_without_its_timer_is_reported_as_that(self):
+        self.last_ended(self.night - timedelta(hours=20))
+        (self.fake / "switched-off").touch()
+        (self.fake / "not-installed").touch()
+        (email,) = self.morning()
+        self.assertIn("site.sh daily-on", email)
+
+    def test_a_run_switched_off_on_purpose_is_not_reported(self):
+        self.last_ended(self.night - timedelta(hours=20))
+        (self.fake / "switched-off").touch()
+        self.assertEqual(self.morning(), [])
+        (self.fake / "switched-off").unlink()  # on again: the nights it was off are not missed ones
+        self.assertEqual(self.morning(), [])
+
+    def test_the_first_morning_only_starts_the_count(self):
+        self.assertEqual(self.morning(), [])
+        self.assertTrue(self.ended.exists())
+
+    def test_a_run_still_going_is_not_reported(self):
+        self.last_ended(self.night - timedelta(hours=20))
+        (self.root / "daily.pid").write_text(f"{os.getpid()}\n")
+        self.assertEqual(self.morning(), [])
 
 
 if __name__ == "__main__":

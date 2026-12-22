@@ -467,6 +467,28 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
         self.assertIn("bad passage", step(record, "events")["error"])
 
+    def test_a_night_whose_events_step_cannot_load_shows_no_events_rather_than_unchecked_ones(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Prices rose after Iran closed the Strait of "
+                                            "Hormuz on December 2.")]
+        self.run_daily()
+        candidate, = json.loads((self.paths.archive.parent / "dated-event-candidates.json").read_text())["candidates"]
+        approved = [{**candidate, "label": "Strait closed", "importance": "major"}]
+        answers = self.paths.archive.parent / "reviewed.json"
+        answers.write_text(json.dumps({"format": "dated-events/1", "approved": approved, "declined": []}))
+        with patch("scripts.dated_events.nightly.REVIEWED", answers), \
+                patch("scripts.deploy.permitted.read_reviewed", lambda: {"approved": approved}):
+            self.run_daily()
+            served = self.paths.bundle_root / "current" / "forecasts"
+            self.assertTrue((served / "events.json").exists())
+            # The Explorer files (these runs have no workbook, so only their list) are kept from the night before, its
+            # events among them.
+            (served / "index.json").write_text('{"series": []}')
+            with patch("scripts.daily.forecasts.build", side_effect=ValueError("bad workbook")), \
+                    patch.dict(sys.modules, {"scripts.dated_events.nightly": None}):
+                record = self.run_daily()
+        self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+        self.assertFalse((self.paths.bundle_root / "current" / "forecasts" / "events.json").exists())
+
     def test_the_latest_observations_reach_the_site_and_a_missing_key_fails_only_their_source(self):
         from hashlib import sha256
         from tests.test_eia_api import KEY, FakeApi
@@ -542,8 +564,15 @@ class DailyRunTest(unittest.TestCase):
     def test_a_run_clears_what_a_killed_run_left_staged(self):
         left = self.paths.bundle_root / ".staging-daily-20261213T033000Z"
         (left / "forecasts").mkdir(parents=True)
-        self.assertEqual(self.run_daily()["status"], "succeeded")
-        self.assertFalse(left.exists())
+        backup, still_there = daily.Steps.backup, []
+
+        def back_up(steps):  # the first step that needs the disk
+            still_there.append(left.exists())
+            return backup(steps)
+
+        with patch.object(daily.Steps, "backup", back_up):
+            self.assertEqual(self.run_daily()["status"], "succeeded")
+        self.assertEqual(still_there, [False])
 
     def test_a_run_collects_from_the_last_successful_date_and_serves_the_new_public_index(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise."),

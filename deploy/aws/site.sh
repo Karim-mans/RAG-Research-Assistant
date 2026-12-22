@@ -406,7 +406,7 @@ daily_on() {
 }
 
 daily_off() {
-  on_server "Switch off the nightly run" "systemctl disable --now daily-run.timer"
+  on_server "Switch off the nightly run" "systemctl disable --now daily-run.timer && rm -f /data/daily-run-ended"
 }
 
 explanations() {  # explanations on|off: read by the next nightly run (deploy/aws/server/daily.sh)

@@ -337,7 +337,6 @@ class Steps:
     def forecasts(self):
         # Release the full and public indexes before opening workbooks on the small server.
         self.close_chroma()
-        clear_stale_staging(self.paths.bundle_root)
         self.staging.mkdir(parents=True)
         out = self.staging / "forecasts"
         try:
@@ -418,6 +417,7 @@ class Steps:
             # Imported here: the quote check loads the assistant, which no other step needs.
             from scripts.dated_events.nightly import list_candidates, write_events
         except Exception as error:
+            self.without_events()
             return Partial({}, f"Dated events not listed or published: {type(error).__name__}: {error}")
         try:
             detail |= list_candidates(self.paths.archive, self.built().corpus)
@@ -428,11 +428,16 @@ class Steps:
             detail["approved"] = counts
             if dropped:
                 problems.append("Approved dated events left out: " + "; ".join(dropped))
-        except Exception as error:  # the pages then show no events, rather than yesterday's unchecked ones
-            (self.staging / "forecasts" / "events.json").unlink(missing_ok=True)
+        except Exception as error:
+            self.without_events()
             problems.append(f"Approved dated events not published: {type(error).__name__}: {error}")
         self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the switch checks the staged files against it
         return Partial(detail, "; ".join(problems)) if problems else detail
+
+    def without_events(self):
+        """The pages then show no events, rather than yesterday's unchecked ones, which come with files that were kept."""
+        (self.staging / "forecasts" / "events.json").unlink(missing_ok=True)
+        self.forecasts_sha256 = bundle.forecast_digest(self.staging)
 
     def briefing(self):
         """List what a briefing could be about tonight. Nothing that goes wrong here stops the switch."""
@@ -585,6 +590,7 @@ def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
             steps.paths.records.mkdir(parents=True, exist_ok=True)
             steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today),
                                   journal=steps.paths.records / f"{steps.version}{JOURNAL}", day=steps.today.isoformat())
+            clear_stale_staging(steps.paths.bundle_root)  # first, since the steps before staging need the disk too
             failed = False
             for name in STEPS:
                 if failed:
