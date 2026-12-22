@@ -43,7 +43,8 @@ STAGES = ("picking", "research", "writing", "checking")
 @dataclass
 class Records:
     """What one run of one day left: its kind (archive or production), sources, the archive and passage corpus it ran
-    on, its list, the draft record (None when the night made none) and its research runs by id (None when missing)."""
+    on, its list, the draft record (None when the night made none), its research runs by id (None when missing) and
+    the publishers its research was not to read."""
     kind: str
     day: date
     sources: set
@@ -52,6 +53,7 @@ class Records:
     listing: dict | None
     draft: dict | None
     runs: dict
+    withheld: frozenset = frozenset()
 
 
 class Proved(Exception):

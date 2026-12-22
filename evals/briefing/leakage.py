@@ -17,6 +17,11 @@ the briefing does not mention it, since an archived notice can carry its report'
 
 The calls of a research run that left no record cannot be checked, nor can a figure with no first-seen time (an
 outlook cell or a move, which the replay does not build): they are listed as unrecorded, neither leaks nor clean.
+
+outside_sources checks one more rule, apart from leaks: a run's research reads only its own sources. Every reranker
+candidate and shown passage is traced to its publisher through the archive (document_metadata); one from a publisher
+that is not a source of the run is an input from outside the run's sources. For the production run such an input
+means its figures are not valid for the production group.
 """
 
 from contextlib import closing
@@ -53,6 +58,29 @@ def leaks(records, corrections):
                 if contains(plain, compared_quote(correction["quote"])):
                     found.append({"call": call, "what": "later correction", "item": correction["entry"],
                                   "why": [f"the text of the correction of {correction['corrected_on']} is in its input"]})
+    return found, unrecorded
+
+
+def outside_sources(records):
+    """(inputs from outside the run's sources, unrecorded) for one run of one day: each reranker candidate or passage
+    shown to its research whose publisher is not a source of the run."""
+    found, unrecorded = [], []
+    with closing(sqlite3.connect(f"file:{records.archive}?mode=ro", uri=True)) as db:
+        for found_run in (records.draft or {}).get("research") or []:
+            run = records.runs.get(found_run.get("run_id"))
+            if run is None:
+                unrecorded.append(f"research run {found_run.get('run_id') or found_run['pick']}")
+                continue
+            candidates = [ref for search in (run.searches or {}).values() for ref in search.get("candidate_refs", [])]
+            shown = [ref for ref in run.passages() if not is_figure_ref(ref)]
+            for call, read in ((f"reranker {run.run_id}", candidates), (f"research {run.run_id}", shown)):
+                for snapshot in dict.fromkeys(ref_snapshots(read)):
+                    row = db.execute("SELECT source_id FROM document_metadata WHERE snapshot_id = ?",
+                                     (snapshot,)).fetchone()
+                    if row is None or not row[0]:
+                        unrecorded.append(f"{call}: snapshot {snapshot} has no publisher in the archive")
+                    elif row[0] not in records.sources:
+                        found.append({"call": call, "item": f"snapshot {snapshot}", "publisher": row[0]})
     return found, unrecorded
 
 

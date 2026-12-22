@@ -1,7 +1,10 @@
 """Run the briefing on a part's test days, as if each were that day, and save everything that scores it.
 
 For each day, two runs: the archive run, offered every archived source, and the production-equivalent run, offered only
-the sources the nightly run collects. Each run replays the day's list (replay.py), makes the briefing with the night's
+the sources the nightly run collects. The production run's research may read no other publisher either: every publisher
+the archive or the passage corpus holds that is not a nightly source is withheld from its searches (run_question's
+`withheld`), and after the run the leakage module checks every reranker candidate and shown passage of its research
+against its sources (leakage.outside_sources). Each run replays the day's list (replay.py), makes the briefing with the night's
 own code (scripts/briefing/night.py: make_briefing) into a store of its own, and is then graded: each entry by the judge
 (judge.py), each miss by its cause (causes.py), every model input by the leakage check (leakage.py), and a quiet day
 by what was called and spent. A list with nothing on it ends the run before any model is called, as the nightly step
@@ -131,6 +134,21 @@ def archive_sources(archive):
     return found
 
 
+def corpus_publishers(corpus):
+    """The publishers whose passages the corpus holds: its releases table when it has one, else its passages."""
+    with closing(sqlite3.connect(f"file:{corpus}?mode=ro", uri=True)) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'releases'").fetchone():
+            rows = db.execute("SELECT DISTINCT source_id FROM releases")
+        else:
+            rows = db.execute("SELECT DISTINCT json_extract(metadata, '$.source_id') FROM passages")
+        return {source for source, in rows if source}
+
+
+def withheld_from(sources, archive, corpus):
+    """The publishers a run's research may not read: every one the archive or corpus holds that is not its source."""
+    return frozenset((archive_sources(archive) | corpus_publishers(corpus)) - set(sources))
+
+
 def read_json(path):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -205,8 +223,9 @@ def quiet_result(day, listing, draft, calls, store):
     return {"test": test, "passed": not problems, "why": "; ".join(problems) or "as required"}
 
 
-def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, folder):
-    """Replay, brief and grade one day for one run kind; returns its record, also saved as day.json."""
+def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, folder, withheld=frozenset()):
+    """Replay, brief and grade one day for one run kind; returns its record, also saved as day.json. `withheld` are
+    the publishers its research may not read (the models were built with them too)."""
     when = date.fromisoformat(day["cutoff"])
     here = Path(folder) / day["cutoff"] / kind
     store = here / "store"
@@ -219,16 +238,18 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
     calls, failed = Counter(), None
     if listing["state"] != "quiet":
         try:
-            make_briefing(listing, archive=archive, store=store, models=counted(models, calls), day=when)
+            make_briefing(listing, archive=archive, store=store, models=counted(models, calls), day=when,
+                          withheld=lambda: withheld)
         except BriefingFailed as error:
             failed = str(error)
     draft = read_json(store / DRAFTS / f"{listing['version']}.json")
     runs = {each["run_id"]: briefing_research.saved_run(store, each["run_id"])
             for each in (draft or {}).get("research") or [] if each.get("run_id")}
-    records = causes.Records(kind, when, sources, Path(archive), corpus, listing, draft, runs)
+    records = causes.Records(kind, when, sources, Path(archive), corpus, listing, draft, runs, withheld)
     items = judging.judge_items(draft)
     entries = [(entry, entry_result(entry, items, judge, nightly)) for entry in day["items"]]
     leaks, unrecorded = leakage.leaks(records, day.get("source_corrections", []))
+    outside, outside_unrecorded = leakage.outside_sources(records)
     result = {"day": day["cutoff"], "run": kind, "quiet_test": day.get("quiet_test"), "failed": failed,
               "state": (draft or {}).get("state", "no draft"),
               "listing": {"state": listing["state"], "documents": len(listing["documents"]),
@@ -239,7 +260,8 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
               "items": judging.checked_items(judge.items(items), items) if items else [],
               "outcomes": outcome_results(day, items, judge, leaks),
               "causes": [cause for entry, graded in entries for cause in entry_causes(entry, graded, records)],
-              "leaks": leaks, "unrecorded": unrecorded,
+              "leaks": leaks, "unrecorded": unrecorded, "withheld": sorted(withheld),
+              "outside_sources": outside, "outside_unrecorded": outside_unrecorded,
               "quiet": quiet_result(day, listing, draft, calls, store)}
     (here / "day.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result
@@ -282,20 +304,24 @@ def configuration(models, judge, nightly, repo):
 def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, model_name, nightly=NIGHTLY):
     """Score one part's days and save the result in a new folder under `out`; returns that folder.
 
-    `models_for(day, kind)` gives the night's models for one run (scripts/briefing/night.py: Models), all named
-    `model_name`; for the production run its research must answer from the nightly sources only; `judge` grades the finished briefing (judge.py)."""
+    `models_for(day, kind, withheld)` gives the night's models for one run (scripts/briefing/night.py: Models), all
+    named `model_name`, with research that reads no publisher in `withheld` (a real one is
+    scripts/briefing/research.assistant(..., withheld=lambda: withheld)): none for the archive run, every publisher
+    outside the nightly sources for the production run. `judge` grades the finished briefing (judge.py)."""
     days, version = load_part(part, folder, model_name=model_name, repo=repo)
     if not days:
         raise Refused(f"the {part} list holds no day")
+    sources = {"archive": archive_sources(archive), "production": set(nightly)}
+    withheld = {"archive": frozenset(), "production": withheld_from(nightly, archive, corpus)}
     # Every run's models are made and named before anything runs, so a wrong model is refused before any call.
-    runs = [(day, kind, models_for(date.fromisoformat(day["cutoff"]), kind)) for day in days for kind in RUN_KINDS]
+    runs = [(day, kind, models_for(date.fromisoformat(day["cutoff"]), kind, withheld[kind]))
+            for day in days for kind in RUN_KINDS]
     if wrong := sorted({models.name for _, _, models in runs} - {model_name}):
         raise Refused(f"a run was given {', '.join(wrong)}, not {model_name}")
     models = runs[0][2]
     result, earlier = new_result(out, part)
-    sources = {"archive": archive_sources(archive), "production": set(nightly)}
     results = [run_day(day, kind, sources[kind], archive=archive, corpus=corpus, models=each, judge=judge,
-                       nightly=nightly, folder=result / "days") for day, kind, each in runs]
+                       nightly=nightly, folder=result / "days", withheld=withheld[kind]) for day, kind, each in runs]
     scores = scoring.part_scores(part, days, results, nightly)
     response_models = sorted({name for each in results for name in each["response_models"]})
     manifest = {
@@ -307,6 +333,7 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
         "response_models": {"research": response_models or "not recorded", "picking": NOT_RECORDED,
                             "writing": NOT_RECORDED, "checking": NOT_RECORDED},
         "archive_sources": sorted(sources["archive"]),
+        "withheld": {kind: sorted(withheld[kind]) for kind in RUN_KINDS},
         "costs": {kind: scores["runs"][kind]["cost"] for kind in RUN_KINDS},
         "outputs": {"days": "days/<day>/<run>/ (list.json, store/ with drafts, runs and spend, day.json)",
                     "scores": "scores.json", "report": "report.md"},

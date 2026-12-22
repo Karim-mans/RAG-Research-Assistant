@@ -56,21 +56,26 @@ def new_corpus(path):
     return Path(path)
 
 
-def add_passages(corpus, snapshot_id, document_id, texts, published_on=None):
+def add_passages(corpus, snapshot_id, document_id, texts, published_on=None, source=None):
+    """A document's passages; `source` is its publisher, as the corpus's metadata names it (source_id)."""
     with closing(sqlite3.connect(corpus)) as db, db:
         for number, text in enumerate(texts, 1):
             db.execute("INSERT INTO passages (id, text, snapshot_id, metadata) VALUES (?, ?, ?, ?)",
                        (f"{document_id}:{snapshot_id}:h:{number}", text, snapshot_id,
-                        json.dumps({"published_on": published_on})))
+                        json.dumps({"published_on": published_on, "source_id": source})))
+
+
+def passage(corpus, ref):
+    """(text, publisher) of a passage of the corpus by its ref (P<snapshot>.<position>); ("", None) when absent."""
+    snapshot, _, position = ref.removeprefix("P").partition(".")
+    with closing(sqlite3.connect(corpus)) as db:
+        row = db.execute("SELECT text, metadata FROM passages WHERE snapshot_id = ? AND id LIKE ?",
+                         (int(snapshot), f"%:{position}")).fetchone()
+    return (row[0], json.loads(row[1]).get("source_id")) if row else ("", None)
 
 
 def passage_text(corpus, ref):
-    """The text of a passage of the corpus by its ref (P<snapshot>.<position>)."""
-    snapshot, _, position = ref.removeprefix("P").partition(".")
-    with closing(sqlite3.connect(corpus)) as db:
-        row = db.execute("SELECT text FROM passages WHERE snapshot_id = ? AND id LIKE ?",
-                         (int(snapshot), f"%:{position}")).fetchone()
-    return row[0] if row else ""
+    return passage(corpus, ref)[0]
 
 
 # Fake models: scripted, free, and recording nothing but what the night records itself
@@ -90,17 +95,22 @@ class Picker:
 
 class Research:
     """The Research Assistant's saved run for each scripted question: the passages it was shown (and the candidates
-    sent to the reranker), the claims it drafted and the claims the quote check kept."""
+    sent to the reranker), the claims it drafted and the claims the quote check kept. Like run_question, it reads no
+    passage of a `withheld` publisher: such passages are neither candidates nor shown."""
 
-    def __init__(self, corpus, answers):
-        self.corpus, self.answers = corpus, answers
+    def __init__(self, corpus, answers, withheld=frozenset()):
+        self.corpus, self.answers, self.withheld = corpus, answers, frozenset(withheld)
+
+    def readable(self, refs):
+        return [ref for ref in refs if passage(self.corpus, ref)[1] not in self.withheld]
 
     def __call__(self, question, **options):
         script = self.answers.get(question, {})
-        shown = list(script.get("shown", []))
-        kept = [{"statement": s, "citations": [{"ref": ref, "quote": q}]} for s, ref, q in script.get("claims", [])]
+        shown = self.readable(script.get("shown", []))
+        claims = [claim for claim in script.get("claims", []) if claim[1] in shown]  # only what it was shown
+        kept = [{"statement": s, "citations": [{"ref": ref, "quote": q}]} for s, ref, q in claims]
         drafted = [{"statement": s, "ref": ref, "quote": q}
-                   for s, ref, q in script.get("claims", []) + script.get("removed", [])]
+                   for s, ref, q in claims + [claim for claim in script.get("removed", []) if claim[1] in shown]]
         sources = {ref: {"snapshot_id": int(ref[1:].partition(".")[0]), "title": "", "date": "", "locator": ref,
                          "url": ""} for ref in shown}
         return SavedRun(
@@ -109,7 +119,7 @@ class Research:
             outcome="cited_answer" if kept else "insufficient_evidence",
             cited={"claims": kept, "sources": sources} if kept else None,
             context=[f"[{ref}] " + json.dumps({"text": passage_text(self.corpus, ref)}) for ref in shown],
-            searches={"search-1": {"candidate_refs": shown + list(script.get("candidates", []))}},
+            searches={"search-1": {"candidate_refs": shown + self.readable(script.get("candidates", []))}},
             tool_calls=[{"name": "finish_answer", "args": {"claims": drafted}}], as_of=options.get("as_of"),
             cutoff=options["filters"].published_through if options.get("filters") else None)
 
@@ -152,9 +162,10 @@ class Repairer(Checker):
                                          if not any(word in s["text"] for word in self.flagged)]})
 
 
-def fake_models(corpus, *, questions, answers, leave_out=(), flagged=(), name="fake-model"):
+def fake_models(corpus, *, questions, answers, leave_out=(), flagged=(), name="fake-model", withheld=frozenset()):
     checker = Checker(flagged)
-    return Models(name, Picker(questions), Writer(leave_out), Research(corpus, answers), checker, Repairer(flagged))
+    return Models(name, Picker(questions), Writer(leave_out), Research(corpus, answers, withheld), checker,
+                  Repairer(flagged))
 
 
 class ScriptedJudge:
@@ -232,7 +243,7 @@ def build_archive(folder):
     for snapshot, source, document, published, collected, paragraphs, more in copies:
         save_copy(archive, snapshot, source, document, published, collected, paragraphs, **more)
         if snapshot != 4:  # the refinery article was archived, but never made searchable
-            add_passages(corpus, snapshot, document, paragraphs, published)
+            add_passages(corpus, snapshot, document, paragraphs, published, source)
     save_value(archive, "NGHHUUS", "2026-06-15", 3.12, f"{NEWS}T12:00:00+00:00")
     save_value(archive, "NGHHUUS", "2026-06-16", 3.05, "2026-11-19T12:00:00+00:00")  # first seen months later
     return archive, corpus
@@ -279,14 +290,15 @@ def invented_days():
 def research_answers():
     """What each question's research was shown and kept. The CPI answer was also shown the later corrected copy's
     correction (a leak, whatever the briefing says), and the quote check removed its second claim; the Fed answer was
-    shown storage passages instead of the Fed's statement."""
+    shown storage passages instead of the Fed's statement, and its search also found the German solar article, which
+    the production run's research may not read (CLEW is no nightly source), so only the archive run's reranker gets it."""
     return {
         QUESTIONS["snapshot-2"]: {"shown": ["P2.1", "P2.2", "P12.3"],
                                   "claims": [("UK consumer prices rose by 3.5% in the 12 months to May, driven by "
                                               "energy.", "P2.1", "rose by 3.5% in the 12 months to May 2026")],
                                   "removed": [("It was the highest rate since 2024.", "P2.2",
                                                "the highest rate since February 2024")]},
-        QUESTIONS["snapshot-6"]: {"shown": ["P1.1", "P1.2"], "candidates": ["P6.1"]},
+        QUESTIONS["snapshot-6"]: {"shown": ["P1.1", "P1.2"], "candidates": ["P6.1", "P3.1"]},
         QUESTIONS["snapshot-1"]: {"shown": ["P1.1"], "claims": [("Stocks fell.", "P1.1", "fell by 98 billion")]},
         QUESTIONS["snapshot-3"]: {"shown": ["P3.1"],
                                   "claims": [("Germany's solar auction drew bids for twice the capacity on offer.",
@@ -309,7 +321,7 @@ def build_world(folder):
     judge = ScriptedJudge(unsupported=["driven by"], outcomes={"uk-cpi-may": [("3.4%", 1), ("overstated", 2),
                                                                               ("3.5%", 0)]})
 
-    def models_for(day, kind):
-        return fake_models(corpus, questions=QUESTIONS, answers=research_answers())
+    def models_for(day, kind, withheld):
+        return fake_models(corpus, questions=QUESTIONS, answers=research_answers(), withheld=withheld)
     return {"days": days, "archive": archive, "corpus": corpus, "models_for": models_for, "judge": judge,
             "model_name": "fake-model"}

@@ -40,6 +40,10 @@ RULES = {
     "source_coverage": "Nightly source coverage is the required entries whose evidence the nightly sources held, out "
                        "of all required entries. Below the minimum, publication is blocked as a source gap; it is "
                        "never a failure of the briefing and never changes its recall.",
+    "outside_sources": "The production run's research may read only the nightly sources. Every reranker candidate "
+                       "and shown passage from another publisher is counted as an input from outside the run's "
+                       "sources; when any exists, that run's figures are not valid for the production group. A "
+                       "research run that left no record is unrecorded, neither clean nor outside.",
     "causes": "Every missed required entry and every missed fact of a covered entry gets one cause, worked out by "
               "code (evals/briefing/causes.py). Unknown is always shown.",
     "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
@@ -107,6 +111,7 @@ def run_scores(kind, results):
     causes = Counter(cause["cause"] for result in results for cause in result["causes"])
     steps = Counter(f"{cause['cause']}: {cause['step']}" for result in results for cause in result["causes"])
     spend = [{"day": result["day"], "dollars": result["spend"]} for result in results]
+    outside = [{**each, "day": result["day"]} for result in results for each in result.get("outside_sources", [])]
     return {
         "recall": {"own": {"group": own, **recall(rows, own), "day_average": day_average(rows, own)},
                    "overall": {"group": "overall", **recall(rows, "overall"),
@@ -131,6 +136,10 @@ def run_scores(kind, results):
                   "inputs": leaks,
                   "unrecorded": [f"{result['day']}: {each}" for result in results for each in result["unrecorded"]]},
         "outcomes": outcomes,
+        "outside_sources": {"inputs": outside, "days": sorted({each["day"] for each in outside}),
+                            "unrecorded": [f"{result['day']}: {each}" for result in results
+                                           for each in result.get("outside_unrecorded", [])],
+                            "valid": not outside},
         "causes": {cause: causes.get(cause, 0) for cause in CAUSES},
         "cause_steps": dict(sorted(steps.items())),
         "quiet": [{"day": result["day"], **result["quiet"]} for result in results if result["quiet_test"]],

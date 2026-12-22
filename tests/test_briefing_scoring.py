@@ -374,6 +374,25 @@ class LeakageTests(unittest.TestCase):
         self.runs = {"run-1": None}
         self.assertEqual(self.leaks(), ([], ["research run run-1"]))
 
+    def outside(self, sources=("eia_news",)):
+        return leakage.outside_sources(causes.Records("production", DAY, set(sources), self.archive, self.corpus,
+                                                      self.listing, self.draft, self.runs))
+
+    def test_research_that_read_only_the_runs_sources_has_nothing_from_outside(self):
+        self.assertEqual(self.outside(), ([], []))
+
+    def test_a_candidate_or_passage_of_another_publisher_is_an_input_from_outside_the_runs_sources(self):
+        save_copy(self.archive, 6, "clew", "clew:6", "2026-06-01", "2026-06-01T08:00:00+00:00", ["Older."])
+        self.runs["run-1"].searches = {"s1": {"candidate_refs": ["P1.1", "P6.1"]}}
+        self.assertEqual(self.outside(), ([{"call": "reranker run-1", "item": "snapshot 6", "publisher": "clew"}], []))
+        self.assertEqual(self.outside(sources=("eia_news", "clew")), ([], []))
+
+    def test_research_without_a_record_or_a_snapshot_the_archive_cannot_place_is_unrecorded(self):
+        self.runs["run-1"].context.append("[P8.1] " + json.dumps({"text": "Where from?"}))
+        self.assertEqual(self.outside(), ([], ["research run-1: snapshot 8 has no publisher in the archive"]))
+        self.runs = {"run-1": None}
+        self.assertEqual(self.outside(), ([], ["research run run-1"]))
+
 
 STORY = f"In the week ending June 12, {QUOTE}, {OTHER}."
 
@@ -402,6 +421,9 @@ class RunnerTests(unittest.TestCase):
         add_passages(self.corpus, 1, "eia_news:1", [STORY])
         save_copy(self.archive, 2, "eia_news", "eia_news:2", "2026-06-17", "2026-06-17T20:00:00+00:00", ["Minor."])
         add_passages(self.corpus, 2, "eia_news:2", ["Minor."])
+        # An older article of a publisher the nightly run does not collect: only the archive run may read it.
+        save_copy(self.archive, 9, "clew", "clew:9", "2026-06-10", "2026-06-10T20:00:00+00:00", ["Background."])
+        add_passages(self.corpus, 9, "clew:9", ["Background."], source="clew")
         self.news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.", "items": [an_entry()]}
         self.write_days([self.news, {"cutoff": "2026-06-17", "kinds": ["quiet"], "why": "Little.", "items": [],
                                      "quiet_test": "restraint"},
@@ -417,10 +439,11 @@ class RunnerTests(unittest.TestCase):
             (self.days / f"{part}.json").write_text(json.dumps({"part": part, "days": days}))
         record_version("Invented days", folder=self.days)
 
-    def models(self, day, kind):
+    def models(self, day, kind, withheld, honour=True):
         models = fake_models(self.corpus, questions={"snapshot-1": "Why did storage fall?"}, answers={
-            "Why did storage fall?": {"shown": ["P1.1"], "claims": [(f"Stocks: {QUOTE}.", "P1.1", QUOTE)]}})
-        self.made.append(models)
+            "Why did storage fall?": {"shown": ["P1.1", "P9.1"], "claims": [(f"Stocks: {QUOTE}.", "P1.1", QUOTE)]}},
+            withheld=withheld if honour else frozenset())
+        self.made.append((kind, withheld))
         return models
 
     def score(self, part="development", **changed):
@@ -454,6 +477,28 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual((run["facts"]["covered"], run["facts"]["of"]), (1, 2))
         self.assertEqual(run["causes"]["generation failure"], 1)
         self.assertEqual(run["recall"]["own"]["share"], 1.0)
+
+    def test_the_production_runs_research_reads_only_the_nightly_sources(self):
+        result = self.score()
+        self.assertEqual(sorted({tuple(sorted(withheld)) for kind, withheld in self.made if kind == "production"}),
+                         [("clew",)])
+        self.assertEqual({withheld for kind, withheld in self.made if kind == "archive"}, {frozenset()})
+        day = json.loads((result / "days/2026-06-16/production/day.json").read_text())
+        self.assertEqual((day["withheld"], day["outside_sources"]), (["clew"], []))
+        archive_day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
+        self.assertEqual((archive_day["withheld"], archive_day["outside_sources"]), ([], []))  # clew is its source
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual(manifest["withheld"], {"archive": [], "production": ["clew"]})
+        self.assertTrue(self.scores(result)["runs"]["production"]["outside_sources"]["valid"])
+
+    def test_a_production_run_whose_research_read_another_publisher_is_not_valid(self):
+        result = self.score(models_for=lambda day, kind, withheld: self.models(day, kind, withheld, honour=False))
+        day = json.loads((result / "days/2026-06-16/production/day.json").read_text())
+        self.assertEqual(sorted((each["call"].split()[0], each["item"], each["publisher"]) for each in day["outside_sources"]),
+                         [("reranker", "snapshot 9", "clew"), ("research", "snapshot 9", "clew")])
+        outside = self.scores(result)["runs"]["production"]["outside_sources"]
+        self.assertEqual((len(outside["inputs"]), outside["valid"], outside["days"]), (2, False, ["2026-06-16"]))
+        self.assertIn("NOT valid for the production group", (result / "report.md").read_text())
 
     def test_quiet_days_restraint_may_pick_and_empty_calls_and_spends_nothing(self):
         quiet = {each["day"]: each for each in self.scores(self.score())["runs"]["archive"]["quiet"]}
@@ -491,8 +536,8 @@ class RunnerTests(unittest.TestCase):
                 self.score()
 
     def test_a_run_given_another_model_is_refused_before_any_day_runs(self):
-        def models_for(day, kind):
-            models = self.models(day, kind)
+        def models_for(day, kind, withheld):
+            models = self.models(day, kind, withheld)
             return replace(models, name="other") if day.isoformat() == "2026-06-18" else models
         with self.assertRaisesRegex(Refused, "other"):
             self.score(models_for=models_for)

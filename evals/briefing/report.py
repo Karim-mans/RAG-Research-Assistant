@@ -38,13 +38,13 @@ def report(scores, manifest):
         lines.append("Source gap: publication is blocked until generally useful sources are added. This is not a "
                      "failure of the briefing and does not change its recall.")
     for kind, run in scores["runs"].items():
-        lines += ["", f"## {RUN_NAMES[kind]}", ""] + run_lines(run)
+        lines += ["", f"## {RUN_NAMES[kind]}", ""] + run_lines(run, production=kind == "production")
     lines += ["", "## Replay limitations", ""]
     lines += [f"- {name}: {why}" for name, why in manifest["replay_limitations"].items()]
     return "\n".join(lines) + "\n"
 
 
-def run_lines(run):
+def run_lines(run, production=False):
     own, overall = run["recall"]["own"], run["recall"]["overall"]
     facts, items = run["facts"], run["items"]
     lines = [
@@ -70,6 +70,13 @@ def run_lines(run):
         + listed([f"{leak['day']} {leak['call']}: {leak['what']} {leak['item']}" for leak in run["leaks"]["inputs"]])
         + f"; unrecorded inputs: {len(run['leaks']['unrecorded'])}" + listed(run["leaks"]["unrecorded"]) + ".",
     ]
+    outside = run["outside_sources"]
+    lines.append(f"- Inputs from outside the run's sources: {len(outside['inputs'])}" + listed(
+        [f"{each['day']} {each['call']}: {each['item']} ({each['publisher']})" for each in outside["inputs"]])
+        + f"; unrecorded: {len(outside['unrecorded'])}" + listed(outside["unrecorded"]) + ".")
+    if not outside["valid"] and production:
+        lines.append(f"- These figures are NOT valid for the production group: its research read publishers the "
+                     f"nightly run does not collect ({', '.join(outside['days'])}).")
     for outcome in run["outcomes"]:
         lines.append(f"  - {outcome['day']} {outcome['kind']} on {outcome['entry']}: {outcome['grade']} (the briefing "
                      f"matches response {outcome['response']}, graded {outcome['judged']}"
