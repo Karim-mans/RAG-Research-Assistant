@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
+from functools import cache
 from http.client import IncompleteRead
 from pathlib import Path
 import sqlite3
@@ -10,22 +11,50 @@ import time
 from collections.abc import Callable
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import BaseHandler, Request, build_opener
 
 from lxml import html
 
+from scripts.ingestion.refusals import explain
 from scripts.ingestion.storage import store_article, store_asset
 from scripts.sources.registry import sources as registry_sources
 
 
+NAME = "MacroEnergyResearchAssistant/0.1"
+# EIA refuses the plain name with 403 and accepts it with a link to who is asking (seen 2026-12-22).
+LINKED_NAME = f"{NAME} (+https://github.com/Karim-mans/RAG-Research-Assistant)"
+
+
+class _Named(BaseHandler):
+    """Gives each request this project's name, by the host it goes to, so also each step of a redirect."""
+
+    def http_request(self, request):
+        host = urlsplit(request.full_url).hostname or ""
+        eia = host == "eia.gov" or host.endswith(".eia.gov")
+        request.add_unredirected_header("User-Agent", LINKED_NAME if eia else NAME)
+        return request
+
+    https_request = http_request
+
+
+@cache
+def _opener():  # made at the first request and kept, as urllib keeps its own
+    return build_opener(_Named)
+
+
+def urlopen(url, timeout):
+    return _opener().open(url, timeout=timeout)
+
+
 def fetch(url):
-    request = Request(url, headers={"User-Agent": "MacroEnergyResearchAssistant/0.1"})
+    request = Request(url)
     for attempt in range(4):
         try:
             with urlopen(request, timeout=35) as response:
                 return response.read()
         except HTTPError as error:
             if error.code not in {408, 429, 500, 502, 503, 504} or attempt == 3:
+                explain(error, url)
                 raise
             retry = error.headers.get("Retry-After")
             delay = 2 ** attempt
