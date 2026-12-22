@@ -246,12 +246,15 @@ publisher's own opening words, up to 500 characters. EIA's articles also have su
 the rules do not use them.
 
 - **Topics** come from the title, and from the opening words only when the title names none. Every edition of the
-  Short-Term Energy Outlook has all four, and the price cap has gas and electricity.
+  Short-Term Energy Outlook has all four, and the price cap has gas and electricity. An item about wind, sun, water or another renewable source is renewables, and also electricity only when it names electricity in its own right: nuclear power, coal-, gas- or oil-fired power, the grid or transmission lines:
+  "Solar generation passed coal" is renewables only, "Nuclear and hydropower output rose" both. Nuclear and coal- or
+  gas-fired power are electricity, Great British Energy is renewables (its nuclear arm electricity), and nuclear fusion and electric or hybrid cars are no topic.
 - **Region** is that of the place named first, in the title or else in the opening words; another country, several or the world
   is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.
 
-**They are off.** `SHOW_LABELS` in that module stays `False` until the rules have passed a check against 50 items labelled by hand
-([how](evaluation.md#check-the-news-labels)). While it is off, `news.json` and every page are as described above. Once on, from the next
+**They are off.** `SHOW_LABELS` in that module stays `False` until the rules have passed a check against items labelled by hand
+([how](evaluation.md#check-the-news-labels)): the first 50 passed on oil, gas and region, and the rules for electricity and
+renewables were corrected and wait for a recheck of 20. While it is off, `news.json` and every page are as described above. Once on, from the next
 nightly run:
 
 - the file has `"labels": true`, and every item has `topics` and `region`. The format stays `news/1`, and the pages still read a
