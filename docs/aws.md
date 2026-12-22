@@ -216,6 +216,7 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 - **Stopping a run.** `sudo systemctl stop daily-run` on the server, or the run's own limit of 4 hours, ends its container first (within about 20 seconds), then emails you and starts the site again.
 - **No down email for the nightly stop.** While the run is going, and until the API is back, the heartbeat checks that the home page and one data file are served. The `SiteDown` alarm stays quiet if they are, and goes off if the web server dies in the night. A run that fails sends its own email. If the API does not come back after the run, the pause ends, the parts that need it show an error, and the alarm goes off.
 - **Deploys wait for the run.** A deploy, `bundle`, `restart` or rollback during the run is refused and changes nothing (the server answers with status 75); run it again once the run has ended and the site is back. A run that would start while a deploy is starting the site is skipped and emails you.
+- **EIA's weekly petroleum and gas storage reports are left out of the nightly run** until a dry run has checked their collector against the real pages and their first collection is approved ([what to run](ingestion.md#collect-eias-weekly-reports)). The Sources page already lists them, with no release yet.
 - **BLS is left out of the nightly run** (paused by Karim, 2026-12-15) until its first real collection is approved. Its collector reads the monthly price indexes again, from BLS's data API, but no release text ([why](ingestion.md#collect-us-consumer-prices)). `PAUSED_SOURCES` in `scripts/daily/run.py` lists it. The archive keeps the CPI releases it has.
 - **The UK energy department's announcements are left out too**, until their first collection is approved ([what it would take](ingestion.md#collect-uk-energy-department-announcements)). The Sources page already lists the department, with no release yet. Until then a search of it, by the Research Assistant or over MCP, says that the index holds nothing from it and names the publishers that can be searched.
 - **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. To bring an archive back (not during a run), put a day's copy in place on the server, then restart the site from the Mac with `deploy/aws/site.sh restart`:
@@ -257,6 +258,8 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 
 ## News-attention trial
 
+Switched off on 2026-12-21 after one night, all refused; the meter uses GDELT's daily files instead ([why](news-attention.md)). The commands below stay for the record.
+
 For seven nights the server can ask GDELT, a free project that counts the world's news, how many articles mentioned oil. It decides whether GDELT is reliable enough to use ([what is asked and what is known so far](news-attention.md)). It runs at 01:30 UTC in a small container of its own, beside the running site: it holds no keys, reads no archive, costs nothing, and visitors see nothing of it. It ends before the 03:00 backup and the daily ingestion.
 
 ```bash
@@ -264,6 +267,16 @@ deploy/aws/site.sh news-trial plan
 ```
 
 This shows the request a night would send, without sending it. `news-trial-on` starts the trial, `news-trial report` shows what each night got and, after the seventh, whether it passed (six usable nights of seven), and `news-trial-off` switches it off. A night the server was down is not counted: the trial runs until it has asked on seven nights. It then stops asking by itself. A replaced server does not keep the switch.
+
+## Weekly news history
+
+The nightly run can read GDELT's daily news files for the weekly news history ([design and limits](news-attention.md#the-weekly-history)). It is off until you switch it on, and only Karim's yes starts it:
+
+```bash
+deploy/aws/site.sh news-on
+```
+
+`news-off` stops it; the history stays in `/data/index/news-attention.json`, beside the bundles, and nothing of it is shown to visitors. When on, each run reads at most 10 files of about 15 to 44 MB, one at a time, deleting each once it is counted (about 180 MB a week), with five seconds between requests. It reads the last complete week, Monday to Sunday, and retries days of the three weeks before that could not be read. It reads Brent and Henry Hub prices from the archive without writing to it. Whatever goes wrong is a notice in the step's detail, never a failed or partial run. The API is stopped during the run, so the step's memory (under 50 MB for the largest file on the Mac) does not compete with the site. A replaced server keeps the setting (it is a parameter), but not the history file.
 
 ## Going public
 

@@ -24,6 +24,8 @@ FAKE_AWS = LOGGER + r'''
 [ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/eia-api-key"* ]] && { cat "$FAKE/eia-key" 2>/dev/null || echo; }
 [ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/daily-explanations"* ]] \
   && { cat "$FAKE/explanations" 2>/dev/null || echo off; }
+[ "$1 $2" = "ssm get-parameters" ] && [[ "$*" == *"/rag/daily-news-attention"* ]] \
+  && { cat "$FAKE/news-attention" 2>/dev/null || echo off; }
 exit 0
 '''
 # `docker compose run` is the run itself: it exits with $FAKE/run-status and, if $FAKE/takes-backup exists, leaves
@@ -136,6 +138,13 @@ class DailyScriptTests(ServerScripts):
         (self.fake / "explanations").write_text("on\n")
         self.run_daily(0)
         self.assertIn("RAG_DAILY_EXPLANATIONS=on", (self.fake / "run-arguments").read_text())
+
+    def test_the_news_attention_switch_reaches_the_run_and_is_off_until_set(self):
+        self.run_daily(0)
+        self.assertIn("RAG_DAILY_NEWS_ATTENTION=off", (self.fake / "run-arguments").read_text())
+        (self.fake / "news-attention").write_text("on\n")
+        self.run_daily(0)
+        self.assertIn("RAG_DAILY_NEWS_ATTENTION=on", (self.fake / "run-arguments").read_text())
 
     def test_growth_past_the_limits_is_allowed_only_when_the_run_by_hand_says_so(self):
         self.run_daily(0)

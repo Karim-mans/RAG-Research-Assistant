@@ -43,11 +43,13 @@ from scripts.deploy.bundle import served_index
 from scripts.deploy.publish import FORECASTS
 from scripts.forecasts.investigation import KINDS, Change, NotInvestigable, prepare
 from scripts.gateway import metering
+from scripts.monitoring import ModelCalls
 from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.agent import agent as investigator
 from scripts.rag_assistant.research_agent.agent import graph as research_graph
 from scripts.rag_assistant.research_agent.runner import local_collection, run_question
 from scripts.rag_assistant.research_agent.utils.question_checks import feedback_refusal, over_length
+from scripts.rag_assistant.research_agent.utils.run_figures import calls_cost
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import PUBLIC, named_index
 from scripts.retrieval.reader import Reader
@@ -654,6 +656,21 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def run_feedback(feedback_id, who, ask_id, run, reason, channel, reading):
         """`reading` is what the investigation and its retry may not read: both stop if that grows."""
         run_id = run.run_id
+        # Every paid call of the feedback, for the day's spend: the investigator's, then the retry's, failed or not.
+        calls, services = [], []
+
+        def ask(*args, **options):
+            try:
+                saved = answer(*args, collection=collection(), callbacks=handlers[:1], withheld=reading, **options)
+            except Exception as error:
+                if usage := getattr(error, "usage", None):
+                    calls.extend(usage.calls)
+                    services.extend(usage.service_calls)
+                raise
+            calls.extend(saved.model_call_log or [])
+            services.extend(saved.service_call_log or [])
+            return saved
+
         try:
             # The graph's investigate and retry steps, reading and saving runs in this store. No judge grades the
             # retry (empty limits): the page shows the retry's verified answer as it is. One progress handler
@@ -664,9 +681,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                 # A retry of a clarified question answers with the visitor's reply too.
                 # (A skipped one needs nothing: a retry, having a hint, never asks a clarifying question.)
                 with_reply = {"detail": run.detail_reply} if run.detail_reply else {}
-                ask = partial(answer, collection=collection(), callbacks=handlers[:1], withheld=reading, **with_reply)
-                workflow = pipeline(research_graph, investigator, index.without(reading.publishers), runs=store,
-                                    limits={}, ask=ask)
+                workflow = pipeline(research_graph, investigator.with_config(callbacks=[ModelCalls(calls)]),
+                                    index.without(reading.publishers), runs=store, limits={},
+                                    ask=partial(ask, **with_reply))
                 # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
                 with tracing_context(enabled=False, parent=False):
                     result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": handlers})
@@ -681,13 +698,15 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
             # A retry consumes the investigation; the graph keeps it with the first attempt.
             investigation = result.get("investigation") or (result.get("first_attempt") or {}).get("investigation")
             store.finish_feedback(feedback_id, outcome, investigation, retry_id)
-            event_store.record_feedback(who, ask_id, run, reason, investigation, outcome, retry_run_id)
+            event_store.record_feedback(who, ask_id, run, reason, investigation, outcome, retry_run_id,
+                                        calls_cost(calls, services))
         except Exception as error:
             logger.error("Feedback %s on run %s failed: %s", feedback_id, run_id, traceback_without_message(error))
             # The stored error starts with the kind, as a run's does.
             kind = "taken_off: " if isinstance(error, TakenOff) else ""
             store.fail_feedback(feedback_id, f"{kind}{type(error).__name__}: {error}")
-            event_store.record_feedback(who, ask_id, run, reason, None, "failed")
+            event_store.record_feedback(who, ask_id, run, reason, None, "failed",
+                                        spent=calls_cost(calls, services))
         finally:
             channel.close()
             feedback_channels.pop(feedback_id, None)

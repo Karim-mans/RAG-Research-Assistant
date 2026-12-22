@@ -22,6 +22,9 @@
 #   deploy/aws/site.sh explanations-on let the nightly run prepare the Latest changes cards' explanations (paid, at
 #                                      most $0.25 per outlook edition); off until this is run
 #   deploy/aws/site.sh explanations-off stop preparing them; the rest of the nightly run is unchanged
+#   deploy/aws/site.sh news-on         let the nightly run read GDELT's daily files for the weekly news history (free,
+#                                      at most 10 files a night, nothing shown to visitors); off until this is run
+#   deploy/aws/site.sh news-off        stop reading them; the history file stays on the server
 #   deploy/aws/site.sh headlines on|off|status [ID...]
 #                                      have the next nightly run read another outlet's headlines for the topic pages, take
 #                                      them down at once, or list the outlets with their IDs. None is on to begin with
@@ -410,6 +413,11 @@ explanations() {  # explanations on|off: read by the next nightly run (deploy/aw
   echo "Prepared explanations are $1 from the next nightly run."
 }
 
+news_attention() {  # news_attention on|off: read by the next nightly run (deploy/aws/server/daily.sh)
+  printf %s "$1" | put_parameter daily-news-attention String
+  echo "The weekly news history is $1 from the next nightly run."
+}
+
 series() {  # series off|on|status [ID...]: see deploy/aws/server/series.sh
   [[ "${1:-}" =~ ^(off|on|status)$ ]] || { echo "Usage: site.sh series off|on|status [ID...]" >&2; exit 2; }
   [[ "$*" =~ ^[A-Za-z0-9_\ ]+$ ]] || { echo "A series ID has only letters, digits and underscores." >&2; exit 2; }
@@ -454,5 +462,7 @@ case "${1:-}" in
   news-trial-off) load_outputs; news_trial_off ;;
   explanations-on) load_outputs; explanations on ;;
   explanations-off) load_outputs; explanations off ;;
+  news-on) load_outputs; news_attention on ;;
+  news-off) load_outputs; news_attention off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac

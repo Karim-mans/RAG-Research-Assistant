@@ -23,7 +23,7 @@ from tests.test_checked_figures import FIGURES
 from tests.test_cutoff import response
 
 VALUE = "3.8722"
-EIA = frozenset({"eia_news", "eia_steo"})
+EIA = frozenset({"eia_news", "eia_steo", "eia_weekly"})
 PRICE = f"Gas-fired power plants then pay ${VALUE} per MMBtu for electricity generation."
 OFGEM = "Electricity generation costs feed into the price cap."
 
@@ -235,9 +235,9 @@ class ResearchRunTests(OfflineCase):
         self.assertEqual(saved.outcome, "cited_answer")
         self.assertNotIn(VALUE, self.seen() + str(saved.to_row()))
         self.assertIn(OFGEM, self.seen())
-        self.assertIn("eia_news, eia_steo is not available", self.seen())
+        self.assertIn("eia_news, eia_steo, eia_weekly is not available", self.seen())
         self.assertNotIn("eia_steo 2025-03", self.seen())  # nor does the prompt send it to the latest outlook
-        self.assertEqual(saved.to_row()["withheld"], ["eia_news", "eia_steo"])
+        self.assertEqual(saved.to_row()["withheld"], ["eia_news", "eia_steo", "eia_weekly"])
 
     def test_with_every_series_on_the_prompt_and_the_saved_run_are_as_they_were(self):
         rows, prompts = [], []
@@ -274,7 +274,7 @@ class ResearchRunTests(OfflineCase):
                          withheld=self.off_once_the_search_is_done())
         self.assertEqual(saved.outcome, "cited_answer")
         self.assertNotIn(VALUE, self.seen())
-        self.assertEqual(saved.withheld, ["eia_news", "eia_steo"])
+        self.assertEqual(saved.withheld, ["eia_news", "eia_steo", "eia_weekly"])
 
     def test_a_passage_read_before_the_switch_cannot_be_expanded_after_it(self):
         with self.assertRaises(TakenOff):
