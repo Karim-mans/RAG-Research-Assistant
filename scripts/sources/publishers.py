@@ -33,6 +33,11 @@ DESCRIPTIONS = {
 }
 SOURCE_IDS = tuple(PUBLISHERS)
 
+# How a briefing sentence may name the publisher of a checked figure it rests on (scripts/briefing/checking.py), by
+# the figure's source id. Only the figure's own publisher: a name no claim or figure is from still fails the check.
+FIGURE_PUBLISHERS = {"eia_steo": "EIA, the Energy Information Administration, Short-Term Energy Outlook",
+                     "eia_api": "EIA, the Energy Information Administration"}
+
 
 def source_id_help():
     """Field description listing every publisher ID with what it holds."""

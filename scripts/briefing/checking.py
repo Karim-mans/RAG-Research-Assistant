@@ -15,18 +15,27 @@ A failing item is repaired once: one call that sees only the item's sentences, t
 from and the reasons it failed, and rewrites it. The repaired item is checked again by code and by the model, and
 dropped if it still fails. An item is never kept unchecked: one whose check or repair no longer fits in checking's
 share of the night's cap (money.py), whose check or repair call fails, or whose text the screening holds back, is
-dropped; the items checked before it stay.
+dropped; the items checked before it stay. Each failed call is a problem of the night, and a night with no item left
+that lost any to a failed call fails in checking (night.py), so an outage of the checking model never looks like a
+night where nothing passed.
 
-An amount (a number with its unit beside it) must be one of the support's amounts with the same unit, after "to" or
-"from" the same range word, and with the same value or the support's value rounded half up to the decimals the
-sentence shows (never one at an exact half, where rounding rules disagree); cents and pence may give a dollar or pound
-amount. A dated day must be a dated day of the support, and a month with its year one of its months. Words with digits
-("Q3", "CO2") and numbers in words ("doubled", "nine", "first quarter") must appear as written. Where unsure, code
-rejects: a true sentence it cannot match is repaired or dropped, and a wrong number is never let through for it.
+An amount (a number with its unit beside it) must be one of the support's amounts with the same unit and scale; after
+"to" or "from" the same range word; after "by" a change, never an amount the support gives after "to" or "from"
+(but for a rate in percent, which is itself a change); and with the same value or the support's value rounded half
+up to the decimals the sentence shows (never one at an exact half, where rounding rules disagree, and never to zero). Cents and pence may give a dollar or pound amount; Bcf is
+billion cubic feet and kWh kilowatthours. A dated day must be a dated day of the support, a month with its year one of
+its months, and a bare number is never read from a date. A season ("winter 2025-26") is its two years however either
+side writes it. Words with digits ("Q3", "CO2") and numbers, multiples and parts in words ("doubled", "nine",
+"tenfold", "a third", "first quarter") must appear as written. A sentence may name the publisher of a figure it rests
+on (EIA for an outlook cell or a value of EIA's data API), and no other name the support lacks. Where unsure, code
+rejects: a true sentence it cannot match is repaired or dropped.
 
-What code cannot catch: two figures with no unit or the same unit and range word swapped, a figure moved to another
-sentence's claim, or a date named elsewhere in the support. The model is told code checked only presence, and is
-asked about these; its verdicts are not measured here.
+Code checks presence, not meaning, so some wrong numbers pass it and are left to the model: two figures with no unit,
+or the same unit and range word, swapped; a value given to another edition or period than the support's; a level
+written as a change without "by", or where the support gives the level with no "to" or "from" ("down $3.41" where
+$3.41 is the new edition's figure); a figure moved to another sentence's
+claim; a number with no unit taken from another quantity ("3 rigs" from "Table 3"); or a date named elsewhere in the
+support. The model is told code checked only presence, and is asked about these; its verdicts are not measured here.
 
 The checker is the same model as the writer, so it may share the writer's blind spots; the record says so, and its
 verdicts are measured in the paid test on past days, not by these offline checks.
@@ -38,7 +47,9 @@ import re
 
 from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.utils.citations import comparable, contains
+from scripts.sources.publishers import FIGURE_PUBLISHERS
 
+from .money import cap_reached_inside
 from .screening import AS_DATA, answered_list, for_model, model_input
 from .writing import sentence_problem
 
@@ -91,11 +102,13 @@ _NUMBER = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
 # Each unit as it may be written; a sentence's unit must appear in its support in one of these forms. "Per cent" is
 # read as "%" first, so "cents" does not match it.
 _PERCENT = re.compile(r"\bper ?cent\b", re.I)
+# Both texts are read with their units written one way first (units_one_way), as the amount check reads them.
 UNITS = {"%": r"%", "percentage points": r"\bpercentage points?\b", "cents": r"\bcents?\b",
-         "pence": r"\bpence\b|\d ?p\b", "Bcf": r"\bbcf\b", "Tcf": r"\btcf\b", "cubic feet": r"\bcubic f(?:ee|oo)t\b",
-         "cubic metres": r"\bcubic met(?:re|er)s?\b", "MMBtu": r"mmbtu\b", "barrels": r"\bbarrels?\b|\bbbl\b",
-         "b/d": r"\bb/d\b|\bbarrels? (?:a|per) day\b", "gallons": r"\bgallons?\b", "kWh": r"\bkwh\b",
-         "MWh": r"\bmwh\b", "GWh": r"\bgwh\b", "TWh": r"\btwh\b", "kW": r"\bkw\b", "MW": r"\bmw\b", "GW": r"\bgw\b",
+         "pence": r"\bpence\b|\d ?p\b", "cubic feet": r"\bcubic f(?:ee|oo)t\b",
+         "cubic metres": r"\bcubic met(?:re|er)s?\b", "MMBtu": r"mmbtu\b", "barrels": r"\bbarrels?\b(?! (?:a|per) day)|\bbbl\b",
+         "b/d": r"\bb/d\b|\bbarrels? (?:a|per) day\b", "gallons": r"\bgallons?\b",
+         "kWh": r"\bkwh\b", "MWh": r"\bmwh\b", "GWh": r"\bgwh\b", "TWh": r"\btwh\b", "kW": r"\bkw\b",
+         "MW": r"\bmw\b", "GW": r"\bgw\b",
          "tonnes": r"\b(?:tonnes?|tons?)\b", "$": r"\$|\bdollars?\b|\busd\b", "£": r"£|\bpounds?\b|\bgbp\b",
          "€": r"€|\beuros?\b|\beur\b", "thousand": r"\bthousand\b", "million": r"\bmillion\b",
          "billion": r"\bbillion\b", "trillion": r"\btrillion\b"}
@@ -119,12 +132,21 @@ OPENERS = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "in"
            "last", "next", "during", "across", "between", "according", "compared", "demand", "supply", "output",
            "production", "storage", "inventories", "stocks", "imports", "exports", "consumption", "gas", "oil", "power",
            "electricity", "coal", "crude", "natural", "wholesale", "retail", "energy", "inflation", "spot", "futures"}
-# Numbers, multiples and parts of a year in words, which code cannot compare: each must be in the support as written
-# ("one" is left out, as it is more often a pronoun than an amount).
-_WORD_NUMBER = re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|"
+# Numbers, multiples ("tenfold"), parts ("a third") and parts of a year in words, which code cannot compare: each must
+# be in the support as written ("one" alone is left out, as it is more often a pronoun than an amount).
+# Multiples come first, so "two-fold" is read whole, not as "two". "And a half" is no part ("one and a half times").
+_WORD_NUMBER = re.compile(r"\b(?:(?:two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)-?fold|"
+                          r"two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|"
                           r"sixty|seventy|eighty|ninety|hundreds?|dozens?|doubled?|doubling|halved?|halving|tripled?|"
-                          r"trebled?|quadrupled?|twice|threefold|twofold|"
+                          r"trebled?|quadrupled?|quintupled?|twice|"
+                          r"(?<!\band )(?:a|one) (?:quarter|third|half|fifth|tenth)|"
                           r"(?:first|second|third|fourth|final|last) (?:quarter|half))\b", re.I)
+
+
+def word_form(text):
+    """A number word written one way: "one third" as "a third", "two-fold" as "twofold"."""
+    text = re.sub(r"\bone (quarter|third|half|fifth|tenth)\b", r"a \1", text)
+    return re.sub(r"-fold\b", "fold", text)
 
 
 def is_claim(entry):
@@ -138,14 +160,48 @@ def plain(text):
     text = comparable(text)
     text = re.sub(r"\b([A-Z])\.([A-Z])\.(?:([A-Z])\.)?", lambda m: "".join(g or "" for g in m.groups()), text)
     text = re.sub(r"\bmillion British thermal units?\b", "MMBtu", text, flags=re.I)
+    text = _SEASON.sub(season, text)
     return re.sub(r"\b(\d+(?:\.\d+)?)(gw|mw|kw|twh|gwh|mwh|kwh|bcf|tcf|bbl)\b", r"\1 \2", text, flags=re.I)
 
 
-def support_text(rests_on, given):
-    """What a sentence may draw on: the claims' statements and the figures' texts. Not the titles of the documents a
-    claim quotes, though the writer saw them: a figure or name in a title is not a claim, and the check holds a
-    sentence to its claims."""
-    parts = [given[each]["statement"] if is_claim(given[each]) else given[each]["text"] for each in rests_on]
+_WATT_HOURS = {"kilo": "kWh", "mega": "MWh", "giga": "GWh", "tera": "TWh"}
+
+
+def units_one_way(text):
+    """Each unit the amount check treats as one written one way, so the unit and name checks agree with it: Bcf and
+    Tcf as their words ("3,988 Bcf" is "3,988 billion cubic feet"), watt-hours by their symbols ("billion
+    kilowatthours" is "billion kWh")."""
+    text = re.sub(r"\bbcf\b", "billion cubic feet", text, flags=re.I)
+    text = re.sub(r"\btcf\b", "trillion cubic feet", text, flags=re.I)
+    return re.sub(r"\b(kilo|mega|giga|tera)watt-?hours?\b", lambda m: _WATT_HOURS[m[1].lower()], text, flags=re.I)
+
+
+# A season of two years in a row ("2025-26", "2025/26", "2025 to 2026"), written one way with both years whole
+# ("2025-2026") on both sides, so the support may write it differently from the sentence, and a sentence naming one of
+# its years still finds it. Its second year is never read as a month.
+_SEASON = re.compile(r"\b(?P<first>\d{4}) ?(?:-|/| to ) ?(?P<second>\d{4}|\d{2})\b(?!-\d)")
+
+
+def season(match):
+    first, second = int(match["first"]), match["second"]
+    if second != str(first + 1) and second != f"{(first + 1) % 100:02d}":
+        return match.group()
+    return f"{first}-{first + 1}"
+
+
+def support_text(rests_on, given, sources=None):
+    """What a sentence may draw on: the claims' statements, and the figures' texts with their publisher's names
+    (`sources` gives each figure's source id). Not the titles of the documents a claim quotes, though the writer saw
+    them: a figure or name in a title is not a claim, and the check holds a sentence to its claims."""
+    parts = []
+    for each in rests_on:
+        if is_claim(given[each]):
+            parts.append(given[each]["statement"])
+        else:
+            # A figure's text names the data it is (an outlook's STEO cell, a move worked out by code), not always
+            # who published it, so without its publisher "EIA raised its forecast" fails against EIA's own figures.
+            publisher = FIGURE_PUBLISHERS.get((sources or {}).get(each))
+            parts.append(given[each]["text"] + (f" ({publisher})" if publisher else ""))
     return plain(" \n ".join(parts))
 
 
@@ -166,7 +222,9 @@ def has_month(month, support):
 _MONTH_WORD = rf"(?:{'|'.join(MONTHS)}|{'|'.join(ABBREVIATIONS)})\.?"
 _DAY_DATES = (re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b(?:,? (?P<year>\d{{4}})\b)?"),
               re.compile(rf"\b(?P<day>\d{{1,2}})(?:st|nd|rd|th)? (?P<month>{_MONTH_WORD})(?: (?P<year>\d{{4}})\b)?"))
-_ISO_DATE = re.compile(r"\b(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})\b")
+# Only months 01 to 12 are months: a season such as "2025-26" is two years, not month 26.
+_MONTH_NUMBER = r"(?P<month>0[1-9]|1[0-2])"
+_ISO_DATE = re.compile(rf"\b(?P<year>\d{{4}})-{_MONTH_NUMBER}-(?P<day>\d{{2}})\b")
 
 
 def dated_days(text):
@@ -182,7 +240,7 @@ def dated_days(text):
 
 
 _MONTH_YEAR = re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<year>\d{{4}})\b")
-_ISO_MONTH = re.compile(r"\b(?P<year>\d{4})-(?P<month>\d{2})\b")
+_ISO_MONTH = re.compile(rf"\b(?P<year>\d{{4}})-{_MONTH_NUMBER}\b")
 
 
 def dated_months(text):
@@ -191,6 +249,18 @@ def dated_months(text):
              for match in _MONTH_YEAR.finditer(text)]
     found += [(match.span(), (int(match["month"]), None, int(match["year"]))) for match in _ISO_MONTH.finditer(text)]
     return found
+
+
+def undated(text):
+    """The text with each date's month and day left out and its year kept, so a sentence's bare number is never read
+    from a date (12 rigs from 2026-12-05) while "in 2026" still finds its year."""
+    taken = []
+    for (start, end), (_, _, year) in sorted(dated_days(text) + dated_months(text), key=lambda found: found[0]):
+        if not taken or start >= taken[-1][1]:  # one date may be read twice ("December 5, 2026" and its parts)
+            taken.append((start, end, year))
+    for start, end, year in reversed(taken):
+        text = text[:start] + (str(year) if year else "") + text[end:]
+    return text
 
 
 def month_year_problem(date, support):
@@ -210,17 +280,20 @@ def date_problem(date, support_dates):
 
 # Amounts: a number with its unit as written beside it, and the range word before it ("from 7% to 2%"). A sentence's
 # amount must be an amount of its support with the same unit, and, after "to" or "from", the same range word, so two
-# figures cannot swap places or units. Its value must be the support's, or the support's rounded half up to the
+# figures cannot swap places or units. After "by" it is a change, so it may not be an amount the support puts after
+# "to" or "from" (a level): "raised by $3.79" fails where the support moves "to 3.79", while "rose by 3%" passes against
+# "rose 3%" or a change worked out by code. Its value must be the support's, or the support's rounded half up to the
 # decimals the sentence shows (20.69682387% may be 20.7%); a value at an exact half, where rounding rules disagree, is
 # not accepted.
 _AFTER = [(r"percentage points?\b|pp\b", "percentage points"), (r"%|per ?cent\b", "%"), (r"cents?\b", "cents"),
           (r"pence\b|p\b", "pence"), (r"bcf\b", "Bcf"), (r"tcf\b", "Tcf"), (r"cubic f(?:ee|oo)t\b", "cubic feet"),
           (r"cubic met(?:re|er)s?\b", "cubic metres"), (r"kwh\b|kilowatt-?hours?\b", "kWh"), (r"mwh\b|megawatt-?hours?\b", "MWh"),
           (r"gwh\b|gigawatt-?hours?\b", "GWh"),
-          (r"twh\b|terawatt-?hours?\b", "TWh"), (r"kw\b", "kW"), (r"mw\b", "MW"), (r"gw\b", "GW"), (r"barrels?\b|bbl\b", "barrels"),
+          (r"twh\b|terawatt-?hours?\b", "TWh"), (r"kw\b", "kW"), (r"mw\b", "MW"), (r"gw\b", "GW"),
+          (r"b/d\b|barrels? (?:a|per) day\b", "b/d"), (r"barrels?\b|bbl\b", "barrels"),
           (r"gallons?\b", "gallons"), (r"tonnes?\b|tons?\b", "tonnes"), (r"dollars?\b|\$|usd\b", "$"),
           (r"pounds?\b|£|gbp\b", "£"), (r"euros?\b|€|eur\b", "€")]
-_AMOUNT = re.compile(r"(?:\b(?P<range>to|from) )?(?P<currency>US\$|[$£€])?(?<![\w.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
+_AMOUNT = re.compile(r"(?:\b(?P<range>to|from|by) )?(?P<currency>US\$|[$£€])?(?<![\w.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
                      r"(?![\w.]\w|,\d)(?: ?(?P<scale>thousand|million|billion|trillion)\b)?"
                      r"(?: ?(?P<unit>" + "|".join(f"(?:{pattern})" for pattern, _ in _AFTER) + r"))?", re.I)
 _LINK = re.compile(r"^ ?(?:to|and|-|–|or) ?(?:US\$|[$£€])?$", re.I)
@@ -261,7 +334,10 @@ def value(number):
 
 
 def rounds_to(given, shown):
-    """True when the support's value `given` is `shown` as written, or rounds half up to it, and is no exact half."""
+    """True when the support's value `given` is `shown` as written, or rounds half up to it, and is no exact half. A
+    value is never rounded to zero: "$0" or "0%" for $0.40 or 0.4% says there was nothing."""
+    if shown == 0 and given != 0:
+        return False
     places = Decimal(1).scaleb(shown.as_tuple().exponent)
     up, even = given.quantize(places, ROUND_HALF_UP), given.quantize(places, ROUND_HALF_EVEN)
     return up == even == shown
@@ -269,6 +345,10 @@ def rounds_to(given, shown):
 
 def same_amount(written, held):
     if written["scale"] != held["scale"] or (written["range"] in ("to", "from") and written["range"] != held["range"]):
+        return False
+    # After "by" a change, never a level the support moved to; a rate in percent is itself a change ("rose by 3.8%"
+    # where inflation "rose to 3.8%"), so it is left to the model.
+    if written["range"] == "by" and written["unit"] != "%" and held["range"] in ("to", "from"):
         return False
     shown, given = abs(value(written["number"])), abs(value(held["number"]))
     if written["unit"] == held["unit"]:
@@ -284,10 +364,17 @@ def amount_problems(sentence, support, skip):
     held = [each for each in amounts(support) if each["unit"]]
     problems = []
     for written in amounts(sentence, skip):
-        if written["unit"] and not any(same_amount(written, each) for each in held):
-            as_written = sentence[written["span"][0]:written["span"][1]]
-            problems.append(f"the amount {as_written} is not in the claims or figures it names with that unit"
-                            + (f" after '{written['range']}'" if written["range"] in ("to", "from") else ""))
+        if not written["unit"] or any(same_amount(written, each) for each in held):
+            continue
+        as_written = sentence[written["span"][0]:written["span"][1]]
+        if written["range"] == "by":
+            as_written = as_written[len("by "):]  # the range word is no part of the amount
+            if any(same_amount({**written, "range": ""}, each) for each in held):
+                problems.append(f"the amount {as_written} after 'by' is a level in the claims or figures it names, "
+                                "not a change")
+                continue
+        problems.append(f"the amount {as_written} is not in the claims or figures it names with that unit"
+                        + (f" after '{written['range']}'" if written["range"] in ("to", "from") else ""))
     return problems
 
 
@@ -313,17 +400,20 @@ def code_problems(text, support):
                  if not contains(lowered, match.group().lower())]
     skip = [span for span, _ in dates] + [match.span() for match in codes]
     problems += amount_problems(sentence, support, skip)
+    undated_support = undated(support)
     for found in _NUMBER.finditer(sentence):
         number = found.group()
         if any(start <= found.start() < end for start, end in skip):
             continue
-        if not (contains(support, number) or contains(support.replace(",", ""), number.replace(",", ""))
+        if not (contains(undated_support, number)
+                or contains(undated_support.replace(",", ""), number.replace(",", ""))
                 or any(each["number"] == number for each in amounts(sentence, skip) if each["unit"])):
             problems.append(f"the number {number} is not in the claims or figures it names")
     for word in dict.fromkeys(found.group().lower() for found in _WORD_NUMBER.finditer(sentence)):
-        if not contains(lowered, word):
+        if not contains(word_form(lowered), word_form(word)):
             problems.append(f"the number word {word} is not in the claims or figures it names")
-    measured, held = _PERCENT.sub("%", sentence).lower(), _PERCENT.sub("%", support).lower()
+    measured = _PERCENT.sub("%", units_one_way(sentence)).lower()
+    held = _PERCENT.sub("%", units_one_way(support)).lower()
     for unit, pattern in UNITS.items():
         if re.search(pattern, measured) and not re.search(pattern, held) and not (
                 unit in SMALLER and re.search(UNITS[SMALLER[unit]], held)):
@@ -338,7 +428,7 @@ def code_problems(text, support):
             continue
         if any(match.start() <= found.start() < match.end() for match in codes):
             continue
-        if not contains(lowered, word.lower()):
+        if not contains(lowered, word.lower()) and not contains(held, units_one_way(word).lower()):
             kind = "day" if word in WEEKDAYS else "name"
             problems.append(f"the {kind} {word} is not in the claims or figures it names")
     return list(dict.fromkeys(problems))
@@ -389,14 +479,14 @@ def verdicts_of(raw, count):
 # One version of an item
 
 
-def checked_version(label, sentences, given, check_call, versions):
+def checked_version(label, sentences, given, sources, check_call, versions):
     """One version of an item, checked and added to `versions`: each sentence with the claims and figures it names,
     its code problems and its verdict, and whether the version passed. The model is asked only when every sentence
     passed code. The version is on record before the call, so one the money stops still shows its sentences."""
     shown = [{"text": s["text"], "rests_on": s["rests_on"],
               "claims": {each: given[each]["statement"] for each in s["rests_on"] if is_claim(given[each])},
               "figures": {each: given[each]["text"] for each in s["rests_on"] if not is_claim(given[each])},
-              "code": code_problems(s["text"], support_text(s["rests_on"], given))} for s in sentences]
+              "code": code_problems(s["text"], support_text(s["rests_on"], given, sources))} for s in sentences]
     version = {"version": label, "sentences": shown, "passed": False}
     versions.append(version)
     if any(s["code"] for s in shown):
@@ -448,21 +538,21 @@ def repaired(sentences, given, reasons, repair_call):
     return kept, record
 
 
-def check_item(item, given, check_call, repair_call):
+def check_item(item, given, sources, check_call, repair_call):
     """One item's checking record: every version of it, the repair, and whether it is kept (with its final
     sentences) or dropped (with the reason)."""
     record = {"pick": item["pick"], "versions": [], "repair": None}
     if check_call is None or repair_call is None:
         return {**record, "outcome": "dropped", "reason": "unchecked: no checking model is switched on"}
     try:
-        first = checked_version("written", item["sentences"], given, check_call, record["versions"])
+        first = checked_version("written", item["sentences"], given, sources, check_call, record["versions"])
         if first["passed"]:
             return {**record, "outcome": "kept", "sentences": item["sentences"]}
         sentences, record["repair"] = repaired(item["sentences"], given, first["reasons"], repair_call)
         if not sentences:
             return {**record, "outcome": "dropped", "reason": "failed its check, and the repair left no sentence: "
                     + "; ".join(first["reasons"])}
-        second = checked_version("repaired", sentences, given, check_call, record["versions"])
+        second = checked_version("repaired", sentences, given, sources, check_call, record["versions"])
         if second["passed"]:
             return {**record, "outcome": "repaired", "sentences": sentences}
         return {**record, "outcome": "dropped", "reason": "failed its check again after one repair: "
@@ -470,20 +560,27 @@ def check_item(item, given, check_call, repair_call):
     except CapReached as error:  # a check or repair that no longer fits leaves the item unchecked, and so dropped
         return {**record, "outcome": "dropped", "reason": f"unchecked: {error}"}
     except Exception as error:  # a provider's error loses this item only, not the items checked before it
-        return {**record, "outcome": "dropped",
-                "reason": f"unchecked: a check or repair call failed: {type(error).__name__}: {error}"}
+        if refused := cap_reached_inside(error):  # the cap's refusal, wrapped by the provider's client: no outage
+            return {**record, "outcome": "dropped", "reason": f"unchecked: {refused}"}
+        failed = f"{type(error).__name__}: {error}"
+        return {**record, "outcome": "dropped", "failed_call": failed,
+                "reason": f"unchecked: a check or repair call failed: {failed}"}
 
 
-def check(items, received, check_call, repair_call, model):
+def check(items, received, check_call, repair_call, model, *, sources):
     """The checking record of the night: each written item checked, repaired once or dropped. `received` is what the
-    writer was given (writing.writer_input), so code and the model check against exactly what it saw."""
+    writer was given (writing.writer_input), so code and the model check against exactly what it saw; `sources` is
+    each figure's source id by its list id, so a sentence may name the figure's publisher."""
     given = {d["pick"]: {entry["id"]: entry for entry in d["claims"] + d["figures"]} for d in received["developments"]}
-    checked = [check_item(item, given[item["pick"]], check_call, repair_call) for item in items]
+    checked = [check_item(item, given[item["pick"]], sources, check_call, repair_call) for item in items]
     return {"checker": {"model": model, "same_model_as_writer": True, "note": same_model_note(model)},
             "prompts": PROMPT_VERSIONS, "items": checked,
             "kept": [{"pick": each["pick"], "sentences": each["sentences"]} for each in checked if "sentences" in each],
             "dropped": [{"pick": each["pick"], "reason": each["reason"], "sentences": last_sentences(each, item)}
-                        for each, item in zip(checked, items) if each["outcome"] == "dropped"]}
+                        for each, item in zip(checked, items) if each["outcome"] == "dropped"],
+            # Items lost to a failed call, not to what they say: the night reports each (night.py).
+            "failed_calls": [{"pick": each["pick"], "error": each["failed_call"]} for each in checked
+                             if "failed_call" in each]}
 
 
 def last_sentences(checked, item):

@@ -12,7 +12,8 @@ import unittest
 
 from scripts.briefing import checking, money, night
 from tests.test_briefing_money import MoneyTest, Researcher, five_documents
-from tests.test_briefing_night import DAY, Checker, Model, items, listing, picks, repair
+from tests import test_briefing_night
+from tests.test_briefing_night import DAY, MOVE_ID, Checker, Model, finish, items, listing, picks, repair
 
 
 def one_item(*texts):
@@ -175,6 +176,44 @@ class CheckingTest(unittest.TestCase):
         self.assertEqual([item["pick"] for item in self.draft()["items"]], ["pick-1"])
         reason = self.draft()["checking"]["dropped"][0]["reason"]
         self.assertTrue(reason.startswith("unchecked: a check or repair call failed: TimeoutError"), reason)
+        # The failed call is a problem of the night, as a failed question is, so the run reports it.
+        self.assertEqual(detail["problems"], ["checking pick-2 failed: TimeoutError: the provider timed out"])
+
+    def test_a_night_whose_every_item_is_lost_to_failed_calls_fails_and_names_each(self):
+        class Down(Checker):
+            def __call__(self, instructions, text):
+                self.calls.append((instructions, text))
+                raise TimeoutError("the provider is down")
+
+        with self.assertRaises(night.BriefingFailed) as failed:
+            self.run_night(Model(picks(["snapshot-41"], ["snapshot-42"])),
+                           Model(items(("pick-1", [("Storage fell by 80 Bcf.", ["claim-1-1"])]),
+                                       ("pick-2", [("Storage fell by 80 Bcf.", ["claim-2-1"])]))),
+                           Researcher(), listed=five_documents(), check=Down())
+        self.assertEqual(failed.exception.stage, "checking")
+        for pick in ("pick-1", "pick-2"):
+            self.assertIn(f"checking {pick} failed: TimeoutError: the provider is down", str(failed.exception))
+        saved = self.draft()
+        self.assertEqual((saved["state"], saved["failed_in"], saved["items"]), ("failed", "checking", []))
+        self.assertEqual(len(saved["checking"]["dropped"]), 2)  # the record of what was checked stays
+
+    def test_items_dropped_only_for_what_they_say_end_the_night_quietly(self):
+        detail = self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 95 Bcf."],
+                               fix=Model(repair("Storage fell by 90 Bcf.")))
+        self.assertEqual((detail["state"], detail["problems"]), ("all_dropped", []))
+
+    def test_a_cap_refusal_wrapped_by_the_providers_client_is_the_cap_not_an_outage(self):
+        class Refused(Checker):
+            def __call__(self, instructions, text):
+                self.calls.append((instructions, text))
+                try:
+                    raise money.CapReached("checking's $0.02 share is spent")
+                except money.CapReached as refusal:
+                    raise ConnectionError("Connection error.") from refusal
+
+        detail = self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 80 Bcf."], check=Refused())
+        self.assertEqual((detail["state"], detail["problems"]), ("all_dropped", []))
+        self.assertIn("checking's $0.02 share is spent", self.draft()["checking"]["dropped"][0]["reason"])
 
     def test_contradicting_or_malformed_verdicts_are_not_supported(self):
         both = json.dumps({"sentences": [{"number": 1, "verdict": "not_supported", "reason": "direction wrong"},
@@ -185,6 +224,47 @@ class CheckingTest(unittest.TestCase):
             with self.subTest(number=number):
                 raw = json.dumps({"sentences": [{"number": number, "verdict": "supported"}]})
                 self.assertEqual(checking.verdicts_of(raw, 1)[0]["verdict"], checking.NOT_SUPPORTED)
+
+class PublisherNameTest(unittest.TestCase):
+    """A figure's publisher may be named, though its text names only the data it is (an outlook's STEO cell, a move
+    worked out by code)."""
+    # The night tests' archive, offline index and real research, imported by module so their tests do not run twice.
+    setUp = test_briefing_night.NightTest.setUp
+    night, saved = test_briefing_night.NightTest.night, test_briefing_night.NightTest.saved
+
+    def night_naming(self, sentence):
+        """A night whose one item, and its repair, is `sentence` resting on the move EIA's data API gives."""
+        detail, saved = self.night(
+            picks([MOVE_ID]), items(("pick-1", [(sentence, [MOVE_ID])])),
+            finish({"statement": "Henry Hub fell by $0.09 to $3.98.", "ref": "figure-3", "quote": "-0.09",
+                    "table_value": True}),
+            fix=Model({"sentences": [{"text": sentence, "rests_on": [MOVE_ID]}]}))
+        return detail, saved["checking"]["items"][0]
+
+    def test_eia_may_be_named_for_its_own_figure(self):
+        detail, item = self.night_naming("EIA data show Henry Hub fell by $0.09 to $3.98.")
+        self.assertEqual((detail["state"], item["outcome"]), ("drafted", "kept"))
+
+    def test_another_publisher_may_not_be_named_for_an_eia_figure(self):
+        detail, item = self.night_naming("Ofgem data show Henry Hub fell by $0.09 to $3.98.")
+        self.assertEqual(detail["state"], "all_dropped")
+        self.assertIn("the name Ofgem is not in the claims or figures it names", item["versions"][0]["reasons"][0])
+
+    def test_an_outlook_figure_is_eias_and_a_claim_names_its_own_publisher(self):
+        steo = ("Change in Henry Hub natural gas spot price, 2025 average: 0.6497910833 dollars per million Btu, worked "
+                "out by code from 3.139569083 dollars per million Btu (STEO 2025-01 edition) to 3.789360167 dollars per "
+                "million Btu (STEO 2025-02 edition)")
+        given = {"figure": {"id": "figure", "text": steo},
+                 "claim-1-1": {"id": "claim-1-1", "statement": "Storage fell by 80 Bcf.", "sources": []}}
+        sources = {"figure": "eia_steo"}
+        support = checking.support_text(["figure"], given, sources)
+        self.assertEqual(checking.code_problems("EIA raised its 2025 Henry Hub forecast by $0.65 to $3.79.", support), [])
+        self.assertEqual(checking.code_problems("Ofgem raised its 2025 Henry Hub forecast to $3.79.", support),
+                         ["the name Ofgem is not in the claims or figures it names"])
+        claim_only = checking.support_text(["claim-1-1"], given, sources)
+        self.assertEqual(checking.code_problems("EIA said storage fell by 80 Bcf.", claim_only),
+                         ["the name EIA is not in the claims or figures it names"])
+
 
 class CodeCheckTest(unittest.TestCase):
     """The code check on its own: what it catches and what it lets through to the model."""
@@ -277,6 +357,106 @@ class CodeCheckTest(unittest.TestCase):
         self.assertNotEqual(checking.code_problems("Its share was 2.5%.", support), [])
         self.assertNotEqual(checking.code_problems("Its share was 2.4%.", support), [])
         self.assertEqual(checking.code_problems("Its price was $2.5.", support), [])
+
+    def test_a_season_is_no_month_and_passes_however_its_support_writes_it(self):
+        for support in ("Prices for winter 2025/26 are higher.", "Prices for the winter of 2025 to 2026 are higher.",
+                        "Prices for winter 2025-26 are higher.", "Prices for winter 2025-2026 are higher."):
+            with self.subTest(support):
+                self.assertEqual(checking.code_problems("Prices for winter 2025-26 are higher.",
+                                                        checking.plain(support)), [])
+                self.assertEqual(checking.code_problems("Prices for winter 2025/26 are higher.",
+                                                        checking.plain(support)), [])
+        self.assertNotEqual(checking.code_problems("Prices for winter 2026-27 rise.",
+                                                   checking.plain("Prices for winter 2025-26 rise.")), [])
+
+    def test_an_amount_after_by_is_a_change_never_a_level(self):
+        change = ("Change in Henry Hub natural gas spot price, 2025 average: 0.6497910833 dollars per million Btu, "
+                  "worked out by code from 3.139569083 dollars per million Btu (STEO 2025-01 edition) to 3.789360167 "
+                  "dollars per million Btu (STEO 2025-02 edition)")
+        output = ("Change in US crude oil production, 2026 average: -0.2 million barrels per day, worked out by code "
+                  "from 13.7 million barrels per day (STEO 2026-11 edition) to 13.5 million barrels per day "
+                  "(STEO 2026-12 edition)")
+        true = [(change, "The 2025 Henry Hub forecast was raised by $0.65 to $3.79."),
+                (change, "The 2025 Henry Hub forecast was raised by 65 cents."),
+                (output, "The 2026 US crude oil production forecast was cut by 0.2 million barrels per day."),
+                ("Demand rose 3% in 2026.", "Demand rose by 3% in 2026."),
+                # A rate in percent is already a change, so its level after "to" may be given after "by".
+                ("CPI inflation rose to 3.8% in the 12 months to October 2025.",
+                 "Prices rose by 3.8% in the 12 months to October 2025."),
+                ("Storage fell by 80 Bcf.", "Storage fell by 80 Bcf.")]
+        for support, sentence in true:
+            with self.subTest(sentence):
+                self.assertEqual(checking.code_problems(sentence, checking.plain(support)), [])
+        wrong = [(change, "The 2025 Henry Hub forecast was raised by $3.79."),
+                 (output, "The 2026 US crude oil production forecast was cut by 13.5 million barrels per day."),
+                 ("Storage rose to 3,500 Bcf.", "Storage rose by 3,500 Bcf.")]
+        for support, sentence in wrong:
+            with self.subTest(sentence):
+                self.assertIn("after 'by'", " ".join(checking.code_problems(sentence, checking.plain(support))))
+
+    def test_a_unit_may_be_written_short_or_in_words(self):
+        cases = [("Storage is forecast at 3,987.6 billion cubic feet.", "Storage is forecast at 3,988 Bcf."),
+                 ("Storage fell by 80 BCF.", "Storage fell by 80 billion cubic feet."),
+                 ("Storage was 3.5 trillion cubic feet.", "Storage was 3.5 Tcf."),
+                 ("Exports rose to 15.18 billion cubic feet per day.", "Exports rose to 15.2 Bcf/d."),
+                 ("Generation was 412.3 billion kilowatthours.", "Generation was 412 billion kWh."),
+                 ("Generation was 412 billion kWh.", "Generation was 412 billion kilowatthours."),
+                 ("Demand was 40 megawatthours.", "Demand was 40 MWh.")]
+        for support, sentence in cases:
+            with self.subTest(sentence):
+                self.assertEqual(checking.code_problems(sentence, checking.plain(support)), [])
+        self.assertNotEqual(checking.code_problems("Storage fell by 80 trillion cubic feet.",
+                                                   checking.plain("Storage fell by 80 Bcf.")), [])
+        self.assertNotEqual(checking.code_problems("Demand was 40 MWh.", checking.plain("Demand was 40 MW.")), [])
+
+    def test_a_multiple_or_part_in_words_must_be_in_the_support(self):
+        for sentence in ("Output rose tenfold.", "Output quintupled.", "Output rose by a quarter.",
+                         "Output fell by a third.", "Output rose 20-fold."):
+            with self.subTest(sentence):
+                self.assertNotEqual(checking.code_problems(sentence, checking.plain("Output is 5 GW.")), [])
+        self.assertEqual(checking.code_problems("Output rose tenfold, by a third of the total.",
+                                                checking.plain("Output rose tenfold, by a third of the total.")), [])
+
+    def test_a_multiple_or_part_may_be_written_either_way(self):
+        for support, sentence in (("Output rose by one third.", "Output rose by a third."),
+                                  ("Output rose by a third.", "Output rose by one third."),
+                                  ("Output rose twofold.", "Output rose two-fold."),
+                                  ("Output was 1.5 times higher.", "Output was 1.5 times higher, one and a half times.")):
+            with self.subTest(sentence):
+                problems = checking.code_problems(sentence, checking.plain(support))
+                self.assertEqual([p for p in problems if "number word" in p], [])
+
+    def test_a_value_is_never_rounded_to_nothing(self):
+        for support, sentence in (("The price was $0.40.", "The price was $0."), ("Growth was 0.4%.", "Growth was 0%."),
+                                  ("Growth was 0.04%.", "Growth was 0.0%.")):
+            with self.subTest(sentence):
+                self.assertNotEqual(checking.code_problems(sentence, checking.plain(support)), [])
+        self.assertEqual(checking.code_problems("Growth was 0%.", checking.plain("Growth was 0.0%.")), [])
+        self.assertEqual(checking.code_problems("Growth was 0.4%.", checking.plain("Growth was 0.43%.")), [])
+
+    def test_barrels_a_day_are_an_amount_with_their_scale(self):
+        wrong = [("Output was 13.5 thousand b/d and stocks 2 million barrels.", "Output was 13.5 million b/d."),
+                 ("Output was 13.5 million b/d.", "Output was 13.5 million barrels."),
+                 ("Stocks were 13.5 million barrels.", "Output was 13.5 million barrels per day.")]
+        for support, sentence in wrong:
+            with self.subTest(sentence):
+                self.assertNotEqual(checking.code_problems(sentence, checking.plain(support)), [])
+        true = [("US crude oil production averaged 13.4927 million barrels per day in 2025.",
+                 "US crude production averaged 13.5 million b/d in 2025."),
+                ("Crude production was 13.5 million b/d.", "Crude production was 13.5 million barrels per day."),
+                ("Stocks fell 1.27 million barrels.", "Stocks fell 1.3 million barrels.")]
+        for support, sentence in true:
+            with self.subTest(sentence):
+                self.assertEqual(checking.code_problems(sentence, checking.plain(support)), [])
+
+    def test_a_count_is_never_read_from_a_date(self):
+        for support in ("Released 2026-12-05, 80 rigs.", "Released December 12, 2026: 80 rigs.",
+                        "Edition 2026-12: 80 rigs."):
+            with self.subTest(support):
+                self.assertNotEqual(checking.code_problems("There were 12 rigs.", checking.plain(support)), [])
+                self.assertEqual(checking.code_problems("There were 80 rigs in 2026.", checking.plain(support)), [])
+        self.assertEqual(checking.code_problems("There were 12 rigs on December 5.",
+                                                checking.plain("On 2026-12-05 there were 12 rigs.")), [])
 
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)

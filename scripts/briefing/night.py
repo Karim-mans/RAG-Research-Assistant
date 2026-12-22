@@ -7,7 +7,9 @@
               a failing item is repaired once, then dropped (checking.py)
 
 Each stage stops the night early when it leaves nothing for the next: no pick that stands, no research that counts,
-no item written, no item left after checking. The last briefing then stays. Every paid step goes through the briefing's own $0.10 cap (money.py):
+no item written, no item left after checking. The last briefing then stays. A check or repair call that fails drops
+its item and is a problem of the night, as a failed question is; a night that has no item left and lost any to a
+failed call fails in checking, so an outage never ends a night as if nothing passed its check. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit. A
 night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
@@ -67,6 +69,10 @@ class Models:
     check: Callable[[str, str], str] | None = None
     repair: Callable[[str, str], str] | None = None
     priced_as: str = ANSWER_MODEL
+
+
+class CheckingFailed(Exception):
+    """Every item the night still had was dropped because its check or repair call failed."""
 
 
 class BriefingFailed(Exception):
@@ -177,6 +183,7 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
               "state": "started", "items": [], "spend": spend.summary()}
     by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing[part]}
     figure_texts = {entry["id"]: figure_of(entry).text() for entry in listing["figures"]}
+    figure_sources = {entry["id"]: figure_of(entry).record()["source_id"] for entry in listing["figures"]}
     # Searches stop at the list's cutoff, on the same clock as the values' first-seen times (UTC), which can be a day
     # after the run's local date.
     cutoff = listing["cutoff"][:10]
@@ -222,7 +229,10 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
                                                           checking.answered_verdicts),
                                             checking_call(spend, models, models.repair,
                                                           checking.REPAIR_MAX_OUTPUT_TOKENS, checking.answered_repair),
-                                            models.name)
+                                            models.name, sources=figure_sources)
+        if not record["checking"]["kept"] and (failed := record["checking"]["failed_calls"]):
+            # Nothing left, and not for what the items say: the checking model failed, which is no quiet night.
+            raise CheckingFailed("; ".join(checking_problems(failed)))
         labels = openings(archive, listing)
         picks_by_id = {each["id"]: each for each in counted}
         record["items"] = [draft_item(picks_by_id[item["pick"]], found[item["pick"]], item, figure_texts,
@@ -233,25 +243,13 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         record.update(capped_in=current, capped=str(error), items=[])
         return finish(record, store, "capped", spend)
     except Exception as error:
-        if refused := cap_reached_inside(error):  # a metered client's refusal, wrapped by the provider's client
+        if refused := money.cap_reached_inside(error):  # a metered client's refusal, wrapped by the provider's client
             record.update(capped_in=current, capped=str(refused), items=[])
             return finish(record, store, "capped", spend)
         record.update(state="failed", failed_in=current, error=f"{type(error).__name__}: {error}",
                       spend=spend.summary())
         save(store, record)
         raise BriefingFailed(current, f"{type(error).__name__}: {error}") from error
-
-
-def cap_reached_inside(error):
-    """The CapReached an error was raised from, or None. The OpenAI client turns a refused reservation in its request
-    hook into APIConnectionError, which would otherwise end a capped night as failed."""
-    seen = set()
-    while error is not None and id(error) not in seen:
-        if isinstance(error, CapReached):
-            return error
-        seen.add(id(error))
-        error = error.__cause__ or error.__context__
-    return None
 
 
 def checking_call(spend, models, call, max_output_tokens, usable):
@@ -262,6 +260,10 @@ def checking_call(spend, models, call, max_output_tokens, usable):
                            inputs=(models.name,), usable=usable)
 
 
+def checking_problems(failed_calls):
+    return [f"checking {each['pick']} failed: {each['error']}" for each in failed_calls]
+
+
 def finish(record, store, state, spend):
     record["state"] = state
     record["spend"] = spend.summary()
@@ -269,6 +271,7 @@ def finish(record, store, state, spend):
     save(store, record)
     found = record.get("research") or []
     problems = [f"research for {each['pick']} failed: {each['error']}" for each in found if each["outcome"] == "failed"]
+    problems += checking_problems((record.get("checking") or {}).get("failed_calls", []))
     if state == "capped":
         problems.append(f"the briefing's ${money.CAP} cap stopped the night in {record['capped_in']}: {record['capped']}")
     skipped = (record.get("picking") or {}).get("skipped_for_money", [])
