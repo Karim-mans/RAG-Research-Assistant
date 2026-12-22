@@ -188,9 +188,25 @@ test("every existing path opens its page inside the layout, with the footer once
   expect(within(navigation()).getByRole("link", { name: "Shared Research" })).toHaveAttribute("aria-current", "page");
 });
 
-test("a path with no page shows the Research Assistant", () => {
-  render(<Site path="/no-such-page" />);
-  expect(screen.getByRole("heading", { level: 1, name: "Energy and economics research assistant" })).toBeInTheDocument();
+test("a path with no page says so and leads back, and a slash at the end changes nothing", () => {
+  const { unmount } = render(<Site path="/no-such-page" />);
+  const main = within(screen.getByRole("main"));
+  expect(main.getByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+  expect(main.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/", "/ask"]);
+  expect(document.title).toBe("Page not found · Energy and economics research");
+  unmount();
+  render(<Site path="/oil/" />);
+  expect(screen.getByRole("heading", { level: 1, name: "Oil" })).toBeInTheDocument();
+  expect(within(navigation()).queryByRole("link", { current: "page" })).toBeNull(); // its menu waits for the forecast files
+});
+
+test("each page names itself in the browser's tab", () => {
+  for (const [path, title] of [["/", ""], ["/ask", "Research Assistant · "], ["/oil", "Oil · "], ["/replay", "Forecast replay · "],
+    ["/answers/abc123", "Shared answer · "], ["/privacy", "Privacy · "]]) {
+    const { unmount } = render(<Site path={path} />);
+    expect(document.title).toBe(`${title}Energy and economics research`);
+    unmount();
+  }
 });
 
 test("documents alone enable Latest changes without enabling an empty Explorer", async () => {

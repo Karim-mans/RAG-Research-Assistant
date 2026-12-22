@@ -15,12 +15,17 @@ export function takeQuestion() {
   }
 }
 
+/** Open the Research Assistant's page, which asks this question at once. Home's box and a briefing's follow-up use it. */
+export function handOver(question: string, leave: (path: string) => void = (path) => window.location.assign(path)) {
+  try { sessionStorage.setItem(KEY, question); } catch { /* See takeQuestion. */ }
+  leave("/ask");
+}
+
 export function AskBox({ leave = (path) => window.location.assign(path) }: { leave?: (path: string) => void }) {
   const [question, setQuestion] = useState("");
   function submit(event: FormEvent) {
     event.preventDefault();
-    try { sessionStorage.setItem(KEY, question); } catch { /* See takeQuestion. */ }
-    leave("/ask");
+    handOver(question, leave);
   }
   return (
     <section className="ask" aria-labelledby="ask-heading">

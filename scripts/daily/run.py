@@ -7,14 +7,19 @@
    step fails only if every source does;
 3. headlines: the feeds of the outlets Karim switched on, for the topic pages' strip (`scripts/headlines`). They are kept
    apart from the archive and published at once. A feed that fails is a notice;
+3b. news_attention: GDELT's daily files still needed for the weekly news history (`scripts/news_attention`), off
+   unless Karim's setting says on. The history is a private file beside the bundles, and the archive is only read,
+   for prices. The Oil and Gas pages' meter is then published from it (`meter.py`), and the setting is saved beside the
+   bundles so that every other publish follows it: off publishes no meter. Whatever goes wrong is a notice;
 4. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
 5. export, 6. keywords, 7. embed (paid, new or changed passages only), 8. public_index: as `python -m
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public. The export stops the
    run before anything is embedded if the corpus grew far more than a release explains (`growth.py`);
 9. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
-   text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`), and its
-   vector search reaches a sample of its passages (`vector_search.py`);
+   text (after a restore of the archive only the texts are compared), answers a fixed set of keyword-only sanity
+   searches and holds no excluded publisher (`checks.py`), and its vector search reaches a sample of its passages
+   (`vector_search.py`);
 10. forecasts: stage the checked Explorer files, the daily public document list and the news list (`news.py`),
    under the same spend cap. If the Explorer files cannot be built (a workbook fails its checks, a search fails or
    the cap is reached), the served bundle's files are staged again instead, so the index still switches. The served
@@ -27,7 +32,15 @@
    the last one is kept and the index still switches. Then stage `events.json`, the events Karim approved, each
    checked again: an event whose quote is no longer in its document, or whose document's publication date or
    availability changed, is left out and reported (the run ends as partial), and the others are published;
-13. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
+13. briefing: list what is new since the last briefing, with checked figures, and keep the list in the briefing store
+   beside the archive, in no bundle or public file (`scripts/briefing`). A quiet night stops there, before any model
+   call or search. Otherwise a short-lived process of its own picks, researches and writes a private draft, kept in
+   the same store, under the briefing's own $0.10 cap a night; no briefing models are switched on yet, so it is
+   held. Publishing briefings is off unless Karim's setting says on. When it is on, a draft becomes the day's
+   briefing in the store of published briefings beside the bundles, whose public copy is written at once
+   (`scripts/briefing/published.py`); while it is off that copy holds none. If the list, the draft or the briefing
+   cannot be made, the step is reported (partial), the last briefing stays and the index still switches;
+14. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest. The pages' files are then published for the web server
    (`scripts.deploy.publish`); the start of the site that follows every run does so again, so a copy that fails or
    is killed here is finished there.
@@ -46,6 +59,7 @@ outcome, time and memory (`measure.py`), what was added and, for a successful ru
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, UTC
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -58,8 +72,9 @@ import traceback
 import chromadb
 import tiktoken
 
+from scripts.briefing import publishing as briefing_publishing
 from scripts.daily import documents, forecasts, news, sections
-from scripts.daily.checks import CheckFailed, check_index
+from scripts.daily.checks import RESTORED, CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
 from scripts.daily.growth import check_growth
@@ -72,8 +87,10 @@ from scripts.headlines import feeds, strip
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
+from scripts.indexing.public import drop_collection
 from scripts.indexing.summaries import summarize_source
 from scripts.ingestion.cli import refresh
+from scripts.news_attention import collect as news_collect, history as news_history, meter as news_meter
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
@@ -85,13 +102,15 @@ from scripts.sources.registry import REGISTRY, public_publishers
 # Bank of England Database and EIA's data API that is one download per series, for the Commons Library a few feed pages.
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
-                 "desnz", "eia_api")
-# Left out of the nightly run until the first real collection of each is approved; `--sources bls` collects one by
-# hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
-PAUSED_SOURCES = ("bls", "desnz")
+                 "desnz", "eia_api", "eia_weekly", "clew")
+# Left out of the nightly run until the first real collection of each is approved; `--sources NAME` collects one
+# by hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
+# EIA's weekly reports also wait for a dry run: their collector was written without seeing the pages. Clean Energy Wire
+# is an outlet: only the briefing and the search index use it, never the official news (scripts/briefing/outlets.py).
+PAUSED_SOURCES = ("bls", "desnz", "eia_weekly", "clew")
 SUMMARIZED = ("eia_news",)
-STEPS = ("backup", "collect", "headlines", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
-         "explanations", "events", "switch")
+STEPS = ("backup", "collect", "headlines", "news_attention", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
+         "explanations", "events", "briefing", "switch")
 KEEP_BACKUPS = 7
 EXPLANATIONS_CAP_USD = 0.25  # per edition, apart from the daily ingestion cap (Karim, 2026-12-16)
 BACKUP_SUFFIX = "-before-daily.sqlite3"
@@ -128,6 +147,10 @@ class Paths:
     def records(self):
         return self.archive.parent / "daily-runs"
 
+    @property
+    def briefings(self):
+        return self.archive.parent / "briefings"
+
 
 def timestamp():
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -150,13 +173,14 @@ class Steps:
     sets the budget from it once it holds the archive. run_store is the API's run store, where prepared explanations
     are kept as shared answers; without one none are prepared. explanations=False switches their preparation off
     while ingestion runs as usual (cli.py reads it from its own setting, off unless set to "on"). explanations_cap is
-    their cap per edition in dollars, and assistant answers them (run_question by default). Tests pass a fake embedder and summary client, and fake
-    collectors through the collector modules.
+    their cap per edition in dollars, and assistant answers them (run_question by default). news_attention=True reads
+    GDELT's daily files for the news history (cli.py: off unless its setting is "on"). Tests pass a fake embedder and
+    summary client, fake collectors through the collector modules, and a fake GDELT as fetch_news_file.
     """
 
     def __init__(self, paths, *, spend_cap, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
                  summary_client=None, sanity_searches=None, run_store=None, explanations=True,
-                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None, allow_growth=False):
+                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None, allow_growth=False, news_attention=False):
         self.paths = paths
         self.spend_cap = spend_cap
         self.budget = None
@@ -176,9 +200,21 @@ class Steps:
         self.coverage = None  # set once the new index is served
         self._chroma = None
         self.read_feed = feeds.read  # tests answer in the outlets' place
+        self.reads_news_attention = news_attention
+        self.fetch_news_file, self.news_sleep = news_collect.fetch, time.sleep  # tests answer in GDELT's place
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
+        # The briefing's night after its list. briefing_models(index, withheld, spend) makes its models in the night's
+        # own process, metered against the night's spend (scripts/briefing/night.py, money.py); None, as until Karim
+        # switches them on, calls no model.
+        # briefing_next replaces the whole night after the list (tests hand the list to a fake).
+        self.briefing_models = None
+        self.briefing_next = None
+        # Until the briefing step has run to its end, the pages say tonight's briefing failed: a run stopped before it
+        # made none.
+        self.briefing_failed = True
+        self.briefing_held = False
 
     @property
     def corpus(self):
@@ -234,6 +270,28 @@ class Steps:
             detail["notice"] = f"The headlines were not updated ({type(error).__name__}: {error})."
         return detail
 
+    def news_attention(self):
+        """Read the GDELT files the weekly news history still needs. Nothing that goes wrong here stops the run."""
+        detail = {"skipped": "switched off (RAG_DAILY_NEWS_ATTENTION is not on)"}
+        try:
+            if self.reads_news_attention:
+                detail = news_collect.nightly(self.paths.bundle_root / news_history.FILE, self.paths.archive, self.today,
+                                              fetch=self.fetch_news_file, sleep=self.news_sleep)
+        except Exception as error:
+            return {"notice": f"News attention was not updated ({type(error).__name__}: {error})."[:500]}
+        if self.paths.public:
+            try:
+                with publish_lock(self.paths.bundle_root):
+                    # The setting this run was given is kept for the publishes outside it (meter.py): off shows nothing.
+                    news_meter.switch(self.paths.bundle_root, on=self.reads_news_attention, now=timestamp())
+                    problem = news_meter.publish(self.paths.bundle_root, self.paths.public, registry=self.registry)
+            except Exception as error:
+                problem = f"{type(error).__name__}: {error}"
+            if problem:
+                notice = f"The news meter was not published ({problem})."[:500]
+                detail["notice"] = f"{detail['notice']} {notice}" if "notice" in detail else notice
+        return detail
+
     def summarize(self):
         if self.summary_client is None:
             from openai import OpenAI
@@ -253,7 +311,8 @@ class Steps:
         return {**detail, "notice": notice} if notice else detail
 
     def keywords(self):
-        return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus)}
+        return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus,
+                                                unless_unchanged=True)}
 
     def embed(self):
         metered = MeteredEmbeddings(self.budget, MODEL, tiktoken.encoding_for_model(MODEL))
@@ -261,6 +320,12 @@ class Steps:
         return {"embedded": added, "already_embedded": skipped}
 
     def public_index(self):
+        if (self.paths.bundle_root / RESTORED).exists():
+            # The passages served before the restore that are no longer in the archive would be deleted from the
+            # collection, but stay in its files, and the switch refuses to copy those. Its vectors are copied again
+            # from the full collection, so nothing is paid for.
+            self.close_chroma()
+            drop_collection(self.paths.chroma, self.built().collection)
         return build_public(self.chroma(), self.paths.archive, self.embedder, self.registry)
 
     def built(self):
@@ -274,7 +339,11 @@ class Steps:
         if bundle.status(self.paths.bundle_root)["current"]:
             served = bundle.served(self.paths.bundle_root)
         found = check_index(self.built(), served and served.corpus, registry=self.registry,
-                            searches=self.sanity_searches)
+                            searches=self.sanity_searches, restored=(self.paths.bundle_root / RESTORED).exists(),
+                            unread=[source for source, added in self.added.items() if "error" in added])
+        if gone := found.get("restored_archive", {}).get("gone"):
+            found["notice"] = (f"The archive was restored, and {gone:,} passages of the index served until now are not in "
+                               "the new one: their publishers have replaced or removed those texts since.")
         self.close_chroma()  # the check opens one index at a time
         bundle.check_vector_index(self.built())  # as the switch does, but before anything more is paid for
         found["vector_search"], problem = check_vector_search(self.built(), served, seed=self.version)
@@ -296,7 +365,6 @@ class Steps:
     def forecasts(self):
         # Release the full and public indexes before opening workbooks on the small server.
         self.close_chroma()
-        clear_stale_staging(self.paths.bundle_root)
         self.staging.mkdir(parents=True)
         out = self.staging / "forecasts"
         try:
@@ -381,6 +449,7 @@ class Steps:
             # Imported here: the quote check loads the assistant, which no other step needs.
             from scripts.dated_events.nightly import list_candidates, write_events
         except Exception as error:
+            self.without_events()
             return Partial({}, f"Dated events not listed or published: {type(error).__name__}: {error}")
         try:
             detail |= list_candidates(self.paths.archive, self.built().corpus)
@@ -391,11 +460,71 @@ class Steps:
             detail["approved"] = counts
             if dropped:
                 problems.append("Approved dated events left out: " + "; ".join(dropped))
-        except Exception as error:  # the pages then show no events, rather than yesterday's unchecked ones
-            (self.staging / "forecasts" / "events.json").unlink(missing_ok=True)
+        except Exception as error:
+            self.without_events()
             problems.append(f"Approved dated events not published: {type(error).__name__}: {error}")
         self.forecasts_sha256 = bundle.forecast_digest(self.staging)  # the switch checks the staged files against it
         return Partial(detail, "; ".join(problems)) if problems else detail
+
+    def without_events(self):
+        """The pages then show no events, rather than yesterday's unchecked ones, which come with files that were kept."""
+        (self.staging / "forecasts" / "events.json").unlink(missing_ok=True)
+        self.forecasts_sha256 = bundle.forecast_digest(self.staging)
+
+    def briefing(self):
+        """List what a briefing could be about tonight and make its private draft in a process of its own. Nothing that
+        goes wrong here stops the switch: it is recorded, and the run ends as partial, which alerts."""
+        try:
+            # Imported here: the briefing's night loads the assistant, which no other step needs.
+            from scripts.briefing import night, nightly, publishing
+            root = self.paths.bundle_root
+            then = self.briefing_next
+            if then is None and self.briefing_models is not None:
+                then = partial(night.in_own_process, make_models=self.briefing_models, store=self.paths.briefings,
+                               archive=self.paths.archive, index=public_index(self.paths.archive, self.registry),
+                               day=self.today, withheld=partial(night.withheld_now, root, self.registry))
+            detail = nightly.brief(
+                self.built(), self.paths.archive, self.paths.briefings, records=published_runs(self.paths.records),
+                served=bundle.served(root).corpus if bundle.status(root)["current"] else None, day=self.today,
+                version=self.version, cutoff=datetime.now(UTC), registry=self.registry,
+                perms=permissions(root, self.registry), cards=self.staging / "forecasts" / "cards.json",
+                publishing=publishing.described(root), then=then)
+        except Exception as error:
+            return Partial({}, f"Briefing not made: {type(error).__name__}: {error}")
+        problems = list(detail.get("briefing", {}).get("problems") or ())  # a failed night, or a question that failed
+        if problem := self.publish_briefing(detail):
+            problems.append(problem)
+        if problems:
+            return Partial(detail, "Briefing: " + "; ".join(problems))
+        return detail
+
+    def publish_briefing(self, detail):
+        """Publish tonight's draft if publishing is on, and say how the night went for the pages' briefing section:
+        updated when a briefing was published, failed when the night failed or was capped, held when it had no models to
+        call (and whenever publishing is off: write_status), and otherwise nothing new (the list was quiet, or nothing
+        picked was left after checking). Returns a problem."""
+        from scripts.briefing import published  # with the step's other briefing imports
+        made = detail.get("briefing") or {}
+        self.briefing_failed = made.get("state") in ("failed", "capped")
+        self.briefing_held = bool(detail.get("next"))  # no briefing models are switched on
+        root = self.paths.bundle_root
+        try:
+            if made.get("state") == published.DRAFTED:
+                detail["published"] = published.publish_night(root, self.paths.briefings, self.version,
+                                                              self.paths.archive, published_at=timestamp(),
+                                                              registry=self.registry)
+                if detail["published"]["published"]:
+                    self.changed = self.changed | {"briefing"}
+            if self.paths.public:  # at once, so the briefing opens while the rest of the run goes on
+                with publish_lock(root):
+                    published.write_public(root, self.paths.public)
+            if skipped := published.skipped(root):  # left out of the public copy; the rest is published
+                detail["skipped_briefings"] = skipped
+                return f"left out of the public copy: {', '.join(f'{s['file']} ({s['problem']})' for s in skipped)}"
+        except Exception as error:
+            self.briefing_failed = True
+            return f"not published: {type(error).__name__}: {error}"
+        return None
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
@@ -406,6 +535,7 @@ class Steps:
             bundle.stage(index, staging)
             # Image rollback must still be able to parse the original manifest schema.
             bundle.activate(root, staging, manifest, registry=self.registry, forecasts_sha256=self.forecasts_sha256)
+            (root / RESTORED).unlink(missing_ok=True)  # the served index is now one built from the restored archive
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         try:  # the new index is served now, so a failure here must not mark the run failed
@@ -533,6 +663,7 @@ def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
             steps.paths.records.mkdir(parents=True, exist_ok=True)
             steps.budget = Budget(steps.spend_cap, spent_on(steps.paths.records, steps.today),
                                   journal=steps.paths.records / f"{steps.version}{JOURNAL}", day=steps.today.isoformat())
+            clear_stale_staging(steps.paths.bundle_root)  # first, since the steps before staging need the disk too
             failed = False
             for name in STEPS:
                 if failed:
@@ -580,7 +711,9 @@ def write_status(steps, record):
             published, served = False, Path(steps.paths.public) / FORECASTS / shown
         sections.write_status(steps.paths.public, served, added=steps.added, checked_at=steps.checked_at,
                               published=published, changed=steps.changed,
-                              not_rebuilt=steps.not_rebuilt)
+                              not_rebuilt=steps.not_rebuilt | ({"briefing"} if steps.briefing_failed else set()),
+                              held={"briefing"} if steps.briefing_held
+                              or not briefing_publishing.is_on(steps.paths.bundle_root) else set())
     except Exception as error:
         record["notice"] = f"The pages' status file was not written ({type(error).__name__}: {error})."
 

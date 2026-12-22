@@ -22,9 +22,11 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import math
 import os
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 
 from ..common import endpoints
+from ..refusals import without_key
 
 KEY_SETTING = "EIA_API_KEY"
 MAX_ROWS = 5000  # the most the API returns for one request: about twenty years of daily prices
@@ -64,7 +66,8 @@ def download(read, request, key):
         return read(url)
     except Exception as error:
         # Raised afresh, without the original, so that no message or traceback can carry the key.
-        reason = f"{type(error).__name__}: {error}".replace(key, "[key]")
+        said = str(error) if isinstance(error, HTTPError) else without_key(str(error), url)  # fetch cleans a refusal's
+        reason = f"{type(error).__name__}: {said}".replace(key, "[key]")
     raise RuntimeError(f"EIA's data API did not answer {request} ({reason})")
 
 

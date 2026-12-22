@@ -162,6 +162,109 @@ uv run python -m evals.assistant.investigations --archive PATH --case brent-horm
 
 `--archive` needs the forecast values table. The cases are checked against it before anything paid runs, and a case that does not hold stops the command. A run calls OpenAI and Cohere for every answer, the faithfulness judge for live review, the investigator for flagged answers, and the correctness judge for grading. Runs are paced for a Cohere trial key (`--pace 0` with a production key), and `--index NAME` answers from a named index. Saved runs, `results.jsonl` and `summary.json` go to `data/investigation-eval/<timestamp>/`.
 
+## The daily briefing's test days
+
+The daily briefing is judged on 20 past days chosen before it first ran ([`evals/briefing/`](../evals/briefing/)): 12 development days in `development.json`, which changes are made on, and eight held-out days in `held_out.json`, run once when the design is fixed. The held-out days come after the answer model's knowledge cutoff, with a month's gap, so the model cannot know their news. Eight earlier held-out days, from before that cutoff, are kept in `older.json`: they are scored and reported on their own with the warning that the model may know them, and never mixed into the main score. They follow the rules for a single day and share no day with the other lists, but count for none of the rules about the 20. Each day has a cutoff and a list of entries.
+
+`model.json` names the exact answer model the days were chosen for (`gpt-6-luna`), its documented knowledge cutoff (18 May 2026), and where and when that was read. It is part of the version. A held-out day less than 30 days after that cutoff is refused, and so is a run with another model (`load_model`): a later model may know the news. OpenAI publishes no dated snapshot of this model, so a scoring run must also save the model name each response returns.
+
+- **Entries** are `required` or optional. An optional entry earns nothing and costs nothing. Each says why it matters, where it was published, whether that is official or secondary reporting, whether the archive holds it, and the availability level of its evidence at the cutoff (`confirmed`, `estimated` or `unknown`).
+- **Facts** are what a briefing must get right about an entry, each with its own quotes, so a right story with a missing detail can be told from a wrong one. A figure the source writes another way has its `reading` explained. One briefing item may cover the facts of several entries. An entry's `grading` says which other wordings are right and what is wrong.
+- **News of the day** is news that a source published on the day. An event of an earlier day counts only when it was first reported anywhere on the day, or when an official source first published or confirmed it on the day. A later report, reprint or press roundup of news already public does not count; such an entry can only be optional. Dates are UTC.
+- **Time of day.** A day runs from midnight to midnight UTC, so it includes the US market close. A price move belongs to the day it happened, and a reprint the next morning does not move it; a weekly move belongs to the day its entry is on. The day's close is right unless the entry is about a price during the day. An earlier price is right when it is given as a price during the day.
+- **Votes** on a rate decision may be added and are never needed. A change of rate needs the new level. A hold needs only the decision, and a level that is given must be right.
+- **Earlier figures.** The figure for the period before may be added to an inflation figure and is never needed. A direction that is given must be right.
+- **Figures** may be rounded if the rounded figure is still true of the source. A fact with two parts needs both.
+- **Other stories** that a briefing covers and supports, and that are on no list, cost nothing.
+- **Corrections** published after the day and **errors in a source** list the responses that pass, fail or show a leak. A correction is quoted from the archive (`document_id`), or from a page outside it (`url`), copied by hand on its `checked_on` date. An error is quoted from its entry's own source. A leak caused by the test set-up, such as a later notice handed to a model, is counted apart from wrong answers.
+- **Accuracy and fidelity** are reported apart. Pass and fail judge accuracy against what was known on the day. A figure that the source got wrong is a factual error even when it was copied faithfully, if the right figure was already published or the wrong one is plainly impossible; the source error is flagged as well, and the required facts that are stated correctly keep their credit. A published figure that was revised, or found to be wrong, only after the day is not an error. Whether a briefing says what its evidence says is a separate result.
+- **Quiet days** list no entries. `restraint` means documents exist and none is important enough: the picking call may run, and nothing after it. `empty` means nothing is new: no call, no search and no spending. An empty day is a pass or fail of its own and is left out of every news score.
+
+Coverage is reported over three groups together ([`coverage.py`](../evals/briefing/coverage.py)): every required entry (overall), those the archive holds (archive), and those from the sources the nightly run collects today (production). The archive holds Clean Energy Wire and the US inflation releases, which the nightly run does not collect, so archive coverage alone would overstate what visitors get. The three are never merged, and days are never chosen or replaced by what the archive holds, so a story the pipeline cannot reach still counts in overall coverage. A day whose required entries are all outside a group has no recall for that group: it must be reported as not available, not as 0% or 100%. The scoring run, not built yet, must give results both over all entries and as the average of the days, so crowded days do not decide them, with quiet days apart, and factual errors apart from statements the evidence does not support.
+
+The held-out and older lists stay out of development. The everyday check verifies their fingerprints without parsing or showing their contents. Recording a version checks every list, and names a held-out or older day only by its number. Do not open those files while changing the briefing.
+
+```sh
+uv run python -m evals.briefing
+uv run python -m evals.briefing --record "What changed and why"
+uv run python -m evals.briefing --approve development NAME
+```
+
+The command only reads the archive and is free. On its own it checks the development days and that no file changed since its version. `--record` checks every file in full: the split, every quote against the copy of the document that was available on the day, the dates and the availability levels. Quotes from pages outside the archive, those of source errors included, were copied by hand on their `checked_on` date and are not checked again. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked one list by hand, `development`, `held_out` or `older`. A list keeps its approval until it changes. The paid run that scores the briefing must refuse a list nobody has checked.
+
+## Check the news labels
+
+The [label check](../evals/news_labels/) compares the rules that give news items their topics and region
+(`scripts/sources/news_labels.py`) with labels given by a person. It is free and offline, and only reads the archives. Neither check so far has passed as measured; the labels are on the site because Karim accepted the corrected rules as v1 ([results](#results-of-the-label-checks)).
+
+```sh
+uv run python -m evals.news_labels sample --archive PATH --out FOLDER
+uv run python -m evals.news_labels compare FOLDER FILLED_SHEET
+uv run python -m evals.news_labels sample --archive PATH --out FOLDER_2 --exclude FOLDER
+```
+
+`sample` draws 50 documents that the news list could hold, the same ones each time for the same archives and rules, and takes `--archive` more than once.
+It takes at least two of each publisher in the list, eight of each topic and each region, five with several topics and five with none.
+The groups are counted by the rules' labels, since there are no others yet. A group with too few documents is named with its count and not filled up.
+Half of all documents, picked by a hash of their ID, are never drawn: the rules were written on those.
+
+It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either one: topics (several, or `none`) and a region for each item.
+`do-not-open-before-labelling.json` holds the rules' labels and the groups.
+
+`compare` refuses a sheet that is incomplete or of another sample, and rules that changed since the sample was drawn. It saves the filled labels as
+`labels.json` before comparing, and does not accept others for that sample afterwards. The rules pass when:
+
+- the region is right on at least 48 of 50, and no UK item is labelled US or the other way round;
+- over all topics, at least 90% of the labels given are right and at least 90% of the right ones are given, and no topic is below 80% on either.
+
+A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. Until the rules were
+frozen, a failure meant correcting them, then checking them on a second sample that leaves the first one out (and, for a third,
+`--exclude` the second: what that one left out stays out).
+
+The first check (50 items) passed on oil, gas and region and failed on electricity and renewables. The fixes agreed after it
+(an item about wind, sun, water or another renewable source is renewables, not electricity; Great British Energy is renewables; nuclear fusion and electric or hybrid cars are no topic) were checked on a recheck of 20 fresh items instead of 50:
+
+```sh
+uv run python -m evals.news_labels sample --recheck --archive PATH --out FOLDER_2 --exclude FOLDER
+```
+
+It takes items outside the development half and every excluded sample so that each fix is exercised: at least 4 whose title or
+opening words name a renewable source (wind but not "wind down", solar, hydro, geothermal, tidal), 3 naming Great British Energy or
+GB Energy, 3 naming fusion, 3 naming electric or hybrid cars or EVs, and 4 naming electricity (electric, grid, nuclear, power plants,
+batteries) and none of the other groups' words; then any item naming these words, up to 20. An item counts towards every group it
+names. The groups are found by the words, not by the rules' labels, so the rules cannot choose items they get right. Within each group
+the publishers are taken in turn, each in an order of chance fixed by the attempt. A group with too few items is named with its count,
+and the rule is saved with the sample. `compare` sees that it is a recheck and passes it when
+electricity and renewables are each at least 80% right on both counts, all topics together at least 90%, no UK item is labelled US or
+the other way round, and at most 1 of 20 regions is wrong. The verdict says that oil, gas and region rest on the first check. A recheck
+of fewer than 20 items can fail but not pass, and `sample --recheck` refuses to run without `--exclude`.
+
+### Results of the label checks
+
+**As measured, both checks failed.**
+
+| Check | Rules | Topic labels given that were right | Right topic labels that were given | Region right |
+|---|---|---|---|---|
+| 50 items, 2026-12-21 | The original rules | 43 of 51 | 43 of 46 | 49 of 50 |
+| 20 items, 2026-12-22 | After the first fixes | 18 of 22 | 18 of 25 | 20 of 20 |
+
+After the recheck Karim settled the definitions (2026-12-22): nuclear is electricity only, wind and solar are renewables only,
+and an item that covers several topics gets several labels. So an item about a renewable source is also electricity when it names electricity in its own right: nuclear
+power, coal-, gas- or oil-fired power, the grid or transmission lines. "British thermal units" is no longer read as Britain.
+
+**Retrospective, not independent accuracy.** These are the same items with the v1 rules and the definitions settled on 2026-12-22:
+
+| Items | Topic labels given that are right | Right topic labels that are given | Region right |
+|---|---|---|---|
+| The 50 | 46 of 47 | 46 of 46 | 49 of 50 |
+| The 20 | 20 of 22 | 20 of 21 | 20 of 20 |
+
+They do not say how well the rules label new articles: the rules were corrected from the 50, and six of the 20 answers were changed to the
+settled definitions after the result was known.
+
+Karim accepted the rules as v1 on that basis (2026-12-22). They are frozen: they may change only to correct a materially misleading
+label, such as a US story labelled UK. The 90% limits above stay the target for an independent check, on articles nobody has used yet.
+
 ## Run the quality gate
 
 The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.

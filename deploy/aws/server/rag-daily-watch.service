@@ -1,0 +1,8 @@
+[Unit]
+Description=Email when the nightly ingestion did not run (deploy/aws/server/daily-watch.sh)
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/rag/site.env
+ExecStart=/bin/bash /opt/rag/server/daily-watch.sh

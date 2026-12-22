@@ -14,7 +14,7 @@ from scripts.daily import run as daily
 from scripts.deploy.publish import publish
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import store_article
-from scripts.sources import economy_news
+from scripts.sources import economy_news, news_labels
 from scripts.sources.permissions import switch
 from scripts.sources.steo import readable_title
 from tests import test_daily_run, test_section_status
@@ -46,7 +46,8 @@ class NewsTest(test_daily_run.DailyRunTest):
         item, = self.news()["new"]
         self.assertEqual(item, {"source_id": "eia_news", "publisher": "EIA · Today in Energy",
                                 "title": "Article 1", "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
-                                "published_on": "2026-12-13", "class": "new", "collected_on": "2026-12-14"})
+                                "published_on": "2026-12-13", "class": "new", "collected_on": "2026-12-14",
+                                "topics": ["gas"], "region": "us"})
         self.night(15)
         self.assertEqual(self.listed(), [])
         self.assertEqual(self.listed("recent"), [("Article 1", "2026-12-13", "new")])
@@ -277,6 +278,54 @@ class NewsTest(test_daily_run.DailyRunTest):
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.listed("recent"), [("Article 2", "2026-12-14", "new"), ("Article 1", "2026-12-13", "new")])
 
+    @patch.object(news_labels, "SHOW_LABELS", False)
+    def test_with_the_labels_switched_off_the_file_is_as_it_was_before_there_were_any(self):
+        self.archived(article(date(2026, 11, 2), "1", "Henry Hub prices rose."), 12)
+        self.night(13)
+        self.assertEqual(set(self.news()), {"format", "built_at", "new", "recent"})
+        self.assertEqual(set(self.news()["recent"][0]),
+                         {"source_id", "publisher", "title", "url", "published_on", "class", "collected_on"})
+
+    def test_a_nights_news_file_carries_labels_and_each_item_its_topics_and_region(self):
+        self.night(13)
+        self.archived(dated("fed", "Statement", date(2026, 12, 13)), 13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Brazil burned more natural gas for electricity.")]
+        self.night(14)
+        self.assertIs(self.news()["labels"], True)
+        self.assertEqual([(item["title"], item["topics"], item["region"]) for item in self.news()["new"]],
+                         [("Article 1", ["gas", "electricity"], "global"), ("Statement", [], "us")])
+
+    def test_the_recent_items_hold_the_newest_of_all_and_of_each_topic(self):
+        for day in range(1, 13):
+            self.archived(article(date(2026, 11, day), f"g{day}", "Natural gas prices rose."), 12)
+        for day in range(1, 12):
+            self.archived(article(date(2026, 10, day), f"o{day}", "Crude oil prices rose."), 12)
+        self.archived(article(date(2026, 1, 5), "wind", "Wind output rose."), 12)
+        self.night(13)
+        titles = [title for title, _, _ in self.listed("recent")]
+        self.assertEqual(titles, [f"Article g{day}" for day in range(12, 2, -1)]
+                         + [f"Article o{day}" for day in range(11, 1, -1)] + ["Article wind"])
+
+    def test_the_off_switch_hides_eias_items_from_a_labelled_list_too(self):
+        self.archived(article(date(2026, 11, 2), "1", "Natural gas prices rose."), 12)
+        self.archived(dated("fed", "Statement", date(2026, 11, 3)), 12)
+        self.night(13)
+        switch(self.paths.bundle_root, ["RNGWHHD"], off=True)
+        self.night(14)
+        self.assertEqual(self.listed("recent"), [("Statement", "2026-11-03", "collected_late")])
+        self.assertEqual((self.news()["withheld"], self.news()["labels"]), (["EIA"], True))
+
+    def test_what_is_left_without_eias_items_is_still_the_newest_of_all_and_of_each_topic(self):
+        for day in range(1, 13):
+            self.archived(article(date(2026, 11, day), f"g{day}", "Natural gas prices rose."), 12)
+        for source, title, day in (("fed", "Statement", date(2026, 10, 30)), ("ofgem", "Gas rules", date(2026, 10, 1)),
+                                   ("ofgem", "Gas licence", date(2026, 9, 1))):
+            self.archived(dated(source, title, day), 12)
+        self.night(13)
+        switch(self.paths.bundle_root, ["RNGWHHD"], off=True)
+        self.night(14)
+        self.assertEqual([title for title, _, _ in self.listed("recent")], ["Statement", "Gas rules", "Gas licence"])
+
     def test_with_economy_topics_on_each_item_has_them_and_a_quiet_night_keeps_the_newest_of_each(self):
         self.night(13)
         self.archived(dated("ons", "Consumer price inflation, UK: November 2026", date(2026, 12, 12)), 13)
@@ -305,6 +354,20 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.night(14)
         self.assertNotIn("economy_topics", self.news())
         self.assertNotIn("economy_topics", self.news()["new"][0])
+
+    @patch.object(economy_news, "SHOW_ECONOMY_TOPICS", True)
+    def test_with_both_kinds_of_topic_on_each_item_has_both_and_a_quiet_night_keeps_the_newest_of_each(self):
+        self.night(13)
+        self.archived(dated("ons", "Consumer price inflation, UK: November 2026", date(2026, 12, 1)), 13)
+        for n in range(12):  # newer gas articles, more than a quiet night shows
+            self.archived(article(date(2026, 12, 12), f"g{n}", "Natural gas prices rose."), 13)
+        self.night(14)
+        self.night(15)
+        news = self.news()
+        self.assertEqual((news["labels"], news["economy_topics"]), (True, True))
+        found = {item["title"]: (item["topics"], item["economy_topics"]) for item in news["recent"]}
+        self.assertEqual(found["Consumer price inflation, UK: November 2026"][1], ["inflation"])
+        self.assertEqual(found["Article g0"], (["gas"], []))
 
     def test_the_section_is_dated_by_its_last_news(self):
         self.night(13)

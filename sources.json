@@ -47,6 +47,7 @@
       "id": "clew",
       "public_index": true,
       "official": false,
+      "briefing": "journalism",
       "licence": "CC BY 4.0",
       "credit": "Clean Energy Wire, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
       "publisher": "Clean Energy Wire",
@@ -331,6 +332,47 @@
           "authentication": "Free key (EIA_API_KEY)",
           "verification": "Called with a key 2026-12-18: all three series returned with the expected names and units; storage matches EIA's weekly report",
           "usage": "Request a route's data with one series facet and a date range, at most 5,000 rows."
+        }
+      ]
+    },
+    {
+      "id": "eia_weekly",
+      "public_index": true,
+      "official": true,
+      "licence": "Public domain (US government work)",
+      "credit": "Source: U.S. Energy Information Administration (EIA)",
+      "publisher": "EIA · Weekly petroleum and gas storage reports",
+      "source_type": "Official reports",
+      "coverage": "Written highlights of the Weekly Petroleum Status Report and the summary of the Weekly Natural Gas Storage Report.",
+      "pilot_use": "Left out of the nightly run until its first collection is approved.",
+      "archive_coverage": "Supposed: the petroleum report's archive lists past editions by release date. No archive of the storage report's text is known.",
+      "publication_and_updates": "Supposed: each page states its week ending and its release date. Keep corrections as new snapshots.",
+      "public_use": "Credit EIA and release date. Only EIA's own text is collected: no table, spreadsheet or chart.",
+      "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "access": [
+        {
+          "role": "Petroleum report",
+          "format": "HTML → PDF",
+          "url": "https://www.eia.gov/petroleum/supply/weekly/",
+          "authentication": "No key",
+          "verification": "Not read yet: EIA refused this project's requests on 2026-12-20",
+          "usage": "Read the dates on the page, then its link to highlights.pdf. Take no other file."
+        },
+        {
+          "role": "Petroleum archive",
+          "format": "HTML",
+          "url": "https://www.eia.gov/petroleum/supply/weekly/archive/",
+          "authentication": "No key",
+          "verification": "Not read yet: EIA refused this project's requests on 2026-12-20",
+          "usage": "Follow the links to past editions, whose addresses hold the release date."
+        },
+        {
+          "role": "Storage report",
+          "format": "HTML",
+          "url": "https://ir.eia.gov/ngs/ngs.html",
+          "authentication": "No key",
+          "verification": "Not read yet: EIA refused this project's requests on 2026-12-20",
+          "usage": "Read the dates and the summary paragraph of the current week."
         }
       ]
     },

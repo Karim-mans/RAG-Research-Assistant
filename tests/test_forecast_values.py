@@ -110,6 +110,17 @@ class ForecastValuesTests(unittest.TestCase):
                           ("WTIPUUS", 5.0, "2tab", "E9"), ("WTIPUUS", 6.0, "2tab", "F9")])
         self.assertEqual(len(self.rows()), 8 * 4)
 
+    def test_the_newest_months_of_electricity_and_storage_are_estimates_not_history(self):
+        self.save("2026-04", "2026-04-07", steo_workbook("2026-04", "2026-03", values=every_series(3.0)))
+        build_forecast_values(self.db)
+        recorded = {}
+        for series, _, period, _, kind, *_ in self.rows():
+            recorded.setdefault(series, []).append(kind == "history")
+        prices, estimated = [True, True, True, False], [True, False, False, False]
+        self.assertEqual(recorded, {"NGHHUUS": prices, "BREPUUS": prices, "WTIPUUS": prices, "CICPIUS": prices,
+                                    "TSEOTWH": estimated, "RTEPGEN_US": estimated, "NGWGPUS": estimated,
+                                    "ELCOTWH": estimated})
+
     def test_finds_a_moved_row_and_reports_a_missing_series(self):
         self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=every_series(3.0)))
         # In April a new row pushes Henry Hub down by one, and the oil prices are gone from the prices sheet.

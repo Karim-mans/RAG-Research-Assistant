@@ -1,16 +1,35 @@
-// The site's front page: the newest outlook's biggest change, the next three, and a box to ask a question. Opening it
-// reads ready-made files and asks whether investigations are available; a model runs only when a visitor asks or
-// investigates.
+// The site's front page: the last energy briefing (once publishing is on), the newest outlook's biggest change, the
+// next three, and a box to ask a question. Opening it reads ready-made files and asks whether investigations are
+// available; a model runs only when a visitor asks or investigates.
+import { useEffect, useLayoutEffect, useState } from "react";
+import { BriefingBlock, useLatestBriefing } from "../briefing/LatestBriefing";
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
 import { News } from "../news/News";
+import { usePublication } from "../publication";
 import { SectionDate } from "../SectionDate";
+import { TOPICS } from "../topic/topics";
 import { AskBox } from "./AskBox";
 import { Featured } from "./Featured";
 import "../chart/chart.css";
 import "./home.css";
 
+/** How long the changes wait for the briefing, in milliseconds. */
+const BRIEFING_WAIT = 1000;
+
 export function HomePage() {
+  // The briefing leads the page, but its files arrive on their own. The changes are held for them a moment (their own
+  // files still load meanwhile). A briefing that comes later goes last on the page, so it never pushes down what a
+  // visitor is already reading or typing.
+  const briefing = useLatestBriefing();
+  const [late, setLate] = useState(false);
+  // A layout effect, so that drawing the briefing stops the timer at once and a briefing at the top never moves.
+  useLayoutEffect(() => {
+    if (briefing !== null) return;
+    const timer = setTimeout(() => setLate(true), BRIEFING_WAIT);
+    return () => clearTimeout(timer);
+  }, [briefing]);
+  const held = briefing === null && !late;
   return (
     <main className="ledger home">
       <header className="band">
@@ -19,11 +38,38 @@ export function HomePage() {
           questions answered with cited sources.</p>
       </header>
       <div className="chart-page">
-        <Changes />
+        <ForecastPages />
+        {held && <Status state="loading" label="the briefing and latest changes" />}
+        {!late && <BriefingBlock read={briefing} />}
+        <div className="home-changes" hidden={held}>
+          <Changes />
+        </div>
         <AskBox />
         <News />
+        {late && <BriefingBlock read={briefing} />}
       </div>
     </main>
+  );
+}
+
+/** The topic pages and the replay. There from the start, so nothing below them moves, and gone if this version of the
+ * site's data turns out to have no forecast files, which all of them need. */
+function ForecastPages() {
+  const { has } = usePublication();
+  const [published, setPublished] = useState(true);
+  useEffect(() => {
+    let current = true;
+    has("index.json").catch(() => false).then((found) => current && setPublished(found));
+    return () => { current = false; };
+  }, [has]);
+  if (!published) return null;
+  return (
+    <nav className="forecast-pages" aria-label="Forecast pages">
+      <ul>
+        {Object.entries(TOPICS).map(([path, { title }]) => <li key={path}><a href={path}>{title}</a></li>)}
+        <li><a href="/replay">Replay a forecast</a></li>
+      </ul>
+    </nav>
   );
 }
 

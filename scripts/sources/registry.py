@@ -12,6 +12,9 @@ its bundle hold only those sources. The Sources page reads the same fields.
 `official` says whether the publisher is a public body (a government department, regulator, central bank, statistics
 office or parliament) and not an outlet or a research group. The news list holds official publishers only.
 
+`briefing` says "journalism" for an outlet the daily briefing may also draw on. It makes nothing official: only the
+briefing reads it, and it names the outlet for what it is (scripts/briefing/outlets.py).
+
 `searched: false` marks a source whose saved files are figures for the pages only (BEA's PCE table, EIA's daily
 prices, the Treasury's averages): its snapshots are never exported as passages, so they are never embedded, never in
 either index and never seen by the Assistant. It is separate from `public_index`, which also decides whether a source
@@ -61,6 +64,17 @@ def official_publishers(registry=REGISTRY):
 def unsearched_publishers(registry=REGISTRY):
     """Publishers whose registry entry says "searched": false. One that does not say is searched."""
     return frozenset(entry["id"] for entry in sources(registry) if entry.get("searched") is False)
+
+
+def briefing_outlets(registry=REGISTRY):
+    """The outlets a briefing may draw on: marked "briefing": "journalism", not official, and in the public index."""
+    return frozenset(entry["id"] for entry in sources(registry) if entry.get("briefing") == "journalism"
+                     and entry.get("official") is not True) & public_publishers(registry)
+
+
+def briefing_publishers(registry=REGISTRY):
+    """Everyone a briefing may draw on: the public index's official publishers, and those outlets."""
+    return (official_publishers(registry) & public_publishers(registry)) | briefing_outlets(registry)
 
 
 EIA_NAME = re.compile(r"\bEIA\b|Energy Information Administration")

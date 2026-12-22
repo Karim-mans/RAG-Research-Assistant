@@ -11,12 +11,20 @@ series status lists them; the decision stays beside the bundles and holds for wh
 headlines on|off ID --root DIR --public DIR has the next nightly run read another outlet's headlines for the topic
 pages, or takes them down at once (put on again, those of the last three days are back at once); headlines status
 lists the outlets. None is on until switched on.
+briefings on|off|status --root DIR --public DIR publishes the briefings of the nights after it, or keeps them as private
+trials on the dashboard (scripts/briefing/publishing.py); briefings already published stay either way, and a trial made
+while it was off is never published. Off until switched on.
+briefings show DAY [--version N] prints a published briefing as the store keeps it; briefings correct DAY --file FILE
+--note TEXT publishes FILE's items (`show`'s output, changed) as its next version with the note; briefings withdraw DAY
+--reason TEXT replaces its text by the reason; briefings restore DAY --version N brings back version N. Each keeps the
+earlier versions and is published at once (scripts/briefing/corrections.py).
 The store is a folder for now; the private S3 bucket comes later. Nothing here calls a paid API, but
 Chroma rebuilds the collection's embedding function from its saved settings, which reads OPENAI_API_KEY.
 """
 
 import argparse
 from datetime import datetime, UTC
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -25,7 +33,9 @@ from time import perf_counter
 import chromadb
 from dotenv import load_dotenv
 
+from scripts.briefing import corrections, published, publishing as briefing_publishing
 from scripts.headlines import strip
+from scripts.news_attention import meter
 from scripts.ingestion.storage import ROOT
 from scripts.sources.permissions import permissions, switch as switch_series
 from scripts.sources.registry import REGISTRY
@@ -61,12 +71,21 @@ def main(argv=None):
     headlines = actions.add_parser("headlines", help="Show or take down another outlet's headlines")
     headlines.add_argument("state", choices=("off", "on", "status"))
     headlines.add_argument("ids", nargs="*", metavar="ID", help="Outlet IDs, as `headlines status` lists them")
-    for action in (install, switch, rollback, status, prune, to_public, series, headlines):
+    news_meter = actions.add_parser("news-meter", help="Show or take down the Oil and Gas pages' news meter")
+    news_meter.add_argument("state", choices=("off", "on", "status"))
+    briefings = actions.add_parser("briefings", help="Publish the next nights' briefings, or keep them as private trials")
+    briefings.add_argument("state", choices=("off", "on", "status", "show", "correct", "withdraw", "restore"))
+    briefings.add_argument("day", nargs="?", help="The briefing's day, YYYY-MM-DD (show, correct, withdraw, restore)")
+    briefings.add_argument("--file", type=Path, help="correct: the briefing with its items corrected, as JSON")
+    briefings.add_argument("--note", help="correct: what the correction changes, shown on the page")
+    briefings.add_argument("--reason", help="withdraw: why it was withdrawn, shown on the page")
+    briefings.add_argument("--version", type=int, dest="number", help="show, restore: the version")
+    for action in (install, switch, rollback, status, prune, to_public, series, headlines, news_meter, briefings):
         action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
-    for action in (install, switch, rollback, to_public, series, headlines):
+    for action in (install, switch, rollback, to_public, series, headlines, news_meter, briefings):
         action.add_argument("--public", type=Path,
                             help="Folder the web server hands out (default: RAG_API_PUBLIC_DIR)")
-    for action in (pack, install, switch, rollback, to_public, series, headlines):
+    for action in (pack, install, switch, rollback, to_public, series, headlines, news_meter, briefings):
         action.add_argument("--registry", type=Path, default=REGISTRY,
                             help="Source registry marking the publishers that may be served (default: sources.json)")
     args = parser.parse_args(argv)
@@ -80,6 +99,12 @@ def main(argv=None):
         return
     if args.action == "headlines":
         change_headlines(parser, args, public)
+        return
+    if args.action == "briefings":
+        change_briefings(parser, args, public)
+        return
+    if args.action == "news-meter":
+        change_news_meter(parser, args, public)
         return
     if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
         parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")
@@ -144,6 +169,84 @@ def change_headlines(parser, args, public):
     on = strip.switched_on(args.root)
     for each in outlets.values():
         print(f"{each.id:<22}{'on' if each.id in on else 'off':<13}{each.outlet}")
+
+
+def change_news_meter(parser, args, public):
+    """The meter's half of `site.sh news-on` and `news-off`, which also set what the nightly run reads."""
+    if args.state != "status":
+        if not public:
+            parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
+        try:
+            with publish_lock(args.root):
+                try:
+                    meter.switch(args.root, on=args.state == "on", now=datetime.now(UTC).isoformat(timespec="seconds"))
+                    meter.publish(args.root, public, registry=args.registry)
+                except OSError:
+                    meter.withdraw(public)
+                    raise
+        except OSError as error:
+            parser.exit(1, f"Not finished, so the meter may still be shown or still be missing. Run this again. {error}\n")
+    print(f"The news meter is {'on' if meter.switched_on(args.root) else 'off'}.")
+
+
+def change_briefings(parser, args, public):
+    """Save the publishing setting, or change a published briefing, and write the public copy again; neither a deploy
+    nor a restart is needed."""
+    if args.state in ("show", "correct", "withdraw", "restore") and not args.day:
+        parser.error(f"Name the briefing's day: briefings {args.state} YYYY-MM-DD.")
+    if args.state == "show":
+        try:
+            record = corrections.version(args.root, args.day, args.number) if args.number is not None else \
+                corrections.current(args.root, args.day)
+        except corrections.CorrectionError as error:
+            parser.exit(1, f"{error}\n")
+        print(json.dumps(record, ensure_ascii=False, indent=1))
+        return
+    if args.state != "status":
+        if not public:
+            parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
+        try:
+            with publish_lock(args.root):
+                if args.state in ("on", "off"):
+                    briefing_publishing.switch(args.root, on=args.state == "on")
+                else:
+                    try:
+                        print(change_briefing(parser, args))
+                    except corrections.AlreadyDone as error:
+                        # A run whose public write failed saved the change; this one finishes it.
+                        print(f"Nothing to change in the store: {error} The public copy was written again.")
+                published.write_public(args.root, public, args.registry)
+        except corrections.CorrectionError as error:
+            parser.exit(1, f"Nothing changed: {error}\n")
+        except OSError as error:
+            parser.exit(1, f"Not finished: {error}. Run this again.\n")
+    for each in published.skipped(args.root):
+        print(f"Left out of the public copy: {each['file']}, because {each['problem']}.")
+    on = briefing_publishing.is_on(args.root)
+    print("Publishing briefings is on: the nights from now on publish their briefing. Trials made before stay private."
+          if on else "Publishing briefings is off: nights make private trials for the dashboard. Briefings already "
+                     "published stay as they are.")
+
+
+def change_briefing(parser, args):
+    """Correct, withdraw or restore the day's briefing; returns what was done."""
+    at = datetime.now(UTC).isoformat(timespec="seconds")
+    if args.state == "correct":
+        if not args.file:
+            parser.error("Give the corrected briefing with --file, as `briefings show` prints it.")
+        try:
+            items = json.loads(args.file.read_text(encoding="utf-8")).get("items")
+        except (OSError, ValueError, AttributeError) as error:
+            raise corrections.CorrectionError(f"{args.file} cannot be read as a briefing: {error}") from error
+        made = corrections.correct(args.root, args.day, items, note=args.note, at=at)
+    elif args.state == "withdraw":
+        made = corrections.withdraw(args.root, args.day, reason=args.reason, at=at)
+    else:
+        if args.number is None:
+            parser.error("Choose the version to bring back with --version.")
+        made = corrections.restore(args.root, args.day, args.number, at=at)
+    return (f"The briefing of {args.day} is now version {made['version']} ({made['history'][-1]['change']}); "
+            "the public copy was written again.")
 
 
 def change_series(parser, args, public):
