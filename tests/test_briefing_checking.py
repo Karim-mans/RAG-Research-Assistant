@@ -176,6 +176,31 @@ class CheckingTest(unittest.TestCase):
         self.assertEqual([item["pick"] for item in self.draft()["items"]], ["pick-1"])
         reason = self.draft()["checking"]["dropped"][0]["reason"]
         self.assertTrue(reason.startswith("unchecked: a check or repair call failed: TimeoutError"), reason)
+        # The failed call is a problem of the night, as a failed question is, so the run reports it.
+        self.assertEqual(detail["problems"], ["checking pick-2 failed: TimeoutError: the provider timed out"])
+
+    def test_a_night_whose_every_item_is_lost_to_failed_calls_fails_and_names_each(self):
+        class Down(Checker):
+            def __call__(self, instructions, text):
+                self.calls.append((instructions, text))
+                raise TimeoutError("the provider is down")
+
+        with self.assertRaises(night.BriefingFailed) as failed:
+            self.run_night(Model(picks(["snapshot-41"], ["snapshot-42"])),
+                           Model(items(("pick-1", [("Storage fell by 80 Bcf.", ["claim-1-1"])]),
+                                       ("pick-2", [("Storage fell by 80 Bcf.", ["claim-2-1"])]))),
+                           Researcher(), listed=five_documents(), check=Down())
+        self.assertEqual(failed.exception.stage, "checking")
+        for pick in ("pick-1", "pick-2"):
+            self.assertIn(f"checking {pick} failed: TimeoutError: the provider is down", str(failed.exception))
+        saved = self.draft()
+        self.assertEqual((saved["state"], saved["failed_in"], saved["items"]), ("failed", "checking", []))
+        self.assertEqual(len(saved["checking"]["dropped"]), 2)  # the record of what was checked stays
+
+    def test_items_dropped_only_for_what_they_say_end_the_night_quietly(self):
+        detail = self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 95 Bcf."],
+                               fix=Model(repair("Storage fell by 90 Bcf.")))
+        self.assertEqual((detail["state"], detail["problems"]), ("all_dropped", []))
 
     def test_contradicting_or_malformed_verdicts_are_not_supported(self):
         both = json.dumps({"sentences": [{"number": 1, "verdict": "not_supported", "reason": "direction wrong"},
@@ -195,10 +220,12 @@ class PublisherNameTest(unittest.TestCase):
     night, saved = test_briefing_night.NightTest.night, test_briefing_night.NightTest.saved
 
     def night_naming(self, sentence):
+        """A night whose one item, and its repair, is `sentence` resting on the move EIA's data API gives."""
         detail, saved = self.night(
             picks([MOVE_ID]), items(("pick-1", [(sentence, [MOVE_ID])])),
             finish({"statement": "Henry Hub fell by $0.09 to $3.98.", "ref": "figure-3", "quote": "-0.09",
-                    "table_value": True}))
+                    "table_value": True}),
+            fix=Model({"sentences": [{"text": sentence, "rests_on": [MOVE_ID]}]}))
         return detail, saved["checking"]["items"][0]
 
     def test_eia_may_be_named_for_its_own_figure(self):

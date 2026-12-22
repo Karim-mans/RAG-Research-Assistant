@@ -15,7 +15,8 @@ A failing item is repaired once: one call that sees only the item's sentences, t
 from and the reasons it failed, and rewrites it. The repaired item is checked again by code and by the model, and
 dropped if it still fails. An item is never kept unchecked: one whose check or repair no longer fits in checking's
 share of the night's cap (money.py), whose check or repair call fails, or whose text the screening holds back, is
-dropped; the items checked before it stay.
+dropped; the items checked before it stay. Each failed call is a problem of the night, and a night that loses every
+item it would have kept to failed calls fails, so an outage of the checking model never looks like a quiet night.
 
 An amount (a number with its unit beside it) must be one of the support's amounts with the same unit, after "to" or
 "from" the same range word, and with the same value or the support's value rounded half up to the decimals the
@@ -500,8 +501,9 @@ def check_item(item, given, sources, check_call, repair_call):
     except CapReached as error:  # a check or repair that no longer fits leaves the item unchecked, and so dropped
         return {**record, "outcome": "dropped", "reason": f"unchecked: {error}"}
     except Exception as error:  # a provider's error loses this item only, not the items checked before it
-        return {**record, "outcome": "dropped",
-                "reason": f"unchecked: a check or repair call failed: {type(error).__name__}: {error}"}
+        failed = f"{type(error).__name__}: {error}"
+        return {**record, "outcome": "dropped", "failed_call": failed,
+                "reason": f"unchecked: a check or repair call failed: {failed}"}
 
 
 def check(items, received, check_call, repair_call, model, *, sources):
@@ -514,7 +516,10 @@ def check(items, received, check_call, repair_call, model, *, sources):
             "prompts": PROMPT_VERSIONS, "items": checked,
             "kept": [{"pick": each["pick"], "sentences": each["sentences"]} for each in checked if "sentences" in each],
             "dropped": [{"pick": each["pick"], "reason": each["reason"], "sentences": last_sentences(each, item)}
-                        for each, item in zip(checked, items) if each["outcome"] == "dropped"]}
+                        for each, item in zip(checked, items) if each["outcome"] == "dropped"],
+            # Items lost to a failed call, not to what they say: the night reports each (night.py).
+            "failed_calls": [{"pick": each["pick"], "error": each["failed_call"]} for each in checked
+                             if "failed_call" in each]}
 
 
 def last_sentences(checked, item):
