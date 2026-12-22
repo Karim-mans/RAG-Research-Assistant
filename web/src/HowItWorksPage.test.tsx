@@ -48,3 +48,17 @@ test("the investigation's date cutoff is explained", () => {
   expect(page.getByText(/release date of the newer edition sets the cutoff/)).toBeVisible();
   expect(page.getByText(/follow-up question keeps the original cutoff/)).toBeVisible();
 });
+
+test("the pages added since the assistant are described, each with a way to open it", () => {
+  render(<HowItWorksPage />);
+  const page = within(screen.getByRole("main"));
+  expect(page.getByRole("heading", { name: "What else the site shows" })).toBeVisible();
+  for (const [name, href] of [["Oil", "/oil"], ["Inflation", "/inflation"], ["Interest rates", "/interest-rates"],
+    ["Forecast replay", "/replay"], ["Energy briefings", "/briefings"]]) {
+    expect(page.getByRole("link", { name: new RegExp(`^${name}$`) })).toHaveAttribute("href", href);
+  }
+  for (const text of [/what happened stays hidden until you ask/, /checked against the quotes it rests on/,
+    /Headlines from other outlets are not checked/, /news meter/, /does not say that news caused/]) {
+    expect(page.getByText(text)).toBeVisible();
+  }
+});
