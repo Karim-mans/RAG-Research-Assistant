@@ -82,13 +82,13 @@ def cited_snapshots(items):
 
 def document_copies(archive, snapshots, registry=REGISTRY):
     """Each cited snapshot as the archive keeps it: who published it, its title, link, date and content hash. An
-    outlet's also says whether it is an original report or a roundup, and holds what its licence asks to be shown: the
+    outlet's also says which kind of report it is and whom it credits, and holds what its licence asks to be shown: the
     authors, the licence and its address."""
     if not snapshots:
         return {}
     registered = {entry["id"]: entry for entry in sources(registry)}
     names = {id_: entry["publisher"] for id_, entry in registered.items()}
-    journalism = briefing_outlets(registry)
+    origins, journalism = outlets.origins(archive, snapshots, registry), briefing_outlets(registry)
     marks = ",".join("?" * len(snapshots))
     with closing(sqlite3.connect(Path(archive).resolve().as_uri() + "?mode=ro", uri=True)) as db:
         rows = db.execute(f"SELECT id, url, retrieved_at, content_hash, document_json ->> '$.source', "
@@ -98,7 +98,8 @@ def document_copies(archive, snapshots, registry=REGISTRY):
     return {f"snapshot-{id_}": {"snapshot_id": id_, "source_id": source, "publisher": names.get(source, source),
                                 "title": title, "url": url, "published_on": published, "retrieved_at": retrieved,
                                 "content_hash": content_hash,
-                                **({"reporting": outlets.reporting(source, url), "byline": byline,
+                                **({"reporting": origins[f"snapshot-{id_}"]["reporting"],
+                                    "credits": origins[f"snapshot-{id_}"]["credits"], "byline": byline,
                                     "licence": registered[source]["licence"],
                                     "licence_url": registered[source]["terms_url"]} if source in journalism else {})}
             for id_, url, retrieved, content_hash, source, title, published, byline in rows}

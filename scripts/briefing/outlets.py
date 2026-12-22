@@ -5,14 +5,17 @@ An outlet may contribute only if its registry entry says `"briefing": "journalis
 (scripts/sources/registry.py: briefing_publishers). It stays unofficial everywhere else: the news lists hold official
 publishers only.
 
-Every outlet document is one of two kinds, told apart by its address:
+Every outlet document is one of three kinds. The first is told apart by its address, the others by the credit line
+that Clean Energy Wire puts above a report ("Handelsblatt", or "Clean Energy Wire / Die Zeit"):
 
-    original   the outlet's own report
-    roundup    its digest of what other outlets reported, so its facts are second-hand
+    roundup    a digest of what others reported, one line each ("Reuters: ..."), so its facts are second-hand
+    relayed    a report credited to other outlets alone, so its facts are second-hand too
+    original   any other report: the outlet's own work, even where it also credits others
 
-Two rules, both plain code (`problems`), hold every sentence of an item:
+Three rules, all plain code (`problems`), hold every sentence of an item:
 
 - a sentence with no official support names the outlet, and says "roundup" if all it has is a roundup;
+- if all it has is second-hand, it also names who reported it first, when the outlet's text says who (`credits`);
 - a number an official claim or figure of the item states is taken from there, never from the outlet's report of it.
 
 A story is kept to one item in three places:
@@ -26,6 +29,7 @@ A roundup holds many stories, so sharing one says nothing about two picks and ne
 
 from contextlib import closing
 from datetime import date, timedelta
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -33,11 +37,13 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from scripts.sources.registry import REGISTRY, briefing_outlets, sources
 
-ORIGINAL, ROUNDUP = "original", "roundup"
+KINDS = ORIGINAL, RELAYED, ROUNDUP = "original", "relayed", "roundup"  # best first
 # Clean Energy Wire's digests are at /news/brief-5-august-25. An outlet with no rule here has original reports only.
 ROUNDUP_PATHS = {"clew": re.compile(r"^/news/(in-)?brief-\d{1,2}-[a-z]+-\d{2,4}(-\d+)?/?$")}
 # How much of an outlet's text the picking call is shown: a roundup's title says nothing about its stories.
-OPENING = {ORIGINAL: 500, ROUNDUP: 2000}
+OPENING = {ORIGINAL: 500, RELAYED: 500, ROUNDUP: 2000}
+# The longest credit before a roundup's headline ("Frankfurter Allgemeine Zeitung: ...").
+LONGEST_CREDIT = 60
 # An outlet reports a release on its day or soon after; an older document it links to is background.
 REPORTED_WITHIN = timedelta(days=3)
 
@@ -47,10 +53,33 @@ _COMMON = frozenset("a an and are as at be by for from has have in into is it it
 _NUMBER = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?(?:\s?(?:%|per ?cent\b))?", re.I)
 
 
-def reporting(source, url):
-    """Whether an outlet's document is its own report or a roundup of others'."""
+def credit_line(doc):
+    """The names in the credit line above a report, or none. The collector keeps it as the first paragraph and as a
+    label; a first paragraph that is no label is the report's own text."""
+    first = next(iter(doc.get("paragraphs") or ()), "")
+    return [name.strip() for name in first.split(" / ") if name.strip()] if first in (doc.get("source_labels") or ()) else []
+
+
+def reporting(source, url, doc, outlet):
+    """Which of the three kinds an outlet's document is. `outlet` is the outlet's name, as a credit line gives it."""
     rule = ROUNDUP_PATHS.get(source)
-    return ROUNDUP if rule and rule.match(urlsplit(url or "").path) else ORIGINAL
+    if rule and rule.match(urlsplit(url or "").path):
+        return ROUNDUP
+    named = credit_line(doc)
+    return RELAYED if named and outlet not in named else ORIGINAL
+
+
+def stories(doc):
+    """A roundup's text as [(who reported it, its headline and summary)]. A headline is a paragraph that ends in a link
+    and starts with a name and a colon; what follows it belongs to it."""
+    labels, found = {link["label"] for link in doc.get("links") or () if link.get("label")}, []
+    for paragraph in doc.get("paragraphs") or ():
+        credit, colon, headline = paragraph.partition(": ")
+        if colon and len(credit) <= LONGEST_CREDIT and headline.strip() in labels:
+            found.append((credit.strip(), paragraph))
+        elif found:
+            found[-1] = found[-1][0], f"{found[-1][1]} {paragraph}"
+    return found
 
 
 def opening(doc, kind):
@@ -100,26 +129,50 @@ def official_match(title, links, published, official):
 
 
 def origins(archive, snapshots, registry=REGISTRY):
-    """{snapshot-N: {"reported_by", "reporting"}} of the snapshots that are an outlet's; an official one has no entry."""
+    """{snapshot-N: {"reported_by", "reporting", "credits", "stories"}} of the snapshots that are an outlet's; an
+    official one has no entry. `credits` are the others in a report's credit line, `stories` a roundup's."""
     outlets = briefing_outlets(registry)
     if not snapshots or not outlets:
         return {}
     names = {entry["id"]: entry["publisher"] for entry in sources(registry)}
     marks = ",".join("?" * len(snapshots))
     with closing(sqlite3.connect(Path(archive).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        rows = db.execute(f"SELECT id, url, document_json ->> '$.source' FROM snapshots WHERE id IN ({marks})",
+        rows = db.execute(f"SELECT id, url, document_json FROM snapshots WHERE id IN ({marks})",
                           sorted(snapshots)).fetchall()
-    return {f"snapshot-{id_}": {"reported_by": names[source], "reporting": reporting(source, url)}
-            for id_, url, source in rows if source in outlets}
+    found = {}
+    for id_, url, saved in rows:
+        doc = json.loads(saved)
+        if doc["source"] in outlets:
+            name = names[doc["source"]]
+            kind = reporting(doc["source"], url, doc, name)
+            found[f"snapshot-{id_}"] = {"reported_by": name, "reporting": kind,
+                                        "credits": [each for each in credit_line(doc) if each != name],
+                                        "stories": stories(doc) if kind == ROUNDUP else []}
+    return found
+
+
+def _credits(citation, origin):
+    """Who first reported a quote, as far as the outlet's document says."""
+    quote = " ".join(citation.get("quote", "").split())
+    return origin["credits"] + [credit for credit, text in origin["stories"] if quote and quote in " ".join(text.split())]
 
 
 def claim_origin(claim, found):
-    """What a claim says of its source when outlets are all it has: the outlet, and "roundup" only if nothing but
-    roundups support it. Empty when any quote is an official document's or a checked figure's."""
+    """What a claim says of its source when outlets are all it has: the outlet, the best kind of report behind it (own,
+    then relayed, then roundup) and who that credits. Empty when any quote is an official document's or a checked
+    figure's."""
     known = [found.get(citation.get("entry")) for citation in claim["citations"]]
     if not known or not all(known):
         return {}
-    return next((each for each in known if each["reporting"] == ORIGINAL), known[0])
+    best = min(known, key=lambda each: KINDS.index(each["reporting"]))
+    credits = dict.fromkeys(name for citation, each in zip(claim["citations"], known)
+                            if each["reporting"] == best["reporting"] for name in _credits(citation, each))
+    return {"reported_by": best["reported_by"], "reporting": best["reporting"], **({"credits": list(credits)} if credits else {})}
+
+
+def gives(text, credit):
+    """Whether a sentence names who is credited, with or without its "The"."""
+    return re.search(rf"(?<!\w){re.escape(re.sub(r'^the ', '', credit, flags=re.I))}(?!\w)", text, re.I) is not None
 
 
 def telling(text):
@@ -139,7 +192,7 @@ def _text(entry):
 
 
 def problems(text, rests_on, given):
-    """Why a sentence breaks the two rules above. `given` are the claims and figures of its item, by id."""
+    """Why a sentence breaks the rules above. `given` are the claims and figures of its item, by id."""
     named = [given[each] for each in rests_on]
     outlets = [each for each in named if each.get("reported_by")]
     if not outlets:
@@ -160,16 +213,19 @@ def problems(text, rests_on, given):
             found.append(f"it rests on {outlet}'s reporting and does not name it")
     if all(each["reporting"] == ROUNDUP for each in outlets) and "roundup" not in text.lower():
         found.append("it rests on a roundup of other outlets' reports and does not say so")
-    return found
+    if all(each["reporting"] != ORIGINAL for each in outlets):
+        for each in outlets:
+            if each.get("credits") and not any(gives(text, credit) for credit in each["credits"]):
+                found.append(f"it is second-hand and does not name who reported it first: {' or '.join(each['credits'])}")
+    return list(dict.fromkeys(found))
 
 
 # The same story in two picks
 
 
 def rank(pick, by_id):
-    """0 if the pick rests on anything official, 1 on an outlet's own report, 2 on roundups alone."""
-    kinds = [by_id[each].get("reporting") for each in pick["rests_on"]]
-    return 0 if None in kinds else 1 if ORIGINAL in kinds else 2
+    """0 if the pick rests on anything official, then an outlet's own report, a relayed one, and roundups alone last."""
+    return min((None, *KINDS).index(by_id[each].get("reporting")) for each in pick["rests_on"])
 
 
 def same_story(outlet_pick, other, research, roundups):
@@ -192,7 +248,7 @@ def same_story(outlet_pick, other, research, roundups):
 
 def repeats(picks, research, by_id):
     """(picks to write from, those left out as another pick's story). What rests on an official source stays, then an
-    outlet's own report before a roundup, then the model's order."""
+    outlet's own report before a second-hand one, then the model's order."""
     roundups = {key for key, entry in by_id.items() if entry.get("reporting") == ROUNDUP}
     kept, dropped = [], []
     for pick in sorted(picks, key=lambda each: rank(each, by_id)):

@@ -145,10 +145,11 @@ def with_outlets(db, listed, groups, journalism, official):
         if item["source_id"] not in journalism:
             kept.append(item)
             continue
-        doc, kind = news.saved(db, {"id": item["snapshot_id"]}), outlets.reporting(item["source_id"], item["url"])
+        doc = news.saved(db, {"id": item["snapshot_id"]})
+        kind = outlets.reporting(item["source_id"], item["url"], doc, item["publisher"])
         item |= {"reporting": kind, "opening": outlets.opening(doc, kind)}
         release = None
-        if kind == outlets.ORIGINAL:
+        if kind != outlets.ROUNDUP:
             release = outlets.official_match(item["title"], doc.get("links"), item["published_on"], releases)
         if release and release["id"] not in tonight:
             repeated.append({**item, "rule": "official_release_listed_before"})

@@ -42,8 +42,8 @@ less to say, and none if nothing matters. For each, give a short name, the ids o
 from the input, at least one of them new) and one research question that a research assistant searching official
 publications will answer about it. One development per pick: put everything about one development in the same pick.
 
-A document with "reporting" is a news outlet's: "original" is its own report, "roundup" a digest of several stories
-other outlets reported. Prefer an official release of the same development, and put both in one pick. When a pick
+A document with "reporting" is a news outlet's: "original" is its own report, "relayed" its account of
+another outlet's, "roundup" a digest of several stories other outlets reported. Prefer an official release of the same development, and put both in one pick. When a pick
 rests on an outlet, name the one story the question is about, and ask both what the outlet reported and what the
 official source says, above all for any number. Two stories of one roundup are two picks.
 

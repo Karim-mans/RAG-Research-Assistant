@@ -1,17 +1,21 @@
 """Journalism in the briefing (scripts/briefing/outlets.py): an outlet is named, a roundup is called one, a number comes
 from the official source when it states it, and a story told by both is one item."""
 
+import contextlib
+from contextlib import closing
+from datetime import date
+import io
 import json
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
 
 from scripts.briefing import outlets, picking, published
 from scripts.briefing.checking import code_problems, support_text
 from scripts.briefing.night import item_labels
 from scripts.briefing.writing import writer_input
+from scripts.ingestion.cli import refresh
 from scripts.ingestion.storage import prepare_database
 
 WIRE = "Clean Energy Wire"
@@ -22,8 +26,8 @@ def said(statement, **origin):
     return {"id": "claim", "statement": statement, **origin}
 
 
-def reported(statement, kind="original"):
-    return said(statement, reported_by=WIRE, reporting=kind)
+def reported(statement, kind="original", **more):
+    return said(statement, reported_by=WIRE, reporting=kind, **more)
 
 
 class SentenceRules(unittest.TestCase):
@@ -42,6 +46,20 @@ class SentenceRules(unittest.TestCase):
                          ["it rests on a roundup of other outlets' reports and does not say so"])
         self.assertEqual(outlets.problems(f"Storage is at 7%, according to a {WIRE} roundup.", ["c1"], given), [])
         self.assertEqual(outlets.problems(text, ["c1", "c2"], given), [])
+
+    def test_a_second_hand_sentence_names_who_reported_it_first(self):
+        given = {"c1": reported("Storage is at 7%.", "roundup", credits=["The Guardian"]),
+                 "c2": reported("Gas supply is not assured.", "relayed", credits=["FT"]),
+                 "c3": reported("Gas supply is not assured.", credits=["Die Zeit"])}
+        self.assertEqual(outlets.problems(f"Storage is at 7%, according to a {WIRE} roundup.", ["c1"], given),
+                         ["it is second-hand and does not name who reported it first: The Guardian"])
+        named = f"The Guardian reported that storage is at 7%, according to a {WIRE} roundup."
+        self.assertEqual(outlets.problems(named, ["c1"], given), [])
+        self.assertEqual(code_problems(named, support_text(["c1"], given)), [])
+        # "after" does not name the FT.
+        self.assertEqual(len(outlets.problems(f"{WIRE} said after talks that gas supply is not assured.", ["c2"], given)), 1)
+        self.assertEqual(outlets.problems(f"The FT reported that gas supply is not assured, {WIRE} said.", ["c2"], given), [])
+        self.assertEqual(outlets.problems(f"{WIRE} reported that gas supply is not assured.", ["c3"], given), [])
 
     def test_a_number_the_official_source_states_is_taken_from_it(self):
         given = {"c1": reported("Demand reached 759,180 MW."), "c2": said("Demand reached 759,180 MW on 29 July.")}
@@ -122,6 +140,13 @@ class SameStory(unittest.TestCase):
         self.assertEqual(self.repeats("Aid rose 1.9%.", development="French aid"), (["pick-1", "pick-2"], []))
 
 
+# As the site's roundups are laid out: a name, a colon and a linked headline, then a summary.
+ROUNDUP = {"links": [{"label": "EU storage at a record low", "url": "https://example.org/1"},
+                     {"label": "Firm bids for Uniper", "url": "https://example.org/2"}], "source_labels": [],
+           "paragraphs": ["IEEFA: EU storage at a record low", "Heat pumps offer a way out: a report says so.",
+                          "Reuters: Firm bids for Uniper", "The sale could bring 10 billion euros."]}
+
+
 class Origins(unittest.TestCase):
     def setUp(self):
         self.archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "archive.sqlite3"
@@ -130,7 +155,7 @@ class Origins(unittest.TestCase):
             for id_, source, url in ((1, "eia_news", "https://www.eia.gov/x"), (2, "clew", SITE + "german-grid-fees"),
                                      (3, "clew", SITE + "brief-9-october-26")):
                 doc = {"source": source, "title": f"T{id_}", "published_on": "2026-10-09",
-                       "metadata": {"byline": "Ada Writer" if source == "clew" else None}}
+                       "metadata": {"byline": "Ada Writer" if source == "clew" else None}, **(ROUNDUP if id_ == 3 else {})}
                 db.execute("INSERT INTO snapshots VALUES (?, ?, ?, ?, ?, ?)",
                            (id_, url, "2026-10-09T10:00:00+00:00", f"h{id_}", json.dumps(doc), b""))
 
@@ -167,10 +192,44 @@ class Origins(unittest.TestCase):
         claims = [{"citations": [{"entry": "snapshot-3", "quote": "EU gas storage was at a record low"}]}]
         self.assertEqual(item_labels({"rests_on": ["snapshot-3"]}, by_id, {}, claims), {"topics": ["gas"], "region": "global"})
 
+    def test_a_roundups_claim_credits_the_outlet_above_the_quoted_words(self):
+        found = outlets.origins(self.archive, {3})
+
+        def credits(quote):
+            return outlets.claim_origin({"citations": [{"entry": "snapshot-3", "quote": quote}]}, found).get("credits")
+        self.assertEqual(credits("could bring 10 billion"), ["Reuters"])
+        self.assertEqual(credits("Heat pumps offer a way out: a report"), ["IEEFA"])
+        self.assertEqual(credits("EU storage at a record low"), ["IEEFA"])
+        self.assertIsNone(credits("words that are not there"))
+
+    def test_the_credit_line_tells_a_relayed_report_from_the_outlets_own(self):
+        def kind(first, *labels):
+            return outlets.reporting("clew", SITE + "x", {"paragraphs": [first, "Text."], "source_labels": labels}, WIRE)
+        self.assertEqual(kind("Handelsblatt", "Handelsblatt"), "relayed")
+        self.assertEqual(kind("dpa / Tagesspiegel", "dpa / Tagesspiegel"), "relayed")
+        self.assertEqual(kind(f"{WIRE} / Die Zeit", f"{WIRE} / Die Zeit"), "original")
+        self.assertEqual(kind("Germany will do it.", "A later heading"), "original")
+
+    def test_the_sites_own_pages_give_their_credits(self):
+        """Real pages of 1 December 2026, cut to their first paragraphs, through the collector."""
+        pages = Path(__file__).parent / "fixtures/collectors/clew"
+
+        def read(url):
+            name = "roundup" if "brief-" in url else "relayed" if "gas-supply" in url else "listing"
+            return (pages / f"{name}.html").read_bytes()
+        archive, day = self.archive.with_name("collected.sqlite3"), date(2026, 12, 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            refresh("clew", day, day, archive, read=read)
+        report, roundup = (outlets.origins(archive, {1, 2})[f"snapshot-{n}"] for n in (1, 2))
+        self.assertEqual((report["reporting"], report["credits"]), ("relayed", ["Handelsblatt"]))
+        self.assertEqual((roundup["reporting"], [credit for credit, _ in roundup["stories"]]), ("roundup", ["Bloomberg", "Reuters"]))
+        self.assertIn("agreement expected later today", roundup["stories"][0][1])
+        self.assertEqual(published.document_copies(archive, {1})["snapshot-1"]["credits"], ["Handelsblatt"])
+
     def test_the_kind_is_read_from_the_address(self):
         for slug, kind in (("brief-5-august-25", "roundup"), ("brief-19-december-25", "roundup"),
                            ("brief-history-german-coal", "original"), ("german-grid-fees", "original")):
-            self.assertEqual(outlets.reporting("clew", SITE + slug), kind, slug)
+            self.assertEqual(outlets.reporting("clew", SITE + slug, {}, WIRE), kind, slug)
 
 
 if __name__ == "__main__":

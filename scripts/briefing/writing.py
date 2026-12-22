@@ -25,8 +25,10 @@ INSTRUCTIONS = f"""You write tonight's energy briefing. The input JSON gives dev
 already checked against quoted sources) and figures (values read from the publishers' data, or worked out by code).
 
 A claim with "reported_by" rests on that news outlet and on no official source. A sentence that rests only on such
-claims names the outlet ("Clean Energy Wire reported that ..."); if the claims' "reporting" is "roundup", the outlet is
-passing on what others reported, and the sentence says so ("... according to a Clean Energy Wire roundup"). Take a
+claims names the outlet ("Clean Energy Wire reported that ..."). If the claims' "reporting" is "relayed" or "roundup", the
+outlet is passing on what others reported, and the sentence also names who that was, from "credits" ("Handelsblatt
+reported that ..., according to Clean Energy Wire"), and calls a roundup one ("Reuters reported that ..., according to
+a Clean Energy Wire roundup"). Credit others in "credits" for what the claim says is theirs. Take a
 number from a claim without "reported_by", or from a figure, whenever one states it. Never call an outlet official.
 
 Write one short item per development: what is new and why it matters, in plain words, in two or three sentences.

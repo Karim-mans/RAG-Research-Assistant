@@ -22,6 +22,13 @@ test("a quote from a roundup says it is second-hand and gives its authors and li
   expect(screen.getByRole("link", { name: "CC BY 4.0" })).toHaveAttribute("href", "https://creativecommons.org/licenses/by/4.0/");
 });
 
+test("a report passed on from another outlet names that outlet", () => {
+  show({ reporting: "relayed", credits: ["Handelsblatt"], licence: "CC BY 4.0" });
+  expect(screen.getByText(/second-hand: first reported by Handelsblatt\./)).toBeInTheDocument();
+  show({ reporting: "original", credits: ["Die Zeit"], licence: "CC BY 4.0" });
+  expect(screen.getByText(/not an official source\. It also credits Die Zeit\./)).toBeInTheDocument();
+});
+
 test("an outlet's own report is not called a roundup, and an official document has no such line", () => {
   show({ reporting: "original", licence: "CC BY 4.0" });
   expect(screen.getByText(/News report, not an official source\./)).toBeInTheDocument();

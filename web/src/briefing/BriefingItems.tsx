@@ -75,7 +75,9 @@ function BriefingItem({ briefing, item, open, leave, followUp }: {
 function OutletCredit({ copy }: { copy: DocumentCopy }) {
   return (
     <p className="outlet-credit">
-      {copy.reporting === "roundup" ? "News roundup: second-hand, from other outlets’ reports." : "News report, not an official source."}
+      {copy.reporting === "roundup" ? "News roundup: second-hand, from other outlets’ reports."
+        : copy.reporting === "relayed" ? `News report, second-hand: first reported by ${copy.credits?.join(", ")}.`
+        : `News report, not an official source.${copy.credits?.length ? ` It also credits ${copy.credits.join(", ")}.` : ""}`}
       {copy.byline && ` By ${copy.byline}.`}
       {copy.licence && <>{" "}Text licensed under <a href={copy.licence_url} target="_blank" rel="noopener noreferrer">{copy.licence}</a>;
         summarised here by AI, with quotes unchanged.</>}

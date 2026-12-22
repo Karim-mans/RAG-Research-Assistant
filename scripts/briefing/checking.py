@@ -6,8 +6,9 @@ Each item is checked in two steps, code first:
 1. Code. Every number, unit, date, weekday, place and name in a sentence must appear in the claims (statement and the
    titles of what they quote) or figures it names, as the writer received them. Numbers and names are matched as the
    quote check matches them (citations.comparable and contains: whole words and numbers, whatever the typography).
-   A sentence resting on an outlet's reporting also names the outlet, says when that is a roundup, and takes no
-   number from it that an official claim or figure of the item states (outlets.problems).
+   A sentence resting on an outlet's reporting also names the outlet, says when that is a roundup, names who first reported
+   what is second-hand, and takes no number from it that an official claim or figure of the item states
+   (outlets.problems).
    A sentence that fails fails its item, and the item goes to repair without a model call.
 2. The model. One call per item gives a verdict per sentence on what code cannot see: direction (slower growth is not
    a fall), a forecast written as past or the past as a forecast, a stated cause, scope, and a doubt left out. Code
@@ -58,8 +59,8 @@ REPAIR_INSTRUCTIONS = f"""You repair one item of tonight's energy briefing. The 
 claims and figures they may rest on, and why the item failed its check. Rewrite the item so that every sentence says
 only what the claims and figures it names say: the same direction, a forecast called a forecast, no cause they do not
 state, the same scope, and every doubt they state. Leave out what they cannot support. A sentence resting only on
-claims with "reported_by" names that outlet, and says "roundup" if their "reporting" is "roundup". Each sentence names the ids of
-the claims and figures it rests on, from the input only.
+claims with "reported_by" names that outlet, says "roundup" if their "reporting" is "roundup", and, if it is "roundup" or
+"relayed", names who in "credits" reported it first. Each sentence names the ids of the claims and figures it rests on, from the input only.
 
 Answer with JSON only: {{"sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}. {AS_DATA}"""
 
@@ -121,8 +122,9 @@ def support_text(rests_on, given):
     claim quotes, though the writer saw them: a figure or name in a title is not a claim, and the check holds a
     sentence to its claims."""
     parts = [given[each]["statement"] if is_claim(given[each]) else given[each]["text"] for each in rests_on]
-    # An outlet's name is not in its claims, and the sentence has to give it.
+    # An outlet's name is not in its claims, nor whose report it passes on, and the sentence has to give them.
     parts += dict.fromkeys(given[each]["reported_by"] for each in rests_on if given[each].get("reported_by"))
+    parts += dict.fromkeys(name for each in rests_on for name in given[each].get("credits", ()))
     return plain(" \n ".join(parts))
 
 

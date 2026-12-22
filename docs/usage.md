@@ -178,11 +178,11 @@ In order it backs up the archive to `data/backups/` (the last seven daily copies
 
 A briefing draws on official publishers and on the outlets marked `"briefing": "journalism"` in `sources.json` (`scripts/briefing/outlets.py`). The site's news lists stay official only.
 
-- **Kind.** An outlet's document is an `original` report or a `roundup` of what others reported, told apart by its address.
-- **Naming.** A sentence with no official support names the outlet, and says "roundup" if a roundup is all it has. Code checks this, and an item that fails is repaired once, then dropped.
+- **Kind.** An outlet's document is an `original` report, a `relayed` one (its credit line names other outlets alone) or a `roundup` of what others reported (told by its address).
+- **Naming.** A sentence with no official support names the outlet, and says "roundup" if a roundup is all it has. If all it has is second-hand, it also names who reported it first ("Reuters reported ..., according to a Clean Energy Wire roundup"), as the credit line or the roundup's own headline gives it. Code checks this, and an item that fails is repaired once, then dropped.
 - **Numbers.** A number that an official claim or figure of the same item states must rest on that. The picking call is told to ask for the official source; one that research does not find cannot be preferred.
 - **One story, one item.** An original report is tied to an official document of the last three days when it links to it and shares two title words, or has nearly the same title. The two then make one pick, and the report is left out if an earlier night listed the release (`official_release_listed_before`). After research, a pick resting on outlets alone is dropped when it quotes a document another pick rests on or states the same numbers (`same_story` in the draft). A story told in other words with no number in common is not caught, nor is an outlet's story that an official source releases on a later night.
-- **Credit.** A published quote from an outlet carries its kind, authors, licence and licence link.
+- **Credit.** A published quote from an outlet carries its kind, the outlets it credits, its authors, licence and licence link.
 
 ### What each step took
 
