@@ -212,6 +212,13 @@ def add_switches(app, bundles, public):
     def briefing_change(change: str, day: str):
         """Correct, withdraw or restore an invented briefing as `python -m scripts.deploy briefings ...` does."""
         at = timestamp()
+        try:
+            change_briefing(change, day, at)
+        except corrections.AlreadyDone:
+            pass  # as the command does: nothing to change in the store, and the public copy is written again
+        publish(bundles, public)
+
+    def change_briefing(change, day, at):
         if change == "correct":
             items = corrections.current(bundles, day)["items"]
             first = items[0]["sentences"][0]
@@ -221,7 +228,6 @@ def add_switches(app, bundles, public):
             corrections.withdraw(bundles, day, reason="It rested on a misread table.", at=at)
         else:
             corrections.restore(bundles, day, 1, at=at)
-        publish(bundles, public)
 
     @app.post("/api/fake/briefings/night/{state}")
     def briefing_night(state: str):
