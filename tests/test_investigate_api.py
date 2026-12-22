@@ -517,7 +517,7 @@ class InvestigateTests(ApiCase):
         public = self.archive.path.parent.parent / "public"
         publish(self.settings["bundle_root"], public)
         client = self.client(FakeAssistant(cited_run()), **self.settings, public_dir=public)
-        for name in ("status.json", "headlines.json"):
+        for name in ("status.json", "headlines.json", "news-attention.json"):
             (public / name).unlink(missing_ok=True)
             self.assertEqual(client.get(f"/api/{name}").status_code, 404)  # before the first nightly run or publish
             (public / name).write_text('{"sections": {}}')

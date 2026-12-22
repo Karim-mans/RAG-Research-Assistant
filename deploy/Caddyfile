@@ -66,6 +66,15 @@
 		file_server
 	}
 
+	# The Oil and Gas pages' news meter (scripts/news_attention/meter.py), beside the publications too: a topic whose
+	# daily prices are switched off is gone from the next answer.
+	handle /api/news-attention.json {
+		rewrite * /news-attention.json
+		root * /srv/public
+		header Cache-Control no-store
+		file_server
+	}
+
 	# The API, and the MCP server it serves at /mcp (api/mcp.py); the page about that server, /mcp-server, is the site's.
 	@api path /api/* /mcp
 	handle @api {

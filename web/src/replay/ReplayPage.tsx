@@ -2,7 +2,7 @@
 // at each. Everything comes from the Forecast Explorer's ready-made files (docs/forecast-files.md). The page is drawn from
 // the steps reached alone: nothing it holds may tell of a later step, or of what happened before the visitor asks. Dated
 // events (docs/dated-events.md) are narrowed to the step by eventsAt before any part of the page is given them.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { dayName, monthName } from "../chart/model";
 import { DEFAULT_VISIBILITY, EVENTS_FILE, EVENTS_FORMAT, eventsAt, type ApprovedEvent, type EventsFile,
   type Reason } from "../datedEvents";
@@ -14,7 +14,7 @@ import { isOff, notShown, useNotices } from "../forecast/notices";
 import type { ForecastIndex, ForecastSeriesFile } from "../forecast/types";
 import { ViewLink } from "../forecast/ViewLink";
 import { NotPublished, useFile, usePublication, type Load } from "../publication";
-import { EventList, type EventsState } from "./EventList";
+import { EventList, PickedEvent, type EventsState } from "./EventList";
 import { readReplay, REPLAY_SERIES, replayPath, resolveReplay, type Place, type ReplayStep } from "./replay";
 import { ReplayChart } from "./ReplayChart";
 import "../chart/chart.css";
@@ -49,7 +49,7 @@ export function ReplayPage({ load: given }: { load?: Load }) {
   } else {
     content = (
       <>
-        <div className="chart-controls explorer-controls">
+        <div className="chart-controls explorer-controls replay-choice">
           <label className="field">
             Series
             <select value={entry.id} onChange={e => setPlace({ ...requested, series: e.target.value, step: null, revealed: false })}>
@@ -98,6 +98,8 @@ function Replay({ file, found, place, events, onChange }: {
   onChange: (place: Place) => void;
 }) {
   const [playing, setPlaying] = useState(false);
+  const [picked, pick] = useState<string | null>(null);
+  const player = useRef<HTMLDivElement>(null);
   // Asked once for the page: a link offers an investigation only while the site can start one.
   const investigating = useInvestigations().status === "available";
   const { month, steps, at, revealed } = found;
@@ -129,28 +131,38 @@ function Replay({ file, found, place, events, onChange }: {
   const step = steps[at];
   const recorded = revealed ? file.outcomes.find(o => o.period === month) : undefined;
   const outcome = recorded && asChartOutcome(recorded);
-  const single = (to: number) => { setPlaying(false); go(to); };
+  // The buttons and the chart are one view: a press brings the rest of it on screen, and only a press does.
+  const press = (act: () => void) => { act(); player.current?.scrollIntoView?.({ block: "nearest" }); };
+  const single = (to: number) => press(() => { setPlaying(false); go(to); });
   // The events this view shows on the step's release day, and nothing else: every part below is given only these.
   const shown = Array.isArray(events) ? eventsAt(events, { asOf: step.edition.released_on, lookingBack, visibility }) : [];
   // A reason belongs to a step that has a change, and is shown once its report was out, for an event known by then.
   const reasons = ({ edition, move }: ReplayStep) => move === null ? [] : shown.flatMap(({ event, knownThen }) => !knownThen ? [] : event.reasons
     .filter(r => r.series === series && r.edition === edition.edition && r.published_on <= step.edition.released_on)
     .map(reason => ({ event, reason })));
+  // Going back to a step before an event was known drops the chosen one with the rest.
+  const chosen = shown.find(({ event }) => event.id === picked);
   return (
     <>
       <h2 className="replay-title">{file.series.label} for {monthName(month)}</h2>
       {/* Out of steps, a button says so but stays focusable: a disabled one would drop a keyboard visitor's place. */}
-      <div className="replay-buttons" role="group" aria-label="Replay controls">
-        <button type="button" aria-disabled={at === 0} onClick={() => single(at - 1)}>Previous</button>
-        <button type="button" onClick={() => { if (!playing && last) go(0); setPlaying(!playing); }}>
-          {playing ? "Pause" : last ? "Play again" : "Play"}
-        </button>
-        <button type="button" aria-disabled={last} onClick={() => single(at + 1)}>Next</button>
+      <div ref={player} className="replay-player">
+        <div className="replay-buttons" role="group" aria-label="Replay controls">
+          <button type="button" aria-disabled={at === 0} onClick={() => single(at - 1)}>Previous</button>
+          <button type="button" onClick={() => press(() => { if (!playing && last) go(0); setPlaying(!playing); })}>
+            {playing ? "Pause" : last ? "Play again" : "Play"}
+          </button>
+          <button type="button" aria-disabled={last} onClick={() => single(at + 1)}>Next</button>
+        </div>
+        <ReplayChart reached={reached} events={shown} picked={picked} onPick={pick} month={month} outcome={outcome?.value ?? null}
+          label={`${file.series.label}, ${file.series.unit}`} format={format} axis={axis}>
+          <p className="replay-now" role="status" aria-label="Current step">
+            {stepName(step)}: <strong>{format(step.value.value)}</strong>{moveText(reached, at, format)}
+          </p>
+          {chosen && <PickedEvent each={chosen} onClose={() => pick(null)} />}
+        </ReplayChart>
       </div>
       <section className="replay-step" aria-label="This step">
-        <p role="status" aria-label="Current step">
-          {stepName(step)}: <strong>{format(step.value.value)}</strong>{moveText(reached, at, format)}
-        </p>
         {step.skipped.length > 0 && <p>{gapText(step)}</p>}
         <p className="source">
           Released {dayName(step.edition.released_on)}. Cell {step.value.cell} of <a href={step.edition.url}>{step.edition.file_name}</a>,
@@ -159,8 +171,6 @@ function Replay({ file, found, place, events, onChange }: {
         <StepReasons reasons={reasons(step)} />
         <StepLinks file={file} month={month} steps={reached} at={at} investigating={investigating} />
       </section>
-      <ReplayChart reached={reached} events={shown} month={month} outcome={outcome?.value ?? null}
-        label={`${file.series.label}, ${file.series.unit}`} format={format} axis={axis} />
       {last && (
         <div className="replay-end">
           <button type="button" onClick={() => { setPlaying(false); go(at, !revealed); }}>{revealed ? "Hide" : "Reveal"} what happened</button>
@@ -169,28 +179,31 @@ function Replay({ file, found, place, events, onChange }: {
               <p>
                 {monthName(month)} came in at <strong>{format(outcome.value)}</strong>, as the {monthName(outcome.edition)} edition records it.
                 {outcome.firstReported && ` It was first reported as ${format(outcome.firstReported.value)}, in the ${monthName(outcome.firstReported.edition)} edition.`}
-                {" "}The list gives each forecast’s error: the forecast minus what happened.
+                {" "}Open the steps below for each forecast’s error: the forecast minus what happened.
               </p>
             ) : revealed && <p>No edition records {monthName(month)} yet, so there is no outcome to show.</p>}
           </div>
         </div>
       )}
       <ViewLink address={location.origin + address} />
-      <h3 id="replay-steps">Steps so far</h3>
-      <ol className="replay-steps" aria-labelledby="replay-steps">
-        {reached.map((each, i) => {
-          const error = outcome && file.errors.find(e => e.edition === each.edition.edition && e.period === month);
-          return (
-            <li key={each.edition.edition} aria-current={i === at ? "step" : undefined}>
-              <p>{stepName(each)}, released {dayName(each.edition.released_on)}: <strong>{format(each.value.value)}</strong>{moveText(reached, i, format)}</p>
-              {each.skipped.length > 0 && <p>{gapText(each)}</p>}
-              {error && <p>Error {errorText(error, file, format)}</p>}
-              <StepReasons reasons={reasons(each)} />
-              <StepLinks file={file} month={month} steps={reached} at={i} investigating={investigating} />
-            </li>
-          );
-        })}
-      </ol>
+      {/* Closed at first: two years of editions would put the events far down the page. */}
+      <details className="replay-list">
+        <summary>Steps so far{outcome && ", with each forecast’s error"}</summary>
+        <ol className="replay-steps" aria-label="Steps so far">
+          {reached.map((each, i) => {
+            const error = outcome && file.errors.find(e => e.edition === each.edition.edition && e.period === month);
+            return (
+              <li key={each.edition.edition} aria-current={i === at ? "step" : undefined}>
+                <p>{stepName(each)}, released {dayName(each.edition.released_on)}: <strong>{format(each.value.value)}</strong>{moveText(reached, i, format)}</p>
+                {each.skipped.length > 0 && <p>{gapText(each)}</p>}
+                {error && <p>Error {errorText(error, file, format)}</p>}
+                <StepReasons reasons={reasons(each)} />
+                <StepLinks file={file} month={month} steps={reached} at={i} investigating={investigating} />
+              </li>
+            );
+          })}
+        </ol>
+      </details>
       <EventList status={Array.isArray(events) ? "ready" : events} shown={shown} lookingBack={lookingBack} visibility={visibility}
         few={lookingBack && Array.isArray(events) && events.length < FEW_EVENTS}
         onChange={changes => onChange({ series, month, step: step.edition.edition, revealed, lookingBack, visibility, ...changes })} />

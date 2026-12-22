@@ -68,6 +68,8 @@ class AgentMonitoringTests(unittest.TestCase):
         self.assertEqual(event["outcome"], "provider_error")
         # The error names the failed run, so a caller can record it.
         self.assertEqual(raised.exception.run_id, event["run_id"])
+        # Its calls too: they were paid for.
+        self.assertEqual(len(raised.exception.usage.calls), event["model_calls"])
         self.assertEqual((event["model_calls"], event["calls_with_usage"]), (3, 2))
         self.assertEqual((event["input_tokens"], event["output_tokens"]), (142, 18))
         self.assertEqual(event["retrievals"], 2)

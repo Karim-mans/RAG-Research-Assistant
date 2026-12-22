@@ -37,10 +37,18 @@ EVENT_STORE_SETTING = "RAG_API_EVENT_STORE"
 # "on" lets the run prepare the Latest changes cards' explanations (paid, with their own cap per edition); anything
 # else, or unset, switches only that step off. On the server: deploy/aws/site.sh explanations-on or explanations-off.
 EXPLANATIONS_SETTING = "RAG_DAILY_EXPLANATIONS"
+# "on" lets the run read GDELT's daily files for the weekly news history (free, at most 10 files a night); anything
+# else, or unset, switches only that step off. On the server: deploy/aws/site.sh news-on or news-off.
+NEWS_ATTENTION_SETTING = "RAG_DAILY_NEWS_ATTENTION"
 # "on" lets this one run embed more new passages than growth.py allows, for a backfill started by hand.
 GROWTH_SETTING = "RAG_DAILY_ALLOW_GROWTH"
 # Set on the server (deploy/aws/server/daily.sh): the alert goes to this file, which the server emails.
 ALERT_FILE_SETTING = "RAG_DAILY_ALERT_FILE"
+
+
+def switched_on(value):
+    """A setting switches something on only if it says "on"; unset or anything else is off."""
+    return (value or "").strip().lower() == "on"
 
 
 def run_store():
@@ -90,8 +98,9 @@ def main(argv=None, sender=None):
     public = os.getenv("RAG_API_PUBLIC_DIR")  # set in the API's container, where the server runs this
     paths = Paths(args.db, args.chroma_dir, args.bundle_root, Path(public) if public else None)
     steps = Steps(paths, sources=tuple(args.sources), spend_cap=cap,
-                  run_store=run_store(), explanations=os.getenv(EXPLANATIONS_SETTING, "").strip().lower() == "on",
-                  allow_growth=os.getenv(GROWTH_SETTING, "").strip().lower() == "on")
+                  run_store=run_store(), explanations=switched_on(os.getenv(EXPLANATIONS_SETTING)),
+                  allow_growth=switched_on(os.getenv(GROWTH_SETTING)),
+                  news_attention=switched_on(os.getenv(NEWS_ATTENTION_SETTING)))
     so_far = {}
 
     def on_step(record):

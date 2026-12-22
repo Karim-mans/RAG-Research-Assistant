@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
-from scripts.deploy.publish import FORECASTS, HEADLINES, POINTER, STATUS, is_public, pointed
+from scripts.deploy.publish import FORECASTS, HEADLINES, METER, POINTER, STATUS, is_public, pointed
 from scripts.forecasts.file_format import BUDGETS, problems_in_index
 from scripts.forecasts.series import SERIES
 
@@ -82,6 +82,11 @@ def mount_forecasts(app, published: PublishedFiles):
     def outside_headlines():
         """Other outlets' headlines, for the pages only: no question or investigation reads them."""
         return beside(HEADLINES)
+
+    @app.api_route(f"/api/{METER}", methods=["GET", "HEAD"])
+    def news_meter():
+        """The Oil and Gas pages' news meter (scripts/news_attention/meter.py)."""
+        return beside(METER)
 
     @app.get(f"/api/forecasts/{POINTER}")
     def pointer():
