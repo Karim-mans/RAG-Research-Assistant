@@ -252,7 +252,65 @@ class WhatIsNewTest(Nights):
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
         record = self.night(14)
         self.assertEqual(self.listed(record), [("Article 1", "new")])
-        self.assertEqual(self.left_out(record), {"Carbon Brief analysis": "not_official", "Gas prices soar": "not_official"})
+        self.assertEqual(self.left_out(record), {"Carbon Brief analysis": "not_public", "Gas prices soar": "not_public"})
+
+    def outlet(self, slug, title, day, paragraphs, *links, archived=13, hour=10, labelled=()):
+        """A Clean Energy Wire article as its collector saves it."""
+        doc = dated("clew", title, day)
+        doc |= {"url": f"https://www.cleanenergywire.org/news/{slug}", "paragraphs": paragraphs,
+                "links": [{"label": label, "url": link} for label, link in labelled.items()] if labelled else
+                [{"label": "source", "url": link} for link in links]}
+        doc["metadata"]["document_id"] = f"clew:{slug}"
+        self.archived(doc, archived, hour=hour)
+
+    def test_an_outlet_allowed_in_briefings_is_listed_by_kind_and_stays_out_of_the_official_news(self):
+        self.night(13)
+        self.outlet("german-grid-fees", "German grid fees to fall", date(2026, 12, 13), ["Grid fees will fall by 6%."])
+        self.outlet("brief-13-december-26", "In brief | 13 December", date(2026, 12, 13), ["One story.", "Another story."])
+        record = self.night(14)
+        listed = {entry["title"]: entry for entry in self.saved(record)["documents"]}
+        self.assertEqual({title: entry["reporting"] for title, entry in listed.items()},
+                         {"German grid fees to fall": "original", "In brief | 13 December": "roundup"})
+        self.assertEqual(listed["In brief | 13 December"]["opening"], "One story. Another story.")
+        news = json.loads((self.paths.bundle_root / "current" / "forecasts" / "news.json").read_text())
+        self.assertNotIn("clew", {item["source_id"] for item in news["new"] + news["recent"]})
+
+    def test_an_outlets_report_of_an_official_release_names_it_or_is_left_out_once_the_release_was_listed(self):
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        self.collectors.articles[0]["title"] = "Henry Hub prices rose in November"
+        release = self.collectors.articles[0]["url"]
+        self.outlet("same-night", "US gas price at Henry Hub climbs", date(2026, 12, 13), ["EIA said prices rose."], release)
+        saved = self.saved(self.night(14))
+        ids = {entry["title"]: entry["id"] for entry in saved["documents"]}
+        [report] = [entry for entry in saved["documents"] if entry["source_id"] == "clew"]
+        self.assertEqual(report["reports_on"], ids["Henry Hub prices rose in November"])
+        self.collectors.articles = []
+        self.outlet("night-after", "Why Henry Hub gas prices climbed", date(2026, 12, 14), ["EIA said."], release, archived=14)
+        record = self.night(15)
+        self.assertEqual(self.listed(record), [])
+        self.assertEqual(self.left_out(record), {"Why Henry Hub gas prices climbed": "official_release_listed_before"})
+
+
+    def test_a_roundup_loses_only_the_story_whose_release_an_earlier_night_listed(self):
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        release = self.collectors.articles[0]["url"]
+
+        links = {"Gas dearer": release, "Firm sold": "https://example.org/2"}
+
+        def roundup(day):
+            self.outlet(f"brief-{day}-december-26", f"In brief | {day} December", date(2026, 12, day),
+                        ["EIA: Gas dearer", "A rise.", "Reuters: Firm sold", "A sale."], archived=day, labelled=links)
+        roundup(13)
+        saved = self.saved(self.night(14))
+        ids = {entry["title"]: entry["id"] for entry in saved["documents"]}
+        [first] = [entry for entry in saved["documents"] if entry["source_id"] == "clew"]
+        self.assertEqual(first["tells"], [{"release": ids["Article 1"], "text": "EIA: Gas dearer A rise."}])
+        self.collectors.articles = []
+        roundup(14)
+        [second] = self.saved(self.night(15))["documents"]
+        self.assertEqual((second["opening"], second["told_before"]), ("Reuters: Firm sold A sale.", ["EIA: Gas dearer A rise."]))
 
 
 class OutlookChangesTest(unittest.TestCase):
