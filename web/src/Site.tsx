@@ -7,7 +7,10 @@ import { HomePage } from "./home/HomePage";
 import { HowItWorksPage } from "./HowItWorksPage";
 import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
+import { NotFoundPage } from "./NotFoundPage";
 import { PrivacyPage } from "./PrivacyPage";
+import { usePublication } from "./publication";
+import { ReplayPage } from "./replay/ReplayPage";
 import { sharedAnswerId } from "./ShareLink";
 import { SharedAnswerPage } from "./SharedAnswerPage";
 import { SharedAnswersPage } from "./SharedAnswersPage";
@@ -24,11 +27,30 @@ const NEW_PAGES: Record<string, ReactNode> = {
   "/how-it-works": <HowItWorksPage />,
 };
 
-// The page for a path. Paths with no page, and pages not switched on, show the Research Assistant, as /ask does.
+const SITE = "Energy and economics research";
+
+// The names of the pages in no tab, for the browser's own tab; the others go by their tab's label.
+const UNTABBED: Record<string, string> = {
+  "/replay": "Forecast replay",
+  "/privacy": "Privacy",
+  "/dashboard": "Dashboard",
+  "/prototype/chart": "Chart prototype",
+};
+
+function titleFor(path: string) {
+  if (path === "/") return SITE;
+  const name = UNTABBED[path] ?? (sharedAnswerId(path) ? "Shared answer" : TABS.find((tab) => tab.on && tab.path === path)?.label);
+  return `${name ?? "Page not found"} · ${SITE}`;
+}
+
+// The page for a path. Paths with no page, and pages not switched on, say so.
 function pageFor(path: string): ReactNode {
   if (path in NEW_PAGES && TABS.some((tab) => tab.on && tab.path === path)) return NEW_PAGES[path];
   if (path === "/") return <HomePage />;
+  if (path === "/ask") return <App />;
   if (path === "/forecasts") return <ForecastExplorerPage />;
+  // Reached from the Oil and Gas pages and the Explorer; in no tab.
+  if (path === "/replay") return <ReplayPage />;
   if (path in TOPICS) return <TopicPage topic={TOPICS[path]} />;
   if (path === "/sources") return <SourcesPage />;
   if (path === "/answers") return <SharedAnswersPage />;
@@ -41,24 +63,24 @@ function pageFor(path: string): ReactNode {
   if (path === "/prototype/chart") return <ChartPrototypePage />;
   const shared = sharedAnswerId(path);
   if (shared) return <SharedAnswerPage id={shared} />;
-  return <App />;
+  return <NotFoundPage />;
 }
 
 // Every page inside one layout: the navigation bar above it and the footer below.
-export function Site({ path }: { path: string }) {
+export function Site({ path: asked }: { path: string }) {
+  // An address typed or shared with a slash at its end is the same page.
+  const path = asked.replace(/\/+$/, "") || "/";
+  useEffect(() => { document.title = titleFor(path); }, [path]);
   // Older bundles can still serve the assistant after rollback. Only link to pages whose files it has.
   const [forecasts, setForecasts] = useState(false);
   const [latest, setLatest] = useState(false);
+  const { has } = usePublication();
   useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/forecasts/index.json", { method: "HEAD", signal: controller.signal })
-      .then(response => setForecasts(response.ok))
-      .catch(() => setForecasts(false));
-    fetch("/api/forecasts/documents.json", { method: "HEAD", signal: controller.signal })
-      .then(response => setLatest(response.ok))
-      .catch(() => setLatest(false));
-    return () => controller.abort();
-  }, []);
+    let current = true;
+    has("index.json").catch(() => false).then(found => current && setForecasts(found));
+    has("documents.json").catch(() => false).then(found => current && setLatest(found));
+    return () => { current = false; };
+  }, [has]);
   const published = { "index.json": forecasts, "documents.json": latest };
   const tabs = TABS.filter(tab => tab.on && (!tab.needs || published[tab.needs]));
   return (

@@ -41,6 +41,7 @@ from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun, load_
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval.index import SearchIndex
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.sources.permissions import switch
 
 
 def cited_run():
@@ -70,6 +71,15 @@ def in_scope(run):
 def citation_failure_run():
     return SavedRun(run_id="run-failure", question="q", outcome="citation_failure", cited=None,
                     actual_answer="The model could not produce verifiable citations for this answer.")
+
+
+def forecast_address(client, name):
+    """Where a page that opens now reads one of the Explorer's files: in the version the pointer names."""
+    return f"/api/forecasts/{client.get('/api/forecasts/current.json').json().get('version')}/{name}"
+
+
+def forecast_file(client, name):
+    return client.get(forecast_address(client, name))
 
 
 class RunStoreTests(unittest.TestCase):
@@ -259,6 +269,18 @@ class ApiTests(ApiCase):
         self.assertEqual(body["latest_observation"], "2026-04-09")
         self.assertEqual(body["observed_through"], dates)
         self.assertNotIn("file_name", body)
+        not_shown = body["not_shown"]
+        switch(settings["bundle_root"], ["RNGWHHD"], off=True)
+        body = client.get("/api/sources").json()
+        self.assertEqual(set(body["not_shown"]) - set(not_shown), {"NGHHUUS"})
+        self.assertNotIn("NGHHUUS", body["observed_through"])
+        switch(settings["bundle_root"], ["RNGWHHD"], off=False)
+        self.assertEqual(client.get("/api/sources").json()["observed_through"], dates)
+        # A bundle built before WTI was tracked is served until the next nightly run.
+        path.write_text(json.dumps({**index, "series": [s for s in index["series"] if s["id"] != "WTIPUUS"]}))
+        older = self.client(FakeAssistant(), **settings).get("/api/sources").json()
+        self.assertEqual((older["newest_edition"], older["observed_through"]), ("2026-03", dates))
+        path.write_text(json.dumps(index))
 
         def unavailable(options):
             response = self.client(FakeAssistant(), **options).get("/api/sources")
@@ -359,7 +381,7 @@ class ApiTests(ApiCase):
         [(question, options)] = assistant.calls
         self.assertEqual((question, options["index"].name, options["collection"]),
                          ("How did US gas stocks change?", "full", "collection of full"))
-        self.assertEqual(set(options), {"index", "collection", "callbacks"})
+        self.assertEqual(set(options), {"index", "collection", "callbacks", "withheld"})
 
     def test_an_over_long_question_gets_the_length_reply_without_a_search_or_model_call(self):
         collection, model = Mock(), Mock()

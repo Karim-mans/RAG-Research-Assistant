@@ -1,5 +1,6 @@
 // The site's forecast chart, drawn as docs/design-system.md sets out: history, forecast, earlier editions, outcome
-// and latest observation each with their own mark, and a dotted marker at the edition's last historical month.
+// and latest observation each with their own mark, and a dotted marker at the edition's last historical month. A topic
+// page's chart adds the daily or weekly values as a thin line of their own and puts the marker on the day of publication.
 // The points of the edition in focus are one keyboard stop: arrow keys move between them, Enter picks one.
 import { useId, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { localPoint } from "@visx/event";
@@ -24,6 +25,12 @@ interface Props {
   error?: (edition: string, month: string) => string | null;
   /** Provisional values after the newest edition's history; none in the prototype's sample. */
   observations?: Observation[];
+  /** Daily or weekly values over the whole range: a line apart from the monthly ones, named for screen readers. */
+  recent?: { label: string; values: Observation[] };
+  /** The day the edition in focus was published (YYYY-MM-DD): the marker stands there, not at its last historical month. */
+  published?: string;
+  /** The monthly figures are for the month's last day, as storage is, and not for the whole month. */
+  monthEnd?: boolean;
   /** Names the series and its unit, for screen readers. */
   unit: string;
   selected: string | null;
@@ -45,7 +52,7 @@ interface Hover {
 const MARGIN = { top: 16, right: 16, bottom: 34, left: 44 };
 
 // Fills its container's width; jsdom has no ResizeObserver, so tests draw at the fallback width.
-function useWidth(fallback = 720) {
+export function useWidth(fallback = 720) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(fallback);
   // Measured before the first paint, so a phone never shows a frame of the wider fallback chart.
@@ -61,8 +68,8 @@ function useWidth(fallback = 720) {
 }
 
 export function ForecastChart({
-  editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], unit, selected, onSelect,
-  height = 380, format = dollars, axis = (v) => `$${v}`, range,
+  editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], recent, published,
+  monthEnd = false, unit, selected, onSelect, height = 380, format = dollars, axis = (v) => `$${v}`, range,
 }: Props) {
   const chartId = useId();
   const moved = useRef(false);
@@ -84,6 +91,7 @@ export function ForecastChart({
   const overlaid = overlays.filter((i) => i !== focus && editions[i]);
   const drawn = [edition, ...overlaid.map((i) => editions[i])];
   const observed = observations.filter((o) => shown(o.date.slice(0, 7)));
+  const daily = (recent?.values ?? []).filter((o) => months.includes(o.date.slice(0, 7)));
   const outcomePoints = within(given ?? outcomes(newest).map((p) => ({ month: p.month, value: p.value, edition: newest.id })));
   const revealed = showOutcome ? outcomePoints : [];
   if (!drawn.some(e => e.points.some(p => shown(p.month))) && !revealed.length && !observed.length) {
@@ -91,15 +99,21 @@ export function ForecastChart({
   }
   const top = Math.ceil(Math.max(
     ...drawn.flatMap((e) => within(e.points).map((p) => p.value)), ...revealed.map((p) => p.value), ...observed.map((o) => o.value),
+    ...daily.map((o) => o.value),
   ));
-  const x = scaleLinear({ domain: [0, months.length - 1], range: [0, innerWidth] });
+  // The day a month's point stands level with: its middle, or its end for an end-of-month figure.
+  const level = monthEnd ? 30 : 15;
+  // On a topic page the first and last month have room for all their days, with or without the daily line.
+  const room = published ? [level / 30, (31 - level) / 30] : [0, 0];
+  const x = scaleLinear({ domain: [-room[0], months.length - 1 + room[1]], range: [0, innerWidth] });
   const y = scaleLinear({ domain: [0, top], range: [innerHeight, 0], nice: true });
   const xOf = (month: string) => x(months.indexOf(month));
   // A daily observation sits at its day within the month, so it is not mistaken for a monthly value.
-  const xOfDay = (date: string) => x(months.indexOf(date.slice(0, 7)) + (Number(date.slice(8, 10)) - 15) / 30);
+  const xOfDay = (date: string) => x(months.indexOf(date.slice(0, 7)) + (Number(date.slice(8, 10)) - level) / 30);
   const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(p.value) };
   const history = within(lines(edition).history);
-  const forecast = within(lines(edition).forecast);
+  const estimate = within(lines(edition).estimate);
+  const forecast = within(lines(edition).ahead);
   // One keyboard target per month. The focused edition wins overlaps, but a gap in it
   // must not make a visible comparison point unreachable.
   const targets = new Map<string, Edition["points"][number] & { index: number }>();
@@ -185,10 +199,13 @@ export function ForecastChart({
     .map((p) => ({ left: xOf(p.month) - 4, right: xOf(p.month) + 4, top: y(p.value) - 4, bottom: y(p.value) + 4 })) : [];
   const tipBox = tip && tipLines ? placeTooltip(xOf(tip.month), y(tip.value), innerWidth, innerHeight, tipLines,
     showOutcome ? callout : null, monthPoints) : null;
-  const markerX = edition.lastHistory && shown(edition.lastHistory) ? xOf(edition.lastHistory) : null;
-  const editionName = narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition`;
+  const marked = published?.slice(0, 7) ?? edition.lastHistory;
+  const marker = published
+    ? { x: xOfDay(published), name: `Published ${dayName(published)}` }
+    : { x: xOf(marked ?? ""), name: narrow ? edition.name.replace(/ (\d\d)(\d\d)$/, " ’$2") : `${edition.name} edition` };
+  const markerX = marked && months.includes(marked) ? marker.x : null;
   // The name stands right of its marker, or left of it where the chart's edge would cut it off (13 px semibold).
-  const nameFits = markerX !== null && markerX + 6 + editionName.length * 7.6 <= innerWidth + MARGIN.right;
+  const nameFits = markerX !== null && markerX + 6 + marker.name.length * 7.6 <= innerWidth + MARGIN.right;
   const yearStarts = months.filter((m) => m.endsWith("-01") || (!narrow && m.endsWith("-07")));
 
   return (
@@ -225,7 +242,12 @@ export function ForecastChart({
             />
           ))}
           {outcomeLine}
+          {recent && daily.length > 0 && (
+            <LinePath className="daily" data={daily} x={(o) => xOfDay(o.date)} y={(o) => y(o.value)} role="img"
+              aria-label={`${recent.label}, ${dayName(daily[0].date)} to ${dayName(daily[daily.length - 1].date)}`} />
+          )}
           {!(latest && showOutcome) && <LinePath className="history" data={history} {...at} />}
+          {estimate.length > 0 && <LinePath className="estimate" data={estimate} {...at} />}
           <LinePath className="forecast" data={forecast} {...at} />
           {observed.map((o) => (
             <path
@@ -240,7 +262,7 @@ export function ForecastChart({
             <>
               <line className="edition-marker" x1={markerX} x2={markerX} y1={0} y2={innerHeight} />
               <text className="edition-label" y={innerHeight - 8} x={markerX + (nameFits ? 6 : -6)}
-                textAnchor={nameFits ? "start" : "end"}>{editionName}</text>
+                textAnchor={nameFits ? "start" : "end"}>{marker.name}</text>
             </>
           )}
           <rect

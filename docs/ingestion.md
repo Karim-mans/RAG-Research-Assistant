@@ -4,7 +4,9 @@ Run collector commands from the repository root. The [source inventory](../sourc
 
 ## Licence gate
 
-Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index, its bundle and the site's Sources page read the same fields; the Sources API (`/api/sources`) also gives the date of each publisher's latest release in the index it serves, the date collection has reached as the last successful daily run recorded it (null for a publisher not collected on the server yet), and the last daily run's day, finish time and status (`last_run`, null before the first run; never its error). Both come from the daily runs table in the event store.
+Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). `official` says whether the publisher is a public body; only those appear in the site's news list. The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index, its bundle and the site's Sources page read the same fields; the Sources API (`/api/sources`) also gives the date of each publisher's latest release in the index it serves, the date collection has reached as the last successful daily run recorded it (null for a publisher not collected on the server yet), and the last daily run's day, finish time and status (`last_run`, null before the first run; never its error). Both come from the daily runs table in the event store.
+
+An entry's `series` records what may be done with each data series on the pages; see [forecast-files.md](forecast-files.md#permissions-and-the-off-switch). Its `headlines` names an outlet's feed for the topic pages' [headline strip](forecast-files.md#headlines-from-other-outlets), which no collector reads and no index holds.
 
 ## Find a collector
 
@@ -30,7 +32,14 @@ Downloaded files are registered in the SQLite `source_assets` table. Each row id
 
 ## Collect latest observations
 
-`eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows them as provisional values and they never count as outcomes, errors or accuracy. Each run reads a series from 30 days before its last saved day, checks those values again and replaces any that EIA revised. A revision to an older value is seen only with an explicit `--since`, which checks everything from that day. The `observation_versions` table keeps every value a date has had, each with the UTC time it was first seen.
+`eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows those after the last recorded month as provisional values, the Oil and Gas pages draw the whole history beside the monthly figures, and they never count as outcomes, errors or accuracy. Each run reads a series from 30 days before its last saved day, checks those values again and replaces any that EIA revised. A revision to an older value is seen only with an explicit `--since`, which checks everything from that day. The `observation_versions` table keeps every value a date has had, each with the UTC time it was first seen.
+
+**Daily WTI is on hold.** Its feed (`RWTC`, route `petroleum/pri/spt`, $/BBL) is defined like Brent's, but no request has confirmed that name and unit, and collecting it is not approved. While `on_hold=True` stands on its line in `eia_api.py`, no run asks for it, and the Oil page shows WTI's monthly figures alone. To release it, once approved:
+
+1. Check the name and unit in one reply of the API. A reply with another series or unit is refused, not saved.
+2. Delete `on_hold=True`, and the comment above that line once the name and unit are confirmed.
+3. In the same change, correct the texts that say WTI is not collected: in `sources.json`, the `coverage` of `eia_api` ("Daily WTI is set up but not collected yet") and the first sentence of `RWTC`'s `note` ("Not collected yet; the API's name for the series is not confirmed"); the first lines of `eia_api.py`; *Latest observations* in [aws.md](aws.md); *Daily and weekly values* in [forecast-files.md](forecast-files.md); and this section. The test in `tests/test_eia_api.py` that WTI is not requested changes with them.
+4. Collect once.
 
 The API needs a free key in `EIA_API_KEY`. Without one the command stops before any request. The saved request and every error leave the key out.
 
@@ -62,6 +71,21 @@ BLS's [API terms](https://www.bls.gov/developers/termsOfService.htm) ask for a s
 
 A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 KB each, 35 months in each with October 2025 blank. They make 72 passages of about 15,000 tokens, $0.0003 to embed. A second run saved nothing. Each month's new figures would add about the same again, since a changed file is a new snapshot.
 
+## Collect UK energy department announcements
+
+`desnz.py` reads the news stories and press releases of the Department for Energy Security and Net Zero from GOV.UK. The search API lists what is tagged with the department and the Content API gives each item's text. It is left out of the nightly run until its first collection is approved (`PAUSED_SOURCES` in `scripts/daily/run.py`).
+
+- **Taken:** the title, summary line, body text, tables and link addresses of items whose publishing body is the department itself.
+- **Left out:** items another body published and only tagged with the department, anything but English news, withdrawn items, attachments, pictures with their captions, and linked pages. An entry that names no publishing body is left out too. The run prints how many listed items are not the department's own, and the address of any that names no body or is skipped for another reason.
+- **Dates:** an item keeps the London day it was first published. GOV.UK updates an item in place and lists it again under the time of the update, so a nightly run saves the changed text as a new copy of the same document, which the news list shows as revised if its words changed. A new time with the same words, as when a translation is added, also saves a copy, but is no news: the copy records the new time, and it has happened to one of the 201 items in two years. An edit that GOV.UK does not give a new time is not seen. Each run looks back seven days before its window, because the department can give an item an earlier time than the moment it appeared. An explicit `--since` takes only items first published in the window.
+- **Third-party material:** GOV.UK has no field that marks it. Its [terms](https://www.gov.uk/help/terms-conditions) say that it usually credits the copyright holder of content outside the Open Government Licence, so an item whose text carries such a notice is left out. None of the 261 items listed since January 2025 has one, so the rule has met no real case. Credits on pictures do occur, and no picture is taken. Quotes from companies inside a press release are kept.
+
+Checked on 2026-12-20: `robots.txt` allows both APIs (it bars `/search/all` and print pages), and the [reuse page](https://www.gov.uk/help/reuse-govuk-content) allows scraping within it. The Content API allows ten requests a second and the collector makes one. The search API is unsupported and may change without notice, so a listing holding anything but news, or ending early, stops the collection.
+
+A dry run into an empty throwaway archive on 2026-12-20 listed 261 items from 2025-01-01, left out 60 from other bodies and saved 201 (2 to 16 a month) from 4.6 MB of replies, in about three and a half minutes. They make 1,614 passages of about 387,000 tokens, $0.008 to embed, which is 0.7% of the public index and under the growth limits. About two new items come out in an ordinary week, which add about 16 passages; the fullest week had six.
+
+Nearly all of them concern energy: about 189 of the 201, or 1.8 a week. 183 name an energy word in their title or summary; the other 18 were read by title and summary, and six are about energy too. The remaining 12 are climate diplomacy, appointments and the like. Of the 60 items left out, 53 also name an energy word, including the Treasury's and Number 10's on household bills.
+
 ## Collect EIA articles
 
 The EIA connector reads the Today in Energy feed and archive URLs from
@@ -80,6 +104,40 @@ A feed refresh does not move the resume point for date-window collection.
 A change in extracted content creates a new snapshot with the retrieved HTML and UTC
 retrieval time. Compare that time with the article's publication date when establishing
 which version was available for a historical answer.
+
+## Collect EIA's weekly reports
+
+`eia_weekly.py` reads the highlights of the Weekly Petroleum Status Report and the summary of the Weekly Natural Gas Storage Report. **It was written without seeing either page**: EIA refused this project's requests on 2026-12-20 and no saved copy existed. Its tests use made-up pages, so they prove what it does with the form described here and not that EIA's pages have it. It stays out of the nightly run (`PAUSED_SOURCES` in `scripts/daily/run.py`) until a dry run has been read and the first collection approved.
+
+- **Taken:** the paragraphs of the petroleum report's `highlights.pdf`, up to its first table, and the storage report's summary paragraph. The list `ALLOWED` in the collector names every address it may read.
+- **Left out:** all tables, spreadsheets, CSV files, charts and pictures, and the full petroleum report. Any other longer paragraph on the storage page, such as a note on a reclassification, is printed as left out. The original reply, tables included, is kept in the archive as for every source, but is not indexed.
+- **Dates:** a report is dated by the release date its page states. Each week is a document of its own, named by the Friday it ended on.
+- **Corrections:** every run reads both current reports again, so one corrected before the next report comes out is saved as a new copy of the same document, which the news list shows as revised. A later correction, or one to the tables alone, is not seen.
+- **Past weeks:** petroleum reports come from the report's archive. No archive of the storage report's text is known, so one starts with the first collection. A week in which it could not be read is lost, and the run that saves the next report says so once, as an error. A petroleum report missing between two others, or a current page that stays the same for more than 14 days, is an error too. A petroleum week that the current page skipped is fetched from the archive. One already saved is not fetched from there again.
+- **Links:** both current addresses show a new report each week, so the link of an older citation leads to the latest one. Reports read from the petroleum archive have a lasting address.
+
+A page in any other form stops the collection with an error that quotes what it saw, and nothing of that report is saved. The other report still is. What the collector supposes, none of it checked against a live page:
+
+| Supposed | Where from |
+|---|---|
+| The current reports are at `www.eia.gov/petroleum/supply/weekly/` and `ir.eia.gov/ngs/ngs.html` | Links in Today in Energy articles in the archive |
+| The petroleum page links to one `pdf/highlights.pdf`, and its archive at `archive/` links to `YYYY/YYYY_MM_DD/wpsr_YYYY_MM_DD.php`, all past editions on one page, each with the same file under its own folder | General knowledge |
+| Each page states "week ending" and "Release Date" or "Released" once each, as "December 11, 2026" or "Dec. 11, 2026"; "Next Release" comes with a capital | General knowledge |
+| A week ends on a Friday and its report comes out within 14 days; two petroleum releases are at most 14 days apart | General knowledge |
+| The highlights open with "U.S. crude oil refinery inputs averaged", name the week in the first paragraph, and stand before the tables, with no written line after them, and no heading or page footer inside | General knowledge |
+| The storage page is HTML with a `<p>` that opens with "Working gas in storage was" and says "as of Friday," with the date | General knowledge |
+| The text is EIA's own and in the public domain | EIA's reuse page, as recorded in `sources.json` for its other publications |
+
+### Dry run
+
+Once EIA answers this project's client again, run the first command. It asks for the current reports and about two past editions. When its output looks right, run the second for the whole period since January 2025: about two requests for each weekly petroleum report, one a second. Both save into a new folder and only read the corpus of the archive they compare with. `--beside` names that archive.
+
+```sh
+uv run python -m scripts.daily.dry_run eia_weekly --since $(date -v-21d +%F) --folder /tmp/eia-weekly-recent --beside data/eia.sqlite3
+uv run python -m scripts.daily.dry_run eia_weekly --folder /tmp/eia-weekly-all --beside data/eia.sqlite3
+```
+
+It lists each file with its size, the documents by date, their passages, tokens and embedding cost, the nightly growth limits, and what each publisher already holds. It keeps every page and file it received in `replies/`, numbered as listed, also when the collection then fails, and names an address that was refused. If a page has another form, correct the block of constants at the top of the collector, or the two functions that cut out the text. Then replace the made-up pages in `tests/test_eia_weekly.py` with the saved replies, the archive's whole listing included. The command works for any other source that stores documents.
 
 ## Document metadata
 

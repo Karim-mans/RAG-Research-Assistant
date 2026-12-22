@@ -135,6 +135,26 @@ class ModelUsage:
         return response
 
 
+class ModelCalls(BaseCallbackHandler):
+    """Keeps each chat-model call made under it in `calls`, as ModelUsage does: for the investigator, whose agent calls
+    its model itself. A call that failed stays without tokens, so it is counted as unpriced."""
+
+    def __init__(self, calls):
+        self.calls, self.going = calls, {}
+
+    def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
+        model = (kwargs.get("invocation_params") or {}).get("model")
+        self.going[run_id] = {"model": model, "seconds": None, "input_tokens": None, "output_tokens": None,
+                              "cached_tokens": None, "cost_usd": None}
+        self.calls.append(self.going[run_id])
+
+    def on_llm_end(self, response, *, run_id, **kwargs):
+        usage = getattr(response.generations[0][0].message, "usage_metadata", None)
+        if usage and (call := self.going.get(run_id)):
+            call.update(input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"],
+                        cached_tokens=(usage.get("input_token_details") or {}).get("cache_read"))
+
+
 @dataclass
 class AgentRun:
     model: str
@@ -157,6 +177,9 @@ class AgentRun:
     # The scope check's verdict, model tokens and seconds (see question_checks.scope_verdict); None when not run.
     scope_check: dict | None = None
     searches: dict = field(default_factory=dict)
+    # The publishers of searches refused because the index holds nothing of theirs. Those never ran, so they are not
+    # among the searches; only the finish step reads this, and it is not saved.
+    turned_away: list = field(default_factory=list)
     bm25_ms: float | None = None
     vector_ms: float | None = None
     rerank_calls: int = 0

@@ -15,10 +15,12 @@ from scripts.ingestion.storage import prepare_database
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 NAMES = ("January February March April May June July August September October November December").split()
 
-# The sheets the six tracked series live on, laid out as in EIA's workbooks: a unit in a heading or the row label.
+# The sheets the tracked series live on, laid out as in EIA's workbooks: a unit in a heading or the row label. WTI, above
+# Brent in EIA's, comes last here so that the rows before it keep their numbers.
 STANDARD = {
     "2tab": [(None, "Crude Oil (dollars per barrel)"), ("BREPUUS", "Brent Spot Average"),
-             (None, "Natural Gas"), ("NGHHUUS", "Henry Hub Spot (dollars per million Btu) ")],
+             (None, "Natural Gas"), ("NGHHUUS", "Henry Hub Spot (dollars per million Btu) "),
+             ("WTIPUUS", "West Texas Intermediate Spot Average")],
     "5atab": [(None, "End-of-period working natural gas inventories (billion cubic feet) (f)"),
               ("NGWGPUS", "United States total")],
     "7atab": [(None, "Electricity supply (billion kilowatthours)"), ("TSEOTWH", "Electricity generation (a)"),
@@ -61,7 +63,7 @@ def steo_workbook(edition, last_history, first="2026-01", values=None, sheets=ST
 
 def every_series(base):
     return {code: [base + i for i in range(4)]
-            for code in ("NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH")}
+            for code in ("NGHHUUS", "BREPUUS", "WTIPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH")}
 
 
 class ForecastValuesTests(unittest.TestCase):
@@ -98,11 +100,24 @@ class ForecastValuesTests(unittest.TestCase):
             ("NGHHUUS", "2026-03", "2026-02", 4.0, "history", snapshot, "mar26_base.xlsx", "2tab", "D8"),
             ("NGHHUUS", "2026-03", "2026-03", 5.0, "forecast", snapshot, "mar26_base.xlsx", "2tab", "E8"),
             ("NGHHUUS", "2026-03", "2026-04", 6.0, "forecast", snapshot, "mar26_base.xlsx", "2tab", "F8")])
-        self.assertEqual(len(self.rows()), 6 * 4)
+        self.assertEqual([(row[0], row[3], row[7], row[8]) for row in self.rows("WTIPUUS")],
+                         [("WTIPUUS", 3.0, "2tab", "C9"), ("WTIPUUS", 4.0, "2tab", "D9"),
+                          ("WTIPUUS", 5.0, "2tab", "E9"), ("WTIPUUS", 6.0, "2tab", "F9")])
+        self.assertEqual(len(self.rows()), 7 * 4)
+
+    def test_the_newest_months_of_electricity_and_storage_are_estimates_not_history(self):
+        self.save("2026-04", "2026-04-07", steo_workbook("2026-04", "2026-03", values=every_series(3.0)))
+        build_forecast_values(self.db)
+        recorded = {}
+        for series, _, period, _, kind, *_ in self.rows():
+            recorded.setdefault(series, []).append(kind == "history")
+        prices, estimated = [True, True, True, False], [True, False, False, False]
+        self.assertEqual(recorded, {"NGHHUUS": prices, "BREPUUS": prices, "WTIPUUS": prices, "TSEOTWH": estimated,
+                                    "RTEPGEN_US": estimated, "NGWGPUS": estimated, "ELCOTWH": estimated})
 
     def test_finds_a_moved_row_and_reports_a_missing_series(self):
         self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=every_series(3.0)))
-        # In April a new row pushes Henry Hub down by one, and Brent is gone from the prices sheet.
+        # In April a new row pushes Henry Hub down by one, and the oil prices are gone from the prices sheet.
         prices = [(None, "Natural Gas"), ("NGHHMCF", "Henry Hub Spot (dollars per thousand cubic feet)"),
                   ("NGHHUUS", "Henry Hub Spot (dollars per million Btu) ")]
         april = steo_workbook("2026-04", "2026-03", values=every_series(4.0), sheets={**STANDARD, "2tab": prices})
@@ -110,7 +125,7 @@ class ForecastValuesTests(unittest.TestCase):
         report = build_forecast_values(self.db)
         self.assertEqual([row[8] for row in self.rows("NGHHUUS")], ["C8", "D8", "E8", "F8", "C7", "D7", "E7", "F7"])
         self.assertEqual({row[1] for row in self.rows("BREPUUS")}, {"2026-03"})
-        self.assertEqual(report["missing"], [("2026-04", "BREPUUS")])
+        self.assertEqual(report["missing"], [("2026-04", "BREPUUS"), ("2026-04", "WTIPUUS")])
         self.assertEqual(report["editions"], ["2026-03", "2026-04"])
 
     def test_an_unexpected_unit_fails_the_build_and_keeps_the_previous_rows(self):

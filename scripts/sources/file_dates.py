@@ -20,6 +20,8 @@ import re
 
 from .cpi import MONTHS
 
+# Publishers whose documents carry the day the collector found new values, not a publisher's date.
+DATED_BY_COLLECTION = frozenset({"boe_database"})
 # The registry kind of the BLS and ONS whole-series downloads.
 SERIES_KIND = "index_series"
 # The date line of an Ofgem letter to market participants, with or without a comma before the year. It starts a line,
@@ -32,6 +34,14 @@ VERSION_ROW = re.compile(r"^B=v\d+(?:\.\d+)* \| C=(\d{4}-\d{2}-\d{2})\b")
 def file_date(doc, dates):
     """The date an undated file takes (YYYY-MM-DD), or None. `dates` is file_dates(db) for the same archive."""
     return stated_date(doc) or dates.get(doc["metadata"].get("source_sha256"))
+
+
+def publisher_date(doc):
+    """The day the publisher gives a document (YYYY-MM-DD), on the page it was published on or in its own text, or None:
+    never one the export worked out later from its cap period or from when it was collected (steps 3 to 5 above)."""
+    if doc.get("source") in DATED_BY_COLLECTION:
+        return None
+    return doc.get("published_on") or stated_date(doc)
 
 
 def stated_date(doc):

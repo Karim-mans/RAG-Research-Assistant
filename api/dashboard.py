@@ -20,6 +20,7 @@ from time import monotonic
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
+from scripts.dated_events.nightly import waiting_events
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
 from .events import (MCP_KINDS, MCP_OUTCOMES, OUTCOMES, read_only_day_totals, read_only_events, read_only_feedback,
@@ -115,7 +116,7 @@ def mcp_by_day(calls: list[dict], totals=None) -> list[dict]:
 
 def money(events: list[dict]) -> dict:
     """What a day's questions cost: the spend, the spend by model, and the cost per question that ran (a capped
-    question or a run that raised has no cost and is not averaged in). unpriced_calls counts calls left out of the
+    question has no cost and is not averaged in; a run that raised has what it spent before). unpriced_calls counts calls left out of the
     spend because neither the gateway nor a price list gave them a cost."""
     costed = [event for event in events if event["cost_usd"] is not None]
     spend = round(sum(event["cost_usd"] for event in costed), 6)
@@ -202,16 +203,22 @@ def routing(events: list[dict]) -> dict:
 
 
 RECENT_FAILURES = 10
+MEASURED_RUNS = 5
 
 
 def ingestion(runs: list[dict]) -> dict:
     """The last daily ingestion run that started, with what it added per source, and the latest runs that did not
     succeed (failed, capped, busy, interrupted, blocked...), newest first. A busy run never started (another held the
     archive), so it is listed as a failure but does not hide the last run that did; the last run, if it failed, is
-    also the first failure."""
+    also the first failure. Then what each step of the latest measured runs took, newest first; a run that never
+    reached a step has nothing to measure."""
+    measured = [{"version": run["version"], "started_at": run["started_at"], "status": run["status"],
+                 **run["measurements"]} for run in reversed(runs) if (run["measurements"] or {}).get("steps")]
+    runs = [{key: value for key, value in run.items() if key != "measurements"} for run in runs]
     started = [run for run in runs if run["started_at"]]
     failures = [run for run in reversed(runs) if run["status"] != "succeeded"]
-    return {"last": started[-1] if started else None, "failures": failures[:RECENT_FAILURES]}
+    return {"last": started[-1] if started else None, "failures": failures[:RECENT_FAILURES],
+            "measured_runs": measured[:MEASURED_RUNS]}
 
 
 def utc_today() -> str:
@@ -244,7 +251,7 @@ def load_feedback_export(text: str) -> list[dict]:
             for item in json.loads(text)["feedback"]]
 
 
-def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, spend_against_cap) -> None:
+def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, spend_against_cap, archive: Path) -> None:
     """Add the dashboard's routes to the API. Kept here rather than in create_app, so later sections land in this file."""
     lockout = Lockout()
 
@@ -267,13 +274,15 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, s
         return {"outcome_kinds": list(OUTCOMES),
                 "days": by_day(events, feedback, read_only_day_totals(event_store)),
                 "today": {"day": today, **money([event for event in events if event["day"] == today])},
-                # Today's spend as the cap counts it: the gateway's, which includes feedback's runs, when it is on.
+                # Today's spend as the cap counts it: feedback's investigations and retries and MCP calls included.
                 "spend_cap": spend_against_cap(),
                 "speed": speed(events),
                 "service": {"throughput": throughput(events), "errors": error_rate(events),
                             "uptime": uptime(read_only_health(event_store))},
                 "routing": routing(events), "ingestion": ingestion(read_only_ingestion(event_store)),
                 "feedback": feedback,
+                # Dated events no visitor sees until Karim accepts them (scripts/dated_events).
+                "events": waiting_events(archive),
                 "mcp": {"kinds": list(MCP_KINDS), "outcome_kinds": list(MCP_OUTCOMES),
                         "days": mcp_by_day(read_only_mcp_calls(event_store),
                                            read_only_day_totals(event_store, "mcp_day_totals"))}}

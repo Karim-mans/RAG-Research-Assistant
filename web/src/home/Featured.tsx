@@ -2,11 +2,11 @@
 // builder orders them), told in steps beside a larger chart. It follows each new edition by itself.
 import { useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
-import { dayName, monthName } from "../chart/model";
-import { unitFormat } from "../forecast/display";
+import { dayName, estimates, monthName } from "../chart/model";
+import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Investigations } from "../forecast/investigations";
 import { Explanation } from "../latest/Explanation";
-import { caption, CardChart, CardLinks, Split, type Card } from "../latest/LatestPage";
+import { caption, CardChart, CardLinks, Pair, Split, type Card } from "../latest/LatestPage";
 
 // What the yearly figure is, by the series' yearly rule.
 const FIGURES = { mean: "on average for", sum: "in total for", december: "at the end of" };
@@ -36,7 +36,11 @@ function steps(card: Card): Step[] {
   ];
 }
 
-export function Featured({ card, investigations }: { card: Card; investigations: Investigations }) {
+export function Featured({ card, investigations, partial }: {
+  card: Card; investigations: Investigations;
+  /** Another series' changes are left out, so this may not be the biggest of all. */
+  partial?: boolean;
+}) {
   // Opens on the newer outlook, so both lines show before anyone presses a step.
   const [current, setCurrent] = useState(1);
   const [point, select] = useState<string | null>(null);
@@ -48,11 +52,14 @@ export function Featured({ card, investigations }: { card: Card; investigations:
     if (story[current].point && story[current].point !== month) setCurrent(1);
   }
   const recorded = card.chart[focus].history_through?.startsWith(card.year);
+  const estimated = estimates(asChartEdition({ ...card.chart[focus], values: card.chart[focus].points }))
+    .some(({ month }) => month.startsWith(card.year));
   return (
     <section className="latest featured" aria-labelledby="featured-heading">
-      <p className="stamp">Biggest change in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
+      <p className="stamp">Biggest change {partial && "shown here "}in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
       <h2 id="featured-heading">{card.headline}</h2>
       <Split card={card} />
+      <Pair card={card} />
       <ol className="story">
         {story.map((step, i) => (
           <li key={step.title}>
@@ -64,7 +71,7 @@ export function Featured({ card, investigations }: { card: Card; investigations:
       </ol>
       <CardChart card={card} focus={focus} height={320} point={point} onSelect={pick} />
       <p className="chart-caption">{caption(card)}</p>
-      <ChartKey marks={[...(recorded ? ["history" as const] : []), "forecast", ...(focus ? ["earlier" as const] : [])]} />
+      <ChartKey marks={[...(recorded ? ["history" as const] : []), ...(estimated ? ["estimate" as const] : []), "forecast", ...(focus ? ["earlier" as const] : [])]} />
       <Explanation card={card} investigations={investigations} />
       <CardLinks card={card} point={point} />
     </section>

@@ -60,6 +60,9 @@ export function Investigate({ investigations, file, month, focus, comparisons, r
       <LoadProblem error={investigations.error} otherwise={UNREACHABLE} />
     </section>
   );
+  if (investigations.status === "paused") return (
+    <section className="investigate" aria-label="Investigation"><p role="status">{investigations.message}</p></section>
+  );
   if (investigations.status !== "available") return null;
   // Each new edition becomes the latest outcome's, so an older link falls back to the forecast's first error.
   const errors = choices.filter(({ target }) => target.kind === "forecast_error" && target.from_edition === focus.edition);

@@ -88,7 +88,7 @@ class TemplateTests(unittest.TestCase):
         prefix = "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}"
         self.assertEqual(statement["Resource"], [f"{prefix}/bundle-version", f"{prefix}/previous-bundle-version"])
         # Otherwise the next start (start.sh) would switch back to the bundle the parameter names.
-        self.assertIn("put_parameter bundle-version", (DEPLOY / "server" / "daily.sh").read_text())
+        self.assertIn("put_parameter bundle-version", (DEPLOY / "server" / "record-bundle.sh").read_text())
 
     def test_the_server_may_read_the_vector_store_uploaded_for_the_daily_run(self):
         (statement,) = [s for s in _statements(_template()["Resources"]["ServerRole"]) if _actions(s) == ["s3:GetObject"]]
@@ -215,7 +215,12 @@ class ServerFileTests(unittest.TestCase):
         self.assertLess(script.index("scripts.deploy install"), publish)
         self.assertLess(publish, script.index("docker compose up"))
         # With no earlier files to fall back on, the start fails, so a deploy goes back to the release before.
-        self.assertIn('[ -d "$data/public/forecasts" ]', script[publish:script.index("docker compose up")])
+        self.assertIn('[ -s "$data/public/forecasts/current.json" ]', script[publish:script.index("docker compose up")])
+        # The switch and the install leave publishing to that step: one that failed inside them would stop the start
+        # after the switch, and the retry, seeing nothing to switch, would leave the API on its old bundle.
+        for command in ("scripts.deploy switch", "scripts.deploy install"):
+            before = script[:script.index(command)]
+            self.assertIn("-e RAG_API_PUBLIC_DIR= api", before[before.rindex("docker compose run"):])
 
     def test_the_mark_of_a_killed_nightly_run_is_cleared_before_the_start_script_can_wait_on_anything(self):
         script = (DEPLOY / "server" / "start.sh").read_text()

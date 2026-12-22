@@ -23,6 +23,9 @@ main.ledger { max-width: none; margin: 0; padding: 0; }
 .ledger { background: var(--bg); color: var(--ink); line-height: 1.55; min-height: 100vh; }
 /* Room for what is loading, so nothing below it is on screen to be pushed down when it arrives. */
 .ledger .loading { min-height: 100vh; }
+/* When a section last changed and was last checked (SectionDate.tsx). */
+.ledger .section-date { margin: 0 0 16px; font-size: 14px; color: var(--soft); }
+.ledger .section-date strong { font-weight: 600; color: var(--ink); }
 .site-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 16px;
                padding: 16px var(--gutter); font-size: 14px; border-top: 1px solid var(--rule);
                background: var(--panel); color: var(--soft); }

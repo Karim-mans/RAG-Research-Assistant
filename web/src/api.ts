@@ -14,6 +14,9 @@ const RECONNECTS = 3;
 /** Thrown when the web server answers for the API, stopped for the nightly update; its message says about when it is back. */
 export class Paused extends Error {}
 
+/** Thrown when a saved answer exists but is not shown at present, as while a data series is off the site; its message says so. */
+export class NotShown extends Error {}
+
 /** fetch, telling the nightly update apart from a failure (deploy/Caddyfile sends its reply). */
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const response = await (init ? fetch(path, init) : fetch(path));
@@ -130,7 +133,11 @@ export const fetchExample = () => readShared("/api/example");
 
 async function readShared(path: string): Promise<SharedAnswer | null> {
   const response = await request(path);
-  if (response.status === 404) return null;
+  if (response.status === 404) {
+    const body = await response.json().catch(() => null);
+    if (body?.status === "not_shown") throw new NotShown(body.message);
+    return null;
+  }
   if (!response.ok) throw new Error(`Shared answer request failed with ${response.status}`);
   return response.json();
 }
@@ -149,11 +156,17 @@ export async function fetchSharedAnswers(): Promise<SharedListEntry[]> {
   return (await response.json()).answers;
 }
 
-/** Whether the site can investigate a forecast change. */
-export async function fetchInvestigations(): Promise<boolean> {
+/** What the Research Assistant cannot read at present, or null. */
+export async function fetchNotice(): Promise<string | null> {
+  const response = await request("/api/notice");
+  return response.ok ? (await response.json()).message : null;
+}
+
+/** Whether the site can investigate a forecast change; a message says why when they are paused. */
+export async function fetchInvestigations(): Promise<{ available: boolean; message?: string }> {
   const response = await request("/api/investigations");
   if (!response.ok) throw new Error(`Investigations request failed with ${response.status}`);
-  return (await response.json()).available;
+  return response.json();
 }
 
 export async function fetchSources(): Promise<SourcesResponse> {

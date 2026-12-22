@@ -5,13 +5,19 @@ The sender is a fake that keeps what it was given, and the event store is a temp
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import json
+import os
 from pathlib import Path
+import signal
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from scripts.daily import checkout, cli, report
+from scripts.ingestion.storage import ROOT
 
 STARTED = "2026-12-14T03:00:00+00:00"
 ENDED = "2026-12-14T03:04:10+00:00"
@@ -115,6 +121,25 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(capped["spend_usd"], 0.0031)
         self.assertEqual((ok["started_at"], ok["ended_at"]), (STARTED, ENDED))
 
+    def test_a_finished_run_replaces_the_row_it_kept_while_it_was_going(self):
+        runs = report.IngestionRuns(self.store)
+        for steps in (SUCCEEDED["steps"][:1], SUCCEEDED["steps"][:2]):
+            runs.add({**record("interrupted", steps), "ended_at": None})
+        report.report(SUCCEEDED, self.sender, self.store)
+        [row] = runs.runs()
+        self.assertEqual((row["status"], row["ended_at"]), ("succeeded", ENDED))
+
+    def test_a_store_from_before_the_measurements_gains_them(self):
+        with sqlite3.connect(self.store) as db:
+            db.execute(report.SCHEMA.replace("    measurements TEXT,", ""))
+            db.execute("INSERT INTO ingestion_runs (version, status) VALUES ('daily-old', 'succeeded')")
+        self.assertNotIn("measurements", [r[1] for r in db.execute("PRAGMA table_info(ingestion_runs)")])
+        db.close()
+        report.report(SUCCEEDED, self.sender, self.store)
+        old, new = report.IngestionRuns(self.store).runs()
+        self.assertIsNone(old["measurements"])
+        self.assertEqual([entry["step"] for entry in new["measurements"]["steps"]], ["collect", "embed", "switch"])
+
     def test_the_rows_sit_beside_the_question_events_without_touching_them(self):
         with sqlite3.connect(self.store) as db:
             db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, event TEXT NOT NULL)")
@@ -145,6 +170,47 @@ class ReportTest(unittest.TestCase):
             report.AlertChannelNotSetUp().send("Daily ingestion failed at collect", "body text")
         self.assertIn("Daily ingestion failed at collect", errors.getvalue())
         self.assertIn("body text", errors.getvalue())
+
+
+# The real command in a process of its own, killed as the kernel does when memory runs out: nothing after it runs.
+KILLED_RUN = """
+import os, signal, sys
+from unittest.mock import patch
+from scripts.daily import cli, run
+
+def killed(steps):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+with patch.object(cli, "load_dotenv"), patch.multiple(
+        run.Steps, backup=lambda steps: {"file": "copy"}, collect=lambda steps: {}, summarize=killed):
+    cli.main(["--bundle-root", sys.argv[1] + "/served", "--db", sys.argv[1] + "/eia.sqlite3"])
+"""
+
+
+class KilledRunTest(unittest.TestCase):
+    def test_a_run_killed_for_memory_leaves_the_measurements_of_the_steps_before_it(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (folder / "eia.sqlite3").write_bytes(b"")
+        store = folder / "events.sqlite3"
+        done = subprocess.run([sys.executable, "-c", KILLED_RUN, str(folder)], cwd=ROOT, capture_output=True, check=False,
+                              env={**os.environ, "OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20",
+                                   cli.EVENT_STORE_SETTING: str(store)})
+        self.assertEqual(done.returncode, -signal.SIGKILL, done.stderr.decode())
+        (saved,) = (folder / "daily-runs").glob("*.json")
+        left = json.loads(saved.read_text())
+        self.assertEqual(left["status"], "interrupted")
+        self.assertEqual([(entry["step"], entry["outcome"]) for entry in left["steps"]],
+                         [("backup", "ok"), ("collect", "ok"), ("headlines", "ok"), ("news_attention", "ok"),
+                          ("summarize", "interrupted")])
+        for entry in left["steps"][:4]:
+            self.assertGreater(entry["peak_memory_bytes"], 0)
+            self.assertIn("seconds", entry)
+        self.assertNotIn("seconds", left["steps"][4])
+        # And the dashboard has the run, as one that stopped at the step it was killed in.
+        [row] = report.IngestionRuns(store).runs()
+        self.assertEqual((row["status"], row["step"], row["ended_at"]), ("interrupted", "summarize", None))
+        self.assertIn("without a report", row["reason"])
+        self.assertEqual(row["measurements"]["steps"][0]["peak_memory_bytes"], left["steps"][0]["peak_memory_bytes"])
 
 
 class DailyCommandReportTest(unittest.TestCase):
@@ -190,6 +256,19 @@ class DailyCommandReportTest(unittest.TestCase):
         self.assertIn("Another run is writing", body)
         [row] = report.IngestionRuns(self.store).runs()
         self.assertEqual((row["status"], row["reason"]), ("busy", "Another run is writing eia.sqlite3."))
+
+    def test_a_run_that_crashes_partway_is_reported_with_the_steps_it_had_measured(self):
+        def crash(steps, on_step):
+            on_step({**record("interrupted", [{"step": "backup", "outcome": "ok", "seconds": 3.5}]), "ended_at": None})
+            raise KeyboardInterrupt
+
+        self.enterContext(patch.object(cli, "run", side_effect=crash))
+        with redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            self.main()
+        [row] = report.IngestionRuns(self.store).runs()
+        self.assertEqual((row["status"], row["started_at"]), ("interrupted", STARTED))
+        self.assertIsNotNone(row["ended_at"])
+        self.assertEqual(row["measurements"]["steps"], [{"step": "backup", "outcome": "ok", "seconds": 3.5}])
 
     def test_a_run_that_crashes_outside_its_steps_is_reported_as_interrupted(self):
         self.enterContext(patch.object(cli, "run", side_effect=KeyboardInterrupt()))

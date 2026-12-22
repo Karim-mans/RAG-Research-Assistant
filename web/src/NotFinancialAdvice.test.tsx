@@ -31,6 +31,7 @@ test("a fresh answer carries the not-financial-advice line", async () => {
   // The Research Assistant page also asks for its worked example; this test has none.
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     url.startsWith("/api/forecasts/") ? reply(404, {}) :
+    url === "/api/notice" ? reply(200, { message: null }) :
     url === "/api/example" ? reply(404, { status: "not_found" }) : ask(url, init));
   render(<Site path="/ask" />);
   await userEvent.type(screen.getByLabelText(/your question/i), answer.question);
@@ -40,7 +41,8 @@ test("a fresh answer carries the not-financial-advice line", async () => {
 });
 
 test("a shared answer opened from its link carries the not-financial-advice line", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...answer, id: "ask-1" })));
+  vi.stubGlobal("fetch", (url: string) =>
+    url.startsWith("/api/forecasts/") ? reply(404, {}) : reply(200, { ...answer, id: "ask-1" }));
   render(<Site path="/answers/ask-1" />);
   expect(await screen.findByText("Stocks rose 5%.")).toBeInTheDocument();
   expectAdviceLine();

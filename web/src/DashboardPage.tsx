@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { DashboardLocked, exportFeedback, fetchDashboard, Paused } from "./api";
+import { StepMeasurements } from "./StepMeasurements";
 import type { Dashboard } from "./types";
 
 // Dollars to four places: a question costs a fraction of a cent.
@@ -16,6 +17,8 @@ const seconds = (value: number | null) => (value === null ? "–" : `${Math.roun
 
 // A share as a whole percentage, or a dash when there is nothing to divide.
 const percent = (share: number | null) => (share === null ? "–" : `${Math.round(share * 1000) / 10}%`);
+
+const EVENT_SERIES: Record<string, string> = { BREPUUS: "Brent", NGHHUUS: "US gas" };
 
 const STEP_NAMES: Record<string, string> = { model: "Model call", search: "Search" };
 
@@ -236,6 +239,28 @@ export function DashboardPage() {
                   <tr key={row}>
                     <td>{orDash(run.started_at, minute)}</td><td>{label(run.status)}</td>
                     <td>{run.step ?? "–"}</td><td>{run.reason ?? "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {figures.ingestion.measured_runs.length > 0 && <StepMeasurements runs={figures.ingestion.measured_runs} />}
+          <h2>Dated events waiting for an answer</h2>
+          {figures.events.waiting.length === 0 ? (
+            <p>{figures.events.listed_at ? "No events wait for an answer." : "No events listed yet."}</p>
+          ) : (
+            <table aria-label="Dated events waiting for an answer">
+              <thead>
+                <tr><th>Day</th><th>For</th><th>EIA's sentence</th><th>Document</th><th>Published</th><th>Availability</th><th>ID</th></tr>
+              </thead>
+              <tbody>
+                {figures.events.waiting.map((event) => (
+                  <tr key={event.id}>
+                    <td>{event.year_stated ? event.day : `${event.day} (year inferred)`}</td>
+                    <td>{event.commodities.map((code) => EVENT_SERIES[code] ?? code).join(" and ")}</td>
+                    <td>{event.quote}</td>
+                    <td><a href={event.url}>{event.title}</a></td>
+                    <td>{event.published_on}</td><td>{label(event.availability)}</td><td>{event.id}</td>
                   </tr>
                 ))}
               </tbody>

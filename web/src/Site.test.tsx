@@ -10,7 +10,8 @@ afterEach(() => vi.unstubAllGlobals());
 const navigation = () => screen.getByRole("navigation", { name: "Site" });
 
 // A bundle with forecast files and new documents, which the Explorer, the Energy pages and Latest changes need.
-const published = () => vi.stubGlobal("fetch", (_url: string, options?: RequestInit) =>
+const published = () => vi.stubGlobal("fetch", (url: string, options?: RequestInit) =>
+  url === "/api/forecasts/current.json" ? Promise.resolve(Response.json({ version: "one" })) :
   options?.method === "HEAD" ? Promise.resolve({ ok: true }) : new Promise(() => {}));
 
 // The bar as a visitor meets it: each entry, with a menu's pages once it is open.
@@ -31,7 +32,7 @@ test("the navigation groups the energy pages under Energy and the site's own pag
   await within(navigation()).findByRole("button", { name: "Energy" });
   expect(await openBar()).toEqual([
     ["Home", "/"],
-    ["Energy", [["Gas", "/gas"], ["Electricity", "/electricity"], ["Renewables", "/renewables"]]],
+    ["Energy", [["Oil", "/oil"], ["Gas", "/gas"], ["Electricity", "/electricity"], ["Renewables", "/renewables"]]],
     ["Forecast Explorer", "/forecasts"],
     ["Latest changes", "/latest"],
     ["Research Assistant", "/ask"],
@@ -64,15 +65,16 @@ test("a menu opens from the keyboard, and Escape closes it and puts focus back o
   await userEvent.keyboard("{Enter}");
   expect(energy).toHaveAttribute("aria-expanded", "true");
   await userEvent.tab();
-  const gas = within(navigation()).getByRole("link", { name: "Gas" });
-  expect(gas).toHaveFocus();
-  expect(document.getElementById(energy.getAttribute("aria-controls")!)).toContainElement(gas);
+  const oil = within(navigation()).getByRole("link", { name: "Oil" });
+  expect(oil).toHaveFocus();
+  expect(document.getElementById(energy.getAttribute("aria-controls")!)).toContainElement(oil);
   await userEvent.keyboard("{Escape}");
   expect(energy).toHaveAttribute("aria-expanded", "false");
   expect(energy).toHaveFocus();
 
   // Tabbing on past the last page closes it, so it never covers what has the focus.
   await userEvent.keyboard(" ");
+  await userEvent.tab();
   await userEvent.tab();
   await userEvent.tab();
   await userEvent.tab();
@@ -104,7 +106,8 @@ test("one menu is open at a time, and a press elsewhere or choosing a page close
 
 test("the forecast link appears when this bundle has forecast files", async () => {
   vi.stubGlobal("fetch", (url: string, options?: RequestInit) =>
-    url === "/api/forecasts/index.json" && options?.method === "HEAD"
+    url === "/api/forecasts/current.json" ? Promise.resolve(Response.json({ version: "one" })) :
+    url === "/api/forecasts/one/index.json" && options?.method === "HEAD"
       ? Promise.resolve({ ok: true }) : new Promise(() => {}));
   render(<Site path="/forecasts" />);
   expect(await within(navigation()).findByRole("link", { name: "Forecast Explorer" }))
@@ -152,7 +155,7 @@ test("the phone menu opens and closes from the keyboard, and Escape puts focus b
   expect(menu).toHaveAttribute("aria-expanded", "false");
 });
 
-test("every existing path opens its page inside the layout, with the footer once; the dashboard, the chart prototype and the unavailable Forecast Explorer in no tab", () => {
+test("every existing path opens its page inside the layout, with the footer once; the dashboard, the replay, the chart prototype and the unavailable Forecast Explorer in no tab", () => {
   const pages = {
     "/": "How energy forecasts change, and why",
     "/ask": "Energy and economics research assistant",
@@ -164,9 +167,11 @@ test("every existing path opens its page inside the layout, with the footer once
     "/dashboard": "Dashboard",
     "/forecasts": "Forecast Explorer",
     "/latest": "Latest changes",
+    "/oil": "Oil",
     "/gas": "Gas",
     "/electricity": "Electricity",
     "/renewables": "Renewables",
+    "/replay": "Forecast replay",
     "/prototype/chart": "How EIA’s Henry Hub forecast moved, edition by edition",
   };
   for (const [path, title] of Object.entries(pages)) {
@@ -175,20 +180,36 @@ test("every existing path opens its page inside the layout, with the footer once
     expect(navigation()).toBeInTheDocument();
     expect(screen.getAllByRole("contentinfo")).toHaveLength(1);
     expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
-    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype|forecast/i })).not.toBeInTheDocument();
+    expect(within(navigation()).queryByRole("link", { name: /dashboard|chart|prototype|forecast|replay/i })).not.toBeInTheDocument();
     unmount();
   }
   render(<Site path="/answers/abc123" />);
   expect(within(navigation()).getByRole("link", { name: "Shared Research" })).toHaveAttribute("aria-current", "page");
 });
 
-test("a path with no page shows the Research Assistant", () => {
-  render(<Site path="/no-such-page" />);
-  expect(screen.getByRole("heading", { level: 1, name: "Energy and economics research assistant" })).toBeInTheDocument();
+test("a path with no page says so and leads back, and a slash at the end changes nothing", () => {
+  const { unmount } = render(<Site path="/no-such-page" />);
+  const main = within(screen.getByRole("main"));
+  expect(main.getByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+  expect(main.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/", "/ask"]);
+  expect(document.title).toBe("Page not found · Energy and economics research");
+  unmount();
+  render(<Site path="/oil/" />);
+  expect(screen.getByRole("heading", { level: 1, name: "Oil" })).toBeInTheDocument();
+  expect(within(navigation()).queryByRole("link", { current: "page" })).toBeNull(); // its menu waits for the forecast files
+});
+
+test("each page names itself in the browser's tab", () => {
+  for (const [path, title] of [["/", ""], ["/ask", "Research Assistant · "], ["/oil", "Oil · "], ["/replay", "Forecast replay · "],
+    ["/answers/abc123", "Shared answer · "], ["/privacy", "Privacy · "]]) {
+    const { unmount } = render(<Site path={path} />);
+    expect(document.title).toBe(`${title}Energy and economics research`);
+    unmount();
+  }
 });
 
 test("documents alone enable Latest changes without enabling an empty Explorer", async () => {
-  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/documents.json")
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/current.json") ? Response.json({ version: "one" }) : url.endsWith("/documents.json")
     ? Response.json({format: "new-documents/1", collected_on: "2026-04-08", publishers: []})
     : new Response(null, { status: 404 }));
   render(<Site path="/latest" />);

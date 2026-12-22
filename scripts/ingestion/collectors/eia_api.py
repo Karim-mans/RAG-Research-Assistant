@@ -1,4 +1,5 @@
-"""Latest observations from EIA's open data API: daily Henry Hub and Brent spot prices, weekly working gas in storage.
+"""Latest observations from EIA's open data API: daily Henry Hub, Brent and WTI spot prices, weekly working gas in
+storage. WTI is not requested yet (`on_hold`).
 
 The values go to the archive's latest_observations table, not to snapshots, so they are neither indexed nor searched.
 The series files show only those for months no Short-Term Energy Outlook edition has recorded yet
@@ -37,11 +38,15 @@ class Feed:
     api_series: str
     frequency: str
     units: str  # as the API writes them: the outlook series' own unit
+    # True while collecting the series is not approved: it is never requested. Deleting it from the feed's line starts it.
+    on_hold: bool = False
 
 
 FEEDS = (
     Feed("NGHHUUS", "natural-gas/pri/fut", "RNGWHHD", "daily", "$/MMBTU"),
     Feed("BREPUUS", "petroleum/pri/spt", "RBRTE", "daily", "$/BBL"),
+    # The API's name and unit for WTI are not confirmed by a request: check its first reply before taking it off hold.
+    Feed("WTIPUUS", "petroleum/pri/spt", "RWTC", "daily", "$/BBL", on_hold=True),
     Feed("NGWGPUS", "natural-gas/stor/wkly", "NW2_EPG0_SWO_R48_BCF", "weekly", "BCF"),
 )
 
@@ -119,6 +124,8 @@ def collect(run):
                          "(https://www.eia.gov/opendata/register.php).")
     failed = []
     for feed in FEEDS:  # one that fails does not keep the others back, and is read from its own last day next time
+        if feed.on_hold:
+            continue
         try:
             request = api_request(feed, start_day(run, feed), run.until)
             observations = parse(download(run.read, request, key), feed)

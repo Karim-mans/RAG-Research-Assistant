@@ -58,6 +58,11 @@ SELECTION = {
                          (r"henry hub|natural gas (spot )?prices?",)),
     "BREPUUS": Selection("Brent crude oil price forecast: why we expect crude oil prices to rise or fall",
                          (r"\bbrent\b|crude oil prices?",)),
+    # The report's "crude oil prices" are Brent's, so a passage must name WTI. It names it as often in table notes and
+    # chart captions (sources, futures prices) that read as prose, so a passage with their words is left out.
+    "WTIPUUS": Selection("West Texas Intermediate (WTI) crude oil price forecast: why we expect the WTI price to rise or fall",
+                         (r"\bwti\b|west\s+texas\s+intermediate", r"\bprices?\b",
+                          r"(?s)\A(?!.*(\bnymex\b|belvieu|front month|minor discrepancies))")),
     "TSEOTWH": Selection("U.S. electricity generation forecast: total generation and the mix of energy sources",
                          (r"\bgenerat(e|es|ed|ion|ing)\b",)),
     "RTEPGEN_US": Selection("Renewable electricity generation forecast: solar, wind and hydropower generation",

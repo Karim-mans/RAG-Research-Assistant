@@ -78,6 +78,7 @@ function Update({ run }: { run: SourcesResponse["last_run"] }) {
 const observations = [
   ["NGHHUUS", "Henry Hub natural gas", "Daily"],
   ["BREPUUS", "Brent crude oil", "Daily"],
+  ["WTIPUUS", "WTI crude oil", "Daily"],
   ["NGWGPUS", "Working gas in storage", "Weekly"],
 ] as const;
 
@@ -97,7 +98,8 @@ function ForecastDates({ report }: { report: SourcesResponse }) {
             return (
               <div key={code}>
                 <dt>{label} <span>· {frequency}</span></dt>
-                <dd>{day ? <time dateTime={day}>{longDate(day)}</time> : "None yet"}</dd>
+                <dd>{day ? <time dateTime={day}>{longDate(day)}</time>
+                  : report.not_shown?.includes(code) ? "Not shown on this site at present" : "None yet"}</dd>
               </div>
             );
           })}

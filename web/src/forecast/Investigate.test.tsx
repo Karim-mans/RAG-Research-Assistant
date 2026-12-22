@@ -12,6 +12,7 @@ function open(query: string, enabled = true, failed = false, file: unknown = ser
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     const answered = first?.(url);
     if (answered) return answered;
+    if (url.endsWith("/current.json")) return Response.json({ version: "one" });
     if (url.endsWith("index.json")) return Response.json(index);
     if (url === "/api/investigations" && !options?.method) return Response.json({ available: enabled });
     if (url.endsWith("NGHHUUS.json")) return Response.json(file);
@@ -216,6 +217,16 @@ test("older servers leave point details available without a dead button", async 
   open("point=2026-04", false);
   await screen.findByRole("region", { name: "Point details" });
   expect(screen.queryByText("Investigate this change")).toBeNull();
+});
+
+test("while a data series is off the point keeps its figures and says why there is no investigation", async () => {
+  const message = "Investigations are paused while a data series is not shown on this site.";
+  const request = open("point=2026-04", true, false, series, null,
+    url => url === "/api/investigations" ? Response.json({ available: false, message }) : undefined);
+  expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+  expect(screen.getByRole("region", { name: "Point details" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Investigate/ })).toBeNull();
+  expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
 });
 
 test("a terminal failure removes the resume shortcut", async () => {

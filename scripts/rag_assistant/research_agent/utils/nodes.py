@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from scripts.gateway import reported_cost
 from scripts.security_patterns import evidence_for_model, has_instruction_override, redact_pii, redact_tool_values
+from scripts.sources.permissions import stop_if_taken_off
 
 from . import question_checks, tools
 from .citations import render, screened
@@ -34,12 +35,13 @@ def open_search_done(run):
 
 
 def needs_open_search(run, draft, ctx):
-    """True once per run: finishing with no claims after filtered searches only.
+    """True once per run: finishing with no claims after filtered searches only, or when every search was turned away
+    for its publisher.
 
     An answer with claims and a stated gap is left to review: sending a good answer back made it longer
     and, in a development run, cost three answers that the model then failed to complete.
     """
-    if draft.claims or run.search_nudges or not run.searches or open_search_done(run):
+    if draft.claims or run.search_nudges or not (run.searches or run.turned_away) or open_search_done(run):
         return False
     return not (ctx.filters and ctx.filters.source_id)  # the caller limited the publisher: no open search
 
@@ -47,6 +49,9 @@ def needs_open_search(run, draft, ctx):
 def decide(state: State, runtime: Runtime[AgentContext]):
     """Search first, then let the model choose until it must finish."""
     run = runtime.context.run
+    # Every message goes to the model again, so a run that has read text taken off since cannot go on.
+    withheld = runtime.context.withheld()
+    stop_if_taken_off(state.get("evidence") or {}, withheld)
     required = None
     available = tools.TOOLS
     if run.retrievals == 0:
@@ -73,7 +78,7 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     try:
         with run.usage.measure_call(requested):
             prompt = instructions(as_of_date(runtime.context.as_of), runtime.context.latest_editions,
-                                  runtime.context.figures)
+                                  runtime.context.figures, withheld)
             system = SystemMessage(content=prompt)
             response = model.invoke([system, *messages], model=requested)
         # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
@@ -211,7 +216,8 @@ def finish(state: State, runtime: Runtime[AgentContext]):
             # If anything after the nudge fails, the user still gets this draft rather than an error.
             run.fallback = {"answer": answer, "cited": cited and cited.to_dict(),
                             "outcome": "cited_answer" if draft.claims else "insufficient_evidence"}
-            scope = ", ".join(sorted({s.get("source_id") or "the requested editions" for s in run.searches.values()}))
+            searched = {s.get("source_id") or "the requested editions" for s in run.searches.values()}
+            scope = ", ".join(sorted(searched or set(run.turned_away)))
             return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
                     "trace": ["Asked for one search without filters before finishing."], "evidence": moved}
         run.outcome = "cited_answer" if draft.claims else "insufficient_evidence"

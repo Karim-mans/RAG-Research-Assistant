@@ -39,7 +39,20 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(found["2026-01"]["first_reported"]["edition"], "2026-02")
         self.assertEqual(found["2026-03"]["first_reported"], found["2026-03"]["latest"])
         self.assertNotIn("2026-04", found)
-        self.assertEqual(len(outcomes(self.db)), 6 * 3)  # six series, January to March each
+        # Three price series, January to March each; the other four's newest two months are EIA's estimates.
+        self.assertEqual(len(outcomes(self.db)), 3 * 3 + 4 * 1)
+
+    def test_an_estimated_month_has_no_outcome_until_an_edition_records_the_real_figure(self):
+        # Columns Jan to Apr 2026. March and April's editions call February historical, but for storage it is an estimate.
+        self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=every_series(3.0)))
+        self.save("2026-04", "2026-04-07", steo_workbook("2026-04", "2026-03", values=every_series(13.0)))
+        self.save("2026-05", "2026-05-06", steo_workbook("2026-05", "2026-04", values=every_series(23.0)))
+        build_forecast_values(self.db)
+        storage = {o["target_period"]: o for o in outcomes(self.db) if o["series_id"] == "NGWGPUS"}
+        self.assertEqual(sorted(storage), ["2026-01", "2026-02"])
+        february = storage["2026-02"]
+        self.assertEqual((february["first_reported"]["edition"], february["first_reported"]["value"]), ("2026-05", 24.0))
+        self.assertEqual(self.henry_hub()["2026-02"]["first_reported"]["edition"], "2026-03")
 
     def test_a_blank_in_the_newest_edition_is_passed_over_and_observations_never_count(self):
         march = self.save("2026-03", "2026-03-10", steo_workbook("2026-03", "2026-02", values=every_series(3.0)))

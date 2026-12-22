@@ -558,13 +558,14 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Metadata:
       com.aws.cloudformation.Context:
-        why: The server counts one healthy minute while the site answers its health check through the proxy
-          (deploy/aws/server/heartbeat.sh). No count, from a stopped container or a dead server alike, is an outage.
+        why: The server counts one healthy minute while the API answers its health check through the proxy, or during
+          the nightly run, while the pages are served (deploy/aws/server/heartbeat.sh). No count, from a stopped container or a dead server alike, is an outage.
         must: Missing data is an outage. Ten minutes, so a deploy or restart (the index loads for a few minutes) does
           not email.
     Properties:
       AlarmDescription: >-
-        The site has not answered its health check for 10 minutes (container, proxy or server down). Look with
+        The site has not answered its health check for 10 minutes (API, proxy or server down; if only the API is, the
+        pages still load). Look with
         deploy/aws/site.sh status; docs/aws.md, "When the site is down".
       Namespace: RAGAssistant
       MetricName: Healthy

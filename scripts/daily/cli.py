@@ -28,7 +28,7 @@ from api.config import DEFAULT_RUN_STORE
 from scripts.ingestion.storage import ROOT
 
 from .checkout import Busy, StaleCheckout
-from .report import AlertChannelNotSetUp, AlertFile, report, stopped
+from .report import AlertChannelNotSetUp, AlertFile, IngestionRuns, report, stopped
 from .run import DAILY_SOURCES, PAUSED_SOURCES, Paths, Steps, run
 from .spend import parse_cap
 
@@ -37,10 +37,18 @@ EVENT_STORE_SETTING = "RAG_API_EVENT_STORE"
 # "on" lets the run prepare the Latest changes cards' explanations (paid, with their own cap per edition); anything
 # else, or unset, switches only that step off. On the server: deploy/aws/site.sh explanations-on or explanations-off.
 EXPLANATIONS_SETTING = "RAG_DAILY_EXPLANATIONS"
+# "on" lets the run read GDELT's daily files for the weekly news history (free, at most 10 files a night); anything
+# else, or unset, switches only that step off. On the server: deploy/aws/site.sh news-on or news-off.
+NEWS_ATTENTION_SETTING = "RAG_DAILY_NEWS_ATTENTION"
 # "on" lets this one run embed more new passages than growth.py allows, for a backfill started by hand.
 GROWTH_SETTING = "RAG_DAILY_ALLOW_GROWTH"
 # Set on the server (deploy/aws/server/daily.sh): the alert goes to this file, which the server emails.
 ALERT_FILE_SETTING = "RAG_DAILY_ALERT_FILE"
+
+
+def switched_on(value):
+    """A setting switches something on only if it says "on"; unset or anything else is off."""
+    return (value or "").strip().lower() == "on"
 
 
 def run_store():
@@ -57,11 +65,11 @@ def event_store():
     return run_store().parent / "events.sqlite3"
 
 
-def report_unrecorded(status, error, sender, version=None):
-    """Report a run that left no record of its own: one that never started, or one that crashed outside its steps."""
+def report_unrecorded(status, error, sender, version=None, so_far=None):
+    """Report a run that returned no record: one that never started, or one that crashed, with the record so_far."""
     now = datetime.now(UTC).isoformat()
-    report({"version": version, "day": date.today().isoformat(), "started_at": now, "ended_at": now,
-            "status": status, "steps": [], "error": error}, sender, event_store())
+    report({"version": version, "day": date.today().isoformat(), "started_at": now, "steps": [], **(so_far or {}),
+            "ended_at": now, "status": status, "error": error}, sender, event_store())
 
 
 def main(argv=None, sender=None):
@@ -87,11 +95,20 @@ def main(argv=None, sender=None):
         parser.error(f"Set {CAP_SETTING} to ingestion's daily spend cap in dollars, above zero; it is {error}.")
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("Set OPENAI_API_KEY: the run embeds new passages and summarizes new EIA news documents.")
-    steps = Steps(Paths(args.db, args.chroma_dir, args.bundle_root), sources=tuple(args.sources), spend_cap=cap,
-                  run_store=run_store(), explanations=os.getenv(EXPLANATIONS_SETTING, "").strip().lower() == "on",
-                  allow_growth=os.getenv(GROWTH_SETTING, "").strip().lower() == "on")
+    public = os.getenv("RAG_API_PUBLIC_DIR")  # set in the API's container, where the server runs this
+    paths = Paths(args.db, args.chroma_dir, args.bundle_root, Path(public) if public else None)
+    steps = Steps(paths, sources=tuple(args.sources), spend_cap=cap,
+                  run_store=run_store(), explanations=switched_on(os.getenv(EXPLANATIONS_SETTING)),
+                  allow_growth=switched_on(os.getenv(GROWTH_SETTING)),
+                  news_attention=switched_on(os.getenv(NEWS_ATTENTION_SETTING)))
+    so_far = {}
+
+    def on_step(record):
+        so_far.update(record)
+        IngestionRuns(event_store()).add(record)
+
     try:
-        record = run(steps)
+        record = run(steps, on_step=on_step)
     except Busy as error:
         report_unrecorded("busy", str(error), sender, version=steps.version)  # the run did not happen, so it alerts
         parser.exit(2, f"{error}\n")
@@ -99,7 +116,8 @@ def main(argv=None, sender=None):
         report_unrecorded("blocked", str(error), sender, version=steps.version)
         parser.exit(4, f"Daily run {steps.version} did not start: {error}\n")
     except BaseException as error:  # killed or crashed outside a step: its record, if saved, says interrupted
-        report_unrecorded("interrupted", f"{type(error).__name__}: {error}", sender, version=steps.version)
+        report_unrecorded("interrupted", f"{type(error).__name__}: {error}", sender, version=steps.version,
+                          so_far=so_far)
         raise
     # Alerts and the dashboard go by the recorded status; the exit status is for the scheduler.
     report(record, sender, event_store())

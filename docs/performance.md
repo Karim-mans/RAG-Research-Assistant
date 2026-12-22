@@ -54,6 +54,46 @@ That run left the prepared explanations off. It was also the first to write only
 
 A failed run was also seen to leave the site on its previous index: one stopped at its spend cap while embedding, and the site came back on the index it had before.
 
+Each nightly run now records the time, memory and swap of every step, shown on the dashboard ([usage](usage.md#what-each-step-took)). Sampling takes under 0.1 ms twice a second, about a second over a 90-minute run.
+
+### The night of 20 December 2026
+
+The archive was upgraded to schema version 7, then one normal run followed, which found no new documents (EIA was refusing the collector). The pages were opened about once a minute from outside, through the private tunnel.
+
+| What | Result |
+| --- | --- |
+| Archive upgrade on the live archive (475 MB) | under 1 s; its backup 25 s and its checks 23 s |
+| Whole run | 58 min; the Assistant was paused for 61 |
+| Pages during it | all answered in 72 rounds, except one Home request that timed out, cause unknown |
+| A data series off, then on (`deploy/aws/site.sh series`) | 8 s and 9 s until the site changed; the target was one minute |
+| Index rollback and back | about 92 s and 103 s until the API was healthy; the pages stayed up |
+
+| Step | Time | Peak memory | Peak swap | Least memory and swap left |
+| --- | --- | --- | --- | --- |
+| backup | 3 s | 0.14 GB | 0 | 5.66 GB |
+| collect | 23 s | 0.16 GB | 0 | 5.65 GB |
+| summarize | 4 s | 0.19 GB | 0 | 5.62 GB |
+| export | 2 min 33 s | 0.23 GB | 0 | 5.54 GB |
+| keywords | 30 s | 0.69 GB | 0.02 GB | 5.17 GB |
+| embed | 3 min 28 s | 1.55 GB | 1.50 GB | 2.19 GB |
+| public index | 18 min 31 s | 1.10 GB | 3.77 GB | 0.99 GB |
+| check | 8 min 37 s | 1.53 GB | 3.28 GB | 1.18 GB |
+| forecasts | 31 s | 0.49 GB | 1.02 GB | 4.02 GB |
+| switch | 23 min 9 s | 1.52 GB | 2.47 GB | 2.02 GB |
+
+Nothing was stopped for memory. The prepared explanations were off. A night that adds many passages needs more than this one did.
+
+### Reading the index from its files (21 December 2026)
+
+Measured on a stand-in of the server's index in a cloud container (15 GB of memory, a fast disk, one Rayon worker): 234,321 passages in the full collection and 233,865 public ones, with random 1,536-number vectors. Opening a collection through Chroma loads its whole vector index, so the public index step had held both (3.77 GB, which matched the server's peak swap that night), and the switch had read every passage's text back through Chroma twice. Both now read Chroma's files instead (docs/indexing.md). Memory is anonymous memory, which cannot be dropped without swapping; the vector files read in place are cached disk pages the system can drop.
+
+| Night | Public index step before | After | Peak memory before | After |
+| --- | --- | --- | --- | --- |
+| Nothing new | 131 s | 32 s | 3.77 GB | 0.39 GB |
+| 2,000 new and 50 revised passages | 197 s | 99 s | 3.53 GB | 2.34 GB (the public vector index, opened to write) |
+
+Both ways wrote the same 2,050 passages and left the same public collection (vectors within 7.5e-9). Describing the index before the switch took 40 s and 46 s through Chroma and takes 8 s and 12 s now, still searching one vector through Chroma each time. The rest of the switch, copying the Chroma store into the bundle, still takes about 260 s here; keeping the public collection in its own store is the next step. The server is slower in both, mostly from swapping, so its own nights are the real measure.
+
 ## Still to measure on the server
 
 - The explanations step, which has never run there.

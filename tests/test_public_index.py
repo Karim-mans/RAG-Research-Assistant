@@ -7,13 +7,14 @@ import sqlite3
 import tempfile
 from typing import ClassVar
 import unittest
+from unittest.mock import patch
 
 import chromadb
 import numpy as np
 from chromadb.config import Settings
 
 from scripts.indexing.embeddings import index_passages
-from scripts.indexing.public import build_public_index, matching_collection
+from scripts.indexing.public import build_public_index, drop_collection, matching_collection
 from scripts.retrieval.corpus import SearchFilters, corpus_path, open_corpus, read_passages, save_corpus
 from scripts.retrieval.index import INDEXES, serves
 from scripts.retrieval.keyword import keyword_index_path, search_bm25
@@ -22,6 +23,60 @@ from tests.offline_search import WordCounts, passage, tiny_index
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class DropCollectionTests(unittest.TestCase):
+    """Removing a collection with its vector folder, beside others that must keep theirs."""
+
+    def setUp(self):
+        self.store = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.folders = {}
+        with closing(chromadb.PersistentClient(path=str(self.store))) as client:
+            for name in ("full", "public", "another"):
+                before = self.on_disk()
+                collection = client.create_collection(name, embedding_function=None, configuration={
+                    "hnsw": {"batch_size": 2, "sync_threshold": 3}})  # small, so the vector index is written to disk
+                for number in range(8):
+                    collection.add(ids=[f"{name}-{number}"], embeddings=[[number, 1.0]], documents=[name])
+                (self.folders[name],) = self.on_disk() - before
+
+    def on_disk(self):
+        return {path.name for path in self.store.iterdir() if path.is_dir()}
+
+    def contents(self):
+        return {name: {path.name: path.read_bytes() for path in (self.store / self.folders[name]).iterdir()}
+                for name in ("full", "another")}
+
+    def test_only_the_dropped_collection_s_folder_goes(self):
+        (self.store / "00000000-0000-0000-0000-000000000000").mkdir()  # nobody's, but not this collection's either
+        kept, others = self.contents(), self.on_disk() - {self.folders["public"]}
+        drop_collection(self.store, "public")
+        self.assertEqual(self.on_disk(), others)
+        self.assertEqual(self.contents(), kept)
+        with closing(chromadb.PersistentClient(path=str(self.store))) as client:
+            self.assertEqual({each.name for each in client.list_collections()}, {"full", "another"})
+            for name in ("full", "another"):
+                found = client.get_collection(name, embedding_function=None).query(query_embeddings=[[7.0, 1.0]],
+                                                                                   n_results=1)
+                self.assertEqual(found["ids"], [[f"{name}-7"]])
+
+    def test_a_collection_that_is_not_there_changes_nothing(self):
+        kept, folders = self.contents(), self.on_disk()
+        drop_collection(self.store, "never-built")
+        self.assertEqual((self.contents(), self.on_disk()), (kept, folders))
+
+    def test_a_delete_that_fails_removes_no_folder(self):
+        folders = self.on_disk()
+        with patch("chromadb.api.client.Client.delete_collection", side_effect=RuntimeError("locked")), \
+                self.assertRaises(RuntimeError):
+            drop_collection(self.store, "public")
+        self.assertEqual(self.on_disk(), folders)
+
+    def test_a_folder_the_store_still_names_after_the_delete_stays(self):
+        folders = self.on_disk()
+        with patch("chromadb.api.client.Client.delete_collection"):  # says it deleted, and did not
+            drop_collection(self.store, "public")
+        self.assertEqual(self.on_disk(), folders)
 
 
 class PublicPublisherTests(unittest.TestCase):
@@ -66,6 +121,9 @@ def digest(path):
 
 
 class BuildPublicIndexTests(unittest.TestCase):
+    """Through Chroma, as when the store's files cannot be read directly; the subclass below compares from the files."""
+
+    FROM_FILES = False
     RECORDS: ClassVar[list] = [
         passage("ons", 1, 1, "UK consumer prices rose 3.0 percent.", month="2025-04"),
         passage("boe", 2, 1, "The Monetary Policy Committee voted seven to two to hold Bank Rate."),
@@ -73,6 +131,14 @@ class BuildPublicIndexTests(unittest.TestCase):
         passage("eia_news", 3, 1, "Henry Hub natural gas spot prices averaged 3.52 dollars."),
         passage("ons", 4, 1, "Bank Rate expectations shaped mortgage costs in May.", month="2025-05"),
     ]
+
+    def store(self, root):
+        return root / "chroma" if self.FROM_FILES else None
+
+    def build_public_index(self, root, *args):
+        counts = build_public_index(*args, store=self.store(root))
+        self.assertNotIn("notice", counts)  # the files were read as tested, or not read at all
+        return counts
 
     def build(self, root):
         keywords, full = tiny_index(root, self.RECORDS)
@@ -85,8 +151,8 @@ class BuildPublicIndexTests(unittest.TestCase):
         registry.write_text(json.dumps({"sources": [{"id": "ons", "public_index": True, **licence},
                                                     {"id": "eia_news", "public_index": True, **licence},
                                                     {"id": "boe", "public_index": False, **licence}]}))
-        counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
-                                    public, public_publishers(registry))
+        counts = self.build_public_index(root, corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
+                                         public, public_publishers(registry))
         return keywords, full, public, public_corpus, public_keywords, counts
 
     def test_the_public_index_holds_every_allowed_passage_unchanged_and_no_excluded_one(self):
@@ -136,8 +202,9 @@ class BuildPublicIndexTests(unittest.TestCase):
         public = matching_collection(client, full, "public", WordCounts())
         public.add(ids=["boe:2:h:1"], documents=["left over from an older build"])
         for _ in range(2):
-            counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, corpus_path(root / "public.sqlite3"),
-                                        keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
+            counts = self.build_public_index(root, corpus_path(root / "archive.sqlite3"), full,
+                                             corpus_path(root / "public.sqlite3"),
+                                             keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
         self.assertEqual((counts["kept"], counts["left_out"]), (3, 2))
         self.assertEqual(sorted(public.get(include=[])["ids"]), ["eia_news:3:h:1", "ons:1:h:1", "ons:4:h:1"])
 
@@ -154,11 +221,11 @@ class BuildPublicIndexTests(unittest.TestCase):
                 save_corpus(corpus_path(root / "archive.sqlite3"), records)
             with closing(sqlite3.connect(root / "chroma/chroma.sqlite3")) as db:
                 before = db.execute("SELECT max(seq_id) FROM embeddings_queue").fetchone()[0]
-                counts = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
-                                            public, {"ons", "eia_news"})
+                counts = self.build_public_index(root, corpus_path(root / "archive.sqlite3"), full, public_corpus,
+                                                 public_keywords, public, {"ons", "eia_news"})
                 logged = dict(db.execute("SELECT id, vector IS NOT NULL FROM embeddings_queue WHERE seq_id > ?", (before,)))
-                again = build_public_index(corpus_path(root / "archive.sqlite3"), full, public_corpus, public_keywords,
-                                           public, {"ons", "eia_news"})
+                again = self.build_public_index(root, corpus_path(root / "archive.sqlite3"), full, public_corpus,
+                                                public_keywords, public, {"ons", "eia_news"})
             # Whatever changed has been taken over, so no passage is written again every night.
             self.assertEqual((again["vectors_written"], again["metadata_updated"]), (0, 0))
             held = []
@@ -234,7 +301,8 @@ class BuildPublicIndexTests(unittest.TestCase):
             full.delete(ids=["ons:4:h:1"])  # a kept passage not embedded yet
             with self.assertRaises(ValueError):
                 build_public_index(corpus_path(root / "archive.sqlite3"), full, corpus_path(root / "public.sqlite3"),
-                                   keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
+                                   keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"},
+                                   store=self.store(root))
             self.assertEqual(public.get(ids=["boe:2:h:1"], include=[])["ids"], [])
 
 
@@ -248,8 +316,15 @@ class BuildPublicIndexTests(unittest.TestCase):
             public.add(ids=boe["ids"], embeddings=boe["embeddings"], documents=boe["documents"], metadatas=boe["metadatas"])
             with self.assertRaises(sqlite3.OperationalError):
                 build_public_index(root / "missing.passages.sqlite3", full, corpus_path(root / "public.sqlite3"),
-                                   keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"})
+                                   keyword_index_path(root / "public.sqlite3"), public, {"ons", "eia_news"},
+                                   store=self.store(root))
             self.assertEqual(public.get(ids=["boe:2:h:1"], include=[])["ids"], [])
+
+
+class BuildPublicIndexFromFilesTests(BuildPublicIndexTests):
+    """The same builds, comparing the collections from the store's files: the same counts, writes and contents."""
+
+    FROM_FILES = True
 
 
 class MatchingCollectionTests(unittest.TestCase):

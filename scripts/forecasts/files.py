@@ -1,4 +1,5 @@
-"""Write the forecast data files the site serves: an index and one file per tracked series.
+"""Write the forecast data files the site serves: an index, one file per tracked series, and one per series of daily
+or weekly values.
 
 Every number is read from the forecast values table and the calculations beside it (outcomes, changes, yearly
 figures, errors, accuracy); nothing is computed per request. The format is documented in docs/forecast-files.md and
@@ -13,10 +14,11 @@ from scripts.ingestion.availability import observations_at
 
 from .accuracy import OUTCOMES, accuracy, forecast_errors
 from .changes import changes, weights, yearly_changes, yearly_figures
-from .file_format import FORMAT, YEARLY_LABELS, check_files, dump
+from .file_format import (FORMAT, OBSERVATION_FILES, OBSERVATIONS_FORMAT, YEARLY_LABELS, check_files, dump,
+                          observation_series)
 from .outcomes import outcomes
 from .series import SERIES
-from .steo import edition_chronology, one_per_edition, steo_workbooks
+from .steo import edition_chronology, one_per_edition, reissued_editions, steo_workbooks
 
 # EIA's workbooks sometimes write an unchanged value with different last digits from one edition to the next
 # (351.05317197, then 351.053172). A change smaller than this fraction of the value is such a rounding difference
@@ -46,7 +48,8 @@ def calculations(db):
     """Everything the files hold, calculated once for all series and grouped by series."""
     # Workbooks in publication chronology (one_per_edition's order), so the last is the newest edition.
     return {"workbooks": {w["edition"]: w for w in one_per_edition(steo_workbooks(db))},
-            "edition_chronology": edition_chronology(db), "outcomes": by_series(outcomes(db)), "changes": by_series(changes(db)),
+            "edition_chronology": edition_chronology(db),
+            "reissued": reissued_editions(db), "outcomes": by_series(outcomes(db)), "changes": by_series(changes(db)),
             "yearly": by_series(yearly_figures(db)), "yearly_changes": by_series(yearly_changes(db)),
             "errors": by_series(forecast_errors(db)),
             "accuracy": {outcome: by_series(accuracy(db, outcome=outcome)) for outcome in OUTCOMES}}
@@ -63,7 +66,8 @@ def series_editions(db, series, calc, passages, reports):
         entry = editions.setdefault(edition, {
             "edition": edition, "released_on": workbook["released_on"], "file_name": workbook["file_name"],
             "url": workbook["url"], "sheet": series.sheet, "history_through": None, "values": [],
-            "report_url": reports.get(edition), "passages": passages.get((edition, series.code), [])})
+            "report_url": reports.get(edition), "passages": passages.get((edition, series.code), []),
+            **({"reissued": True} if edition in calc["reissued"] else {})})
         if kind == "history":
             entry["history_through"] = period
         entry["values"].append({"period": period, "value": value, "cell": cell})
@@ -161,6 +165,24 @@ def series_file(db, series, calc, passages, reports):
             "accuracy": series_accuracy(calc, series)}
 
 
+def observation_file(db, feed):
+    """The whole daily or weekly history EIA's data API gave for a series, or None if the archive holds none. For the
+    topic pages' charts alone: nothing here is an outcome, an error or part of the Explorer's files.
+
+    EIA's replies do not say when it published a value. `published_by` is the day the archive first held the newest one
+    as it stands, so EIA had published it by then; null where the archive does not say. `request` is the one the newest
+    value came from: earlier values came from the same request over earlier dates."""
+    values = observations_at(db, feed.series_id)
+    if not values:
+        return None
+    newest = values[-1]
+    seen, = db.execute("SELECT max(first_seen) FROM observation_versions WHERE series_id = ? AND observed_on = ?",
+                       (feed.series_id, newest["date"])).fetchone()
+    return {"format": OBSERVATIONS_FORMAT, "series": observation_series(feed),
+            "observed_through": newest["date"], "published_by": seen and seen[:10], "request": newest["request"],
+            "values": [{"date": v["date"], "value": v["value"]} for v in values]}
+
+
 def index_file(calc, files, built_at):
     """The editions in edition chronology with their release dates, the newest edition by publication chronology,
     each series' file and how far it is updated, and when the files were built."""
@@ -173,8 +195,9 @@ def index_file(calc, files, built_at):
 
 
 def write_files(db, out, *, built_at, passages=None, reports=None, texts=None):
-    """Write the index and every series file into `out`, a folder that must not exist yet. The files are written
-    beside it first and moved into place only once all are written, so a failed build leaves nothing at `out`.
+    """Write the index, every series file and the daily and weekly values into `out`, a folder that must not exist
+    yet. The files are written beside it first and moved into place only once all are written, so a failed build
+    leaves nothing at `out`.
     `built_at` is the build time the index states; the same archive and build time give the same bytes.
     `passages` are the report passages found for each (edition, series code) and `reports` each edition's link to
     its report, as passages.edition_passages and report_links give them from the cache; reading them makes no search."""
@@ -184,6 +207,7 @@ def write_files(db, out, *, built_at, passages=None, reports=None, texts=None):
     calc = calculations(db)
     files = {f"{series.code}.json": series_file(db, series, calc, passages or {}, reports or {}) for series in SERIES}
     files["index.json"] = index_file(calc, files, built_at)
+    files |= {name: data for name, feed in OBSERVATION_FILES.items() if (data := observation_file(db, feed))}
     # Use only the validated archive edition keys for filenames. A reader loads one small file on demand.
     for entry in files["index.json"]["editions"]:
         edition = entry["edition"]

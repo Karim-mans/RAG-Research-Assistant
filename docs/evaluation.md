@@ -192,6 +192,58 @@ uv run python -m evals.briefing --approve development NAME
 
 The command only reads the archive and is free. On its own it checks the development days and that no file changed since its version. `--record` checks every file in full: the split, every quote against the copy of the document that was available on the day, the dates and the availability levels. Quotes from pages outside the archive, those of source errors included, were copied by hand on their `checked_on` date and are not checked again. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked one list by hand, `development`, `held_out` or `older`. A list keeps its approval until it changes. The paid run that scores the briefing must refuse a list nobody has checked.
 
+## Check the news labels
+
+The [label check](../evals/news_labels/) compares the rules that give news items their topics and region
+(`scripts/sources/news_labels.py`) with labels given by a person. It is free and offline, and only reads the archives. The labels stay off the site until it passes.
+
+```sh
+uv run python -m evals.news_labels sample --archive PATH --out FOLDER
+uv run python -m evals.news_labels compare FOLDER FILLED_SHEET
+uv run python -m evals.news_labels sample --archive PATH --out FOLDER_2 --exclude FOLDER
+```
+
+`sample` draws 50 documents that the news list could hold, the same ones each time for the same archives and rules, and takes `--archive` more than once.
+It takes at least two of each publisher in the list, eight of each topic and each region, five with several topics and five with none.
+The groups are counted by the rules' labels, since there are no others yet. A group with too few documents is named with its count and not filled up.
+Half of all documents, picked by a hash of their ID, are never drawn: the rules were written on those.
+
+It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either one: topics (several, or `none`) and a region for each item.
+`do-not-open-before-labelling.json` holds the rules' labels and the groups.
+
+`compare` refuses a sheet that is incomplete or of another sample, and rules that changed since the sample was drawn. It saves the filled labels as
+`labels.json` before comparing, and does not accept others for that sample afterwards. The rules pass when:
+
+- the region is right on at least 48 of 50, and no UK item is labelled US or the other way round;
+- over all topics, at least 90% of the labels given are right and at least 90% of the right ones are given, and no topic is below 80% on either.
+
+A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
+are corrected, then checked on a second sample that leaves the first one out (and, for a third, `--exclude` the second: what that one left out stays out).
+
+The first check (50 items, 2026-12-21) passed on oil, gas and region and failed on electricity and renewables. The fixes
+agreed after it (an item about wind, sun, water or another renewable source is renewables, not electricity; Great British Energy
+is renewables; nuclear fusion and electric or hybrid cars are no topic) are checked on a recheck of 20 fresh items instead of 50:
+
+```sh
+uv run python -m evals.news_labels sample --recheck --archive PATH --out FOLDER_2 --exclude FOLDER
+```
+
+It takes items outside the development half and every excluded sample so that each fix is exercised: at least 4 whose title or
+opening words name a renewable source (wind but not "wind down", solar, hydro, geothermal, tidal), 3 naming Great British Energy or
+GB Energy, 3 naming fusion, 3 naming electric or hybrid cars or EVs, and 4 naming electricity (electric, grid, nuclear, power plants,
+batteries) and none of the other groups' words; then any item naming these words, up to 20. An item counts towards every group it
+names. The groups are found by the words, not by the rules' labels, so the rules cannot choose items they get right. Within each group
+the publishers are taken in turn, each in an order of chance fixed by the attempt. A group with too few items is named with its count,
+and the rule is saved with the sample. `compare` sees that it is a recheck and passes it when
+electricity and renewables are each at least 80% right on both counts, all topics together at least 90%, no UK item is labelled US or
+the other way round, and at most 1 of 20 regions is wrong. The verdict says that oil, gas and region rest on the first check. A recheck
+of fewer than 20 items can fail but not pass, and `sample --recheck` refuses to run without `--exclude`.
+
+The recheck (20 items, 2026-12-22) failed as well. Both checks failed as measured, and the labels stay off. Karim then decided
+(2026-12-22) that nuclear is electricity only, wind and solar are renewables only, and an item that covers several topics gets
+several labels. So an item about a renewable source is also electricity when it names electricity in its own right: nuclear
+power, coal-, gas- or oil-fired power, the grid or transmission lines. "British thermal units" is no longer read as Britain.
+
 ## Run the quality gate
 
 The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.

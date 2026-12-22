@@ -1,10 +1,10 @@
 """Prepare the explanations the Latest changes cards open: the nightly step between the Explorer files and the switch.
 
-For the newest edition's largest changes (the first MAX_EXPLANATIONS cards) it runs the investigation a visitor's
-Investigate button would: the same prepared question, checked figures and cutoff, answered from tonight's public index
-and kept in the API's run store as an ordinary shared answer. A change already explained with the same inputs is reused
-(api/investigations.py), so most nights run nothing. Each answer is linked to the card whose exact month and cells it
-explains, never to the year's figures alone.
+For the newest edition's largest changes (the first MAX_EXPLANATIONS cards the page shows) it runs the investigation
+a visitor's Investigate button would: the same prepared question, checked figures and cutoff, answered from tonight's
+public index and kept in the API's run store as an ordinary shared answer. A change already explained with the same
+inputs is reused (api/investigations.py), so most nights run nothing. Each answer is linked to the card whose exact
+month and cells it explains, never to the year's figures alone.
 
 The spend is capped per edition, apart from ingestion's daily cap. EditionSpend keeps each edition's total in its own
 file, written before every paid call with the most that call could cost and corrected once its cost is known. So a
@@ -34,17 +34,19 @@ from api.investigations import current_inputs, keep_explanation, run_options, sa
 from api.served_forecasts import Outdated, ServedForecasts
 from api.store import RunStore
 from scripts.daily.spend import CapReached, price
-from scripts.forecasts.cards import investigation_key, link_explanations
+from scripts.forecasts.cards import investigation_key, link_explanations, one_per_place
 from scripts.forecasts.investigation import Change, NotInvestigable, prepare
 from scripts.gateway import openai_endpoint, reported_cost
 from scripts.indexing.embeddings import MODEL
 from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.rag_assistant.research_agent.utils.run_figures import call_cost
 from scripts.retrieval.rerank import RERANK_MODEL, rerank_passages, usd_per_search
+from scripts.sources.permissions import TakenOff
 
 MAX_EXPLANATIONS = 5  # changes an edition pays to explain, over all its nights
 # Requests a paid call may send: Cohere's client and Chroma's OpenAI embedder each retry a failed one twice.
 ATTEMPTS = 3
+PAUSED = "paused: EIA's reports are withheld while one of its data series is off"
 MAX_FAILURES = 3  # nights a change that gives no usable answer is tried with the same inputs
 
 
@@ -190,17 +192,20 @@ class MeteredCollection:
         return self.collection.query(**inputs)
 
 
-def prepare_explanations(folder, archive, index, run_store, cap, *, answer, open_collection):
-    """Explain the staged cards' largest changes and link the answers. Returns (detail for the record, problem or
-    None). Reaching the cap is a problem only on the night it happens, so the rest of the month brings no alerts."""
+def prepare_explanations(folder, archive, index, run_store, cap, *, answer, open_collection, withheld=frozenset):
+    """Explain the staged cards' largest changes and link the answers. While any publisher's text is
+    withheld (`withheld()`), saved answers are still linked, for when it is back, but none is prepared or paid for.
+    Returns (detail for the record, problem or None). Reaching the cap is a problem only on the night it
+    happens, so the rest of the month brings no alerts."""
     payload = json.loads((folder / "cards.json").read_text(encoding="utf-8"))
-    cards = [card for card in payload["cards"] if card["investigation"]][:MAX_EXPLANATIONS]
+    # The cards as the page will show them, so that none is paid for that a larger move takes the place of.
+    cards = [card for card in one_per_place(payload["cards"]) if card["investigation"]][:MAX_EXPLANATIONS]
     if not cards:
         return {"cards": [], "dollars": 0}, None
     edition = payload["newest_edition"]
     spend = EditionSpend(spend_path(archive, edition), cap)
     capped_before = spend.capped
-    explainer = Explainer(folder, archive, index, RunStore(run_store), spend, answer, open_collection)
+    explainer = Explainer(folder, archive, index, RunStore(run_store), spend, answer, open_collection, withheld)
     results = [explainer.result(card) for card in cards]
     explainer.close()
     problems = [f"{r['card']}: {r['reason']}" for r in results if r["outcome"] == "failed"]
@@ -221,10 +226,10 @@ def prepare_explanations(folder, archive, index, run_store, cap, *, answer, open
 class Explainer:
     """Explains one night's cards: what the investigations read, answer with and spend."""
 
-    def __init__(self, folder, archive, index, store, spend, answer, open_collection):
+    def __init__(self, folder, archive, index, store, spend, answer, open_collection, withheld=frozenset):
         self.archive, self.index, self.store, self.spend = archive, index, store, spend
-        self.staged = ServedForecasts(folder)
-        self.answer, self.open_collection = answer, open_collection
+        self.staged = ServedForecasts(lambda: folder)
+        self.answer, self.open_collection, self.withheld = answer, open_collection, withheld
         self.metered = None  # the clients that pay, opened for the first change that needs a run
 
     def result(self, card):
@@ -250,6 +255,8 @@ class Explainer:
         inputs = current_inputs(investigation)
         if ask_id := saved_explanation(self.store, self.index, inputs):
             return "reused", ask_id
+        if self.withheld():
+            return PAUSED, None
         if self.spend.stopped:
             return self.spend.stopped, None
         key = "|".join(inputs.row())
@@ -261,6 +268,8 @@ class Explainer:
         self.spend.note_explained(change)
         try:
             outcome, ask_id = self.run(investigation, inputs)
+        except TakenOff:  # the switch stopped it, so it is no failure of this change
+            return PAUSED, None
         except Exception:
             if self.spend.capped:
                 return self.spend.stopped, None
@@ -278,7 +287,8 @@ class Explainer:
         ask_id = str(uuid4())
         self.store.start(ask_id, investigation.question)
         try:
-            saved = self.answer(investigation.question, index=self.index, scope_check=own_question, **self.metered,
+            saved = self.answer(investigation.question, index=self.index, scope_check=own_question,
+                                withheld=self.withheld, **self.metered,
                                 **run_options(investigation))
             if self.spend.capped:
                 # The assistant may return an earlier draft when a later call is refused. Keeping it would offer a

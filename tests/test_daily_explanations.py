@@ -19,14 +19,16 @@ from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.nodes import CUT_SHORT
 from scripts.retrieval.index import archive_index
+from scripts.sources.permissions import TakenOff, switch
+from scripts.sources.registry import REGISTRY
 from tests import test_daily_run as nightly
-from tests.test_api import citation_failure_run, cited_run, in_scope, refusal_run
+from tests.test_api import citation_failure_run, cited_run, forecast_file, in_scope, refusal_run
 from tests.test_daily_run import TODAY, article, step
 from tests.test_forecast_changes import values
 from tests.test_forecast_values import steo_workbook
 
 SEARCH_USD = 0.0025  # one Cohere search unit at the default price
-CHANGED = ["NGHHUUS", "BREPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"]
+CHANGED = ["NGHHUUS", "BREPUUS", "WTIPUUS", "TSEOTWH", "RTEPGEN_US", "NGWGPUS", "ELCOTWH"]
 
 
 class Assistant:
@@ -58,8 +60,8 @@ class ExplanationsTest(unittest.TestCase):
         self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
         self.workbook("2026-01", "2026-01-13", [100.] * 36)
 
-    def workbook(self, month, day, forecast, codes=CHANGED):
-        rows = values(**{code: [100.] * 36 for code in CHANGED} | {code: forecast for code in codes})
+    def workbook(self, month, day, forecast, codes=CHANGED, **others):
+        rows = values(**{code: [100.] * 36 for code in CHANGED} | {code: forecast for code in codes} | others)
         raw = steo_workbook(month, "2025-12", first="2025-12", months=37,
                             values={code: [1.] + row for code, row in rows.items()})
         name = {"2026-01": "jan", "2026-02": "feb", "2026-03": "mar"}[month] + "26_base.xlsx"
@@ -77,7 +79,7 @@ class ExplanationsTest(unittest.TestCase):
             return daily.run(steps)
 
     def cards(self):
-        return self.api().get("/api/forecasts/cards.json").json()["cards"]
+        return forecast_file(self.api(), "cards.json").json()["cards"]
 
     def test_a_new_editions_five_largest_changes_open_prepared_shared_answers(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)
@@ -86,7 +88,7 @@ class ExplanationsTest(unittest.TestCase):
         self.assertEqual(record["status"], "succeeded", step(record, "explanations"))
         self.assertEqual(len(assistant.calls), 5)
         cards = self.cards()
-        self.assertEqual(len(cards), 12)
+        self.assertEqual(len(cards), 12)  # two years for each series, the two oil prices sharing theirs
         self.assertTrue(all(c["explanation_ref"] for c in cards[:5]))
         self.assertFalse(any(c["explanation_ref"] for c in cards[5:]))
         # Each run explains its own card's month, from the two cells the card shows, searching up to the cutoff.
@@ -121,6 +123,101 @@ class ExplanationsTest(unittest.TestCase):
         self.assertEqual([c["outcome"] for c in detail["cards"]], ["reused", "reused"])
         self.assertEqual((detail["dollars"], detail["spent_earlier"]), (0, 0.01))
         self.assertEqual([c["explanation_ref"] for c in self.cards()], refs)
+
+    def switch(self, off):
+        self.paths.bundle_root.mkdir(parents=True, exist_ok=True)
+        switch(self.paths.bundle_root, ["NGHHUUS"], off=off)
+
+    def test_none_is_prepared_or_paid_for_while_any_series_is_off_and_the_night_after_prepares_them(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS", "BREPUUS"])
+        self.switch(off=True)
+        paused, after = Assistant(), Assistant()
+        record = self.night(paused)
+        detail = step(record, "explanations")["detail"]
+        self.assertEqual((record["status"], paused.calls, detail["dollars"]), ("succeeded", [], 0))
+        self.assertEqual({card["outcome"] for card in detail["cards"]}, {explanations.PAUSED})
+        self.assertTrue(all(card["explanation_ref"] is None and card["investigation"] is None for card in self.cards()))
+        self.switch(off=False)
+        self.night(after)
+        self.assertTrue(after.calls)
+        self.assertTrue(any(card["explanation_ref"] for card in self.cards()))
+
+    def test_a_saved_explanation_is_linked_again_after_a_night_with_a_series_off(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant())
+        refs = [card["explanation_ref"] for card in self.cards()]
+        self.assertTrue(all(refs))
+        self.switch(off=True)
+        self.night(Assistant())
+        self.assertEqual([card for card in self.cards() if card["explanation_ref"]], [])
+        self.switch(off=False)
+        again = Assistant()
+        self.night(again)
+        self.assertEqual((again.calls, [card["explanation_ref"] for card in self.cards()]), ([], refs))
+
+    def test_a_switch_while_one_is_prepared_stops_it_and_counts_no_failure(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+
+        def stopped(question, **options):
+            self.assertEqual(options["withheld"](), frozenset())
+            self.switch(off=True)
+            self.assertEqual(options["withheld"](), {"eia_news", "eia_steo", "eia_weekly"})
+            raise TakenOff("Text from eia_news is not available.")
+
+        detail = step(self.night(stopped), "explanations")["detail"]
+        self.assertEqual({card["outcome"] for card in detail["cards"]}, {explanations.PAUSED})
+        self.switch(off=False)
+        again = Assistant()
+        self.night(again)
+        self.assertTrue(again.calls)
+
+    def test_an_answer_made_without_eias_text_is_never_kept_as_the_explanation(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
+        self.night(Assistant(replace(in_scope(cited_run()), withheld=["eia_news", "eia_steo", "eia_weekly"])))
+        again = Assistant()
+        self.night(again)
+        self.assertTrue(again.calls)  # not reused
+
+    def explained(self, assistant):
+        return [(figures[0].series_id, figures[0].target_period[:4])
+                for figures in (options["figures"] for _, options in assistant.calls)]
+
+    def test_the_two_oil_prices_take_one_of_the_five_places_and_the_answer_opens_from_the_card_shown(self):
+        self.workbook("2026-02", "2026-02-10", [130.] * 12 + [120.] * 24, ["WTIPUUS"], BREPUUS=[125.] * 36,
+                      NGHHUUS=[110.] * 36, TSEOTWH=[105.] * 36)
+        assistant = Assistant()
+        self.night(assistant)
+        self.assertEqual(self.explained(assistant), [("WTIPUUS", "2026"), ("BREPUUS", "2027"), ("NGHHUUS", "2026"),
+                                                     ("NGHHUUS", "2027"), ("TSEOTWH", "2026")])
+        cards = self.cards()
+        self.assertEqual([(c["series_id"], c["year"], bool(c["explanation_ref"])) for c in cards],
+                         [("WTIPUUS", "2026", True), ("BREPUUS", "2027", True), ("NGHHUUS", "2026", True),
+                          ("NGHHUUS", "2027", True), ("TSEOTWH", "2026", True), ("TSEOTWH", "2027", False)])
+
+    def test_the_smaller_oil_move_is_explained_only_where_it_is_the_card_shown(self):
+        self.workbook("2026-02", "2026-02-10", [110.] * 36, ["WTIPUUS"], BREPUUS=[125.] * 36)
+        # Brent is on the page but may not go to the model, so EIA's text is withheld: no card is explained.
+        registry = json.loads(REGISTRY.read_text())
+        for source in registry["sources"]:
+            for entry in source.get("series", ()):
+                entry["model"] = entry["id"] != "BREPUUS"
+        changed = self.paths.archive.parent / "sources.json"
+        changed.write_text(json.dumps(registry))
+        kept_from_model = Assistant()
+        self.night(kept_from_model, registry=changed)
+        self.assertEqual(self.explained(kept_from_model), [])
+        self.assertEqual({(c["series_id"], c["explanation_ref"]) for c in self.cards()}, {("BREPUUS", None)})
+        # Brent is switched off: WTI's card takes its place, and nothing is explained while EIA's text is withheld.
+        switch(self.paths.bundle_root, ["BREPUUS"], off=True)
+        off = Assistant()
+        self.night(off)
+        self.assertEqual(self.explained(off), [])
+        self.assertEqual([(c["series_id"], c["explanation_ref"]) for c in self.cards()], [("WTIPUUS", None)] * 2)
+        # Back on: the card shown is Brent's again, and it alone is explained.
+        switch(self.paths.bundle_root, ["BREPUUS"], off=False)
+        on = Assistant()
+        self.night(on)
+        self.assertEqual({series for series, _ in self.explained(on)}, {"BREPUUS"})
 
     def test_the_editions_cap_holds_across_nights_and_the_index_still_switches(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 12 + [105.] * 24)

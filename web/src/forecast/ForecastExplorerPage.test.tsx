@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ForecastExplorerPage } from "./ForecastExplorerPage";
 import type { ForecastSeriesFile } from "./types";
@@ -17,7 +17,7 @@ test("opens on Henry Hub's newest edition, with history and forecast told apart,
   expect(screen.getByRole("button", { name: "March 2026: $3.87, history" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "April 2026: $3.62, forecast" })).toBeInTheDocument();
   expect(screen.getByLabelText("Series")).toHaveDisplayValue("Henry Hub natural gas spot price");
-  expect(screen.getByText(/Data built 8 April 2026, 03:30 UTC, from the April 2026 edition \(released 7 April 2026\)/)).toBeInTheDocument();
+  expect(screen.getByText(/Newest data from the April 2026 edition \(released 7 April 2026\)/)).toBeInTheDocument();
 });
 
 test("choosing another series loads its file and shows its values in its own unit", async () => {
@@ -72,7 +72,41 @@ test("reads only the index and the chosen series' file", async () => {
   await chart();
   await userEvent.selectOptions(screen.getByLabelText("Series"), "Brent crude oil spot price");
   await screen.findByRole("group", { name: /Brent crude oil spot price/ });
-  expect(read).toEqual(["index.json", "NGHHUUS.json", "BREPUUS.json"]);
+  expect(read).toEqual(["index.json", "series.json", "NGHHUUS.json", "BREPUUS.json"]);
+});
+
+const notice = (id: string, label: string, shown: boolean, explorer_series: string | null = null) => ({ id, label, shown,
+  explorer_series, download: false, credit: shown ? `Source: EIA, ${label} through 2 April 2026` : null });
+const withNotices = (...series: object[]) => (name: string) =>
+  name === "series.json" ? Promise.resolve({ format: "series-notices/1", series }) : fromFixtures(name);
+
+test("a series taken off the site says so, is not asked for, and the page opens on one that is shown", async () => {
+  const read: string[] = [];
+  const load = withNotices(notice("NGHHUUS", "Henry Hub natural gas spot price", false));
+  render(<ForecastExplorerPage load={(name) => (read.push(name), load(name))} />);
+  expect(await chart()).toHaveAccessibleName(/Brent/);
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Henry Hub natural gas spot price");
+  expect(await screen.findByRole("status")).toHaveTextContent("Henry Hub natural gas spot price is not shown on this site at present.");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(read).not.toContain("NGHHUUS.json");
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Brent crude oil spot price");
+  expect(await chart()).toBeInTheDocument();
+});
+
+test("the daily prices carry their dated credit, and say so when they are taken off the site", async () => {
+  const daily = "Daily Henry Hub natural gas spot price";
+  const { unmount } = render(<ForecastExplorerPage load={withNotices(notice("RNGWHHD", daily, true, "NGHHUUS"))} />);
+  await chart();
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  expect(screen.getByText(/through 2 April 2026\./)).toBeVisible();
+  unmount();
+  history.replaceState(null, "", "/forecasts");
+  const off = withNotices(notice("RNGWHHD", daily, false, "NGHHUUS"));
+  render(<ForecastExplorerPage load={async (name) => name === "NGHHUUS.json"
+    ? { ...await off(name) as ForecastSeriesFile, latest_observations: [] } : off(name)} />);
+  await chart();
+  await userEvent.click(screen.getByLabelText("Reveal what happened"));
+  expect(screen.getByText(new RegExp(`${daily} is not shown on this site at present`))).toBeVisible();
 });
 
 test("says so when the forecast files cannot be read", async () => {
@@ -323,12 +357,14 @@ describe("shared Explorer views", () => {
     const load = vi.fn(fromFixtures);
     render(<ForecastExplorerPage load={load} />);
     expect(await chart()).toHaveAccessibleName(/^April 2026 edition/);
-    expect(load.mock.calls).toEqual([["index.json"], ["NGHHUUS.json"]]);
+    expect(load.mock.calls).toEqual([["index.json"], ["series.json"], ["NGHHUUS.json"]]);
     expect(screen.getByLabelText("From")).toHaveValue("2025");
     expect(screen.getByLabelText("To")).toHaveValue("2027");
     expect(screen.getByLabelText("Reveal what happened")).not.toBeChecked();
     expect(screen.queryByRole("region", { name: "Point details" })).toBeNull();
-    expect(location.search).not.toMatch(/bad|file|overlays|point/);
+    // The page writes the corrected address in an effect after it draws the chart. That effect follows the files'
+    // arrival, not a step of the test, so it can run just after the chart is found.
+    await waitFor(() => expect(location.search).not.toMatch(/bad|file|overlays|point/));
   });
 });
 
@@ -433,7 +469,7 @@ test("a report opens its own saved passage on demand and closes on rewind", asyn
   render(<ForecastExplorerPage load={load} />);
   await chart();
   await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(3);
   expect(screen.getByRole("link", { name: /March 2026 report/ })).toHaveAttribute(
     "href", "https://www.eia.gov/outlooks/steo/archives/mar26.pdf");
   await userEvent.click(screen.getByRole("button", { name: "Passage 1 · PDF p. 5" }));
@@ -484,4 +520,22 @@ test("storage uses only December and follows the selected year's range", async (
   await userEvent.click(await screen.findByText("Show 2026 workbook cells"));
   expect(screen.getByText(/December 2026 · 5atab!/)).toBeVisible();
   expect(screen.queryByText(/November 2026 · 5atab!/)).toBeNull();
+});
+
+test("Brent and Henry Hub open their replay, at the chosen month where it can be replayed", async () => {
+  history.replaceState(null, "", "/forecasts?series=BREPUUS&point=2026-10");
+  const { unmount } = render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  const replay = () => screen.queryByRole("link", { name: /^Replay / });
+  expect(replay()).toHaveAttribute("href", "/replay?series=BREPUUS&month=2026-10");
+  expect(replay()).toHaveAccessibleName("Replay the forecast for October 2026, edition by edition");
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Working natural gas in storage, end of month");
+  await screen.findByRole("group", { name: /Working natural gas/ });
+  expect(replay()).toBeNull();
+  unmount();
+  history.replaceState(null, "", "/forecasts?series=NGHHUUS&point=2025-03");  // history in every edition
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  expect(replay()).toHaveAttribute("href", "/replay?series=NGHHUUS");
+  history.replaceState(null, "", "/forecasts");
 });

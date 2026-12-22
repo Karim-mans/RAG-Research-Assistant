@@ -7,5 +7,7 @@
   {"publisher": "boe_database", "query": "Official Bank Rate"},
   {"publisher": "ofgem", "query": "energy price cap"},
   {"publisher": "clew", "query": "Germany energy transition"},
-  {"publisher": "commons_library", "query": "Bank Rate interest rates inflation"}
+  {"publisher": "commons_library", "query": "Bank Rate interest rates inflation"},
+  {"publisher": "desnz", "query": "clean energy bills"},
+  {"publisher": "eia_weekly", "query": "weekly crude oil refinery inputs working gas in storage"}
 ]

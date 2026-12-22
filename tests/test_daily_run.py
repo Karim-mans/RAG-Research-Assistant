@@ -12,7 +12,9 @@ import json
 from pathlib import Path
 import random
 import sqlite3
+import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -27,14 +29,17 @@ import numpy as np
 from api.app import create_app
 from api.config import from_environment
 from api.sources import latest_releases
-from scripts.daily import checkout, cli, report, run as daily, vector_search
+from scripts.daily import checkout, cli, measure, report, run as daily, vector_search
+from scripts.dated_events.review import REVIEWED, read_reviewed
 from scripts.deploy import bundle
+from scripts.deploy.publish import publish
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bls, boe_database, commons_library, eia_api, eia_news, eia_steo, fed, ofgem, ons
+from scripts.ingestion.collectors import bls, boe_database, commons_library, desnz, eia_api, eia_news, eia_steo, eia_weekly, fed, ofgem, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
 from tests.offline_search import WordCounts
+from tests.test_api import forecast_address, forecast_file
 
 TODAY = date(2026, 12, 14)
 # The fake collectors save EIA news only, so the fixed list's other publishers would find nothing.
@@ -82,7 +87,8 @@ def article(day, slug, text):
 
 
 MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
-           "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api}
+           "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api, "desnz": desnz,
+           "eia_weekly": eia_weekly}
 collect_observations = eia_api.collect  # the real collector, for the tests that fake the API instead
 
 
@@ -151,7 +157,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertIn("CapReached", step(capped, "forecasts")["error"])
         self.assertEqual(step(capped, "forecasts")["detail"]["kept_previous"], 0)
         self.assertEqual(capped["steps"][-1]["outcome"], "ok")
-        self.assertEqual(self.api().get("/api/forecasts/index.json").status_code, 404)
+        self.assertEqual(forecast_file(self.api(), "index.json").status_code, 404)
         rank.assert_not_called()
         first = self.run_daily()
         self.assertEqual(first["status"], "succeeded", [s for s in first["steps"] if s["outcome"] == "failed"])
@@ -164,8 +170,8 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(detail["searches"], 6)
         self.assertEqual(rank.call_count, 2)
         client = self.api()
-        url = "/api/forecasts/index.json"
-        cards_url = "/api/forecasts/cards.json"
+        name, cards = "index.json", "cards.json"
+        url, cards_url = forecast_address(client, name), forecast_address(client, cards)  # a page opened now
         self.assertEqual(client.get(cards_url).json()["cards"], [])
         original = client.get(url)
         freshness = client.get("/api/sources").json()
@@ -175,10 +181,10 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(original.json()["newest_edition"], "2026-01")
         self.assertEqual(client.head(url).status_code, 200)
         self.assertEqual(client.get("/api/investigations").json(), {"available": True})
-        self.assertIn("Henry Hub", client.get("/api/forecasts/report_2026_01.json").text)
-        self.assertEqual(client.get("/api/forecasts/NGHHUUS.json").json()["editions"][0]["values"][0]["value"], 1.)
-        self.assertEqual(client.get("/api/forecasts/manifest.json").status_code, 404)
-        self.assertEqual(client.get("/api/forecasts/forecast-passages.json").status_code, 404)
+        self.assertIn("Henry Hub", forecast_file(client, "report_2026_01.json").text)
+        self.assertEqual(forecast_file(client, "NGHHUUS.json").json()["editions"][0]["values"][0]["value"], 1.)
+        self.assertEqual(forecast_file(client, "manifest.json").status_code, 404)
+        self.assertEqual(forecast_file(client, "forecast-passages.json").status_code, 404)
         workbook("2026-02", "2026-02-10", "2026-01", "feb26_base.xlsx")
         # Explorer files that cannot be built keep the served ones; the new index is still served.
         self.collectors.articles = [article(TODAY, "2", "Brent prices fell.")]
@@ -189,14 +195,14 @@ class DailyRunTest(unittest.TestCase):
         self.assertIn("invalid data", step(failed, "forecasts")["error"])
         self.assertEqual(failed["steps"][-1]["outcome"], "ok")
         self.assertEqual(bundle.status(self.paths.bundle_root)["current"], failed["version"])
-        self.assertEqual(self.api().get(url).content, original.content)
+        self.assertEqual(forecast_file(self.api(), name).content, original.content)
         self.assertEqual(self.api().get("/api/sources").json()["newest_edition"], "2026-01")
         with patch("scripts.daily.forecasts.write_cards", side_effect=OSError("card write failed")):
             failed_cards = self.run_daily()
         self.assertEqual(failed_cards["status"], "partial")
         self.assertEqual(failed_cards["steps"][-1]["outcome"], "ok")
-        self.assertEqual(self.api().get(cards_url).json()["cards"], [])
-        self.assertEqual(self.api().get(url).content, original.content)
+        self.assertEqual(forecast_file(self.api(), cards).json()["cards"], [])
+        self.assertEqual(forecast_file(self.api(), name).content, original.content)
         stage = bundle.stage
 
         def corrupt(index, staging):
@@ -207,23 +213,25 @@ class DailyRunTest(unittest.TestCase):
             tampered = self.run_daily()
         self.assertEqual(tampered["status"], "failed")
         self.assertIn("Forecast files differ", tampered["steps"][-1]["error"])
-        self.assertEqual(self.api().get(url).content, original.content)
+        self.assertEqual(forecast_file(self.api(), name).content, original.content)
         self.assertFalse(list(self.paths.bundle_root.glob(".staging-*")))
         self.assertEqual(self.run_daily()["status"], "succeeded")
-        self.assertEqual(self.api().get(url).json()["newest_edition"], "2026-02")
+        self.assertEqual(forecast_file(self.api(), name).json()["newest_edition"], "2026-02")
         self.assertEqual(self.api().get("/api/sources").json()["newest_edition"], "2026-02")
         self.assertEqual(client.get("/api/sources").json()["newest_edition"], "2026-01")
-        card, = self.api().get(cards_url).json()["cards"]
+        card, = forecast_file(self.api(), cards).json()["cards"]
         self.assertEqual(card["percent"], 50)
         self.assertTrue(card["new_today"])
-        self.assertEqual(self.api().head(cards_url).status_code, 200)
+        site = self.api()
+        self.assertEqual(site.head(forecast_address(site, cards)).status_code, 200)
         self.assertEqual(client.get(cards_url).json()["cards"], [])
         self.assertEqual(client.get(url).content, original.content)
         self.assertEqual(rank.call_count, 2)  # unchanged report reused across the retry
         bundle.rollback(self.paths.bundle_root)
+        publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.api().get("/api/sources").json()["newest_edition"], "2026-01")
-        self.assertEqual(self.api().get(cards_url).json()["cards"], [])
-        self.assertEqual(self.api().get(url).content, original.content)
+        self.assertEqual(forecast_file(self.api(), cards).json()["cards"], [])
+        self.assertEqual(forecast_file(self.api(), name).content, original.content)
 
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -233,17 +241,24 @@ class DailyRunTest(unittest.TestCase):
             prepare_database(db)
             with db:
                 db.execute("INSERT INTO source_refresh_state VALUES ('eia_news', '2026-12-10')")
-        self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served")
+        self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served", root / "public")
         self.collectors = Collectors()
         for fake in self.collectors.patches():
             self.enterContext(fake)
+        # The made-up outlook reports here borrow EIA's real addresses, where Karim's approved events would look for their
+        # sentences and rightly report them missing. A test that needs his answers names them.
+        answers = root / "no-answers.json"
+        answers.write_text(json.dumps({"format": "dated-events/1", "approved": [], "declined": []}))
+        self.enterContext(patch("scripts.dated_events.nightly.REVIEWED", answers))
 
-    def api(self):
+    def api(self, dashboard_password=""):
         """The site's API as the server starts it (deploy/compose.yaml), with run_question and Chroma faked."""
         root = self.paths.bundle_root.parent
         settings = from_environment({"RAG_API_INDEX": "public", "RAG_API_BUNDLE_ROOT": str(self.paths.bundle_root),
                                      "RAG_API_ARCHIVE": str(self.paths.archive), "RAG_API_VISITOR_KEY": "k",
-                                     "RAG_API_RUN_STORE": str(root / "api" / "runs.sqlite3")})
+                                     "RAG_API_RUN_STORE": str(root / "api" / "runs.sqlite3"),
+                                     "RAG_API_PUBLIC_DIR": str(self.paths.public),
+                                     "RAG_API_DASHBOARD_PASSWORD": dashboard_password})
         app = create_app(settings, answer=lambda *args, **kwargs: None, open_collection=lambda index: None)
         return self.enterContext(TestClient(app))
 
@@ -313,7 +328,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(step(usual, "export")["detail"]["new_passages"], 1)
 
     def test_document_cards_survive_retry_clear_after_a_quiet_day_and_roll_back_without_steo(self):
-        url = "/api/forecasts/documents.json"
+        name = "documents.json"
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
         with patch("scripts.ingestion.storage.datetime") as clock:
             clock.now.return_value = datetime(2026, 12, 14, 3, tzinfo=UTC)
@@ -327,8 +342,9 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(retry["added"]["eia_news"]["documents"], 0)
         self.assertEqual(step(retry, "forecasts")["detail"]["documents"], 1)
         pinned = self.api()
+        url = forecast_address(pinned, name)  # a page opened now
         self.assertEqual(pinned.head(url).status_code, 200)
-        self.assertEqual(pinned.get("/api/forecasts/index.json").status_code, 404)
+        self.assertEqual(forecast_file(pinned, "index.json").status_code, 404)
         self.assertIsNone(pinned.get("/api/sources").json()["newest_edition"])
         first = pinned.get(url).json()
         self.assertEqual(first["collected_on"], "2026-12-14")
@@ -338,12 +354,140 @@ class DailyRunTest(unittest.TestCase):
         tomorrow = date(2026, 12, 15)
         with patch("scripts.daily.documents.write_documents", side_effect=OSError("write failed")):
             self.assertEqual(self.run_daily(tomorrow)["status"], "failed")
-        self.assertEqual(self.api().get(url).json(), first)
+        self.assertEqual(forecast_file(self.api(), name).json(), first)
         self.assertEqual(self.run_daily(tomorrow)["status"], "succeeded")
-        self.assertEqual(self.api().get(url).json()["publishers"], [])
+        self.assertEqual(forecast_file(self.api(), name).json()["publishers"], [])
         self.assertEqual(pinned.get(url).json(), first)
         bundle.rollback(self.paths.bundle_root)
-        self.assertEqual(self.api().get(url).json(), first)
+        publish(self.paths.bundle_root, self.paths.public)
+        self.assertEqual(forecast_file(self.api(), name).json(), first)
+
+    def test_a_series_on_hold_is_never_searched_at_night_and_shows_what_the_command_found(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from scripts.forecasts.passages import read_cache, settings_fingerprint, write_cache
+        from scripts.forecasts.series import SERIES
+        from tests.test_forecast_files import edition
+
+        raw = edition("2026-01", "2025-12", [1.] + [2.] * 12)
+        (self.paths.archive.parent / "jan26_base.xlsx").write_bytes(raw)
+        url, digest = "https://www.eia.gov/outlooks/steo/archives/jan26.pdf", sha256(b"report").hexdigest()
+        report = document("eia_steo", url, "January outlook", date(2026, 1, 13), "source_file")
+        report["paragraphs"] = ["We expect WTI crude oil prices to fall as production grows."]
+        report["metadata"].update(source_sha256=digest, document_id=f"file:eia_steo:{url}:{digest}")
+        stamp = "2026-01-13T00:00:00+00:00"
+        with closing(sqlite3.connect(self.paths.archive)) as db, db:
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','workbook',?,?,?,?,?)",
+                       (url.replace(".pdf", "_base.xlsx"), sha256(raw).hexdigest(), "data/jan26_base.xlsx", stamp,
+                        json.dumps({"edition": "2026-01", "released_on": "2026-01-13"})))
+            db.execute("INSERT INTO source_assets VALUES ('eia_steo','report',?,?,?,?,?)",
+                       (url, digest, "data/jan26.pdf", stamp, json.dumps({"edition": "2026-01"})))
+            db.execute("INSERT INTO snapshots VALUES (NULL,?,?,?,?,?)", (url, stamp, digest, json.dumps(report), b"report"))
+        self.collectors.articles = [article(TODAY, "1", "Henry Hub prices rose.")]
+        self.enterContext(patch("scripts.daily.forecasts.rerank_passages",
+                                side_effect=lambda q, texts, **kw: (list(texts), 1)))
+        wti, cache_path = next(s for s in SERIES if s.code == "WTIPUUS"), self.paths.archive.parent / "forecast-passages.json"
+
+        def night():
+            record = self.run_daily()
+            self.assertEqual(record["status"], "succeeded", record["steps"])
+            january, = forecast_file(self.api(), "WTIPUUS.json").json()["editions"]
+            self.assertEqual(january["values"][0]["value"], 100.)
+            return step(record, "forecasts")["detail"]["searches"], [p["ref"] for p in january["passages"]]
+
+        self.assertEqual(night(), (6, []))  # every other series is searched, and WTI's file is built without passages
+        # What the approved command leaves in the cache (tests/test_forecast_passages.py runs it) is shown.
+        cache = read_cache(cache_path)
+        brent = cache["entries"]["2026-01 BREPUUS"]
+        cache["entries"]["2026-01 WTIPUUS"] = {**brent, "series": "WTIPUUS", "settings": settings_fingerprint(wti)}
+        write_cache(cache_path, cache)
+        self.assertEqual(night(), (0, [p["ref"] for p in brent["passages"]]))
+        self.assertTrue(brent["passages"])
+        # Once the report has changed they no longer fit it: left out, not searched for again.
+        cache["entries"]["2026-01 WTIPUUS"]["documents"] = "before the report changed"
+        write_cache(cache_path, cache)
+        self.assertEqual(night(), (0, []))
+        # Released: the build searches for it as for any other.
+        released = tuple(replace(s, searches_on_hold=False) for s in SERIES)
+        with patch("scripts.daily.forecasts.SERIES", released):
+            self.assertEqual(night()[0], 1)
+
+    def test_new_events_wait_on_the_dashboard_and_are_in_no_public_file(self):
+        closure = "Prices rose after Iran closed the Strait of Hormuz on December 2."
+        self.collectors.articles = [article(date(2026, 12, 12), "1", closure)]
+        with patch("scripts.dated_events.nightly.REVIEWED", REVIEWED):
+            record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded")
+        detail = step(record, "events")["detail"]
+        self.assertEqual({key: detail[key] for key in ("candidates", "waiting", "unverified")},
+                         {"candidates": 1, "waiting": 1, "unverified": 0})
+        # Karim's approved events come from the Mac's archive, whose documents this one lacks: none is shown or reported.
+        self.assertEqual(detail["approved"], {"published": 0, "not_in_archive": len(read_reviewed()["approved"]),
+                                              "left_out": 0})
+        client = self.api(dashboard_password="test-dashboard-password")
+        headers = {"X-Dashboard-Password": "test-dashboard-password"}
+        event, = client.get("/api/dashboard", headers=headers).json()["events"]["waiting"]
+        self.assertEqual((event["day"], event["quote"], event["availability"]), ("2026-12-02", closure, "estimated"))
+        # Nothing suggests a label or a level: both are Karim's to give.
+        self.assertFalse({"label", "importance"} & set(event))
+        # The bundle's files and the folder the web server hands out never name it.
+        public = self.paths.public
+        publish(self.paths.bundle_root, public)
+        shown = [path for folder in (self.paths.bundle_root / "current" / "forecasts", public)
+                 for path in folder.rglob("*") if path.is_file()]
+        self.assertTrue(shown)
+        for path in shown:
+            self.assertNotIn(b"Strait of Hormuz on December 2", path.read_bytes(), path)
+        for name in ("dated-event-candidates.json", "reviewed.json"):
+            self.assertEqual(client.get(f"/api/forecasts/{name}").status_code, 404)
+
+    def test_an_approved_event_that_no_longer_checks_out_is_left_out_and_reported_and_the_rest_are_published(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Prices rose after Iran closed the Strait of "
+                                            "Hormuz on December 2. OPEC+ agreed on December 3 to raise output.")]
+        self.run_daily()
+        candidates = json.loads((self.paths.archive.parent / "dated-event-candidates.json").read_text())["candidates"]
+        good = {**candidates[0], "label": "Strait closed", "importance": "major"}
+        broken = {**good, "id": "0123456789", "label": "Misquoted", "quote": "Iran reopened the Strait of Hormuz."}
+        answers = self.paths.archive.parent / "reviewed.json"
+        answers.write_text(json.dumps({"format": "dated-events/1", "approved": [good, broken], "declined": []}))
+        with patch("scripts.dated_events.nightly.REVIEWED", answers), \
+                patch("scripts.deploy.permitted.read_reviewed", lambda: {"approved": [good, broken]}):
+            record = self.run_daily()
+            self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+            self.assertEqual(step(record, "events")["outcome"], "partial")
+            self.assertIn("Misquoted", step(record, "events")["error"])
+            self.assertIn("quote is no longer in its document", step(record, "events")["error"])
+            shown = forecast_file(self.api(), "events.json").json()["events"]
+        self.assertEqual([(event["id"], event["label"]) for event in shown], [(good["id"], "Strait closed")])
+
+    def test_a_night_that_cannot_list_events_still_serves_its_index_and_is_reported(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices rose.")]
+        with patch("scripts.dated_events.nightly.find_candidates", side_effect=ValueError("bad passage")):
+            record = self.run_daily()
+        self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+        self.assertIn("bad passage", step(record, "events")["error"])
+
+    def test_a_night_whose_events_step_cannot_load_shows_no_events_rather_than_unchecked_ones(self):
+        self.collectors.articles = [article(date(2026, 12, 12), "1", "Prices rose after Iran closed the Strait of "
+                                            "Hormuz on December 2.")]
+        self.run_daily()
+        candidate, = json.loads((self.paths.archive.parent / "dated-event-candidates.json").read_text())["candidates"]
+        approved = [{**candidate, "label": "Strait closed", "importance": "major"}]
+        answers = self.paths.archive.parent / "reviewed.json"
+        answers.write_text(json.dumps({"format": "dated-events/1", "approved": approved, "declined": []}))
+        with patch("scripts.dated_events.nightly.REVIEWED", answers), \
+                patch("scripts.deploy.permitted.read_reviewed", lambda: {"approved": approved}):
+            self.run_daily()
+            served = self.paths.bundle_root / "current" / "forecasts"
+            self.assertTrue((served / "events.json").exists())
+            # The Explorer files (these runs have no workbook, so only their list) are kept from the night before, its
+            # events among them.
+            (served / "index.json").write_text('{"series": []}')
+            with patch("scripts.daily.forecasts.build", side_effect=ValueError("bad workbook")), \
+                    patch.dict(sys.modules, {"scripts.dated_events.nightly": None}):
+                record = self.run_daily()
+        self.assertEqual((record["status"], step(record, "switch")["outcome"]), ("partial", "ok"))
+        self.assertFalse((self.paths.bundle_root / "current" / "forecasts" / "events.json").exists())
 
     def test_the_latest_observations_reach_the_site_and_a_missing_key_fails_only_their_source(self):
         from hashlib import sha256
@@ -375,14 +519,14 @@ class DailyRunTest(unittest.TestCase):
                          {"documents": 0, "checked": 8, "files": 0, "observations": 8})
         self.assertNotIn(KEY, json.dumps(record))
         site = self.api()
-        shown = site.get("/api/forecasts/NGHHUUS.json").json()["latest_observations"]
+        shown = forecast_file(site, "NGHHUUS.json").json()["latest_observations"]
         self.assertEqual([(o["date"], o["value"]) for o in shown],
                          [("2026-12-10", 4.12), ("2026-12-11", 4.05), ("2026-12-14", 3.98)])
         self.assertEqual(site.get("/api/sources").json()["observed_through"],
                          {"NGHHUUS": "2026-12-14", "BREPUUS": "2026-12-11", "NGWGPUS": "2026-12-11"})
 
     def test_documents_of_a_failed_night_are_listed_by_the_next_published_run(self):
-        url = "/api/forecasts/documents.json"
+        name = "documents.json"
 
         def at(day, hour):
             class Clock(datetime):
@@ -399,17 +543,36 @@ class DailyRunTest(unittest.TestCase):
             self.assertEqual(self.run_daily(date(2026, 12, 14))["status"], "failed")
         with patch("scripts.ingestion.storage.datetime", at(15, 3)), patch.object(daily, "datetime", at(15, 4)):
             self.assertEqual(self.run_daily(date(2026, 12, 15))["status"], "succeeded")
-        listed = self.api().get(url).json()
+        listed = forecast_file(self.api(), name).json()
         self.assertEqual([d["title"] for p in listed["publishers"] for d in p["documents"]], ["Article 1"])
         with patch("scripts.ingestion.storage.datetime", at(16, 3)), patch.object(daily, "datetime", at(16, 4)):
             self.assertEqual(self.run_daily(date(2026, 12, 16))["status"], "succeeded")
-        self.assertEqual(self.api().get(url).json()["publishers"], [])
+        self.assertEqual(forecast_file(self.api(), name).json()["publishers"], [])
+
+    def test_a_night_whose_files_cannot_be_published_still_serves_its_index_and_the_next_start_publishes(self):
+        self.assertEqual(self.run_daily()["status"], "succeeded")
+        before = forecast_address(self.api(), "documents.json")
+        with patch.object(daily, "publish", side_effect=OSError("no disk space")):
+            record = self.run_daily(date(2026, 12, 15))
+        self.assertEqual(record["status"], "succeeded")
+        self.assertIn("no disk space", step(record, "switch")["detail"]["notice"])
+        self.assertEqual(bundle.status(self.paths.bundle_root)["current"], record["version"])
+        self.assertEqual(forecast_address(self.api(), "documents.json"), before)
+        publish(self.paths.bundle_root, self.paths.public)  # as every start of the site does
+        self.assertEqual(forecast_file(self.api(), "documents.json").json()["collected_on"], "2026-12-15")
 
     def test_a_run_clears_what_a_killed_run_left_staged(self):
         left = self.paths.bundle_root / ".staging-daily-20261213T033000Z"
         (left / "forecasts").mkdir(parents=True)
-        self.assertEqual(self.run_daily()["status"], "succeeded")
-        self.assertFalse(left.exists())
+        backup, still_there = daily.Steps.backup, []
+
+        def back_up(steps):  # the first step that needs the disk
+            still_there.append(left.exists())
+            return backup(steps)
+
+        with patch.object(daily.Steps, "backup", back_up):
+            self.assertEqual(self.run_daily()["status"], "succeeded")
+        self.assertEqual(still_there, [False])
 
     def test_a_run_collects_from_the_last_successful_date_and_serves_the_new_public_index(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise."),
@@ -653,8 +816,8 @@ class DailyRunTest(unittest.TestCase):
 
         record = self.run_daily(summarize=summarize)
         self.assertEqual(record["status"], "failed")
-        self.assertEqual(record["steps"][2]["outcome"], "failed")
-        self.assertIn("document_summaries", record["steps"][2]["error"])
+        self.assertEqual(step(record, "summarize")["outcome"], "failed")
+        self.assertIn("document_summaries", step(record, "summarize")["error"])
 
     def test_a_coverage_failure_after_the_switch_does_not_mark_the_served_run_failed(self):
         self.collectors.articles = [article(date(2026, 12, 12), "1", "Henry Hub prices are expected to rise.")]
@@ -673,6 +836,70 @@ class DailyRunTest(unittest.TestCase):
         (saved,) = self.paths.records.glob("*.json")
         self.assertEqual(json.loads(saved.read_text())["status"], "interrupted")
         self.assertIsNone(bundle.status(self.paths.bundle_root)["current"])
+
+    def test_every_step_that_ran_records_its_time_and_memory_failed_ones_included(self):
+        def embed():
+            raise OSError("no route")
+
+        record = self.run_daily(embed=embed)
+        ran, not_run = record["steps"][:8], record["steps"][8:]
+        self.assertEqual((ran[-1]["step"], ran[-1]["outcome"]), ("embed", "failed"))
+        for entry in ran:
+            self.assertGreaterEqual(entry["seconds"], 0)
+            self.assertGreater(entry["peak_memory_bytes"], 10_000_000)  # a Python process is larger than 10 MB
+            self.assertLess(entry["peak_memory_bytes"], record["machine"]["memory_bytes"])
+        for entry in not_run:
+            self.assertEqual(set(entry), {"step", "outcome"})
+        (saved,) = self.paths.records.glob("*.json")
+        self.assertEqual(json.loads(saved.read_text())["steps"], record["steps"])
+
+    def test_memory_a_step_took_and_gave_back_counts_towards_its_own_peak_only(self):
+        # Set by hand: what a process really holds in memory depends on what else the machine is running.
+        held, sampled = [300], threading.Event()
+
+        def process_memory():
+            if held[0] == 700:
+                sampled.set()
+            return held[0]
+
+        def collect():
+            held[0] = 700
+            self.assertTrue(sampled.wait(timeout=30))  # seen while the step runs, not at its start or end
+            held[0] = 300
+            return {}
+
+        with patch.multiple(measure, process_memory=process_memory, high_water=lambda: 900, SAMPLE_SECONDS=0.01):
+            record = self.run_daily(collect=collect)
+        self.assertEqual([entry["peak_memory_bytes"] for entry in record["steps"][:3]], [300, 700, 300])
+
+    def test_a_new_high_between_two_samples_still_counts(self):
+        marks = iter([500, 800, 800])  # before the step, then after it
+        entry = {}
+        with patch.multiple(measure, process_memory=lambda: 300, high_water=lambda: next(marks)), \
+                measure.measured(entry):
+            pass
+        self.assertEqual(entry["peak_memory_bytes"], 800)
+
+    def test_a_figure_that_cannot_be_read_says_why_and_is_never_zero(self):
+        def unreadable():
+            raise OSError("no such file")
+
+        with patch.object(measure, "process_swap", unreadable):
+            record = self.run_daily()
+        self.assertEqual(record["status"], "succeeded")
+        for entry in record["steps"]:
+            self.assertIsNone(entry["peak_swap_bytes"])
+            self.assertEqual(entry["unread"]["peak_swap_bytes"], "OSError: no such file")
+            self.assertGreater(entry["peak_memory_bytes"], 0)
+
+    def test_swap_and_the_memory_left_are_read_on_the_server_and_declared_unread_on_a_mac(self):
+        backup = self.run_daily()["steps"][0]
+        for figure in ("peak_swap_bytes", "least_free_bytes"):
+            if sys.platform == "linux":
+                self.assertIsInstance(backup[figure], int)
+            else:
+                self.assertIsNone(backup[figure])
+                self.assertIn("macOS", backup["unread"][figure])
 
     def test_the_archive_is_backed_up_before_collection_changes_it(self):
         backups_seen = []
@@ -726,7 +953,7 @@ class DailyRunTest(unittest.TestCase):
         self.assertEqual(record["status"], "capped")
         outcomes = {step["step"]: step["outcome"] for step in record["steps"]}
         self.assertEqual(outcomes["summarize"], "capped")
-        self.assertTrue(all(outcomes[step] == "not run" for step in daily.STEPS[3:]))
+        self.assertTrue(all(outcomes[step] == "not run" for step in daily.STEPS[daily.STEPS.index("summarize") + 1:]))
         self.assertIn("cap", next(s["error"] for s in record["steps"] if s["step"] == "summarize"))
         self.assertEqual(record["spend"]["dollars"], 0)
         self.assertEqual(self.summaries(), 1)  # the first day's only
@@ -893,7 +1120,7 @@ class AttachmentDailyTest(unittest.TestCase):
 
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.paths = daily.Paths(root / "data/eia.sqlite3", root / "data/chroma", root / "served")
+        self.paths = daily.Paths(root / "data/eia.sqlite3", root / "data/chroma", root / "served", root / "public")
         self.paths.archive.parent.mkdir()
         with closing(sqlite3.connect(self.paths.archive)) as db:
             prepare_database(db)
@@ -935,10 +1162,10 @@ class AttachmentDailyTest(unittest.TestCase):
         self.assertEqual(record["coverage"]["eia_steo"]["latest_release"], "2026-01-13")
         rank.assert_called_once()
         client = self.api()
-        series = client.get("/api/forecasts/NGHHUUS.json").json()["editions"][0]
+        series = forecast_file(client, "NGHHUUS.json").json()["editions"][0]
         self.assertEqual(series["values"][0]["value"], 1.)
         self.assertEqual(series["passages"][0]["locator"], "PDF p. 1")
-        self.assertIn(text, client.get("/api/forecasts/report_2026_01.json").text)
+        self.assertIn(text, forecast_file(client, "report_2026_01.json").text)
 
         # Only SQLite travels to the Mac. The checkpoint has moved beyond the report's release date.
         mac = self.paths.archive.parent.parent / "mac" / "archive.sqlite3"
@@ -1203,8 +1430,8 @@ class NewDailySourcesTest(unittest.TestCase):
         archive.parent.mkdir()
         with closing(sqlite3.connect(archive)) as db:
             prepare_database(db)
-        self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served")
-        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api")).patches():
+        self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served", root / "public")
+        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api", "desnz", "eia_weekly")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))

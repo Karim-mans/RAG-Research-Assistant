@@ -1,7 +1,8 @@
 """Read the tracked series from every STEO tables workbook in the archive into the forecast values table.
 
 No model is involved: rows are found by series code, months come from the header rows, and whether a month is
-history or forecast comes from the workbook's `Dates` sheet. The table is rebuilt whole, so a build is repeatable.
+history or forecast comes from the workbook's `Dates` sheet, less the months a series' figures are still estimates
+(series.py). The table is rebuilt whole, so a build is repeatable.
 """
 
 from hashlib import sha256
@@ -63,6 +64,16 @@ def one_per_edition(workbooks):
     return sorted((workbook for _, workbook in latest.values()), key=publication_key)
 
 
+def reissued_editions(db):
+    """The editions whose kept workbook is a re-issue. EIA issues each edition in its own month, so a copy released in
+    a later month is one, and so is the last of several workbooks the archive registers for an edition."""
+    copies = {}
+    for workbook in registered_workbooks(db):
+        copies.setdefault(workbook["edition"], set()).add(workbook["sha256"])
+    return {w["edition"] for w in one_per_edition(registered_workbooks(db))
+            if len(copies[w["edition"]]) > 1 or w["released_on"][:7] > w["edition"]}
+
+
 def edition_chronology(db):
     """Edition chronology: the archive's editions by reference month, oldest first. This is the order EIA first
     issued them, so a re-issued edition keeps its original's place. Consecutive editions (and so every change
@@ -79,6 +90,17 @@ def publication_chronology(db):
 def next_month(period):
     year, month = divmod(int(period[:4]) * 12 + int(period[5:]), 12)
     return f"{year}-{month + 1:02d}"
+
+
+def months_before(period, count):
+    year, month = divmod(int(period[:4]) * 12 + int(period[5:]) - 1 - count, 12)
+    return f"{year}-{month + 1:02d}"
+
+
+def is_estimate(kind, edition, period):
+    """Whether a value is EIA's estimate of a month already over when the edition came out: it is recorded as a
+    forecast, since it is not what happened, but nobody was forecasting (Series.estimated_months)."""
+    return kind == "forecast" and period < edition
 
 
 def month_columns(sheet):
@@ -161,6 +183,7 @@ def read_workbook(raw, workbook):
             columns, values = month_columns(sheet), []
             if history_through not in columns.values():
                 raise ValueError(f"Last historical month {history_through} is outside the months of {sheet.title}")
+            recorded_through = months_before(history_through, series.estimated_months)
             for cell in row[2:]:
                 if cell.value is None or cell.value == "":
                     continue
@@ -169,7 +192,7 @@ def read_workbook(raw, workbook):
                 if isinstance(cell.value, bool) or not isinstance(cell.value, (int, float)):
                     raise ValueError(f"{sheet.title}!{cell.coordinate} holds {cell.value!r}, not a number")
                 period = columns[cell.column_letter]
-                kind = "history" if period <= history_through else "forecast"
+                kind = "history" if period <= recorded_through else "forecast"
                 values.append((series.code, workbook["edition"], period, float(cell.value), kind,
                                workbook["snapshot_id"], workbook["file_name"], series.sheet, cell.coordinate))
             if not values:

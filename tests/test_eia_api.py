@@ -7,6 +7,7 @@ and December 2026 and the prices are invented.
 """
 
 from contextlib import closing, redirect_stdout
+from dataclasses import replace
 from datetime import date, datetime, timezone
 import io
 import json
@@ -29,13 +30,14 @@ ROWS = {
     "RNGWHHD": ("natural-gas/pri/fut", "daily", "$/MMBTU",
                 {"2026-12-10": "4.12", "2026-12-11": "4.05", "2026-12-14": "3.98"}),
     "RBRTE": ("petroleum/pri/spt", "daily", "$/BBL", {"2026-12-10": "63.4", "2026-12-11": "62.95"}),
+    "RWTC": ("petroleum/pri/spt", "daily", "$/BBL", {"2026-12-10": "59.8", "2026-12-11": "59.35"}),
     "NW2_EPG0_SWO_R48_BCF": ("natural-gas/stor/wkly", "weekly", "BCF",
                              {"2026-11-27": "3834", "2026-12-04": "3811", "2026-12-11": "3756"}),
 }
 
 
 class FakeApi:
-    """api.eia.gov for the three series: refuses a wrong key, route or frequency and filters by start and end."""
+    """api.eia.gov for the four series: refuses a wrong key, route or frequency and filters by start and end."""
 
     def __init__(self):
         self.rows = {series: dict(values) for series, (_, _, _, values) in ROWS.items()}
@@ -82,6 +84,17 @@ class EiaApiTest(unittest.TestCase):
             ("NGWGPUS", "2026-11-27", "weekly", 3834.0), ("NGWGPUS", "2026-12-04", "weekly", 3811.0),
             ("NGWGPUS", "2026-12-11", "weekly", 3756.0)])
         self.assertEqual((run.observations, run.added), (7, 0))
+
+    def test_wti_is_not_requested_while_its_feed_is_on_hold_and_is_read_like_brent_once_released(self):
+        self.collect(date(2026, 12, 11))
+        self.assertNotIn(["RWTC"], [query["facets[series][]"] for query in self.api.requested])
+        self.assertNotIn("WTIPUUS", {series for series, in self.saved("series_id")})
+        released = tuple(replace(feed, on_hold=False) for feed in eia_api.FEEDS)
+        with patch.object(eia_api, "FEEDS", released):
+            run = self.collect(date(2026, 12, 11))
+        self.assertEqual(run.observations, 2)
+        self.assertEqual([row for row in self.saved() if row[0] == "WTIPUUS"],
+                         [("WTIPUUS", "2026-12-10", "daily", 59.8), ("WTIPUUS", "2026-12-11", "daily", 59.35)])
 
     def test_the_next_run_reads_the_last_thirty_days_again_and_adds_only_what_is_new_or_revised(self):
         self.collect(date(2026, 12, 11))
@@ -166,7 +179,7 @@ class EiaApiTest(unittest.TestCase):
                 {**r, **changes} for r in whole["response"]["data"]]}}
 
         for change, message in ((reply(total="9000"), "returned 2 of 9000"), (row(units="$/GAL"), r"in \$/GAL"),
-                                (row(series="RWTC"), "returned RWTC"), (row(value="NaN"), "returned NaN"),
+                                (row(series="OTHER"), "returned OTHER"), (row(value="NaN"), "returned NaN"),
                                 (lambda whole: {"error": "bad", "code": 400}, "no values")):
             with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
                 self.api.change = change

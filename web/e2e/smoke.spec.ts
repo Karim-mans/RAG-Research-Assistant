@@ -198,6 +198,42 @@ test("a topic page's chart opens the same series and month in the Explorer", asy
   expect(new URL(page.url()).searchParams.get("point")).toBe("2026-04");
 });
 
+test("the Gas page runs daily prices up to the monthly forecast, or shows monthly values only", async ({ page }, info) => {
+  if (info.project.name === "phone") await page.setViewportSize({ width: 375, height: 812 });
+  await asVisitor(page, info, 19);
+  await page.goto("/gas");
+  const price = page.getByRole("region", { name: "Henry Hub natural gas spot price", exact: true });
+  await expect(price.getByRole("img", { name: /^Daily values/ })).toBeVisible();
+  await expect(price).toContainText("Newest daily value: $3.05 for 2 April 2026, published by EIA on or before 8 April 2026.");
+  await expect(price).toContainText("(EIA), daily values through 2 April 2026.");
+  await expect(page.getByRole("region", { name: /^Working natural gas/ })).toContainText("Weekly values, Lower 48 states");
+  // The four marks differ by more than colour: their line's thickness and dashes, or their direction.
+  const looks = await price.locator(".chart").evaluate((drawn) => ["path.daily", "path.history", "path.forecast", "line.edition-marker"].map((mark) => {
+    const style = getComputedStyle(drawn.querySelector(mark)!);
+    return `${style.strokeWidth} ${style.strokeDasharray}`;
+  }));
+  expect(new Set(looks).size).toBe(4);
+  await page.screenshot({ path: info.outputPath("gas.png"), fullPage: true });
+  await price.getByRole("checkbox", { name: "Monthly values only" }).check();
+  await expect(price.getByRole("img", { name: /^Daily values/ })).toHaveCount(0);
+  await expect(price.getByRole("button", { name: "April 2026: $3.62, forecast" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("the Oil page runs both prices into the monthly forecast, in the first page of the Energy menu", async ({ page }, info) => {
+  if (info.project.name === "phone") await page.setViewportSize({ width: 375, height: 812 });
+  await asVisitor(page, info, 20);
+  await page.goto("/oil");
+  for (const name of ["Brent crude oil spot price", "WTI crude oil spot price"]) {
+    const price = page.getByRole("region", { name, exact: true });
+    await expect(price.getByRole("group", { name: /^April 2026 edition, / })).toBeVisible();
+    await expect(price.getByRole("img", { name: /^Daily values/ })).toBeVisible();
+    await expect(price).toContainText("(EIA), daily values through 1 April 2026.");
+  }
+  await page.screenshot({ path: info.outputPath("oil.png"), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
 test("the chart prototype answers taps and the edition timeline", async ({ page }, info) => {
   await asVisitor(page, info, 6);
   await page.goto("/prototype/chart");
@@ -221,7 +257,7 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   await asVisitor(page, info, 7);
   await page.goto("/forecasts");
   await expect(page.getByRole("group", { name: "April 2026 edition, Henry Hub natural gas spot price, dollars per million Btu" })).toBeVisible();
-  await expect(page.getByText(/^Data built 8 April 2026, 03:30 UTC, from the April 2026 edition/)).toBeVisible();
+  await expect(page.getByText(/^Newest data from the April 2026 edition/)).toBeVisible();
   await page.getByLabel("Series").selectOption({ label: "Working natural gas in storage, end of month" });
   await expect(page.getByRole("group", { name: /Working natural gas in storage/ })).toBeVisible();
   await page.getByText("Compare with other editions").click();
@@ -232,15 +268,19 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   // A tap shows the value; nothing spills sideways on a phone.
   await page.getByRole("button", { name: "April 2026: 2,917 Bcf, forecast" }).click();
   await expect(page.getByText("Apr 2026: 2,917 Bcf")).toBeVisible();
+  // Storage for March is still an estimate, so January is the newest outcome.
+  await expect(page.getByRole("button", { name: /^March 2026: .*, estimate$/ })).toBeAttached();
+  await expect(page.getByText(/^February 2026 and March 2026 are EIA’s own estimates/)).toBeVisible();
   // Revealing what happened draws the outcomes and the latest observation, and the overlaid edition's errors.
   await page.getByRole("checkbox", { name: "Reveal what happened" }).check();
-  await expect(page.getByRole("img", { name: /^Outcome for March 2026: .*, as the April 2026 edition records it/ })).toBeAttached();
-  await expect(page.getByRole("img", { name: /^Latest observation, .*, provisional$/ })).toBeAttached();
+  await expect(page.getByRole("img", { name: /^Outcome for January 2026: .*, as the April 2026 edition records it/ })).toBeAttached();
+  // Weekly storage covers the two estimated months and the first days of April.
+  await expect(page.getByRole("img", { name: /^Latest observation, .*, provisional$/ })).toHaveCount(9);
   await expect(page.getByRole("table", { name: "How far off the forecasts were" })).toBeVisible();
   const accuracy = page.getByRole("region", { name: "Forecast accuracy" });
-  await expect(accuracy).toContainText("44.3 Bcf too high");
+  await expect(accuracy).toContainText("35 Bcf too high");
   await accuracy.getByLabel("Score accuracy against").selectOption({ label: "First-reported outcome" });
-  await expect(accuracy).toContainText("3 distinct months");
+  await expect(accuracy).toContainText("1 distinct month");
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
@@ -272,7 +312,7 @@ test("Sources keeps the last successful check visible after a failed update", as
   await page.route("**/api/sources", route => route.fulfill({ json: {
     last_run: { status: "failed", day: "2026-12-15", finished_at: "2026-12-15T03:31:00Z" },
     newest_edition: "2026-12", latest_observation: "2026-12-14",
-    observed_through: { NGHHUUS: "2026-12-14", NGWGPUS: "2026-12-04" },
+    observed_through: { NGHHUUS: "2026-12-14", BREPUUS: "2026-12-14", NGWGPUS: "2026-12-04" },
     sources: [{ id: "ons", publisher: "Office for National Statistics",
       latest_release: "2026-12-11", collected_through: "2026-12-14" }],
   } }));
@@ -322,7 +362,7 @@ test("the peak label leaves electricity points underneath it selectable", async 
 
 test("rewind an edition, check a revision and open its saved evidence", async ({ page }, info) => {
   await asVisitor(page, info, 10);
-  await page.route("**/api/forecasts/report_2026_03.json", route =>
+  await page.route("**/api/forecasts/*/report_2026_03.json", route =>
     route.fulfill({ json: { "P2209.page-5.1": "Example from March" } }));
   await page.goto("/forecasts?series=NGHHUUS&from=2026&to=2026&reveal=1");
   await page.getByRole("slider", { name: "Edition timeline" }).press("ArrowLeft");
@@ -359,7 +399,7 @@ test("a latest change opens its two editions and selected year", async ({ page }
 
 test("a long timeline has intermediate labels and usable report and annual links", async ({ page }, info) => {
   await asVisitor(page, info, 13);
-  await page.route("**/api/forecasts/index.json", async route => {
+  await page.route("**/api/forecasts/*/index.json", async route => {
     const response = await route.fetch();
     if (route.request().method() === "HEAD") return route.fulfill({ response });
     const index = await response.json();

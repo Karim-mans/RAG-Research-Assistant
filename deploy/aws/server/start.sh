@@ -1,13 +1,14 @@
 #!/bin/bash
 # Starts the site on the server, at every boot and after every deploy (the rag-assistant service runs it).
 # It reads which images and which index bundle to serve from Parameter Store, fetches what is missing, and starts
-# the containers. It fails, and the service retries it, until the images, the bundle and the keys are published.
+# the containers: the web server first, which needs no API to serve the pages, then the API. It fails, and the service
+# retries it, until the images, the bundle and the keys are published.
 # The keys go from Parameter Store into the containers' environment only: nothing here prints or writes them.
 set -euo pipefail
 
 : "${RAG_BUCKET:?} ${RAG_PARAMETERS:?} ${RAG_API_REPOSITORY:?} ${RAG_PROXY_REPOSITORY:?}"
 here=$(cd "$(dirname "$0")" && pwd)
-data=/data
+data=${RAG_SITE_DATA:-/data}  # the data disk; elsewhere only in tests (tests/test_aws_start.py)
 
 # Not beside the daily run, which stopped the API to have the memory: the service retries this start every two
 # minutes, and the run restarts the site itself when it ends.
@@ -18,9 +19,13 @@ fi
 # What a nightly run killed outright left behind: the web server would go on calling the site paused (daily.sh).
 bash "$here/daily-running.sh" || rm -f "$data/public/paused"
 
-# The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so they run
-# however far this script gets; the heartbeat reports only while the site answers its health check.
+# The server's timers (rag-*.timer beside this script: the health heartbeat among them) are installed first, so they run
+# however far this script gets; the heartbeat reports only while the site answers.
 cp "$here"/rag-*.service "$here"/rag-*.timer /etc/systemd/system/
+# The nightly run's own are switched on by hand (site.sh daily-on); once they are installed, a deploy keeps them current.
+if systemctl cat daily-run.timer >/dev/null 2>&1; then
+  cp "$here"/daily-run.service "$here"/daily-run.timer /etc/systemd/system/
+fi
 systemctl daemon-reload
 for timer in "$here"/rag-*.timer; do systemctl enable --now "$(basename "$timer")"; done
 
@@ -33,6 +38,8 @@ parameter() {  # The value of one parameter under the prefix; SecureStrings are 
 }
 
 image_tag=$(parameter image-tag)
+# A nightly run killed after its switch could not record the bundle it switched to; it is recorded here.
+bash "$here/record-bundle.sh" "$data"
 bundle_version=$(parameter bundle-version)
 OPENAI_API_KEY=$(parameter openai-api-key)
 COHERE_API_KEY=$(parameter cohere-api-key)
@@ -53,15 +60,22 @@ export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
 # get-parameters (plural) answers a missing name with no value instead of an error, so a failed call still stops here.
 domain=$(aws ssm get-parameters --names "$RAG_PARAMETERS/site-domain" --query 'Parameters[0].Value' --output text)
 [ "$domain" != None ] || domain=
-printf '%s\n' "$domain" > /opt/rag/site-domain
+printf '%s\n' "$domain" > "${RAG_SITE_DOMAIN_FILE:-/opt/rag/site-domain}"
 export SITE_ADDRESS=${domain:-:80}
 
 # The data disk's folders belong to the app's user (uid 1000 in the API image).
 install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store" "$data/public"
 
-# The full archive, which lookups by reference read and which is never served whole.
+# The full archive, which lookups by reference read and which is never served whole. A new data disk gets the newest
+# night's copy (daily.sh), since the server's archive has been the only full one since the first run; before that run
+# there is only the copy uploaded from the Mac (site.sh archive). A listing that fails stops the start rather than
+# passing for "no copies", which would bring back the old one.
 if [ ! -s "$data/archive/eia.sqlite3" ]; then
-  aws s3 cp --only-show-errors "s3://$RAG_BUCKET/archive/eia.sqlite3" "$data/archive/.eia.sqlite3.part"
+  copy=$(aws s3api list-objects-v2 --bucket "$RAG_BUCKET" --prefix backups/ \
+    --query "sort(Contents[?ends_with(Key, '/eia.sqlite3')].Key || \`[]\`) | [-1]" --output text)
+  [ -n "$copy" ] && [ "$copy" != None ] || copy=archive/eia.sqlite3
+  echo "No archive on the data disk: fetching $copy."
+  aws s3 cp --only-show-errors "s3://$RAG_BUCKET/$copy" "$data/archive/.eia.sqlite3.part"
   chown 1000:1000 "$data/archive/.eia.sqlite3.part"
   mv "$data/archive/.eia.sqlite3.part" "$data/archive/eia.sqlite3"
 fi
@@ -73,10 +87,12 @@ docker compose pull --quiet api proxy
 # The index bundle: downloaded into a hidden folder (the bundle store lists only finished ones), then installed,
 # which checks it against its manifest before serving it. An installed one is switched to without downloading.
 current=$(basename "$(readlink "$data/index/current" 2>/dev/null || echo none)")
-recreate=()
+recreate_api=
+# The switch and the install would publish the pages' files too (RAG_API_PUBLIC_DIR); the step below does it once for
+# every start, and a copy that fails there does not undo the switch.
 if [ "$current" != "$bundle_version" ]; then
   if [ -d "$data/index/bundles/$bundle_version" ]; then
-    docker compose run --rm --no-deps api python -m scripts.deploy switch "$bundle_version" --root /srv/rag/index
+    docker compose run --rm --no-deps -e RAG_API_PUBLIC_DIR= api python -m scripts.deploy switch "$bundle_version" --root /srv/rag/index
   else
     # What an install stopped part-way left behind, each about the size of a bundle on a 20 GB disk.
     rm -rf "${data:?}"/index/.incoming-* "${data:?}/store/$bundle_version"
@@ -90,22 +106,29 @@ if [ "$current" != "$bundle_version" ]; then
     # server runs out of memory (seen 2026-12-15), so the API stops first; it was about to restart onto the new
     # bundle anyway.
     docker compose stop api
-    docker compose run --rm --no-deps api \
+    docker compose run --rm --no-deps -e RAG_API_PUBLIC_DIR= api \
       python -m scripts.deploy install "$bundle_version" --store /srv/rag/store --root /srv/rag/index
     rm -rf "${data:?}/store/$bundle_version"
   fi
   # A running API keeps the bundle it opened, so it restarts onto the new one.
-  recreate=(--force-recreate)
+  recreate_api=yes
 fi
 
-# The pages' files, from the bundle now chosen to where the web server reads them. A copy that fails leaves the
-# earlier files there, so it does not keep the site from starting; with none there, the start fails.
+# The pages' files, from the bundle now chosen to where the web server reads them: also what finishes the job of a
+# nightly run killed between its switch and the end of its own copy. A copy that fails leaves the earlier publication
+# there, so it does not keep the site from starting; with none there, the start fails.
 docker compose run --rm --no-deps api python -m scripts.deploy publish --root /srv/rag/index --public /srv/public \
   || { echo "Could not publish the pages' files of $bundle_version; any earlier ones keep serving." >&2
-       [ -d "$data/public/forecasts" ]; }
+       [ -s "$data/public/forecasts/current.json" ]; }
 
+# The web server on its own, so the pages are up whatever becomes of the API. One that is already running is replaced
+# only by new images or settings, which takes seconds. If it does not start, the API still does before this fails: a
+# retry finds the bundle already switched, and would leave an API that is still on the old one as it is.
+web_server=up
+docker compose up --detach --wait --wait-timeout 60 proxy || web_server=down
 # Healthy only once the index has loaded; loading takes minutes, so the wait is long.
-docker compose up --detach --wait --wait-timeout 1200 "${recreate[@]}"
+docker compose up --detach --wait --wait-timeout 1200 ${recreate_api:+--force-recreate} api
+[ "$web_server" = up ] || { echo "The web server did not start, so no page is served." >&2; exit 1; }
 docker compose exec -T api python -m scripts.deploy prune --root /srv/rag/index
 # Only the running images and the ones a rollback would start stay: each deploy adds about 1.2 GB to a 16 GB disk.
 # The registry keeps the last 10 versions, so an image removed here is pulled again if it is ever needed.

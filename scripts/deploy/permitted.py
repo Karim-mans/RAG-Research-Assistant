@@ -1,0 +1,165 @@
+"""A publication's files without the series that may not be shown (scripts/sources/permissions.py).
+
+The files in a bundle hold every series, so that switching one on again restores it. This is applied to each publication,
+whichever bundle it comes from. A file with nothing to leave out keeps its bytes. `series.json` is added: what the pages
+say about each series, its credit or that it is not shown.
+"""
+
+from datetime import date
+import json
+
+from scripts.dated_events import events_file
+from scripts.dated_events.review import read_reviewed
+from scripts.forecasts import SERIES
+from scripts.forecasts.cards import one_per_place
+from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
+
+NOTICES = "series.json"
+# The files that list what publishers put out: the field that names an item's source, and the lists.
+EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
+UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
+
+
+def permitted(files, allowed, *, approved=None):
+    """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
+    holds. `approved` is for tests: the events file is held against the committed reviewed.json."""
+    index, observed, result = {}, {}, {}
+    for name, raw in files.items():
+        try:
+            content = json.loads(raw)
+            if not isinstance(content, dict):
+                raise ValueError("not an object")
+            if name == events_file.FILE:
+                kept = _events(content, allowed, read_reviewed()["approved"] if approved is None else approved)
+            else:
+                kept = _kept(name, content, allowed)
+            if name == "index.json":
+                _notices(index := kept, allowed, {})
+            elif feed := OBSERVATION_FILES.get(name):
+                if problems := problems_in_observations(content, feed):
+                    raise ValueError(problems[0])
+                _day(content["observed_through"])  # its credit states it
+                observed[feed.api_series] = content["observed_through"]
+        except UNREADABLE as error:
+            print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
+            index = {} if name == "index.json" else index
+            continue
+        if kept is not None:
+            result[name] = raw if kept == content else dump(kept).encode()
+    if result:
+        result[NOTICES] = dump(_notices(index, allowed, observed)).encode()
+    return result
+
+
+def _kept(name, content, allowed):
+    """What may be shown of one file, or None for nothing."""
+    if name == "index.json":
+        return {**content, "series": [_without_hidden_day(entry, entry["id"], allowed) for entry in content["series"]]} \
+            if "series" in content else content
+    if name == "cards.json":
+        return _cards(content, allowed)
+    if name.startswith("report_"):
+        return content if may_quote(allowed) else {}
+    if name in EIA_ITEMS and not may_quote(allowed):
+        return _without_eia(content, *EIA_ITEMS[name], allowed)
+    if name in OBSERVATION_FILES:
+        return content if allowed.shows_observations(OBSERVATION_FILES[name].series_id) else None
+    code = name.removesuffix(".json")
+    if code not in {series.code for series in SERIES}:
+        return content
+    if not allowed.may("show", code):
+        return None
+    if content.get("latest_observations") and not allowed.shows_observations(code):
+        content = {**content, "latest_observations": []}
+    return _without_hidden_day(content, code, allowed)
+
+
+def _events(content, allowed, approved):
+    """The dated events that may be shown: only those Karim approved, exactly as he approved them, so an event made up
+    for a test or changed by hand never reaches a page; only the series shown; and without EIA's words while they may
+    not be quoted, since a title can state a figure too. Raises ValueError on a file that fails its check."""
+    if problems := events_file.problems_in_events(content):
+        raise ValueError(problems[0])
+    approved = {event["id"]: event for event in approved}
+    fields = ("day", "year_stated", "commodities", "label", "importance", "quote", "title", "publisher", "url",
+              "published_on", "availability")
+    quoting = may_quote(allowed)
+    kept = []
+    for event in content["events"]:
+        as_approved = approved.get(event["id"])
+        # A reason too must be one Karim approved: reviewed.json has none yet, so none is published.
+        if as_approved is None or any(event[name] != as_approved[name] for name in fields) or \
+                event["reasons"] != as_approved.get("reasons", []):
+            continue
+        commodities = [code for code in event["commodities"] if allowed.may("show", code)]
+        if not commodities:
+            continue
+        reasons = [reason for reason in event["reasons"] if quoting and reason["series"] in commodities]
+        kept.append({**event, "commodities": commodities, "reasons": reasons,
+                     **({} if quoting else {"quote": None, "title": None})})
+    return events_file.events_file(kept, None if quoting else ["EIA"])
+
+
+def _without_hidden_day(entry, code, allowed):
+    """An index entry or series file, with no last observation's day when its observations are not shown."""
+    if "updated" not in entry or allowed.shows_observations(code):
+        return entry
+    return {**entry, "updated": {**entry["updated"], "observed_through": None}}
+
+
+def _cards(content, allowed):
+    """The cards of the series shown, one for each place, and the names of the series whose cards were left out."""
+    if "cards" not in content:
+        return content
+    kept, withheld = [], []
+    for card in content["cards"]:
+        series_id = card.get("series_id")
+        if not allowed.may("show", series_id):
+            if card in one_per_place([*kept, card]):  # else a larger move shown has its place, and nothing is missing
+                withheld.append(next((s.label for s in SERIES if s.code == series_id), "another series"))
+            continue
+        if allowed.withheld_publishers():  # an explanation rests on EIA's text, whatever series it is about
+            card = {**card, "investigation": None, "explanation_ref": None}
+        if "pair" in card and not allowed.may("show", card["pair"]["series_id"]):
+            card = {key: value for key, value in card.items() if key != "pair"}
+        kept.append(card)
+    return {**content, "cards": one_per_place(kept), **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
+
+
+def _without_eia(content, source, lists, allowed):
+    """The lists without EIA's items, and that they were left out: else the page would say that nothing is new. The whole
+    item goes, as its title can state a figure."""
+    kept = {name: [item for item in content[name] if item[source] in allowed.not_eia] for name in lists}
+    left_out = any(len(kept[name]) < len(content[name]) for name in lists)
+    return {**content, **kept, **({"withheld": ["EIA"]} if left_out else {})}
+
+
+def may_quote(allowed):
+    """Whether EIA's own text, its items in the news and document lists, and other outlets' headlines may be published.
+    They are withheld while any of EIA's series may not be quoted: a passage found for one series, the title of an
+    article or a headline can state another's figures in words no rule would catch. Other publishers' series have no
+    say: their figures are not EIA's."""
+    return allowed.may_all_eia("quote")
+
+
+def _notices(index, allowed, observed):
+    """Each registered series: whether it is shown and, if so, its credit with the date its values go to. `observed` is
+    the last day in each file of daily or weekly values; the index knows only days that no edition's month covers."""
+    released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
+    updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
+    notices = []
+    for terms in allowed.terms.values():
+        shown = allowed.may("show", terms.id)
+        if terms.explorer_series:
+            shown = shown and allowed.shows_observations(terms.explorer_series)
+            day = observed.get(terms.id) or updated.get(terms.explorer_series, {}).get("observed_through")
+        else:
+            day = released.get(updated.get(terms.id, {}).get("edition"))
+        notices.append({"id": terms.id, "label": terms.label, "explorer_series": terms.explorer_series, "shown": shown,
+                        "download": shown and terms.download,
+                        "credit": terms.credit.replace("{date}", _day(day)) if shown and day else None})
+    return {"format": "series-notices/1", "series": notices}
+
+
+def _day(day):
+    return f"{date.fromisoformat(day):%-d %B %Y}"

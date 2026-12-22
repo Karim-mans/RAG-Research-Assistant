@@ -8,10 +8,17 @@ Three fields per entry form the licence gate:
 
 A source may run on the server only with all three recorded and public display allowed, and the public index and
 its bundle hold only those sources. The Sources page reads the same fields.
+
+`official` says whether the publisher is a public body (a government department, regulator, central bank, statistics
+office or parliament) and not an outlet or a research group. The news list holds official publishers only.
 """
 
 import json
 from pathlib import Path
+import re
+from urllib.parse import urlsplit
+
+from scripts.sources.publishers import PUBLISHERS
 
 REGISTRY = Path(__file__).resolve().parents[2] / "sources.json"
 
@@ -39,6 +46,40 @@ def public_publishers(registry=REGISTRY):
     """
     return frozenset(entry["id"] for entry in sources(registry)
                      if entry.get("public_index") is True and not missing_licence_fields(entry))
+
+
+def official_publishers(registry=REGISTRY):
+    """Publishers whose registry entry says "official": true. One that does not say is not taken for official."""
+    return frozenset(entry["id"] for entry in sources(registry) if entry.get("official") is True)
+
+
+EIA_NAME = re.compile(r"\bEIA\b|Energy Information Administration")
+
+
+def is_eia(entry):
+    """Whether a registry source is EIA's, or cannot be placed. This is the one rule the news lists, the Assistant, the
+    MCP server and the off switch go by.
+
+    A source counts as EIA's by its ID, its publisher's name (in the registry or in scripts/sources/publishers.py) or
+    any address it records at eia.gov, so one added later needs no list edited. A source that records no address, or
+    one that cannot be read, cannot be placed and counts as EIA's too, so whoever leaves out EIA's items leaves it out.
+    """
+    source_id = entry["id"]
+    addresses = [entry.get("terms_url"), *(access.get("url") for access in entry.get("access", ()))]
+    hosts = {urlsplit(address).hostname or "" for address in addresses if address}
+    return (source_id.startswith("eia") or bool(EIA_NAME.search(entry.get("publisher") or ""))
+            or bool(EIA_NAME.search(PUBLISHERS.get(source_id, ""))) or not hosts or not all(hosts)
+            or any(host == "eia.gov" or host.endswith(".eia.gov") for host in hosts))
+
+
+def publishers_besides_eia(registry=REGISTRY):
+    """The sources that are known not to be EIA's (is_eia). Whoever leaves out EIA's items keeps only these."""
+    return frozenset(entry["id"] for entry in sources(registry) if not is_eia(entry))
+
+
+def eia_publishers(registry=REGISTRY):
+    """The searchable publishers whose text is withheld with EIA's: EIA's own and any the registry cannot place."""
+    return frozenset(PUBLISHERS) - publishers_besides_eia(registry)
 
 
 def check_server_source(source, registry=REGISTRY):

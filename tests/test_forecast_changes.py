@@ -81,24 +81,26 @@ class ForecastChangesTests(unittest.TestCase):
                          (3006.0, True))
 
     def test_a_yearly_change_splits_into_revision_realisation_and_correction_under_each_rule(self):
-        # March records January 2026 as history, April January and February: January is corrected, February
-        # realised and March to December revised, December by more than the rest.
-        march = [3.0, 3.5] + [4.0] * 10
-        april = [3.3, 3.2] + [4.1] * 9 + [4.6]
-        series = {"NGHHUUS": march, "TSEOTWH": march, "NGWGPUS": march}
-        self.edition("2026-03", "2026-03-10", "2026-01", months=12, **series)
-        self.edition("2026-04", "2026-04-07", "2026-02", months=12,
-                     **{code: april for code in series})
+        # The older edition records January 2026 as history, the newer January and February: January is corrected, February
+        # realised and March to December revised, December by more than the rest. Generation's last two historical months
+        # are estimates, so its editions come two months later for the same split.
+        older = [3.0, 3.5] + [4.0] * 10
+        newer = [3.3, 3.2] + [4.1] * 9 + [4.6]
+        self.edition("2026-03", "2026-03-10", "2026-01", months=12, NGHHUUS=older, NGWGPUS=older)
+        self.edition("2026-04", "2026-04-07", "2026-02", months=12, NGHHUUS=newer, NGWGPUS=newer, TSEOTWH=older)
+        self.edition("2026-05", "2026-05-06", "2026-03", months=12, NGHHUUS=newer, NGWGPUS=newer, TSEOTWH=older)
+        self.edition("2026-06", "2026-06-09", "2026-04", months=12, NGHHUUS=newer, NGWGPUS=newer, TSEOTWH=newer)
         build_forecast_values(self.db)
-        found = {c["series_id"]: c for c in yearly_changes(self.db) if c["year"] == "2026"}
+        found = {(c["series_id"], c["to_edition"]): c for c in yearly_changes(self.db) if c["year"] == "2026"}
+        pairs = {"NGHHUUS": ("2026-03", "2026-04"), "NGWGPUS": ("2026-03", "2026-04"), "TSEOTWH": ("2026-05", "2026-06")}
         expected = {  # worked by hand: (total, revision, realisation, correction)
             "NGHHUUS": (0.125, 0.125, -0.025, 0.025),  # mean: (0.3 - 0.3 + 9 x 0.1 + 0.6) / 12
             "TSEOTWH": (1.5, 1.5, -0.3, 0.3),          # sum: the same changes, each counted once
             "NGWGPUS": (0.6, 0.6, 0.0, 0.0)}           # December: only December's revision counts
         for code, (total, revision, realisation, correction) in expected.items():
             with self.subTest(code):
-                change = found[code]
-                self.assertEqual((change["from_edition"], change["to_edition"]), ("2026-03", "2026-04"))
+                change = found[code, pairs[code][1]]
+                self.assertEqual((change["from_edition"], change["to_edition"]), pairs[code])
                 self.assertAlmostEqual(change["total"], total, places=12)
                 self.assertAlmostEqual(change["to_value"] - change["from_value"], total, places=12)
                 parts = change["parts"]
@@ -109,17 +111,17 @@ class ForecastChangesTests(unittest.TestCase):
                 self.assertAlmostEqual(sum(parts.values()), change["total"], places=12)
 
     def test_an_end_of_year_value_is_realised_then_corrected(self):
-        # December 2026 is forecast in January 2027, recorded in February and restated in March.
-        self.edition("2027-01", "2027-01-13", "2026-11", months=12, NGWGPUS=[3000.0] * 11 + [3100.0])
-        self.edition("2027-02", "2027-02-10", "2026-12", months=12, NGWGPUS=[3000.0] * 11 + [3050.0])
-        self.edition("2027-03", "2027-03-10", "2027-01", months=13, NGWGPUS=[2990.0] * 11 + [3060.0, 2900.0])
+        # December 2026 is estimated in March 2027, recorded in April and restated in May.
+        self.edition("2027-03", "2027-03-10", "2027-01", months=15, NGWGPUS=[3000.0] * 11 + [3100.0] * 4)
+        self.edition("2027-04", "2027-04-07", "2027-02", months=15, NGWGPUS=[3000.0] * 11 + [3050.0] * 4)
+        self.edition("2027-05", "2027-05-06", "2027-03", months=15, NGWGPUS=[2990.0] * 11 + [3060.0] + [2900.0] * 3)
         build_forecast_values(self.db)
         found = [(c["to_edition"], c["total"], c["parts"]) for c in yearly_changes(self.db)
                  if c["series_id"] == "NGWGPUS"]
-        # The other months' corrections in March do not count: the year is its December value alone.
+        # The other months' corrections in May do not count: the year is its December value alone.
         self.assertEqual(found, [
-            ("2027-02", -50.0, {"revision": 0.0, "realisation": -50.0, "correction": 0.0}),
-            ("2027-03", 10.0, {"revision": 0.0, "realisation": 0.0, "correction": 10.0})])
+            ("2027-04", -50.0, {"revision": 0.0, "realisation": -50.0, "correction": 0.0}),
+            ("2027-05", 10.0, {"revision": 0.0, "realisation": 0.0, "correction": 10.0})])
 
     def test_a_yearly_change_is_split_only_when_both_years_are_complete(self):
         self.edition("2026-03", "2026-03-10", "2026-01", months=12, NGHHUUS=[3.0] * 12)

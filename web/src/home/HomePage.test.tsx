@@ -1,5 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { openPublication } from "../publication";
 import { HomePage } from "./HomePage";
 
 // Two editions' 2027 for Henry Hub, as cards.json gives them: every month 4.00, then 4.20 but January 5.00.
@@ -18,10 +19,11 @@ const answer = { id: "saved", claims: [{ statement: "Demand rose.", citations: [
   { title: "April report", ref: "P1", url: "https://www.eia.gov/report" }] }] };
 
 // The site's API as Home reads it. `cards` is the Latest changes feed, already in its own order, biggest first.
-function openHome(cards: object[] | number) {
+function openHome(cards: object[] | number, more: object = {}) {
   const request = vi.fn(async (url: string, _options?: RequestInit) => {
+    if (url.endsWith("/current.json")) return Response.json({ version: "one" });
     if (url.endsWith("/cards.json")) return typeof cards === "number" ? new Response(null, { status: cards }) :
-      Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards });
+      Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards, ...more });
     if (url === "/api/investigations") return Response.json({ available: true });
     if (url === "/api/answers/saved") return Response.json(answer);
     return new Response(null, { status: 404 });
@@ -32,6 +34,13 @@ function openHome(cards: object[] | number) {
 }
 afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
 
+test.each([[[card], true], [[], false]])("a series taken off the site is named, and nothing claims to be the biggest of all", async (cards, featured) => {
+  openHome(cards, { withheld: ["Brent crude oil spot price"] });
+  expect(await screen.findByText(/not shown on this site at present: Brent crude oil spot price/)).toBeVisible();
+  expect(screen.queryByText(/No annual changes/)).toBeNull();
+  expect(Boolean(screen.queryByText(/^Biggest change shown here in the/))).toBe(featured);
+});
+
 test("the biggest change of the newest outlook is featured with its saved explanation, and no model is called", async () => {
   const request = openHome([card, smaller(1)]);
   const featured = within(await screen.findByRole("region", { name: card.headline }));
@@ -40,6 +49,13 @@ test("the biggest change of the newest outlook is featured with its saved explan
   expect(await featured.findByText("Demand rose.")).toBeVisible();
   expect(featured.getByRole("link", { name: /Explore this change/ })).toHaveAttribute("href", card.explorer + "&point=2027-01");
   expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+});
+
+test("the featured oil price names the other's move, as do the cards below it", async () => {
+  const pair = { series_id: "WTIPUUS", percent: 0.9, headline: "WTI 2027 average up 0.9%" };
+  openHome([{ ...card, pair }, { ...smaller(1), pair: { ...pair, headline: "WTI 2026 average down 0.4%" } }]);
+  expect(await screen.findByRole("region", { name: card.headline })).toHaveTextContent("In the same outlook: WTI 2027 average up 0.9%.");
+  expect(screen.getByRole("article", { name: "Smaller change 1" })).toHaveTextContent("In the same outlook: WTI 2026 average down 0.4%.");
 });
 
 test("the featured change is told in steps: the older outlook, the newer one, the month that moved most", async () => {
@@ -89,4 +105,19 @@ test.each([404, 500])("a site without its forecast changes (%s) still takes a qu
   await (status === 404 ? screen.findByText(/No forecast changes/) : screen.findByRole("alert"));
   expect(screen.getByLabelText("Your question")).toBeVisible();
   expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+});
+
+test("Home leads to each energy page and the replay, unless the site has no forecast files", async () => {
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => url.endsWith("/current.json") ? Response.json({ version: "one" }) :
+    new Response(null, { status: options?.method === "HEAD" ? 200 : 404 }));
+  openPublication();
+  const { unmount } = render(<HomePage />);
+  await screen.findByText(/forecast changes/);
+  const links = within(screen.getByRole("navigation", { name: "Forecast pages" })).getAllByRole("link");
+  expect(links.map((a) => a.getAttribute("href"))).toEqual(["/oil", "/gas", "/electricity", "/renewables", "/replay"]);
+  unmount();
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+  openPublication();
+  render(<HomePage />);
+  await waitFor(() => expect(screen.queryByRole("navigation", { name: "Forecast pages" })).toBeNull());
 });
