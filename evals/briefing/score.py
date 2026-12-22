@@ -13,12 +13,12 @@ result beside it and prints the report. It makes no paid call and touches nothin
 
 A paid pass runs every day of the part twice with the night's real models, each run metered against its own $0.10
 night, and grades it with a real judge: MODEL, which has no default (it is Karim's choice). `--most` is the pass's one
-maximum: the nights' maximum comes first and the judge gets what it leaves, so no night starts that could take the
-pass past it or into the judge's share, and a judge call that could pass its share is refused; the pass then stops and
-saves what it scored. Without `--yes`, `--judge-model` and `--most` it prints the most the pass could spend (the
-nights', the judge's at its most calls with `--judge-model`, their total and a recommended `--most`) and stops before
-anything is called. `--most` below the nights' maximum is refused; below the total, the pass runs with a warning that
-the judge may stop it. The part's refusals (an unchecked list,
+maximum: the judge keeps the most it could spend, and the nights get what their real spend leaves, so no night starts
+that could take the pass past it; the pass then stops and saves what it scored. Without `--yes`, `--judge-model` and
+`--most` it prints the most the pass could spend (the nights', the judge's at its most calls with `--judge-model`, and
+their total) and stops before anything is called. A lower `--most` is allowed down to one night and the judge's most;
+the pass then stops before any night that could take it past the cap. One pass runs at a time: it holds the archive's
+writer lock, and is refused if another run holds it. The part's refusals (an unchecked list,
 held-out and older days before the design is frozen, another model than model.json names) stop it first. A paid pass
 waits for Karim's yes, after his review of the scoring rules, the judge's instructions, the approval gates and the
 cost. Results go to data/briefing-eval/ unless --out names another folder.
@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
+from scripts.daily.checkout import Busy
 from scripts.daily.spend import parse_cap, price
 from scripts.ingestion.storage import ROOT
 
@@ -79,15 +80,19 @@ def paid_pass(args):
     if missing:
         print(f"Not run: it needs {', '.join(missing)}. Nothing was called.")
         return 2
-    if args.most < most["nights"] - paid.MARGIN:
-        print(f"Not run: --most ${args.most} is below the nights' maximum (${most['nights']:.2f}), so the nights could "
-              "eat the judge's share. Nothing was called.")
+    if args.most < most['lowest'] - paid.MARGIN:
+        print(f"Not run: --most ${args.most} is below one night and the judge's most (${most['lowest']:.2f}), so no "
+              "night could start. Nothing was called.")
         return 2
     if args.most < most["total"] - paid.MARGIN:
-        print(f"Warning: --most ${args.most} is below the nights' and the judge's most (${most['total']:.2f}), so the "
-              f"judge may stop the pass before it ends.")
-    result = paid.score_paid(args.part, judge_model=args.judge_model, most=args.most, out=args.out or RESULTS,
-                             repo=repo, folder=LISTS)
+        print(f"--most ${args.most} is below the most the pass could spend (${most['total']:.2f}): it stops before any "
+              "night that could take it past the cap.")
+    try:
+        result = paid.score_paid(args.part, judge_model=args.judge_model, most=args.most, out=args.out or RESULTS,
+                                 repo=repo, folder=LISTS)
+    except Busy as busy:
+        print(f"Not run: {busy} Nothing was called.")
+        return 2
     print(f"Result: {result}")
     print((result / "report.md").read_text())
     return 0
@@ -109,7 +114,9 @@ def spend_lines(part, most, judge_model):
         f"  Judge ({judge_model}): at most ${most['judge']:.2f} ({most['judge_calls']} calls at most, if every run "
         f"leaves finished items, each at most ${most['judge_call_most']:.4f}: {paid.JUDGE_MAX_REQUEST_BYTES:,} request "
         f"bytes and {paid.JUDGE_MAX_OUTPUT_TOKENS:,} output tokens).",
-        f"  At most ${most['total']:.2f} in all; recommended --most ${most['recommended']:.2f}."]
+        f"  At most ${most['total']:.2f} in all.",
+        f"  A lower --most is allowed, down to ${most['lowest']:.2f} (one night and the judge's most): the pass then stops "
+        "before any night that could take it past the cap."]
 
 
 def demo(out):

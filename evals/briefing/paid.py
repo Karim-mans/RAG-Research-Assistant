@@ -7,13 +7,20 @@ research reads the archive's full index (keyword index and Chroma beside the arc
 is); the production run's reads the public index the nightly run reads, withholding every publisher outside the
 nightly sources as well.
 
-The judge (ModelJudge) is one model, named on the command line, called through a metered client. `--most` is the
-pass's one maximum: the nights' maxima come first (every run's whole $0.10, see most_it_could_spend), and the judge's
-share is what they leave. A judge call whose reservation could pass that share is refused, and the pass stops. Before
-each run's night starts, the pass refuses to start it if what it has spent so far, plus that night's $0.10 and the
-judge's unspent share, could pass `--most`: the nights never eat the judge's share. It then stops, saves what was
-scored and says in the report where and why it stopped. The judge's spend is saved as it goes (JudgeSpend, in
+The judge (ModelJudge) is one model, named on the command line, called through a metered client that waits at most
+JUDGE_TIMEOUT_SECONDS for an answer. `--most` is the pass's one maximum. The judge's share of it is fixed at the most
+the judge could spend (most_it_could_spend), and a judge call whose reservation could pass that share is refused, which
+stops the pass. The nights get what is left, checked night by night against what they really spent: before each run's
+night starts, the pass refuses to start it if what it has spent so far (the nights' records and the judge's, on disk),
+plus that night's whole $0.10 and the judge's unspent share, could pass `--most`. It then stops, saves what was scored
+and says in the report where and why it stopped. A `--most` below the nights' maximum is allowed: the pass then stops
+before any night that could take it past the cap. The judge's spend is saved as it goes (JudgeSpend, in
 judge-spend.json in the pass's result folder), the way each night's is, so a killed pass keeps its record.
+
+One pass at a time: the pass holds the archive's writer lock (scripts/daily/checkout.py: archive_lock) from start to
+end, as the nightly run does, and refuses at once (Busy) if another run holds it. It does not wait for a Mac check-out
+as the nightly run does: it only reads the archive. Nights running at the same moment do
+not see each other's spending, so none may. Inside the pass, the nights run one after another (run.score_part).
 
 The model version is frozen for the pass (Versions): every reply's reported model is recorded, and the pass stops the
 same way after a run whose replies reported an unexpected briefing model or a version other than the pass's first,
@@ -24,12 +31,12 @@ Nothing here runs until Karim says yes to a paid run.
 """
 
 import json
-import math
 import re
 from pathlib import Path
 from threading import Lock
 
 from scripts.briefing import money, screening
+from scripts.daily.checkout import archive_lock
 from scripts.daily.spend import CapReached, price
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.retrieval.corpus import corpus_path
@@ -49,6 +56,9 @@ JUDGE_MAX_OUTPUT_TOKENS = 8000
 # a limit no call has a most. A request over it is not sent and the answer counts as unreadable. At gpt-6-luna's price
 # it reserves at most $0.0048 of input.
 JUDGE_MAX_REQUEST_BYTES = 48_000
+# How long a judge call may wait for its answer, instead of the OpenAI client's ten minutes: a reply is sent whole, and
+# 8,000 tokens take about 230 seconds at 35 tokens a second, slower than the answer model has been seen to write.
+JUDGE_TIMEOUT_SECONDS = 240
 JUDGE_SPEND = "judge-spend.json"
 JUDGE_FORMAT = "briefing-judge-spend/1"
 MARGIN = 1e-9  # for float sums, not for spending
@@ -151,13 +161,13 @@ class Versions:
 
 
 class PassGuard:
-    """The whole pass's one maximum, `most`: the nights' maxima (`nights_most`) come first and the judge's share is
-    what they leave. Checked before each night starts; and, when given, the versions its replies report, which stop
-    the pass after the run that saw a wrong one."""
+    """The whole pass's one maximum, `most`: the judge keeps `judge_share` of it, and the nights get what their real
+    spend leaves, checked before each night starts; and, when given, the versions its replies report, which stop the
+    pass after the run that saw a wrong one."""
 
-    def __init__(self, most, nights_most, versions=None):
-        self.most, self.nights_most, self.nights, self.versions = most, nights_most, {}, versions
-        self.judge = JudgeSpend(round(max(0.0, most - nights_most), 9))
+    def __init__(self, most, judge_share, versions=None):
+        self.most, self.nights, self.versions = most, {}, versions
+        self.judge = JudgeSpend(round(judge_share, 9))
 
     def begin(self, folder):
         """The pass's result folder exists: the judge's spend record is kept in it."""
@@ -193,7 +203,7 @@ class PassGuard:
         return self.versions.record() if self.versions else None
 
     def record(self):
-        return {"most": self.most, "nights_most": round(self.nights_most, 6), "spent": round(self.spent(), 6),
+        return {"most": self.most, "spent": round(self.spent(), 6),
                 "nights": {run: round(dollars, 6) for run, dollars in self.nights.items()},
                 "judge": self.judge.summary()}
 
@@ -249,7 +259,7 @@ def make_judge(model, spend, *, transport=None, seen=None):
     the model each reply reports. Tests pass a mock `transport`."""
     from scripts.daily.explanations import metered_client
 
-    return ModelJudge(metered_client(spend, transport=transport, seen=seen), model)
+    return ModelJudge(metered_client(spend, transport=transport, seen=seen, timeout=JUDGE_TIMEOUT_SECONDS), model)
 
 
 # The paid pass
@@ -284,30 +294,32 @@ def most_it_could_spend(part, *, judge_model, folder=HERE, repo):
     are raised here. Every night counts at its whole $0.10: a restraint day's picking may still pick, and the night
     then goes on (quiet_result only reports it afterwards), and an empty day's list is known only once it is replayed,
     a list that is not quiet being briefed like any other. The judge counts at its most calls (judge_calls), each at
-    its most (judge_call_most); without `judge_model` it is not priced (None). `recommended` is the total rounded up
-    to the next $0.05."""
+    its most (judge_call_most); without `judge_model` it is not priced (None). `lowest` is the smallest `--most` a
+    pass may be given: one night and the judge's most."""
     days, _ = load_part(part, folder, model_name=ANSWER_MODEL, repo=repo)
     runs, calls = len(days) * len(RUN_KINDS), judge_calls(days)
     nights = runs * money.CAP
     each = judge_call_most(judge_model) if judge_model else None
     judge = calls * each if each is not None else None
     total = nights + judge if judge is not None else None
-    recommended = round(math.ceil(round(total / 0.05, 6)) * 0.05, 2) if total is not None else None
+    lowest = money.CAP + judge if judge is not None else None
     return {"runs": runs, "nights": nights, "judge_calls": calls, "judge_call_most": each, "judge": judge,
-            "total": total, "recommended": recommended}
+            "total": total, "lowest": lowest}
 
 
 def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHIVE, corpus=None, transport=None):
     """One paid pass of a part; returns its result folder. The archive run's research reads the archive's full index
     (the one the passage corpus beside the archive belongs to); the production run's reads the public index, as the
     nightly run's does (scripts/daily/run.py), with the non-nightly publishers withheld as well. The judge's share of
-    `most` is what the nights' maxima leave. Tests pass a mock `transport` for the judge's provider."""
+    `most` is the most it could spend. The whole pass holds the archive's writer lock and raises Busy at once, before
+    anything is made or called, if another run holds it. Tests pass a mock `transport` for the judge's provider."""
     archive = Path(archive)
-    versions = Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
-    planned = most_it_could_spend(part, judge_model=None, folder=folder, repo=repo)
-    guard = PassGuard(most, planned["nights"], versions)
-    indexes = {"archive": archive_index(archive), "production": public_index(archive)}
-    return score_part(part, folder=folder, archive=archive, corpus=corpus or corpus_path(archive),
-                      models_for=models_for(indexes, seen=versions.briefing),
-                      judge=make_judge(judge_model, guard.judge, transport=transport, seen=versions.judge), out=out,
-                      repo=repo, model_name=ANSWER_MODEL, guard=guard)
+    with archive_lock(archive):
+        versions = Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
+        planned = most_it_could_spend(part, judge_model=judge_model, folder=folder, repo=repo)
+        guard = PassGuard(most, planned["judge"], versions)
+        indexes = {"archive": archive_index(archive), "production": public_index(archive)}
+        return score_part(part, folder=folder, archive=archive, corpus=corpus or corpus_path(archive),
+                          models_for=models_for(indexes, seen=versions.briefing),
+                          judge=make_judge(judge_model, guard.judge, transport=transport, seen=versions.judge),
+                          out=out, repo=repo, model_name=ANSWER_MODEL, guard=guard)

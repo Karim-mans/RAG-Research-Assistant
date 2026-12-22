@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import cohere
 import httpx
+import openai
 
 from scripts.briefing import checking, models, money, picking, writing
 from scripts.daily.spend import CapReached, price
@@ -79,6 +80,35 @@ class MakeModelsTest(unittest.TestCase):
         for body in provider.sent:
             self.assertEqual((body["model"], body["instructions"], body["input"], body["store"]),
                              (ANSWER_MODEL, "Do this.", "the input", False))
+
+    def test_every_call_waits_at_most_the_briefings_timeout(self):
+        timeouts = []
+
+        def provider(request):
+            timeouts.append(request.extensions["timeout"]["read"])
+            return Provider("the answer")(request)
+        made = self.make(provider)
+        with self.spend.step("picking", "k", money.call_most(ANSWER_MODEL, "Do this.", "x", picking.MAX_OUTPUT_TOKENS),
+                             "test"):
+            made.pick("Do this.", "x")
+        self.assertEqual(timeouts, [120])
+
+    def test_a_call_that_times_out_is_sent_once_and_its_step_counts_at_its_most(self):
+        sent = []
+
+        def provider(request):
+            sent.append(request)
+            raise httpx.ReadTimeout("no answer in time", request=request)
+        made = self.make(provider)
+        most = money.call_most(ANSWER_MODEL, "Do this.", "x", picking.MAX_OUTPUT_TOKENS)
+        with self.assertRaises(openai.APITimeoutError):
+            with self.spend.step("picking", "k", most, "test"):
+                made.pick("Do this.", "x")
+        self.assertEqual(len(sent), 1)
+        [step] = money.NightSpend(self.store, "2026-12-14").steps
+        reserved = price(ANSWER_MODEL, len(sent[0].content), picking.MAX_OUTPUT_TOKENS)
+        self.assertAlmostEqual(step["cost"], reserved)  # kept at what was reserved, never released
+        self.assertGreater(step["cost"], 0)
 
     def test_the_model_each_reply_reports_is_passed_to_seen(self):
         seen = []

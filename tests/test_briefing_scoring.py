@@ -990,8 +990,8 @@ class PassCapTests(unittest.TestCase):
     write_days, models, score = RunnerTests.write_days, RunnerTests.models, RunnerTests.score
 
     def test_a_night_that_could_pass_the_cap_is_not_started_and_what_was_scored_is_saved(self):
-        # Three days, six nights planned at $0.10 each, but --most leaves room for the first night and the judge only.
-        guard = paid.PassGuard(most=0.106, nights_most=0.10)
+        # Three days, six nights at up to $0.10 each, but --most leaves room for the first night and the judge only.
+        guard = paid.PassGuard(most=0.106, judge_share=0.006)
         result = self.score(guard=guard)
         manifest = json.loads((result / "result.json").read_text())
         self.assertEqual(manifest["stopped"]["day"], "2026-06-16")
@@ -1011,7 +1011,7 @@ class PassCapTests(unittest.TestCase):
             def facts(self, items, entry):
                 raise PassStopped("the judge's share of the pass's cap could be passed")
 
-        result = self.score(judge=Stopping(), guard=paid.PassGuard(most=5, nights_most=0.6))
+        result = self.score(judge=Stopping(), guard=paid.PassGuard(most=5, judge_share=0.5))
         manifest = json.loads((result / "result.json").read_text())
         self.assertEqual((manifest["stopped"]["when"], manifest["runs"]["scored"]), ("during", 0))
         self.assertGreater(manifest["pass"]["nights"]["2026-06-16 archive"], 0)  # its night's spend still counts
@@ -1019,19 +1019,21 @@ class PassCapTests(unittest.TestCase):
         self.assertIn("Stopped during the 2026-06-16 archive run", top)
         self.assertIn("That run's night ran and is counted in the spend, but it was not scored", top)
 
-    def test_the_judge_gets_what_the_nights_leave_and_nights_never_eat_its_unspent_share(self):
-        guard = paid.PassGuard(most=0.25, nights_most=0.20)  # two nights; the judge's share is $0.05
+    def test_the_judge_keeps_its_share_and_the_nights_get_what_their_real_spend_leaves(self):
+        guard = paid.PassGuard(most=0.30, judge_share=0.05)
         guard.begin(self.root / "pass")
         self.assertAlmostEqual(guard.judge.share, 0.05)
         guard.judge.reserve("gpt-6-luna", 0.02)
         self.assertIsNone(guard.why_not_start())
-        guard.night_ended("2026-06-16 archive", 0.10)  # 0.10 + 0.02 judge + 0.10 night + 0.03 judge unspent = 0.25
+        guard.night_ended("2026-06-16 archive", 0.10)  # 0.10 + 0.02 judge + 0.10 night + 0.03 unspent = 0.25
         self.assertIsNone(guard.why_not_start())
-        guard.night_ended("2026-06-16 production", 0.10)
-        self.assertIn("could be passed", guard.why_not_start())  # a third night would eat the judge's share
+        guard.night_ended("2026-06-16 production", 0.04)  # 0.16 + 0.13 = 0.29: a cheap night leaves room for another
+        self.assertIsNone(guard.why_not_start())
+        guard.night_ended("2026-06-17 archive", 0.04)  # 0.20 + 0.13 = 0.33: the next night could eat the judge's share
+        self.assertIn("could be passed", guard.why_not_start())
         guard.judge.settle("gpt-6-luna", 0.02, 0.001)
         self.assertEqual(guard.record()["judge"]["spent"], 0.001)
-        self.assertEqual(guard.record()["spent"], 0.201)
+        self.assertEqual(guard.record()["spent"], 0.181)
         with self.assertRaisesRegex(CapReached, "judge's \\$0.05 share"):
             guard.judge.reserve("gpt-6-luna", 0.05)  # 0.001 spent + 0.05 would pass its share
         guard.judge.reserve("gpt-6-luna", 0.049)
@@ -1047,7 +1049,7 @@ class JudgeSpendRecordTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(unittest.mock.patch.dict(os.environ, OPENAI_API_KEY="offline"))
-        self.guard = paid.PassGuard(most=1.0, nights_most=0.5)
+        self.guard = paid.PassGuard(most=1.0, judge_share=0.5)
         self.guard.begin(self.root)
         self.path = self.root / paid.JUDGE_SPEND
 
@@ -1056,17 +1058,17 @@ class JudgeSpendRecordTests(unittest.TestCase):
     def read_back(self):
         return paid.JudgeSpend(0.5).load(self.path)
 
-    def test_a_call_is_on_disk_before_it_is_sent_and_one_that_never_ended_counts_at_its_most(self):
+    def test_a_call_is_on_disk_before_it_is_sent_and_one_that_timed_out_counts_at_its_most(self):
         on_disk = []
 
         def killed(request):
             on_disk.append(json.loads(self.path.read_text()))  # what a kill right now would leave
-            raise httpx.ReadTimeout("the process was killed while waiting")
+            raise httpx.ReadTimeout("no answer in time", request=request)
 
         made = paid.make_judge("gpt-6-luna", self.guard.judge, transport=httpx.MockTransport(killed))
         with self.assertRaises(PassStopped):
             made.items([{"number": 1, "sentences": ["Stocks fell."]}])
-        [record] = on_disk
+        [record] = on_disk  # sent once: the client never retries
         [step] = record["steps"]
         self.assertEqual((step["for"], step["cost"]), ("gpt-6-luna", None))
         self.assertGreater(step["most"], 0)
@@ -1089,7 +1091,7 @@ class JudgeSpendRecordTests(unittest.TestCase):
 
     def test_a_pass_saves_the_judges_record_in_its_result_folder(self):
         RunnerTests.setUp(self)
-        result = RunnerTests.score(self, guard=paid.PassGuard(most=5, nights_most=0.6))
+        result = RunnerTests.score(self, guard=paid.PassGuard(most=5, judge_share=4.4))
         self.assertTrue((result / paid.JUDGE_SPEND).exists())
         manifest = json.loads((result / "result.json").read_text())
         self.assertEqual(manifest["pass"]["judge"]["record"], paid.JUDGE_SPEND)
@@ -1120,7 +1122,6 @@ class MostItCouldSpendTests(unittest.TestCase):
         self.assertAlmostEqual(most["judge_call_most"], 0.0088)
         self.assertAlmostEqual(most["judge"], 0.0704)
         self.assertAlmostEqual(most["total"], 0.6704)
-        self.assertAlmostEqual(most["recommended"], 0.70)
 
     def test_without_a_judge_model_only_the_nights_are_priced(self):
         most = paid.most_it_could_spend("development", judge_model=None, folder=self.days, repo=self.repo)
@@ -1158,7 +1159,7 @@ class ModelJudgeTests(unittest.TestCase):
         self.enterContext(unittest.mock.patch.dict(os.environ, OPENAI_API_KEY="offline"))
 
     def judge(self, provider, share=0.5):
-        guard = paid.PassGuard(most=share, nights_most=0)
+        guard = paid.PassGuard(most=share, judge_share=share)
         guard.begin(Path(self.enterContext(tempfile.TemporaryDirectory())))
         self.spend = guard.judge
         return paid.make_judge("gpt-6-luna", self.spend, transport=provider.transport())
@@ -1301,6 +1302,53 @@ class PaidPassTests(unittest.TestCase):
         self.assertGreater(manifest["pass"]["judge"]["spent"], 0)
         self.assertIsNone(manifest["stopped"])
 
+    def test_the_judges_share_is_its_most_and_its_calls_wait_at_most_its_timeout(self):
+        timeouts = []
+        provider = FakeProvider()
+
+        def answer(request):
+            timeouts.append(request.extensions["timeout"]["read"])
+            return provider(request)
+        result = self.score_paid(transport=httpx.MockTransport(answer))
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertAlmostEqual(manifest["pass"]["judge"]["share"], 0.0352)  # 4 calls at most, $0.0088 each
+        self.assertTrue(timeouts)
+        self.assertEqual(set(timeouts), {240})
+
+    def test_a_pass_while_another_run_holds_the_archive_is_refused_and_calls_nothing(self):
+        from scripts.daily.checkout import Busy, archive_lock
+
+        with archive_lock(self.archive):
+            with self.assertRaisesRegex(Busy, "Another run is writing"):
+                self.score_paid()
+        self.assertEqual(self.asked, [])
+        self.assertFalse(self.out.exists())
+        self.score_paid()  # once it is released, the pass runs
+        self.assertTrue(self.asked)
+
+    def test_the_nights_run_one_after_another_in_order_on_one_thread(self):
+        import threading
+
+        from evals.briefing import run as running
+
+        events, real = [], running.make_briefing
+
+        def briefing(listing, **options):
+            events.append(("start", listing["day"], threading.get_ident()))
+            try:
+                return real(listing, **options)
+            finally:
+                events.append(("end", listing["day"], threading.get_ident()))
+        restraint = {"cutoff": "2026-06-17", "kinds": ["quiet"], "why": "Little.", "items": [], "quiet_test": "restraint"}
+        self.write_days([self.news, restraint], model="gpt-6-luna")
+        approve("development", "Karim", folder=self.days)
+        with unittest.mock.patch.object(running, "make_briefing", briefing):
+            self.score_paid()
+        self.assertEqual([kind for kind, *_ in events], ["start", "end"] * (len(events) // 2))
+        self.assertEqual([day for kind, day, _ in events if kind == "start"],
+                         ["2026-06-16", "2026-06-16", "2026-06-17", "2026-06-17"])
+        self.assertEqual({thread for *_, thread in events}, {threading.get_ident()})
+
     def test_the_versions_replies_report_are_saved_and_a_change_stops_the_pass_after_its_run(self):
         restraint = {"cutoff": "2026-06-17", "kinds": ["quiet"], "why": "Little.", "items": [], "quiet_test": "restraint"}
         self.write_days([self.news, restraint], model="gpt-6-luna")
@@ -1380,7 +1428,10 @@ class PaidCommandTests(unittest.TestCase):
             self.assertIn("Nights: at most $0.20 (2 nights at $0.10;", printed)
             self.assertIn("Judge (gpt-6-luna): at most $0.04 (4 calls at most, if every run leaves finished items, each at "
                           "most $0.0088", printed)
-            self.assertIn("At most $0.24 in all; recommended --most $0.25", printed)
+            self.assertIn("At most $0.24 in all.", printed)
+            self.assertIn("A lower --most is allowed, down to $0.14 (one night and the judge's most)", printed)
+            self.assertIn("stops before any night that could take it past the cap", printed)
+            self.assertNotIn("recommended", printed)
             self.assertIn("Nothing was called", printed)
         code, printed = self.run_main("development", "--most", "1", "--yes")
         self.assertEqual(code, 2)
@@ -1390,9 +1441,9 @@ class PaidCommandTests(unittest.TestCase):
         self.paid.assert_not_called()
 
     def test_a_cap_below_the_nights_maximum_or_a_judge_without_a_price_is_refused(self):
-        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.19", "--yes")
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.13", "--yes")
         self.assertEqual(code, 2)
-        self.assertIn("below the nights' maximum ($0.20)", printed)
+        self.assertIn("below one night and the judge's most ($0.14)", printed)
         for most in ("nan", "inf", "-1"):
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 self.run_main("development", "--judge-model", "gpt-6-luna", "--most", most, "--yes")
@@ -1401,16 +1452,24 @@ class PaidCommandTests(unittest.TestCase):
         self.assertIn("No price for no-such-model", printed)
         self.paid.assert_not_called()
 
-    def test_a_cap_below_the_nights_and_the_judges_most_runs_with_a_warning(self):
+    def test_a_cap_below_the_total_but_above_one_night_and_the_judge_runs(self):
         result = self.root / "results/development-x"
         result.mkdir(parents=True)
         (result / "report.md").write_text("# The report")
         self.paid.return_value = result
-        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.21", "--yes")
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.15", "--yes")
         self.assertEqual(code, 0)
-        self.assertIn("Warning: --most $0.21 is below", printed)
-        self.assertIn("the judge may stop the pass", printed)
-        self.assertEqual(self.paid.call_args.kwargs["most"], 0.21)
+        self.assertIn("--most $0.15 is below the most the pass could spend ($0.24)", printed)
+        self.assertIn("stops before any night that could take it past", printed)
+        self.assertEqual(self.paid.call_args.kwargs["most"], 0.15)
+
+    def test_a_pass_while_the_archive_is_held_is_refused_and_calls_nothing(self):
+        from scripts.daily.checkout import Busy
+
+        self.paid.side_effect = Busy("Another run is writing the archive; try again once it ends.")
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "1", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn("Not run: Another run is writing the archive", printed)
 
     def test_the_refusals_still_stop_a_paid_run(self):
         quiet = {"cutoff": "2026-06-18", "kinds": ["quiet"], "why": "Nothing.", "items": [], "quiet_test": "empty"}
