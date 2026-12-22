@@ -9,6 +9,7 @@ import chromadb
 from langchain_core.messages import HumanMessage
 
 from scripts.gateway import openai_endpoint
+from scripts.indexing.chroma_store import readable
 from scripts.indexing.embeddings import article_embedder
 from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.corpus import latest_reference_months
@@ -45,9 +46,10 @@ def retry_prompt(question, hint=None, detail=None):
 
 
 def local_collection(index=None):
-    """Open an index's Chroma collection (the full index's by default)."""
+    """Open an index's Chroma collection (the full index's by default), without letting Chroma write to it
+    (chroma_store.readable): the served index is a checked bundle."""
     index = index or FULL
-    chroma = chromadb.PersistentClient(path=str(index.chroma))
+    chroma = chromadb.PersistentClient(path=str(readable(index.chroma, index.collection)))
     return chroma.get_collection(index.collection, embedding_function=article_embedder())
 
 
