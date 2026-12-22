@@ -21,7 +21,8 @@ FAKE_CURL = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n[ -e "$FAKE
 class SeriesScriptTests(unittest.TestCase):
     def test_the_off_switch_runs_beside_the_site_and_stops_or_restarts_nothing(self):
         for given, command in ((["off", "RNGWHHD"], "series off RNGWHHD"),
-                               (["headlines", "off", "carbon"], "headlines off carbon")):
+                               (["headlines", "off", "carbon"], "headlines off carbon"),
+                               (["news-meter", "on"], "news-meter on")):
             with self.subTest(command=command):
                 self.check(given, command)
 

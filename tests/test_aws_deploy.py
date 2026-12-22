@@ -211,6 +211,52 @@ class DeployTests(SiteTest):
         self.assertEqual(self.log(), [])
         self.assertEqual(self.parameter("image-tag"), served)
 
+    def write(self, *paths):
+        for path in paths:
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            with (self.repo / path).open("a") as file:
+                file.write("changed\n")
+
+    PAGE_TESTS = ("web/src/App.test.tsx", "web/src/replay/replay.test.ts", "web/src/test-setup.ts",
+                  "web/e2e/smoke.spec.ts", "web/playwright.config.ts")
+
+    def test_a_merge_that_changes_only_the_pages_tests_does_not_restart_the_site(self):
+        served = self.parameter("image-tag")
+        self.write(*self.PAGE_TESTS)
+        self.commit("page tests")
+        result = self.site("deploy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log(), [])
+        self.assertEqual(self.parameter("image-tag"), served)
+
+    def test_anything_else_the_site_is_built_from_is_deployed_with_or_without_page_tests(self):
+        for path in ("web/src/App.tsx", "web/src/forecast/fixtures/RWTC.json", "web/src/testing.ts", "web/index.html",
+                     "web/package-lock.json", "web/tsconfig.json", "web/vite.config.ts", "deploy/Caddyfile",
+                     "deploy/aws/server/start.sh", "scripts/a.test.ts", "sources.json"):
+            for tests in ((), self.PAGE_TESTS):
+                with self.subTest(path=path, tests=bool(tests)):
+                    self.write(path, *tests)
+                    self.commit("change")
+                    result = self.site("deploy")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(self.parameter("image-tag"), self.head())
+
+    def test_a_page_test_merged_after_a_change_that_was_never_deployed_deploys_both(self):
+        self.change_the_app()
+        self.write("web/src/App.test.tsx")
+        self.commit("page test")
+        self.assertEqual(self.site("deploy").returncode, 0)
+        self.assertEqual(self.parameter("image-tag"), self.head())
+
+    def test_a_page_file_renamed_to_a_test_is_deployed(self):
+        self.write("web/src/Old.tsx")
+        self.commit("page")
+        self.assertEqual(self.site("deploy").returncode, 0)
+        self.git("mv", "web/src/Old.tsx", "web/src/Old.test.tsx")
+        self.commit("rename")
+        self.assertEqual(self.site("deploy").returncode, 0)
+        self.assertEqual(self.parameter("image-tag"), self.head())
+
 
 class SecretsTests(SiteTest):
     """`site.sh secrets`: the provider keys come from .env, the dashboard password is typed (hidden)."""
@@ -252,6 +298,21 @@ class ExplanationsSwitchTests(SiteTest):
                 result = self.site(command)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.parameter("daily-explanations"), value)
+
+
+class NewsAttentionSwitchTests(SiteTest):
+    """`site.sh news-on` and `news-off`: the parameter the nightly run reads for the weekly news history, and the
+    meter's own decision on the server, which every publish reads."""
+
+    def test_the_switch_stores_on_or_off_for_the_next_run_and_sets_the_meter_at_once(self):
+        for command, value in (("news-on", "on"), ("news-off", "off"), ("news-on", "on")):
+            with self.subTest(command=command, value=value):
+                sent_before = len(self.log())
+                result = self.site(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.parameter("daily-news-attention"), value)
+                (sent,) = self.log()[sent_before:]
+                self.assertIn(f"bash /opt/rag/server/series.sh news-meter {value}", sent)
 
 
 class SeriesTests(SiteTest):
@@ -299,6 +360,14 @@ class SiteFilesTests(unittest.TestCase):
         uncovered = [source for source in copied
                      if not any(source.rstrip("/") == f or source.startswith(f.rstrip("/") + "/") for f in site_files)]
         self.assertEqual(uncovered, [])
+
+    def test_no_page_file_imports_what_a_deploy_ignores(self):
+        # Were a page file to import a test's code, a change to it would reach visitors only with the next deploy.
+        ignored = re.compile(r"""["'][^"'\n]*(\.test(\.tsx?)?|/test-setup(\.ts)?|/e2e/[^"'\n]*|/playwright\.config(\.ts)?)["']""")
+        pages = [path for path in (ROOT / "web" / "src").rglob("*.ts*")
+                 if not re.search(r"\.test\.tsx?$", path.name) and path.name != "test-setup.ts"]
+        self.assertTrue(pages)
+        self.assertEqual([str(path) for path in (*pages, ROOT / "web" / "index.html") if ignored.search(path.read_text())], [])
 
 
 class BundleTests(SiteTest):

@@ -19,7 +19,7 @@ from scripts.daily import news
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import open_catalog
 
-from .what_is_new import what_is_new
+from .what_is_new import briefing_failed, what_is_new
 
 NIGHTS = "nights"
 # Picking, research and writing make paid calls, so the nightly run makes none of them until the briefing's own spend
@@ -59,7 +59,9 @@ def brief(index, archive, store, *, records, served, day, version, cutoff, regis
     if served:
         with closing(open_corpus(served)) as db:
             before = news.snapshots(db)
-    previous = last_briefing(store, {record["version"] for record in records if record.get("version")})
+    # A night whose briefing failed saved its list but briefed nothing, so the one before it counts (briefing_failed).
+    previous = last_briefing(store, {record["version"] for record in records
+                                     if record.get("version") and not briefing_failed(record)})
     with closing(open_corpus(archive)) as db:
         listing = what_is_new(db, shown=shown, served=before, records=records, previous=previous, day=day,
                               cutoff=cutoff, registry=registry, perms=perms, cards=cards)

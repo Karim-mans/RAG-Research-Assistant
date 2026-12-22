@@ -26,6 +26,7 @@ import chromadb
 from dotenv import load_dotenv
 
 from scripts.headlines import strip
+from scripts.news_attention import meter
 from scripts.ingestion.storage import ROOT
 from scripts.sources.permissions import permissions, switch as switch_series
 from scripts.sources.registry import REGISTRY
@@ -61,12 +62,14 @@ def main(argv=None):
     headlines = actions.add_parser("headlines", help="Show or take down another outlet's headlines")
     headlines.add_argument("state", choices=("off", "on", "status"))
     headlines.add_argument("ids", nargs="*", metavar="ID", help="Outlet IDs, as `headlines status` lists them")
-    for action in (install, switch, rollback, status, prune, to_public, series, headlines):
+    news_meter = actions.add_parser("news-meter", help="Show or take down the Oil and Gas pages' news meter")
+    news_meter.add_argument("state", choices=("off", "on", "status"))
+    for action in (install, switch, rollback, status, prune, to_public, series, headlines, news_meter):
         action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
-    for action in (install, switch, rollback, to_public, series, headlines):
+    for action in (install, switch, rollback, to_public, series, headlines, news_meter):
         action.add_argument("--public", type=Path,
                             help="Folder the web server hands out (default: RAG_API_PUBLIC_DIR)")
-    for action in (pack, install, switch, rollback, to_public, series, headlines):
+    for action in (pack, install, switch, rollback, to_public, series, headlines, news_meter):
         action.add_argument("--registry", type=Path, default=REGISTRY,
                             help="Source registry marking the publishers that may be served (default: sources.json)")
     args = parser.parse_args(argv)
@@ -80,6 +83,9 @@ def main(argv=None):
         return
     if args.action == "headlines":
         change_headlines(parser, args, public)
+        return
+    if args.action == "news-meter":
+        change_news_meter(parser, args, public)
         return
     if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
         parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")
@@ -144,6 +150,24 @@ def change_headlines(parser, args, public):
     on = strip.switched_on(args.root)
     for each in outlets.values():
         print(f"{each.id:<22}{'on' if each.id in on else 'off':<13}{each.outlet}")
+
+
+def change_news_meter(parser, args, public):
+    """The meter's half of `site.sh news-on` and `news-off`, which also set what the nightly run reads."""
+    if args.state != "status":
+        if not public:
+            parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
+        try:
+            with publish_lock(args.root):
+                try:
+                    meter.switch(args.root, on=args.state == "on", now=datetime.now(UTC).isoformat(timespec="seconds"))
+                    meter.publish(args.root, public, registry=args.registry)
+                except OSError:
+                    meter.withdraw(public)
+                    raise
+        except OSError as error:
+            parser.exit(1, f"Not finished, so the meter may still be shown or still be missing. Run this again. {error}\n")
+    print(f"The news meter is {'on' if meter.switched_on(args.root) else 'off'}.")
 
 
 def change_series(parser, args, public):
