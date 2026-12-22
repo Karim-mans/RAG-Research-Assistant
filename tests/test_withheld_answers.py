@@ -1,11 +1,14 @@
 """What visitors and other sites' assistants can open while a data series is off, through the API and the MCP server:
 no saved, streamed, shared or example answer that was given text of EIA's reports, and no search or reading of it."""
 
+import copy
 from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -17,9 +20,12 @@ from mcp import Client
 from pydantic import Field
 
 from api.answer import may_show
+from api.events import EventStore
+from api.limits import utc_today
 from api.mcp import archive_reading, archive_search, mcp_server, publisher_list
 from api.progress import StopWhenTakenOff
 from api.store import RunStore
+from scripts.monitoring import ModelCalls, ModelUsage
 from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.investigator_agent.utils.tools import TOOLS
@@ -296,6 +302,76 @@ class FeedbackTests(SwitchableApi):
         self.assertEqual(read_events(text)[-1][1], {"status": "finished", "outcome": "retry_failed"})
 
 
+class PricedInvestigator(FakeInvestigator):
+    """The scripted model under the answer model's name, so its calls have a price; past its script it fails."""
+
+    @property
+    def _identifying_params(self):
+        return {"model": "gpt-6-luna"}
+
+    def _generate(self, messages, *args, **kwargs):
+        if len(self.prompts) == len(self.responses):
+            raise ConnectionError("The provider is down.")
+        return super()._generate(messages, *args, **kwargs)
+
+
+def priced(message):
+    """A reply that reports 1,000,000 tokens in and 200,000 out: $0.20 at gpt-6-luna's prices."""
+    message.usage_metadata = {"input_tokens": 1_000_000, "output_tokens": 200_000, "total_tokens": 1_200_000}
+    return message
+
+
+class FeedbackSpendTests(SwitchableApi):
+    """What a piece of feedback costs counts towards the day's spend: the real investigator on a scripted model, and
+    the retry's own calls."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.dict(os.environ, {"RAG_LIVE_RUN_DIR": self.enterContext(TemporaryDirectory())}))
+
+    def spent_on(self, retry, *replies):
+        """The day's spend once one free answer's feedback has ended; `retry` answers or raises the second question."""
+        model = PricedInvestigator(responses=[priced(reply) for reply in replies], prompts=[])
+        agent = create_agent(model=model, tools=TOOLS, response_format=ToolStrategy(Diagnosis))
+        client, (ask_id,) = self.answered(without_eia())
+        first = FakeAssistant.__call__
+        store = EventStore(self.folder / "events.sqlite3")
+        with patch("api.app.investigator", agent), patch("scripts.rag_assistant.graph.logger"), patch("api.app.logger"), \
+                patch.object(FakeAssistant, "__call__",
+                             lambda fake, question, **options: retry() if options.get("hint")
+                             else first(fake, question, **options)):
+            reply = client.post(f"/api/runs/{ask_id}/feedback", json={"reason": "It missed the cap."})
+            client.get(f"/api/feedback/{reply.json()['id']}/events")
+            for _ in range(200):  # the event is written just after the outcome the page waits for
+                with sqlite3.connect(store.path) as db:
+                    if db.execute("SELECT count(*) FROM feedback").fetchone()[0]:
+                        break
+                time.sleep(0.01)
+        return store.spent(utc_today())
+
+    def paid(self):
+        return {"model_call_log": [{"model": "gpt-6-luna", "seconds": 1, "input_tokens": 0, "output_tokens": 0,
+                                    "cached_tokens": None, "cost_usd": 0.5}],
+                "service_call_log": [{"kind": "rerank", "model": "rerank", "cost_usd": 0.25, "cost_source": "estimate"}]}
+
+    def test_the_investigators_calls_and_the_retrys_count_each_once(self):
+        look = call("browse_catalog", publisher="ofgem")
+        retry = replace(without_eia("run-retry"), **self.paid())
+        self.assertAlmostEqual(self.spent_on(lambda: retry, look, copy.deepcopy(DIAGNOSIS)), 0.2 + 0.2 + 0.75)
+
+    def test_a_retry_that_fails_counts_what_it_spent(self):
+        def fails():
+            error = RuntimeError("timed out")
+            error.usage = ModelUsage(calls=self.paid()["model_call_log"], service_calls=self.paid()["service_call_log"])
+            raise error
+
+        self.assertAlmostEqual(self.spent_on(fails, copy.deepcopy(DIAGNOSIS)), 0.2 + 0.75)
+
+    def test_an_investigation_that_fails_counts_what_it_spent(self):
+        spent = self.spent_on(lambda: self.fail("no retry"), call("browse_catalog", publisher="ofgem"))
+        self.assertAlmostEqual(spent, 0.2)
+
+
 class InvestigatorTests(OfflineCase):
     """The real investigator agent and its lookups, on a scripted model."""
 
@@ -308,6 +384,7 @@ class InvestigatorTests(OfflineCase):
     def investigate(self, *replies, index=None, withheld=frozenset):
         self.model = FakeInvestigator(responses=list(replies), prompts=[])
         agent = create_agent(model=self.model, tools=TOOLS, response_format=ToolStrategy(Diagnosis))
+        agent = agent.with_config(callbacks=[ModelCalls([])])  # as the API counts its calls
         reading = WithheldText(withheld, steady=True)
         graph = pipeline(Mock(), agent, (index or self.index).without(reading.publishers), runs=self.store, limits={},
                          ask=Mock(return_value=without_eia("run-retry")))

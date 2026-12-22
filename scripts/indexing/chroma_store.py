@@ -19,13 +19,16 @@ else raises LayoutChanged, and callers then do what they did before, through Chr
 Nothing here writes to the store. Nothing may write to it meanwhile; the daily run holds the archive's writer lock.
 """
 
+from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
 import pickle
+import shutil
 import sqlite3
 import struct
+from tempfile import TemporaryDirectory
 
 import chromadb
 import numpy as np
@@ -332,3 +335,118 @@ class Vectors:
     def order(self, ids):
         """These IDs in the order their vectors lie in the file, so reading them goes forward through it."""
         return sorted(ids, key=lambda key: self.rows.get(key, -1))
+
+
+# Reading a store must not write to it. Chroma does in one case: a collection whose vector index holds no flushed
+# vectors yet (its header counts none, or it has no files) while the log holds some has that index written out when
+# a read applies the log to it, unused space included, and that space holds whatever the process's memory held there.
+# A store that is a bundle, or is copied into one, would then carry the reading process's memory. Only the collection
+# being read is written: another collection of the same store is left alone. Such a collection has fewer vectors than
+# Chroma's sync threshold (1,000), so its store is read from a private copy holding the database and that collection's
+# vector files alone; a collection whose vectors are flushed is read in place, where reading changes only Chroma's
+# lock row in the database.
+COPY_LIMIT = 256 * 2**20  # the largest private copy readable makes; a store needing a larger one is refused
+_COPIES = {}  # (store, collection, its database's size and time) -> private copy, removed when the process exits
+
+
+class CopyTooLarge(RuntimeError):
+    """Reading a collection in place would rewrite its files, and a private copy would be larger than COPY_LIMIT."""
+
+
+def rewrites_on_read(directory, collection) -> bool:
+    """Whether reading this collection of a store through Chroma would rewrite its vector index's files. True when it
+    cannot tell; False when the store or the collection does not exist (Chroma would make or refuse it)."""
+    directory = Path(directory)
+    path = directory / DATABASE
+    if not path.is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            found = db.execute("SELECT id FROM collections WHERE name = ?", (collection,)).fetchone()
+            if found is None:
+                return False
+            segments = [row[0] for row in db.execute(
+                "SELECT id FROM segments WHERE type = ? AND collection = ?", (VECTOR_SEGMENT, found[0]))]
+            if all(_flushed(directory / segment) for segment in segments):
+                return False
+            logged = db.execute("SELECT 1 FROM embeddings_queue WHERE topic LIKE ? LIMIT 1",
+                                (f"%/{found[0]}",)).fetchone()
+            return logged is not None
+    except (sqlite3.Error, OSError, struct.error):
+        return True
+
+
+def _flushed(folder):
+    """Whether a vector index's files hold at least one vector."""
+    header = folder / "header.bin"
+    if not header.is_file():
+        return False
+    _, _, _, count = struct.unpack("<IQQQ", header.read_bytes()[:28])
+    return count > 0
+
+
+def _vector_folders(directory, collection):
+    """The folders of this collection's vector segments, or every folder in the store when its database can't say."""
+    try:
+        path = Path(directory) / DATABASE
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return [Path(directory) / row[0] for row in db.execute(
+                "SELECT s.id FROM segments s JOIN collections c ON c.id = s.collection "
+                "WHERE s.type = ? AND c.name = ?", (VECTOR_SEGMENT, collection))]
+    except (sqlite3.Error, OSError):
+        return [folder for folder in Path(directory).iterdir() if folder.is_dir()]
+
+
+def _size(path):
+    path = Path(path)
+    if path.is_file():
+        return path.stat().st_size
+    return sum(file.stat().st_size for file in path.rglob("*") if file.is_file()) if path.is_dir() else 0
+
+
+def readable(directory, collection) -> Path:
+    """The directory to open a store from with Chroma to read one collection: the store itself, or a private copy if
+    reading that collection in place would rewrite its files (rewrites_on_read). The copy holds the database and that
+    collection's vector files only, lasts until the process ends, and is refused (CopyTooLarge) past COPY_LIMIT."""
+    directory = Path(directory)
+    if not rewrites_on_read(directory, collection):
+        return directory
+    database = directory / DATABASE
+    stat = database.stat()
+    key = (directory.resolve(), collection, stat.st_size, stat.st_mtime_ns)
+    if key not in _COPIES:  # one copy per state of the store, however often a process opens it
+        folders = [folder for folder in _vector_folders(directory, collection) if folder.is_dir()]
+        size = stat.st_size + sum(_size(folder) for folder in folders)
+        if size > COPY_LIMIT:
+            raise CopyTooLarge(
+                f"Reading collection {collection!r} of {directory} in place would let Chroma rewrite its vector files "
+                f"from this process's memory, and a private copy would take {size:,} bytes, more than the "
+                f"{COPY_LIMIT:,} allowed. Its vector index holds no flushed vectors: rebuild it or flush it first.")
+        copy = TemporaryDirectory(prefix="chroma-read-")
+        target = Path(copy.name) / directory.name
+        target.mkdir()
+        shutil.copy2(database, target / DATABASE)
+        for folder in folders:
+            shutil.copytree(folder, target / folder.name)
+        _COPIES[key] = copy
+    return Path(_COPIES[key].name) / directory.name
+
+
+def zero_unused(folder):
+    """Overwrite with zeros the space a copied vector index holds beyond its vectors, which Chroma may have filled
+    from a process's memory: past the counted elements in data_level0.bin and past their lengths in length.bin."""
+    header = folder / "header.bin"
+    if not header.is_file():
+        return
+    _, _, _, count, size = struct.unpack("<IQQQQ", header.read_bytes()[:36])
+    for name, used in (("data_level0.bin", count * size), ("length.bin", 4 * count)):
+        path = folder / name
+        if not path.is_file() or path.stat().st_size <= used:
+            continue
+        with open(path, "r+b") as file:
+            file.seek(used)
+            remaining = path.stat().st_size - used
+            while remaining:
+                chunk = min(remaining, 1 << 20)
+                file.write(bytes(chunk))
+                remaining -= chunk
