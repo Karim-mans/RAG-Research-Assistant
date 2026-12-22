@@ -32,7 +32,16 @@ const reached = () => within(screen.getByRole("list", { name: "Steps so far" }))
 // The page writes its address in an effect, which can run a moment after a load-driven render is on the screen.
 const address = () => Object.fromEntries(new URLSearchParams(location.search));
 
-beforeEach(() => history.replaceState(null, "", "/replay"));
+const investigations = (answer: object) => vi.stubGlobal("fetch", async (url: string) =>
+  url === "/api/investigations" ? Response.json(answer) : new Response(null, { status: 404 }));
+
+// The page asks the API whether investigations can start. Every test answers it here, at once: left to the network, the
+// answer came at a moment of its own and updated the page outside the test's control, once even after a fake clock was
+// installed, so that Play did not move on.
+beforeEach(() => {
+  history.replaceState(null, "", "/replay");
+  investigations({ available: true });
+});
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 test("opens on Brent for October 2026 at its first step", async () => {
@@ -244,9 +253,6 @@ test("play goes one step at a time, pauses, and stops at the last step without r
   act(() => vi.advanceTimersByTime(60_000));
   expect(reached()).toHaveLength(2);
 });
-
-const investigations = (answer: object) => vi.stubGlobal("fetch", async (url: string) =>
-  url === "/api/investigations" ? Response.json(answer) : new Response(null, { status: 404 }));
 
 test("each step opens the Explorer at its edition, and a revision from the step before its investigation", async () => {
   investigations({ available: true });
