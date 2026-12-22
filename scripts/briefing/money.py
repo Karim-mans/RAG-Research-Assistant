@@ -22,11 +22,11 @@ question is planned at the most a Research Assistant answer can cost,
 counting its possible fifth search; one that no longer fits in what is left of research's share is skipped and named
 in the picking record's `skipped_for_money`.
 
-Inside a step, real clients reserve each call before sending it and settle it afterwards, the same `reserve` and
-`settle` the prepared explanations' metered clients call (scripts/daily/explanations.py: metered_client,
-MeteredCollection; reranks go through briefing_reranker below, one request per search), so a step can never pass its
-own plan. A step whose calls nobody metered keeps
-its planned most as its cost.
+Inside a step, the real models' clients (models.make_models) reserve each call before sending it and settle it
+afterwards, the same `reserve` and `settle` the prepared explanations' metered clients call
+(scripts/daily/explanations.py: metered_client, MeteredCollection; reranks go through briefing_reranker below, one
+request per search), so a step can never pass its own plan. A step whose calls nobody metered keeps its planned most
+as its cost.
 
 A step that ended keeps what it bought: the raw answer of a picking or writing call, the run ID of a question's
 research. The night run again reuses it when its inputs are the same (`key`), instead of paying again.
