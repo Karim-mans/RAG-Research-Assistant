@@ -34,7 +34,13 @@ test.each([
   await screen.findAllByRole("group", { name: /edition, / });
   expect(screen.getAllByRole("group", { name: /edition, / }).map((chart) => chart.getAttribute("aria-label")))
     .toEqual(series.map((name) => `April 2026 edition, ${name}`));
-  expect(screen.getAllByRole("button", { name: /^March 2026: .*, history$/ })).toHaveLength(series.length);
+  // March is over, but only the prices have a real figure for it.
+  const prices = series.filter((name) => name.includes("spot price")).length;
+  expect(screen.queryAllByRole("button", { name: /^March 2026: .*, history$/ })).toHaveLength(prices);
+  expect(screen.queryAllByRole("button", { name: /^March 2026: .*, estimate$/ })).toHaveLength(series.length - prices);
+  expect(screen.getAllByRole("button", { name: /^January 2026: .*, history$/ })).toHaveLength(series.length);
+  expect(screen.queryAllByText(/^February 2026 and March 2026 are EIA’s own estimates, made before the real figures were out/))
+    .toHaveLength(series.length - prices);
   expect(screen.getAllByRole("button", { name: /^April 2026: .*, forecast$/ })).toHaveLength(series.length);
 });
 
@@ -85,7 +91,7 @@ test("weekly storage is labelled as the Lower 48, apart from the outlook's US to
   const storage = await screen.findByRole("region", { name: STORAGE });
   expect(within(storage).getByRole("img", { name: "Weekly values, Lower 48 states, 3 January 2025 to 3 April 2026" })).toBeInTheDocument();
   expect(within(storage).getAllByRole("listitem").map((mark) => mark.textContent))
-    .toEqual(["Weekly values, Lower 48 states", "Completed months, US total", "EIA’s monthly forecast, US total", "Forecast published"]);
+    .toEqual(["Weekly values, Lower 48 states", "Completed months, US total", "EIA’s estimate of past months", "EIA’s monthly forecast, US total", "Forecast published"]);
   expect(storage).toHaveTextContent("Newest weekly value, Lower 48 states: 1,834 Bcf for 3 April 2026");
   expect(storage).toHaveTextContent("EIA’s weekly storage covers the Lower 48 states; the outlook’s end-of-month figure is the US total");
 });

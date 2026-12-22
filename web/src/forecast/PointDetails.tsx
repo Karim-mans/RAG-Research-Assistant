@@ -1,4 +1,4 @@
-import { dayName, monthName } from "../chart/model";
+import { dayName, kind, monthName } from "../chart/model";
 import { figure, outcomeDiffers } from "./display";
 import type { ForecastSeriesFile, Scored, SeriesEdition } from "./types";
 import type { Investigations } from "./investigations";
@@ -36,11 +36,10 @@ export function PointDetails({ file, format, month, focus, overlays, revealed, l
       {[focus, ...comparisons].map(edition => {
         const point = edition.values.find(v => v.period === month);
         if (!point) return null;
-        const history = edition.history_through && month <= edition.history_through;
         const error = revealed && file.errors.find(e => e.edition === edition.edition && e.period === month);
         return (
           <div key={edition.edition} className="point-source">
-            <h3>{monthName(edition.edition)} edition · {history ? "history" : "forecast"}</h3>
+            <h3>{monthName(edition.edition)} edition · {kind({ id: edition.edition, lastHistory: edition.history_through }, month)}</h3>
             <p>{format(point.value)} · released {dayName(edition.released_on)}</p>
             <Workbook edition={edition} cell={point.cell} value={point.value} />
             {edition === focus && change && previous && prior && (

@@ -3,8 +3,9 @@
 // daily prices and weekly storage have files of their own, and the page works without them.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
+import { EstimateNote } from "../chart/EstimateNote";
 import { ForecastChart } from "../chart/ForecastChart";
-import { dayName, monthName } from "../chart/model";
+import { dayName, estimates, monthName } from "../chart/model";
 import { AccuracyPanel } from "../forecast/AccuracyPanel";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
@@ -15,6 +16,7 @@ import { News } from "../news/News";
 import { usePublication, type Load } from "../publication";
 import { replayLink } from "../replay/replay";
 import { Headlines } from "./Headlines";
+import { NewsMeter } from "./NewsMeter";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 
@@ -81,6 +83,7 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
         {shown.map((series) => <SeriesChart key={series.file.series.id} {...series} />)}
         {off.map((label) => <p key={label} role="status">{notShown(label)}</p>)}
         {shown.length + off.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
+        <NewsMeter series={topic.series} />
       </>}
       news={<News topic={topic.news} />}
       accuracy={shown.map(({ file }) => <SeriesAccuracy key={file.series.id} file={file} />)}
@@ -99,6 +102,9 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
   const to = edition.values[edition.values.length - 1].period.slice(0, 4);
   const heading = `chart-${id}`;
   const replay = replayLink(file);
+  const drawn = asChartEdition(edition);
+  const range = { from: `${from}-01`, through: `${to}-12` };
+  const estimated = estimates(drawn).some((p) => p.month >= range.from);
   const daily = monthlyOnly ? null : recent;
   const scope = daily ? OBSERVATION_SCOPE[id] : undefined;
   const covering = scope ? `, ${scope.label}` : "";
@@ -115,7 +121,7 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
         </label>
       )}
       <ForecastChart
-        editions={[asChartEdition(edition)]}
+        editions={[drawn]}
         focus={0}
         overlays={[]}
         showOutcome={false}
@@ -127,12 +133,13 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
         onSelect={setPoint}
         format={format}
         axis={axis}
-        range={{ from: `${from}-01`, through: `${to}-12` }}
+        range={range}
       />
-      <ChartKey marks={[...(daily ? ["daily" as const] : []), "history", "forecast", "edition-marker"]} names={{
+      <ChartKey marks={[...(daily ? ["daily" as const] : []), "history", ...(estimated ? ["estimate" as const] : []), "forecast", "edition-marker"]} names={{
         daily: dailyName, history: `Completed months${scope ? ", US total" : ""}`,
         forecast: `EIA’s monthly forecast${scope ? ", US total" : ""}`, "edition-marker": "Forecast published",
       }} />
+      <EstimateNote edition={drawn} range={range} />
       {daily && newest && (
         <p className="credit">
           Newest {frequency} value{covering}: {format(newest.value)} for {dayName(newest.date)}

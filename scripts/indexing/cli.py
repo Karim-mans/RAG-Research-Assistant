@@ -87,8 +87,10 @@ def build_public(client, db_path, embedder=None, registry=REGISTRY):
     embedder = embedder or article_embedder()
     full = client.get_collection(COLLECTION, embedding_function=embedder)
     public = matching_collection(client, full, index.collection, embedder)
+    settings = client.get_settings()  # a store on disk is compared from its files, without loading vector indexes
+    store = Path(settings.persist_directory) if settings.is_persistent else None
     counts = build_public_index(corpus_path(db_path), full, public_corpus_path(db_path), index.keywords, public,
-                                index.publishers)
+                                index.publishers, store)
     print(f"Public index: kept {counts['kept']:,} passages, left out {counts['left_out']:,} "
           f"(publishers not marked public in sources.json). Collection {index.collection}, keywords {index.keywords.parent}. "
           f"Wrote {counts['vectors_written']:,} new or changed vectors and {counts['metadata_updated']:,} metadata changes.")

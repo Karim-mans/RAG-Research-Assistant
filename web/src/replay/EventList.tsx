@@ -2,7 +2,7 @@
 // sentence, and what the page can and cannot say about them. It is given only the events eventsAt kept for the step, so
 // nothing in it (a count, an option or an empty place) can tell of a later one.
 import { dayName } from "../chart/model";
-import { LEVEL_NAMES, LEVELS, VISIBILITIES, type ApprovedEvent, type ShownEvent, type Visibility } from "../datedEvents";
+import { LEVEL_NAMES, VISIBILITIES, type ApprovedEvent, type ShownEvent, type Visibility } from "../datedEvents";
 import { EventMark } from "./ReplayChart";
 
 /** A series' events, or why there are none to give. */
@@ -49,7 +49,6 @@ export function EventList({ status, shown, few, lookingBack, visibility, onChang
           ? "Looking back adds the events reported after this step, each marked with the day it was published."
           : "Only events reported in a copy that was public by this step’s release are shown."}
       </p>
-      <EventKey />
       {status !== "ready" ? <p>{NOT_READY[status]}</p>
         : shown.length ? <ul className="replay-event-list" aria-label="Events shown">{shown.map(each => <EventItem key={each.event.id} {...each} />)}</ul>
         : <p>{lookingBack ? "No dated event at the levels chosen." : "No dated event at the levels chosen had been reported by this step."}</p>}
@@ -68,37 +67,57 @@ export function EventList({ status, shown, few, lookingBack, visibility, onChang
   );
 }
 
-/** The three markers, by level: size and shape say it as well as colour. */
-function EventKey() {
-  return (
-    <ul className="event-key" aria-label="Event markers">
-      {LEVELS.map(level => (
-        <li key={level}><Mark importance={level} />{LEVEL_NAMES[level]}</li>
-      ))}
-    </ul>
-  );
-}
-
 function Mark({ importance, later = false }: { importance: ApprovedEvent["importance"]; later?: boolean }) {
   return <svg width={20} height={20} aria-hidden="true"><EventMark importance={importance} x={10} y={10} later={later} /></svg>;
 }
 
-function EventItem({ event, knownThen }: ShownEvent) {
+const EventName = ({ event, knownThen }: ShownEvent) => (
+  <span className="event-name">
+    <Mark importance={event.importance} later={!knownThen} />
+    <span><strong>{event.label}</strong>, {dayName(event.day)}. {LEVEL_NAMES[event.importance]}.</span>
+  </span>
+);
+
+/** Closed, an event is its name, its day and whether it was known; opened, EIA's sentence and where it stands. */
+function EventItem(each: ShownEvent) {
   return (
-    <li className={knownThen ? "event" : "event later"}>
-      <p className="event-name">
-        <Mark importance={event.importance} later={!knownThen} />
-        <span><strong>{event.label}</strong>, {dayName(event.day)}. {LEVEL_NAMES[event.importance]}.</span>
-      </p>
-      {!knownThen && <p className="event-later">{laterText(event)}</p>}
-      <p className={`event-availability ${event.availability}`}>{availabilityText(event)}</p>
+    <li className={each.knownThen ? "event" : "event later"}>
+      <details>
+        <summary>
+          <EventName {...each} />
+          {!each.knownThen && <span className="event-later">{laterText(each.event)}</span>}
+        </summary>
+        <EventSource event={each.event} />
+      </details>
+    </li>
+  );
+}
+
+/** The event whose marker was chosen, in full under the chart. */
+export function PickedEvent({ each, onClose }: { each: ShownEvent; onClose: () => void }) {
+  return (
+    <section className={each.knownThen ? "picked-event" : "picked-event event later"} aria-label="Chosen event">
+      <div role="status">
+        <EventName {...each} />
+        {!each.knownThen && <p className="event-later">{laterText(each.event)}</p>}
+      </div>
+      <EventSource event={each.event} />
+      <button type="button" onClick={onClose}>Close</button>
+    </section>
+  );
+}
+
+function EventSource({ event }: { event: ApprovedEvent }) {
+  return (
+    <>
       {event.quote ? <blockquote>“{event.quote}”</blockquote> : <p>The EIA’s sentence is not shown on this site at present.</p>}
       <p className="source">
         {event.title ?? event.publisher}, published {dayName(event.published_on)}.
         {!event.year_stated && " The sentence gives no year; it is read from the document’s date."}{" "}
         <a href={event.url}>Read it at the EIA</a>
       </p>
-    </li>
+      <p className={`event-availability ${event.availability}`}>{availabilityText(event)}</p>
+    </>
   );
 }
 

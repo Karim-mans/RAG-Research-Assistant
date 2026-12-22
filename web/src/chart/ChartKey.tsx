@@ -1,6 +1,7 @@
 // The legend under a chart: a short sample of each mark drawn, with its name (docs/design-system.md, Charts).
 const NAMES = {
   history: "History",
+  estimate: "EIA’s estimate of past months",
   forecast: "Forecast",
   earlier: "Earlier editions",
   outcome: "What happened",
