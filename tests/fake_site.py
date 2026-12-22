@@ -208,6 +208,19 @@ def add_switches(app, bundles, public):
         publish(bundles, public)
         nightly_status(bundles, public)
 
+    @app.post("/api/fake/briefings/night/{state}")
+    def briefing_night(state: str):
+        """How the last nightly run went for the briefing: updated, nothing_new, failed, held, or late."""
+        others = set(SECTIONS) - {"briefing"}
+        if state == "late":
+            three_days_ago = (datetime.now(UTC) - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            nightly_status(bundles, public, checked_at=three_days_ago)
+        else:
+            nightly_status(bundles, public, changed=others | ({"briefing"} if state == "updated" else set()),
+                           not_rebuilt={"briefing"} if state == "failed" else set(),
+                           held={"briefing"} if state == "held" else set())
+
+    # After the night's route: the first route that matches answers, and this one matches .../night/<state> too.
     @app.post("/api/fake/briefings/{change}/{day}")
     def briefing_change(change: str, day: str):
         """Correct, withdraw or restore an invented briefing as `python -m scripts.deploy briefings ...` does."""
@@ -228,18 +241,6 @@ def add_switches(app, bundles, public):
             corrections.withdraw(bundles, day, reason="It rested on a misread table.", at=at)
         else:
             corrections.restore(bundles, day, 1, at=at)
-
-    @app.post("/api/fake/briefings/night/{state}")
-    def briefing_night(state: str):
-        """How the last nightly run went for the briefing: updated, nothing_new, failed, held, or late."""
-        others = set(SECTIONS) - {"briefing"}
-        if state == "late":
-            three_days_ago = (datetime.now(UTC) - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            nightly_status(bundles, public, checked_at=three_days_ago)
-        else:
-            nightly_status(bundles, public, changed=others | ({"briefing"} if state == "updated" else set()),
-                           not_rebuilt={"briefing"} if state == "failed" else set(),
-                           held={"briefing"} if state == "held" else set())
 
     @app.post("/api/fake/forget")
     def forget():
