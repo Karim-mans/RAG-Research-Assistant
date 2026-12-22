@@ -100,7 +100,7 @@ OBSERVATION_VERSIONS_SQL = """CREATE TABLE IF NOT EXISTS observation_versions (
 def store_article(db, document, raw, *, retrieved_at=None, unrevised=()):
     """Save a snapshot unless it matches the latest one of its document; True if saved. Fields in `unrevised` are
     left out of that match (a collector's reading of them changed, not the publisher's page); a saved snapshot keeps
-    them all, and so does its content hash."""
+    them all, and so does its content hash. "metadata.NAME" names a metadata field."""
     evidence = {k: v for k, v in document.items() if k != "metadata"}
     digest = hashlib.sha256(json.dumps(evidence, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     metadata = document["metadata"].copy()
@@ -115,6 +115,8 @@ def store_article(db, document, raw, *, retrieved_at=None, unrevised=()):
         if latest:
             row_id, previous_hash, previous_json, previous_day = latest
             previous = json.loads(previous_json)
+            for name in (field.removeprefix("metadata.") for field in unrevised if field.startswith("metadata.")):
+                previous[name] = metadata.get(name)
             # Removing derived fields from a collector does not create a publisher revision. The raw page is not
             # compared: ONS and Fed pages carry a new script token on every request.
             if previous_hash != digest and metadata == previous:

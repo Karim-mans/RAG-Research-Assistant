@@ -98,7 +98,8 @@ from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
 # The server saves STEO and Ofgem workbooks and report text. The Mac adds PDF tables.
-# A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does: for the
+# A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does (Clean Energy
+# Wire at the newest article held, two months back at most: ingestion/cli.py, server_start): for the
 # Bank of England Database and EIA's data API that is one download per series, for the Commons Library a few feed pages.
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
@@ -240,6 +241,8 @@ class Steps:
                 continue
             self.checked_at = timestamp()
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
+            if run.not_collected:
+                self.added[source]["not_collected"] = run.not_collected
             if run.observations:
                 self.added[source]["observations"] = run.observations
         if not failed:

@@ -55,6 +55,23 @@ def paced(read, seconds):
     return wrapped
 
 
+def limited(read, requests, seconds):
+    """Stop a run that asks a publisher for more than it should ever need. Checked before each request, so the last
+    one may end after the time is up."""
+    started, count = time.monotonic(), 0
+
+    def wrapped(url):
+        nonlocal count
+        if count >= requests:
+            raise RuntimeError(f"Stopped after {count} requests, the most one run may make")
+        if time.monotonic() - started > seconds:
+            raise RuntimeError(f"Stopped after {seconds} seconds, the longest one run may take")
+        count += 1
+        return read(url)
+
+    return wrapped
+
+
 def source_entry(source):
     return next(record for record in registry_sources() if record["id"] == source)
 
@@ -159,6 +176,8 @@ class Collection:
     # The coverage start on an automatic resume, the oldest release to check for late attachments; None when the
     # window was asked for with --since, which stays bounded.
     reconcile_since: date | None = None
+    # The days a server run left out because they were too far back for one night ("DAY to DAY"), or None.
+    not_collected: str | None = None
 
     def includes(self, day, since=None):
         """Whether the day is in the window, or in one that starts at `since` instead."""

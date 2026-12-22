@@ -79,7 +79,8 @@ def main(args=None):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     # EIA's data API gives values, not documents, and its addresses carry the key.
     parser.add_argument("source", choices=[source for source in SOURCES if source != "eia_api"])
-    parser.add_argument("--since", type=date.fromisoformat, help="First publication date (default: the coverage start)")
+    parser.add_argument("--since", type=date.fromisoformat, help="First publication date (default: the coverage start, or two months ago "
+                             "for Clean Energy Wire)")
     parser.add_argument("--until", type=date.fromisoformat, default=date.today(), help="Last one (default: today)")
     parser.add_argument("--folder", type=Path, required=True, help="A new or empty folder for the throwaway archive")
     parser.add_argument("--beside", type=Path, default=ROOT / "data/eia.sqlite3",
