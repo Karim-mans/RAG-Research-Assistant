@@ -14,10 +14,23 @@ import { Featured } from "./Featured";
 import "../chart/chart.css";
 import "./home.css";
 
+/** How long the changes wait for the briefing, in milliseconds. */
+const BRIEFING_WAIT = 1000;
+
 export function HomePage() {
-  // The briefing leads the page, but its files arrive on their own. Until they have, the changes below are held (their
-  // files still load meanwhile), so a briefing that appears never pushes down what a visitor is already reading.
+  // The briefing leads the page, but its files arrive on their own. The changes are held for them a moment (their own
+  // files still load meanwhile). A briefing that comes once the changes show goes below them, so it never pushes down
+  // what a visitor is already reading.
   const briefing = useLatestBriefing();
+  const feed = useCards();
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), BRIEFING_WAIT);
+    return () => clearTimeout(timer);
+  }, []);
+  const held = briefing === null && !waited;
+  const [below, setBelow] = useState(false);
+  if (!below && briefing === null && waited && feed !== "loading") setBelow(true);
   return (
     <main className="ledger home">
       <header className="band">
@@ -27,11 +40,12 @@ export function HomePage() {
       </header>
       <div className="chart-page">
         <ForecastPages />
-        {briefing === null && <Status state="loading" label="the briefing and latest changes" />}
-        <BriefingBlock read={briefing} />
-        <div className="home-changes" hidden={briefing === null}>
-          <Changes />
+        {held && <Status state="loading" label="the briefing and latest changes" />}
+        {!below && <BriefingBlock read={briefing} />}
+        <div className="home-changes" hidden={held}>
+          <Changes feed={feed} />
         </div>
+        {below && <BriefingBlock read={briefing} />}
         <AskBox />
         <News />
       </div>
@@ -60,8 +74,7 @@ function ForecastPages() {
   );
 }
 
-function Changes() {
-  const feed = useCards();
+function Changes({ feed }: { feed: ReturnType<typeof useCards> }) {
   const investigations = useInvestigations();
   if (typeof feed === "string") return <Status state={feed} label="forecast changes" />;
   const { data } = feed;

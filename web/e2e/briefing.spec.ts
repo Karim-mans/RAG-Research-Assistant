@@ -1,13 +1,14 @@
 // Home with a published briefing (the fake site's invented ones, tests/fake_site.py): the briefing leads the page, and
 // its arrival must not push down what is already shown. Publishing is switched back off for the other specs.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const FAKE = "http://127.0.0.1:8000/api/fake/briefings/publishing/";
 
 test.beforeEach(async ({ request }) => { await request.post(FAKE + "on"); });
 test.afterEach(async ({ request }) => { await request.post(FAKE + "off"); });
 
-test("/ shows the briefing first and holds still while it loads", async ({ page }) => {
+/** Adds up how far the page's parts move while it loads, as a visitor sees it. */
+async function watchShift(page: Page) {
   await page.addInitScript(() => {
     const moved = window as unknown as { shift: number };
     moved.shift = 0;
@@ -15,11 +16,33 @@ test("/ shows the briefing first and holds still while it loads", async ({ page 
       moved.shift += (entry as unknown as { value: number }).value;
     })).observe({ type: "layout-shift", buffered: true });
   });
+  return () => page.evaluate(() => (window as unknown as { shift: number }).shift);
+}
+
+test("/ shows the briefing first and holds still while it loads", async ({ page }) => {
+  const shift = await watchShift(page);
   await page.goto("/");
   await page.waitForLoadState("networkidle");
   await expect(page.getByRole("region", { name: "Energy briefing" })).toBeVisible();
   await expect(page.locator(".move")).toHaveCount(3);
-  expect(await page.evaluate(() => (window as unknown as { shift: number }).shift)).toBeLessThan(0.1);
+  expect(await shift()).toBeLessThan(0.1);
+});
+
+test("/ shows the changes while the briefing's list is stalled, and holds still when it comes", async ({ page }) => {
+  const shift = await watchShift(page);
+  let answer = () => {};
+  const stalled = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/briefings/index.json", async (route) => { await stalled; await route.continue(); });
+  await page.goto("/");
+  await expect(page.locator(".move")).toHaveCount(3);
+  await expect(page.locator(".move").first()).toBeVisible();
+  await expect(page.getByText(/^Loading/)).toHaveCount(0);
+  answer();
+  const briefing = page.getByRole("region", { name: "Energy briefing" });
+  await expect(briefing).toBeVisible();
+  const top = async (part: Locator) => (await part.boundingBox())!.y;
+  expect(await top(briefing)).toBeGreaterThan(await top(page.locator(".move").last()));
+  expect(await shift()).toBeLessThan(0.1);
 });
 
 test("a corrected briefing shows its note and its first version, and a withdrawn one only the reason", async ({ page, request }) => {

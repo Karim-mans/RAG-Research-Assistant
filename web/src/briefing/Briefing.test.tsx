@@ -64,6 +64,31 @@ test("while none has been published, Home and the topic pages show no briefing, 
   expect(screen.getByRole("main").outerHTML).toBe(shown); // nothing tells a briefing kept back from a day without one
 });
 
+test.each([
+  ["an error", () => new Response(null, { status: 500 })],
+  ["no answer at all", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ["something that is not a list", () => new Response("<html>")],
+])("when the briefing list gives %s, Home and the topic pages say nothing of a briefing nobody may have published", async (_, answer) => {
+  const request = vi.fn(async (url: string) => url === "/api/briefings/index.json" ? answer() : new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", request);
+  for (const path of ["/", "/gas"]) {
+    const page = render(<Site path={path} />);
+    await screen.findByRole("heading", { level: 1 });
+    await listRead(request);
+    expect(screen.queryByRole("region", { name: /briefing/i })).toBeNull();
+    expect(screen.queryByText(/could not load the briefing/i)).toBeNull();
+    page.unmount();
+    request.mockClear();
+  }
+});
+
+test("a briefing that the list names but whose file fails is said to have failed", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url === "/api/briefings/index.json"
+    ? Response.json({ format: "briefings/1", briefings: LIST }) : new Response(null, { status: 500 })));
+  render(<LatestBriefing />);
+  expect(within(await briefingRegion()).getByText("Could not load the briefing. Please try again later.")).toBeInTheDocument();
+});
+
 test("Home shows the last briefing's items with their labels, day, sources, quotes and links, and says what wrote it", async () => {
   serve();
   render(<Site path="/" />);
