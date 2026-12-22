@@ -20,7 +20,7 @@ item it would have kept to failed calls fails, so an outage of the checking mode
 
 An amount (a number with its unit beside it) must be one of the support's amounts with the same unit, after "to" or
 "from" the same range word, after "by" no amount the support gives after "to" or "from", and with the same value or the support's value rounded half up to the decimals the
-sentence shows (never one at an exact half, where rounding rules disagree); cents and pence may give a dollar or pound
+sentence shows (never one at an exact half, where rounding rules disagree, and never to zero); cents and pence may give a dollar or pound
 amount. A dated day must be a dated day of the support, and a month with its year one of its months. Words with digits
 ("Q3", "CO2") and numbers in words ("doubled", "nine", "first quarter") must appear as written. Where unsure, code
 rejects: a true sentence it cannot match is repaired or dropped, and a wrong number is never let through for it.
@@ -310,7 +310,10 @@ def value(number):
 
 
 def rounds_to(given, shown):
-    """True when the support's value `given` is `shown` as written, or rounds half up to it, and is no exact half."""
+    """True when the support's value `given` is `shown` as written, or rounds half up to it, and is no exact half. A
+    value is never rounded to zero: "$0" or "0%" for $0.40 or 0.4% says there was nothing."""
+    if shown == 0 and given != 0:
+        return False
     places = Decimal(1).scaleb(shown.as_tuple().exponent)
     up, even = given.quantize(places, ROUND_HALF_UP), given.quantize(places, ROUND_HALF_EVEN)
     return up == even == shown

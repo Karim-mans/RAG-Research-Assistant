@@ -401,6 +401,14 @@ class CodeCheckTest(unittest.TestCase):
         self.assertEqual(checking.code_problems("Output rose tenfold, by a third of the total.",
                                                 checking.plain("Output rose tenfold, by a third of the total.")), [])
 
+    def test_a_value_is_never_rounded_to_nothing(self):
+        for support, sentence in (("The price was $0.40.", "The price was $0."), ("Growth was 0.4%.", "Growth was 0%."),
+                                  ("Growth was 0.04%.", "Growth was 0.0%.")):
+            with self.subTest(sentence):
+                self.assertNotEqual(checking.code_problems(sentence, checking.plain(support)), [])
+        self.assertEqual(checking.code_problems("Growth was 0%.", checking.plain("Growth was 0.0%.")), [])
+        self.assertEqual(checking.code_problems("Growth was 0.4%.", checking.plain("Growth was 0.43%.")), [])
+
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
         self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)
