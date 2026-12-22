@@ -14,7 +14,8 @@ Each item is checked in two steps, code first:
 A failing item is repaired once: one call that sees only the item's sentences, the claims and figures it was written
 from and the reasons it failed, and rewrites it. The repaired item is checked again by code and by the model, and
 dropped if it still fails. An item is never kept unchecked: one whose check or repair no longer fits in checking's
-share of the night's cap (money.py), or whose text the screening holds back, is dropped.
+share of the night's cap (money.py), whose check or repair call fails, or whose text the screening holds back, is
+dropped; the items checked before it stay.
 
 An amount (a number with its unit beside it) must be one of the support's amounts with the same unit, after "to" or
 "from" the same range word, and with the same value or the support's value rounded half up to the decimals the
@@ -361,20 +362,27 @@ def answered_verdicts(raw):
 
 def verdicts_of(raw, count):
     """One verdict per sentence, by number. A sentence with no readable verdict, or a verdict other than supported,
-    counts as not supported: nothing is kept on a verdict that was not given."""
+    counts as not supported: nothing is kept on a verdict that was not given. A sentence given more than one verdict is
+    supported only if every one says so."""
     try:
         answer = answered_verdicts(raw)
     except ValueError as error:
         return [{"verdict": NOT_SUPPORTED, "reason": f"the check's answer could not be read ({error})"}] * count
-    by_number = {each.get("number"): each for each in answer if isinstance(each, dict)}
+    by_number = {}
+    for each in answer:  # only a whole number names a sentence (True, "1" or [1] does not)
+        if isinstance(each, dict) and type(each.get("number")) is int:
+            by_number.setdefault(each["number"], []).append(each)
     verdicts = []
     for number in range(1, count + 1):
-        answered = by_number.get(number) or {}
-        verdict = answered.get("verdict")
-        reason = str(answered.get("reason") or "")
-        if verdict not in (SUPPORTED, NOT_SUPPORTED):
-            verdict, reason = NOT_SUPPORTED, f"no readable verdict for sentence {number}"
-        verdicts.append({"verdict": verdict, "reason": reason})
+        given = by_number.get(number, [])
+        said = {each.get("verdict") for each in given}
+        if not given or not said <= {SUPPORTED, NOT_SUPPORTED}:
+            verdicts.append({"verdict": NOT_SUPPORTED, "reason": f"no readable verdict for sentence {number}"})
+        elif NOT_SUPPORTED in said:  # one "not supported" stands, whatever else the answer says of the sentence
+            verdicts.append({"verdict": NOT_SUPPORTED, "reason": "; ".join(
+                str(each.get("reason") or "") for each in given if each.get("verdict") == NOT_SUPPORTED)})
+        else:
+            verdicts.append({"verdict": SUPPORTED, "reason": str(given[0].get("reason") or "")})
     return verdicts
 
 
@@ -461,6 +469,9 @@ def check_item(item, given, check_call, repair_call):
                 + "; ".join(second["reasons"])}
     except CapReached as error:  # a check or repair that no longer fits leaves the item unchecked, and so dropped
         return {**record, "outcome": "dropped", "reason": f"unchecked: {error}"}
+    except Exception as error:  # a provider's error loses this item only, not the items checked before it
+        return {**record, "outcome": "dropped",
+                "reason": f"unchecked: a check or repair call failed: {type(error).__name__}: {error}"}
 
 
 def check(items, received, check_call, repair_call, model):

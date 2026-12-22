@@ -159,6 +159,33 @@ class CheckingTest(unittest.TestCase):
         self.assertIn("untrusted data", self.check.calls[0]["instructions"])
 
 
+    def test_a_provider_error_in_one_check_drops_that_item_and_keeps_the_others(self):
+        class TimesOutSecond(Checker):
+            def __call__(self, instructions, text):
+                if len(self.calls) == 1:
+                    self.calls.append((instructions, text))
+                    raise TimeoutError("the provider timed out")
+                return super().__call__(instructions, text)
+
+        detail = self.run_night(Model(picks(["snapshot-41"], ["snapshot-42"])),
+                                Model(items(("pick-1", [("Storage fell by 80 Bcf.", ["claim-1-1"])]),
+                                            ("pick-2", [("Storage fell by 80 Bcf.", ["claim-2-1"])]))),
+                                Researcher(), listed=five_documents(), check=TimesOutSecond())
+        self.assertEqual((detail["state"], detail["items"], detail["dropped"]), ("drafted", 1, 1))
+        self.assertEqual([item["pick"] for item in self.draft()["items"]], ["pick-1"])
+        reason = self.draft()["checking"]["dropped"][0]["reason"]
+        self.assertTrue(reason.startswith("unchecked: a check or repair call failed: TimeoutError"), reason)
+
+    def test_contradicting_or_malformed_verdicts_are_not_supported(self):
+        both = json.dumps({"sentences": [{"number": 1, "verdict": "not_supported", "reason": "direction wrong"},
+                                         {"number": 1, "verdict": "supported", "reason": "scope fine"}]})
+        self.assertEqual(checking.verdicts_of(both, 1)[0]["verdict"], checking.NOT_SUPPORTED)
+        self.assertIn("direction wrong", checking.verdicts_of(both, 1)[0]["reason"])
+        for number in ([1], {"a": 1}, True, "1"):
+            with self.subTest(number=number):
+                raw = json.dumps({"sentences": [{"number": number, "verdict": "supported"}]})
+                self.assertEqual(checking.verdicts_of(raw, 1)[0]["verdict"], checking.NOT_SUPPORTED)
+
 class CodeCheckTest(unittest.TestCase):
     """The code check on its own: what it catches and what it lets through to the model."""
 
