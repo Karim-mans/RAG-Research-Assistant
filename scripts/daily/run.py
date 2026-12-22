@@ -17,8 +17,9 @@
    scripts.indexing` with --export-passages, --build-keywords, no action and --build-public. The export stops the
    run before anything is embedded if the corpus grew far more than a release explains (`growth.py`);
 9. check: the new public index holds no fewer passages than the served one, every served passage ID with the same
-   text, answers a fixed set of keyword-only sanity searches and holds no excluded publisher (`checks.py`), and its
-   vector search reaches a sample of its passages (`vector_search.py`);
+   text (after a restore of the archive only the texts are compared), answers a fixed set of keyword-only sanity
+   searches and holds no excluded publisher (`checks.py`), and its vector search reaches a sample of its passages
+   (`vector_search.py`);
 10. forecasts: stage the checked Explorer files, the daily public document list and the news list (`news.py`),
    under the same spend cap. If the Explorer files cannot be built (a workbook fails its checks, a search fails or
    the cap is reached), the served bundle's files are staged again instead, so the index still switches. The served
@@ -67,7 +68,7 @@ import chromadb
 import tiktoken
 
 from scripts.daily import documents, forecasts, news, sections
-from scripts.daily.checks import CheckFailed, check_index
+from scripts.daily.checks import RESTORED, CheckFailed, check_index
 from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_checkout, describe,
                                    is_stale, take_writer_lock, writer_lock)
 from scripts.daily.growth import check_growth
@@ -80,6 +81,7 @@ from scripts.headlines import feeds, strip
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
+from scripts.indexing.public import drop_collection
 from scripts.indexing.summaries import summarize_source
 from scripts.ingestion.cli import refresh
 from scripts.news_attention import collect as news_collect, history as news_history, meter as news_meter
@@ -302,6 +304,12 @@ class Steps:
         return {"embedded": added, "already_embedded": skipped}
 
     def public_index(self):
+        if (self.paths.bundle_root / RESTORED).exists():
+            # The passages served before the restore that are no longer in the archive would be deleted from the
+            # collection, but stay in its files, and the switch refuses to copy those. Its vectors are copied again
+            # from the full collection, so nothing is paid for.
+            self.close_chroma()
+            drop_collection(self.paths.chroma, self.built().collection)
         return build_public(self.chroma(), self.paths.archive, self.embedder, self.registry)
 
     def built(self):
@@ -315,7 +323,11 @@ class Steps:
         if bundle.status(self.paths.bundle_root)["current"]:
             served = bundle.served(self.paths.bundle_root)
         found = check_index(self.built(), served and served.corpus, registry=self.registry,
-                            searches=self.sanity_searches)
+                            searches=self.sanity_searches, restored=(self.paths.bundle_root / RESTORED).exists(),
+                            unread=[source for source, added in self.added.items() if "error" in added])
+        if gone := found.get("restored_archive", {}).get("gone"):
+            found["notice"] = (f"The archive was restored, and {gone:,} passages of the index served until now are not in "
+                               "the new one: their publishers have replaced or removed those texts since.")
         self.close_chroma()  # the check opens one index at a time
         bundle.check_vector_index(self.built())  # as the switch does, but before anything more is paid for
         found["vector_search"], problem = check_vector_search(self.built(), served, seed=self.version)
@@ -463,6 +475,7 @@ class Steps:
             bundle.stage(index, staging)
             # Image rollback must still be able to parse the original manifest schema.
             bundle.activate(root, staging, manifest, registry=self.registry, forecasts_sha256=self.forecasts_sha256)
+            (root / RESTORED).unlink(missing_ok=True)  # the served index is now one built from the restored archive
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         try:  # the new index is served now, so a failure here must not mark the run failed

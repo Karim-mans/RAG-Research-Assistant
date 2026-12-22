@@ -219,11 +219,7 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 - **EIA's weekly petroleum and gas storage reports are left out of the nightly run** until a dry run has checked their collector against the real pages and their first collection is approved ([what to run](ingestion.md#collect-eias-weekly-reports)). The Sources page already lists them, with no release yet.
 - **BLS is left out of the nightly run** (paused by Karim, 2026-12-15) until its first real collection is approved. Its collector reads the monthly price indexes again, from BLS's data API, but no release text ([why](ingestion.md#collect-us-consumer-prices)). `PAUSED_SOURCES` in `scripts/daily/run.py` lists it. The archive keeps the CPI releases it has.
 - **The UK energy department's announcements are left out too**, until their first collection is approved ([what it would take](ingestion.md#collect-uk-energy-department-announcements)). The Sources page already lists the department, with no release yet. Until then a search of it, by the Research Assistant or over MCP, says that the index holds nothing from it and names the publishers that can be searched.
-- **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. To bring an archive back (not during a run), put a day's copy in place on the server, then restart the site from the Mac with `deploy/aws/site.sh restart`:
-  ```bash
-  sudo bash -c 'set -a; . /opt/rag/site.env; aws s3 cp s3://$RAG_BUCKET/backups/2026-12-15/eia.sqlite3 /data/archive/.eia.restore && chown 1000:1000 /data/archive/.eia.restore && mv /data/archive/.eia.restore /data/archive/eia.sqlite3'
-  ```
-  The next nightly run rebuilds the corpus and indexes from it.
+- **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. [How to bring one back](#restoring-the-archive).
 - **Disk.** At its peak a run needs about 24 GB on the data disk (vector store about 6 GB, corpus and keyword index about 2.4 GB, 7 archive copies about 3 GB, 2 GB of swap, two installed index bundles and the run's new one), so the disk is 40 GB (Karim, 2026-12-15: about $1.60 a month more than 20 GB).
 - **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before. If the run is killed before it can do that, the next start does it (`deploy/aws/server/record-bundle.sh`).
 
@@ -255,6 +251,34 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
    deploy/aws/site.sh daily-on
    ```
    A replaced server does not keep this switch: run `daily-on` again on it (the morning check emails you until you do).
+
+### Restoring the archive
+
+To undo damage to the archive, pick a day from the bucket's `backups/` folder and run on the server, not during the nightly run:
+
+```bash
+sudo bash /opt/rag/server/restore-archive.sh 2026-12-15
+```
+
+A day's copy was taken before that night's run changed anything. The script checks the copy, stops the API, moves the present archive to `/data/archive/replaced-TIME/` (nothing is deleted; remove the folder once you are satisfied, as it takes about as much disk as the archive), puts the copy in place and restarts the site. It refuses, and changes nothing, while the run is going or while the Mac has the archive checked out.
+
+**The search index is newer than a restored archive, and is brought in line by the next run.** You need not roll it back, and `rollback-bundle` alone would not do it, since only one earlier bundle is kept. The run collects again what the copy lacks, and those documents get other numbers in the archive. The script therefore leaves a note, `/data/index/archive-restored`, and the run then compares texts instead of numbers, once, until an index built from the restored archive is served. It also builds the public vector collection anew from the full one, because the switch refuses a collection that has had passages deleted; that costs nothing but makes the run longer. Do not restore by copying the file by hand: without the note every later run fails its `existing_passages` check. (If that has happened, `echo by-hand | sudo tee /data/index/archive-restored` lets the next run through.)
+
+- **Until that run**, searches and answers work as before, but opening the text around a passage collected after the copy gives an error. It never shows another document's text. `deploy/aws/site.sh daily-run` closes the gap at once.
+- **If a source cannot be read that night** and passages of the served index are still missing, the run fails with an email and the present index keeps serving, until a night on which every source can be read.
+- **Texts a publisher has replaced since** cannot be collected again. The run leaves them out and emails how many.
+
+### If the data disk is lost
+
+The bucket holds the archive's nightly copies and visitors' runs for 7 days, but not the nightly indexes, the vector store, the downloaded workbooks or the site's switches. With a new, empty disk mounted at `/data`:
+
+1. The start script fetches the newest nightly copy of the archive by itself. The site does not start yet, because the index it was serving was built on the lost disk.
+2. On the Mac, publish the newest bundle in `~/rag-bundles` with `deploy/aws/site.sh bundle VERSION`, or pack a new one with `deploy/aws/site.sh bundle`. The site comes up on that older index.
+3. Bring back visitors' runs with `restore.sh` ([above](#daily-backup)), and switch off again any series that was off and on any headlines that were on.
+4. Copy the vector store from the Mac with `deploy/aws/site.sh chroma`, and the workbooks under the Mac's `data/` to `/data/archive/`. Without the workbooks a run keeps the Explorer files of the bundle being served.
+5. Run `deploy/aws/site.sh daily-run 1.00 allow-growth`: everything newer than the Mac's vector store is embedded again, which costs money and can pass the nightly limits. If the server was replaced too, switch the nightly run on again with `deploy/aws/site.sh daily-on`.
+
+These steps for a lost disk have not been rehearsed on the server.
 
 ## News-attention trial
 
