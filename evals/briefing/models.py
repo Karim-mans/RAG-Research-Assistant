@@ -91,7 +91,18 @@ class SourceError(_Model):
 
 class SourceCorrection(SourceError):
     corrected_on: IsoDate
-    document_id: Text
+    # Where the correction is quoted from: a document of the archive, or a page outside it, copied by hand on a day.
+    document_id: Text | None = None
+    url: Text | None = None
+    checked_on: IsoDate | None = None
+
+    @model_validator(mode="after")
+    def _one_place(self):
+        if (self.document_id is None) == (self.url is None):
+            raise ValueError("needs a document_id or a url, not both")
+        if (self.url is None) != (self.checked_on is None):
+            raise ValueError("a url needs the day it was checked on")
+        return self
 
 
 class Day(_Model):

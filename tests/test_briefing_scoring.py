@@ -646,10 +646,11 @@ class RunnerTests(unittest.TestCase):
         self.repo = FakeRepo()
         self.made = []
 
-    def write_days(self, development, held_out=({"cutoff": "2026-09-01", "kinds": ["quiet"], "why": "x", "items": [],
+    def write_days(self, development, model="fake-model", held_out=({"cutoff": "2026-09-01", "kinds": ["quiet"], "why": "x", "items": [],
                                                  "quiet_test": "empty"},)):
-        for part, days in (("development", development), ("held_out", list(held_out))):
+        for part, days in (("development", development), ("held_out", list(held_out)), ("older", [])):
             (self.days / f"{part}.json").write_text(json.dumps({"part": part, "days": days}))
+        (self.days / "model.json").write_text(json.dumps({"model": model}))
         record_version("Invented days", folder=self.days)
 
     def models(self, day, kind, withheld, honour=True):
@@ -809,9 +810,14 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("repeat", second.name)
         self.assertEqual(json.loads((second / "result.json").read_text())["repeat_of"], [first.name])
 
-    def test_another_model_than_the_days_were_chosen_for_is_refused_when_they_name_one(self):
-        self.score()  # no model.json: any model
-        (self.days / "model.json").write_text(json.dumps({"model": "gpt-6-luna"}))
+    def test_a_model_changed_without_a_new_version_is_refused(self):
+        (self.days / "model.json").write_text(json.dumps({"model": "other"}))
+        with self.assertRaisesRegex(ReferenceChanged, "model.json"):
+            self.score(model_name="other")
+
+    def test_another_model_than_the_days_were_chosen_for_is_refused(self):
+        self.write_days([self.news], model="gpt-6-luna")
+        approve("development", "Karim", folder=self.days)
         with self.assertRaisesRegex(Refused, "chosen for gpt-6-luna"):
             self.score()
 

@@ -327,7 +327,9 @@ def build_world(folder):
     days.mkdir(parents=True)
     archive, corpus = build_archive(folder)
     (days / "development.json").write_text(json.dumps({"part": "development", "days": invented_days()}, indent=1))
-    (days / "held_out.json").write_text(json.dumps({"part": "held_out", "days": []}))
+    for part in ("held_out", "older"):
+        (days / f"{part}.json").write_text(json.dumps({"part": part, "days": []}))
+    (days / "model.json").write_text(json.dumps({"model": "fake-model"}))
     record_version("Invented days for the demo", folder=days)
     approve("development", "the demo", folder=days)
     judge = ScriptedJudge(wrong={"uk-fuel-prices fact 2.": "4.1%"}, unsupported=["driven by"], outcomes={"uk-cpi-may": [("3.4%", 1), ("overstated", 2),

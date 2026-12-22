@@ -11,11 +11,12 @@ import tempfile
 import unittest
 
 from evals.briefing.__main__ import main
-from evals.briefing.checks import check_days, check_split
+from evals.briefing.checks import check_days, check_model, check_split
 from evals.briefing.coverage import coverage_groups
 from evals.briefing.models import shape_problems
 from evals.briefing.reference import (
-    ReferenceChanged, approve, changed_files, current_version, load_development, load_held_out, record_version)
+    ReferenceChanged, approve, changed_files, current_version, load_development, load_held_out, load_model,
+    load_older, record_version)
 from scripts.ingestion.storage import prepare_database, store_article
 
 
@@ -23,11 +24,17 @@ def a_file(part, *days):
     return {"part": part, "days": list(days)}
 
 
+def write_model(folder, name="gpt-6-luna", cutoff="2026-01-15"):
+    (folder / "model.json").write_text(json.dumps({"model": name, "knowledge_cutoff": cutoff}))
+
+
 class FrozenFilesTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.write("development", {"cutoff": "2026-03-02"})
         self.write("held_out", {"cutoff": "2026-03-09"})
+        self.write("older", {"cutoff": "2025-03-09"})
+        write_model(self.folder)
         record_version("First lists", folder=self.folder)
 
     def write(self, part, *days):
@@ -55,6 +62,39 @@ class FrozenFilesTests(unittest.TestCase):
             load_held_out(self.folder)
         self.assertNotIn("2026-03-10", str(refused.exception))
 
+    def test_the_older_days_load_on_their_own_with_the_same_version(self):
+        (self.folder / "held_out.json").unlink()
+        days, version = load_older(self.folder)
+        self.assertEqual(([day["cutoff"] for day in days], version["version"]), (["2025-03-09"], 1))
+
+    def test_a_changed_older_list_is_refused_and_named(self):
+        self.write("older", {"cutoff": "2025-03-10"})
+        self.assertEqual(changed_files(self.folder), ["older.json"])
+        with self.assertRaisesRegex(ReferenceChanged, "older.json"):
+            load_older(self.folder)
+
+    def test_the_days_are_refused_for_another_model(self):
+        self.assertEqual(load_model("gpt-6-luna", self.folder)["knowledge_cutoff"], "2026-01-15")
+        with self.assertRaisesRegex(ReferenceChanged, "for gpt-6-luna, not gpt-7"):
+            load_model("gpt-7", self.folder)
+
+    def test_another_model_or_cutoff_is_a_new_version(self):
+        first = current_version(self.folder)
+        write_model(self.folder, cutoff="2026-02-01")
+        self.assertEqual(changed_files(self.folder), ["model.json"])
+        with self.assertRaisesRegex(ReferenceChanged, "model.json"):
+            load_model("gpt-6-luna", self.folder)
+        self.assertNotEqual(record_version("New cutoff", folder=self.folder)["fingerprint"], first["fingerprint"])
+
+    def test_a_list_added_after_a_version_counts_as_changed_until_recorded(self):
+        versions = json.loads((self.folder / "versions.json").read_text())
+        for version in versions:
+            del version["files"]["older.json"], version["checked"]["older"]
+        (self.folder / "versions.json").write_text(json.dumps(versions))
+        self.assertEqual(changed_files(self.folder), ["older.json"])
+        self.assertIsNone(record_version("Older days kept apart", folder=self.folder)["checked"]["older"])
+        self.assertEqual(changed_files(self.folder), [])
+
     def test_a_correction_is_a_new_version_and_the_earlier_one_stays(self):
         first = current_version(self.folder)
         self.write("development", {"cutoff": "2026-03-03"})
@@ -65,7 +105,8 @@ class FrozenFilesTests(unittest.TestCase):
         self.assertEqual(load_development(self.folder)[0], [{"cutoff": "2026-03-03"}])
 
     def test_each_list_is_approved_on_its_own_and_only_as_recorded(self):
-        self.assertEqual(current_version(self.folder)["checked"], {"development": None, "held_out": None})
+        self.assertEqual(current_version(self.folder)["checked"],
+                         {"development": None, "held_out": None, "older": None})
         self.write("development", {"cutoff": "2026-03-03"})
         with self.assertRaises(ReferenceChanged):
             approve("development", "Karim", folder=self.folder)
@@ -246,7 +287,15 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.problems(an_item(), source_errors=[{**error, "quote": "the lowest"}]),
                          ["day 1, source error 1: the copy available that day does not hold the quote"])
         self.assertEqual(self.problems(an_item(), source_errors=[{**error, "entry": "other"}]),
-                         ["day 1, source error 1: it names no held entry of the day"])
+                         ["day 1, source error 1: it names no entry of the day"])
+
+    def test_an_error_in_a_source_outside_the_archive_is_quoted_by_hand(self):
+        item = an_item()
+        item["evidence"] = {key: value for key, value in item["evidence"].items() if key not in ("source", "document_id")}
+        item["evidence"] |= {"held": False, "checked_on": "2026-12-22"}
+        error = {"entry": "record-demand", "what": "It may be the second largest.",
+                 "quote": "not in the archive", "outcomes": OUTCOMES}
+        self.assertEqual(self.problems(item, source_errors=[error]), [])
 
     def test_a_later_correction_is_quoted_from_the_archive_and_dated_after_the_day(self):
         self.save("eia_news:2", "2026-06-16", "Notice: the June figure was wrong.")
@@ -260,27 +309,51 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "entry": "other"}]),
                          ["day 1, correction 1: it names no entry of the day"])
 
+    def test_a_correction_from_outside_the_archive_is_still_dated_after_the_day(self):
+        correction = {"entry": "record-demand", "corrected_on": "2026-06-23", "what": "The figure was wrong.",
+                      "url": "https://example.org/revision", "quote": "the June figure was wrong"}
+        self.assertEqual(self.problems(an_item(), source_corrections=[correction]), [])
+        self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "corrected_on": "2026-06-16"}]),
+                         ["day 1, correction 1: it must be dated after the day"])
+
+    def test_a_correction_is_quoted_from_one_place(self):
+        correction = {"entry": "record-demand", "corrected_on": "2026-06-23", "what": "The figure was wrong.",
+                      "quote": "the June figure was wrong", "outcomes": OUTCOMES}
+        places = {"document_id": "eia_news:2", "url": "https://example.org/revision", "checked_on": "2026-12-22"}
+        for given, right in ((["document_id"], True), (["url", "checked_on"], True), ([], False), (["url"], False),
+                             (["document_id", "url", "checked_on"], False)):
+            day = a_day("2026-06-16", ["ordinary"], [an_item()],
+                        source_corrections=[{**correction, **{name: places[name] for name in given}}])
+            self.assertEqual(shape_problems(day) == [], right, given)
+
 
 OUTCOMES = [{"response": "Reports the figure as published.", "grade": "pass"},
             {"response": "Mentions the later correction.", "grade": "leak"}]
 
 
-def a_split():
-    """12 and eight invented days that satisfy every rule."""
+def invented_part(month, busy, quiet):
+    """Invented days of one month: `busy` ones of the news kinds in turn, the first crowded, then `quiet` quiet ones."""
     kinds = ["supply_shock", "forecast_change", "storage_surprise", "rate_decision", "inflation_surprise"]
     topics = ["oil", "gas", "electricity", "renewables", "inflation_and_rates"]
+    days = []
+    for n in range(busy):
+        items = [{**an_item(), "id": f"{month}-{n}-{m}", "topic": topics[(n + m) % 5]} for m in range(3)]
+        days.append(a_day(f"2026-{month}-{n + 1:02}", [kinds[n % 5], *(["crowded"] if n == 0 else [])], items))
+    days += [a_day(f"2026-{month}-{n + 20}", ["quiet"], [], quiet_test=("empty", "restraint")[n % 2])
+             for n in range(quiet)]
+    days[0]["source_corrections"] = [{"entry": f"{month}-0-0", "what": "It was wrong.", "document_id": "eia_news:2",
+                                       "corrected_on": "2026-09-01", "quote": QUOTE, "outcomes": OUTCOMES}]
+    return days
 
-    def part(month, busy, quiet):
-        days = []
-        for n in range(busy):
-            items = [{**an_item(), "id": f"{month}-{n}-{m}", "topic": topics[(n + m) % 5]} for m in range(3)]
-            days.append(a_day(f"2026-{month}-{n + 1:02}", [kinds[n % 5], *(["crowded"] if n == 0 else [])], items))
-        days += [a_day(f"2026-{month}-{n + 20}", ["quiet"], [], quiet_test=("empty", "restraint")[n % 2])
-                 for n in range(quiet)]
-        days[0]["source_corrections"] = [{"entry": f"{month}-0-0", "what": "It was wrong.", "document_id": "eia_news:2",
-                                           "corrected_on": "2026-09-01", "quote": QUOTE, "outcomes": OUTCOMES}]
-        return days
-    return part("06", 9, 3), part("07", 6, 2)
+
+def a_split():
+    """12 and eight invented days that satisfy every rule."""
+    return invented_part("06", 9, 3), invented_part("07", 6, 2)
+
+
+def older_days():
+    """Eight invented older days."""
+    return invented_part("05", 6, 2)
 
 
 class SplitTests(unittest.TestCase):
@@ -323,6 +396,28 @@ class SplitTests(unittest.TestCase):
                 day["kinds"] = [kind for kind in day["kinds"] if kind != "rate_decision"] or ["supply_shock"]
         self.assertEqual(self.problems(no_rates), ["no day is a rate_decision"])
         self.assertEqual(self.problems(lambda development, held_out: development[1].update(kinds=["ordinary"])), [])
+
+    def test_the_older_days_keep_their_size_and_share_no_day(self):
+        development, held_out = a_split()
+        self.assertEqual(check_split(development, held_out, older_days()), [])
+        self.assertEqual(check_split(development, held_out, older_days()[:7]), ["older has 7 days, not 8"])
+        shared = older_days()
+        shared[0]["cutoff"] = held_out[0]["cutoff"]
+        self.assertEqual(check_split(development, held_out, shared), ["a day appears twice"])
+
+    def test_the_older_days_count_for_no_rule_about_the_twenty(self):
+        development, held_out = a_split()
+        del held_out[0]["source_corrections"]
+        for day in development + held_out:
+            day["kinds"] = [kind for kind in day["kinds"] if kind != "rate_decision"] or ["supply_shock"]
+        self.assertEqual(check_split(development, held_out, older_days()), [
+            "no day is a rate_decision", "fewer than 2 days have a source corrected later"])
+
+    def test_each_older_day_follows_the_rules_for_a_day(self):
+        older = older_days()
+        older[1]["items"] = []
+        self.assertEqual(check_split(*a_split(), older),
+                         ["older day 2: a day that is not quiet lists 1 to 5 entries, not 0"])
 
     def test_at_least_two_days_had_a_source_corrected_later(self):
         self.assertEqual(self.problems(lambda development, held_out: held_out[0].pop("source_corrections")),
@@ -438,6 +533,20 @@ class SplitTests(unittest.TestCase):
             ["held_out day 1, entry 2: fact 2 quotes 1 is missing or not valid"])
 
 
+A_MODEL = {"model": "gpt-6-luna", "knowledge_cutoff": "2026-05-18"}
+
+
+class ModelTests(unittest.TestCase):
+    def test_the_held_out_days_come_a_month_after_the_models_knowledge_cutoff(self):
+        days = [a_day("2026-06-17"), a_day("2026-06-16")]
+        self.assertEqual(check_model(A_MODEL, "gpt-6-luna", days),
+                         ["held_out day 2 is less than 30 days after the model's knowledge cutoff"])
+
+    def test_the_model_in_use_is_the_one_the_days_are_for(self):
+        self.assertEqual(check_model(A_MODEL, "gpt-7", []),
+                         ["the days are for gpt-6-luna, and the answer model is gpt-7"])
+
+
 class CoverageTests(unittest.TestCase):
     """The three groups coverage is counted over. A wider group is never narrowed to flatter the score."""
 
@@ -457,7 +566,7 @@ class CommandTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.archive = self.folder / "archive.sqlite3"
-        self.parts = dict(zip(("development", "held_out"), a_split()))
+        self.parts = dict(zip(("development", "held_out", "older"), (*a_split(), older_days())))
         with closing(sqlite3.connect(self.archive)) as db:
             prepare_database(db)
             for day in (day for days in self.parts.values() for day in days if day.get("quiet_test") != "empty"):
@@ -479,6 +588,7 @@ class CommandTests(unittest.TestCase):
     def write(self):
         for part, days in self.parts.items():
             (self.folder / f"{part}.json").write_text(json.dumps(a_file(part, *days)))
+        write_model(self.folder)
 
     def run_command(self, *arguments):
         with redirect_stdout(io.StringIO()) as printed:
@@ -511,10 +621,16 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(current_version(self.folder)["version"], 1)
         self.assertIsNone(current_version(self.folder)["checked"]["development"])
 
+    def test_the_older_days_are_counted_apart_with_a_warning(self):
+        printed = self.run_command("--record", "First lists")[1]
+        self.assertIn("older: 18 required entries, 18 held by the archive, 18 from sources collected nightly "
+                      "(reported apart: the model may know these days' news)", printed)
+
     def test_one_list_is_approved_by_name(self):
         self.run_command("--record", "First lists")
         printed = self.run_command("--approve", "development", "Karim")[1]
-        self.assertIn("development checked by Karim, held_out not checked by anyone yet", printed)
+        self.assertIn("development checked by Karim, held_out not checked by anyone yet, older not checked by anyone "
+                      "yet", printed)
 
     def test_a_list_changed_since_its_version_is_reported(self):
         self.run_command("--record", "First lists")

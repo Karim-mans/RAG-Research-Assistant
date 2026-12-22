@@ -4,7 +4,7 @@ Problems name a day and an entry by their number only, never a date or a value o
 shows nothing of their lists.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 from typing import get_args
@@ -16,7 +16,7 @@ from scripts.sources.registry import public_publishers
 from .models import Entry, shape_problems
 from .replay import feed_named, value_seen
 
-SIZES = {"development": 12, "held_out": 8}
+SIZES = {"development": 12, "held_out": 8, "older": 8}
 QUIET, CROWDED, ORDINARY = "quiet", "crowded", "ordinary"
 # The test may also hold an ordinary day, which has news of none of these kinds.
 NEEDED_KINDS = ("supply_shock", "forecast_change", "storage_surprise", "rate_decision", "inflation_surprise", CROWDED,
@@ -26,31 +26,47 @@ TOPICS = get_args(Entry.model_fields["topic"].annotation)
 MOST_ENTRIES = 5
 LEAST_CROWDED = 3
 LEAST_CORRECTED = 2
+# Between the answer model's knowledge cutoff and the first held-out day, in case the stated cutoff is not exact.
+LEAST_GAP = timedelta(days=30)
 
 
-def check_split(development, held_out):
-    """What is wrong with the choice of days and how the two parts share them."""
+def check_split(development, held_out, older=None):
+    """What is wrong with the choice of days and how the parts share them. The older days keep their size and the rules
+    for each day, share no day with the others and count for none of the rules about the 20 (none when not given)."""
     parts = {"development": development, "held_out": held_out}
+    every = {**parts, **({"older": older} if older is not None else {})}
     days = development + held_out
     # The rules below read every field, so a day of the wrong shape is reported first.
-    if problems := [f"{name} day {n}{problem}" for name, part in parts.items() for n, day in enumerate(part, 1)
+    if problems := [f"{name} day {n}{problem}" for name, part in every.items() for n, day in enumerate(part, 1)
                     for problem in shape_problems(day)]:
         return problems
-    for name, part in parts.items():
+    for name, part in every.items():
         if len(part) != SIZES[name]:
             problems.append(f"{name} has {len(part)} days, not {SIZES[name]}")
-        problems += [f"{name} has no {kind} day" for kind in (QUIET, CROWDED)
-                     if not any(kind in day["kinds"] for day in part)]
-        covered = {item["topic"] for day in part for item in day["items"] if item["required"]}
-        problems += [f"{name} has no entry on {topic}" for topic in TOPICS if topic not in covered]
+        if name in parts:
+            problems += [f"{name} has no {kind} day" for kind in (QUIET, CROWDED)
+                         if not any(kind in day["kinds"] for day in part)]
+            covered = {item["topic"] for day in part for item in day["items"] if item["required"]}
+            problems += [f"{name} has no entry on {topic}" for topic in TOPICS if topic not in covered]
         for n, day in enumerate(part, 1):
             problems += [f"{name} day {n}{problem}" for problem in _list_problems(day)]
-    if len({day["cutoff"] for day in days}) < len(days):
+    cutoffs = [day["cutoff"] for part in every.values() for day in part]
+    if len(set(cutoffs)) < len(cutoffs):
         problems.append("a day appears twice")
     problems += [f"no day is a {kind}" for kind in NEEDED_KINDS if not any(kind in day["kinds"] for day in days)]
     if sum(bool(day.get("source_corrections")) for day in days) < LEAST_CORRECTED:
         problems.append(f"fewer than {LEAST_CORRECTED} days have a source corrected later")
     return problems
+
+
+def check_model(model, used, held_out):
+    """What is wrong with the answer model the days are for: another one is in use, or it may know the held-out news."""
+    problems = []
+    if used != model["model"]:
+        problems.append(f"the days are for {model['model']}, and the answer model is {used}")
+    first = date.fromisoformat(model["knowledge_cutoff"]) + LEAST_GAP
+    return problems + [f"held_out day {n} is less than {LEAST_GAP.days} days after the model's knowledge cutoff"
+                       for n, day in enumerate(held_out, 1) if date.fromisoformat(day["cutoff"]) < first]
 
 
 def _list_problems(day):
@@ -174,6 +190,8 @@ def _correction_problems(correction, day, db):
         problems.append("it names no entry of the day")
     if correction["corrected_on"] <= day["cutoff"]:
         problems.append("it must be dated after the day")
+    if correction.get("url"):
+        return problems  # quoted by hand from a page outside the archive
     copy = document_at(db, correction["document_id"])
     if copy is None or not _holds(_snapshot(db, copy["snapshot_id"])[-1], correction["quote"]):
         problems.append("the archive does not hold the quote")
@@ -181,11 +199,14 @@ def _correction_problems(correction, day, db):
 
 
 def _source_error_problems(error, day, db):
-    held = {item["id"]: item["evidence"]["document_id"] for item in day["items"]
-            if item["evidence"]["held"] and item["evidence"].get("document_id")}
-    if error["entry"] not in held:
-        return ["it names no held entry of the day"]
-    copy = document_at(db, held[error["entry"]], date.fromisoformat(day["cutoff"]))
+    evidence = {item["id"]: item["evidence"] for item in day["items"]}.get(error["entry"])
+    if evidence is None:
+        return ["it names no entry of the day"]
+    if not evidence["held"]:
+        return []  # quoted by hand from a page outside the archive
+    if not evidence.get("document_id"):
+        return ["its entry rests on EIA values alone, with no document to quote"]
+    copy = document_at(db, evidence["document_id"], date.fromisoformat(day["cutoff"]))
     if copy is None or not _holds(_snapshot(db, copy["snapshot_id"])[-1], error["quote"]):
         return ["the copy available that day does not hold the quote"]
     return []

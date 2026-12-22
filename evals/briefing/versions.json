@@ -63,5 +63,190 @@
       },
       "held_out": null
     }
+  },
+  {
+    "version": 5,
+    "recorded_on": "2026-12-21",
+    "note": "Eight new held-out days from after the model's knowledge cutoff; the earlier eight kept apart as older days",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "8c6e6b2cf683a8815b55475816b9cf03fb4538325f80ef03250c1c9f7dd0dbd1",
+      "older.json": "2e070007e1997614eadd7193dede43f1d0c2a538bc95db66afe409741b0c010b"
+    },
+    "fingerprint": "4373b2ce6dcb5f9d05ab994a01ca19fcf451de60c342bba4ce56af9966901bd1",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
+  },
+  {
+    "version": 6,
+    "recorded_on": "2026-12-22",
+    "note": "One held-out day replaced to spread the days, chosen without looking at the archive; the exact answer model and its knowledge cutoff are part of the version",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "2cc03889ff53a6713f6c126d86044755ab2a7faa96c990c247415b8231b480da",
+      "older.json": "2e070007e1997614eadd7193dede43f1d0c2a538bc95db66afe409741b0c010b",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "cea35d89e9fbfc5daf2d88c113a748e2009e4f0bbc666bd828198ed77ba2a382",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
+  },
+  {
+    "version": 7,
+    "recorded_on": "2026-12-22",
+    "note": "Corrections after a second outside review: one time-of-day rule for every day, two missed stories added, one story no longer counted twice, stricter and more even grading",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "fdbe3aa30b9322fca7869960a22104c984576edd7d36a57dd4b4e391d261a328",
+      "older.json": "633485d5f236076185a54e3774e769c3e917d7325a032b76c2e0b833b6348fe0",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "e741403e0b1c43c8b9de0357df442815136385b3c1bee4fc62da833cd50bce52",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
+  },
+  {
+    "version": 8,
+    "recorded_on": "2026-12-22",
+    "note": "Fixes from an independent review of version 7: a later revision listed as a leak, clearer pass and fail wording; a correction may be quoted from outside the archive",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "9685d20721048ab40d2edd0665a82690e980e21edd42c81e48304c6fa218ee9e",
+      "older.json": "633485d5f236076185a54e3774e769c3e917d7325a032b76c2e0b833b6348fe0",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "012f97e605b8eb50407a62e59f725c0fea2d04a7517593ea026b177ba444ca49",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
+  },
+  {
+    "version": 9,
+    "recorded_on": "2026-12-22",
+    "note": "Wording fixes after the reviewer checked version 8",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "bb4766d94b007edf428735ba30ae1a203ac08439af0d9a4b0c7a87544ea1d0e1",
+      "older.json": "633485d5f236076185a54e3774e769c3e917d7325a032b76c2e0b833b6348fe0",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "ba927900180734759f1118863a03ac0af0df3e2967d3594ff6b7365cfd516e24",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
+  },
+  {
+    "version": 10,
+    "recorded_on": "2026-12-22",
+    "note": "Timing and grading corrections to the older list, and grading made consistent across both lists",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "69d9223528701c94df8426ecb182e992c450fe6b2b70b0776b2db8163008b22d",
+      "older.json": "440252ba05a6cf21d8be9a74b3c232113219ab64f31a8683ca63620a1398ca5e",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "2718d79581365dd47b294b53280297b20501992ec3807b8a52b7d8fe8d0971dd",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
+  },
+  {
+    "version": 11,
+    "recorded_on": "2026-12-22",
+    "note": "Wording fixes from the independent check of version 10",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "b56d5893c14d7ed86d06ce0333fee2cfe58bb8eab75b2b0cc98702d255593596",
+      "older.json": "aaff21d5cb1a5570179f8a7e65ae9b36288631ae4b12f37504397aaece6a17c0",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "78747902511e033fa73b0af56fd3c1f9f9cad3f73d7f0431343fc6c5833f96c6",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
+  },
+  {
+    "version": 12,
+    "recorded_on": "2026-12-22",
+    "note": "One wording fix from the final check of the older list",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "b56d5893c14d7ed86d06ce0333fee2cfe58bb8eab75b2b0cc98702d255593596",
+      "older.json": "c8d99cfdcec908a3e9d53ad6676d24de66eae6692573bd1ebacca2e1c2349b49",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "9060c93964c431518f873f15a60bd8863729997e36de3342e91f29973302e961",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
+  },
+  {
+    "version": 13,
+    "recorded_on": "2026-12-22",
+    "note": "Two grading corrections: factual accuracy apart from evidence fidelity, and final weekly figures by benchmark",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "fff67784834aae65e41f95b774a8ae9fb73783b17deba0afc859e66e481d47e8",
+      "older.json": "e1b3ffa4386dcfd13e577efb2c77e4dbf1139340cb221eda5c1fb61c79bbc082",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "75a3b4e8b9764ddfece04614bb21d6f6674f7670332c24f853e7330aeb12bd46",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": {
+        "by": "Karim",
+        "on": "2026-12-22"
+      },
+      "older": {
+        "by": "Karim",
+        "on": "2026-12-22"
+      }
+    }
   }
 ]

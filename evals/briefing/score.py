@@ -18,7 +18,8 @@ import sys
 
 from scripts.ingestion.storage import ROOT
 
-from .run import PART_FILES, Refused, Repo, score_part
+from .reference import PARTS
+from .run import Refused, Repo, score_part
 
 NOT_WIRED = ("A paid run is not wired: no real models or judge are connected to the scorer, and a paid run waits for "
              "Karim's review of the scoring rules, the judge's instructions (evals/briefing/judge.py), the approval "
@@ -27,7 +28,7 @@ NOT_WIRED = ("A paid run is not wired: no real models or judge are connected to 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m evals.briefing.score", description=__doc__.split("\n")[0])
-    parser.add_argument("part", nargs="?", choices=sorted(PART_FILES))
+    parser.add_argument("part", nargs="?", choices=sorted(PARTS))
     parser.add_argument("--demo", action="store_true", help="score invented days with fake models and a fake judge")
     parser.add_argument("--out", type=Path, help="where the demo saves its world and result")
     args = parser.parse_args(argv)

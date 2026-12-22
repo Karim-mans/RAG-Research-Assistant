@@ -16,7 +16,7 @@ The runner refuses, before anything is paid for:
 - a list nobody has checked (its `checked` entry in versions.json is empty);
 - held-out and older days until the design is frozen at a commit: `frozen.json` beside the lists names the commit, and
   the briefing, research, retrieval and scoring code must be the same now, committed or not;
-- a model other than the one the days were chosen for, when `model.json` names one.
+- a model other than the one the days were chosen for, which `model.json` names.
 
 Each result is a new folder, never written over; a second held-out result is saved beside the first and named a repeat.
 """
@@ -38,13 +38,12 @@ from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL
 from scripts.retrieval.search import MAX_PER_DOCUMENT
 
 from . import causes, judge as judging, leakage, replay, scoring
-from .reference import DEVELOPMENT, HELD_OUT, _load
+from .reference import MODEL, PARTS, _load, _read
 from .report import report
 
 NIGHTLY = frozenset(DAILY_SOURCES) - frozenset(PAUSED_SOURCES)
 RUN_KINDS = ("archive", "production")
-PART_FILES = {"development": DEVELOPMENT, "held_out": HELD_OUT, "older": "older.json"}
-FROZEN, MODEL = "frozen.json", "model.json"
+FROZEN = "frozen.json"
 # The code a result depends on: it must not differ from the frozen commit when held-out or older days run.
 DESIGN = ("scripts/briefing", "scripts/rag_assistant", "scripts/retrieval", "evals/briefing")
 NOT_RECORDED = "not recorded: the draft keeps no model name for each response of this call"
@@ -89,14 +88,13 @@ def load_part(part, folder, *, model_name, repo):
     folder = Path(folder)
     if part != "development":
         frozen_design(folder, repo)
-    days, version = _load(PART_FILES[part], folder)
+    days, version = _load(PARTS[part], folder)
     if not (version.get("checked") or {}).get(part):
         raise Refused(f"nobody has checked the {part} list of version {version['version']}: run "
                       f"`python -m evals.briefing --approve {part} NAME` after checking it by hand")
-    if (folder / MODEL).exists():
-        chosen = json.loads((folder / MODEL).read_text()).get("model")
-        if chosen != model_name:
-            raise Refused(f"the days were chosen for {chosen}, not {model_name}: a later model may know their news")
+    chosen = _read(MODEL, folder)[0]["model"]
+    if chosen != model_name:
+        raise Refused(f"the days were chosen for {chosen}, not {model_name}: a later model may know their news")
     return days, version
 
 
