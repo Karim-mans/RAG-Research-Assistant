@@ -187,7 +187,8 @@ class RefusalTests(FetchTest):
             "x escapes": "".join(f"\\x{ord(c):02x}" for c in KEY).encode(),
             "full width": "".join(chr(ord(c) + 0xFEE0) for c in KEY).encode(),
             "in pieces": " zz ".join(KEY[i:i + 7] for i in range(0, 40, 7)).encode(),
-            "encoded five times": deep.encode(),
+            "encoded five times": deep.encode(), "letter by letter": " ".join(KEY).encode(),
+            "a list of letters": json.dumps(list(KEY)).encode(),
         }
         # The page is cut in the middle of the key, wherever the cut falls.
         pages |= {f"cut {n}": b"<!--" + b"x" * n + b"-->Key " + KEY.encode() for n in range(65490, 65540, 3)}
@@ -198,6 +199,7 @@ class RefusalTests(FetchTest):
                     said = self.refused(API, page, content_type)
                     self.assertTrue(said.startswith("HTTP Error 403: Forbidden ("), said)
                     squashed = "".join(filter(str.isalnum, said)).lower()
+                    self.assertNotIn("".join(filter(str.isalpha, KEY)).lower(), squashed)
                     for start in range(len(KEY) - 7):
                         self.assertNotIn(KEY[start:start + 8].lower(), squashed)
                     self.assertNotRegex(said.split("(", 1)[1].split(":", 1)[-1], r"\d|%|\\\\")  # no other spelling of it either
@@ -220,8 +222,7 @@ class RefusalTests(FetchTest):
                                  "HTTP Error 403: Forbidden (text/plain: No access to [address] now)")
 
     def test_a_key_in_the_status_line_or_the_type_is_not_kept(self):
-        said = self.refused(API, b"no", f"text/{KEY}")
-        self.assertNotIn(KEY, said)
+        self.assertEqual(self.refused(API, b"no", f"text/{KEY}"), "HTTP Error 403: Forbidden (another type: no)")
         self.reply = lambda url, _: (302, {"Location": f"ftp-bad://api.eia.gov/?api_key={KEY}"}, b"")
         with self.assertRaises(HTTPError) as raised:  # urllib names the address it will not follow
             fetch(API)

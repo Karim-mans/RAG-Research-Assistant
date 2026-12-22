@@ -20,8 +20,9 @@ SHOWN = 300  # characters kept of its text
 KEY_PART = 8  # the shortest run of a key's letters that counts as showing it
 KEY_NAME = re.compile(r"(.*[_-])?(key|token|secret)|apikey", re.I)
 SEPARATORS = re.compile(r"""([\s"<>]+)""")
-# Lower case, capitalised or all capitals, joined by underscores at most: "Forbidden", "don't", "API_KEY_INVALID".
-ORDINARY = re.compile(r"[A-Za-z]?[a-z']*(_[a-z]+)*|[A-Z]+(_[A-Z]+)*")
+# Lower case, capitalised or all capitals, joined by underscores at most: "Forbidden", "don't", "API_KEY_INVALID". No
+# single letters but these, since a key could be spelled out in them.
+ORDINARY = re.compile(r"[aAI]|[A-Za-z][a-z']+(_[a-z]+)*|[A-Z]{2,}(_[A-Z]+)*")
 TYPES = {"text/html", "text/plain", "text/xml", "application/json", "application/xml", "application/problem+json"}
 
 
@@ -30,7 +31,7 @@ def explain(error, url):
     try:
         kind = ((error.headers or {}).get("Content-Type") or "no content type").partition(";")[0].strip().lower()
         text = _shown(_text(_page(error), kind), url)
-        kind = kind if kind in TYPES else _shown(kind, url)
+        kind = kind if kind in TYPES else _shown(kind, url) or "another type"
         error.msg = f"{_shown(str(error.msg), url)} ({kind}{': ' if text else ''}{text})"
     except Exception:  # never in place of the refusal itself
         error.msg = "refused, with an answer that could not be read"
