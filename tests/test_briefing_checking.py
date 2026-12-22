@@ -278,6 +278,17 @@ class CodeCheckTest(unittest.TestCase):
         self.assertNotEqual(checking.code_problems("Its share was 2.4%.", support), [])
         self.assertEqual(checking.code_problems("Its price was $2.5.", support), [])
 
+    def test_a_season_is_no_month_and_passes_however_its_support_writes_it(self):
+        for support in ("Prices for winter 2025/26 are higher.", "Prices for the winter of 2025 to 2026 are higher.",
+                        "Prices for winter 2025-26 are higher.", "Prices for winter 2025-2026 are higher."):
+            with self.subTest(support):
+                self.assertEqual(checking.code_problems("Prices for winter 2025-26 are higher.",
+                                                        checking.plain(support)), [])
+                self.assertEqual(checking.code_problems("Prices for winter 2025/26 are higher.",
+                                                        checking.plain(support)), [])
+        self.assertNotEqual(checking.code_problems("Prices for winter 2026-27 rise.",
+                                                   checking.plain("Prices for winter 2025-26 rise.")), [])
+
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
         self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)

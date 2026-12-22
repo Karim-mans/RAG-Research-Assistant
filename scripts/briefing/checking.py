@@ -138,7 +138,21 @@ def plain(text):
     text = comparable(text)
     text = re.sub(r"\b([A-Z])\.([A-Z])\.(?:([A-Z])\.)?", lambda m: "".join(g or "" for g in m.groups()), text)
     text = re.sub(r"\bmillion British thermal units?\b", "MMBtu", text, flags=re.I)
+    text = _SEASON.sub(season, text)
     return re.sub(r"\b(\d+(?:\.\d+)?)(gw|mw|kw|twh|gwh|mwh|kwh|bcf|tcf|bbl)\b", r"\1 \2", text, flags=re.I)
+
+
+# A season of two years in a row ("2025-26", "2025/26", "2025 to 2026"), written one way with both years whole
+# ("2025-2026") on both sides, so the support may write it differently from the sentence, and a sentence naming one of
+# its years still finds it. Its second year is never read as a month.
+_SEASON = re.compile(r"\b(?P<first>\d{4}) ?(?:-|/| to ) ?(?P<second>\d{4}|\d{2})\b(?!-\d)")
+
+
+def season(match):
+    first, second = int(match["first"]), match["second"]
+    if second != str(first + 1) and second != f"{(first + 1) % 100:02d}":
+        return match.group()
+    return f"{first}-{first + 1}"
 
 
 def support_text(rests_on, given):
@@ -166,7 +180,9 @@ def has_month(month, support):
 _MONTH_WORD = rf"(?:{'|'.join(MONTHS)}|{'|'.join(ABBREVIATIONS)})\.?"
 _DAY_DATES = (re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b(?:,? (?P<year>\d{{4}})\b)?"),
               re.compile(rf"\b(?P<day>\d{{1,2}})(?:st|nd|rd|th)? (?P<month>{_MONTH_WORD})(?: (?P<year>\d{{4}})\b)?"))
-_ISO_DATE = re.compile(r"\b(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})\b")
+# Only months 01 to 12 are months: a season such as "2025-26" is two years, not month 26.
+_MONTH_NUMBER = r"(?P<month>0[1-9]|1[0-2])"
+_ISO_DATE = re.compile(rf"\b(?P<year>\d{{4}})-{_MONTH_NUMBER}-(?P<day>\d{{2}})\b")
 
 
 def dated_days(text):
@@ -182,7 +198,7 @@ def dated_days(text):
 
 
 _MONTH_YEAR = re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<year>\d{{4}})\b")
-_ISO_MONTH = re.compile(r"\b(?P<year>\d{4})-(?P<month>\d{2})\b")
+_ISO_MONTH = re.compile(rf"\b(?P<year>\d{{4}})-{_MONTH_NUMBER}\b")
 
 
 def dated_months(text):
