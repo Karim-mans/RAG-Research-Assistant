@@ -22,7 +22,9 @@ EXPLANATION = [
                     "renewables."],
     ["renewables", "Wind, sun, water and other renewable sources, biofuels, and Great British Energy (the UK's publicly "
                    "owned clean power company; its nuclear arm, Great British Energy – Nuclear, is electricity). An item about a "
-                   "renewable source is renewables, not electricity, even when it is about the electricity it makes."],
+                   "renewable source is renewables, and also electricity only when it names nuclear power, coal-, gas- or "
+                   "oil-fired power, the grid or transmission lines: \"Nuclear and hydropower output rose\" is both, "
+                   "\"Solar generation passed coal\" renewables only."],
     ["none", "Everything else: energy in general with no source named (bills, clean energy, energy security), coal mining, "
              "hydrogen, nuclear fusion, electric and hybrid cars and their sales, carbon capture, inflation, interest rates."],
     ["Short-Term Energy Outlook", "EIA's monthly forecasts. Every edition and its data tables have chapters on oil, natural "

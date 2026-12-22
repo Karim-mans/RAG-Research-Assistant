@@ -61,7 +61,6 @@ class TopicTest(unittest.TestCase):
             "Solar power plants approved": ["renewables"],
             "Solar and wind generated a record share of U.S. electricity": ["renewables"],
             "Distributed solar generating capacity grew": ["renewables"],
-            "Solar farm to connect to the grid": ["renewables"],
             "Wind and solar generated more than gas": ["gas", "renewables"],
             "Nuclear and coal plants retire": ["electricity"],
             "Power prices rose": ["electricity"],
@@ -74,6 +73,24 @@ class TopicTest(unittest.TestCase):
         }.items():
             with self.subTest(title):
                 self.assertEqual(topics("desnz", title), expected)
+
+    def test_electricity_named_in_its_own_right_stays_beside_renewables(self):
+        for title, expected in {
+            "Nuclear and hydropower output rose": ["electricity", "renewables"],
+            "France's nuclear and hydropower output led to more exports": ["electricity", "renewables"],
+            "Coal-fired power fell as wind rose": ["electricity", "renewables"],
+            "Gas-fired and solar plants were built": ["gas", "electricity", "renewables"],
+            "Fossil-generated power fell behind wind": ["electricity", "renewables"],
+            "Solar farm to connect to the grid": ["electricity", "renewables"],
+            "Transmission line to carry wind power south": ["electricity", "renewables"],
+            "New transmission line begins commercial operations": ["electricity"],
+            "Fusion and solar research funded": ["renewables"],
+            "Electricity generation from solar could exceed coal": ["renewables"],
+            "Solar generation with battery storage rises": ["renewables"],
+            "Solar power plants approved": ["renewables"],
+        }.items():
+            with self.subTest(title):
+                self.assertEqual(topics("eia_news", title), expected)
 
     def test_great_british_energy_is_renewables(self):
         self.assertEqual(topics("desnz", "Great British Energy board appointed"), ["renewables"])
@@ -149,6 +166,22 @@ class RegionTest(unittest.TestCase):
 
     def test_an_item_about_the_other_country_alone_takes_that_country(self):
         self.assertEqual(region("eia_news", "Britain closes its last coal plant"), "uk")
+
+    def test_a_name_that_holds_a_place_says_nothing_of_the_region(self):
+        self.assertEqual(region("desnz", "Wind deal signed", "The International Energy Agency welcomed it."), "uk")
+        self.assertEqual(region("eia_news", "Reactors restarted", "The International Atomic Energy Agency reported it."), "us")
+        self.assertEqual(region("eia_news", "Uranium prices rose", "The World Nuclear Association said so."), "us")
+        self.assertEqual(region("desnz", "Wind deal signed", "Prices in New England rose."), "us")
+        self.assertEqual(region("eia_news", "Solar output grew", "A farm in New South Wales opened."), "us")
+        self.assertEqual(region("eia_news", "Oil prices fell", "The International community met in Paris."), "global")
+
+    def test_a_unit_named_after_britain_is_no_place(self):
+        opening = "Henry Hub averaged $2.93 per million British thermal units (MMBtu) in May."
+        self.assertEqual(region("eia_news", "Natural gas prices fell", opening), "us")
+        self.assertEqual(region("eia_weekly", "Weekly Natural Gas Storage Report", opening), "us")
+        self.assertEqual(region("eia_news", "Gas prices fell", "Prices were $3 per MMBtu (million British-Thermal units)."), "us")
+        self.assertEqual(region("desnz", "Help for British homes", "Grants for British homes."), "uk")
+        self.assertEqual(region("eia_news", "Gas prices fell", "British gas prices fell."), "uk")
 
     def test_the_opening_words_decide_when_the_title_names_no_place(self):
         self.assertEqual(region("eia_news", "Diesel prices rose", "Refineries in Russia closed."), "global")
