@@ -23,6 +23,8 @@ async function open(search = "", load = invented()) {
   history.replaceState(null, "", "/replay" + search);
   const page = render(<ReplayPage load={load} />);
   await screen.findByRole("heading", { level: 2 });
+  // The answer about investigations (below) can still be on its way: it is taken here, not in the middle of the test.
+  await act(async () => {});
   return page;
 }
 
