@@ -400,6 +400,18 @@ A visitor may send six investigation or follow-up requests a minute; the seventh
 Retry-After) before the archive is read. Saved explanations and unknown changes use no daily question, so this
 limit is what bounds them.
 
+## The list on Sources
+
+`GET /api/sources` lists every publisher whose documents, figures or headlines the site shows, with the licence, credit and terms in `sources.json` (`api/sources.py`). One that has nothing yet is left out. Each entry says:
+
+| Field | Meaning |
+|---|---|
+| `search` | `yes` if the Research Assistant can search its documents, `paused` while they are withheld because one of EIA's series is off, `no` if the index holds none. |
+| `shown` | `figures` where a page shows one of its data series (or, for GDELT, the news meter), `headlines` where the headline strip shows it. |
+| `not_shown` | What the site has of it but does not show at the moment, by name: a series switched off, headlines withheld with it or last read more than three days ago, the news meter without its price. The publisher stays listed. |
+
+An outlet or the news meter that is switched off is the same as one never switched on, so it is not listed for that. Which series have values is read once, from the served bundle's files, as the dates below are; what is switched off is read on every request. Without published pages (the full index, used locally) only the index's publishers are listed.
+
 ## Forecast dates on Sources
 
 GET /api/sources adds three top-level fields alongside sources and last_run.

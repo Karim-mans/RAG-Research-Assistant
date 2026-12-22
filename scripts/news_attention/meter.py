@@ -167,6 +167,17 @@ def publish(root, public, *, registry=REGISTRY):
     return "; ".join(problems) or None
 
 
+def has_figures(root, allowed):
+    """Whether the pages show figures of the news now, or None if there are none to show: the meter is off, its history
+    cannot be read or no topic has enough weeks yet."""
+    try:
+        weeks = history.current(history.load(Path(root) / history.FILE))["weeks"] if switched_on(root) else {}
+        ready = [series for topic, series in history.TOPICS.items() if score(weeks.get(topic, {}))["state"] == "shown"]
+    except Exception:  # whatever is wrong with the history, publish() takes the meter down for it too
+        return None
+    return any(allowed.shows_observations(series) for series in ready) if ready else None
+
+
 def withdraw(public):
     """Take the meter down: a file with no topic, or none at all if even that cannot be written."""
     try:

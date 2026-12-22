@@ -66,7 +66,7 @@ from .progress import Channel, Progress, StopWhenTakenOff
 from .provider import failure_kind
 from .forecasts import PublishedFiles, dates_shown, forecast_freshness, mount_forecasts
 from .served_forecasts import Outdated, ServedForecasts
-from .sources import source_list
+from .sources import held_figures, site_sources
 from .spend import SpendCap, spend_meter
 from .store import RunStore
 from .visitors import visitor_id
@@ -588,10 +588,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         Only a cited answer is shared: a refusal, a declined question, a citation failure, or a run still working
         or failed reads as not found, like an unknown ID.
         """
-        view = shared_view(stored(ask_id))
+        entry = stored(ask_id)
+        view = shared_view(entry)
         if view is None:
             return nothing_to_show(ask_id, NO_SHARED_ANSWER)
-        return {"id": ask_id, **view}
+        return {"id": ask_id, "answered_at": entry.finished_at, **view}
 
     @app.get("/api/runs/{ask_id}/citations/{ref}")
     def citation(ask_id: str, ref: str):
@@ -760,10 +761,13 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     # From the bundle itself: the published copy may lack a series that is switched on again before the next restart.
     forecast_dates = forecast_freshness(index.chroma.parent / FORECASTS if published else None)
 
+    figures = held_figures(index.chroma.parent / FORECASTS if published else None)
+
     @app.get("/api/sources")
     def list_sources():
         last_run, collected = read_only_freshness(settings.event_store)
-        return {"sources": source_list(index, collected=collected), "last_run": last_run,
+        root = settings.bundle_root if published else None
+        return {"sources": site_sources(index, figures, root, collected=collected), "last_run": last_run,
                 **dates_shown(forecast_dates, allowed())}
 
     def healthy():

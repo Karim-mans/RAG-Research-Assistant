@@ -149,10 +149,11 @@ class HeadlineNights(test_daily_run.DailyRunTest):
 
     def test_only_the_nightly_run_and_the_publish_step_use_the_headlines(self):
         # No module that builds an index, searches or answers mentions them, so none can hand one to a model.
+        # The Sources page's list (api/sources.py) asks only which outlets are shown, and gets no headline.
         users = {str(path.relative_to(ROOT)) for folder in ("scripts", "api", "evals") for path in (ROOT / folder).rglob("*.py")
                  if re.search(r"scripts\.headlines|from scripts import .*headlines|headlines\.json", path.read_text())}
         self.assertLessEqual({each for each in users if not each.startswith("scripts/headlines/")},
-                             {"scripts/daily/run.py", "scripts/deploy/publish.py", "scripts/deploy/cli.py"})
+                             {"scripts/daily/run.py", "scripts/deploy/publish.py", "scripts/deploy/cli.py", "api/sources.py"})
 
 
 class SwitchTests(test_series_switch.SeriesCase):

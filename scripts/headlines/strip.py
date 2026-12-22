@@ -14,7 +14,7 @@ read more than three days ago (web/src/topic/Headlines.tsx).
 """
 
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -28,6 +28,7 @@ from . import feeds
 DECISIONS = "headlines-on.json"
 HEADLINES = "headlines.json"
 FORMAT = "headlines/1"
+SHOWN_FOR = timedelta(days=3)  # since an outlet was last read; STALE_MS in web/src/topic/Headlines.tsx
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,13 @@ def publish(root, public, *, registry=REGISTRY):
     shown = [{"id": each.id, "outlet": each.outlet, "time": each.time, "credit": each.credit, **saved[each.id]}
              for each in outlets(registry).values() if each.id in on and each.id in saved]
     _write(Path(public) / HEADLINES, {"format": FORMAT, "outlets": shown})
+
+
+def held(root, *, registry=REGISTRY):
+    """When each outlet that is switched on and has headlines was last read, whether or not they may be shown now."""
+    saved, on = _saved(Path(root) / HEADLINES), switched_on(root)
+    return {id_: datetime.fromisoformat(saved[id_]["refreshed_at"]) for id_ in outlets(registry)
+            if id_ in on and saved.get(id_, {}).get("headlines")}
 
 
 def withdraw(public):
