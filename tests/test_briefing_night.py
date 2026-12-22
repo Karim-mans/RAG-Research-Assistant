@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from langchain_core.messages import AIMessage
 
-from scripts.briefing import night, picking, research
+from scripts.briefing import money, night, picking, research
 from scripts.briefing.what_is_new import entry
 from scripts.daily import report
 from scripts.ingestion.storage import prepare_database
@@ -58,9 +58,10 @@ def document(snapshot, source, title, published_on="2026-12-13"):
             "published_on": published_on, "collected_at": "2026-12-13T10:00:00+00:00", "class": "new"}
 
 
-def listing(*documents, version="daily-20261214T033000Z"):
-    """A night's list as nightly.py saves it."""
-    return {"format": "briefing-night/1", "version": version, "publishing": "off", "day": DAY.isoformat(),
+def listing(*documents, version="daily-20261214T033000Z", day=DAY):
+    """A night's list as nightly.py saves it. Its spend record is the day's, so a test that needs a night of its own
+    passes another day."""
+    return {"format": "briefing-night/1", "version": version, "publishing": "off", "day": day.isoformat(),
             "cutoff": "2026-12-14T03:30:00+00:00", "since": "2026-12-13T03:30:00+00:00", "newest_edition": None,
             "state": "listed",
             "documents": list(documents) or [document(41, "eia_news", "Natural gas storage fell more than usual"),
@@ -391,6 +392,12 @@ def fake_models(index, withheld, spend):
     return night.Models(f"fake-in-process-{os.getpid()}", pick, write, ask, Checker(), Model())
 
 
+def steady_models(index, withheld, spend):
+    """fake_models under one name in every process, as real models are, so a night run again can reuse its answers."""
+    models = fake_models(index, withheld, spend)
+    return night.Models("fake-steady", models.pick, models.write, models.research, models.check, models.repair)
+
+
 def failing_models(index, withheld, spend):
     def pick(instructions, text):
         raise RuntimeError("the picking model is down")
@@ -437,6 +444,25 @@ class NightlyRunTest(Nights):
         self.assertIn("at briefing", subject)
         self.assertIn("picking model is down", body)
         self.assertEqual((self.draft(record)["state"], self.draft(record)["failed_in"]), ("failed", "picking"))
+
+    def test_a_night_run_again_by_the_nightly_run_shares_one_spend_record_and_reuses_what_it_paid_for(self):
+        # Every nightly run has a fresh version (run.new_version), so only the night's date can join its runs.
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        with patch.object(test_daily_run.daily.bundle, "activate", side_effect=RuntimeError("switch failed")):
+            records = [self.night(14, briefing_models=steady_models) for _ in range(4)]
+        self.assertEqual(len({record["version"] for record in records}), 4)
+        spend = self.paths.archive.parent / "briefings" / "spend"
+        self.assertEqual([path.name for path in spend.iterdir()], ["2026-12-14.json"])
+        saved = json.loads((spend / "2026-12-14.json").read_text())
+        self.assertLessEqual(saved["dollars"], money.CAP)
+        self.assertEqual([step["stage"] for step in saved["steps"]], ["picking", "research", "writing", "checking"])
+        for record in records[1:]:
+            draft = self.draft(record)
+            self.assertEqual(draft["state"], "drafted")
+            self.assertTrue(draft["research"][0]["reused"])
+            self.assertEqual(draft["spend"]["record"], "spend/2026-12-14.json")
+            self.assertEqual(draft["spend"]["dollars"], round(saved["dollars"], 6))
 
     def test_without_models_the_night_calls_none_and_keeps_the_list(self):
         record = self.run_night(None)

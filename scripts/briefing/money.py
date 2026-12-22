@@ -1,7 +1,9 @@
 """The briefing's own spend cap: $0.10 a night, apart from ingestion's daily cap and the explanations' cap per edition.
 
-A night is one run version: a night run again after a kill or a failure shares its record
-(data/briefings/spend/<run version>.json) and so cannot spend the cap twice.
+A night is one date, the day its list was made for: every run of that night shares its record
+(data/briefings/spend/<day>.json), however many times it is run again after a kill, a failure or a failed switch,
+and so cannot spend the cap twice. Each nightly run has a fresh version (scripts/daily/run.py: new_version), so the
+date is what joins them, as with ingestion's daily cap.
 
 Each paid step (the picking call, one question's research, the writing call, each check or repair call) is planned at the most it can cost and
 written to the record, fsynced, before it starts; once it ends its cost replaces that most. A step that never ended (a
@@ -22,7 +24,8 @@ in the picking record's `skipped_for_money`.
 
 Inside a step, real clients reserve each call before sending it and settle it afterwards, the same `reserve` and
 `settle` the prepared explanations' metered clients call (scripts/daily/explanations.py: metered_client,
-metered_reranker, MeteredCollection), so a step can never pass its own plan. A step whose calls nobody metered keeps
+MeteredCollection; reranks go through briefing_reranker below, one request per search), so a step can never pass its
+own plan. A step whose calls nobody metered keeps
 its planned most as its cost.
 
 A step that ended keeps what it bought: the raw answer of a picking or writing call, the run ID of a question's
@@ -43,27 +46,38 @@ from threading import Lock
 from types import MappingProxyType
 
 from scripts.daily.spend import CapReached, price
+from scripts.retrieval.rerank import RERANK_MODEL, MissingKeyError, cohere_client, rerank_passages, usd_per_search
 
 CAP = 0.10
 SHARES = MappingProxyType({"picking": 0.008, "research": 0.060, "writing": 0.012, "checking": 0.020})
 assert abs(sum(SHARES.values()) - CAP) < 1e-9, "the shares must add up to the cap"
 
-# The most one question's research may cost. The dearest of 19 earlier investigations measured on the Mac was $0.019
-# with the Research Assistant's usual four searches (research_agent/utils/nodes.py, MAX_RETRIEVALS); it may make one
-# open search more (nodes.OPEN_SEARCH), so a fifth search's worth is added.
-MEASURED_MOST = 0.019
-USUAL_SEARCHES = 4
-QUESTION_MOST = MEASURED_MOST * (USUAL_SEARCHES + 1) / USUAL_SEARCHES
+# The most one question's research may cost. The Research Assistant makes its usual four searches
+# (research_agent/utils/nodes.py, MAX_RETRIEVALS) and may make one open search more (nodes.OPEN_SEARCH). Each search's
+# rerank is reserved at one search unit (briefing_reranker sends one request, never retried) and Cohere has never
+# reported the units it billed, so the reservation stands. Replaying the 21 saved investigations' calls that way, the
+# dearest reserved $0.0247 at its peak (an estimate: request sizes were not saved, taken as 4.5 bytes a token), so
+# $0.030 holds each of them, and research's $0.060 share still holds two questions.
+QUESTION_MOST = 0.030
 
 FORMAT = "briefing-spend/1"
 SPEND = "spend"
 MARGIN = 1e-9  # for float sums, not for spending
 
 
+# Bytes of a request body besides its instructions and input: braces, field names, the model's name and
+# max_output_tokens (about 80 today). The metered client
+# (explanations.metered_client) reserves a token for every byte of the whole body, so the plan must count these too,
+# or every call is refused for passing its own step's plan.
+ENVELOPE_BYTES = 128
+
+
 def call_most(model, instructions, text, max_output_tokens):
-    """The most one model call can cost: a token for every byte it sends (no byte-level tokenizer makes more), and
-    every output token it may write."""
-    return price(model, len(instructions.encode()) + len(text.encode()), max_output_tokens)
+    """The most one model call can cost: a token for every byte of the request it sends (no byte-level tokenizer makes
+    more), and every output token it may write. The texts are counted as the request carries them: JSON-escaped as
+    httpx encodes a body (UTF-8, compact); MeteredClientTest fails if a client's body outgrows this plan."""
+    texts = json.dumps([instructions, text], ensure_ascii=False, separators=(",", ":")).encode()
+    return price(model, len(texts) + ENVELOPE_BYTES, max_output_tokens)
 
 
 def key(*inputs):
@@ -74,9 +88,10 @@ def key(*inputs):
 class NightSpend:
     """What one night's briefing has spent, by step, against the cap."""
 
-    def __init__(self, store, version):
-        self.path = Path(store) / SPEND / f"{version}.json"
-        self.version, self.steps, self.unreadable = version, [], None
+    def __init__(self, store, night):
+        """`night` is the night's date as its list gives it (listing["day"]), not the run's version."""
+        self.path = Path(store) / SPEND / f"{night}.json"
+        self.night, self.steps, self.unreadable = night, [], None
         self.current, self.lock = None, Lock()
         if not self.path.exists():
             return
@@ -182,7 +197,7 @@ class NightSpend:
         partial.replace(self.path)
 
     def record(self):
-        return {"format": FORMAT, "version": self.version, "cap": CAP, "shares": dict(SHARES),
+        return {"format": FORMAT, "night": self.night, "cap": CAP, "shares": dict(SHARES),
                 "dollars": round(self.spent(), 9), "steps": self.steps}
 
     def summary(self):
@@ -191,7 +206,7 @@ class NightSpend:
             return {"cap": CAP, "dollars": None, "unreadable": self.unreadable}
         return {"cap": CAP, "dollars": round(self.spent(), 6),
                 "by_stage": {stage: round(self.spent(stage), 6) for stage in SHARES},
-                "record": f"{SPEND}/{self.version}.json"}
+                "record": f"{SPEND}/{self.night}.json"}
 
     def paid_call(self, stage, call, *, model, max_output_tokens, inputs=(), usable):
         """`call(instructions, text)` made a paid step of `stage`: reused when the same instructions and text were
@@ -211,3 +226,51 @@ class NightSpend:
                     pass  # paid for all the same; the stage raises when it reads it
             return answer
         return ask
+
+
+class OneAttempt:
+    """Cohere's client sending each rerank once: its own retries would bill up to three search units for one search."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def rerank(self, **request):
+        return self.client.rerank(**request, request_options={"max_retries": 0})
+
+    @property
+    def with_raw_response(self):
+        return OneAttempt(self.client.with_raw_response)
+
+
+def briefing_reranker(spend, client=None):
+    """The reranker the briefing's research uses, metered against the night's record: one request per search, reserved
+    at one search unit and settled when Cohere reports its units. A search whose rerank fails keeps its candidates in
+    the order the hybrid search fused them (reported as unknown units), so a Cohere error costs that search its
+    ranking, not the question or the night. The site's own search keeps its retries (daily/explanations.py)."""
+
+    def rerank(query, passages, *, top_n):
+        unit = usd_per_search()
+        spend.reserve(RERANK_MODEL, unit)
+        try:
+            ranked, units = rerank_passages(query, passages, OneAttempt(client or cohere_client()), top_n=top_n)
+        except (CapReached, MissingKeyError):  # no money or no key is the night's problem, not one search's
+            raise
+        except Exception:  # a failed request may still have been billed, so its reservation stands
+            return list(passages)[:top_n], None
+        if units is not None:
+            spend.settle(RERANK_MODEL, unit, units * unit)
+        return ranked, units
+    return rerank
+
+
+def cap_reached_inside(error):
+    """The CapReached an error was raised from, or None. The OpenAI client turns a refused reservation in its request
+    hook into APIConnectionError, which would otherwise end a capped night as failed, or count as a failed check
+    call."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, CapReached):
+            return error
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return None
