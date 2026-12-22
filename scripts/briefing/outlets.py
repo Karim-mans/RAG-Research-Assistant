@@ -20,11 +20,13 @@ Three rules, all plain code (`problems`), hold every sentence of an item:
 
 A story is kept to one item in three places:
 
-- an original report is tied to the official document it reports on (`official_match`), so picks of the two are merged;
-- it is left out if that document was already on an earlier night's list;
+- a report, or one story of a roundup, is tied to the official document it tells (`official_match`), so picks of a
+  report and its release are merged;
+- it is left out if that document was already on an earlier night's list, a roundup losing that story alone;
 - after research, a pick resting on outlets alone is dropped when another pick has the same story (`repeats`).
 
-A roundup holds many stories, so sharing one says nothing about two picks and never merges them.
+A roundup holds many stories, so sharing one says nothing about two picks and never merges them. Names and dates in
+common do not count either: two different stories of one day often name the same country, ministry or company.
 """
 
 from contextlib import closing
@@ -70,21 +72,24 @@ def reporting(source, url, doc, outlet):
 
 
 def stories(doc):
-    """A roundup's text as [(who reported it, its headline and summary)]. A headline is a paragraph that ends in a link
-    and starts with a name and a colon; what follows it belongs to it."""
-    labels, found = {link["label"] for link in doc.get("links") or () if link.get("label")}, []
+    """A roundup's stories as [{"credit", "headline", "text", "url"}]. A headline is a paragraph that starts with a name
+    and a colon and is otherwise a link; what follows it belongs to it."""
+    labels, found = {link["label"]: link["url"] for link in doc.get("links") or () if link.get("label")}, []
     for paragraph in doc.get("paragraphs") or ():
         credit, colon, headline = paragraph.partition(": ")
         if colon and len(credit) <= LONGEST_CREDIT and headline.strip() in labels:
-            found.append((credit.strip(), paragraph))
+            found.append({"credit": credit.strip(), "headline": headline.strip(), "text": paragraph,
+                          "url": labels[headline.strip()]})
         elif found:
-            found[-1] = found[-1][0], f"{found[-1][1]} {paragraph}"
+            found[-1]["text"] += f" {paragraph}"
     return found
 
 
-def opening(doc, kind):
-    """The first words of an outlet's document, cut at a word, for the picking call."""
-    text = " ".join(doc.get("paragraphs") or ())
+def opening(doc, kind, without=()):
+    """The first words of an outlet's document, cut at a word, for the picking call. `without` are texts of a roundup's
+    stories to leave out."""
+    text = " ".join([story["text"] for story in stories(doc) if story["text"] not in without] if without
+                    else doc.get("paragraphs") or ())
     return text if len(text) <= OPENING[kind] else text[:OPENING[kind]].rsplit(" ", 1)[0] + " …"
 
 
@@ -104,11 +109,16 @@ def address(url):
     return (parts.hostname or "").removeprefix("www."), parts.path.rstrip("/"), query
 
 
-def official_match(title, links, published, official):
-    """The official document an original report is about, or None. `official` are dicts with url, title and
-    published_on. It must be dated at most REPORTED_WITHIN before the report, and either be linked from it with two
-    title words in common, or have nearly the same title. A link alone is not enough: reports link to background."""
+def official_match(title, links, published, official, *, text="", story=False):
+    """The official document that a report, or a `story` of a roundup, tells, or None. `official` are dicts with url,
+    title, published_on and opening. It must be dated at most REPORTED_WITHIN before, and one of these must hold:
+
+    - it is linked, with two title words in common. A report links to background too, so its link alone is not enough;
+      a roundup's story links to nothing but what it tells, so there it is;
+    - the titles are nearly the same;
+    - the opening words (`text`) share a telling number with the document's, and two words with its title."""
     linked = {address(link["url"]) for link in links or ()}
+    numbers, told = telling(text), words(f"{title} {text}")
     ours, best = words(title), None
     for each in official:
         if not each["published_on"] or not each["title"]:
@@ -119,7 +129,8 @@ def official_match(title, links, published, official):
         theirs = words(each["title"])
         shared = len(ours & theirs)
         alike = shared / len(ours | theirs) if shared else 0
-        if (address(each["url"]) in linked and shared >= 2) or (shared >= 4 and alike >= 0.6):
+        same_number = numbers & telling(f"{each['title']} {each.get('opening', '')}") and len(told & theirs) >= 2
+        if (address(each["url"]) in linked and (story or shared >= 2)) or (shared >= 4 and alike >= 0.6) or same_number:
             if best is None or alike > best[0]:
                 best = alike, each
     return best and best[1]
@@ -154,7 +165,8 @@ def origins(archive, snapshots, registry=REGISTRY):
 def _credits(citation, origin):
     """Who first reported a quote, as far as the outlet's document says."""
     quote = " ".join(citation.get("quote", "").split())
-    return origin["credits"] + [credit for credit, text in origin["stories"] if quote and quote in " ".join(text.split())]
+    return origin["credits"] + [story["credit"] for story in origin["stories"]
+                                if quote and quote in " ".join(story["text"].split())]
 
 
 def claim_origin(claim, found):
@@ -228,13 +240,20 @@ def rank(pick, by_id):
     return min((None, *KINDS).index(by_id[each].get("reporting")) for each in pick["rests_on"])
 
 
-def same_story(outlet_pick, other, research, roundups):
-    """Why a pick resting on outlets alone tells the other pick's story, or None. Either one of its new claims also
-    quotes a document the other pick rests on, or the two share the numbers that tell them: two, or one with two
-    words of their names. Roundups are no evidence, since they hold many stories."""
+def same_story(outlet_pick, other, research, by_id):
+    """Why a pick resting on outlets alone tells the other pick's story, or None. One of its new claims quotes a
+    roundup's story of a release the other pick rests on, or quotes a document the other rests on; or the two share the
+    numbers that tell them: two, or one with two words of their names. A roundup in common is no evidence in itself,
+    since it holds many stories."""
+    roundups = {key for key, entry in by_id.items() if entry.get("reporting") == ROUNDUP}
     ours = [claim for claim in research[outlet_pick["id"]]["claims"] if claim.get("on_new")]
     theirs = research[other["id"]]["claims"]
     for claim in ours:
+        for citation in claim["citations"]:
+            quote = " ".join(citation.get("quote", "").split())
+            for story in by_id.get(citation.get("entry"), {}).get("tells", ()):
+                if quote and quote in " ".join(story["text"].split()) and story["release"] in other["rests_on"]:
+                    return f"{claim['id']} quotes a roundup's line on {story['release']}"
         quoted = {citation.get("entry") for citation in claim["citations"]} - set(outlet_pick["rests_on"]) - roundups
         if shared := quoted & set(other["rests_on"]):
             return f"{claim['id']} also quotes {min(shared)}"
@@ -249,11 +268,10 @@ def same_story(outlet_pick, other, research, roundups):
 def repeats(picks, research, by_id):
     """(picks to write from, those left out as another pick's story). What rests on an official source stays, then an
     outlet's own report before a second-hand one, then the model's order."""
-    roundups = {key for key, entry in by_id.items() if entry.get("reporting") == ROUNDUP}
     kept, dropped = [], []
     for pick in sorted(picks, key=lambda each: rank(each, by_id)):
         for other in kept if rank(pick, by_id) else ():
-            if reason := same_story(pick, other, research, roundups):
+            if reason := same_story(pick, other, research, by_id):
                 dropped.append({"pick": pick["id"], "same_story_as": other["id"], "reason": reason})
                 break
         else:

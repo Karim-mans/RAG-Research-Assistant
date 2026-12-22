@@ -96,6 +96,31 @@ class SameStory(unittest.TestCase):
         self.assertIsNone(self.match("US electricity demand hits record", link, published="2025-08-04"))
         self.assertIsNone(self.match("US electricity demand hits record", link.replace("65864", "65001")))
 
+    def test_a_shared_number_and_two_title_words_match_and_names_alone_do_not(self):
+        release = {**RELEASE, "opening": "Demand in the Lower 48 states reached 759,180 megawatts on July 29."}
+
+        def match(text):
+            return outlets.official_match("Heat wave strains grids", [], "2025-08-06", [release], text=text) is not None
+        self.assertTrue(match("US electricity demand hit 759,180 megawatts."))
+        self.assertFalse(match("US electricity demand hit a record on July 29."))
+        self.assertFalse(match("The plant cost 759,180 dollars."))
+
+    def test_a_roundups_story_matches_by_its_link_alone(self):
+        def match(story):
+            return outlets.official_match("Record", [{"url": RELEASE["url"]}], "2025-08-05", [RELEASE], story=story) is not None
+        self.assertEqual((match(True), match(False)), (True, False))
+
+    def test_a_pick_of_a_roundups_line_on_a_release_gives_way_to_the_pick_of_that_release(self):
+        by_id = {each["id"]: each for each in self.listing()["documents"]}
+        by_id["snapshot-3"]["tells"] = [{"release": "snapshot-1", "text": "EIA: Peak demand It was a record."}]
+        picks = [{"id": "pick-1", "development": "Heat", "rests_on": ["snapshot-3"]},
+                 {"id": "pick-2", "development": "Demand", "rests_on": ["snapshot-1"]}]
+
+        def kept(quote):
+            claim = {"id": "claim-1-1", "statement": "s", "on_new": True, "citations": [{"entry": "snapshot-3", "quote": quote}]}
+            return len(outlets.repeats(picks, {"pick-1": {"claims": [claim]}, "pick-2": {"claims": []}}, by_id)[0])
+        self.assertEqual((kept("It was a record."), kept("Another story of the roundup.")), (1, 2))
+
     def test_nearly_the_same_title_matches_without_a_link(self):
         self.assertEqual(self.match("US electricity peak demand sets new records twice in July"), "snapshot-1")
 
@@ -222,8 +247,8 @@ class Origins(unittest.TestCase):
             refresh("clew", day, day, archive, read=read)
         report, roundup = (outlets.origins(archive, {1, 2})[f"snapshot-{n}"] for n in (1, 2))
         self.assertEqual((report["reporting"], report["credits"]), ("relayed", ["Handelsblatt"]))
-        self.assertEqual((roundup["reporting"], [credit for credit, _ in roundup["stories"]]), ("roundup", ["Bloomberg", "Reuters"]))
-        self.assertIn("agreement expected later today", roundup["stories"][0][1])
+        self.assertEqual((roundup["reporting"], [story["credit"] for story in roundup["stories"]]), ("roundup", ["Bloomberg", "Reuters"]))
+        self.assertIn("agreement expected later today", roundup["stories"][0]["text"])
         self.assertEqual(published.document_copies(archive, {1})["snapshot-1"]["credits"], ["Handelsblatt"])
 
     def test_the_kind_is_read_from_the_address(self):

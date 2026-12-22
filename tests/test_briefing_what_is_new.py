@@ -214,11 +214,12 @@ class WhatIsNewTest(Nights):
         self.assertEqual(self.listed(record), [("Article 1", "new")])
         self.assertEqual(self.left_out(record), {"Carbon Brief analysis": "not_public", "Gas prices soar": "not_public"})
 
-    def outlet(self, slug, title, day, paragraphs, *links, archived=13, hour=10):
+    def outlet(self, slug, title, day, paragraphs, *links, archived=13, hour=10, labelled=()):
         """A Clean Energy Wire article as its collector saves it."""
         doc = dated("clew", title, day)
         doc |= {"url": f"https://www.cleanenergywire.org/news/{slug}", "paragraphs": paragraphs,
-                "links": [{"label": "source", "url": link} for link in links]}
+                "links": [{"label": label, "url": link} for label, link in labelled.items()] if labelled else
+                [{"label": "source", "url": link} for link in links]}
         doc["metadata"]["document_id"] = f"clew:{slug}"
         self.archived(doc, archived, hour=hour)
 
@@ -248,6 +249,27 @@ class WhatIsNewTest(Nights):
         record = self.night(15)
         self.assertEqual(self.listed(record), [])
         self.assertEqual(self.left_out(record), {"Henry Hub: article 1 explained": "official_release_listed_before"})
+
+
+    def test_a_roundup_loses_only_the_story_whose_release_an_earlier_night_listed(self):
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        release = self.collectors.articles[0]["url"]
+
+        links = {"Gas dearer": release, "Firm sold": "https://example.org/2"}
+
+        def roundup(day):
+            self.outlet(f"brief-{day}-december-26", f"In brief | {day} December", date(2026, 12, day),
+                        ["EIA: Gas dearer", "A rise.", "Reuters: Firm sold", "A sale."], archived=day, labelled=links)
+        roundup(13)
+        saved = self.saved(self.night(14))
+        ids = {entry["title"]: entry["id"] for entry in saved["documents"]}
+        [first] = [entry for entry in saved["documents"] if entry["source_id"] == "clew"]
+        self.assertEqual(first["tells"], [{"release": ids["Article 1"], "text": "EIA: Gas dearer A rise."}])
+        self.collectors.articles = []
+        roundup(14)
+        [second] = self.saved(self.night(15))["documents"]
+        self.assertEqual((second["opening"], second["told_before"]), ("Reuters: Firm sold A sale.", ["EIA: Gas dearer A rise."]))
 
 
 class OutlookChangesTest(unittest.TestCase):
