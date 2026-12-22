@@ -52,6 +52,7 @@ REPORTED_WITHIN = timedelta(days=3)
 _WORD = re.compile(r"[a-z0-9]+(?:[.,][0-9]+)*")
 _COMMON = frozenset("a an and are as at be by for from has have in into is it its new of on or over says say than that "
                     "the their this to up was were will with after amid more most us eu uk".split())
+_YEAR = re.compile(r"(19|20)\d\d")
 _NUMBER = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?(?:\s?(?:%|per ?cent\b))?", re.I)
 
 
@@ -97,9 +98,11 @@ def opening(doc, kind, without=()):
 
 
 def words(text):
-    """The words that say what a title is about, plurals as singulars."""
+    """The words that say what a title is about, plurals as singulars. No years and nothing of one or two letters: the
+    "2024" and the "s" of "China's" two titles share say nothing."""
     found = _WORD.findall(re.sub(r"\b([a-z])\.([a-z])\.", r"\1\2", (text or "").lower()))
-    return {word.removesuffix("s") if len(word) > 3 else word for word in found if word not in _COMMON}
+    return {word.removesuffix("s") if len(word) > 3 else word for word in found
+            if word not in _COMMON and len(word) > 2 and not _YEAR.fullmatch(word)}
 
 
 def address(url):
@@ -109,16 +112,17 @@ def address(url):
     return (parts.hostname or "").removeprefix("www."), parts.path.rstrip("/"), query
 
 
-def official_match(title, links, published, official, *, text="", story=False):
+def official_match(title, links, published, official, *, story=False):
     """The official document that a report, or a `story` of a roundup, tells, or None. `official` are dicts with url,
-    title, published_on and opening. It must be dated at most REPORTED_WITHIN before, and one of these must hold:
+    title and published_on. It must be dated at most REPORTED_WITHIN before, and one of these must hold:
 
     - it is linked, with two title words in common. A report links to background too, so its link alone is not enough;
       a roundup's story links to nothing but what it tells, so there it is;
-    - the titles are nearly the same;
-    - the opening words (`text`) share a telling number with the document's, and two words with its title."""
+    - the titles are nearly the same.
+
+    A number in common is not enough, even with title words: over the whole archive it tied only unrelated stories, and
+    a wrong tie hides a story."""
     linked = {address(link["url"]) for link in links or ()}
-    numbers, told = telling(text), words(f"{title} {text}")
     ours, best = words(title), None
     for each in official:
         if not each["published_on"] or not each["title"]:
@@ -129,8 +133,7 @@ def official_match(title, links, published, official, *, text="", story=False):
         theirs = words(each["title"])
         shared = len(ours & theirs)
         alike = shared / len(ours | theirs) if shared else 0
-        same_number = numbers & telling(f"{each['title']} {each.get('opening', '')}") and len(told & theirs) >= 2
-        if (address(each["url"]) in linked and (story or shared >= 2)) or (shared >= 4 and alike >= 0.6) or same_number:
+        if (address(each["url"]) in linked and (story or shared >= 2)) or (shared >= 4 and alike >= 0.6):
             if best is None or alike > best[0]:
                 best = alike, each
     return best and best[1]
@@ -193,7 +196,7 @@ def telling(text):
     for number in _NUMBER.findall(text):
         bare = re.sub(r"[^\d.]", "", number).rstrip(".")
         percent = not number.strip()[-1].isdigit()
-        year = re.fullmatch(r"(19|20)\d\d", number) is not None
+        year = _YEAR.fullmatch(number) is not None
         if percent or "." in bare or float(bare) > 31 and not year:
             found.add(bare)
     return found
@@ -243,8 +246,8 @@ def rank(pick, by_id):
 def same_story(outlet_pick, other, research, by_id):
     """Why a pick resting on outlets alone tells the other pick's story, or None. One of its new claims quotes a
     roundup's story of a release the other pick rests on, or quotes a document the other rests on; or the two share the
-    numbers that tell them: two, or one with two words of their names. A roundup in common is no evidence in itself,
-    since it holds many stories."""
+    numbers that tell them: two and a word of their names, or one and two words. A roundup in common is no
+    evidence in itself, since it holds many stories."""
     roundups = {key for key, entry in by_id.items() if entry.get("reporting") == ROUNDUP}
     ours = [claim for claim in research[outlet_pick["id"]]["claims"] if claim.get("on_new")]
     theirs = research[other["id"]]["claims"]
@@ -260,7 +263,7 @@ def same_story(outlet_pick, other, research, by_id):
     numbers = set().union(*(telling(each["statement"]) for each in ours)) & \
         set().union(*(telling(each["statement"]) for each in theirs))
     named = words(outlet_pick["development"]) & words(other["development"])
-    if len(numbers) >= 2 or numbers and len(named) >= 2:
+    if len(numbers) >= 2 and named or numbers and len(named) >= 2:
         return f"both state {', '.join(sorted(numbers))}"
     return None
 

@@ -96,14 +96,17 @@ class SameStory(unittest.TestCase):
         self.assertIsNone(self.match("US electricity demand hits record", link, published="2025-08-04"))
         self.assertIsNone(self.match("US electricity demand hits record", link.replace("65864", "65001")))
 
-    def test_a_shared_number_and_two_title_words_match_and_names_alone_do_not(self):
-        release = {**RELEASE, "opening": "Demand in the Lower 48 states reached 759,180 megawatts on July 29."}
-
-        def match(text):
-            return outlets.official_match("Heat wave strains grids", [], "2025-08-06", [release], text=text) is not None
-        self.assertTrue(match("US electricity demand hit 759,180 megawatts."))
-        self.assertFalse(match("US electricity demand hit a record on July 29."))
-        self.assertFalse(match("The plant cost 759,180 dollars."))
+    def test_a_number_years_and_stray_letters_in_common_tie_nothing(self):
+        """Two pairs from the archive that a rule on shared numbers tied wrongly."""
+        for ours, text, theirs, opening in (
+                ("Number of sunshine hours in Germany up significantly", "Germany's sun shone 121 hours in 2024.",
+                 "China's solar capacity installations grew rapidly in 2024", "China added 121 gigawatts."),
+                ("German businesses want solutions for rising short power outages", "Outages hit 16 percent in 2024.",
+                 "Spot Henry Hub natural gas prices hit a historic low in 2024", "Prices fell 16%.")):
+            release = {**RELEASE, "title": theirs, "opening": opening}
+            for story in (False, True):
+                self.assertIsNone(outlets.official_match(f"{ours} {text}", [], "2025-08-05", [release], story=story), ours)
+        self.assertEqual(outlets.words("China's solar boom of 2024"), {"china", "solar", "boom"})
 
     def test_a_roundups_story_matches_by_its_link_alone(self):
         def match(story):

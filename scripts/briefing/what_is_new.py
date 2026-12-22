@@ -144,8 +144,7 @@ def with_outlets(db, listed, left, groups, journalism, official):
     # A release left out tonight was on no list, so it stands for nothing.
     unlisted, first = {item["id"] for item in left}, (min(dates) - outlets.REPORTED_WITHIN).isoformat()
     releases = [{"id": f"snapshot-{copies[-1]['id']}", "url": copies[-1]["url"],
-                 "title": readable_title(source, copies[-1]["title"] or ""), "published_on": copies[-1]["published_on"],
-                 "opening": outlets.opening(news.saved(db, copies[-1]), outlets.ORIGINAL)}
+                 "title": readable_title(source, copies[-1]["title"] or ""), "published_on": copies[-1]["published_on"]}
                 for (source, _), copies in groups.items()
                 if source in official and (copies[-1]["published_on"] or "") >= first
                 and f"snapshot-{copies[-1]['id']}" not in unlisted]
@@ -160,7 +159,7 @@ def with_outlets(db, listed, left, groups, journalism, official):
         if kind == outlets.ROUNDUP:
             told = [(story, release) for story in outlets.stories(doc)
                     if (release := outlets.official_match(story["headline"], [story], item["published_on"], releases,
-                                                          text=story["text"], story=True))]
+                                                          story=True))]
             before = [story["text"] for story, release in told if release["id"] not in tonight]
             item["tells"] = [{"release": release["id"], "text": story["text"]} for story, release in told
                              if release["id"] in tonight]
@@ -171,8 +170,7 @@ def with_outlets(db, listed, left, groups, journalism, official):
                     continue
             kept.append(item)
             continue
-        release = outlets.official_match(item["title"], doc.get("links"), item["published_on"], releases,
-                                         text=item["opening"])
+        release = outlets.official_match(item["title"], doc.get("links"), item["published_on"], releases)
         if release and release["id"] not in tonight:
             repeated.append({**item, "rule": "official_release_listed_before"})
             continue

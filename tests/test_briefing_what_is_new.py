@@ -238,17 +238,18 @@ class WhatIsNewTest(Nights):
     def test_an_outlets_report_of_an_official_release_names_it_or_is_left_out_once_the_release_was_listed(self):
         self.night(13)
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        self.collectors.articles[0]["title"] = "Henry Hub prices rose in November"
         release = self.collectors.articles[0]["url"]
-        self.outlet("same-night", "Article 1 on Henry Hub", date(2026, 12, 13), ["EIA said prices rose."], release)
+        self.outlet("same-night", "US gas price at Henry Hub climbs", date(2026, 12, 13), ["EIA said prices rose."], release)
         saved = self.saved(self.night(14))
         ids = {entry["title"]: entry["id"] for entry in saved["documents"]}
         [report] = [entry for entry in saved["documents"] if entry["source_id"] == "clew"]
-        self.assertEqual(report["reports_on"], ids["Article 1"])
+        self.assertEqual(report["reports_on"], ids["Henry Hub prices rose in November"])
         self.collectors.articles = []
-        self.outlet("night-after", "Henry Hub: article 1 explained", date(2026, 12, 14), ["EIA said."], release, archived=14)
+        self.outlet("night-after", "Why Henry Hub gas prices climbed", date(2026, 12, 14), ["EIA said."], release, archived=14)
         record = self.night(15)
         self.assertEqual(self.listed(record), [])
-        self.assertEqual(self.left_out(record), {"Henry Hub: article 1 explained": "official_release_listed_before"})
+        self.assertEqual(self.left_out(record), {"Why Henry Hub gas prices climbed": "official_release_listed_before"})
 
 
     def test_a_roundup_loses_only_the_story_whose_release_an_earlier_night_listed(self):
