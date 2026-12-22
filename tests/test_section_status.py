@@ -14,6 +14,7 @@ import sys
 from unittest.mock import patch
 
 from scripts.daily import report, run as daily
+from scripts.daily.sections import SECTIONS
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish, publish_lock
 from scripts.ingestion import cli
@@ -67,6 +68,10 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         forecasts = self.paths.public / "forecasts"
         version = json.loads((forecasts / "current.json").read_text())["version"]
         return json.loads((forecasts / version / "sections.json").read_text())["changed"]
+
+    def test_a_source_of_figures_alone_says_nothing_about_the_lists_of_documents(self):
+        for name in ("new_documents", "news"):
+            self.assertEqual(SECTIONS[name].sources({"ons", "bea", "eia_api", "hmt_forecasts"}), {"ons"})
 
     def test_a_good_night_updates_every_section_and_a_quiet_one_keeps_the_dates_of_the_last_change(self):
         self.workbook("2026-11", "2026-11-10", [1.] * 13)
