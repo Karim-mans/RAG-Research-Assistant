@@ -101,16 +101,40 @@ def _corpus_digest(db):
     return digest.hexdigest()
 
 
+# The files BM25S saves for a model (a corpus with no words has none).
+MODEL_FILES = ("params.index.json", "vocab.index.json", "data.csc.index.npy", "indices.csc.index.npy",
+               "indptr.csc.index.npy")
+
+
+def _model_intact(directory, count):
+    """Whether a generation's model is whole and scores `count` passages: every file present and readable, the
+    passage count it records, and score arrays of the lengths their index says. Arrays are mapped, not read: a file
+    cut short fails to map."""
+    if not (directory / MODEL_FILES[0]).is_file():
+        return count == 0
+    if not all((directory / name).is_file() for name in MODEL_FILES):
+        return False
+    params = json.loads((directory / "params.index.json").read_text())
+    vocab = json.loads((directory / "vocab.index.json").read_text())
+    data, indices, indptr = (np.load(directory / name, mmap_mode="r", allow_pickle=False)
+                             for name in ("data.csc.index.npy", "indices.csc.index.npy", "indptr.csc.index.npy"))
+    return (params.get("num_docs") == count and isinstance(vocab, dict)
+            and data.ndim == indices.ndim == indptr.ndim == 1 and len(indptr) in (len(vocab), len(vocab) + 1)
+            and int(indptr[0]) == 0 and int(indptr[-1]) == len(data) == len(indices))
+
+
 def is_current(path, corpus):
-    """Whether the current generation was built, by this recipe, from exactly this corpus (an open connection)."""
+    """Whether the current generation was built, by this recipe, from exactly this corpus (an open connection), and
+    its model is whole. A damaged one is not current, so it is built again."""
     if not path.exists():
         return False
     try:
         with open_catalog(path) as (directory, catalog):
             recipe = directory / RECIPE
+            count = corpus.execute("SELECT COUNT(*) FROM passages").fetchone()[0]
             return (recipe.is_file() and recipe.read_text() == _recipe()
-                    and _corpus_digest(catalog) == _corpus_digest(corpus))
-    except (OSError, sqlite3.Error):
+                    and _corpus_digest(catalog) == _corpus_digest(corpus) and _model_intact(directory, count))
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return False
 
 

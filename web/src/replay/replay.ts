@@ -28,9 +28,10 @@ const byPublication = (a: EditionEntry, b: EditionEntry) =>
 
 const valueIn = (edition: SeriesEdition, month: string) => edition.values.find(v => v.period === month);
 
-/** An edition that records the month as history holds its outcome, so it is never a step. */
+/** An edition that records the month as history holds its outcome, and one that came out after the month estimates it: neither
+ * is a step. */
 const forecasts = (edition: SeriesEdition, month: string) =>
-  (edition.history_through === null || month > edition.history_through) && valueIn(edition, month) !== undefined;
+  month >= edition.edition && (edition.history_through === null || month > edition.history_through) && valueIn(edition, month) !== undefined;
 
 /** `published` is every edition of the publication: one whose workbook lacks the whole series is not in its file. */
 export function replaySteps(file: ForecastSeriesFile, published: EditionEntry[], month: string): ReplayStep[] {
