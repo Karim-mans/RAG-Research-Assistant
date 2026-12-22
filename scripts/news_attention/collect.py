@@ -78,6 +78,7 @@ def nightly(file, archive, today, *, fetch=fetch, sleep=time.sleep):
     days = nightly_days(data, today)
     file.parent.mkdir(parents=True, exist_ok=True)
     failed = read_days(data, days, file.parent, fetch=fetch, sleep=sleep)
+    data["checked_at"] = now()  # when the files were last looked for, which the meter's page shows
     history.save(file, data)  # what was read is kept, whatever happens next
     sunday = last_complete_sunday(today)
     history.build_weeks(data, history.read_prices(archive), sunday, now=now())

@@ -4,15 +4,17 @@ One test is a whole night of the real run with fake collectors (tests/test_daily
 
 from contextlib import closing
 from datetime import date, timedelta
+import json
 from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 
 from scripts.daily import cli, run as daily
-from scripts.news_attention import history
+from scripts.news_attention import history, meter
 from tests import test_daily_run
 from tests.test_daily_run import step
 
@@ -117,7 +119,7 @@ class NewsStepTests(unittest.TestCase):
         leftover = self.file.parent / ".gdelt-killed.zip"
         leftover.write_bytes(b"part of a file")
         self.step(Downloader())
-        self.assertEqual(sorted(path.name for path in self.file.parent.iterdir()), [history.FILE])
+        self.assertEqual(sorted(path.name for path in self.file.parent.iterdir()), [".publish.lock", history.FILE])
 
     def test_prices_come_from_the_archive_without_writing_to_it(self):
         with closing(sqlite3.connect(self.paths.archive)) as db, db:
@@ -133,6 +135,25 @@ class NewsStepTests(unittest.TestCase):
         self.assertEqual(week["movement"]["direction"], "rose")
         self.assertEqual(self.paths.archive.read_bytes(), before)
 
+    def test_the_meter_is_published_after_the_night_and_says_when_the_files_were_looked_for(self):
+        self.step(Downloader())
+        published = json.loads((self.paths.public / meter.FILE).read_text())
+        self.assertEqual(published["topics"]["oil"], {"series": "BREPUUS", "state": "waiting", "complete_weeks": 0,
+                                                      "needed": 13})  # one week read, with no prices yet
+        self.assertEqual(published["checked_at"], history.load(self.file)["checked_at"])
+
+    def test_a_meter_that_cannot_be_published_is_a_notice_and_the_night_is_kept(self):
+        with patch("scripts.news_attention.meter.publish", side_effect=OSError("disk full")):
+            entry = {"step": "news_attention", "error": daily.KILLED}
+            steps = daily.Steps(self.paths, spend_cap=1.0, today=NIGHT, news_attention=True)
+            steps.fetch_news_file, steps.news_sleep = Downloader(failing={date(2026, 12, 16)}), lambda seconds: None
+            daily.run_step(steps.news_attention, entry)
+        self.assertEqual(entry["outcome"], "ok")
+        self.assertEqual(entry["detail"]["read"], 9)
+        self.assertIn("2026-12-16", entry["detail"]["notice"])
+        self.assertIn("The news meter was not published (OSError: disk full).", entry["detail"]["notice"])
+        self.assertEqual(len(history.current(history.load(self.file))["days"]), 10)
+
 
 class NightTests(test_daily_run.DailyRunTest):
     def test_a_night_with_every_file_failing_still_succeeds(self):
@@ -143,6 +164,14 @@ class NightTests(test_daily_run.DailyRunTest):
         self.assertIn("not read", step(record, "news_attention")["detail"]["notice"])
         steps = [entry["step"] for entry in record["steps"]]
         self.assertEqual(steps.index("news_attention"), steps.index("headlines") + 1)
+
+    def test_a_night_whose_meter_cannot_be_worked_out_still_succeeds(self):
+        with patch("scripts.news_attention.meter.topics", side_effect=RuntimeError("a bug")):
+            record = self.run_daily(reads_news_attention=True, fetch_news_file=Downloader(),
+                                    news_sleep=lambda seconds: None)
+        self.assertEqual(record["status"], "succeeded", [s for s in record["steps"] if s["outcome"] != "ok"])
+        self.assertIn("The news meter was not published (RuntimeError: a bug).",
+                      step(record, "news_attention")["detail"]["notice"])
 
 
 # Only the night above: the run itself is tested in tests/test_daily_run.py.

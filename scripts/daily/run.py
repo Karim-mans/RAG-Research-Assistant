@@ -8,8 +8,8 @@
 3. headlines: the feeds of the outlets Karim switched on, for the topic pages' strip (`scripts/headlines`). They are kept
    apart from the archive and published at once. A feed that fails is a notice;
 3b. news_attention: GDELT's daily files still needed for the weekly news history (`scripts/news_attention`), off
-   unless Karim's setting says on. The history is a private file beside the bundles, published nowhere, and the
-   archive is only read, for prices. Whatever goes wrong is a notice;
+   unless Karim's setting says on. The history is a private file beside the bundles, and the archive is only read,
+   for prices. The Oil and Gas pages' meter is then published from it (`meter.py`). Whatever goes wrong is a notice;
 4. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
 5. export, 6. keywords, 7. embed (paid, new or changed passages only), 8. public_index: as `python -m
@@ -81,7 +81,7 @@ from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
 from scripts.indexing.summaries import summarize_source
 from scripts.ingestion.cli import refresh
-from scripts.news_attention import collect as news_collect, history as news_history
+from scripts.news_attention import collect as news_collect, history as news_history, meter as news_meter
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
@@ -256,10 +256,20 @@ class Steps:
         if not self.reads_news_attention:
             return {"skipped": "switched off (RAG_DAILY_NEWS_ATTENTION is not on)"}
         try:
-            return news_collect.nightly(self.paths.bundle_root / news_history.FILE, self.paths.archive, self.today,
-                                        fetch=self.fetch_news_file, sleep=self.news_sleep)
+            detail = news_collect.nightly(self.paths.bundle_root / news_history.FILE, self.paths.archive, self.today,
+                                          fetch=self.fetch_news_file, sleep=self.news_sleep)
         except Exception as error:
             return {"notice": f"News attention was not updated ({type(error).__name__}: {error})."[:500]}
+        if self.paths.public:
+            try:
+                with publish_lock(self.paths.bundle_root):
+                    problem = news_meter.publish(self.paths.bundle_root, self.paths.public, registry=self.registry)
+            except Exception as error:
+                problem = f"{type(error).__name__}: {error}"
+            if problem:
+                notice = f"The news meter was not published ({problem})."[:500]
+                detail["notice"] = f"{detail['notice']} {notice}" if "notice" in detail else notice
+        return detail
 
     def summarize(self):
         if self.summary_client is None:
