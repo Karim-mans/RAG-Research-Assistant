@@ -12,10 +12,13 @@ restraint day and an empty day) in a new folder under FOLDER, scores them as the
 result beside it and prints the report. It makes no paid call and touches nothing in data/.
 
 A paid pass runs every day of the part twice with the night's real models, each run metered against its own $0.10
-night, and grades it with a real judge: MODEL, which has no default (it is Karim's choice), metered against its own
-cap. `--most` is the pass's hard cap: no night starts that could take the pass past it, the judge's remaining
-reservation included, and the pass then stops and saves what it scored. Without `--yes`, `--judge-model` and `--most`
-it prints the most the pass could spend and stops before anything is called. The part's refusals (an unchecked list,
+night, and grades it with a real judge: MODEL, which has no default (it is Karim's choice). `--most` is the pass's one
+maximum: the nights' maximum comes first and the judge gets what it leaves, so no night starts that could take the
+pass past it or into the judge's share, and a judge call that could pass its share is refused; the pass then stops and
+saves what it scored. Without `--yes`, `--judge-model` and `--most` it prints the most the pass could spend (the
+nights', the judge's at its most calls with `--judge-model`, their total and a recommended `--most`) and stops before
+anything is called. `--most` below the nights' maximum is refused; below the total, the pass runs with a warning that
+the judge may stop it. The part's refusals (an unchecked list,
 held-out and older days before the design is frozen, another model than model.json names) stop it first. A paid pass
 waits for Karim's yes, after his review of the scoring rules, the judge's instructions, the approval gates and the
 cost. Results go to data/briefing-eval/ unless --out names another folder.
@@ -55,37 +58,58 @@ def main(argv=None):
 
 
 def paid_pass(args):
-    from scripts.briefing.money import CAP
-
     from . import paid
 
     repo = Repo(ROOT)
+    if args.judge_model:
+        try:
+            price(args.judge_model, 1)
+        except ValueError as error:
+            print(f"Not run: {error} Nothing was called.")
+            return 2
     try:
-        runs, most = paid.most_it_could_spend(args.part, folder=LISTS, repo=repo)
+        most = paid.most_it_could_spend(args.part, judge_model=args.judge_model, folder=LISTS, repo=repo)
     except (Refused, ReferenceChanged) as refused:
         print(f"{args.part}: refused: {refused}. Nothing was called.")
         return 2
-    print(f"A paid {args.part} pass: {runs} runs, at most ${most:.2f} ({runs} nights at ${CAP:.2f} and the judge's "
-          f"${paid.JUDGE_CAP:.2f} cap).")
+    for line in spend_lines(args.part, most, args.judge_model):
+        print(line)
     missing = [flag for flag, given in (("--judge-model MODEL", args.judge_model), ("--most USD", args.most),
                                         ("--yes", args.yes)) if not given]
     if missing:
         print(f"Not run: it needs {', '.join(missing)}. Nothing was called.")
         return 2
-    try:
-        price(args.judge_model, 1)
-    except ValueError as error:
-        print(f"Not run: {error} Nothing was called.")
+    if args.most < most["nights"] - paid.MARGIN:
+        print(f"Not run: --most ${args.most} is below the nights' maximum (${most['nights']:.2f}), so the nights could "
+              "eat the judge's share. Nothing was called.")
         return 2
-    if args.most < CAP + paid.JUDGE_CAP:
-        print(f"Not run: --most ${args.most} is below one night (${CAP:.2f}) and the judge's cap "
-              f"(${paid.JUDGE_CAP:.2f}), so no night could start. Nothing was called.")
-        return 2
+    if args.most < most["total"] - paid.MARGIN:
+        print(f"Warning: --most ${args.most} is below the nights' and the judge's most (${most['total']:.2f}), so the "
+              f"judge may stop the pass before it ends.")
     result = paid.score_paid(args.part, judge_model=args.judge_model, most=args.most, out=args.out or RESULTS,
                              repo=repo, folder=LISTS)
     print(f"Result: {result}")
     print((result / "report.md").read_text())
     return 0
+
+
+def spend_lines(part, most, judge_model):
+    """The dry run's figures (paid.most_it_could_spend), as printed."""
+    from scripts.briefing.money import CAP as cap
+
+    from . import paid
+
+    lines = [f"A paid {part} pass: {most['runs']} runs.",
+             f"  Nights: at most ${most['nights']:.2f} ({most['runs']} nights at ${cap:.2f}; a quiet day's night counts "
+             f"at its whole ${cap:.2f} too, since a restraint day's picking may still pick and an empty day's list is "
+             f"known only once replayed)."]
+    if judge_model is None:
+        return lines + [f"  Judge: at most {most['judge_calls']} calls; the judge's most needs --judge-model."]
+    return lines + [
+        f"  Judge ({judge_model}): at most ${most['judge']:.2f} ({most['judge_calls']} calls at most, if every run "
+        f"leaves finished items, each at most ${most['judge_call_most']:.4f}: {paid.JUDGE_MAX_REQUEST_BYTES:,} request "
+        f"bytes and {paid.JUDGE_MAX_OUTPUT_TOKENS:,} output tokens).",
+        f"  At most ${most['total']:.2f} in all; recommended --most ${most['recommended']:.2f}."]
 
 
 def demo(out):

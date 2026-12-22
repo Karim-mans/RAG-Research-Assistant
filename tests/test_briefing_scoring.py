@@ -983,14 +983,15 @@ class EachNightTests(unittest.TestCase):
 
 
 class PassCapTests(unittest.TestCase):
-    """A paid pass's hard cap: no night starts that could take the pass past it, the judge's reservation included."""
+    """A paid pass's one maximum (`--most`): the nights' maxima come first, the judge gets what is left, and no night
+    starts that could eat the judge's share."""
 
     setUp = RunnerTests.setUp
     write_days, models, score = RunnerTests.write_days, RunnerTests.models, RunnerTests.score
 
     def test_a_night_that_could_pass_the_cap_is_not_started_and_what_was_scored_is_saved(self):
-        judge_spend = paid.JudgeSpend(cap=0.005)
-        guard = paid.PassGuard(most=0.106, judge=judge_spend)  # room for one night and the judge's cap, no more
+        # Three days, six nights planned at $0.10 each, but --most leaves room for the first night and the judge only.
+        guard = paid.PassGuard(most=0.106, nights_most=0.10)
         result = self.score(guard=guard)
         manifest = json.loads((result / "result.json").read_text())
         self.assertEqual(manifest["stopped"]["day"], "2026-06-16")
@@ -1008,9 +1009,9 @@ class PassCapTests(unittest.TestCase):
     def test_a_judge_that_stops_the_pass_during_a_run_leaves_that_run_out_and_says_so(self):
         class Stopping(ScriptedJudge):
             def facts(self, items, entry):
-                raise PassStopped("the judge's $0.5 cap could be passed")
+                raise PassStopped("the judge's share of the pass's cap could be passed")
 
-        result = self.score(judge=Stopping(), guard=paid.PassGuard(most=5, judge=paid.JudgeSpend()))
+        result = self.score(judge=Stopping(), guard=paid.PassGuard(most=5, nights_most=0.6))
         manifest = json.loads((result / "result.json").read_text())
         self.assertEqual((manifest["stopped"]["when"], manifest["runs"]["scored"]), ("during", 0))
         self.assertGreater(manifest["pass"]["nights"]["2026-06-16 archive"], 0)  # its night's spend still counts
@@ -1018,19 +1019,112 @@ class PassCapTests(unittest.TestCase):
         self.assertIn("Stopped during the 2026-06-16 archive run", top)
         self.assertIn("That run's night ran and is counted in the spend, but it was not scored", top)
 
-    def test_the_judges_spend_and_remaining_reservation_count_against_the_cap(self):
-        judge_spend = paid.JudgeSpend(cap=0.05)
-        judge_spend.reserve("gpt-6-luna", 0.02)
-        guard = paid.PassGuard(most=0.15, judge=judge_spend)
+    def test_the_judge_gets_what_the_nights_leave_and_nights_never_eat_its_unspent_share(self):
+        guard = paid.PassGuard(most=0.25, nights_most=0.20)  # two nights; the judge's share is $0.05
+        guard.begin(self.root / "pass")
+        self.assertAlmostEqual(guard.judge.share, 0.05)
+        guard.judge.reserve("gpt-6-luna", 0.02)
         self.assertIsNone(guard.why_not_start())
-        guard.night_ended("2026-06-16 archive", 0.01)  # 0.01 spent + 0.02 judge + 0.10 night + 0.03 judge left
-        self.assertIn("could be passed", guard.why_not_start())
-        judge_spend.settle("gpt-6-luna", 0.02, 0.001)  # the judge's whole cap stays reserved, spent or not
-        self.assertIn("could be passed", guard.why_not_start())
+        guard.night_ended("2026-06-16 archive", 0.10)  # 0.10 + 0.02 judge + 0.10 night + 0.03 judge unspent = 0.25
+        self.assertIsNone(guard.why_not_start())
+        guard.night_ended("2026-06-16 production", 0.10)
+        self.assertIn("could be passed", guard.why_not_start())  # a third night would eat the judge's share
+        guard.judge.settle("gpt-6-luna", 0.02, 0.001)
         self.assertEqual(guard.record()["judge"]["spent"], 0.001)
-        self.assertEqual(guard.record()["spent"], 0.011)
+        self.assertEqual(guard.record()["spent"], 0.201)
+        with self.assertRaisesRegex(CapReached, "judge's \\$0.05 share"):
+            guard.judge.reserve("gpt-6-luna", 0.05)  # 0.001 spent + 0.05 would pass its share
+        guard.judge.reserve("gpt-6-luna", 0.049)
+
+    def test_a_judge_without_its_record_open_pays_for_nothing(self):
         with self.assertRaises(CapReached):
-            judge_spend.reserve("gpt-6-luna", 0.05)
+            paid.JudgeSpend(0.5).reserve("gpt-6-luna", 0.001)
+
+
+class JudgeSpendRecordTests(unittest.TestCase):
+    """The judge's spend is saved as it goes (judge-spend.json in the pass's result folder), as the nights' is."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(unittest.mock.patch.dict(os.environ, OPENAI_API_KEY="offline"))
+        self.guard = paid.PassGuard(most=1.0, nights_most=0.5)
+        self.guard.begin(self.root)
+        self.path = self.root / paid.JUDGE_SPEND
+
+    write_days, models = RunnerTests.write_days, RunnerTests.models
+
+    def read_back(self):
+        return paid.JudgeSpend(0.5).load(self.path)
+
+    def test_a_call_is_on_disk_before_it_is_sent_and_one_that_never_ended_counts_at_its_most(self):
+        on_disk = []
+
+        def killed(request):
+            on_disk.append(json.loads(self.path.read_text()))  # what a kill right now would leave
+            raise httpx.ReadTimeout("the process was killed while waiting")
+
+        made = paid.make_judge("gpt-6-luna", self.guard.judge, transport=httpx.MockTransport(killed))
+        with self.assertRaises(PassStopped):
+            made.items([{"number": 1, "sentences": ["Stocks fell."]}])
+        [record] = on_disk
+        [step] = record["steps"]
+        self.assertEqual((step["for"], step["cost"]), ("gpt-6-luna", None))
+        self.assertGreater(step["most"], 0)
+        again = self.read_back()
+        self.assertAlmostEqual(again.spent(), step["most"])
+        self.assertAlmostEqual(self.guard.spent(), step["most"])  # the guard reads it with the nights' records
+
+    def test_a_settled_call_counts_at_its_cost_on_disk(self):
+        made = paid.make_judge("gpt-6-luna", self.guard.judge, transport=FakeProvider('{"items": []}').transport())
+        made.items([{"number": 1, "sentences": ["Stocks fell."]}])
+        self.assertAlmostEqual(self.read_back().spent(), price("gpt-6-luna", 1000, 200))
+
+    def test_an_unreadable_record_counts_as_its_whole_share_and_is_never_written_over(self):
+        self.path.write_text("{not json")
+        spend = paid.JudgeSpend(0.5).load(self.path)
+        self.assertEqual(spend.spent(), 0.5)
+        with self.assertRaises(CapReached):
+            spend.reserve("gpt-6-luna", 0.001)
+        self.assertEqual(self.path.read_text(), "{not json")
+
+    def test_a_pass_saves_the_judges_record_in_its_result_folder(self):
+        RunnerTests.setUp(self)
+        result = RunnerTests.score(self, guard=paid.PassGuard(most=5, nights_most=0.6))
+        self.assertTrue((result / paid.JUDGE_SPEND).exists())
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual(manifest["pass"]["judge"]["record"], paid.JUDGE_SPEND)
+        self.assertAlmostEqual(manifest["pass"]["judge"]["share"], 4.4)
+
+
+class MostItCouldSpendTests(unittest.TestCase):
+    """The dry run's figures, worked out from the part's days before anything is called."""
+
+    def setUp(self):
+        RunnerTests.setUp(self)
+        self.write_days([self.news, *json.loads((self.days / "development.json").read_text())["days"][1:]],
+                        model="gpt-6-luna")
+        approve("development", "Karim", folder=self.days)
+
+    write_days = RunnerTests.write_days
+
+    def test_every_night_counts_at_its_whole_cap_and_the_judge_at_its_most_calls(self):
+        most = paid.most_it_could_spend("development", judge_model="gpt-6-luna", folder=self.days, repo=self.repo)
+        # Three days, two runs each. A restraint day's picking may still pick, and an empty day's list is known only
+        # once replayed, so each night counts at $0.10.
+        self.assertEqual(most["runs"], 6)
+        self.assertAlmostEqual(most["nights"], 0.60)
+        # Per run, at most: one facts call per evaluable required entry, one items call and one per listed outcome.
+        # The news day has one entry and no outcome; the quiet days have neither, so only an items call each.
+        self.assertEqual(most["judge_calls"], 8)
+        # 48,000 request bytes at $0.10 a million and 8,000 output tokens at $0.50 a million.
+        self.assertAlmostEqual(most["judge_call_most"], 0.0088)
+        self.assertAlmostEqual(most["judge"], 0.0704)
+        self.assertAlmostEqual(most["total"], 0.6704)
+        self.assertAlmostEqual(most["recommended"], 0.70)
+
+    def test_without_a_judge_model_only_the_nights_are_priced(self):
+        most = paid.most_it_could_spend("development", judge_model=None, folder=self.days, repo=self.repo)
+        self.assertEqual((most["judge_calls"], most["judge"], most["total"]), (8, None, None))
 
 
 class FakeProvider:
@@ -1063,8 +1157,10 @@ class ModelJudgeTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(unittest.mock.patch.dict(os.environ, OPENAI_API_KEY="offline"))
 
-    def judge(self, provider, cap=paid.JUDGE_CAP):
-        self.spend = paid.JudgeSpend(cap)
+    def judge(self, provider, share=0.5):
+        guard = paid.PassGuard(most=share, nights_most=0)
+        guard.begin(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        self.spend = guard.judge
         return paid.make_judge("gpt-6-luna", self.spend, transport=provider.transport())
 
     def test_each_call_sends_its_instructions_and_input_and_returns_the_parsed_answer_metered_on_its_own_cap(self):
@@ -1081,7 +1177,7 @@ class ModelJudgeTests(unittest.TestCase):
         self.assertEqual((first["model"], first["max_output_tokens"], first["store"]),
                          ("gpt-6-luna", paid.JUDGE_MAX_OUTPUT_TOKENS, False))
         self.assertEqual(json.loads(first["input"]), {"items": items, "entry": entry})
-        self.assertEqual(round(self.spend.spent, 6), round(3 * price("gpt-6-luna", 1000, 200), 6))
+        self.assertEqual(round(self.spend.spent(), 6), round(3 * price("gpt-6-luna", 1000, 200), 6))
         self.assertEqual(made.name, "gpt-6-luna")
 
     def test_an_answer_that_is_not_json_or_was_cut_off_is_unreadable_never_guessed(self):
@@ -1102,15 +1198,33 @@ class ModelJudgeTests(unittest.TestCase):
         self.assertEqual(len(provider.sent), 1)
 
     def test_the_judges_cap_or_a_failed_call_stops_the_pass(self):
-        made = self.judge(FakeProvider("{}"), cap=0.000001)
-        with self.assertRaisesRegex(PassStopped, "judge's \\$1e-06 cap"):
+        made = self.judge(FakeProvider("{}"), share=0.000001)
+        with self.assertRaisesRegex(PassStopped, "judge's \\$1e-06 share"):
             made.items([])
 
         def refuse(request):
             return httpx.Response(500, json={"error": {"message": "down"}})
-        failing = paid.make_judge("gpt-6-luna", paid.JudgeSpend(), transport=httpx.MockTransport(refuse))
+        self.judge(FakeProvider())
+        failing = paid.make_judge("gpt-6-luna", self.spend, transport=httpx.MockTransport(refuse))
         with self.assertRaisesRegex(PassStopped, "judge call failed"):
             failing.items([])
+
+
+    def test_a_request_over_the_judges_size_limit_is_not_sent_and_one_at_it_reserves_no_more_than_a_calls_most(self):
+        provider = FakeProvider('{"items": []}')
+        made = self.judge(provider)
+        answer = made.items([{"number": 1, "sentences": ["x" * paid.JUDGE_MAX_REQUEST_BYTES]}])
+        self.assertIn("not sent", answer["unreadable"])
+        self.assertEqual(provider.sent, [])
+        reserved = []
+        original = self.spend.reserve
+        self.spend.reserve = lambda model, most: (reserved.append(most), original(model, most))[1]
+        # Just under the limit: the whole body as the client sends it, instructions and envelope included.
+        room = paid.JUDGE_MAX_REQUEST_BYTES - len(judge.ITEMS) - 400
+        made.items([{"number": 1, "sentences": ["x" * room]}])
+        self.assertEqual(len(provider.sent), 1)
+        self.assertLessEqual(reserved[0], paid.judge_call_most("gpt-6-luna"))
+        self.assertGreater(reserved[0], 0.99 * paid.judge_call_most("gpt-6-luna"))
 
 
 class UnreadableJudgeTests(unittest.TestCase):
@@ -1258,19 +1372,27 @@ class PaidCommandTests(unittest.TestCase):
         return CommandTests.run_main(self, *argv)
 
     def test_without_yes_or_its_cap_and_judge_it_says_the_most_it_could_spend_and_calls_nothing(self):
-        for argv in (("development",), ("development", "--judge-model", "gpt-6-luna", "--most", "1"),
-                     ("development", "--most", "1", "--yes")):
+        for argv in (("development", "--judge-model", "gpt-6-luna"),
+                     ("development", "--judge-model", "gpt-6-luna", "--most", "1")):
             code, printed = self.run_main(*argv)
             self.assertEqual(code, 2)
-            self.assertIn("2 runs", printed)
-            self.assertIn("at most $0.70", printed)  # two nights at $0.10 and the judge's $0.50 cap
+            # One day, two runs: two nights at $0.10; the judge at most 4 calls (a facts and an items call a run).
+            self.assertIn("Nights: at most $0.20 (2 nights at $0.10;", printed)
+            self.assertIn("Judge (gpt-6-luna): at most $0.04 (4 calls at most, if every run leaves finished items, each at "
+                          "most $0.0088", printed)
+            self.assertIn("At most $0.24 in all; recommended --most $0.25", printed)
             self.assertIn("Nothing was called", printed)
+        code, printed = self.run_main("development", "--most", "1", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn("Nights: at most $0.20", printed)
+        self.assertIn("Nothing was called", printed)
+        self.assertIn("the judge's most needs --judge-model", printed)
         self.paid.assert_not_called()
 
-    def test_a_cap_too_small_for_one_night_or_a_judge_without_a_price_is_refused(self):
-        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.5", "--yes")
+    def test_a_cap_below_the_nights_maximum_or_a_judge_without_a_price_is_refused(self):
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.19", "--yes")
         self.assertEqual(code, 2)
-        self.assertIn("below", printed)
+        self.assertIn("below the nights' maximum ($0.20)", printed)
         for most in ("nan", "inf", "-1"):
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 self.run_main("development", "--judge-model", "gpt-6-luna", "--most", most, "--yes")
@@ -1278,6 +1400,17 @@ class PaidCommandTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("No price for no-such-model", printed)
         self.paid.assert_not_called()
+
+    def test_a_cap_below_the_nights_and_the_judges_most_runs_with_a_warning(self):
+        result = self.root / "results/development-x"
+        result.mkdir(parents=True)
+        (result / "report.md").write_text("# The report")
+        self.paid.return_value = result
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.21", "--yes")
+        self.assertEqual(code, 0)
+        self.assertIn("Warning: --most $0.21 is below", printed)
+        self.assertIn("the judge may stop the pass", printed)
+        self.assertEqual(self.paid.call_args.kwargs["most"], 0.21)
 
     def test_the_refusals_still_stop_a_paid_run(self):
         quiet = {"cutoff": "2026-06-18", "kinds": ["quiet"], "why": "Nothing.", "items": [], "quiet_test": "empty"}

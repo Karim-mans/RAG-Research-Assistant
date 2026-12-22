@@ -66,7 +66,7 @@ class Refused(Exception):
 
 
 class PassStopped(Exception):
-    """A paid pass must stop now: its judge's cap was reached or a judge call failed. What was scored is kept."""
+    """A paid pass must stop now: a judge call could pass the judge's share of the cap, or failed. What was scored is kept."""
 
 
 class RunFailed(Exception):
@@ -387,7 +387,8 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     scripts/briefing/research.assistant(..., withheld=lambda: withheld)): none for the archive run, every publisher
     outside the nightly sources for the production run; a run may instead be given NightModels, made against its own
     spend when it starts. `judge` grades the finished briefing (judge.py). A paid pass passes its `guard`
-    (paid.PassGuard): a run whose night could take the pass past its cap is not started, and the pass then stops,
+    (paid.PassGuard), which keeps the judge's spend record in the result folder: a run whose night could take the
+    pass past its cap, or into the judge's share of it, is not started, and the pass then stops,
     as it does when the judge stops it (PassStopped); what was scored is saved, and the report says where and why."""
     days, version = load_part(part, folder, model_name=model_name, repo=repo)
     if not days:
@@ -401,6 +402,8 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
         raise Refused(f"a run was given {', '.join(wrong)}, not {model_name}")
     models = runs[0][2]
     result, earlier = new_result(out, part)
+    if guard:
+        guard.begin(result)  # the judge's spend is saved in the result folder as it goes
     results, stopped = [], None
     for day, kind, each in runs:
         if guard and (why := guard.why_not_start()):

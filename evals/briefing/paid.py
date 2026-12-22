@@ -7,10 +7,13 @@ research reads the archive's full index (keyword index and Chroma beside the arc
 is); the production run's reads the public index the nightly run reads, withholding every publisher outside the
 nightly sources as well.
 
-The judge (ModelJudge) is one model, named on the command line, called through a metered client against its own
-spend with its own hard cap (JUDGE_CAP). The pass's cap (`--most`) covers both: before each run's night starts, the
-pass refuses to start it if what the pass has spent so far, plus that night's whole cap and what the judge may still
-spend, could pass it. It then stops, saves what was scored and says in the report where and why it stopped.
+The judge (ModelJudge) is one model, named on the command line, called through a metered client. `--most` is the
+pass's one maximum: the nights' maxima come first (every run's whole $0.10, see most_it_could_spend), and the judge's
+share is what they leave. A judge call whose reservation could pass that share is refused, and the pass stops. Before
+each run's night starts, the pass refuses to start it if what it has spent so far, plus that night's $0.10 and the
+judge's unspent share, could pass `--most`: the nights never eat the judge's share. It then stops, saves what was
+scored and says in the report where and why it stopped. The judge's spend is saved as it goes (JudgeSpend, in
+judge-spend.json in the pass's result folder), the way each night's is, so a killed pass keeps its record.
 
 The model version is frozen for the pass (Versions): every reply's reported model is recorded, and the pass stops the
 same way after a run whose replies reported an unexpected briefing model or a version other than the pass's first,
@@ -21,12 +24,13 @@ Nothing here runs until Karim says yes to a paid run.
 """
 
 import json
+import math
 import re
 from pathlib import Path
 from threading import Lock
 
 from scripts.briefing import money, screening
-from scripts.daily.spend import CapReached
+from scripts.daily.spend import CapReached, price
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import archive_index, public_index
@@ -36,45 +40,75 @@ from . import judge as judging
 from .reference import HERE
 from .run import RUN_KINDS, NightModels, PassStopped, load_part, score_part
 
-# The judge's own hard cap for one pass. The review page's estimate for development is about 66 calls, $0.04 likely
-# and $0.13 at most; this leaves room for a dearer judge model, and its whole amount counts against the pass's cap.
-JUDGE_CAP = 0.50
 # Reasoning tokens count towards it: the answers are short JSON, but a reasoning model may think for thousands of
 # tokens first, and an answer cut off at the limit cannot be read. At gpt-6-luna's price a call reserves at most $0.004
 # of output.
 JUDGE_MAX_OUTPUT_TOKENS = 8000
+# The largest request the judge is sent, counted as the metered client counts it (a token per byte of the body). The
+# judge reads the briefing's items with the claims and quotes they rest on, whose size the briefing decides, so without
+# a limit no call has a most. A request over it is not sent and the answer counts as unreadable. At gpt-6-luna's price
+# it reserves at most $0.0048 of input.
+JUDGE_MAX_REQUEST_BYTES = 48_000
+JUDGE_SPEND = "judge-spend.json"
+JUDGE_FORMAT = "briefing-judge-spend/1"
 MARGIN = 1e-9  # for float sums, not for spending
 
 
-class JudgeSpend:
-    """What the judge has spent in this pass, against its own hard cap: each call reserved at its most before it is
-    sent (explanations.metered_client calls `reserve` and `settle`), refused if it could pass the cap."""
+def judge_call_most(model):
+    """The most one judge call can cost: its largest request and every output token it may write."""
+    return price(model, JUDGE_MAX_REQUEST_BYTES, JUDGE_MAX_OUTPUT_TOKENS)
 
-    def __init__(self, cap=JUDGE_CAP):
-        self.cap, self.by_model, self.lock = cap, {}, Lock()
+
+class JudgeSpend(money.SpendRecord):
+    """What the judge has spent in this pass, against its share of the pass's cap, saved as it goes the way a night's
+    spend is (money.SpendRecord): each call planned at its most and written, fsynced, before it is sent
+    (explanations.metered_client calls `reserve` and `settle`), refused if it could pass the share, and settled once
+    its cost is known. A call that never ended counts at its most. It pays for nothing until `open` opens its record
+    in the pass's result folder."""
 
     @property
-    def spent(self):
-        return sum(self.by_model.values())
+    def share(self):
+        return self.cap
 
-    def remaining(self):
-        return max(0.0, self.cap - self.spent)
+    def open(self, path):
+        """Keep the record at `path`, written now if it is new, so every pass has one even if the judge never pays."""
+        self.load(path)
+        if not self.path.exists():
+            self._save()
+        return self
 
     def reserve(self, model, most):
         with self.lock:
-            if self.spent + most > self.cap + MARGIN:
-                raise CapReached(f"The judge's ${self.cap} cap could be passed: ${self.spent:.6f} spent, up to "
-                                 f"${most:.6f} for the next {model} call.")
-            self.by_model[model] = self.by_model.get(model, 0.0) + most
+            if self.path is None:
+                raise CapReached("A judge call before the pass opened the judge's spend record was refused.")
+            if self.unreadable:
+                raise CapReached(f"The judge's call was refused: {self.unreadable}.")
+            if self.spent() + most > self.cap + MARGIN:
+                raise CapReached(f"The judge's ${self.cap} share of the pass's cap could be passed: "
+                                 f"${self.spent():.6f} spent, up to ${most:.6f} for the next {model} call.")
+            self.steps.append({"stage": "judge", "for": model, "most": round(most, 9), "cost": None})
+            self._save()
 
     def settle(self, model, most, cost):
         """Replace a call's reservation with its cost. A call whose cost is never known keeps the reservation."""
         with self.lock:
-            self.by_model[model] = self.by_model.get(model, 0.0) + cost - most
+            step = next((step for step in self.steps if step["cost"] is None and step["for"] == model
+                         and step["most"] == round(most, 9)), None)
+            if step is not None:
+                step["cost"] = round(cost, 9)
+                self._save()
 
     def record(self):
-        return {"cap": self.cap, "spent": round(self.spent, 6),
-                "by_model": {model: round(dollars, 6) for model, dollars in self.by_model.items()}}
+        return {"format": JUDGE_FORMAT, "share": self.cap, "dollars": round(self.spent(), 9), "steps": self.steps}
+
+    def summary(self):
+        """What the pass's result says of the judge's spend."""
+        by_model = {}
+        for step in self.steps:
+            by_model[step["for"]] = by_model.get(step["for"], 0.0) + self.cost(step)
+        return {"share": round(self.cap, 6), "spent": round(self.spent(), 6),
+                "by_model": {model: round(dollars, 6) for model, dollars in by_model.items()},
+                "record": JUDGE_SPEND, "unreadable": self.unreadable}
 
 
 class Versions:
@@ -117,21 +151,34 @@ class Versions:
 
 
 class PassGuard:
-    """The whole pass's hard cap: the nights' spend and the judge's, checked before each night starts; and, when
-    given, the versions its replies report, which stop the pass after the run that saw a wrong one."""
+    """The whole pass's one maximum, `most`: the nights' maxima (`nights_most`) come first and the judge's share is
+    what they leave. Checked before each night starts; and, when given, the versions its replies report, which stop
+    the pass after the run that saw a wrong one."""
 
-    def __init__(self, most, judge, versions=None):
-        self.most, self.judge, self.nights, self.versions = most, judge, {}, versions
+    def __init__(self, most, nights_most, versions=None):
+        self.most, self.nights_most, self.nights, self.versions = most, nights_most, {}, versions
+        self.judge = JudgeSpend(round(max(0.0, most - nights_most), 9))
+
+    def begin(self, folder):
+        """The pass's result folder exists: the judge's spend record is kept in it."""
+        self.judge.open(Path(folder) / JUDGE_SPEND)
+
+    def judge_spent(self):
+        """The judge's spend as its record on disk holds it."""
+        if self.judge.path is None:
+            return self.judge.spent()
+        return JudgeSpend(self.judge.share).load(self.judge.path).spent()
 
     def spent(self):
-        return sum(self.nights.values()) + self.judge.spent
+        return sum(self.nights.values()) + self.judge_spent()
 
     def why_not_start(self):
         """Why the next night may not start, or None if it may."""
-        could = self.spent() + money.CAP + self.judge.remaining()
+        unspent = max(0.0, self.judge.share - self.judge_spent())
+        could = self.spent() + money.CAP + unspent
         if could > self.most + MARGIN:
             return (f"the pass's ${self.most} cap could be passed: ${self.spent():.6f} spent so far, up to "
-                    f"${money.CAP:.2f} for the next night and ${self.judge.remaining():.6f} the judge may still spend")
+                    f"${money.CAP:.2f} for the next night and ${unspent:.6f} of the judge's share unspent")
         return None
 
     def night_ended(self, run, dollars):
@@ -146,15 +193,16 @@ class PassGuard:
         return self.versions.record() if self.versions else None
 
     def record(self):
-        return {"most": self.most, "spent": round(self.spent(), 6),
+        return {"most": self.most, "nights_most": round(self.nights_most, 6), "spent": round(self.spent(), 6),
                 "nights": {run: round(dollars, 6) for run, dollars in self.nights.items()},
-                "judge": self.judge.record()}
+                "judge": self.judge.summary()}
 
 
 class ModelJudge:
     """The judge's three calls (judge.py) answered by one model. An answer that is not JSON, or was cut off, is
-    returned as {"unreadable": why} for the runner to record; it is never guessed. A call the judge's cap refuses, or
-    that fails, stops the pass (PassStopped): the client never retries, so a failed call is not paid twice."""
+    returned as {"unreadable": why} for the runner to record; it is never guessed, and so is an input too long to send
+    (JUDGE_MAX_REQUEST_BYTES). A call the judge's share refuses, or that fails, stops the pass (PassStopped): the
+    client never retries, so a failed call is not paid twice."""
 
     def __init__(self, client, model):
         self.client, self.name = client, model
@@ -174,9 +222,13 @@ class ModelJudge:
         shown = screening.for_model(payload)
         if shown is None:
             return {"unreadable": "not sent: the judge's input holds text that tries to give a model instructions"}
+        text = screening.model_input(shown)
+        if (size := money.request_bytes(judging.INSTRUCTIONS[call], text)) > JUDGE_MAX_REQUEST_BYTES:
+            return {"unreadable": f"not sent: its request could be {size:,} bytes, over the judge's "
+                                  f"{JUDGE_MAX_REQUEST_BYTES:,}"}
         try:
             response = self.client.responses.create(
-                model=self.name, instructions=judging.INSTRUCTIONS[call], input=screening.model_input(shown),
+                model=self.name, instructions=judging.INSTRUCTIONS[call], input=text,
                 max_output_tokens=JUDGE_MAX_OUTPUT_TOKENS, store=False)
         except Exception as error:
             if capped := money.cap_reached_inside(error):
@@ -193,7 +245,7 @@ class ModelJudge:
 
 
 def make_judge(model, spend, *, transport=None, seen=None):
-    """The real judge: `model` through a metered client against the judge's own `spend` (JudgeSpend); `seen` is told
+    """The real judge: `model` through a metered client against the judge's `spend` (JudgeSpend); `seen` is told
     the model each reply reports. Tests pass a mock `transport`."""
     from scripts.daily.explanations import metered_client
 
@@ -217,23 +269,45 @@ def models_for(indexes, seen=None):
     return made
 
 
-def most_it_could_spend(part, *, folder=HERE, repo):
-    """(runs, dollars): the runs a pass of this part would make and the most it could spend, every night at its whole
-    cap and the judge at its own. The part's refusals (run.load_part) are raised here, before anything is called."""
+def judge_calls(days):
+    """The most judge calls a pass of these days can make: in each run, one facts call per required entry whose
+    evidence has a level, one items call and one call per listed correction or source error. A run with no finished
+    item calls none of them, so this is the most, reached only when every run leaves items (a quiet day's too)."""
+    per_kind = sum(sum(1 for entry in day["items"] if entry["required"]
+                      and entry["evidence"]["availability"] != "unknown")
+                  + 1 + len(day.get("source_corrections", [])) + len(day.get("source_errors", [])) for day in days)
+    return per_kind * len(RUN_KINDS)
+
+
+def most_it_could_spend(part, *, judge_model, folder=HERE, repo):
+    """What a pass of this part could spend at most, before anything is called; the part's refusals (run.load_part)
+    are raised here. Every night counts at its whole $0.10: a restraint day's picking may still pick, and the night
+    then goes on (quiet_result only reports it afterwards), and an empty day's list is known only once it is replayed,
+    a list that is not quiet being briefed like any other. The judge counts at its most calls (judge_calls), each at
+    its most (judge_call_most); without `judge_model` it is not priced (None). `recommended` is the total rounded up
+    to the next $0.05."""
     days, _ = load_part(part, folder, model_name=ANSWER_MODEL, repo=repo)
-    runs = len(days) * len(RUN_KINDS)
-    return runs, runs * money.CAP + JUDGE_CAP
+    runs, calls = len(days) * len(RUN_KINDS), judge_calls(days)
+    nights = runs * money.CAP
+    each = judge_call_most(judge_model) if judge_model else None
+    judge = calls * each if each is not None else None
+    total = nights + judge if judge is not None else None
+    recommended = round(math.ceil(round(total / 0.05, 6)) * 0.05, 2) if total is not None else None
+    return {"runs": runs, "nights": nights, "judge_calls": calls, "judge_call_most": each, "judge": judge,
+            "total": total, "recommended": recommended}
 
 
 def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHIVE, corpus=None, transport=None):
     """One paid pass of a part; returns its result folder. The archive run's research reads the archive's full index
     (the one the passage corpus beside the archive belongs to); the production run's reads the public index, as the
-    nightly run's does (scripts/daily/run.py), with the non-nightly publishers withheld as well. Tests pass a mock
-    `transport` for the judge's provider."""
+    nightly run's does (scripts/daily/run.py), with the non-nightly publishers withheld as well. The judge's share of
+    `most` is what the nights' maxima leave. Tests pass a mock `transport` for the judge's provider."""
     archive = Path(archive)
-    judge_spend, versions = JudgeSpend(), Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
+    versions = Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
+    planned = most_it_could_spend(part, judge_model=None, folder=folder, repo=repo)
+    guard = PassGuard(most, planned["nights"], versions)
     indexes = {"archive": archive_index(archive), "production": public_index(archive)}
     return score_part(part, folder=folder, archive=archive, corpus=corpus or corpus_path(archive),
                       models_for=models_for(indexes, seen=versions.briefing),
-                      judge=make_judge(judge_model, judge_spend, transport=transport, seen=versions.judge), out=out,
-                      repo=repo, model_name=ANSWER_MODEL, guard=PassGuard(most, judge_spend, versions))
+                      judge=make_judge(judge_model, guard.judge, transport=transport, seen=versions.judge), out=out,
+                      repo=repo, model_name=ANSWER_MODEL, guard=guard)
