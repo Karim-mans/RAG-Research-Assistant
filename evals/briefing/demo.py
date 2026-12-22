@@ -74,10 +74,6 @@ def passage(corpus, ref):
     return (row[0], json.loads(row[1]).get("source_id")) if row else ("", None)
 
 
-def passage_text(corpus, ref):
-    return passage(corpus, ref)[0]
-
-
 # Fake models: scripted, free, and recording nothing but what the night records itself
 
 
@@ -118,7 +114,7 @@ class Research:
             actual_answer=" ".join(claim["statement"] for claim in kept), answer_model="fake-research",
             outcome="cited_answer" if kept else "insufficient_evidence",
             cited={"claims": kept, "sources": sources} if kept else None,
-            context=[f"[{ref}] " + json.dumps({"text": passage_text(self.corpus, ref)}) for ref in shown],
+            context=[f"[{ref}] " + json.dumps({"text": passage(self.corpus, ref)[0]}) for ref in shown],
             searches={"search-1": {"candidate_refs": shown + self.readable(script.get("candidates", []))}},
             tool_calls=[{"name": "finish_answer", "args": {"claims": drafted}}], as_of=options.get("as_of"),
             cutoff=options["filters"].published_through if options.get("filters") else None)

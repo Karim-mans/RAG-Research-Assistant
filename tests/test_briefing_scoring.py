@@ -580,7 +580,9 @@ class LeakageTests(unittest.TestCase):
 
     def test_research_without_a_record_or_a_snapshot_the_archive_cannot_place_is_unrecorded(self):
         self.runs["run-1"].context.append("[P8.1] " + json.dumps({"text": "Where from?"}))
-        self.assertEqual(self.outside(), ([], ["research run-1: snapshot 8 has no publisher in the archive"]))
+        self.assertEqual(self.outside(), ([], ["research run-1: snapshot 8 has no publisher in the archive or corpus"]))
+        add_passages(self.corpus, 8, "clew:8", ["Where from?"], source="clew")  # only the corpus can place it
+        self.assertEqual(self.outside(), ([{"call": "research run-1", "item": "snapshot 8", "publisher": "clew"}], []))
         self.runs = {"run-1": None}
         self.assertEqual(self.outside(), ([], ["research run run-1"]))
 
@@ -864,6 +866,13 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(run["missed"], [{"day": "2026-06-01", "entry": "news", "fact": 1,
                                           "cause": "retrieval failure", "step": "passages shown",
                                           "detail": "not shown"}])
+
+    def test_a_run_with_research_left_unchecked_cannot_be_shown_valid(self):
+        result = a_result("2026-06-01", kind="production")
+        self.assertTrue(self.scores([result])["runs"]["production"]["outside_sources"]["valid"])
+        result["outside_unrecorded"] = ["research run run-1"]
+        outside = self.scores([result])["runs"]["production"]["outside_sources"]
+        self.assertEqual((outside["valid"], outside["unrecorded"]), (None, ["2026-06-01: research run run-1"]))
 
     def test_costs_are_averaged_and_nights_over_the_cap_named(self):
         run = self.scores([a_result("2026-06-01", spend=0.04), a_result("2026-06-02", spend=0.12)])["runs"]["archive"]

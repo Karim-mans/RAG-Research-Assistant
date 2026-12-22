@@ -19,8 +19,8 @@ The calls of a research run that left no record cannot be checked, nor can a fig
 outlook cell or a move, which the replay does not build): they are listed as unrecorded, neither leaks nor clean.
 
 outside_sources checks one more rule, apart from leaks: a run's research reads only its own sources. Every reranker
-candidate and shown passage is traced to its publisher through the archive (document_metadata); one from a publisher
-that is not a source of the run is an input from outside the run's sources. For the production run such an input
+candidate and shown passage is traced to its publisher through the archive (document_metadata), else the passage
+corpus; one from a publisher that is not a source of the run is an input from outside the run's sources. For the production run such an input
 means its figures are not valid for the production group.
 """
 
@@ -75,13 +75,25 @@ def outside_sources(records):
             shown = [ref for ref in run.passages() if not is_figure_ref(ref)]
             for call, read in ((f"reranker {run.run_id}", candidates), (f"research {run.run_id}", shown)):
                 for snapshot in dict.fromkeys(ref_snapshots(read)):
-                    row = db.execute("SELECT source_id FROM document_metadata WHERE snapshot_id = ?",
-                                     (snapshot,)).fetchone()
-                    if row is None or not row[0]:
-                        unrecorded.append(f"{call}: snapshot {snapshot} has no publisher in the archive")
-                    elif row[0] not in records.sources:
-                        found.append({"call": call, "item": f"snapshot {snapshot}", "publisher": row[0]})
+                    publisher = publisher_of(db, records.corpus, snapshot)
+                    if publisher is None:
+                        unrecorded.append(f"{call}: snapshot {snapshot} has no publisher in the archive or corpus")
+                    elif publisher not in records.sources:
+                        found.append({"call": call, "item": f"snapshot {snapshot}", "publisher": publisher})
     return found, unrecorded
+
+
+def publisher_of(db, corpus, snapshot):
+    """A snapshot's publisher, from the archive, else from the passage corpus's metadata; None when neither says."""
+    row = db.execute("SELECT source_id FROM document_metadata WHERE snapshot_id = ?", (snapshot,)).fetchone()
+    if row and row[0]:
+        return row[0]
+    if corpus is None:
+        return None
+    with closing(sqlite3.connect(f"file:{corpus}?mode=ro", uri=True)) as passages:
+        row = passages.execute("SELECT json_extract(metadata, '$.source_id') FROM passages WHERE snapshot_id = ? "
+                               "LIMIT 1", (snapshot,)).fetchone()
+    return row[0] if row and row[0] else None
 
 
 def model_inputs(records, unrecorded):

@@ -34,7 +34,8 @@ of its own, tried in the same order:
 
 A figure's path follows the value, not the fact's quotes: what was handed in is a checked figure, not a passage. A fact
 of an entry naming a document and figures gets the cause of the path that got furthest (the order above, then the
-order of the steps within a cause; the document's on a tie), and unknown when any path is unknown, since that path
+order of the steps within a cause, a document's "shown to research" counting as a value's "handed in"; the
+document's on a tie), and unknown when any path is unknown, since that path
 might have got further.
 """
 
@@ -44,10 +45,10 @@ from datetime import date
 from pathlib import Path
 import sqlite3
 
-from scripts.ingestion.availability import UNKNOWN, document_at, observations_at
+from scripts.ingestion.availability import document_at
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains, quoted
 
-from .replay import KIND_RULES, LIMITATIONS, UNBUILT_KINDS, feed_named
+from .replay import KIND_RULES, LIMITATIONS, UNBUILT_KINDS, feed_named, value_seen
 
 CAUSES = ("coverage gap", "collection failure", "selection failure", "retrieval failure", "generation failure",
           "unknown")
@@ -68,8 +69,7 @@ STAGES = ("picking", "research", "writing", "checking")
 @dataclass
 class Records:
     """What one run of one day left: its kind (archive or production), sources, the archive and passage corpus it ran
-    on, its list, the draft record (None when the night made none), its research runs by id (None when missing) and
-    the publishers its research was not to read."""
+    on, its list, the draft record (None when the night made none) and its research runs by id (None when missing)."""
     kind: str
     day: date
     sources: set
@@ -78,7 +78,6 @@ class Records:
     listing: dict | None
     draft: dict | None
     runs: dict
-    withheld: frozenset = frozenset()
 
 
 class Proved(Exception):
@@ -111,7 +110,13 @@ def furthest(paths):
     """The cause of the path that got furthest; the first such on a tie; unknown when any path is unknown."""
     if undecided := [path for path in paths if path["cause"] == "unknown"]:
         return undecided[0]
-    return max(paths, key=lambda path: (CAUSES.index(path["cause"]), STEPS[path["cause"]].index(path["step"])))
+    return max(paths, key=lambda path: (CAUSES.index(path["cause"]), reach(path)))
+
+
+def reach(path):
+    """How far into its cause a path got. A document's first generation step matches a value's."""
+    step = "handed in" if path["step"] == "shown to research" else path["step"]
+    return STEPS[path["cause"]].index(step)
 
 
 def has_document(entry):
@@ -131,18 +136,23 @@ def document_path(entry, facts, records):
 
 
 def evidence_documents(entry):
-    return [entry["evidence"]["document_id"], *entry.get("same_evidence", [])] if entry["evidence"].get(
-        "document_id") else list(entry.get("same_evidence", []))
+    documents = list(entry.get("same_evidence", []))
+    if entry["evidence"].get("document_id"):
+        documents.insert(0, entry["evidence"]["document_id"])
+    return documents
 
 
-def figure_prefix(figure):
-    """The start of the list id of every version of a named value (observed-<API series>-<day>-v)."""
+def is_value(item, figure):
+    """Whether a figure of the list (offered or left out) is a version of the named value."""
     feed = feed_named(figure["series_id"])
-    return f"observed-{feed.api_series if feed else figure['series_id']}-{figure['observed_on']}-v"
+    return (item.get("series_id"), item.get("day")) == (feed.api_series if feed else figure["series_id"],
+                                                        figure["observed_on"])
 
 
-def names_figure(list_id, entry):
-    return any(str(list_id).startswith(figure_prefix(figure)) for figure in entry.get("figures") or [])
+def names_figure(records, list_id, entry):
+    """Whether a list id is a version of one of the entry's named values, as the day's list offers it."""
+    offered = {each["id"]: each for each in (records.listing or {}).get("figures", [])}
+    return list_id in offered and any(is_value(offered[list_id], figure) for figure in entry.get("figures") or [])
 
 
 def told_elsewhere(entry, records, covering):
@@ -156,7 +166,7 @@ def told_elsewhere(entry, records, covering):
             continue
         item = items[number - 1]
         named = [*picks.get(item["pick"], {}).get("rests_on", []), *(item.get("figures") or {})]
-        if any(listed_document(records, each) in evidence or names_figure(each, entry) for each in named):
+        if any(listed_document(records, each) in evidence or names_figure(records, each, entry) for each in named):
             return
     raise Proved("unknown", "another document", "the briefing told this story from another document, which the "
                  "reference does not list as equal evidence")
@@ -314,7 +324,9 @@ def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
     if found.get("counts") and named and (writing := needed(draft, "writing")) is not None:
         written = [s for item in writing["items"] if item["pick"] == found["pick"] for s in item["sentences"]]
     if not any(named & set(s["rests_on"]) for s in written):
-        return "quote check" if kept else "research claim" if drafted else first
+        if kept:
+            return "quote check"
+        return "research claim" if drafted else first
     checking = needed(draft, "checking")
     checked = next((item for item in (checking or {}).get("items", []) if item["pick"] == found["pick"]), None)
     if checked is None:
@@ -350,7 +362,6 @@ def figure_path(figure, records):
     except Proved as proved:
         return {**proved.found, "detail": f"the value {figure['series_id']} on {figure['observed_on']}: "
                                           f"{proved.found['detail']}"}
-    raise AssertionError("every path above ends in a cause")
 
 
 def figure_listed(figure, records):
@@ -367,14 +378,11 @@ def figure_listed(figure, records):
     if records.listing is None:
         raise unknown("the day's list")
     with closing(sqlite3.connect(f"file:{records.archive}?mode=ro", uri=True)) as db:
-        versions = [each for each in observations_at(db, feed.series_id, records.day)
-                    if each["date"] == figure["observed_on"] and each["availability"] != UNKNOWN]
-    if not versions:
-        raise Proved("collection failure", "archive", "no version of it was available by the cutoff")
-    prefix = figure_prefix(figure)
-    listed = {each["id"] for each in records.listing["figures"] if each["id"].startswith(prefix)}
+        if not value_seen(db, feed, figure["observed_on"], records.day):
+            raise Proved("collection failure", "archive", "no version of it was available by the cutoff")
+    listed = {each["id"] for each in records.listing["figures"] if is_value(each, figure)}
     if not listed:
-        rules = sorted({each["rule"] for each in records.listing["left_out"] if str(each["id"]).startswith(prefix)})
+        rules = sorted({each["rule"] for each in records.listing["left_out"] if is_value(each, figure)})
         raise Proved("collection failure", "list", "not on the day's list"
                      + (f" (left out: {', '.join(rules)})" if rules else ""))
     return listed

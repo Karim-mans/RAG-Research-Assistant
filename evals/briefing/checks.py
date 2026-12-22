@@ -9,12 +9,12 @@ import json
 import re
 from typing import get_args
 
-from scripts.ingestion.availability import CONFIRMED, UNKNOWN, availability, document_at, observations_at
+from scripts.ingestion.availability import CONFIRMED, UNKNOWN, availability, document_at
 from scripts.rag_assistant.research_agent.utils.citations import compared_quote, quoted
 from scripts.sources.registry import public_publishers
 
 from .models import Entry, shape_problems
-from .replay import feed_named
+from .replay import feed_named, value_seen
 
 SIZES = {"development": 12, "held_out": 8}
 QUIET, CROWDED, ORDINARY = "quiet", "crowded", "ordinary"
@@ -127,7 +127,8 @@ def _entry_problems(item, day, db):
         # Resting on values alone: confirmed when every value was seen by the end of the day.
         if evidence["source"] != "eia_api":
             problems.append("the archive names another source")
-        seen = all(feed_named(figure["series_id"]) and _value_seen(db, figure, cutoff) for figure in item["figures"])
+        seen = all((feed := feed_named(figure["series_id"])) and value_seen(db, feed, figure["observed_on"], cutoff)
+                   for figure in item["figures"])
         if seen and evidence["availability"] != CONFIRMED:
             problems.append(f"the availability is {CONFIRMED}, not {evidence['availability']}")
         return problems
@@ -160,16 +161,11 @@ def _entry_problems(item, day, db):
 def _figure_problems(item, cutoff, db):
     """Each named EIA value must be one a nightly feed collects, with a version seen by the end of the day."""
     for k, figure in enumerate(item.get("figures") or [], 1):
-        if feed_named(figure["series_id"]) is None:
+        feed = feed_named(figure["series_id"])
+        if feed is None:
             yield f"figure {k}: no EIA feed collects this series"
-        elif figure.get("kind", "value") == "value" and not _value_seen(db, figure, cutoff):
+        elif figure.get("kind", "value") == "value" and not value_seen(db, feed, figure["observed_on"], cutoff):
             yield f"figure {k}: the archive holds no version seen by the end of the day"
-
-
-def _value_seen(db, figure, cutoff):
-    feed = feed_named(figure["series_id"])
-    return any(value["date"] == figure["observed_on"] and value["availability"] != UNKNOWN
-               for value in observations_at(db, feed.series_id, cutoff))
 
 
 def _correction_problems(correction, day, db):

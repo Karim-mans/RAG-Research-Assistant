@@ -74,9 +74,12 @@ def run_lines(run, production=False):
     lines.append(f"- Inputs from outside the run's sources: {len(outside['inputs'])}" + listed(
         [f"{each['day']} {each['call']}: {each['item']} ({each['publisher']})" for each in outside["inputs"]])
         + f"; unrecorded: {len(outside['unrecorded'])}" + listed(outside["unrecorded"]) + ".")
-    if not outside["valid"] and production:
+    if outside["valid"] is False and production:
         lines.append(f"- These figures are NOT valid for the production group: its research read publishers the "
                      f"nightly run does not collect ({', '.join(outside['days'])}).")
+    elif outside["valid"] is None and production:
+        lines.append("- These figures cannot be shown valid for the production group: some research left no "
+                     "record to check.")
     for outcome in run["outcomes"]:
         lines.append(f"  - {outcome['day']} {outcome['kind']} on {outcome['entry']}: {outcome['grade']} (the briefing "
                      f"matches response {outcome['response']}, graded {outcome['judged']}"

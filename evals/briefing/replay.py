@@ -54,6 +54,12 @@ def feed_named(series):
     return next((feed for feed in FEEDS if series in (feed.api_series, feed.series_id)), None)
 
 
+def value_seen(db, feed, observed_on, day):
+    """Whether a version of the feed's value for `observed_on` was seen by the end of `day`."""
+    return any(value["date"] == observed_on and value["availability"] != UNKNOWN
+               for value in observations_at(db, feed.series_id, day))
+
+
 def cutoff_of(day):
     return f"{day.isoformat()}T23:59:59+00:00"
 

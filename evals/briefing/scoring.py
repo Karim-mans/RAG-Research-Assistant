@@ -43,7 +43,8 @@ RULES = {
     "outside_sources": "The production run's research may read only the nightly sources. Every reranker candidate "
                        "and shown passage from another publisher is counted as an input from outside the run's "
                        "sources; when any exists, that run's figures are not valid for the production group. A "
-                       "research run that left no record is unrecorded, neither clean nor outside.",
+                       "research run that left no record is unrecorded, neither clean nor outside, and while any is, "
+                       "the run cannot be shown valid.",
     "causes": "Every missed required entry and every missed fact of a covered entry gets one cause, worked out by "
               "code (evals/briefing/causes.py). An entry naming EIA values follows each value's own path too, and "
               "the path that got furthest gives the cause (the document's on a tie; unknown when any path is "
@@ -114,6 +115,7 @@ def run_scores(kind, results):
     steps = Counter(f"{cause['cause']}: {cause['step']}" for result in results for cause in result["causes"])
     spend = [{"day": result["day"], "dollars": result["spend"]} for result in results]
     outside = [{**each, "day": result["day"]} for result in results for each in result.get("outside_sources", [])]
+    unread = [f"{result['day']}: {each}" for result in results for each in result.get("outside_unrecorded", [])]
     return {
         "recall": {"own": {"group": own, **recall(rows, own), "day_average": day_average(rows, own)},
                    "overall": {"group": "overall", **recall(rows, "overall"),
@@ -138,10 +140,9 @@ def run_scores(kind, results):
                   "inputs": leaks,
                   "unrecorded": [f"{result['day']}: {each}" for result in results for each in result["unrecorded"]]},
         "outcomes": outcomes,
+        # valid: False with any input from outside, None while some research cannot be checked, else True.
         "outside_sources": {"inputs": outside, "days": sorted({each["day"] for each in outside}),
-                            "unrecorded": [f"{result['day']}: {each}" for result in results
-                                           for each in result.get("outside_unrecorded", [])],
-                            "valid": not outside},
+                            "unrecorded": unread, "valid": False if outside else None if unread else True},
         "causes": {cause: causes.get(cause, 0) for cause in CAUSES},
         "missed": [{"day": result["day"], **cause} for result in results for cause in result["causes"]],
         "cause_steps": dict(sorted(steps.items())),

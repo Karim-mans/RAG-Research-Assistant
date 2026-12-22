@@ -245,7 +245,7 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
     draft = read_json(store / DRAFTS / f"{listing['version']}.json")
     runs = {each["run_id"]: briefing_research.saved_run(store, each["run_id"])
             for each in (draft or {}).get("research") or [] if each.get("run_id")}
-    records = causes.Records(kind, when, sources, Path(archive), corpus, listing, draft, runs, withheld)
+    records = causes.Records(kind, when, sources, Path(archive), corpus, listing, draft, runs)
     items = judging.judge_items(draft)
     entries = [(entry, entry_result(entry, items, judge, nightly)) for entry in day["items"]]
     leaks, unrecorded = leakage.leaks(records, day.get("source_corrections", []))
