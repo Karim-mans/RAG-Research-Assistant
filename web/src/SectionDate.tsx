@@ -4,7 +4,7 @@ import { dayName } from "./chart/model";
 import { useFile, usePublication } from "./publication";
 
 /** A section's name in both files (SECTIONS in scripts/daily/sections.py). */
-type SectionName = "explorer" | "forecast_changes" | "new_documents" | "news";
+type SectionName = "explorer" | "forecast_changes" | "new_documents" | "news" | "briefing";
 
 // The publication's own dates, which a rollback brings back with the data.
 type ChangeDates = { format: string; changed: Record<string, string | null> };
@@ -19,6 +19,7 @@ export const STATES: Record<string, [label: string, note?: string]> = {
   partly_updated: ["Partly updated", "Some of its sources could not be checked."],
   partly_checked: ["Partly checked", "Nothing new in the sources read; some could not be checked."],
   failed: ["Update failed", "This is the last good version."],
+  held: ["No new version", "None was written this time."],
   late: ["Late", "Its sources have not been checked for more than 36 hours."],
   earlier: ["Earlier version"],
 };
@@ -33,6 +34,17 @@ function shownState({ state, checked_at, changed_at }: Run, changed: string | nu
   // A run killed after its switch left its data and no status, so the status is of the run before.
   if (changed && (!changed_at || changed > changed_at)) return "updated";
   return state;
+}
+
+/** How the last nightly run went for a section kept outside the publications (the briefing): its state as a page shows
+ * it, late included, and when its sources were last checked. Undefined while the status loads, null when it names no
+ * such section. */
+export function useSectionRun(section: SectionName): { state: string; checked_at: string | null } | null | undefined {
+  const status = useFile<Status>(usePublication().status, "status.json");
+  if (status.data === undefined && status.error === undefined) return undefined;
+  const run = status.data?.sections?.[section];
+  // No change date: such a section's data shows its own (a briefing its day), and no rollback moves it.
+  return run ? { state: shownState(run, null), checked_at: run.checked_at } : null;
 }
 
 /** `built` is the date of the section's own file, for a publication from before there were change dates. `hidden` says

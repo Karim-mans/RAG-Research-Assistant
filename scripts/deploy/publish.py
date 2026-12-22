@@ -9,6 +9,8 @@ model or index, only files.
     status.json                 how the last nightly run went for each section, written by the run itself
     headlines.json              other outlets' headlines (scripts/headlines/strip.py)
     news-attention.json         the news meter of the Oil and Gas pages (scripts/news_attention/meter.py)
+    briefings/                  the published briefings and their list, none while publishing is off
+                                (scripts/briefing/published.py)
 
 A page reads the pointer once and takes every file from that version, so it never mixes two publications, whatever is
 switched, rolled back or killed meanwhile.
@@ -28,6 +30,7 @@ import time
 
 from filelock import FileLock
 
+from scripts.briefing import published as briefings
 from scripts.dated_events.events_file import FILE as EVENTS
 from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import OBSERVATION_FILES
@@ -66,6 +69,8 @@ def publish(root, public, *, registry=REGISTRY):
     """
     forecasts = Path(public) / FORECASTS
     with publish_lock(root):
+        # First, so publishing switched off takes the briefings down even if the forecast files then fail to copy.
+        briefings.write_public(root, public, registry)
         source = bundle.served(root).archive.parent  # read here, like the decisions: both can change while this waits
         allowed = permissions(root, registry)
         outlook = "eia_steo" in public_publishers(registry)

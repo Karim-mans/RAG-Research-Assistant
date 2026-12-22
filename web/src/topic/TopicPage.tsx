@@ -12,6 +12,7 @@ import { editionPath } from "../forecast/explorerView";
 import { isOff, notShown, readNotices, type SeriesNotice } from "../forecast/notices";
 import { OBSERVATION_SCOPE } from "../forecast/observations";
 import type { ForecastIndex, ForecastSeriesFile, ObservationFile, SeriesEdition } from "../forecast/types";
+import { LatestBriefing } from "../briefing/LatestBriefing";
 import { News } from "../news/News";
 import { usePublication, type Load } from "../publication";
 import { replayLink } from "../replay/replay";
@@ -79,10 +80,10 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
     return () => { current = false; };
   }, [topic, load]);
 
-  if (!read) return <TopicLayout topic={topic} news={<News topic={topic.news} />} charts={<p className="loading">Loading the forecast data…</p>} />;
+  if (!read) return <TopicLayout topic={topic} briefing={<LatestBriefing topic={topic.news} />} news={<News topic={topic.news} />} charts={<p className="loading">Loading the forecast data…</p>} />;
   const { shown, off, built } = read;
   if (!shown.length && !off.length) return (
-    <TopicLayout topic={topic} news={<News topic={topic.news} />} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>}
+    <TopicLayout topic={topic} briefing={<LatestBriefing topic={topic.news} />} news={<News topic={topic.news} />} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>}
       headlines={<Headlines />} />
   );
   return (
@@ -95,6 +96,7 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
         {shown.length + off.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
         <NewsMeter series={topic.series} />
       </>}
+      briefing={<LatestBriefing topic={topic.news} />}
       news={<News topic={topic.news} />}
       accuracy={shown.map(({ file }) => <SeriesAccuracy key={file.series.id} file={file} />)}
       headlines={<Headlines />}

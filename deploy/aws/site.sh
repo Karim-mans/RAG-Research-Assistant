@@ -29,6 +29,13 @@
 #   deploy/aws/site.sh headlines on|off|status [ID...]
 #                                      have the next nightly run read another outlet's headlines for the topic pages, take
 #                                      them down at once, or list the outlets with their IDs. None is on to begin with
+#   deploy/aws/site.sh briefings on|off|status
+#                                      publish the briefing of each night from now on, or keep them as private trials
+#                                      on the dashboard; published ones stay either way. Off to begin with
+#   deploy/aws/site.sh briefings show DAY [--version N] | correct DAY --file FILE --note TEXT |
+#                                withdraw DAY --reason TEXT | restore DAY --version N
+#                                      print a published briefing, publish FILE (show's output, changed) as its next
+#                                      version with the note, take it down with the reason, or bring back a version
 #   deploy/aws/site.sh series off|on|status [ID...]
 #                                      take data series off every page at once, put them back, or list them with their
 #                                      IDs; nothing restarts, and the decision holds until it is changed here
@@ -438,6 +445,56 @@ headlines() {  # headlines on|off|status [ID...]: the same script, for the outle
   on_server "Headlines $*" "bash /opt/rag/server/series.sh headlines $*"
 }
 
+briefings_usage() {
+  echo "Usage: site.sh briefings on|off|status, or show DAY [--version N], correct DAY --file FILE --note TEXT," \
+    "withdraw DAY --reason TEXT, restore DAY --version N (DAY as YYYY-MM-DD)" >&2
+  exit 2
+}
+
+encoded() {  # encoded TEXT: TEXT as the server's shell rebuilds it, so nothing in it can run there
+  printf '"$(printf %%s %s | base64 -d)"' "$(printf %s "$1" | base64 | tr -d '\n')"
+}
+
+briefings() {  # the same script, for the daily briefing: its publishing setting, and correcting a published one
+  local state=${1:-} day=${2:-} script=/opt/rag/server/series.sh
+  case "$state" in
+    on|off|status) [[ $# -eq 1 ]] || briefings_usage
+      on_server "Briefings $state" "bash $script briefings $state"; return ;;
+    show|correct|withdraw|restore) [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || briefings_usage ;;
+    *) briefings_usage ;;
+  esac
+  shift 2
+  local file="" note="" reason="" number=""
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || briefings_usage
+    case "$1" in
+      --file) file=$2 ;; --note) note=$2 ;; --reason) reason=$2 ;;
+      --version) [[ "$2" =~ ^[1-9][0-9]*$ ]] || briefings_usage; number=$2 ;;
+      *) briefings_usage ;;
+    esac
+    shift 2
+  done
+  case "$state" in
+    show) on_server "Briefing $day" "bash $script briefings show $day${number:+ --version $number}" ;;
+    restore) [ -n "$number" ] || briefings_usage
+      on_server "Restore the briefing of $day" "bash $script briefings restore $day --version $number" ;;
+    withdraw) [ -n "$reason" ] || briefings_usage
+      on_server "Withdraw the briefing of $day" "bash $script briefings withdraw $day --reason $(encoded "$reason")" ;;
+    correct) [ -n "$note" ] && [ -f "$file" ] || briefings_usage
+      # Through the bucket into the private briefing store, where it stays as the record of what was changed. It goes
+      # under backups/, the one prefix the server may read that the Mac writes and the bucket empties after 7 days
+      # (template.yaml), so the server copies it without needing a right to delete.
+      local name bucket
+      name="$day-$(date -u +%Y%m%dT%H%M%SZ).json"
+      bucket=$(output BucketName)
+      aws s3 cp "$file" "s3://$bucket/backups/briefing-corrections/$name"
+      on_server "Correct the briefing of $day" "mkdir -p /data/archive/briefings/corrections \
+        && aws s3 cp --only-show-errors s3://\$RAG_BUCKET/backups/briefing-corrections/$name /data/archive/briefings/corrections/$name \
+        && chown -R 1000:1000 /data/archive/briefings/corrections \
+        && bash $script briefings correct $day --file /srv/rag/archive/briefings/corrections/$name --note $(encoded "$note")" ;;
+  esac
+}
+
 news_trial() {  # news_trial [plan|report]: neither asks GDELT anything.
   [[ "${1:-report}" =~ ^(plan|report)$ ]] || { echo "Choose plan or report." >&2; exit 2; }
   on_server "News-attention trial" "bash /opt/rag/server/news-trial.sh ${1:-report}"
@@ -462,6 +519,7 @@ case "${1:-}" in
   daily-test-failure) load_outputs; daily_test_failure ;;
   series) load_outputs; shift; series "$@" ;;
   headlines) load_outputs; shift; headlines "$@" ;;
+  briefings) load_outputs; shift; briefings "$@" ;;
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;

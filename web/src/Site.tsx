@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { App } from "./App";
+import { BriefingPage, BriefingsPage } from "./briefing/BriefingPage";
+import { briefingAddress } from "./briefing/briefing";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
 import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
@@ -61,6 +63,10 @@ function pageFor(path: string): ReactNode {
   if (path === "/dashboard") return <DashboardPage />;
   // The forecast chart on a hand-made sample, to try before the forecast data exists; in no tab.
   if (path === "/prototype/chart") return <ChartPrototypePage />;
+  // Published briefings and their list, reached from Home and the topic pages; in no tab.
+  if (path === "/briefings") return <BriefingsPage />;
+  const address = briefingAddress(path);
+  if (address) return <BriefingPage day={address.day} version={address.version} />;
   const shared = sharedAnswerId(path);
   if (shared) return <SharedAnswerPage id={shared} />;
   return <NotFoundPage />;

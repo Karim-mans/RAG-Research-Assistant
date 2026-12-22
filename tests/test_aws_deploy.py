@@ -3,6 +3,8 @@
 swaps the running and previous images. Nothing reaches AWS or builds an image.
 """
 
+import base64
+import json
 import os
 import re
 from pathlib import Path
@@ -344,6 +346,57 @@ class HeadlinesTests(SiteTest):
         for arguments in ((), ("of", "carbon"), ("off", "carbon; reboot")):
             with self.subTest(arguments=arguments):
                 self.assertEqual(self.site("headlines", *arguments).returncode, 2)
+        self.assertEqual(self.log(), [])
+
+
+class BriefingsTests(SiteTest):
+    """`site.sh briefings on|off|status`: the series command's script, for the briefing's publishing setting."""
+
+    def test_one_command_switches_publishing_and_restarts_nothing(self):
+        result = self.site("briefings", "on")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (sent,) = self.log()
+        self.assertIn("bash /opt/rag/server/series.sh briefings on", sent)
+
+    def test_a_correction_file_goes_through_the_bucket_into_the_private_store_and_the_note_reaches_it_unchanged(self):
+        corrected = self.repo / "corrected.json"
+        corrected.write_text('{"items": []}')
+        note = 'Below, not above; "rm -rf /" $(reboot) `reboot`'
+        result = self.site("briefings", "correct", "2026-04-08", "--file", str(corrected), "--note", note)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        upload, sent = self.log()
+        self.assertRegex(upload, r"^upload backups/briefing-corrections/2026-04-08-[0-9]{8}T[0-9]{6}Z\.json$")
+        name = upload.rsplit("/", 1)[1]
+        script = json.loads(sent)["commands"][0]
+        self.assertIn(f"s3://$RAG_BUCKET/backups/briefing-corrections/{name} /data/archive/briefings/corrections/{name}", script)
+        self.assertIn(f"series.sh briefings correct 2026-04-08 --file /srv/rag/archive/briefings/corrections/{name}",
+                      script)
+        self.assertNotIn("reboot", script)  # the note travels encoded, so nothing in it runs
+        encoded = re.search(r"--note \"\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)\"", script).group(1)
+        self.assertEqual(base64.b64decode(encoded).decode(), note)
+
+    def test_withdraw_restore_and_show_run_on_the_server(self):
+        for arguments, expected in ((("withdraw", "2026-04-08", "--reason", "Misread."), "briefings withdraw 2026-04-08 --reason"),
+                                    (("restore", "2026-04-08", "--version", "2"), "briefings restore 2026-04-08 --version 2"),
+                                    (("show", "2026-04-08"), "briefings show 2026-04-08"),
+                                    (("show", "2026-04-08", "--version", "1"), "briefings show 2026-04-08 --version 1")):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.site("briefings", *arguments).returncode, 0)
+                self.assertIn(f"bash /opt/rag/server/series.sh {expected}", self.log()[-1])
+
+    def test_anything_but_a_known_change_of_a_day_is_refused_before_it_reaches_the_server(self):
+        for arguments in (("withdraw", "2026-4-8", "--reason", "x"), ("withdraw", "2026-04-08"),
+                          ("restore", "2026-04-08", "--version", "two"), ("restore", "2026-04-08"),
+                          ("correct", "2026-04-08", "--note", "x"), ("correct", "2026-04-08", "--file", "/nope", "--note", "x"),
+                          ("show", "2026-04-08; reboot"), ("drop", "2026-04-08")):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.site("briefings", *arguments).returncode, 2)
+        self.assertEqual(self.log(), [])
+
+    def test_anything_but_one_state_is_refused_before_it_reaches_the_server(self):
+        for arguments in ((), ("of",), ("on", "now"), ("on; reboot",)):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.site("briefings", *arguments).returncode, 2)
         self.assertEqual(self.log(), [])
 
 

@@ -22,7 +22,7 @@ The template `deploy/aws/template.yaml` describes every AWS piece, and CloudForm
 | Deploy permissions | IAM role `DeployRole` | What a deploy from GitHub may do: only runs on `main` of this repository may take it, and it can push images, upload the server's start-up files, set which images run and restart the site. It cannot read the keys, the bundles or the archive. |
 | Restart command | Systems Manager document `RestartSite` | The one command a deploy may send the server: restart the site's service. Without it, a deploy could run any command on the server. |
 | Heartbeat | systemd timer on the server | Every minute it calls the API's health check through the proxy (during the nightly run, a page and a data file instead) and, if they answer, counts one healthy minute in CloudWatch (`deploy/aws/server/heartbeat.sh`). |
-| Daily backup | systemd timer on the server | At 03:00 UTC it copies visitors' saved runs and feedback, and the question log, into the bucket as `backups/DAY/runs.tar.gz` (`deploy/aws/server/backup.sh`). The bucket deletes them after 7 days: each already holds up to 90 days of questions, so nothing outlives the 90-day retention rule by more than a week. |
+| Daily backup | systemd timer on the server | At 03:00 UTC it copies visitors' saved runs and feedback, and the question log, into the bucket as `backups/DAY/runs.tar.gz` (`deploy/aws/server/backup.sh`), the published briefings as `backups/DAY/briefings.tar.gz`, and apart from them the private briefing store (trials, night lists, research runs, spend and marks, in `archive/briefings/`) as `backups/DAY/briefing-trials.tar.gz`. The bucket deletes them after 7 days: each already holds up to 90 days of questions, so nothing outlives the 90-day retention rule by more than a week. |
 | Alarms | CloudWatch alarms `SiteDown`, `BackupMissing` and `ServerFailing` | `SiteDown` goes off when no healthy minute has arrived for 10 minutes: a stopped container, a stopped proxy and a dead server all look the same, because each sends nothing. `BackupMissing` goes off when no backup has arrived for 26 hours. `ServerFailing` goes off when AWS's own checks of the machine fail (a hung server or failing hardware). |
 | Alert email | SNS topic `Alerts` | Emails you when an alarm goes off and again when it clears. |
 | Bucket | S3 | Private files: index bundles (`bundles/VERSION/`), the archive (`archive/`), the server's start-up files (`server/`) and the daily backups (`backups/`). It is encrypted, versioned and accepts HTTPS only. |
@@ -172,6 +172,25 @@ deploy/aws/site.sh headlines on carbon desnz
 
 The next nightly run reads their feeds and the strip appears. `headlines status` lists the outlets with their IDs, and `headlines off carbon` takes one down at once, with no deploy or restart; switched on again, headlines read in the last three days are back at once. EIA (`eia_news`) refuses the project's reader at present, so switching it on would only bring a notice by email each night. Carbon Brief's licence is for non-commercial use. The decision is the file `/data/index/headlines-on.json`, which is not in the daily backup: on a new data disk every outlet is off.
 
+Each night's daily briefing is a private trial on the dashboard until you turn publishing on:
+
+```bash
+deploy/aws/site.sh briefings on
+```
+
+From the next night, a night that drafts a briefing publishes it; trials made before stay private. `briefings off` stops new briefings and leaves the published ones as they are (taking one down is a separate withdrawal), and `briefings status` says which it is; the dashboard shows it too. Neither needs a deploy or restart. The decision is the file `/data/index/briefing-publishing.json`, which is not in the daily backup: on a new data disk publishing is off.
+
+A published briefing can be corrected, withdrawn or brought back to an earlier version, each published at once with no deploy, restart or nightly run:
+
+```bash
+deploy/aws/site.sh briefings show 2026-12-14 > corrected.json      # edit the items' sentences in corrected.json
+deploy/aws/site.sh briefings correct 2026-12-14 --file corrected.json --note "The rise was 3%, not 4%."
+deploy/aws/site.sh briefings withdraw 2026-12-14 --reason "It rested on a misread table."
+deploy/aws/site.sh briefings restore 2026-12-14 --version 1
+```
+
+`show` prints the briefing as the store keeps it (`--version N` an earlier one; the server's run output wraps it, so keep only the JSON). `correct` sends the file through the bucket into `archive/briefings/corrections/` on the server, where it stays as the record of what was sent, and makes it the next version: the page shows the note with its day and links to every earlier version (`/briefings/DAY/vN`). `withdraw` keeps the address and shows only the reason, and the list marks the day withdrawn; `restore` makes the chosen version current again, as a new version. Each writes the public copy again every time it runs, also when the store already holds the change: if one ends with "Not finished … Run this again", the change is saved but the site may still show the old text, and running the same command again publishes it ("Nothing to change in the store … The public copy was written again"). Every version is kept in `index/briefings/history/`, which the daily backup includes. A publisher's own revision of a document is not a correction: the next night lists the revised document and may write a new item about it, in that night's briefing.
+
 ## Alerts when the site is down
 
 The server reports one healthy minute to CloudWatch for each minute the API answers its health check through the web server. During the nightly run, which stops the API, it asks for the home page and one data file instead. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the API away while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
@@ -188,7 +207,7 @@ To try it: stop the API on the server (`aws ssm start-session --target SERVER_ID
 
 ## Daily backup
 
-Visitors' saved runs and feedback, and the question log, exist only on the data disk, so once a day the server copies them into the bucket. It uses SQLite's own backup, which copies a consistent state while the site keeps running, zips the copies and uploads them (it fails, and so reports nothing, until the site has made its run store) as `backups/2026-12-15/runs.tar.gz`. It also runs ten minutes after the server boots and after the timer is first installed, so the first one does not wait for 03:00. The bucket deletes backups after 7 days. A backup that fails, or does not run, sends no report, and after 26 hours the `BackupMissing` alarm emails you.
+Visitors' saved runs and feedback, and the question log, exist only on the data disk, so once a day the server copies them into the bucket. It uses SQLite's own backup, which copies a consistent state while the site keeps running, zips the copies and uploads them (it fails, and so reports nothing, until the site has made its run store) as `backups/2026-12-15/runs.tar.gz`. Published briefings, kept beside the bundles in `index/briefings/` and in no bundle, go beside them as `briefings.tar.gz` once there are any, and the private briefing store beside the archive (`archive/briefings/`) as `briefing-trials.tar.gz`. A restore puts each back in its own place, moving the folder it replaces aside; the private store goes back only beside the archive, where nothing is served, and a briefing archive holding a link, a device, an absolute path or a path leading up is refused before anything changes. It also runs ten minutes after the server boots and after the timer is first installed, so the first one does not wait for 03:00. The bucket deletes backups after 7 days. A backup that fails, or does not run, sends no report, and after 26 hours the `BackupMissing` alarm emails you.
 
 The stack update in "Alerts when the site is down" also adds this backup's permission, its 7-day rule and its alarm. A deploy then brings the backup timer to the server, and the first backup follows ten minutes later.
 
@@ -199,6 +218,8 @@ sudo bash /opt/rag/server/restore.sh 2026-12-15
 ```
 
 It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (nothing is deleted), puts the backup's files in place, and restarts the site. Runs saved after that backup are lost, unless you take them back from the `replaced-` folder.
+
+A restore also brings back published briefings as they were that day: a correction, withdrawal or restore made after the backup is undone, and the old text is public again. Repeat each such change at once after the restore, with the same `deploy/aws/site.sh briefings ...` command (keep the corrected file on the Mac for this). The steps leave no moment to do it before the site serves the old text: the restart publishes the briefings from the restored store in its first minute, and the web server serves them while the API is still loading, so the old text stays public until the repeated command has finished, which is after `restore.sh` returns (often several minutes, at most about 20) and about a minute more.
 
 ## Daily ingestion
 

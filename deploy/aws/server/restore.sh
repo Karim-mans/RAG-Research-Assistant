@@ -1,20 +1,53 @@
 #!/bin/bash
-# Puts a backup's saved runs, feedback and question log back on the data disk:
+# Puts a backup's saved runs, feedback and question log back on the data disk, and its published briefings and private
+# briefing store if it has them:
 #   sudo bash /opt/rag/server/restore.sh DAY      (DAY as in the bucket's backups/DAY/, e.g. 2026-12-15)
-# The files it replaces are moved aside to runs/replaced-TIME/, not deleted. The API is stopped while they change
-# and the site is restarted afterwards.
+# The files it replaces are moved aside to runs/replaced-TIME/, index/briefings-replaced-TIME/ and
+# archive/briefings-replaced-TIME/, not deleted. The API is stopped while they change and the site is restarted
+# afterwards; its start publishes the briefings again. The private store goes back only beside the archive, where
+# nothing is served, and a briefing archive holding anything but plain files and folders inside it is refused before
+# anything changes, so no restore can place a draft where it is served.
 set -euo pipefail
 
 day=${1:?usage: restore.sh DAY (a folder under backups/ in the bucket)}
 set -a; [ -n "${RAG_BUCKET:-}" ] || . /opt/rag/site.env; set +a
 runs=${RAG_DATA:-/data}/runs
+briefings=${RAG_DATA:-/data}/index/briefings
+trials=${RAG_DATA:-/data}/archive/briefings  # Paths.briefings in scripts/daily/run.py
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+unpack() {  # unpack NAME: the backup's NAME.tar.gz into $work/NAME, if it has one; only plain files and folders
+  mkdir "$work/$1"
+  aws s3 cp --only-show-errors "s3://$RAG_BUCKET/backups/$day/$1.tar.gz" "$work/$1.tar.gz" 2>/dev/null || return 0
+  python3 - "$work/$1.tar.gz" "$work/$1" <<'PY'
+import os, sys, tarfile
+archive, into = sys.argv[1:]
+with tarfile.open(archive) as tar:
+    members = tar.getmembers()
+    for member in members:  # no link, device, absolute path or way up, so nothing lands outside the folder
+        if not (member.isfile() or member.isdir()) or os.path.isabs(member.name) or ".." in member.name.split("/"):
+            sys.exit(f"{os.path.basename(archive)} refused, nothing changed: {member.name!r} is not a plain file or "
+                     "folder inside it.")
+    tar.extractall(into, members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+PY
+}
+
+put_back() {  # put_back FROM TO: replace the folder TO by FROM, keeping the old one aside
+  [ -n "$(ls -A "$1")" ] || return 0
+  [ -d "$2" ] && mv "$2" "$2-replaced-$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$(dirname "$2")"
+  cp -R "$1" "$2"
+  chown -R 1000:1000 "$2"
+}
 
 aws s3 cp --only-show-errors "s3://$RAG_BUCKET/backups/$day/runs.tar.gz" "$work/runs.tar.gz"
 mkdir "$work/runs"
 tar -xzf "$work/runs.tar.gz" -C "$work/runs"
 [ -s "$work/runs/runs.sqlite3" ] || { echo "backups/$day/ holds no run store; nothing changed." >&2; exit 1; }
+# A backup from before the first briefing or trial has none.
+unpack briefings
+unpack briefing-trials
 
 docker compose --project-name rag-assistant stop api
 aside="$runs/replaced-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -22,5 +55,7 @@ mkdir -p "$aside"
 find "$runs" -maxdepth 1 -type f -name '*.sqlite3*' -exec mv {} "$aside/" \;
 cp "$work/runs/"*.sqlite3 "$runs/"
 chown -R 1000:1000 "$runs"
+put_back "$work/briefings" "$briefings"
+put_back "$work/briefing-trials" "$trials"
 systemctl restart rag-assistant
 echo "Restored backups/$day/; the files it replaced are in $aside."

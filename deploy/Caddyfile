@@ -75,6 +75,21 @@
 		file_server
 	}
 
+	# Published briefings and their list (scripts/briefing/published.py), beside the publications too: no rollback
+	# moves them, and they open while the API is stopped. Only the list, a day's file and an earlier version's file
+	# (DAY.vN.json) are answered; any other name answers "not found" as a day that never had a briefing does.
+	handle_path /api/briefings/* {
+		root * /srv/public/briefings
+		@briefing path_regexp ^/(index|[0-9]{4}-[0-9]{2}-[0-9]{2}(\.v[1-9][0-9]*)?)\.json$
+		handle @briefing {
+			header Cache-Control no-cache
+			file_server
+		}
+		handle {
+			error 404
+		}
+	}
+
 	# The API, and the MCP server it serves at /mcp (api/mcp.py); the page about that server, /mcp-server, is the site's.
 	@api path /api/* /mcp
 	handle @api {
