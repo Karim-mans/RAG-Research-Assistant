@@ -22,6 +22,9 @@ ECONOMY = (INFLATION, RATES)  # the Economy pages' files, one part per country
 PCE_BLOCKS = ("pce", "pce_core")
 # The files that list what publishers put out: the field that names an item's source, and the lists.
 EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
+# What a published event must hold exactly as Karim approved it (scripts/dated_events/reviewed.json).
+EVENT_FIELDS = ("day", "year_stated", "commodities", "label", "importance", "quote", "title", "publisher", "url",
+                "published_on", "availability")
 UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError)
 
 
@@ -94,14 +97,12 @@ def _events(content, allowed, approved):
     if problems := events_file.problems_in_events(content):
         raise ValueError(problems[0])
     approved = {event["id"]: event for event in approved}
-    fields = ("day", "year_stated", "commodities", "label", "importance", "quote", "title", "publisher", "url",
-              "published_on", "availability")
     quoting = may_quote(allowed)
     kept = []
     for event in content["events"]:
         as_approved = approved.get(event["id"])
         # A reason too must be one Karim approved: reviewed.json has none yet, so none is published.
-        if as_approved is None or any(event[name] != as_approved[name] for name in fields) or \
+        if as_approved is None or any(event[name] != as_approved[name] for name in EVENT_FIELDS) or \
                 event["reasons"] != as_approved.get("reasons", []):
             continue
         commodities = [code for code in event["commodities"] if allowed.may("show", code)]
