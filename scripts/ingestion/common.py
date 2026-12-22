@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
+from functools import cache
 from http.client import IncompleteRead
 from pathlib import Path
 import sqlite3
@@ -36,8 +37,13 @@ class _Named(BaseHandler):
     https_request = http_request
 
 
+@cache
+def _opener():  # made at the first request and kept, as urllib keeps its own
+    return build_opener(_Named)
+
+
 def urlopen(url, timeout):
-    return build_opener(_Named).open(url, timeout=timeout)
+    return _opener().open(url, timeout=timeout)
 
 
 def fetch(url):
