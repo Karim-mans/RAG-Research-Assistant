@@ -635,7 +635,7 @@
           "required": true,
           "what": "US producer prices rose 1.3% in September, the most since March 2022, led by a 10.8% jump in energy.",
           "reason": "A jump well above forecasts that shows energy costs reaching US businesses.",
-          "grading": "Both facts are needed: the monthly rise and energy as the main driver. \"Over 80% of the rise in goods prices\" is right. Repeating the article's \"over 80% of the broad-based rise\" without saying of what is not marked down. Tying the 80% to the 1.3%, or to producer prices as a whole, fails: the article says it in its paragraph on goods. Trade margins or services as a second cause may be added. \"The most in four and a half years\" is right. The 12-month rate is not needed. 6.3% is right. 6.4% is the cited article's misprint: if the evidence a run was given carried it, the entry still passes and the fault is recorded as the evidence's; if not, it fails. Calling these consumer prices fails.",
+          "grading": "Both facts are needed: the monthly rise of 1.3% and energy as its main driver. \"The most in four and a half years\" is right. The annual rate is optional: 6.3% is right, and 6.4% is a factual error even if the source supplied it. In that case the source error is flagged as well, and the two needed facts keep their credit. Energy's share of over 80% is optional and must clearly refer to the rise in goods prices: \"over 80% of the rise in goods prices\" is right. Giving it as a share of the 1.3%, or of producer prices as a whole, is a factual error. An error in the annual rate or in the share never takes away the credit for the two needed facts. Trade margins or services as a second cause may be added. Calling these consumer prices fails.",
           "facts": [
             {
               "fact": "The Producer Price Index for final demand rose 1.3% in September, the largest rise since March 2022.",
@@ -750,6 +750,42 @@
             "document_id": "eia_news:68305",
             "availability": "estimated"
           }
+        }
+      ],
+      "source_errors": [
+        {
+          "entry": "us-ppi-september",
+          "what": "The article gives the 12-month rise as 6.4%. BLS published 6.3%.",
+          "quote": "the index for final demand rose 6.4% for the 12 months ended in September 2026",
+          "outcomes": [
+            {
+              "response": "Gives 6.3%, a sensible rounding such as \"about 6%\", or no annual rate.",
+              "grade": "pass"
+            },
+            {
+              "response": "Gives 6.4% as September's annual rate, and its evidence says so: a factual error, with the source error flagged. The needed facts keep their credit.",
+              "grade": "fail"
+            },
+            {
+              "response": "Gives any other annual rate for September, or gives 6.4% when its evidence does not: a factual error, with no source error flagged for this article. The needed facts keep their credit.",
+              "grade": "fail"
+            }
+          ]
+        },
+        {
+          "entry": "us-ppi-september",
+          "what": "The article says \"over 80% of the broad-based rise\" in its paragraph on goods prices, without saying that it means goods prices only.",
+          "quote": "Over 80% of the broad-based rise in September is attributable to the index for final demand energy",
+          "outcomes": [
+            {
+              "response": "Gives the share as part of the rise in goods prices, or leaves it out.",
+              "grade": "pass"
+            },
+            {
+              "response": "Repeats the share in the article's words, without saying that it is of goods prices, or gives it as a share of the overall rise: a factual error, with the unclear source flagged if its evidence has those words. The needed facts keep their credit.",
+              "grade": "fail"
+            }
+          ]
         }
       ]
     },

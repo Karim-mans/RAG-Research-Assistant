@@ -178,10 +178,12 @@ def _correction_problems(correction, day, db):
 
 
 def _source_error_problems(error, day, db):
-    held = {item["id"]: item["evidence"]["document_id"] for item in day["items"] if item["evidence"]["held"]}
-    if error["entry"] not in held:
-        return ["it names no held entry of the day"]
-    copy = document_at(db, held[error["entry"]], date.fromisoformat(day["cutoff"]))
+    evidence = {item["id"]: item["evidence"] for item in day["items"]}.get(error["entry"])
+    if evidence is None:
+        return ["it names no entry of the day"]
+    if not evidence["held"]:
+        return []  # quoted by hand from a page outside the archive
+    copy = document_at(db, evidence["document_id"], date.fromisoformat(day["cutoff"]))
     if copy is None or not _holds(_snapshot(db, copy["snapshot_id"])[-1], error["quote"]):
         return ["the copy available that day does not hold the quote"]
     return []

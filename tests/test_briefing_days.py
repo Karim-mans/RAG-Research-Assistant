@@ -251,7 +251,15 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.problems(an_item(), source_errors=[{**error, "quote": "the lowest"}]),
                          ["day 1, source error 1: the copy available that day does not hold the quote"])
         self.assertEqual(self.problems(an_item(), source_errors=[{**error, "entry": "other"}]),
-                         ["day 1, source error 1: it names no held entry of the day"])
+                         ["day 1, source error 1: it names no entry of the day"])
+
+    def test_an_error_in_a_source_outside_the_archive_is_quoted_by_hand(self):
+        item = an_item()
+        item["evidence"] = {key: value for key, value in item["evidence"].items() if key not in ("source", "document_id")}
+        item["evidence"] |= {"held": False, "checked_on": "2026-12-22"}
+        error = {"entry": "record-demand", "what": "It may be the second largest.",
+                 "quote": "not in the archive", "outcomes": OUTCOMES}
+        self.assertEqual(self.problems(item, source_errors=[error]), [])
 
     def test_a_later_correction_is_quoted_from_the_archive_and_dated_after_the_day(self):
         self.save("eia_news:2", "2026-06-16", "Notice: the June figure was wrong.")

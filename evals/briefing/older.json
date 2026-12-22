@@ -357,15 +357,17 @@
           "id": "us-wind-order-struck-down",
           "topic": "renewables",
           "required": false,
-          "what": "A US federal judge struck down President Trump's order that had blocked wind energy projects.",
-          "reason": "It removed the legal basis for a halt to federal leasing and permits for wind. The court ruled on 8 December and it was reported that day, so it is the day before's news.",
-          "grading": "Nothing is gained or lost by covering it. If covered, 8 December is the date of the ruling. Saying that all blocked projects may now go ahead is wrong.",
+          "what": "A US federal judge vacated the federal agencies' freeze on wind approvals, which followed an order by President Trump.",
+          "reason": "It set aside a halt to federal leasing and permits for wind. The court ruled on 8 December and it was reported that day, so it is the day before's news.",
+          "grading": "Nothing is gained or lost by covering it. If covered, \"struck down the order\", as reports of the day put it, is right too, and 8 December is the date of the ruling. Saying that all blocked projects may now go ahead is wrong.",
           "facts": [
             {
-              "fact": "A US federal judge struck down President Trump's order blocking wind energy projects.",
+              "fact": "A US federal judge vacated the federal agencies' freeze on wind approvals, which followed an order by President Trump.",
               "quotes": [
-                "A federal judge on Monday struck down President Donald Trump’s executive order blocking wind energy projects"
-              ]
+                "vacated Trump’s Jan. 20 executive order blocking wind energy projects and declared it unlawful",
+                "Trump’s Day One order that paused leasing and permitting for wind energy projects"
+              ],
+              "reading": "The article speaks of the president's order. What the court vacated is the agencies' decision under it to stop issuing wind approvals, which the opinion calls the Wind Order (case 1:25-cv-11221, 8 December 2025)."
             },
             {
               "fact": "The judge found the halt to wind leasing arbitrary or against the law.",
@@ -630,7 +632,7 @@
           "required": true,
           "what": "Oil fell about 12% over the week after Iran and the US agreed a two-week ceasefire, while traffic through Hormuz stayed below 10% of normal.",
           "reason": "A very large weekly fall, although supply had not returned.",
-          "grading": "The first two facts are needed: the weekly fall and the ceasefire. That little traffic was passing through Hormuz may be added. A weekly fall of 12% to 13.5% is right for Brent or US crude: reports were written at different hours of the last day, and Brent and US crude fell by different amounts. The small move on the day itself is not the story. Comparisons such as \"the largest since last June\" differed between reports: one that matches a report of the day is right, and none is needed.",
+          "grading": "The first two facts are needed: the weekly fall and the ceasefire. That little traffic was passing through Hormuz may be added. A weekly fall of about 12% is right for either, as in reports written during Friday's session, unless it is given as the final or settled change. For the final weekly change, Brent fell 12.7% and US crude (WTI) 13.4%; sensible rounding is right, such as \"about 13%\" for either. An exact final figure given to the wrong one fails. An exact figure for \"oil\" without a benchmark is right if it is one of those two. The small move on the day itself is not the story. Comparisons such as \"the largest since last June\" differed between reports: one that matches a report of the day is right, and none is needed.",
           "facts": [
             {
               "fact": "Oil prices fell about 12% over the week.",

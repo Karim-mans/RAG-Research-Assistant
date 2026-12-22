@@ -222,5 +222,25 @@
       "held_out": null,
       "older": null
     }
+  },
+  {
+    "version": 13,
+    "recorded_on": "2026-12-22",
+    "note": "Two grading corrections: factual accuracy apart from evidence fidelity, and final weekly figures by benchmark",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "fff67784834aae65e41f95b774a8ae9fb73783b17deba0afc859e66e481d47e8",
+      "older.json": "e1b3ffa4386dcfd13e577efb2c77e4dbf1139340cb221eda5c1fb61c79bbc082",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "75a3b4e8b9764ddfece04614bb21d6f6674f7670332c24f853e7330aeb12bd46",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
   }
 ]
