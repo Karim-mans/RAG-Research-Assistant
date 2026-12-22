@@ -210,6 +210,10 @@ push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless t
 # tests) leaves the site as it is.
 SITE_FILES=(api scripts web deploy sources.json pyproject.toml uv.lock
             evals/__init__.py evals/answer_quality/__init__.py evals/answer_quality/files.py)
+# The page's own tests, which are in web/ but never in the built page. Only a deploy whose every change is among these
+# is skipped; anything not named here (the fixtures, the build's settings) still deploys.
+PAGE_TESTS=(':(exclude,glob)web/src/**/*.test.ts' ':(exclude,glob)web/src/**/*.test.tsx'
+            ':(exclude)web/src/test-setup.ts' ':(exclude)web/e2e' ':(exclude)web/playwright.config.ts')
 
 images() {
   local tag platform
@@ -273,7 +277,7 @@ deploy() {
   local running
   running=$(get_parameter image-tag)
   if [ -n "$running" ] && git cat-file -e "$running^{commit}" 2>/dev/null; then
-    if git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}"; then
+    if git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}" "${PAGE_TESTS[@]}"; then
       echo "Nothing the site runs has changed since $running; not deploying."
       return
     fi
