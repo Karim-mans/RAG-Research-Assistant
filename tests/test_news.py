@@ -46,7 +46,8 @@ class NewsTest(test_daily_run.DailyRunTest):
         item, = self.news()["new"]
         self.assertEqual(item, {"source_id": "eia_news", "publisher": "EIA · Today in Energy",
                                 "title": "Article 1", "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
-                                "published_on": "2026-12-13", "class": "new", "collected_on": "2026-12-14"})
+                                "published_on": "2026-12-13", "class": "new", "collected_on": "2026-12-14",
+                                "topics": ["gas"], "region": "us"})
         self.night(15)
         self.assertEqual(self.listed(), [])
         self.assertEqual(self.listed("recent"), [("Article 1", "2026-12-13", "new")])
@@ -277,16 +278,15 @@ class NewsTest(test_daily_run.DailyRunTest):
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.listed("recent"), [("Article 2", "2026-12-14", "new"), ("Article 1", "2026-12-13", "new")])
 
-    def test_the_labels_are_off_so_the_file_is_as_it_was_before_there_were_any(self):
-        self.assertIs(news_labels.SHOW_LABELS, False)
+    @patch.object(news_labels, "SHOW_LABELS", False)
+    def test_with_the_labels_switched_off_the_file_is_as_it_was_before_there_were_any(self):
         self.archived(article(date(2026, 11, 2), "1", "Henry Hub prices rose."), 12)
         self.night(13)
         self.assertEqual(set(self.news()), {"format", "built_at", "new", "recent"})
         self.assertEqual(set(self.news()["recent"][0]),
                          {"source_id", "publisher", "title", "url", "published_on", "class", "collected_on"})
 
-    @patch.object(news_labels, "SHOW_LABELS", True)
-    def test_with_the_labels_on_each_item_has_its_topics_and_region(self):
+    def test_a_nights_news_file_carries_labels_and_each_item_its_topics_and_region(self):
         self.night(13)
         self.archived(dated("fed", "Statement", date(2026, 12, 13)), 13)
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Brazil burned more natural gas for electricity.")]
@@ -295,8 +295,7 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.assertEqual([(item["title"], item["topics"], item["region"]) for item in self.news()["new"]],
                          [("Article 1", ["gas", "electricity"], "global"), ("Statement", [], "us")])
 
-    @patch.object(news_labels, "SHOW_LABELS", True)
-    def test_with_the_labels_on_the_recent_items_hold_the_newest_of_all_and_of_each_topic(self):
+    def test_the_recent_items_hold_the_newest_of_all_and_of_each_topic(self):
         for day in range(1, 13):
             self.archived(article(date(2026, 11, day), f"g{day}", "Natural gas prices rose."), 12)
         for day in range(1, 12):
@@ -307,7 +306,6 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.assertEqual(titles, [f"Article g{day}" for day in range(12, 2, -1)]
                          + [f"Article o{day}" for day in range(11, 1, -1)] + ["Article wind"])
 
-    @patch.object(news_labels, "SHOW_LABELS", True)
     def test_the_off_switch_hides_eias_items_from_a_labelled_list_too(self):
         self.archived(article(date(2026, 11, 2), "1", "Natural gas prices rose."), 12)
         self.archived(dated("fed", "Statement", date(2026, 11, 3)), 12)
@@ -317,7 +315,6 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.listed("recent"), [("Statement", "2026-11-03", "collected_late")])
         self.assertEqual((self.news()["withheld"], self.news()["labels"]), (["EIA"], True))
 
-    @patch.object(news_labels, "SHOW_LABELS", True)
     def test_what_is_left_without_eias_items_is_still_the_newest_of_all_and_of_each_topic(self):
         for day in range(1, 13):
             self.archived(article(date(2026, 11, day), f"g{day}", "Natural gas prices rose."), 12)

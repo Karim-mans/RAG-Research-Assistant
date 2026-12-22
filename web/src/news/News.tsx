@@ -12,8 +12,8 @@ type Item = {
   /** Only in a file with `labels`. */
   topics?: string[]; region?: string;
 };
-/** `labels` says that each item has its topics and region (scripts/sources/news_labels.py); without it no page can pick
- * its own. `withheld` names the publishers whose items were left out because a data series was taken off the site. */
+/** `labels` says that each item has its topics and region (scripts/sources/news_labels.py); an older file is
+ * without it, and no page can pick its own. `withheld` names the publishers whose items were left out because a data series was taken off the site. */
 type NewsFile = { built_at: string; new: Item[]; recent: Item[]; labels?: boolean; withheld?: string[] };
 
 const REGIONS: Record<string, string> = { us: "US", uk: "UK", global: "Global" };
@@ -30,7 +30,7 @@ const isLabelled = (item: Item) => Array.isArray(item.topics) && Object.hasOwn(R
 const isReadable = (file: NewsFile) => [file.new, file.recent].every(list =>
   Array.isArray(list) && list.every(isItem) && (!file.labels || list.every(isLabelled)));
 
-/** Home lists every item and a topic page those on its topic. While the file has no labels every page has the same list. */
+/** Home lists every item and a topic page those on its topic. With an older file, without labels, every page has the same list. */
 export function News({ topic }: { topic?: string }) {
   const feed = useFeed<NewsFile>("news.json", "news/1", "new", "built_at");
   // An older publication has no such file, and the list takes no room until it is there.

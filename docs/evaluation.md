@@ -165,7 +165,7 @@ uv run python -m evals.assistant.investigations --archive PATH --case brent-horm
 ## Check the news labels
 
 The [label check](../evals/news_labels/) compares the rules that give news items their topics and region
-(`scripts/sources/news_labels.py`) with labels given by a person. It is free and offline, and only reads the archives. The labels stay off the site until it passes.
+(`scripts/sources/news_labels.py`) with labels given by a person. It is free and offline, and only reads the archives. Neither check so far has passed as measured; the labels are on the site because Karim accepted the corrected rules as v1 ([results](#results-of-the-label-checks)).
 
 ```sh
 uv run python -m evals.news_labels sample --archive PATH --out FOLDER
@@ -190,9 +190,8 @@ It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either 
 A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
 are corrected, then checked on a second sample that leaves the first one out (and, for a third, `--exclude` the second: what that one left out stays out).
 
-The first check (50 items, 2026-12-21) passed on oil, gas and region and failed on electricity and renewables. The fixes
-agreed after it (an item about wind, sun, water or another renewable source is renewables, not electricity; Great British Energy
-is renewables; nuclear fusion and electric or hybrid cars are no topic) are checked on a recheck of 20 fresh items instead of 50:
+The first check (50 items) passed on oil, gas and region and failed on electricity and renewables. The fixes agreed after it
+(an item about wind, sun, water or another renewable source is renewables, not electricity; Great British Energy is renewables; nuclear fusion and electric or hybrid cars are no topic) were checked on a recheck of 20 fresh items instead of 50:
 
 ```sh
 uv run python -m evals.news_labels sample --recheck --archive PATH --out FOLDER_2 --exclude FOLDER
@@ -209,10 +208,31 @@ electricity and renewables are each at least 80% right on both counts, all topic
 the other way round, and at most 1 of 20 regions is wrong. The verdict says that oil, gas and region rest on the first check. A recheck
 of fewer than 20 items can fail but not pass, and `sample --recheck` refuses to run without `--exclude`.
 
-The recheck (20 items, 2026-12-22) failed as well. Both checks failed as measured, and the labels stay off. Karim then decided
-(2026-12-22) that nuclear is electricity only, wind and solar are renewables only, and an item that covers several topics gets
-several labels. So an item about a renewable source is also electricity when it names electricity in its own right: nuclear
+### Results of the label checks
+
+**As measured, both checks failed.**
+
+| Check | Rules | Topic labels given that were right | Right topic labels that were given | Region right |
+|---|---|---|---|---|
+| 50 items, 2026-12-21 | The original rules | 43 of 51 | 43 of 46 | 49 of 50 |
+| 20 items, 2026-12-22 | After the first fixes | 18 of 22 | 18 of 25 | 20 of 20 |
+
+After the recheck Karim settled the definitions (2026-12-22): nuclear is electricity only, wind and solar are renewables only,
+and an item that covers several topics gets several labels. So an item about a renewable source is also electricity when it names electricity in its own right: nuclear
 power, coal-, gas- or oil-fired power, the grid or transmission lines. "British thermal units" is no longer read as Britain.
+
+**Retrospective, not independent accuracy.** These are the same items with today's rules and the definitions settled on 2026-12-22:
+
+| Items | Topic labels given that are right | Right topic labels that are given | Region right |
+|---|---|---|---|
+| The 50 | 46 of 47 | 46 of 46 | 49 of 50 |
+| The 20 | 20 of 22 | 20 of 21 | 20 of 20 |
+
+They do not say how well the rules label new articles: the rules were corrected from the 50, and six of the 20 answers were changed to the
+settled definitions after the result was known.
+
+Karim accepted the rules as v1 on that basis (2026-12-22). They are frozen: they may change only to correct a materially misleading
+label, such as a US story labelled UK. The 90% limits above stay the target for an independent check, on articles nobody has used yet.
 
 ## Run the quality gate
 

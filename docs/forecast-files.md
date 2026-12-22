@@ -202,12 +202,13 @@ There is no separate generation call. The nightly forecasts step records the cou
 beside `documents.json`, from the archive and limited to what the public index holds of official publishers: those with
 `"official": true` in `sources.json`. An independent outlet such as Clean Energy Wire stays in the index, in search and in
 `documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
-(404), and then the pages show no news section. Home and the topic pages show the same list, which says that it covers every
-subject: the items' topics and region are not published yet (see [topics and region](#topics-and-region)).
+(404), and then the pages show no news section. Home lists every item and a topic page its own, by the
+labels each item carries (see [topics and region](#topics-and-region)).
 
-`{"format": "news/1", "built_at", "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
-`published_on` (the publisher's own date, never null), `class` and `collected_on` (UTC day the archive first held it, or the
-revised text). `new` is this night's news; `recent` the ten most recent other items, which the pages show when `new` is empty.
+`{"format": "news/1", "built_at", "labels": true, "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
+`published_on` (the publisher's own date, never null), `class`, `collected_on` (UTC day the archive first held it, or the
+revised text), `topics` and `region`. `new` is this night's news; `recent` the most recent other items, which a page shows when
+`new` has none for it.
 
 | `class` | Meaning |
 |---|---|
@@ -251,16 +252,16 @@ the rules do not use them.
 - **Region** is that of the place named first, in the title or else in the opening words; another country, several or the world
   is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.
 
-**They are off.** `SHOW_LABELS` in that module stays `False` until the rules have passed a check against items labelled by hand
-([how](evaluation.md#check-the-news-labels)): the first 50 passed on oil, gas and region, and the rules for electricity and
-renewables were corrected and wait for a recheck of 20. While it is off, `news.json` and every page are as described above. Once on, from the next
-nightly run:
+The rules are frozen at v1 since 2026-12-22, when Karim accepted them although both checks by hand had failed as measured
+([results](evaluation.md#results-of-the-label-checks)). In the file, from
+the first nightly run with the labels on, and on the pages:
 
-- the file has `"labels": true`, and every item has `topics` and `region`. The format stays `news/1`, and the pages still read a
-  file without them, such as a bundle rolled back to;
+- the file has `"labels": true`, and every item has `topics` and `region`;
 - each item shows US, UK or Global. Home lists every item and a topic page its own, and each says which;
 - `recent` holds the ten newest other items and the ten newest of each topic, newest first, and the same again among the
-  publishers besides EIA. Home and each topic page show their first ten.
+  publishers besides EIA. Home and each topic page show their first ten;
+- a file without `labels`, such as one in a bundle rolled back to, is still `news/1`: every page then shows the same plain list, which
+  says that it covers every subject. `SHOW_LABELS = False` in the module makes the next nightly run write such a file.
 
 The off switch for a data series leaves EIA's items out of a labelled file in the same way, and what is left is still the newest of
 the other publishers.
