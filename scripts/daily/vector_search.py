@@ -105,7 +105,7 @@ def _missed(index, ids):
     if not ids:
         return []
     missed = []
-    with closing(chromadb.PersistentClient(path=str(readable(index.chroma_dir)))) as client:
+    with closing(chromadb.PersistentClient(path=str(readable(index.chroma_dir, index.collection)))) as client:
         collection = client.get_collection(index.collection)
         for batch in batched(sorted(ids), 128):
             rows = collection.get(ids=list(batch), include=["embeddings"])

@@ -217,7 +217,7 @@ def describe(index, version):
         model_count = model.scores["num_docs"] if model is not None else 0
     vectors = _stored_contents(index)
     # The client is closed afterwards, so the vector index it loaded is not still held when the next one is read.
-    with closing(chromadb.PersistentClient(path=str(chroma_store.readable(index.chroma_dir)))) as client:
+    with closing(chromadb.PersistentClient(path=str(chroma_store.readable(index.chroma_dir, index.collection)))) as client:
         collection = client.get_collection(index.collection)
         if vectors is None:
             vectors = _collection_contents(collection)
@@ -240,7 +240,7 @@ DIAGNOSTIC_RESULTS = 100  # how many neighbours a failed vector check looks thro
 
 def check_vector_index(index):
     """Run describe's vector check alone, without comparing the index's parts."""
-    with closing(chromadb.PersistentClient(path=str(chroma_store.readable(index.chroma_dir)))) as client:
+    with closing(chromadb.PersistentClient(path=str(chroma_store.readable(index.chroma_dir, index.collection)))) as client:
         collection = client.get_collection(index.collection)
         _check_vectors(collection, collection.get(include=[])["ids"])
 

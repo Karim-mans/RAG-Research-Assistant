@@ -49,7 +49,7 @@ def local_collection(index=None):
     """Open an index's Chroma collection (the full index's by default), without letting Chroma write to it
     (chroma_store.readable): the served index is a checked bundle."""
     index = index or FULL
-    chroma = chromadb.PersistentClient(path=str(readable(index.chroma)))
+    chroma = chromadb.PersistentClient(path=str(readable(index.chroma, index.collection)))
     return chroma.get_collection(index.collection, embedding_function=article_embedder())
 
 

@@ -31,11 +31,11 @@ from scripts.rag_assistant.research_agent import runner
 DIMENSION = 16
 
 
-def store(path, count, threshold=None):
-    """A store with one collection of `count` vectors; Chroma flushes them to its vector files every 1,000 writes."""
+def store(path, count, threshold=None, name="passages"):
+    """A store with a collection of `count` vectors; Chroma flushes them to its vector files every 1,000 writes."""
     hnsw = {"space": "cosine"} | ({"sync_threshold": threshold, "batch_size": threshold} if threshold else {})
     with closing(chromadb.PersistentClient(path=str(path))) as client:
-        collection = client.create_collection("passages", configuration={"hnsw": hnsw})
+        collection = client.create_collection(name, configuration={"hnsw": hnsw})
         vectors = np.random.default_rng(0).random((count, DIMENSION)).astype(np.float32)
         for start in range(0, count, 500):
             stop = min(count, start + 500)
@@ -58,9 +58,17 @@ def tables(path):
                 for name in names if name != "acquire_write"}
 
 
-def read(path):
+def read(path, name="passages"):
     with closing(chromadb.PersistentClient(path=str(path))) as client:
-        client.get_collection("passages").count()
+        client.get_collection(name).count()
+
+
+def segment_of(path, name):
+    """The folder of a collection's vector index."""
+    with closing(sqlite3.connect(Path(path) / chroma_store.DATABASE)) as db:
+        (segment,) = db.execute("SELECT s.id FROM segments s JOIN collections c ON c.id = s.collection "
+                                "WHERE s.type = ? AND c.name = ?", (chroma_store.VECTOR_SEGMENT, name)).fetchone()
+    return Path(path) / segment
 
 
 class ChromaRewritesTests(unittest.TestCase):
@@ -75,16 +83,59 @@ class ChromaRewritesTests(unittest.TestCase):
     def test_only_a_store_with_unflushed_vectors_is_found_to_rewrite_on_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertTrue(chroma_store.rewrites_on_read(store(root / "small", 150)))
-            self.assertFalse(chroma_store.rewrites_on_read(store(root / "flushed", 1000)))
-            self.assertFalse(chroma_store.rewrites_on_read(store(root / "flushed-and-logged", 1400)))
-            self.assertFalse(chroma_store.rewrites_on_read(store(root / "flushed-early", 150, threshold=2)))
+            self.assertTrue(chroma_store.rewrites_on_read(store(root / "small", 150), "passages"))
+            self.assertFalse(chroma_store.rewrites_on_read(store(root / "flushed", 1000), "passages"))
+            self.assertFalse(chroma_store.rewrites_on_read(store(root / "flushed-and-logged", 1400), "passages"))
+            self.assertFalse(chroma_store.rewrites_on_read(store(root / "flushed-early", 150, threshold=2), "passages"))
             with closing(chromadb.PersistentClient(path=str(root / "empty"))) as client:
                 client.create_collection("passages")
-            self.assertFalse(chroma_store.rewrites_on_read(root / "empty"))
+            self.assertFalse(chroma_store.rewrites_on_read(root / "empty", "passages"))
             (root / "broken").mkdir()
             (root / "broken" / chroma_store.DATABASE).write_bytes(b"not a database")
-            self.assertTrue(chroma_store.rewrites_on_read(root / "broken"))  # unsure: read a copy
+            self.assertTrue(chroma_store.rewrites_on_read(root / "broken", "passages"))  # unsure: read a copy
+            self.assertFalse(chroma_store.rewrites_on_read(root / "small", "absent"))  # Chroma refuses to open it
+
+    def test_a_flushed_collection_beside_a_small_one_is_read_in_place_and_leaves_the_small_one_alone(self):
+        # As the Mac's full store, which holds an old collection of 13 vectors that were never flushed.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = store(Path(tmp) / "mixed", 1400)
+            store(path, 13, name="old-v1")
+            small = segment_of(path, "old-v1")
+            files, held = vector_files(path), tables(path)
+            self.assertFalse(chroma_store.rewrites_on_read(path, "passages"))
+            self.assertTrue(chroma_store.rewrites_on_read(path, "old-v1"))
+            with mock.patch.object(chroma_store.shutil, "copytree") as copytree, \
+                    mock.patch.object(chroma_store.shutil, "copy2") as copy2:
+                opened = chroma_store.readable(path, "passages")
+            self.assertEqual(opened, path)
+            copytree.assert_not_called()
+            copy2.assert_not_called()
+            read(opened)  # in place
+            self.assertEqual({key: value for key, value in vector_files(path).items()
+                              if key.startswith(small.name)},
+                             {key: value for key, value in files.items() if key.startswith(small.name)})
+            self.assertEqual(tables(path), held)
+
+    def test_a_small_collections_copy_holds_the_database_and_its_own_vector_files_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = store(Path(tmp) / "mixed", 1400)
+            store(path, 13, name="old-v1")
+            files = vector_files(path)
+            opened = chroma_store.readable(path, "old-v1")
+            self.assertNotEqual(opened, path)
+            self.assertEqual(sorted(folder.name for folder in opened.iterdir() if folder.is_dir()),
+                             [segment_of(path, "old-v1").name])
+            read(opened, "old-v1")
+            self.assertEqual(vector_files(path), files)
+
+    def test_a_copy_larger_than_the_limit_is_refused_clearly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = store(Path(tmp) / "small", 150)
+            files = vector_files(path)
+            with mock.patch.object(chroma_store, "COPY_LIMIT", 1024), \
+                    self.assertRaisesRegex(chroma_store.CopyTooLarge, "more than the 1,024 allowed"):
+                chroma_store.readable(path, "passages")
+            self.assertEqual(vector_files(path), files)
 
     def test_reading_through_readable_leaves_any_store_as_it_was(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -92,11 +143,11 @@ class ChromaRewritesTests(unittest.TestCase):
                 with self.subTest(name):
                     path = store(Path(tmp) / name, count)
                     files, held = vector_files(path), tables(path)
-                    opened = chroma_store.readable(path)
+                    opened = chroma_store.readable(path, "passages")
                     self.assertEqual(opened == path, name == "flushed")  # only a small store is copied
                     read(opened)
                     self.assertEqual((vector_files(path), tables(path)), (files, held))
-                    self.assertEqual(chroma_store.readable(path), opened)  # one copy per state of the store
+                    self.assertEqual(chroma_store.readable(path, "passages"), opened)  # one copy per state of the store
 
 
 class StagingTests(unittest.TestCase):
@@ -141,7 +192,7 @@ class ServedBundleTests(unittest.TestCase):
 
             bundle.verify(served.archive.parent, manifest)  # as activate and the switch do
             bundle.check_vector_index(served)  # as the check step does
-            ids = chromadb.PersistentClient(path=str(chroma_store.readable(served.chroma_dir))).get_collection(
+            ids = chromadb.PersistentClient(path=str(chroma_store.readable(served.chroma_dir, served.collection))).get_collection(
                 served.collection).get(include=[])["ids"]
             vector_search._missed(served, ids)  # as the check step searches the served bundle
             self.assertEqual((vector_files(served.chroma_dir), tables(served.chroma_dir)), (files, held))
