@@ -8,9 +8,10 @@ the page has progress to show. Feedback is investigated by a fake investigator w
 One cited answer is on the shared list from the start. Runs and events go to a temporary folder, removed on exit.
 The Forecast Explorer's files are the frontend fixtures (web/src/forecast/fixtures), served at /api/forecasts/. The
 nightly step that prepares explanations has run on them with the same fake, so the first five cards open a saved one.
-A second bundle, "next", is installed beside them, and POST /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to
-the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a
-switch leaves the status file that the pages read for each section's state; a rollback leaves it as it is.
+A second bundle, "next", is installed beside them, with a labelled news list (web/e2e/news.spec.ts). POST
+/api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to the open pages what a nightly run, a rollback
+and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a switch leaves the status file that the pages
+read for each section's state; a rollback leaves it as it is.
 /api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts), and /api/fake/headlines/off/<ID> an
 outlet of the headline strip, which holds the headlines of tests/fixtures/headlines (web/e2e/headlines.spec.ts).
 No briefing is published at the start, and publishing is off. POST /api/fake/briefings/publishing/on turns it on and
@@ -50,11 +51,12 @@ from scripts.daily.explanations import prepare_explanations
 from scripts.daily.run import DAILY_SOURCES, timestamp
 from scripts.daily.sections import SECTIONS, write_status
 from scripts.deploy import bundle, fixture
-from scripts.deploy.publish import DATES, FORECASTS, pointed, publish
+from scripts.deploy.publish import DATES, FORECASTS, NEWS, pointed, publish
 from scripts.headlines import strip
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.utils.question_checks import CLARIFYING_QUESTIONS, OUT_OF_SCOPE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+from scripts.sources.news_labels import labels
 from scripts.sources.permissions import switch as switch_series
 from tests.forecast_fixtures import fixture_archive
 from tests.test_api import cited_run, retry_run, with_steps
@@ -95,6 +97,21 @@ def investigate(run_id, reason, *args, **kwargs):
                      retry_hint="Search EIA news for the March storage report.")
 
 
+def labelled_news():
+    """An invented news list as a nightly run writes it, labelled by the site's own rules. The fixture bundle's list has
+    no labels, like that of a bundle from before there were any."""
+    def item(source, publisher, title, day):
+        return {"source_id": source, "publisher": publisher, "title": title, "url": f"https://example.org/{source}/{day}",
+                "published_on": day, "class": "new", "collected_on": "2026-05-08", **labels(source, title, "")}
+    eia = partial(item, "eia_news", "EIA · Today in Energy")
+    return {"format": "news/1", "built_at": "2026-05-08T03:30:00Z", "labels": True, "new": [
+        eia("U.S. natural gas storage ended winter above average", "2026-05-07"),
+        eia("Nuclear and hydropower output rose in China", "2026-05-06"),
+        item("desnz", "Department for Energy Security and Net Zero", "Offshore wind farm approved", "2026-05-05"),
+        item("ons", "Office for National Statistics", "Consumer price inflation, UK: March 2026", "2026-04-22"),
+    ], "recent": [eia("Crude oil exports set a record", "2026-04-02")]}
+
+
 def install_next(bundles):
     """Install, beside the fixture bundle, one whose files all say that they belong to the next publication."""
     directory = bundles / "bundles" / "next"
@@ -103,6 +120,7 @@ def install_next(bundles):
         text = re.sub(r'("(?:label|headline)": ?"[^"]+)"', r'\1, next publication"', path.read_text())
         text = text.replace('"collected_on": "2026-04-08"', '"collected_on": "2026-05-08"')
         path.write_text(text.replace("2026-04-08", "2026-05-08") if path.name == DATES else text)
+    (directory / FORECASTS / NEWS).write_text(json.dumps(labelled_news()))
     manifest = directory / "manifest.json"
     manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "version": "next"}))
 

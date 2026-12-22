@@ -18,9 +18,10 @@ import json
 import os
 from pathlib import Path
 
-from scripts.daily.news import UNLISTED
+from scripts.daily.news import listed_publishers
 from scripts.deploy.publish import DATES, NEWS, STATUS
 from scripts.forecasts.file_format import dump
+from scripts.sources.registry import REGISTRY
 
 
 def _read(path):
@@ -72,8 +73,8 @@ SECTIONS = {
     "forecast_changes": Section(_forecast_changes, lambda names: names & {"eia_steo"}, ("cards.json", "built_at")),
     # Every source saves documents but EIA's data API, which gives the Explorer its latest observations.
     "new_documents": Section(_new_documents, lambda names: names - {"eia_api"}, ("documents.json", "collected_on")),
-    # Publishers with no dates of their own never reach the list, so they say nothing about it.
-    "news": Section(_news, lambda names: names - UNLISTED, (NEWS, "built_at")),
+    # Publishers with no dates of their own and outlets never reach the list, so they say nothing about it.
+    "news": Section(_news, lambda names: names & listed_publishers(REGISTRY), (NEWS, "built_at")),
     # Published briefings live beside the bundles, so no bundle has them and no rollback moves them
     # (scripts/briefing/published.py): the run says whether tonight's was published, quiet or failed, and the page
     # shows the briefing's own day. Every source can bring something new to it.

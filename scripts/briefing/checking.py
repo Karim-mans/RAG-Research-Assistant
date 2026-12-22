@@ -6,6 +6,9 @@ Each item is checked in two steps, code first:
 1. Code. Every number, unit, date, weekday, place and name in a sentence must appear in the claims (statement and the
    titles of what they quote) or figures it names, as the writer received them. Numbers and names are matched as the
    quote check matches them (citations.comparable and contains: whole words and numbers, whatever the typography).
+   A sentence resting on an outlet's reporting also names the outlet, says when that is a roundup, names who first reported
+   what is second-hand, and takes no number from it that an official claim or figure of the item states
+   (outlets.problems).
    A sentence that fails fails its item, and the item goes to repair without a model call.
 2. The model. One call per item gives a verdict per sentence on what code cannot see: direction (slower growth is not
    a fall), a forecast written as past or the past as a forecast, a stated cause, scope, and a doubt left out. Code
@@ -50,6 +53,7 @@ from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.utils.citations import comparable, contains
 from scripts.sources.publishers import FIGURE_PUBLISHERS
 
+from . import outlets
 from .money import cap_reached_inside
 from .screening import AS_DATA, answered_list, for_model, model_input
 from .writing import sentence_problem
@@ -77,8 +81,9 @@ one entry per sentence. {AS_DATA}"""
 REPAIR_INSTRUCTIONS = f"""You repair one item of tonight's energy briefing. The input JSON gives its sentences, the
 claims and figures they may rest on, and why the item failed its check. Rewrite the item so that every sentence says
 only what the claims and figures it names say: the same direction, a forecast called a forecast, no cause they do not
-state, the same scope, and every doubt they state. Leave out what they cannot support. Each sentence names the ids of
-the claims and figures it rests on, from the input only.
+state, the same scope, and every doubt they state. Leave out what they cannot support. A sentence resting only on
+claims with "reported_by" names that outlet, says "roundup" if their "reporting" is "roundup", and, if it is "roundup" or
+"relayed", names who in "credits" reported it first. Each sentence names the ids of the claims and figures it rests on, from the input only.
 
 Answer with JSON only: {{"sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}. {AS_DATA}"""
 
@@ -203,6 +208,9 @@ def support_text(rests_on, given, sources=None):
             # who published it, so without its publisher "EIA raised its forecast" fails against EIA's own figures.
             publisher = FIGURE_PUBLISHERS.get((sources or {}).get(each))
             parts.append(given[each]["text"] + (f" ({publisher})" if publisher else ""))
+    # An outlet's name is not in its claims, nor whose report it passes on, and the sentence has to give them.
+    parts += dict.fromkeys(given[each]["reported_by"] for each in rests_on if given[each].get("reported_by"))
+    parts += dict.fromkeys(name for each in rests_on for name in given[each].get("credits", ()))
     return plain(" \n ".join(parts))
 
 
@@ -487,7 +495,8 @@ def checked_version(label, sentences, given, sources, check_call, versions):
     shown = [{"text": s["text"], "rests_on": s["rests_on"],
               "claims": {each: given[each]["statement"] for each in s["rests_on"] if is_claim(given[each])},
               "figures": {each: given[each]["text"] for each in s["rests_on"] if not is_claim(given[each])},
-              "code": code_problems(s["text"], support_text(s["rests_on"], given, sources))} for s in sentences]
+              "code": code_problems(s["text"], support_text(s["rests_on"], given, sources))
+              + outlets.problems(s["text"], s["rests_on"], given)} for s in sentences]
     version = {"version": label, "sentences": shown, "passed": False}
     versions.append(version)
     if any(s["code"] for s in shown):

@@ -24,7 +24,11 @@ export type Item = {
 export type Change = { version: number; at: string; change: "corrected" | "withdrawn" | "restored"; note?: string;
   reason?: string; from_version?: number };
 /** The snapshot a quote was read from, as the archive kept it when the briefing was published. */
-export type DocumentCopy = { publisher: string; title: string | null; url: string; published_on: string | null };
+export type DocumentCopy = {
+  publisher: string; title: string | null; url: string; published_on: string | null;
+  /** Only a news outlet's document: its own report, its account of others' (relayed) or a roundup of them, who it credits, and what its licence asks to be shown. */
+  reporting?: "original" | "relayed" | "roundup"; credits?: string[]; byline?: string | null; licence?: string; licence_url?: string;
+};
 export type Briefing = {
   format: "briefing/1"; date: string; cutoff: string; published_at: string; version: number;
   items: Item[]; documents: Record<string, DocumentCopy>; history: Change[];
