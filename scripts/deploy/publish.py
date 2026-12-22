@@ -70,7 +70,7 @@ def publish(root, public, *, registry=REGISTRY):
     forecasts = Path(public) / FORECASTS
     with publish_lock(root):
         # First, so publishing switched off takes the briefings down even if the forecast files then fail to copy.
-        briefings.write_public(root, public)
+        briefings.write_public(root, public, registry)
         source = bundle.served(root).archive.parent  # read here, like the decisions: both can change while this waits
         allowed = permissions(root, registry)
         outlook = "eia_steo" in public_publishers(registry)

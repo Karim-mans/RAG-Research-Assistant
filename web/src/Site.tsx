@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { App } from "./App";
 import { BriefingPage, BriefingsPage } from "./briefing/BriefingPage";
-import { briefingDay } from "./briefing/briefing";
+import { briefingAddress } from "./briefing/briefing";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
 import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
@@ -65,8 +65,8 @@ function pageFor(path: string): ReactNode {
   if (path === "/prototype/chart") return <ChartPrototypePage />;
   // Published briefings and their list, reached from Home and the topic pages; in no tab.
   if (path === "/briefings") return <BriefingsPage />;
-  const day = briefingDay(path);
-  if (day) return <BriefingPage day={day} />;
+  const address = briefingAddress(path);
+  if (address) return <BriefingPage day={address.day} version={address.version} />;
   const shared = sharedAnswerId(path);
   if (shared) return <SharedAnswerPage id={shared} />;
   return <NotFoundPage />;

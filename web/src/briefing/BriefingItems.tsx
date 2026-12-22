@@ -33,6 +33,13 @@ function BriefingItem({ briefing, item, open, leave, followUp }: {
   briefing: Briefing; item: Item; open: boolean; leave?: (path: string) => void; followUp: boolean;
 }) {
   const labels = [...item.topics.map(topicName), REGIONS[item.region] ?? item.region].join(" · ");
+  // Switched off: the notice in the item's place, with nothing to quote or follow up (scripts/briefing/published.py).
+  if (item.withheld) return (
+    <article aria-label={`${labels}: not shown at present`}>
+      <p className="stamp">{labels}{item.day && ` · ${dayName(item.day)}`}</p>
+      <p className="briefing-notice">{item.withheld}</p>
+    </article>
+  );
   const { citations, figures } = sourcesOf(item);
   return (
     <article aria-label={`${labels}: ${item.sentences[0]?.text ?? ""}`}>

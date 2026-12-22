@@ -60,7 +60,7 @@ def trial(draft, listing, *, root, archive, mark):
     briefing = None
     if draft.get("items"):
         briefing = published.briefing_of(draft, listing, archive, published_at=None)
-    shown = root and published._read(Path(root) / published.STORE / f"{draft['day']}.json")
+    shown = root and published.read(Path(root) / published.STORE / f"{draft['day']}.json")
     picking = draft.get("picking") or {}
     return {"night": draft["version"], "day": draft["day"], "state": draft.get("state"),
             "failed_in": draft.get("failed_in") or draft.get("capped_in"), "error": draft.get("error") or draft.get("capped"),
@@ -80,12 +80,12 @@ def trials(store, *, root, archive):
 
 
 def one_trial(store, name, *, root, archive):
-    draft = published._read(store / DRAFTS / f"{name}.json")
+    draft = published.read(store / DRAFTS / f"{name}.json")
     try:
         if not draft or draft.get("version") != name or not draft.get("day"):
             raise ValueError("not a night's draft")
-        listing = published._read(store / NIGHTS / f"{name}.json") or {}
-        return trial(draft, listing, root=root, archive=archive, mark=published._read(store / MARKS / f"{name}.json"))
+        listing = published.read(store / NIGHTS / f"{name}.json") or {}
+        return trial(draft, listing, root=root, archive=archive, mark=published.read(store / MARKS / f"{name}.json"))
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         logger.warning("Briefing trial %s could not be read: %r", name, error)
         return unreadable(name, draft, error)
@@ -114,5 +114,5 @@ def mark(store, night, *, good, reason, now=None):
         raise ValueError(f"Give a reason, at most {REASON_LENGTH} characters.")
     saved = {"good": good, "reason": reason.strip(),
              "marked_at": now or datetime.now(UTC).isoformat(timespec="seconds")}
-    published._write(Path(store) / MARKS / f"{night}.json", saved)
+    published.write(Path(store) / MARKS / f"{night}.json", saved)
     return saved

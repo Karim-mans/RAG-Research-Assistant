@@ -5,11 +5,13 @@ its runs and feedback, and the files a restore replaces are kept aside. The same
 
 from contextlib import closing
 import fcntl
+import io
 import os
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -116,6 +118,8 @@ class BackupTests(unittest.TestCase):
         briefings = runs.parent / "index" / "briefings"
         briefings.mkdir(parents=True)
         (briefings / "2026-12-14.json").write_text('{"date": "2026-12-14"}')
+        (briefings / "history").mkdir()  # a corrected briefing's earlier versions (scripts/briefing/corrections.py)
+        (briefings / "history" / "2026-12-14.v1.json").write_text('{"version": 1}')
         self.run_script("backup.sh", data=runs.parent)
 
         fresh = self.disk("new")
@@ -124,8 +128,73 @@ class BackupTests(unittest.TestCase):
         self.run_script("restore.sh", day, data=fresh.parent)
         restored = fresh.parent / "index" / "briefings"
         self.assertEqual((restored / "2026-12-14.json").read_text(), '{"date": "2026-12-14"}')
+        self.assertEqual((restored / "history" / "2026-12-14.v1.json").read_text(), '{"version": 1}')
         (aside,) = (fresh.parent / "index").glob("briefings-replaced-*")
         self.assertEqual((aside / "2026-12-20.json").read_text(), "newer")
+
+    def store(self, data):
+        sqlite3.connect(data / "runs" / "runs.sqlite3").execute("CREATE TABLE runs (x)").connection.commit()
+
+    def test_the_private_briefing_store_is_backed_up_apart_and_restored_only_beside_the_archive(self):
+        old = self.disk("old").parent
+        self.store(old)
+        trials = old / "archive" / "briefings"  # Paths.briefings: beside the archive, /srv/rag/archive in the container
+        for name in ("drafts", "nights", "runs", "spend", "marks"):
+            (trials / name).mkdir(parents=True)
+            (trials / name / "daily-20261214T033000Z.json").write_text(f'{{"{name}": "PRIVATE"}}')
+        self.run_script("backup.sh", data=old)
+        (day,) = [p.name for p in (self.fake / "bucket" / "backups").iterdir()]
+        self.assertEqual(sorted(p.name for p in (self.fake / "bucket" / "backups" / day).iterdir()),
+                         ["briefing-trials.tar.gz", "runs.tar.gz"])
+
+        fresh = self.disk("new").parent
+        (fresh / "archive" / "briefings" / "drafts").mkdir(parents=True)
+        (fresh / "archive" / "briefings" / "drafts" / "newer.json").write_text("newer")
+        self.run_script("restore.sh", day, data=fresh)
+        restored = fresh / "archive" / "briefings"
+        self.assertEqual((restored / "marks" / "daily-20261214T033000Z.json").read_text(), '{"marks": "PRIVATE"}')
+        (aside,) = (fresh / "archive").glob("briefings-replaced-*")
+        self.assertEqual((aside / "drafts" / "newer.json").read_text(), "newer")
+        # Never where anything is served or published from.
+        self.assertFalse((fresh / "index").exists())
+        self.assertFalse([path for path in fresh.rglob("*") if path.is_file() and b"PRIVATE" in path.read_bytes()
+                          and restored not in path.parents and aside not in path.parents])
+
+    def test_a_crafted_briefing_archive_is_refused_before_anything_changes(self):
+        data = self.disk("data").parent
+        self.store(data)
+        self.run_script("backup.sh", data=data)
+        (day,) = [p.name for p in (self.fake / "bucket" / "backups").iterdir()]
+        (data / "runs" / "runs.sqlite3").write_text("live")
+        outside = self.root / "outside"
+        cases = {"parent": lambda tar, info: (setattr(info, "name", "../../index/briefings/2026-12-14.json"), info),
+                 "absolute": lambda tar, info: (setattr(info, "name", f"{data}/public/drafts.json"), info),
+                 "symlink": lambda tar, info: (setattr(info, "type", tarfile.SYMTYPE),
+                                               setattr(info, "linkname", str(outside)), info),
+                 "device": lambda tar, info: (setattr(info, "type", tarfile.CHRTYPE), info)}
+        for archive in ("briefing-trials.tar.gz", "briefings.tar.gz"):
+            for case, change in cases.items():
+                with self.subTest(archive=archive, case=case):
+                    self.craft(self.fake / "bucket" / "backups" / day / archive, change)
+                    result = self.run_script("restore.sh", day, data=data, check=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("refused", result.stderr)
+                    self.assertEqual((data / "runs" / "runs.sqlite3").read_text(), "live")
+                    self.assertEqual(sorted(p.name for p in data.iterdir()), ["runs"])
+                    self.assertFalse(outside.exists())
+                    self.assertFalse([line for line in self.log() if line.startswith(("docker", "systemctl"))])
+            (self.fake / "bucket" / "backups" / day / archive).unlink()
+
+    @staticmethod
+    def craft(path, change):
+        """A tar.gz holding one ordinary member and one changed by `change(tar, info)`."""
+        with tarfile.open(path, "w:gz") as tar:
+            for name, body in (("drafts/daily-20261214T033000Z.json", b"{}"), ("drafts/evil.json", b"EVIL")):
+                info = tarfile.TarInfo(name)
+                info.size = len(body)
+                if name.endswith("evil.json"):
+                    info = change(tar, info)[-1]
+                tar.addfile(info, io.BytesIO(body) if info.isfile() else None)
 
     def test_a_backup_without_a_run_store_changes_nothing_on_restore(self):
         (self.fake / "bucket" / "backups" / "2026-01-01").mkdir(parents=True)

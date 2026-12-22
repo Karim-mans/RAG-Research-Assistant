@@ -4,7 +4,9 @@ folder and the API hand out, with publishing on and off.
 The nights are real daily runs with fake collectors and the fake briefing models of tests/test_briefing_night.py, run
 in their own process as on the server. The pages themselves are tested in web/src/briefing."""
 
+from contextlib import redirect_stdout
 from datetime import date
+import io
 import json
 from pathlib import Path
 import shutil
@@ -18,6 +20,7 @@ from fastapi.testclient import TestClient
 from api.forecasts import PublishedFiles, mount_forecasts
 from scripts.briefing import published, publishing
 from scripts.deploy import bundle
+from scripts.deploy.cli import main
 from scripts.deploy.publish import publish
 from scripts.ingestion.storage import prepare_database
 from tests import test_daily_run
@@ -102,7 +105,8 @@ class PublishedNightsTest(Nights):
         self.switch_publishing(True)
         store = self.paths.bundle_root / published.STORE
         store.mkdir()
-        broken = {"format": published.FORMAT, "published_at": "2026-12-11T03:40:00Z", "documents": {}}
+        broken = {"format": published.FORMAT, "published_at": "2026-12-11T03:40:00Z", "documents": {}, "version": 1,
+                  "history": []}
         (store / "2026-12-10.json").write_text(json.dumps({**broken, "date": "2026-12-10"}))  # no items
         (store / "2026-12-11.json").write_text(json.dumps({**broken, "date": "2026-12-11", "items": [{"id": "item-1"}]}))
         reported = [{"file": "2026-12-10.json", "problem": "it has no list of items"},
@@ -123,6 +127,52 @@ class PublishedNightsTest(Nights):
         client = test_daily_run.DailyRunTest.api(self, "pw")
         shown = client.get("/api/dashboard", headers={"X-Dashboard-Password": "pw"}).json()["briefings"]
         self.assertEqual(shown["skipped"], reported)
+
+    def correct(self, text, note):
+        shown = json.loads(self.command("show", DAY))
+        shown["items"][0]["sentences"][0]["text"] = text
+        path = self.paths.archive.parent / "corrected.json"
+        path.write_text(json.dumps(shown))
+        return self.command("correct", DAY, "--file", str(path), "--note", note)
+
+    def command(self, *arguments):
+        said = io.StringIO()
+        with redirect_stdout(said):
+            main(["briefings", *arguments, "--root", str(self.paths.bundle_root), "--public", str(self.paths.public)])
+        return said.getvalue()
+
+    def test_a_correction_survives_a_rollback_and_a_restart_and_a_publishers_revision_is_a_new_item_not_ours(self):
+        self.night(13)
+        self.switch_publishing(True)
+        self.run_night(fake_models)
+        self.correct("Henry Hub prices rose, by our corrected count.", "The rise was smaller.")
+        corrected = self.public(f"{DAY}.json")
+        self.assertEqual(corrected["version"], 2)
+        # The publisher revises the article the briefing rested on: the next night lists it as revised, and its
+        # briefing has an item about it, while the day already published keeps only our own correction.
+        self.collectors.articles = []
+        self.archived(article(date(2026, 12, 13), "14", "Henry Hub prices rose by more than reported."), 14, hour=15)
+        record = self.night(15, briefing_models=fake_models)
+        listing = json.loads((self.paths.briefings / "nights" / f"{record['version']}.json").read_text())
+        self.assertEqual([entry["class"] for entry in listing["documents"]], ["revised"])
+        self.assertEqual(test_daily_run.step(record, "briefing")["detail"]["published"],
+                         {"published": "2026-12-15", "items": 1})
+        revision = self.public("2026-12-15.json")
+        self.assertEqual((revision["version"], revision["history"], len(revision["items"])), (1, [], 1))
+        cited, = {citation["document"] for claim in revision["items"][0]["claims"].values()
+                  for citation in claim["citations"]}
+        self.assertEqual(revision["documents"][cited]["url"], "https://www.eia.gov/todayinenergy/detail.php?id=14")
+        self.assertEqual(self.public(f"{DAY}.json"), corrected)
+        self.assertEqual([change["change"] for change in corrected["history"]], ["corrected"])
+        # A rollback, and a start, which publishes again from the store, leave the correction and its history as they are.
+        bundle.rollback(self.paths.bundle_root)
+        publish(self.paths.bundle_root, self.paths.public)
+        self.assertEqual(self.public(f"{DAY}.json"), corrected)
+        self.assertEqual(self.public(f"{DAY}.v1.json")["items"][0]["sentences"][0]["text"], SENTENCE)
+        shutil.rmtree(self.paths.public / "briefings")
+        publish(self.paths.bundle_root, self.paths.public)
+        self.assertEqual(self.public(f"{DAY}.json"), corrected)
+        self.assertEqual([entry["date"] for entry in self.public("index.json")["briefings"]], ["2026-12-15", DAY])
 
     def test_with_publishing_off_a_drafted_night_leaves_nothing_public_not_even_after_it_is_turned_on(self):
         self.night(13)
@@ -230,7 +280,8 @@ class PublishNightTest(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in (self.public / "briefings").iterdir()),
                          [f"{DAY}.json", "index.json"])
         self.assertEqual(json.loads((self.public / "briefings" / "index.json").read_text())["briefings"],
-                         [{"date": DAY, "published_at": "now", "items": 1, "topics": ["gas"]}])
+                         [{"date": DAY, "published_at": "now", "items": 1, "topics": ["gas"], "version": 1,
+                           "corrected": False, "withdrawn": False}])
 
 
 if __name__ == "__main__":
