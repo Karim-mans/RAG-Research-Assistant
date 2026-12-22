@@ -189,7 +189,7 @@ deploy/aws/site.sh briefings withdraw 2026-12-14 --reason "It rested on a misrea
 deploy/aws/site.sh briefings restore 2026-12-14 --version 1
 ```
 
-`show` prints the briefing as the store keeps it (`--version N` an earlier one; the server's run output wraps it, so keep only the JSON). `correct` sends the file through the bucket into `archive/briefings/corrections/` on the server, where it stays as the record of what was sent, and makes it the next version: the page shows the note with its day and links to every earlier version (`/briefings/DAY/vN`). `withdraw` keeps the address and shows only the reason, and the list marks the day withdrawn; `restore` makes the chosen version current again, as a new version. Every version is kept in `index/briefings/history/`, which the daily backup includes. A publisher's own revision of a document is not a correction: the next night lists the revised document and may write a new item about it, in that night's briefing.
+`show` prints the briefing as the store keeps it (`--version N` an earlier one; the server's run output wraps it, so keep only the JSON). `correct` sends the file through the bucket into `archive/briefings/corrections/` on the server, where it stays as the record of what was sent, and makes it the next version: the page shows the note with its day and links to every earlier version (`/briefings/DAY/vN`). `withdraw` keeps the address and shows only the reason, and the list marks the day withdrawn; `restore` makes the chosen version current again, as a new version. Each writes the public copy again every time it runs, also when the store already holds the change: if one ends with "Not finished … Run this again", the change is saved but the site may still show the old text, and running the same command again publishes it ("Nothing to change in the store … The public copy was written again"). Every version is kept in `index/briefings/history/`, which the daily backup includes. A publisher's own revision of a document is not a correction: the next night lists the revised document and may write a new item about it, in that night's briefing.
 
 ## Alerts when the site is down
 
@@ -218,6 +218,8 @@ sudo bash /opt/rag/server/restore.sh 2026-12-15
 ```
 
 It stops the API, moves the files it replaces to `/data/runs/replaced-TIME/` (nothing is deleted), puts the backup's files in place, and restarts the site. Runs saved after that backup are lost, unless you take them back from the `replaced-` folder.
+
+A restore also brings back published briefings as they were that day: a correction, withdrawal or restore made after the backup is undone, and the old text is public again. Repeat each such change at once after the restore, with the same `deploy/aws/site.sh briefings ...` command (keep the corrected file on the Mac for this). The steps leave no moment to do it before the site serves the old text: the restart publishes the briefings from the restored store in its first minute, and the web server serves them while the API is still loading, so the old text stays public until the repeated command has finished, which is after `restore.sh` returns (often several minutes, at most about 20) and about a minute more.
 
 ## Daily ingestion
 
