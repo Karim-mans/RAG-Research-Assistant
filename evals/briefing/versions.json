@@ -202,5 +202,25 @@
       "held_out": null,
       "older": null
     }
+  },
+  {
+    "version": 12,
+    "recorded_on": "2026-12-22",
+    "note": "One wording fix from the final check of the older list",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "b56d5893c14d7ed86d06ce0333fee2cfe58bb8eab75b2b0cc98702d255593596",
+      "older.json": "c8d99cfdcec908a3e9d53ad6676d24de66eae6692573bd1ebacca2e1c2349b49",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "9060c93964c431518f873f15a60bd8863729997e36de3342e91f29973302e961",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
   }
 ]
