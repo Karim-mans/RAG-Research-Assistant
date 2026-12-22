@@ -17,11 +17,14 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from scripts.briefing import money, night, nightly
+import httpx
+
+from scripts.briefing import checking, money, night, nightly, picking, writing
+from scripts.daily.explanations import metered_client
 from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from tests import test_briefing_night
-from tests.test_briefing_night import DAY, Checker, Model, document, items, listing, picks
+from tests.test_briefing_night import DAY, Checker, Model, document, items, listing, picks, repair
 
 
 class Killed(BaseException):
@@ -343,6 +346,77 @@ class MoneyTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"format": money.FORMAT, "night": night, "cap": cap, "steps": steps}))
 
+
+class MeteredClientTest(unittest.TestCase):
+    """The night's model calls through the metered client real models use (explanations.metered_client), answered by
+    a mock transport: each step's plan must cover what the client reserves for the request it sends."""
+    setUp = MoneyTest.setUp
+    record, draft = MoneyTest.record, MoneyTest.draft
+
+    def client(self, spend, fakes):
+        """A metered client whose provider answers each call with the fake model for its instructions."""
+        def reply(request):
+            body = json.loads(request.content)
+            self.sent.append((body["instructions"], len(request.content)))
+            answer = fakes[body["instructions"]](body["instructions"], body["input"])
+            usage = {"input_tokens": 500, "output_tokens": 100, "total_tokens": 600,
+                     "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}
+            message = {"type": "message", "id": "m", "role": "assistant", "status": "completed",
+                       "content": [{"type": "output_text", "text": answer, "annotations": []}]}
+            return httpx.Response(200, json={"id": "r", "object": "response", "created_at": 0, "model": body["model"],
+                                             "status": "completed", "output": [message], "parallel_tool_calls": False,
+                                             "tool_choice": "auto", "tools": [], "usage": usage})
+        self.enterContext(patch.dict(os.environ, {"OPENAI_API_KEY": "offline"}))
+        return metered_client(spend, transport=httpx.MockTransport(reply))
+
+    def test_every_call_the_night_makes_is_sent_through_the_metered_client(self):
+        self.sent = []
+        # Quotes, dashes, a pound sign and an accent: the request escapes them, so its body grows past the text.
+        self.listed = listing(document(41, "eia_news", 'Gas "storage" fell \u2014 \u201cby far\u201d, \u00a3 and caf\u00e9'),
+                              document(42, "ofgem", "Price cap rises in January"))
+        spend = money.NightSpend(self.store, self.listed["day"])
+        fakes = {picking.INSTRUCTIONS: Model(picks(["snapshot-41"])),
+                 writing.INSTRUCTIONS: Model(five_items(1)),
+                 checking.CHECK_INSTRUCTIONS: Checker(**{"80 Bcf.": "the claim says by 80 Bcf"}),
+                 checking.REPAIR_INSTRUCTIONS: Model(repair("Storage fell by 80 Bcf in the week."))}
+        client = self.client(spend, fakes)
+
+        def call(max_output_tokens):
+            return lambda instructions, text: client.responses.create(
+                model="gpt-6-luna", instructions=instructions, input=text, max_output_tokens=max_output_tokens
+            ).output_text
+
+        models = night.Models("gpt-6-luna", call(picking.MAX_OUTPUT_TOKENS), call(writing.MAX_OUTPUT_TOKENS),
+                              Researcher(spend), call(checking.CHECK_MAX_OUTPUT_TOKENS),
+                              call(checking.REPAIR_MAX_OUTPUT_TOKENS))
+        detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
+                                     index=self.index, spend=spend)
+        self.assertEqual(detail["state"], "drafted", detail["problems"])
+        self.assertEqual([instructions for instructions, _ in self.sent],
+                         [picking.INSTRUCTIONS, writing.INSTRUCTIONS, checking.CHECK_INSTRUCTIONS,
+                          checking.REPAIR_INSTRUCTIONS, checking.CHECK_INSTRUCTIONS])
+        paid = [step for step in self.record()["steps"] if step["stage"] != "research"]
+        for step in paid:  # metered at what the provider reported, within the plan
+            self.assertEqual(set(step["metered"]), {"gpt-6-luna"})
+            self.assertLessEqual(step["cost"], step["most"])
+        self.assertLessEqual(spend.spent(), money.CAP)
+
+
+    def test_a_call_the_meter_refuses_ends_the_night_capped_not_failed(self):
+        """The OpenAI client wraps the meter's CapReached in APIConnectionError; the night still reads it as capped."""
+        self.sent = []
+        self.listed = listing(document(41, "eia_news", "Gas storage fell"))
+        spend = money.NightSpend(self.store, self.listed["day"])
+        client = self.client(spend, {picking.INSTRUCTIONS: Model(picks(["snapshot-41"]))})
+        pick = lambda instructions, text: client.responses.create(
+            model="gpt-6-luna", instructions=instructions, input=text, max_output_tokens=picking.MAX_OUTPUT_TOKENS
+        ).output_text
+        models = night.Models("gpt-6-luna", pick, None, Researcher(spend), None, None)
+        with patch.object(money, "ENVELOPE_BYTES", -10_000):  # a plan smaller than the request, so the meter refuses
+            detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
+                                         index=self.index, spend=spend)
+        self.assertEqual(detail["state"], "capped")
+        self.assertEqual(self.sent, [])
 
 def killing_models(index, withheld, spend):
     """Made in the night's own process: its research exits the process the first time, as a kill would."""

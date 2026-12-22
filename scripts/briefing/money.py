@@ -62,10 +62,18 @@ SPEND = "spend"
 MARGIN = 1e-9  # for float sums, not for spending
 
 
+# Bytes of a request body besides its instructions and input: braces, field names, the model's name and
+# max_output_tokens. The metered client (explanations.metered_client) reserves a token for every byte of the whole body,
+# so the plan must count these too, or every call is refused for passing its own step's plan.
+ENVELOPE_BYTES = 1024
+
+
 def call_most(model, instructions, text, max_output_tokens):
-    """The most one model call can cost: a token for every byte it sends (no byte-level tokenizer makes more), and
-    every output token it may write."""
-    return price(model, len(instructions.encode()) + len(text.encode()), max_output_tokens)
+    """The most one model call can cost: a token for every byte of the request it sends (no byte-level tokenizer makes
+    more), and every output token it may write. The texts are counted as escaped JSON with every non-ASCII character
+    as \\uXXXX, which is never shorter than the body the client sends, however it escapes them."""
+    texts = json.dumps([instructions, text])  # ensure_ascii: the longest escaping a client can choose
+    return price(model, len(texts) + ENVELOPE_BYTES, max_output_tokens)
 
 
 def key(*inputs):

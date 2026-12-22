@@ -233,10 +233,25 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         record.update(capped_in=current, capped=str(error), items=[])
         return finish(record, store, "capped", spend)
     except Exception as error:
+        if refused := cap_reached_inside(error):  # a metered client's refusal, wrapped by the provider's client
+            record.update(capped_in=current, capped=str(refused), items=[])
+            return finish(record, store, "capped", spend)
         record.update(state="failed", failed_in=current, error=f"{type(error).__name__}: {error}",
                       spend=spend.summary())
         save(store, record)
         raise BriefingFailed(current, f"{type(error).__name__}: {error}") from error
+
+
+def cap_reached_inside(error):
+    """The CapReached an error was raised from, or None. The OpenAI client turns a refused reservation in its request
+    hook into APIConnectionError, which would otherwise end a capped night as failed."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, CapReached):
+            return error
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return None
 
 
 def checking_call(spend, models, call, max_output_tokens, usable):
