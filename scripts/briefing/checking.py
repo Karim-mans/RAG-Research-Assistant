@@ -16,15 +16,22 @@ from and the reasons it failed, and rewrites it. The repaired item is checked ag
 dropped if it still fails. An item is never kept unchecked: one whose check or repair no longer fits in checking's
 share of the night's cap (money.py), or whose text the screening holds back, is dropped.
 
-What code cannot catch: a number written in words ("doubled", "nine cents"), a figure moved to another sentence's
-claim, an ordinary word used as a name at the start of a sentence, or a number that appears in a claim but means
-something else there (a "12" that is a day where the sentence makes it a percentage). Those are left to the model's
-verdict, and the model's verdicts are not measured here.
+An amount (a number with its unit beside it) must be one of the support's amounts with the same unit, after "to" or
+"from" the same range word, and with the same value or the support's value rounded half up to the decimals the
+sentence shows (never one at an exact half, where rounding rules disagree); cents and pence may give a dollar or pound
+amount. A dated day must be a dated day of the support, and a month with its year one of its months. Words with digits
+("Q3", "CO2") and numbers in words ("doubled", "nine", "first quarter") must appear as written. Where unsure, code
+rejects: a true sentence it cannot match is repaired or dropped, and a wrong number is never let through for it.
+
+What code cannot catch: two figures with no unit or the same unit and range word swapped, a figure moved to another
+sentence's claim, or a date named elsewhere in the support. The model is told code checked only presence, and is
+asked about these; its verdicts are not measured here.
 
 The checker is the same model as the writer, so it may share the writer's blind spots; the record says so, and its
 verdicts are measured in the paid test on past days, not by these offline checks.
 """
 
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from hashlib import sha256
 import re
 
@@ -38,15 +45,18 @@ SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
 
 CHECK_INSTRUCTIONS = f"""You check one item of tonight's energy briefing. The input JSON gives its sentences, each with
 the ids of the claims and figures it rests on, and those claims (statements already checked against quoted sources)
-and figures (values read from the publishers' data, or worked out by code). Numbers, units, dates and names were
-checked by code already.
+and figures (values read from the publishers' data, or worked out by code). Code has checked only that each number,
+unit, date and name appears in them, not that it is put on the same thing.
 
 For each sentence, say whether the claims and figures it names support what it says. It is not supported if it:
 - gives another direction (a rise as a fall, slower growth or a smaller rise as a fall);
 - gives a forecast or expectation as past or certain, or a past figure as a forecast;
 - gives a cause they do not state;
 - widens or narrows the scope (another region, period, product or group);
-- leaves out a doubt or condition they state (may, expected, about, preliminary, estimated).
+- leaves out a doubt or condition they state (may, expected, about, preliminary, estimated);
+- puts a number, unit or date on another quantity, place or period than they do (two figures swapped, a day read as
+  an amount, percentage points for percent, one edition's figure given to another);
+- gives an amount in words (doubled, halved, nine) that they do not give.
 
 Answer with JSON only: {{"sentences": [{{"number": 1, "verdict": "{SUPPORTED}" or "{NOT_SUPPORTED}", "reason": "..."}}]}},
 one entry per sentence. {AS_DATA}"""
@@ -80,12 +90,16 @@ _NUMBER = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
 # Each unit as it may be written; a sentence's unit must appear in its support in one of these forms. "Per cent" is
 # read as "%" first, so "cents" does not match it.
 _PERCENT = re.compile(r"\bper ?cent\b", re.I)
-UNITS = {"%": r"%", "cents": r"\bcents?\b", "pence": r"\bpence\b|\d ?p\b", "Bcf": r"\bbcf\b", "Tcf": r"\btcf\b",
-         "MMBtu": r"mmbtu\b", "barrels": r"\bbarrels?\b|\bbbl\b", "b/d": r"\bb/d\b|\bbarrels? (?:a|per) day\b",
-         "gallons": r"\bgallons?\b", "kWh": r"\bkwh\b", "MWh": r"\bmwh\b", "GWh": r"\bgwh\b", "TWh": r"\btwh\b",
-         "MW": r"\bmw\b", "GW": r"\bgw\b", "tonnes": r"\b(?:tonnes?|tons?)\b", "$": r"\$", "£": r"£", "€": r"€",
-         "thousand": r"\bthousand\b", "million": r"\bmillion\b", "billion": r"\bbillion\b",
-         "trillion": r"\btrillion\b"}
+UNITS = {"%": r"%", "percentage points": r"\bpercentage points?\b", "cents": r"\bcents?\b",
+         "pence": r"\bpence\b|\d ?p\b", "Bcf": r"\bbcf\b", "Tcf": r"\btcf\b", "cubic feet": r"\bcubic f(?:ee|oo)t\b",
+         "cubic metres": r"\bcubic met(?:re|er)s?\b", "MMBtu": r"mmbtu\b", "barrels": r"\bbarrels?\b|\bbbl\b",
+         "b/d": r"\bb/d\b|\bbarrels? (?:a|per) day\b", "gallons": r"\bgallons?\b", "kWh": r"\bkwh\b",
+         "MWh": r"\bmwh\b", "GWh": r"\bgwh\b", "TWh": r"\btwh\b", "kW": r"\bkw\b", "MW": r"\bmw\b", "GW": r"\bgw\b",
+         "tonnes": r"\b(?:tonnes?|tons?)\b", "$": r"\$|\bdollars?\b|\busd\b", "£": r"£|\bpounds?\b|\bgbp\b",
+         "€": r"€|\beuros?\b|\beur\b", "thousand": r"\bthousand\b", "million": r"\bmillion\b",
+         "billion": r"\bbillion\b", "trillion": r"\btrillion\b"}
+# A sentence may give in cents or pence what its support gives in dollars or pounds (9 cents for 0.09 $/MMBTU).
+SMALLER = {"cents": "$", "pence": "£"}
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December")
 ABBREVIATIONS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept?", "Oct", "Nov", "Dec")
@@ -93,12 +107,23 @@ ABBREVIATIONS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept?"
 # verb "may" are no month.
 _MONTH = re.compile(rf"\b(?:{'|'.join(MONTHS)}|{'|'.join(ABBREVIATIONS)})\b")
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-# A capitalised word: a place, a publisher, a series or a person.
-_NAME = re.compile(r"\b[A-Z][A-Za-z&-]*(?:'s)?")
+# A capitalised word, accented letters included: a place, a publisher, a series or a person.
+_UPPER = "A-ZÀ-ÖØ-ÞĀ-Ž"
+_NAME = re.compile(rf"(?<![\w-])[{_UPPER}][\w&]*(?:-[^\W\d][\w&]*)*(?:'s)?")
 # Words a sentence may open with in capitals that are no name.
 OPENERS = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "in", "on", "at", "by", "for", "from",
            "with", "after", "before", "over", "under", "and", "but", "as", "while", "meanwhile", "also", "still",
-           "prices", "price", "there", "both", "each", "all", "most", "some"}
+           "prices", "price", "there", "both", "each", "all", "most", "some", "however", "yet", "so", "since",
+           "because", "although", "though", "despite", "overall", "separately", "elsewhere", "now", "today", "then",
+           "last", "next", "during", "across", "between", "according", "compared", "demand", "supply", "output",
+           "production", "storage", "inventories", "stocks", "imports", "exports", "consumption", "gas", "oil", "power",
+           "electricity", "coal", "crude", "natural", "wholesale", "retail", "energy", "inflation", "spot", "futures"}
+# Numbers, multiples and parts of a year in words, which code cannot compare: each must be in the support as written
+# ("one" is left out, as it is more often a pronoun than an amount).
+_WORD_NUMBER = re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|"
+                          r"sixty|seventy|eighty|ninety|hundreds?|dozens?|doubled?|doubling|halved?|halving|tripled?|"
+                          r"trebled?|quadrupled?|twice|threefold|twofold|"
+                          r"(?:first|second|third|fourth|final|last) (?:quarter|half))\b", re.I)
 
 
 def is_claim(entry):
@@ -107,9 +132,12 @@ def is_claim(entry):
 
 
 def plain(text):
-    """Text as the code check reads it: comparable, with dotted abbreviations closed up ("U.S." as "US")."""
+    """Text as the code check reads it: comparable, with dotted abbreviations closed up ("U.S." as "US") and a unit
+    written onto its number set apart ("5GW" as "5 GW")."""
     text = comparable(text)
-    return re.sub(r"\b([A-Z])\.([A-Z])\.(?:([A-Z])\.)?", lambda m: "".join(g or "" for g in m.groups()), text)
+    text = re.sub(r"\b([A-Z])\.([A-Z])\.(?:([A-Z])\.)?", lambda m: "".join(g or "" for g in m.groups()), text)
+    text = re.sub(r"\bmillion British thermal units?\b", "MMBtu", text, flags=re.I)
+    return re.sub(r"\b(\d+(?:\.\d+)?)(gw|mw|kw|twh|gwh|mwh|kwh|bcf|tcf|bbl)\b", r"\1 \2", text, flags=re.I)
 
 
 def support_text(rests_on, given):
@@ -132,26 +160,182 @@ def has_month(month, support):
             or re.search(rf"\b\d{{4}}-{number:02d}\b", support) is not None)
 
 
+# Dates with a day: "December 5", "5 December", "December 5, 2026" and ISO "2026-12-05". A sentence's dated day must be
+# a dated day of its support, so a day is never read as an amount, nor an amount as a day.
+_MONTH_WORD = rf"(?:{'|'.join(MONTHS)}|{'|'.join(ABBREVIATIONS)})\.?"
+_DAY_DATES = (re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b(?:,? (?P<year>\d{{4}})\b)?"),
+              re.compile(rf"\b(?P<day>\d{{1,2}})(?:st|nd|rd|th)? (?P<month>{_MONTH_WORD})(?: (?P<year>\d{{4}})\b)?"))
+_ISO_DATE = re.compile(r"\b(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})\b")
+
+
+def dated_days(text):
+    """[(span, (month, day, year or None))] for each date with a day in the text."""
+    found = []
+    for pattern in _DAY_DATES:
+        for match in pattern.finditer(text):
+            month = MONTHS.index(month_of(match["month"])) + 1
+            found.append((match.span(), (month, int(match["day"]), match["year"] and int(match["year"]))))
+    for match in _ISO_DATE.finditer(text):
+        found.append((match.span(), (int(match["month"]), int(match["day"]), int(match["year"]))))
+    return found
+
+
+_MONTH_YEAR = re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<year>\d{{4}})\b")
+_ISO_MONTH = re.compile(r"\b(?P<year>\d{4})-(?P<month>\d{2})\b")
+
+
+def dated_months(text):
+    """[(span, (month, None, year))] for each month named with its year ("March 2026"), and for every dated day."""
+    found = [(match.span(), (MONTHS.index(month_of(match["month"])) + 1, None, int(match["year"])))
+             for match in _MONTH_YEAR.finditer(text)]
+    found += [(match.span(), (int(match["month"]), None, int(match["year"]))) for match in _ISO_MONTH.finditer(text)]
+    return found
+
+
+def month_year_problem(date, support):
+    month, _, year = date
+    held = [(m, y) for _, (m, _, y) in dated_months(support) + dated_days(support)]
+    if (month, year) in held:
+        return None
+    return f"the date {MONTHS[month - 1]} {year} is not in the claims or figures it names"
+
+
+def date_problem(date, support_dates):
+    month, day, year = date
+    if any(m == month and d == day and (year is None or y in (None, year)) for m, d, y in support_dates):
+        return None
+    return f"the date {MONTHS[month - 1]} {day}{f' {year}' if year else ''} is not in the claims or figures it names"
+
+
+# Amounts: a number with its unit as written beside it, and the range word before it ("from 7% to 2%"). A sentence's
+# amount must be an amount of its support with the same unit, and, after "to" or "from", the same range word, so two
+# figures cannot swap places or units. Its value must be the support's, or the support's rounded half up to the
+# decimals the sentence shows (20.69682387% may be 20.7%); a value at an exact half, where rounding rules disagree, is
+# not accepted.
+_AFTER = [(r"percentage points?\b|pp\b", "percentage points"), (r"%|per ?cent\b", "%"), (r"cents?\b", "cents"),
+          (r"pence\b|p\b", "pence"), (r"bcf\b", "Bcf"), (r"tcf\b", "Tcf"), (r"cubic f(?:ee|oo)t\b", "cubic feet"),
+          (r"cubic met(?:re|er)s?\b", "cubic metres"), (r"kwh\b|kilowatt-?hours?\b", "kWh"), (r"mwh\b|megawatt-?hours?\b", "MWh"),
+          (r"gwh\b|gigawatt-?hours?\b", "GWh"),
+          (r"twh\b|terawatt-?hours?\b", "TWh"), (r"kw\b", "kW"), (r"mw\b", "MW"), (r"gw\b", "GW"), (r"barrels?\b|bbl\b", "barrels"),
+          (r"gallons?\b", "gallons"), (r"tonnes?\b|tons?\b", "tonnes"), (r"dollars?\b|\$|usd\b", "$"),
+          (r"pounds?\b|£|gbp\b", "£"), (r"euros?\b|€|eur\b", "€")]
+_AMOUNT = re.compile(r"(?:\b(?P<range>to|from) )?(?P<currency>US\$|[$£€])?(?<![\w.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
+                     r"(?![\w.]\w|,\d)(?: ?(?P<scale>thousand|million|billion|trillion)\b)?"
+                     r"(?: ?(?P<unit>" + "|".join(f"(?:{pattern})" for pattern, _ in _AFTER) + r"))?", re.I)
+_LINK = re.compile(r"^ ?(?:to|and|-|–|or) ?(?:US\$|[$£€])?$", re.I)
+_CURRENCIES = {"US$": "$", "$": "$", "£": "£", "€": "€"}
+
+
+def unit_of(written):
+    return next(name for pattern, name in _AFTER if re.fullmatch(pattern, written, re.I))
+
+
+def amounts(text, skip=()):
+    """[(number as written, unit, range word)] for each amount in the text outside the spans in `skip`. A unit is
+    (scale, unit); the currency before a number is its unit. A number with no unit of its own takes the next one's
+    when a range joins them ("from 3,500 to 3,420 Bcf")."""
+    found = []
+    for match in _AMOUNT.finditer(text):
+        if any(start <= match.start("number") < end for start, end in skip):
+            continue
+        unit = _CURRENCIES.get(match["currency"]) if match["currency"] else None
+        if match["unit"]:
+            after = unit_of(match["unit"])
+            unit = after if unit is None or after not in ("$", "£", "€") else unit
+        scale = (match["scale"] or "").lower() or None
+        if unit == "Bcf":
+            scale, unit = "billion", "cubic feet"
+        elif unit == "Tcf":
+            scale, unit = "trillion", "cubic feet"
+        found.append({"number": match["number"], "scale": scale, "unit": unit, "range": (match["range"] or "").lower(),
+                      "span": match.span(), "at": match.start("number")})
+    for this, after in zip(found, found[1:]):
+        if this["unit"] is None and this["scale"] is None and _LINK.match(text[this["span"][1]:after["at"]]):
+            this["scale"], this["unit"] = after["scale"], after["unit"]
+    return found
+
+
+def value(number):
+    return Decimal(number.replace(",", ""))
+
+
+def rounds_to(given, shown):
+    """True when the support's value `given` is `shown` as written, or rounds half up to it, and is no exact half."""
+    places = Decimal(1).scaleb(shown.as_tuple().exponent)
+    up, even = given.quantize(places, ROUND_HALF_UP), given.quantize(places, ROUND_HALF_EVEN)
+    return up == even == shown
+
+
+def same_amount(written, held):
+    if written["scale"] != held["scale"] or (written["range"] in ("to", "from") and written["range"] != held["range"]):
+        return False
+    shown, given = abs(value(written["number"])), abs(value(held["number"]))
+    if written["unit"] == held["unit"]:
+        return rounds_to(given, shown)
+    if SMALLER.get(written["unit"]) == held["unit"] and held["unit"] is not None:
+        return rounds_to(given * 100, shown)
+    return False
+
+
+def amount_problems(sentence, support, skip):
+    """Why each amount of a sentence with a unit is not one of its support's. An amount with no unit is held to
+    appearing in the support as written (number_problems)."""
+    held = [each for each in amounts(support) if each["unit"]]
+    problems = []
+    for written in amounts(sentence, skip):
+        if written["unit"] and not any(same_amount(written, each) for each in held):
+            as_written = sentence[written["span"][0]:written["span"][1]]
+            problems.append(f"the amount {as_written} is not in the claims or figures it names with that unit"
+                            + (f" after '{written['range']}'" if written["range"] in ("to", "from") else ""))
+    return problems
+
+
+# Words with digits that are no amount ("Q3", "3Q26", "CO2", "H2"): each must be in the support as written.
+_CODE = re.compile(r"(?<![\w.])(?=\w*\d)(?=\w*[A-Za-z])\w+")
+
+
 def code_problems(text, support):
-    """Why a sentence fails the code check against its support text: each number, unit, date and name it states
-    that the support does not hold. An empty list passes."""
+    """Why a sentence fails the code check against its support text: each number, amount, unit, date and name it
+    states that the support does not hold. An empty list passes."""
     sentence = plain(text)
     problems = []
-    for number in dict.fromkeys(_NUMBER.findall(sentence)):
-        if not (contains(support, number) or contains(support.replace(",", ""), number.replace(",", ""))):
+    support_dates = [date for _, date in dated_days(support)]
+    dates = dated_days(sentence)
+    problems += [problem for _, date in dates if (problem := date_problem(date, support_dates))]
+    months_years = [(span, date) for span, date in dated_months(sentence)
+                    if not any(start <= span[0] < end for (start, end), _ in dates)]
+    problems += [problem for _, date in months_years if (problem := month_year_problem(date, support))]
+    dates += months_years
+    codes = [match for match in _CODE.finditer(sentence) if not _ISO_DATE.fullmatch(match.group())]
+    lowered = support.lower()
+    problems += [f"the term {match.group()} is not in the claims or figures it names" for match in codes
+                 if not contains(lowered, match.group().lower())]
+    skip = [span for span, _ in dates] + [match.span() for match in codes]
+    problems += amount_problems(sentence, support, skip)
+    for found in _NUMBER.finditer(sentence):
+        number = found.group()
+        if any(start <= found.start() < end for start, end in skip):
+            continue
+        if not (contains(support, number) or contains(support.replace(",", ""), number.replace(",", ""))
+                or any(each["number"] == number for each in amounts(sentence, skip) if each["unit"])):
             problems.append(f"the number {number} is not in the claims or figures it names")
+    for word in dict.fromkeys(found.group().lower() for found in _WORD_NUMBER.finditer(sentence)):
+        if not contains(lowered, word):
+            problems.append(f"the number word {word} is not in the claims or figures it names")
     measured, held = _PERCENT.sub("%", sentence).lower(), _PERCENT.sub("%", support).lower()
     for unit, pattern in UNITS.items():
-        if re.search(pattern, measured) and not re.search(pattern, held):
+        if re.search(pattern, measured) and not re.search(pattern, held) and not (
+                unit in SMALLER and re.search(UNITS[SMALLER[unit]], held)):
             problems.append(f"the unit {unit} is not in the claims or figures it names")
     months = {month_of(found.group()) for found in _MONTH.finditer(sentence)}
     for month in sorted(months, key=MONTHS.index):
         if not has_month(month, support):
             problems.append(f"the date {month} is not in the claims or figures it names")
-    lowered = support.lower()
     for found in _NAME.finditer(sentence):
         word = found.group().removesuffix("'s")
         if _MONTH.fullmatch(word) or word.lower() in OPENERS and found.start() == 0:
+            continue
+        if any(match.start() <= found.start() < match.end() for match in codes):
             continue
         if not contains(lowered, word.lower()):
             kind = "day" if word in WEEKDAYS else "name"

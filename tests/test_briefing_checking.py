@@ -40,8 +40,8 @@ class CheckingTest(unittest.TestCase):
         self.assertEqual(len(self.repair.calls), 1)  # repaired once, never twice
         item = self.checked()
         self.assertEqual([v["sentences"][0]["code"] for v in item["versions"]],
-                         [["the number 95 is not in the claims or figures it names"],
-                          ["the number 90 is not in the claims or figures it names"]])
+                         [["the amount 95 Bcf is not in the claims or figures it names with that unit"],
+                          ["the amount 90 Bcf is not in the claims or figures it names with that unit"]])
         self.assertEqual(item["outcome"], "dropped")
         [dropped] = self.draft()["checking"]["dropped"]
         self.assertEqual(dropped["sentences"], ["Storage fell by 90 Bcf."])
@@ -172,13 +172,14 @@ class CodeCheckTest(unittest.TestCase):
         self.assertEqual(self.problems("EIA said US storage fell by 80 Bcf in the week to December 12."), [])
         self.assertEqual(self.problems("Henry Hub was $3.98 in Nov. 2026."), [])  # a month from an ISO date
         self.assertEqual(self.problems("Storage fell by 8 million Bcf in Texas on Monday in January."),
-                         ["the number 8 is not in the claims or figures it names",
+                         ["the amount 8 million Bcf is not in the claims or figures it names with that unit",
                           "the unit million is not in the claims or figures it names",
                           "the date January is not in the claims or figures it names",
                           "the name Texas is not in the claims or figures it names",
                           "the day Monday is not in the claims or figures it names"])
         self.assertEqual(self.problems("Ofgem said storage fell by 80 per cent."),
-                         ["the unit % is not in the claims or figures it names",
+                         ["the amount 80 per cent is not in the claims or figures it names with that unit",
+                          "the unit % is not in the claims or figures it names",
                           "the name Ofgem is not in the claims or figures it names"])
 
     def test_a_figure_only_in_a_quoted_documents_title_is_not_support(self):
@@ -186,7 +187,7 @@ class CodeCheckTest(unittest.TestCase):
                  "sources": [{"title": "Storage fell 95 Bcf in Texas"}]}
         support = checking.support_text(["claim-1-1"], {"claim-1-1": claim})
         self.assertEqual(checking.code_problems("Storage fell by 95 Bcf in Texas.", support),
-                         ["the number 95 is not in the claims or figures it names",
+                         ["the amount 95 Bcf is not in the claims or figures it names with that unit",
                           "the name Texas is not in the claims or figures it names"])
 
     def test_a_month_is_its_name_not_a_word_that_starts_like_it(self):
@@ -200,11 +201,59 @@ class CodeCheckTest(unittest.TestCase):
 
     def test_a_number_inside_another_does_not_count(self):
         self.assertEqual(self.problems("Henry Hub was $3.9."),
-                         ["the number 3.9 is not in the claims or figures it names"])
+                         ["the amount $3.9 is not in the claims or figures it names with that unit"])
 
     def test_direction_cause_and_forecasts_pass_code_and_are_left_to_the_model(self):
         self.assertEqual(self.problems("Storage rose by 80 Bcf because of cold weather."), [])
 
+
+    def test_a_number_put_on_another_quantity_or_unit_is_caught(self):
+        cases = [("Storage fell by 80 Bcf in the week to December 12.", "Storage fell by 12 Bcf in the week to December."),
+                 ("Inflation rose 5%, from 2% to 7%.", "Inflation rose 5%, from 7% to 2%."),
+                 ("Storage fell 80 Bcf to 3,500 Bcf.", "Storage fell 3,500 Bcf to 80 Bcf."),
+                 ("The market share rose 5%.", "The market share rose 5 percentage points."),
+                 ("The bill is £1,758.", "The bill is 1,758 euros, or £1,758."),
+                 ("Capacity was 40 kWh.", "Capacity was 40 kW."),
+                 ("Volumes were 80 billion cubic feet.", "Volumes were 80 billion cubic metres."),
+                 ("Storage fell by 80 Bcf.", "Storage doubled."),
+                 ("Storage fell by 80 Bcf.", "Storage fell by eighty-five Bcf."),
+                 ("Output fell 3% in Norway.", "Output fell 3% at \u00d8rsted."),
+                 ("Prices rose 5% in 2026.", "Prices rose 5% in the first quarter of 2026."),
+                 ("Storage fell by 80 Bcf in the week to December 12.",
+                  "Storage fell by 80 Bcf in the week to December 8."),
+                 ("Brent was 71.24 dollars per barrel.", "Brent was $71.3 a barrel.")]
+        for support, sentence in cases:
+            with self.subTest(sentence):
+                self.assertNotEqual(checking.code_problems(sentence, checking.plain(support)), [])
+
+    def test_true_sentences_with_rounded_or_converted_figures_pass(self):
+        henry = "Henry Hub natural gas spot price for 2026-12-05: 3.98 $/MMBTU"
+        brent = "Brent crude oil spot price for 2026-04: 97.0 dollars per barrel, forecast in the STEO 2026-03 edition"
+        move = "Change in Henry Hub natural gas spot price from 2026-12-04 to 2026-12-05: -0.09 $/MMBTU"
+        cases = [(henry, "The Henry Hub price was $3.98 on December 5."),
+                 (henry, "The Henry Hub price was $3.98 per million British thermal units on 2026-12-05."),
+                 (brent, "The Brent forecast for April 2026 is $97 a barrel."),
+                 (brent, "The Brent forecast for April 2026 is $97.0 a barrel."),
+                 (move, "The Henry Hub price fell 9 cents on December 5."),
+                 ("Its share was 20.69682387 % in 2027.", "Its share was 20.7% in 2027."),
+                 ("Demand is expected to rise 5 percent.", "Demand is expected to rise 5%."),
+                 ("CO2 emissions fell 2% in Q3 and 3Q26, and Germany added 5GW.",
+                  "CO2 emissions fell 2% in Q3 and 3Q26, and Germany added 5GW."),
+                 ("Storage fell by 80 Bcf.", "However, storage fell by 80 Bcf."),
+                 ("Storage fell from 3,500 to 3,420 Bcf.", "Storage fell from 3,500 Bcf to 3,420 Bcf.")]
+        for support, sentence in cases:
+            with self.subTest(sentence):
+                self.assertEqual(checking.code_problems(sentence, checking.plain(support)), [])
+
+    def test_a_value_at_an_exact_half_is_not_rounded_either_way(self):
+        support = checking.plain("Its share was 2.45% and its price 2.46 dollars.")
+        self.assertNotEqual(checking.code_problems("Its share was 2.5%.", support), [])
+        self.assertNotEqual(checking.code_problems("Its share was 2.4%.", support), [])
+        self.assertEqual(checking.code_problems("Its price was $2.5.", support), [])
+
+    def test_the_checker_is_not_told_the_numbers_are_settled(self):
+        self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
+        self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)
 
 if __name__ == "__main__":
     unittest.main()
