@@ -32,6 +32,9 @@ development its claims do not support.
 Answer with JSON only: {{"items": [{{"pick": "pick-1", "sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}]}}.
 {AS_DATA}"""
 
+# The most the writing call may write; a real model is called with it, and the briefing's cap plans with it (money.py).
+MAX_OUTPUT_TOKENS = 3000
+
 PROMPT_VERSION = sha256(INSTRUCTIONS.encode()).hexdigest()[:16]
 
 
@@ -92,13 +95,19 @@ def checked_items(answer, payload):
     return items, rejected
 
 
+def answered_items(raw):
+    """The list of items in a raw answer; anything else raises ValueError."""
+    answer = answer_json(raw).get("items")
+    if not isinstance(answer, list):
+        raise ValueError(f"The writing answer has no list of items: {raw[:200]!r}")
+    return answer
+
+
 def write(picks, research, figure_texts, model):
     """Ask the model once and return the writing record: what it received, its raw answer, each sentence kept with
     the ids it names, and what was rejected and why."""
     payload, screened_out = writer_input(picks, research, figure_texts)
     raw = model(INSTRUCTIONS, model_input(payload))
-    answer = answer_json(raw).get("items")
-    if not isinstance(answer, list):
-        raise ValueError(f"The writing answer has no list of items: {raw[:200]!r}")
+    answer = answered_items(raw)
     items, rejected = checked_items(answer, payload)
     return {"received": payload, "screened_out": screened_out, "raw_answer": raw, "items": items, "rejected": rejected}

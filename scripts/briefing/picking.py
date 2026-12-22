@@ -24,6 +24,8 @@ from scripts.rag_assistant.research_agent.utils.figures import from_saved
 from .screening import AS_DATA, answer_json, for_model, model_input
 
 MAX_PICKS = 5
+# The most the picking call may write; a real model is called with it, and the briefing's cap plans with it (money.py).
+MAX_OUTPUT_TOKENS = 2000
 LIST_FIELDS = ("id", "publisher", "title", "published_on", "class")
 CHANGE_FIELDS = ("id", "series_id", "year", "from_edition", "to_edition", "released_on", "headline", "figures")
 NOT_FIGURE_FIELDS = ("id", "type", "new", "replaces")
@@ -132,15 +134,21 @@ def checked_picks(answer, payload, listing):
     return accepted, rejected, merged
 
 
+def answered_picks(raw):
+    """The list of picks in a raw answer; anything else raises ValueError."""
+    answer = answer_json(raw).get("picks")
+    if not isinstance(answer, list):
+        raise ValueError(f"The picking answer has no list of picks: {raw[:200]!r}")
+    return answer
+
+
 def pick(listing, summaries, model):
     """Ask the model once and return the picking record: the exact list it received, its raw answer, and the
     accepted, rejected and merged picks with reasons."""
     payload, screened_out = model_list(listing, summaries)
     raw = model(INSTRUCTIONS, model_input(payload))
-    answer = answer_json(raw).get("picks")
-    if not isinstance(answer, list):
-        raise ValueError(f"The picking answer has no list of picks: {raw[:200]!r}")
+    answer = answered_picks(raw)
     accepted, rejected, merged = checked_picks(answer, payload, listing)
-    # Questions the money left no room for: filled once the briefing's spend cap is built.
+    # Questions the money left no room for: the night fills it as it researches (night.py).
     return {"received": payload, "screened_out": screened_out, "raw_answer": raw, "accepted": accepted,
             "rejected": rejected, "merged": merged, "skipped_for_money": []}

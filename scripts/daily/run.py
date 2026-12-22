@@ -35,9 +35,9 @@
 13. briefing: list what is new since the last briefing, with checked figures, and keep the list in the briefing store
    beside the archive, in no bundle or public file (`scripts/briefing`). A quiet night stops there, before any model
    call or search. Otherwise a short-lived process of its own picks, researches and writes a private draft, kept in
-   the same store; until the briefing's spend cap exists no model is configured, so it is held. Publishing briefings
-   is off unless Karim's setting says on; if the list or the draft cannot be made, the step is reported (partial)
-   and the index still switches;
+   the same store, under the briefing's own $0.10 cap a night; no briefing models are switched on yet, so it is
+   held. Publishing briefings is off unless Karim's setting says on; if the list or the draft cannot be made, the
+   step is reported (partial) and the index still switches;
 14. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest. The pages' files are then published for the web server
    (`scripts.deploy.publish`); the start of the site that follows every run does so again, so a copy that fails or
@@ -201,8 +201,9 @@ class Steps:
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
-        # The briefing's night after its list. briefing_models(index, withheld) makes its models in the night's own
-        # process (scripts/briefing/night.py); None, as until the briefing's spend cap exists, calls no model.
+        # The briefing's night after its list. briefing_models(index, withheld, spend) makes its models in the night's
+        # own process, metered against the night's spend (scripts/briefing/night.py, money.py); None, as until Karim
+        # switches them on, calls no model.
         # briefing_next replaces the whole night after the list (tests hand the list to a fake).
         self.briefing_models = None
         self.briefing_next = None

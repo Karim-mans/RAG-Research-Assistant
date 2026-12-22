@@ -22,9 +22,10 @@ from scripts.retrieval.keyword import open_catalog
 from .what_is_new import briefing_failed, what_is_new
 
 NIGHTS = "nights"
-# Picking, research and writing make paid calls, so the nightly run makes none of them until the briefing's own spend
-# cap exists (later work): until then Steps.briefing_models stays None and the list is kept for the trials.
-HELD = "held: no model is called until the briefing's spend cap is built; the list is kept for the trials"
+# Picking, research and writing make paid calls under the briefing's own $0.10 cap (money.py). No real models are
+# made for them yet, and calling any needs Karim's go-ahead: until then Steps.briefing_models stays None, no model is
+# called and the list is kept for the trials.
+HELD = "held: no briefing models are switched on (they would be paid under the $0.10 cap); the list is kept for the trials"
 
 
 def last_briefing(store, served_versions):
