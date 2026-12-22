@@ -3,8 +3,9 @@
 // (docs/forecast-files.md). Only an explicit investigation or follow-up can start research.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
+import { EstimateNote } from "../chart/EstimateNote";
 import { ForecastChart } from "../chart/ForecastChart";
-import { monthName } from "../chart/model";
+import { estimates, monthName } from "../chart/model";
 import type { Edition } from "../chart/types";
 import { AccuracyPanel } from "./AccuracyPanel";
 import { SectionDate } from "../SectionDate";
@@ -57,6 +58,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
   const units = file ? unitFormat(file.series.unit) : null;
   const { from, to, overlays, revealed, point: selected } = view ?? requested;
   const range = { from: `${from}-01`, through: `${to}-12` };
+  const estimated = focus >= 0 && estimates(editions[focus]).some(p => p.month >= range.from && p.month <= range.through);
   // A new stop hides the outcomes again, as the time machine shows only what that edition knew. The comparison
   // editions stay chosen: resolveView draws only those earlier than the stop, and the rest return on stepping forward.
   function move(edition: string) {
@@ -140,11 +142,12 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                 />
                 <ChartKey
                   marks={[
-                    "history", "forecast", ...(overlays.length > 0 ? ["earlier" as const] : []),
+                    "history", ...(estimated ? ["estimate" as const] : []), "forecast", ...(overlays.length > 0 ? ["earlier" as const] : []),
                     ...(revealed ? ["outcome" as const] : []),
                     ...(revealed && file.latest_observations.length > 0 ? ["observed" as const] : []), "edition-marker",
                   ]}
                 />
+                <EstimateNote edition={editions[focus]} range={range} />
                 {address && <ViewLink address={address} />}
                 {replay && (
                   <a className="open-replay" href={replay.href}>
