@@ -14,6 +14,11 @@ The causes are tried in this order, and the first one proved wins:
     generation failure  the quotes were shown, but the finished briefing leaves the fact out or states it wrongly;
                         the last step that still had it is named: shown to research (no claim was drafted from
                         it), research claim, quote check, writing, sentence check or repair
+    unchecked           it was written into an item, and the night dropped that item without checking it, so it is
+                        not the writer's doing: money ran out (checking's share of the cap), answer unreadable (the
+                        checking model's answer could not be read), call failed (a check or repair call failed), or
+                        cause not known (the record says unchecked but not why in a way the scorer reads); the
+                        detail names the pick and the record's own words. Never published, so never judged wrong
     unknown             a record the decision needs is missing (it is named), or the briefing told the story from
                         another document the reference does not list as equal evidence
 
@@ -33,18 +38,26 @@ of its own, tried in the same order:
     generation failure  the last step that still had it: handed in (no draft claim cites it), research claim, quote
                         check, writing (no sentence rests on the figure or on a claim citing it), sentence check or
                         repair
+    unchecked           as for a document: a sentence rested on it, and its item was dropped unchecked
 
 A figure's path follows the value, not the fact's quotes: what was handed in is a checked figure, not a passage. A fact
 of an entry naming a document and figures gets the cause of the path that got furthest (the order above, then the
 order of the steps within a cause, a document's "shown to research" counting as a value's "handed in"; the
-document's on a tie), and unknown when any path is unknown, since that path
-might have got further.
+document's on a tie), and unknown when any path is unknown, since that path might have got further. An unchecked item
+ranks between a generation failure at writing and one at the sentence check (see `progress`).
+
+The checking record marks an item dropped unchecked with `unchecked: {"cause", "detail"}` on the item, or in its own
+`unchecked` list of {"pick", "cause", "detail"}. Older records are read too: a `failed_call` on the item or in the
+record's `failed_calls` is a failed call, and a reason starting "unchecked:" is a failed call or money when it says
+so. A night capped or failed in checking that left no record of a written item lost it unchecked. An item a check ran
+on and failed is not unchecked: its sentences were flagged, so its loss stays a generation failure.
 """
 
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+import re
 import sqlite3
 
 from scripts.ingestion.availability import document_at
@@ -53,15 +66,20 @@ from scripts.rag_assistant.research_agent.utils.citations import comparable, com
 from .replay import KIND_RULES, LIMITATIONS, UNBUILT_KINDS, feed_named, value_seen
 
 CAUSES = ("coverage gap", "collection failure", "selection failure", "retrieval failure", "generation failure",
-          "unknown")
+          "unchecked", "unknown")
 GENERATION_STEPS = ("shown to research", "handed in", "research claim", "quote check", "writing", "sentence check",
                     "repair")
+# Why an item was dropped without being checked, as the checking record names it, and the step the scorer reports.
+UNCHECKED = {"money": "money ran out", "unreadable answer": "answer unreadable", "failed call": "call failed"}
+# The last for a record that says the item went unchecked but not why in a way the scorer reads.
+UNCHECKED_STEPS = (*UNCHECKED.values(), "cause not known")
 # The steps of each cause, in the order a story gets through them: how far a path reached.
 STEPS = {"coverage gap": ("publisher", "kind"),
          "collection failure": ("archive", "searchable passages", "list"),
          "selection failure": ("screened out before picking", "not picked", "code rejected the pick", "money ran out"),
          "retrieval failure": ("passages shown", "figure handed in"),
-         "generation failure": GENERATION_STEPS}
+         "generation failure": GENERATION_STEPS,
+         "unchecked": UNCHECKED_STEPS}
 # The stage a draft reached, by its state: a record of that stage, or of one before it, must be there.
 REACHED = {"nothing_picked": "picking", "nothing_researched": "research", "nothing_written": "writing",
            "all_dropped": "checking", "drafted": "checking"}
@@ -113,13 +131,23 @@ def furthest(paths):
     """The cause of the path that got furthest; the first such on a tie; unknown when any path is unknown."""
     if undecided := [path for path in paths if path["cause"] == "unknown"]:
         return undecided[0]
-    return max(paths, key=lambda path: (CAUSES.index(path["cause"]), reach(path)))
+    return max(paths, key=progress)
 
 
-def reach(path):
-    """How far into its cause a path got. A document's first generation step matches a value's."""
-    step = "handed in" if path["step"] == "shown to research" else path["step"]
-    return STEPS[path["cause"]].index(step)
+def progress(path):
+    """How far a path got: its cause, then how far into it. An item dropped unchecked was written, so it ranks with
+    the generation failures, just past writing: further than a story lost at writing or before (a sentence check
+    failed, or it never reached a sentence), not as far as one that passed the sentence check or was repaired."""
+    if path["cause"] in ("generation failure", "unchecked"):
+        return CAUSES.index("generation failure"), late_step(path["step"])
+    return CAUSES.index(path["cause"]), STEPS[path["cause"]].index(path["step"])
+
+
+def late_step(step):
+    """How far a generation step, or an unchecked item's, got. A document's first step matches a value's."""
+    if step in UNCHECKED_STEPS:
+        return GENERATION_STEPS.index("writing") + 0.5
+    return GENERATION_STEPS.index("handed in" if step == "shown to research" else step)
 
 
 def has_document(entry):
@@ -331,6 +359,8 @@ def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
             return "quote check"
         return "research claim" if drafted else first
     checking = needed(draft, "checking")
+    if dropped := unchecked(draft, found["pick"]):
+        return dropped[0]
     checked = next((item for item in (checking or {}).get("items", []) if item["pick"] == found["pick"]), None)
     if checked is None:
         return "writing"
@@ -344,14 +374,66 @@ def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
     return "writing"
 
 
-def generated(facts, researched, records):
-    """The generation failure, naming the furthest step any of the facts reached."""
-    steps = [max((last_step(fact, found, records.draft) for found in researched), key=GENERATION_STEPS.index)
-             for fact in facts]
-    step = max(steps, key=GENERATION_STEPS.index)
+def unchecked(draft, pick):
+    """(step, detail) when the night dropped this pick's written item without checking it, else None.
+
+    The checking record marks such an item (`unchecked` on the item, or in the record's own `unchecked` list). Older
+    records mark a failed check or repair call (`failed_call`, `failed_calls`), or give only a reason starting
+    "unchecked:", read as a failed call or as money when it says so. A night capped or failed in checking that left
+    no record of the item lost it unchecked too. An item a check ran on and failed is not counted: its sentences were
+    flagged before the check or repair that could not run, so its loss stays the writing's."""
+    checking = draft.get("checking") or {}
+    item = next((each for each in checking.get("items") or [] if each["pick"] == pick), {})
+    # checking.py records a version before its check is paid for; only a check that ran gives the version reasons.
+    if any(version.get("reasons") for version in item.get("versions") or []):
+        return None
+    marked = item.get("unchecked") or next((each for each in checking.get("unchecked") or []
+                                            if each["pick"] == pick), None)
+    if marked:
+        step = UNCHECKED.get(marked.get("cause"), UNCHECKED_STEPS[-1])
+        return step, f"{pick}: {marked.get('detail')}" + (
+            "" if step != UNCHECKED_STEPS[-1] else f" (the scorer does not know the cause {marked.get('cause')!r})")
+    failed = item.get("failed_call") or next((each["error"] for each in checking.get("failed_calls") or []
+                                              if each["pick"] == pick), None)
+    if failed:
+        return UNCHECKED["failed call"], f"{pick}: {failed}"
+    reason = item.get("reason") or ""
+    if reason.startswith("unchecked:"):
+        why = reason.removeprefix("unchecked:").strip()
+        if why.startswith("a check or repair call failed"):  # checking.py's words before `failed_call` was kept
+            return UNCHECKED["failed call"], f"{pick}: {why}"
+        if re.search(r"\bcap\b|planned|not paid for", why):  # the words of CapReached in scripts/briefing/money.py
+            return UNCHECKED["money"], f"{pick}: {why}"
+        return UNCHECKED_STEPS[-1], f"{pick}: {why} (not one of the causes the scorer reads)"
+    if not item and draft.get("capped_in") == "checking":
+        return UNCHECKED["money"], f"{pick}: the night was capped in checking: {draft.get('capped')}"
+    if not item and draft.get("failed_in") == "checking":
+        return UNCHECKED["failed call"], f"{pick}: the night failed in checking: {draft.get('error')}"
+    return None
+
+
+def unchecked_items(draft):
+    """{"pick", "step", "detail"} for each written item the night dropped without checking it."""
+    picks = [item["pick"] for item in ((draft or {}).get("writing") or {}).get("items") or []]
+    return [{"pick": pick, "step": found[0], "detail": found[1]} for pick in picks
+            if (found := unchecked(draft, pick))]
+
+
+def lost(step, pick, records, lead):
+    """The generation failure at `step`, or the unchecked item of `pick` when `step` is an unchecked one."""
     stop = stop_of(records.draft)
-    raise Proved("generation failure", step, f"its quotes were shown; the last step that still had it: {step}"
-                 + (f"; {stop}" if stop else ""))
+    stop = f"; {stop}" if stop else ""
+    if step in UNCHECKED_STEPS:
+        raise Proved("unchecked", step, f"{lead}; it was written, and the night dropped the item without checking "
+                     f"it ({step}), so this is not the writer's doing: {unchecked(records.draft, pick)[1]}{stop}")
+    raise Proved("generation failure", step, f"{lead}; the last step that still had it: {step}{stop}")
+
+
+def generated(facts, researched, records):
+    """The generation failure (or unchecked item), naming the furthest step any of the facts reached."""
+    step, pick = max(((last_step(fact, found, records.draft), found["pick"]) for fact in facts for found in researched),
+                     key=lambda each: late_step(each[0]))
+    lost(step, pick, records, "its quotes were shown")
 
 
 # A named EIA value's own path
@@ -415,8 +497,7 @@ def figure_generated(listed, handed, records):
         refs = {ref for ref, list_id in found["figures"].items() if list_id in listed}
         drafted = any(cites(claim, refs, listed) for claim in found.get("draft_claims") or [])
         kept = {claim["id"] for claim in found.get("claims") or [] if cites(claim, refs, listed)}
-        steps.append(reached(found, records.draft, drafted=drafted, kept=kept, direct=listed, first="handed in"))
-    step = max(steps, key=GENERATION_STEPS.index)
-    stop = stop_of(records.draft)
-    raise Proved("generation failure", step, f"it was handed in; the last step that still had it: {step}"
-                 + (f"; {stop}" if stop else ""))
+        steps.append((reached(found, records.draft, drafted=drafted, kept=kept, direct=listed, first="handed in"),
+                      found["pick"]))
+    step, pick = max(steps, key=lambda each: late_step(each[0]))
+    lost(step, pick, records, "it was handed in")

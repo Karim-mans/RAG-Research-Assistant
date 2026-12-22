@@ -58,7 +58,10 @@ RULES = {
               "its source did is also marked a source error beside its cause, which then names the step where the "
               "true fact never reached the run. An entry naming EIA values follows each value's own path too, and "
               "the path that got furthest gives the cause (the document's on a tie; unknown when any path is "
-              "unknown). Unknown is always shown.",
+              "unknown). Unknown is always shown. A fact whose item was written and then dropped "
+              "without being checked (checking's money ran out, the checking model's answer could not be read, or a "
+              "check or repair call failed) is unchecked, never a generation failure: the item was not published, so "
+              "it is neither a factual error nor a fidelity error.",
     "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
              "call, no search, no spending and no draft.",
     "parts": "Development, held-out and older days are scored and reported apart.",
@@ -175,6 +178,8 @@ def run_scores(kind, results):
         "cause_steps": dict(sorted(steps.items())),
         "quiet": [{"day": result["day"], **result["quiet"]} for result in results if result["quiet_test"]],
         "failed": [f"{result['day']}: {result['failed']}" for result in results if result["failed"]],
+        "nights": [{"day": result["day"], "state": result["state"], "problems": result["problems"],
+                    "unchecked": result["unchecked"]} for result in results],
         "cost": {"nights": spend, "average": round(mean(each["dollars"] for each in spend), 6) if spend else None,
                  "over_cap": [each["day"] for each in spend if each["dollars"] > CAP + 1e-9]},
     }

@@ -18,6 +18,7 @@ from evals.briefing.demo import (
 from evals.briefing.reference import ReferenceChanged, approve, record_version
 from evals.briefing.run import Refused, Repo, RunFailed, score_part
 from evals.briefing.score import main
+from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
 DAY = date(2026, 6, 16)
@@ -153,6 +154,10 @@ class CauseTests(unittest.TestCase):
         with closing(sqlite3.connect(self.archive)) as db:
             return replay.replay_list(db, self.corpus, DAY, self.sources, version="test")
 
+    def records(self):
+        return causes.Records("archive", DAY, self.sources, self.archive, self.corpus, self.listing(), self.draft,
+                              self.runs)
+
     # Coverage gap
 
     def test_evidence_no_source_of_the_run_publishes_is_a_coverage_gap(self):
@@ -260,6 +265,84 @@ class CauseTests(unittest.TestCase):
             {"text": "Stocks fell.", "rests_on": ["claim-1-1"]}]})
         self.assertEqual(self.cause(fact=0), ("generation failure", "repair"))
         self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+
+    # Unchecked: written, then dropped without being checked
+
+    def drop_unchecked(self, **marks):
+        self.draft["checking"]["items"][0] = {"pick": "pick-1", "versions": [], "repair": None, "outcome": "dropped",
+                                              "reason": "unchecked", **marks}
+
+    def test_an_item_dropped_unchecked_is_not_a_generation_failure(self):
+        for cause, step in (("money", "money ran out"), ("unreadable answer", "answer unreadable"),
+                            ("failed call", "call failed")):
+            with self.subTest(cause):
+                self.drop_unchecked(unchecked={"cause": cause, "detail": "the record's own words"})
+                found = causes.cause_of(an_entry(), self.records())
+                self.assertEqual((found["cause"], found["step"]), ("unchecked", step))
+                self.assertIn("pick-1", found["detail"])
+                self.assertIn("the record's own words", found["detail"])
+
+    def test_the_records_own_list_of_unchecked_items_counts_too(self):
+        self.drop_unchecked()
+        self.draft["checking"]["unchecked"] = [{"pick": "pick-1", "cause": "unreadable answer", "detail": "no JSON"}]
+        self.assertEqual(self.cause(), ("unchecked", "answer unreadable"))
+
+    def test_the_records_own_list_counts_without_an_entry_for_the_item(self):
+        self.draft["checking"] = {"items": [], "unchecked": [{"pick": "pick-1", "cause": "money", "detail": "cap"}]}
+        self.assertEqual(self.cause(), ("unchecked", "money ran out"))
+
+    def test_an_older_reason_naming_a_failed_call_is_a_failed_call(self):
+        self.drop_unchecked(reason="unchecked: a check or repair call failed: APIError: overloaded")
+        self.assertEqual(self.cause(), ("unchecked", "call failed"))
+
+    def test_an_item_that_failed_its_check_before_the_money_ran_out_is_the_writers(self):
+        self.drop_unchecked(unchecked={"cause": "money", "detail": "cap"},
+                            versions=[{"version": "written", "passed": False, "reasons": ["sentence 1: no"],
+                                       "sentences": [{"text": "Stocks fell.", "rests_on": ["claim-1-1"]}]}])
+        self.assertEqual(self.cause(), ("generation failure", "writing"))
+
+    def test_older_records_of_a_failed_call_or_the_cap_are_read(self):
+        self.drop_unchecked(failed_call="APIError: overloaded")
+        self.assertEqual(self.cause(), ("unchecked", "call failed"))
+        self.drop_unchecked()
+        self.draft["checking"]["failed_calls"] = [{"pick": "pick-1", "error": "APIError: overloaded"}]
+        self.assertEqual(self.cause(), ("unchecked", "call failed"))
+        del self.draft["checking"]["failed_calls"]
+        self.drop_unchecked(reason="unchecked: The briefing's checking was not paid for: up to $0.002 could pass the "
+                                   "briefing's $0.1 cap")
+        self.assertEqual(self.cause(), ("unchecked", "money ran out"))
+
+    def test_an_unchecked_item_whose_cause_the_scorer_cannot_read_says_so(self):
+        for marks in ({"reason": "unchecked: no checking model is switched on"},
+                      {"unchecked": {"cause": "a new cause", "detail": "something else"}}):
+            with self.subTest(marks):
+                self.drop_unchecked(**marks)
+                found = causes.cause_of(an_entry(), self.records())
+                self.assertEqual((found["cause"], found["step"]), ("unchecked", "cause not known"))
+                self.assertIn("scorer", found["detail"])
+
+    def test_a_night_capped_in_checking_before_it_recorded_the_item_lost_it_unchecked(self):
+        self.draft.update(state="capped", capped_in="checking", capped="no money left for checking", items=[])
+        self.draft["checking"] = {"items": []}
+        found = causes.cause_of(an_entry(), self.records())
+        self.assertEqual((found["cause"], found["step"]), ("unchecked", "money ran out"))
+        self.assertIn("no money left for checking", found["detail"])
+
+    def test_an_unchecked_item_that_never_carried_the_fact_is_still_a_generation_failure(self):
+        self.drop_unchecked(unchecked={"cause": "money", "detail": "cap"})
+        self.draft["writing"]["items"][0]["sentences"] = []
+        self.assertEqual(self.cause(), ("generation failure", "quote check"))
+
+    def test_an_unchecked_item_beats_a_story_lost_at_writing_but_not_one_that_passed_the_check(self):
+        path = {"cause": "unchecked", "step": "money ran out", "detail": ""}
+        for step, winner in (("shown to research", "unchecked"), ("writing", "unchecked"),
+                             ("sentence check", "generation failure"), ("repair", "generation failure")):
+            with self.subTest(step):
+                other = {"cause": "generation failure", "step": step, "detail": ""}
+                self.assertEqual(causes.furthest([other, path])["cause"], winner)
+                self.assertEqual(causes.furthest([path, other])["cause"], winner)
+        self.assertEqual(causes.furthest([path, {"cause": "retrieval failure", "step": "passages shown"}])["cause"],
+                         "unchecked")
 
     def test_one_fact_of_a_covered_entry_gets_its_own_cause(self):
         self.runs = {"run-1": shown(f"In the week, {QUOTE}.")}
@@ -715,6 +798,40 @@ class RunnerTests(unittest.TestCase):
         [cause] = [each for each in run["missed"] if each["entry"] == "storage-draw"]
         self.assertEqual((cause["verdict"], cause["source_error"]), ("wrong", False))
 
+    def test_an_item_dropped_unchecked_is_reported_apart_and_never_counted_as_a_wrong_statement(self):
+        def unpaid(instructions, text):
+            raise CapReached("The briefing's checking step planned $0.001; $0.001 is used and the next call could "
+                             "cost $0.001.")
+
+        def models(day, kind, withheld):
+            return replace(self.models(day, kind, withheld), check=unpaid)
+        result = self.score(models_for=models, judge=ScriptedJudge(wrong={"Fact 1.": "Stocks"}))
+        run = self.scores(result)["runs"]["archive"]
+        self.assertEqual((run["causes"]["unchecked"], run["causes"]["generation failure"]), (1, 0))
+        self.assertEqual(run["missed"][0]["step"], "money ran out")
+        # Never published, so never judged: no wrong fact, no fidelity error.
+        self.assertEqual((run["wrong_answers"]["wrong_facts"], run["fidelity"]["items"],
+                          run["fidelity"]["facts_unlike_source"]), ([], 0, []))
+        [night] = [each for each in run["nights"] if each["day"] == "2026-06-16"]
+        self.assertEqual((night["state"], [each["step"] for each in night["unchecked"]]),
+                         ("all_dropped", ["money ran out"]))
+        text = (result / "report.md").read_text()
+        self.assertIn("Lost unchecked: 1 (money ran out 1)", text)
+        self.assertIn("not the writer's", text)
+        self.assertIn("2026-06-16: all_dropped; items lost unchecked 1 (money ran out 1)", text)
+
+    def test_the_problems_a_night_reports_itself_are_in_the_report(self):
+        def down(question, **options):
+            raise RuntimeError("provider down")
+
+        def models(day, kind, withheld):
+            return replace(self.models(day, kind, withheld), research=down)
+        result = self.score(models_for=models)
+        [night] = [each for each in self.scores(result)["runs"]["archive"]["nights"] if each["day"] == "2026-06-16"]
+        self.assertEqual(night["problems"], ["research for pick-1 failed: RuntimeError: provider down"])
+        self.assertIn("2026-06-16: nothing_researched; problems: research for pick-1 failed: RuntimeError: provider "
+                      "down.", (result / "report.md").read_text())
+
     def test_an_entry_with_a_wrong_fact_and_none_covered_is_wrong_and_does_not_appear(self):
         run = self.scores(self.score(judge=ScriptedJudge(wrong={"Fact 1.": "80 billion"})))["runs"]["archive"]
         self.assertEqual(run["statuses"], {"wrong": 1})
@@ -847,7 +964,8 @@ def graded(day, entry, status, kind="archive", nightly=frozenset({"eia_news"}), 
 def a_result(day, *entries, kind="archive", spend=0.05, outcomes=(), leaks=(), quiet=None, items=()):
     return {"day": day, "run": kind, "quiet_test": quiet["test"] if quiet else None, "failed": None,
             "entries": list(entries), "items": list(items), "outcomes": list(outcomes), "leaks": list(leaks),
-            "unrecorded": [], "causes": [], "spend": spend, "quiet": quiet}
+            "unrecorded": [], "causes": [], "spend": spend, "quiet": quiet, "state": "drafted", "problems": [],
+            "unchecked": []}
 
 
 class ScoringTests(unittest.TestCase):
@@ -971,6 +1089,11 @@ class CommandTests(unittest.TestCase):
                       "generation failure"):
             self.assertGreater(archive["causes"][cause] + production["causes"][cause], 0, cause)
         self.assertTrue(all(each["passed"] for each in archive["quiet"]))
+        # The storage item was written, then dropped because checking's money ran out: apart from bad writing.
+        storage = [(each["cause"], each["step"]) for each in archive["missed"] if each["entry"] == "us-storage-draw"]
+        self.assertEqual(storage, [("unchecked", "money ran out")])
+        self.assertIn("Lost unchecked: 1 (money ran out 1)", printed)
+        self.assertIn("2026-06-16: drafted; items lost unchecked 1 (money ran out 1)", printed)
         self.assertEqual(archive["leaks"]["outcomes_leaked"], ["2026-06-16 uk-cpi-may"])
         figure = [each for each in production["missed"] if each["entry"] == "henry-hub-spot"]
         self.assertEqual([(each["cause"], each["step"]) for each in figure], [("selection failure", "not picked")])

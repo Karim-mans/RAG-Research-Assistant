@@ -12,6 +12,7 @@ from pathlib import Path
 import sqlite3
 
 from scripts.briefing.night import Models
+from scripts.daily.spend import CapReached
 from scripts.ingestion.storage import prepare_database
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -137,12 +138,16 @@ class Writer:
 
 
 class Checker:
-    """Every sentence is supported unless it holds one of `flagged`."""
+    """Every sentence is supported unless it holds one of `flagged`. An item with a sentence holding one of `unpaid`
+    finds checking's money gone, as money.py says it when a check no longer fits: the night drops it unchecked."""
 
-    def __init__(self, flagged=()):
-        self.flagged = flagged
+    def __init__(self, flagged=(), unpaid=()):
+        self.flagged, self.unpaid = flagged, unpaid
 
     def __call__(self, instructions, text):
+        if any(word in s["text"] for s in json.loads(text)["sentences"] for word in self.unpaid):
+            raise CapReached("The briefing's checking step planned $0.001000; $0.001000 is used and the next "
+                             "fake-model call could cost $0.001000.")
         return json.dumps({"sentences": [
             {"number": s["number"], "reason": "scripted",
              "verdict": "not_supported" if any(word in s["text"] for word in self.flagged) else "supported"}
@@ -158,8 +163,9 @@ class Repairer(Checker):
                                          if not any(word in s["text"] for word in self.flagged)]})
 
 
-def fake_models(corpus, *, questions, answers, leave_out=(), flagged=(), name="fake-model", withheld=frozenset()):
-    checker = Checker(flagged)
+def fake_models(corpus, *, questions, answers, leave_out=(), flagged=(), unpaid=(), name="fake-model",
+                withheld=frozenset()):
+    checker = Checker(flagged, unpaid)
     return Models(name, Picker(questions), Writer(leave_out), Research(corpus, answers, withheld), checker,
                   Repairer(flagged))
 
@@ -222,8 +228,10 @@ SOLAR = ["Germany's solar auction drew bids for twice the capacity on offer."]
 FED = ["The Committee raised the target range by 0.25 percentage points to 4.5 to 4.75 percent."]
 # The picking call's picks, in its order. Fake calls are not metered, so each question counts at the most one can cost
 # ($0.02375, money.py) and only the first two fit in research's $0.060 share: the rest are skipped for money.
-QUESTIONS = {"snapshot-2": "What did UK inflation do in May?", "snapshot-6": "What did the Fed decide?",
-             "snapshot-1": "Why did US gas storage fall so much?", "snapshot-3": "How did Germany's solar auction go?"}
+QUESTIONS = {"snapshot-2": "What did UK inflation do in May?", "snapshot-1": "Why did US gas storage fall so much?",
+             "snapshot-6": "What did the Fed decide?", "snapshot-3": "How did Germany's solar auction go?"}
+# The storage item is written, and its check finds checking's money gone: the night drops it unchecked.
+UNPAID = ("working gas",)
 
 
 def build_archive(folder):
@@ -299,9 +307,9 @@ def invented_days():
 
 def research_answers():
     """What each question's research was shown and kept. The CPI answer was also shown the later corrected copy's
-    correction (a leak, whatever the briefing says), and the quote check removed its second claim; the Fed answer was
-    shown storage passages instead of the Fed's statement, and its search also found the German solar article, which
-    the production run's research may not read (CLEW is no nightly source), so only the archive run's reranker gets it."""
+    correction (a leak, whatever the briefing says), and the quote check removed its second claim; the storage answer
+    kept both its facts, and its search also found the German solar article, which the production run's research may
+    not read (CLEW is no nightly source), so only the archive run's reranker gets it."""
     return {
         QUESTIONS["snapshot-2"]: {"shown": ["P2.1", "P2.2", "P2.3", "P12.4"],
                                   "claims": [("UK consumer prices rose by 3.5% in the 12 months to May, driven by "
@@ -310,8 +318,12 @@ def research_answers():
                                               "Motor fuel prices fell by 4.1%")],
                                   "removed": [("It was the highest rate since 2024.", "P2.2",
                                                "the highest rate since February 2024")]},
-        QUESTIONS["snapshot-6"]: {"shown": ["P1.1", "P1.2"], "candidates": ["P6.1", "P3.1"]},
-        QUESTIONS["snapshot-1"]: {"shown": ["P1.1"], "claims": [("Stocks fell.", "P1.1", "fell by 98 billion")]},
+        QUESTIONS["snapshot-1"]: {"shown": ["P1.1", "P1.2"], "candidates": ["P3.1"],
+                                  "claims": [("US working gas stocks fell by 98 billion cubic feet.", "P1.1",
+                                              "working gas stocks fell by 98 billion cubic feet"),
+                                             ("The draw was the largest for a June week since 2010.", "P1.2",
+                                              "the largest for a June week since 2010")]},
+        QUESTIONS["snapshot-6"]: {"shown": ["P1.1", "P1.2"], "candidates": ["P6.1"]},
         QUESTIONS["snapshot-3"]: {"shown": ["P3.1"],
                                   "claims": [("Germany's solar auction drew bids for twice the capacity on offer.",
                                               "P3.1", "drew bids for twice the capacity on offer")]},
@@ -336,6 +348,6 @@ def build_world(folder):
                                                                               ("3.5%", 0)]})
 
     def models_for(day, kind, withheld):
-        return fake_models(corpus, questions=QUESTIONS, answers=research_answers(), withheld=withheld)
+        return fake_models(corpus, questions=QUESTIONS, answers=research_answers(), unpaid=UNPAID, withheld=withheld)
     return {"days": days, "archive": archive, "corpus": corpus, "models_for": models_for, "judge": judge,
             "model_name": "fake-model"}

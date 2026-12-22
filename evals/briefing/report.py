@@ -1,7 +1,12 @@
 """The text report of one part's result: what Karim reads. Every figure gives its counts; nothing is merged."""
 
-from .causes import CAUSES
+from collections import Counter
 
+from .causes import CAUSES, UNCHECKED_STEPS
+
+# How the report names a cause where its plain name could mislead: a generation failure is the writer's (or the
+# research's) doing; an unchecked item is not.
+CAUSE_LABELS = {"generation failure": "generation failure (bad writing)", "unchecked": "lost unchecked"}
 RUN_NAMES = {"archive": "Archive run (every archived source)",
              "production": "Production-equivalent run (only the nightly sources)"}
 
@@ -69,11 +74,16 @@ def coverage_lines(run):
         f"accuracy); confirmed {facts['by_level']['confirmed']['covered']} of {facts['by_level']['confirmed']['of']}, "
         f"estimated {facts['by_level']['estimated']['covered']} of {facts['by_level']['estimated']['of']}.",
         "- Why required entries and facts were missed or wrong: " + ", ".join(
-            f"{cause} {run['causes'][cause]}" for cause in CAUSES) + "."]
+            f"{CAUSE_LABELS.get(cause, cause)} {run['causes'][cause]}" for cause in CAUSES) + "."]
     lines += [f"  - {step}: {count}" for step, count in run["cause_steps"].items()]
     lines += [f"  - {each['day']} {each['entry']}" + (f" fact {each['fact'] + 1}" if each["fact"] is not None else "")
               + (" (wrong" + ("; source error" if each["source_error"] else "") + ")" if each["verdict"] == "wrong"
                  else "") + f": {each['cause']}, {each['step']}: {each['detail']}" for each in run["missed"]]
+    lines.append(f"- Lost unchecked: {run['causes']['unchecked']}" + listed(unchecked_counts(
+        [each["step"] for each in run["missed"] if each["cause"] == "unchecked"])) + ". Their items were written, "
+        "then dropped by the night's sentence check without being checked (checking's money ran out, the checking "
+        "model's answer could not be read, or a call failed): this is not the writer's fault, and they are not "
+        "counted as generation failures.")
     return lines
 
 
@@ -135,7 +145,27 @@ def other_lines(run):
                      f"{each['day']} ${each['dollars']:.4f}" for each in cost["nights"]) + ".")
     if run["failed"]:
         lines.append("- Runs that failed a stage: " + "; ".join(run["failed"]) + ".")
+    lines.append("- Nights:")
+    lines += [f"  - {night_line(each)}" for each in run["nights"]]
     return lines
+
+
+def night_line(night):
+    """How one night ended, what it lost unchecked and why, and the problems it reported itself."""
+    line = f"{night['day']}: {night['state']}"
+    if night["unchecked"]:
+        line += f"; items lost unchecked {len(night['unchecked'])}" + listed(unchecked_counts(
+            [each["step"] for each in night["unchecked"]])) + ": " + "; ".join(
+            each["detail"].rstrip(".") for each in night["unchecked"])
+    if night["problems"]:
+        line += "; problems: " + "; ".join(each.rstrip(".") for each in night["problems"])
+    return line + "."
+
+
+def unchecked_counts(steps):
+    """Each unchecked step with its count ("money ran out 1"), in the order of UNCHECKED_STEPS."""
+    found = Counter(steps)
+    return [f"{step} {found[step]}" for step in UNCHECKED_STEPS if found[step]]
 
 
 def outcome_line(outcome):

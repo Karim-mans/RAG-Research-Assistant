@@ -244,11 +244,11 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
     (here / "list.json").write_text(json.dumps(listing, ensure_ascii=False, indent=1))
     if missing := replay.unlevelled(listing):
         raise RunFailed(f"{day['cutoff']} {kind}: offered without an availability level: {', '.join(missing)}")
-    calls, failed = Counter(), None
+    calls, failed, made = Counter(), None, None
     if listing["state"] != "quiet":
         try:
-            make_briefing(listing, archive=archive, store=store, models=counted(models, calls), day=when,
-                          withheld=lambda: withheld)
+            made = make_briefing(listing, archive=archive, store=store, models=counted(models, calls), day=when,
+                                 withheld=lambda: withheld)
         except BriefingFailed as error:
             failed = str(error)
     draft = read_json(store / DRAFTS / f"{listing['version']}.json")
@@ -261,6 +261,8 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
     outside, outside_unrecorded = leakage.outside_sources(records)
     result = {"day": day["cutoff"], "run": kind, "quiet_test": day.get("quiet_test"), "failed": failed,
               "state": (draft or {}).get("state", "no draft"),
+              # The night's own problems as make_briefing reported them, and the items it lost unchecked.
+              "problems": (made or {}).get("problems", []), "unchecked": causes.unchecked_items(draft),
               "listing": {"state": listing["state"], "documents": len(listing["documents"]),
                           "figures": len(listing["figures"]), "left_out": len(listing["left_out"])},
               "calls": dict(calls), "spend": ((draft or {}).get("spend") or {}).get("dollars") or 0.0,
