@@ -6,20 +6,26 @@ from dataclasses import replace
 from datetime import date
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
+from types import SimpleNamespace
 import unittest
 import unittest.mock
 
-from evals.briefing import causes, judge, leakage, replay, scoring
+import httpx
+
+from evals.briefing import causes, judge, leakage, paid, replay, scoring
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
-from evals.briefing.run import Refused, Repo, RunFailed, score_part
+from evals.briefing.run import NightModels, PassStopped, Refused, Repo, RunFailed, score_part
 from evals.briefing.score import main
-from scripts.daily.spend import CapReached
+from scripts.daily.spend import CapReached, price
+from scripts.indexing.embeddings import COLLECTION
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+from scripts.retrieval.keyword import keyword_index_path
 
 DAY = date(2026, 6, 16)
 
@@ -939,6 +945,271 @@ class RunnerTests(unittest.TestCase):
             self.score()
 
 
+class EachNightTests(unittest.TestCase):
+    """A paid run's models are made for each run against that run's own spend, in that run's own store."""
+
+    setUp = RunnerTests.setUp
+    write_days, score = RunnerTests.write_days, RunnerTests.score
+
+    def models(self, day, kind, withheld):
+        def make(spend):
+            self.spends.append((day.isoformat(), kind, spend, len(spend.steps)))
+            return RunnerTests.models(self, day, kind, withheld)
+        return NightModels("fake-model", make, index=SimpleNamespace(name="test", keywords=self.root / "no-keywords"))
+
+    def test_each_run_has_its_own_store_and_spend_shared_with_the_night_and_a_new_pass_starts_fresh(self):
+        self.spends = []
+        first = self.score()
+        news = [(kind, spend) for day, kind, spend, _ in self.spends if day == "2026-06-16"]
+        self.assertEqual([kind for kind, _ in news], ["archive", "production"])
+        (_, archive), (_, production) = news
+        self.assertIsNot(archive, production)
+        for kind, spend in news:
+            store = first / "days/2026-06-16" / kind / "store"
+            self.assertEqual(spend.path.parent.parent, store)
+            # The night planned its steps on the very spend the models were made with.
+            self.assertTrue(spend.steps)
+            self.assertEqual(json.loads(spend.path.read_text())["steps"], spend.steps)
+            # Nothing was reused: the picking answer was bought in each store.
+            self.assertTrue(any(step["stage"] == "picking" and step.get("bought") for step in spend.steps))
+            ran = json.loads((first / "days/2026-06-16" / kind / "day.json").read_text())
+            self.assertEqual((ran["failed"], ran["state"]), (None, "drafted"))
+        self.spends = []
+        second = self.score()
+        self.assertNotEqual(first, second)
+        self.assertTrue(self.spends)
+        self.assertEqual({steps for *_, steps in self.spends}, {0})  # every run of the new pass starts with no spend
+        self.assertTrue(all(second in spend.path.parents for _, _, spend, _ in self.spends))
+
+
+class PassCapTests(unittest.TestCase):
+    """A paid pass's hard cap: no night starts that could take the pass past it, the judge's reservation included."""
+
+    setUp = RunnerTests.setUp
+    write_days, models, score = RunnerTests.write_days, RunnerTests.models, RunnerTests.score
+
+    def test_a_night_that_could_pass_the_cap_is_not_started_and_what_was_scored_is_saved(self):
+        judge_spend = paid.JudgeSpend(cap=0.005)
+        guard = paid.PassGuard(most=0.106, judge=judge_spend)  # room for one night and the judge's cap, no more
+        result = self.score(guard=guard)
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual(manifest["stopped"]["day"], "2026-06-16")
+        self.assertEqual((manifest["stopped"]["run"], manifest["stopped"]["when"]), ("production", "before"))
+        self.assertIn("$0.106", manifest["stopped"]["why"])
+        self.assertEqual(manifest["runs"], {"scored": 1, "planned": 6})
+        self.assertTrue((result / "days/2026-06-16/archive/day.json").exists())
+        self.assertFalse((result / "days/2026-06-16/production").exists())
+        self.assertGreater(manifest["pass"]["spent"], 0)
+        self.assertLessEqual(manifest["pass"]["spent"], 0.106)
+        report = (result / "report.md").read_text()
+        self.assertIn("Stopped before the 2026-06-16 production run", report.split("## Coverage")[0])
+        self.assertIn("1 of 6 runs scored", report)
+
+    def test_the_judges_spend_and_remaining_reservation_count_against_the_cap(self):
+        judge_spend = paid.JudgeSpend(cap=0.05)
+        judge_spend.reserve("gpt-6-luna", 0.02)
+        guard = paid.PassGuard(most=0.15, judge=judge_spend)
+        self.assertIsNone(guard.why_not_start())
+        guard.night_ended("2026-06-16 archive", 0.01)  # 0.01 spent + 0.02 judge + 0.10 night + 0.03 judge left
+        self.assertIn("could be passed", guard.why_not_start())
+        judge_spend.settle("gpt-6-luna", 0.02, 0.001)  # the judge's whole cap stays reserved, spent or not
+        self.assertIn("could be passed", guard.why_not_start())
+        self.assertEqual(guard.record()["judge"]["spent"], 0.001)
+        self.assertEqual(guard.record()["spent"], 0.011)
+        with self.assertRaises(CapReached):
+            judge_spend.reserve("gpt-6-luna", 0.05)
+
+
+class FakeProvider:
+    """OpenAI's Responses API as an httpx mock transport: answers each request with the next of `answers` (text, or
+    (text, status)), reporting `reported` as its model, and records every body. Nothing leaves the machine."""
+
+    def __init__(self, *answers, reported=None):
+        self.answers, self.reported, self.sent = list(answers), reported, []
+
+    def __call__(self, request):
+        body = json.loads(request.content)
+        self.sent.append(body)
+        answer = self.answers.pop(0) if self.answers else "{}"
+        text, status = answer if isinstance(answer, tuple) else (answer, "completed")
+        message = {"type": "message", "id": "m", "role": "assistant", "status": "completed",
+                   "content": [{"type": "output_text", "text": text, "annotations": []}]}
+        return httpx.Response(200, json={
+            "id": "r", "object": "response", "created_at": 0, "model": self.reported or body["model"],
+            "status": status, "output": [message], "parallel_tool_calls": False, "tool_choice": "auto", "tools": [],
+            "usage": {"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200,
+                      "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}})
+
+    def transport(self):
+        return httpx.MockTransport(self)
+
+
+class ModelJudgeTests(unittest.TestCase):
+    """The real judge's client, answered by a mock transport."""
+
+    def setUp(self):
+        self.enterContext(unittest.mock.patch.dict(os.environ, OPENAI_API_KEY="offline"))
+
+    def judge(self, provider, cap=paid.JUDGE_CAP):
+        self.spend = paid.JudgeSpend(cap)
+        return paid.make_judge("gpt-6-luna", self.spend, transport=provider.transport())
+
+    def test_each_call_sends_its_instructions_and_input_and_returns_the_parsed_answer_metered_on_its_own_cap(self):
+        provider = FakeProvider('{"facts": [{"verdict": "covered", "items": [1], "why": "said"}]}',
+                                '{"items": []}', '{"response": null, "why": "not mentioned"}')
+        made = self.judge(provider)
+        items, entry = [{"number": 1, "sentences": ["Stocks fell."]}], {"id": "e", "facts": ["Stocks fell."]}
+        self.assertEqual(made.facts(items, entry)["facts"][0]["verdict"], "covered")
+        self.assertEqual(made.items(items), {"items": []})
+        self.assertEqual(made.outcome(items, {"entry": "e", "outcomes": []})["response"], None)
+        instructions = [body["instructions"] for body in provider.sent]
+        self.assertEqual(instructions, [judge.FACTS, judge.ITEMS, judge.OUTCOME])
+        first = provider.sent[0]
+        self.assertEqual((first["model"], first["max_output_tokens"], first["store"]),
+                         ("gpt-6-luna", paid.JUDGE_MAX_OUTPUT_TOKENS, False))
+        self.assertEqual(json.loads(first["input"]), {"items": items, "entry": entry})
+        self.assertEqual(round(self.spend.spent, 6), round(3 * price("gpt-6-luna", 1000, 200), 6))
+        self.assertEqual(made.name, "gpt-6-luna")
+
+    def test_an_answer_that_is_not_json_or_was_cut_off_is_unreadable_never_guessed(self):
+        made = self.judge(FakeProvider("Covered, I think.", ('{"facts": [', "incomplete")))
+        first = made.facts([], {"id": "e", "facts": ["x"]})
+        self.assertIn("not JSON", first["unreadable"])
+        self.assertIn("Covered, I think.", first["unreadable"])
+        self.assertIn("incomplete", made.items([])["unreadable"])
+
+    def test_the_judges_cap_or_a_failed_call_stops_the_pass(self):
+        made = self.judge(FakeProvider("{}"), cap=0.000001)
+        with self.assertRaisesRegex(PassStopped, "judge's \\$1e-06 cap"):
+            made.items([])
+
+        def refuse(request):
+            return httpx.Response(500, json={"error": {"message": "down"}})
+        failing = paid.make_judge("gpt-6-luna", paid.JudgeSpend(), transport=httpx.MockTransport(refuse))
+        with self.assertRaisesRegex(PassStopped, "judge call failed"):
+            failing.items([])
+
+
+class UnreadableJudgeTests(unittest.TestCase):
+    """A judge's answer that cannot be scored is recorded as unreadable, never counted as a pass or a miss."""
+
+    setUp = RunnerTests.setUp
+    write_days, models, score = RunnerTests.write_days, RunnerTests.models, RunnerTests.score
+
+    def test_unreadable_answers_are_recorded_with_why_and_left_out_of_recall(self):
+        class Unreadable(ScriptedJudge):
+            def facts(self, items, entry):
+                return {"unreadable": "the judge's answer was not JSON: maybe"}
+
+            def items(self, items):
+                return {"unreadable": "the judge's answer was cut off"}
+
+        result = self.score(judge=Unreadable())
+        day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
+        [entry] = day["entries"]
+        self.assertEqual((entry["status"], entry["facts"]), ("unreadable", None))
+        self.assertIn("not JSON: maybe", entry["judge_unreadable"])
+        self.assertEqual((day["items"], day["items_unreadable"]), ([], "the judge's answer was cut off"))
+        archive = json.loads((result / "scores.json").read_text())["runs"]["archive"]
+        self.assertEqual((archive["recall"]["own"]["of"], archive["judge_unreadable"]), (0, ["2026-06-16 storage-draw"]))
+        self.assertIn("Judge's answer unreadable (not scored, never a pass): 1", (result / "report.md").read_text())
+
+
+class PaidPassTests(unittest.TestCase):
+    """score_paid end to end on invented days: make_models and the judge's provider are fakes, nothing is paid."""
+
+    def setUp(self):
+        RunnerTests.setUp(self)
+        self.write_days([self.news], model="gpt-6-luna")
+        approve("development", "Karim", folder=self.days)
+        self.enterContext(unittest.mock.patch.dict(os.environ, OPENAI_API_KEY="offline"))
+        self.asked = []
+
+        def make_models(index, withheld, spend, **options):
+            self.asked.append((index, withheld(), spend))
+            return replace(RunnerTests.models(self, None, None, withheld()), name="gpt-6-luna")
+        self.enterContext(unittest.mock.patch("scripts.briefing.models.make_models", make_models))
+
+    write_days = RunnerTests.write_days
+
+    def score_paid(self, **changed):
+        options = {"judge_model": "gpt-6-luna", "most": 1.0, "out": self.out, "repo": self.repo, "folder": self.days,
+                   "archive": self.archive, "corpus": self.corpus, "transport": FakeProvider().transport(), **changed}
+        return paid.score_paid("development", **options)
+
+    def test_each_run_gets_the_full_index_its_withheld_publishers_and_its_own_spend(self):
+        result = self.score_paid()
+        [(index, archive_withheld, archive_spend), (same, production_withheld, production_spend)] = self.asked
+        self.assertIs(index, same)
+        self.assertEqual((index.name, index.archive, index.collection), ("full", self.archive, COLLECTION))
+        self.assertEqual(Path(index.keywords), keyword_index_path(self.archive))
+        self.assertEqual(archive_withheld, frozenset())
+        self.assertIn("clew", production_withheld)
+        self.assertEqual(archive_spend.path.parent.parent, result / "days/2026-06-16/archive/store")
+        self.assertEqual(production_spend.path.parent.parent, result / "days/2026-06-16/production/store")
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual((manifest["model"], manifest["judge"]["name"]), ("gpt-6-luna", "gpt-6-luna"))
+        self.assertEqual(manifest["pass"]["most"], 1.0)
+        self.assertGreater(manifest["pass"]["judge"]["spent"], 0)
+        self.assertIsNone(manifest["stopped"])
+
+
+class PaidCommandTests(unittest.TestCase):
+    """python -m evals.briefing.score PART: what a paid run could spend, and nothing called without --yes."""
+
+    write_days = RunnerTests.write_days
+
+    def setUp(self):
+        RunnerTests.setUp(self)
+        self.write_days([self.news], model="gpt-6-luna")
+        approve("development", "Karim", folder=self.days)
+        self.enterContext(unittest.mock.patch("evals.briefing.score.LISTS", self.days))
+        self.paid = self.enterContext(unittest.mock.patch("evals.briefing.paid.score_paid"))
+
+    def run_main(self, *argv):
+        return CommandTests.run_main(self, *argv)
+
+    def test_without_yes_or_its_cap_and_judge_it_says_the_most_it_could_spend_and_calls_nothing(self):
+        for argv in (("development",), ("development", "--judge-model", "gpt-6-luna", "--most", "1"),
+                     ("development", "--most", "1", "--yes")):
+            code, printed = self.run_main(*argv)
+            self.assertEqual(code, 2)
+            self.assertIn("2 runs", printed)
+            self.assertIn("at most $0.70", printed)  # two nights at $0.10 and the judge's $0.50 cap
+            self.assertIn("Nothing was called", printed)
+        self.paid.assert_not_called()
+
+    def test_a_cap_too_small_for_one_night_or_a_judge_without_a_price_is_refused(self):
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.5", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn("below", printed)
+        code, printed = self.run_main("development", "--judge-model", "no-such-model", "--most", "1", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn("No price for no-such-model", printed)
+        self.paid.assert_not_called()
+
+    def test_the_refusals_still_stop_a_paid_run(self):
+        quiet = {"cutoff": "2026-06-18", "kinds": ["quiet"], "why": "Nothing.", "items": [], "quiet_test": "empty"}
+        self.write_days([self.news, quiet], model="gpt-6-luna")  # a new version nobody has checked
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "1", "--yes")
+        self.assertEqual((code, "nobody has checked" in printed), (2, True))
+        self.paid.assert_not_called()
+
+    def test_with_yes_its_cap_and_judge_the_paid_pass_runs_and_its_report_is_printed(self):
+        result = self.root / "results/development-x"
+        result.mkdir(parents=True)
+        (result / "report.md").write_text("# The report")
+        self.paid.return_value = result
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "1.5", "--yes",
+                                      "--out", str(self.root / "results"))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.paid.call_args.args, ("development",))
+        options = self.paid.call_args.kwargs
+        self.assertEqual((options["judge_model"], options["most"], options["out"]),
+                         ("gpt-6-luna", 1.5, self.root / "results"))
+        self.assertIn("# The report", printed)
+
+
 def a_day(cutoff, *entries, quiet=None):
     return {"cutoff": cutoff, "kinds": ["ordinary"], "why": "x", "items": list(entries), "quiet_test": quiet}
 
@@ -1120,11 +1391,6 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Inputs from outside the run's sources", parts["Leakage"])
         for name in ("Factual accuracy", "Evidence fidelity (apart from pass and fail)", "Leakage"):
             self.assertNotIn("Recall", parts[name])
-
-    def test_a_real_run_stops_before_any_paid_call(self):
-        code, printed = self.run_main("development")
-        self.assertEqual(code, 2)
-        self.assertIn("no real models", printed)
 
 
 class FrozenDesignTests(unittest.TestCase):

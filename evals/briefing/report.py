@@ -29,8 +29,13 @@ def report(scores, manifest):
              f"Reference version {manifest['reference']['version']}, fingerprint {manifest['reference']['fingerprint']}.",
              f"Commit {manifest['commit']}; model {manifest['model']}; judge {manifest['judge']['name']} "
              f"(instructions {manifest['judge']['prompt_version']}); scoring rules {manifest['scoring_rules_version']}.",
-             f"{scores['days']} days, {scores['quiet_days']} of them quiet.", "",
-             "## Coverage of the reference by the sources", ""]
+             f"{scores['days']} days, {scores['quiet_days']} of them quiet.", ""]
+    if stopped := manifest.get("stopped"):
+        runs = manifest["runs"]
+        lines += [f"Stopped {stopped['when']} the {stopped['day']} {stopped['run']} run: {stopped['why']}. "
+                  f"{runs['scored']} of {runs['planned']} runs scored; the rest did not run, and the figures below "
+                  "cover only the runs scored.", ""]
+    lines += ["## Coverage of the reference by the sources", ""]
     for group, found in scores["coverage"].items():
         lines.append(f"- {group}: {found['entries']} required entries ({levels(found['levels'])})")
     source = scores["nightly_source_coverage"]
@@ -69,6 +74,8 @@ def coverage_lines(run):
         f"{percent(run['recall']['by_level']['estimated'])}.",
         f"- Not evaluable (unknown evidence, never a pass): {len(run['not_evaluable'])}"
         + (f" ({', '.join(run['not_evaluable'])})" if run["not_evaluable"] else "") + ".",
+        f"- Judge's answer unreadable (not scored, never a pass): {len(run.get('judge_unreadable', []))}"
+        + listed(run.get("judge_unreadable", [])) + ".",
         f"- Required facts covered (every evaluable required entry, credit per fact): {facts['covered']} of "
         f"{facts['of']} ({facts['missing']} missing; {facts['wrong']} stated wrongly, counted under factual "
         f"accuracy); confirmed {facts['by_level']['confirmed']['covered']} of {facts['by_level']['confirmed']['of']}, "
@@ -109,7 +116,9 @@ def fidelity_lines(run):
             f"- Items checked against their own claims, figures and quotes: {fidelity['items']}; unsupported "
             f"statements {fidelity['unsupported']}, figures unlike the item's own {fidelity['wrong_figures']}, wrong "
             f"facts not stated as the item's source did {len(fidelity['facts_unlike_source'])}"
-            + listed(fidelity["facts_unlike_source"]) + "."]
+            + listed(fidelity["facts_unlike_source"]) + "."] + (
+        [f"- Items the judge's answer could not be read for: {'; '.join(run['items_unreadable'])}."]
+        if run.get("items_unreadable") else [])
 
 
 def leakage_lines(run, production):
@@ -140,9 +149,12 @@ def other_lines(run):
                  f"{each['day']} {each['test']} {'passed' if each['passed'] else 'FAILED'} ({each['why']})"
                  for each in run["quiet"]) or "none") + "."]
     cost = run["cost"]
-    lines.append(f"- Cost: average ${cost['average']:.4f} a night over {len(cost['nights'])} nights; nights over "
-                 f"$0.10: {len(cost['over_cap'])}" + listed(cost["over_cap"]) + ". " + ", ".join(
-                     f"{each['day']} ${each['dollars']:.4f}" for each in cost["nights"]) + ".")
+    if cost["average"] is None:
+        lines.append("- Cost: no night of this run ran.")
+    else:
+        lines.append(f"- Cost: average ${cost['average']:.4f} a night over {len(cost['nights'])} nights; nights "
+                     f"over $0.10: {len(cost['over_cap'])}" + listed(cost["over_cap"]) + ". " + ", ".join(
+                         f"{each['day']} ${each['dollars']:.4f}" for each in cost["nights"]) + ".")
     if run["failed"]:
         lines.append("- Runs that failed a stage: " + "; ".join(run["failed"]) + ".")
     lines.append("- Nights:")

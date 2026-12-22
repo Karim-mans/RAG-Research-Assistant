@@ -69,6 +69,10 @@ RULES = {
 RULES_VERSION = sha256(json.dumps([RULES, THRESHOLDS], sort_keys=True).encode()).hexdigest()[:16]
 
 
+# Required entries no recall counts: unknown evidence, or a judge's answer that could not be read.
+UNSCORED = ("not_evaluable", "unreadable")
+
+
 def appeared(status):
     return status in ("complete", "partial")
 
@@ -101,7 +105,7 @@ def recall(rows, group, level=None):
     """{"hit", "of", "share", "levels"} over the required entries of a group, all its days together."""
     inside = [row for row in rows if group in row["groups"]]
     counts = {each: sum(row["level"] == each for row in inside) for each in LEVELS}
-    base = [row for row in inside if row["status"] != "not_evaluable" and (level is None or row["level"] == level)]
+    base = [row for row in inside if row["status"] not in UNSCORED and (level is None or row["level"] == level)]
     hit = sum(appeared(row["status"]) for row in base)
     return {"hit": hit, "of": len(base), "share": share(hit, len(base)), "levels": counts}
 
@@ -131,7 +135,7 @@ def run_scores(kind, results):
     news = [result for result in results if not result["quiet_test"]]
     rows = [{**entry, "day": result["day"]} for result in news for entry in result["entries"] if entry["required"]]
     own = OWN_GROUP[kind]
-    evaluable = [row for row in rows if row["status"] != "not_evaluable"]
+    evaluable = [row for row in rows if row["status"] not in UNSCORED]
     facts = [verdict for row in evaluable for verdict in row["facts"] or []]
     items = [flag for result in news for flag in result["items"]]
     outcomes = [outcome for result in results for outcome in result["outcomes"]]
@@ -147,6 +151,10 @@ def run_scores(kind, results):
                                "day_average": day_average(rows, "overall")},
                    "by_level": {level: recall(rows, own, level) for level in ("confirmed", "estimated")}},
         "not_evaluable": [f"{row['day']} {row['id']}" for row in rows if row["status"] == "not_evaluable"],
+        # The judge's answer could not be read: never a pass or a miss, and listed apart from unknown evidence.
+        "judge_unreadable": [f"{row['day']} {row['id']}" for row in rows if row["status"] == "unreadable"],
+        "items_unreadable": [f"{result['day']}: {result['items_unreadable']}" for result in news
+                             if result.get("items_unreadable")],
         "statuses": dict(Counter(row["status"] for row in rows)),
         "facts": {"covered": sum(each["verdict"] == "covered" for each in facts),
                   "missing": sum(each["verdict"] == "missing" for each in facts),
