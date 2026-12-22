@@ -22,6 +22,8 @@ export interface UsPart {
   /** The Fed's projections of PCE inflation: another measure, never drawn with the consumer price figures. Absent from a
    * file built before they were read. */
   projections?: FedProjections | null;
+  /** PCE excluding food and energy (DPCCRG), in the same shape. Absent from files written before it was added. */
+  pce_core?: UsPce | null;
 }
 
 export interface InflationFigures {

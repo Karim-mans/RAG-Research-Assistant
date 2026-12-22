@@ -266,6 +266,7 @@
     {
       "id": "eia_api",
       "public_index": true,
+      "searched": false,
       "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
@@ -492,6 +493,7 @@
     {
       "id": "hmt_forecasts",
       "public_index": true,
+      "searched": false,
       "official": true,
       "licence": "HM Treasury permission to reproduce the averages and ranges",
       "credit": "Source: HM Treasury, Forecasts for the UK economy. Averages and ranges of independent forecasts; the underlying data remain the copyright of the organisations providing them.",
@@ -637,14 +639,15 @@
     {
       "id": "bea",
       "public_index": true,
+      "searched": false,
       "official": true,
       "licence": "BEA API Terms of Service: data may be searched, displayed, analysed and retrieved, with BEA's notice",
       "credit": "Source: U.S. Bureau of Economic Analysis (BEA). This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
       "publisher": "US Bureau of Economic Analysis",
       "source_type": "Statistical series",
       "coverage": "Monthly US PCE price indexes, seasonally adjusted (NIPA Table 2.8.4, 2017=100): all items (DPCERG) and excluding food and energy (DPCCRG).",
-      "pilot_use": "Inflation page only: PCE inflation, the measure of the Federal Reserve's projections.",
-      "archive_coverage": "Not collected yet. One request holds every month from two years before the coverage start, so that the first fourth-quarter rates have their base.",
+      "pilot_use": "Inflation page only; not indexed or searched: PCE inflation, the measure of the Federal Reserve's projections, and PCE excluding food and energy.",
+      "archive_coverage": "Not collected yet. One request holds every month from two years before the coverage start, so that the first fourth-quarter rates have their base. Each saved copy is a snapshot the Inflation page reads; with \"searched\": false it is never exported as passages, embedded or put in either index.",
       "publication_and_updates": "Monthly, with the Personal Income and Outlays release. Earlier months are revised: a copy is saved whenever a kept figure changes, and the first and latest value of each month are read from the copies with the day each was first seen.",
       "public_use": "The API terms (read 2026-12-21) allow searching, displaying, analysing and retrieving the data. Every service must show prominently: This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA. Do not modify the content while crediting it to BEA, imply endorsement or use the BEA logo.",
       "terms_url": "https://apps.bea.gov/API/_pdf/bea_api_tos.pdf",
@@ -658,6 +661,16 @@
           "quote": false,
           "model": false,
           "note": "The Inflation page draws it apart from consumer prices. No text of BEA's is collected, so there is nothing to quote. No download until Karim decides: the terms forbid modified content credited to BEA, and the page's rates are worked out here."
+        },
+        {
+          "id": "DPCCRG",
+          "label": "US PCE inflation excluding food and energy",
+          "credit": "Source: U.S. Bureau of Economic Analysis (BEA), Table 2.8.4, PCE price index excluding food and energy (DPCCRG), values through {date}. This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
+          "show": true,
+          "download": false,
+          "quote": false,
+          "model": false,
+          "note": "From the same saved copies as DPCERG, in a chart of its own under it on the Inflation page. Nothing to quote and no download, for the same reasons as DPCERG."
         }
       ],
       "access": [
