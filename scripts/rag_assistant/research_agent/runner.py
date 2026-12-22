@@ -70,7 +70,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
     if given, is that index's collection already open. The saved run records a named index. The run summary
     covers this call only. If the run raises, the error carries the run's ID as `run_id`, so a caller can
-    still name it. A retry's `hint` is added to the prompt; the length cap counts the question alone. With an
+    still name it, and its calls so far as `usage` (monitoring.ModelUsage), which were paid for. A retry's `hint` is added to the prompt; the length cap counts the question alone. With an
     escalation model set, a citation repair uses it, and `escalate` (the retry after an investigation) runs the
     whole question on it. `scope_check(question) -> {"verdict": ...}` replaces the default scope check (tests
     pass a fake); it reads the screened question without the hint, alongside the first search. A retry (with a
@@ -121,7 +121,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
                              [seen, *callbacks], scope_check or (default_scope_check(client) if check_scope_by_default else None), as_of, detail,
                              clarify, figures, reranker or rerank_passages, withheld)
         except Exception as error:
-            error.run_id = run.run_id
+            error.run_id, error.usage = run.run_id, run.usage
             raise
     asked_for = run.scope_check["detail"] if run.outcome == "needs_detail" else None
     # A cited passage no model call saw (a citation moved to a table row) is saved too, marked as not shown.
@@ -186,9 +186,11 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
                            tuple(figures), withheld)
     # The figures join the evidence so a claim can cite them; the model reads them in the system prompt.
     start = {"messages": [HumanMessage(content=prompt)], "evidence": checked_figures.evidence(figures)}
-    result = graph.with_config(callbacks=callbacks).invoke(start, context=context)
-    if scope is not None and run.scope_check is None:  # the run ended without a first search
-        settle_scope_check(run, scope, 0)
+    try:
+        result = graph.with_config(callbacks=callbacks).invoke(start, context=context)
+    finally:
+        if scope is not None and run.scope_check is None:  # the run ended without a first search, or raised before it
+            settle_scope_check(run, scope, 0)
     evidence = result.get("evidence") or {}
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]

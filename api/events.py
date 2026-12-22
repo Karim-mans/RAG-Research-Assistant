@@ -21,7 +21,7 @@ from pathlib import Path
 import sqlite3
 
 from scripts.rag_assistant.research_agent.utils.question_checks import REFUSED_OUTCOMES, saved_question
-from scripts.rag_assistant.research_agent.utils.run_figures import run_cost, steps, tokens
+from scripts.rag_assistant.research_agent.utils.run_figures import calls_cost, run_cost, steps, tokens
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,9 @@ CREATE TABLE IF NOT EXISTS feedback (
     reason TEXT,                  -- redacted
     stage TEXT,                   -- the investigator's diagnosis stage, or None when it failed
     retry TEXT NOT NULL,          -- no_retry, retried, kept_first, retry_failed, or failed (the investigation raised)
-    retry_run_id TEXT             -- the retry's saved run, when one was saved
+    retry_run_id TEXT,            -- the retry's saved run, when one was saved
+    cost_usd REAL,                -- what the investigation and the retry cost, a failed one's calls included
+    unpriced_calls INTEGER        -- calls with no price, left out of cost_usd
 )
 """
 # One row per health check (GET /api/health), so the dashboard can show uptime as the share of checks that passed.
@@ -107,6 +109,7 @@ CREATE TABLE IF NOT EXISTS mcp_day_totals (
 """
 # Columns added after the table was first created, with their types; a store made earlier gains them on opening.
 ADDED_COLUMNS = {"cost_by_model": "TEXT", "unpriced_calls": "INTEGER", "clarified": "INTEGER"}
+FEEDBACK_ADDED_COLUMNS = {"cost_usd": "REAL", "unpriced_calls": "INTEGER"}
 
 # What the visitor got. An evidence gap is a cited answer with a gap line; out of scope is apart from refusals.
 # Clarify is a question that ended with a clarifying question and has had no reply yet: once it has, its event is
@@ -162,13 +165,17 @@ def with_calls_of(first: SavedRun, run: SavedRun) -> SavedRun:
 def error_event(visitor: str, ask_id: str, question: str, error: BaseException, kind: str | None = None,
                 clarifying: SavedRun | None = None) -> dict:
     """The event of a run that raised: its kind (provider_unavailable, api/provider.py) or only the exception's type,
-    since its message may quote the question. After a clarifying question, it keeps the clarifying run's costs, which
-    were spent."""
+    since its message may quote the question. It keeps the cost of the calls made before it raised, which run_question
+    leaves on the error, and after a clarifying question the clarifying run's too: both were spent."""
+    usage, costs = getattr(error, "usage", None), {}
+    if usage is not None or clarifying is not None:
+        spent = calls_cost(((clarifying and clarifying.model_call_log) or []) + (usage.calls if usage else []),
+                           ((clarifying and clarifying.service_call_log) or []) + (usage.service_calls if usage else []))
+        costs = {"cost_usd": spent["total"], "cost_by_model": spent["by_model"],
+                 "unpriced_calls": spent["unpriced_calls"]}
     if clarifying is not None:
-        spent = run_cost(clarifying)
-        return {**error_event(visitor, ask_id, question, error, kind), "clarified": 1, "cost_usd": spent["total"],
-                "cost_by_model": spent["by_model"], "unpriced_calls": spent["unpriced_calls"]}
-    return {"event": "error", "visitor": visitor, "ask_id": ask_id, "run_id": getattr(error, "run_id", None),
+        costs["clarified"] = 1
+    return {**costs, "event": "error", "visitor": visitor, "ask_id": ask_id, "run_id": getattr(error, "run_id", None),
             "question": saved_question(question), "outcome": "error", "error": kind or type(error).__name__}
 
 
@@ -179,11 +186,13 @@ def capped_event(visitor: str, question: str, cap: str) -> dict:
 
 
 def feedback_event(visitor: str, ask_id: str, run: SavedRun, reason: str, investigation: dict | None, retry: str,
-                   retry_run_id: str | None = None) -> dict:
-    """The event of feedback whose investigation ended: only the diagnosis stage is kept, a fixed vocabulary."""
+                   retry_run_id: str | None = None, spent: dict | None = None) -> dict:
+    """The event of feedback whose investigation ended: only the diagnosis stage is kept, a fixed vocabulary.
+    `spent` is what the investigation and its retry cost (calls_cost)."""
     stage = ((investigation or {}).get("diagnosis") or {}).get("stage")
     return {"visitor": visitor, "ask_id": ask_id, "run_id": run.run_id, "question": run.question,
-            "reason": saved_question(reason), "stage": stage, "retry": retry, "retry_run_id": retry_run_id}
+            "reason": saved_question(reason), "stage": stage, "retry": retry, "retry_run_id": retry_run_id,
+            "cost_usd": spent and spent["total"], "unpriced_calls": spent and spent["unpriced_calls"]}
 
 
 def mcp_event(caller: str, kind: str, outcome: str, seconds: float | None = None, calls=()) -> dict:
@@ -210,10 +219,11 @@ class EventStore:
             db.execute(DAY_TOTALS_SCHEMA)
             db.execute(MCP_SCHEMA)
             db.execute(MCP_DAY_TOTALS_SCHEMA)
-            present = {row["name"] for row in db.execute("PRAGMA table_info(events)")}
-            for column, kind in ADDED_COLUMNS.items():
-                if column not in present:
-                    db.execute(f"ALTER TABLE events ADD COLUMN {column} {kind}")
+            for table, added in (("events", ADDED_COLUMNS), ("feedback", FEEDBACK_ADDED_COLUMNS)):
+                present = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+                for column, kind in added.items():
+                    if column not in present:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     @contextmanager
     def _connect(self, timeout=10):
@@ -239,8 +249,8 @@ class EventStore:
         self._record(capped_event, visitor, question, cap)
 
     def record_feedback(self, visitor: str, ask_id: str, run: SavedRun, reason: str, investigation: dict | None,
-                        retry: str, retry_run_id: str | None = None) -> None:
-        self._record(feedback_event, visitor, ask_id, run, reason, investigation, retry, retry_run_id,
+                        retry: str, retry_run_id: str | None = None, spent: dict | None = None) -> None:
+        self._record(feedback_event, visitor, ask_id, run, reason, investigation, retry, retry_run_id, spent,
                      table="feedback")
 
     def record_mcp_call(self, caller: str, kind: str, outcome: str, seconds: float | None = None, calls=()) -> None:
@@ -270,13 +280,13 @@ class EventStore:
             logger.error("Could not record a %s event: %s", event.get("outcome") or table, type(error).__name__)
 
     def spent(self, day: date) -> float:
-        """The dollars the questions and MCP calls ended on a UTC day cost: the spend cap's measure when there is no
-        gateway (api/spend.py). Feedback's investigations and retries are not in the events, so they are not counted."""
+        """The dollars the questions, feedback and MCP calls ended on a UTC day cost, those that failed included: the
+        spend cap's measure when there is no gateway (api/spend.py)."""
         start, end = day.isoformat(), (day + timedelta(days=1)).isoformat()
         with self._connect() as db:
             # `at` is an ISO time in UTC (_now), so it sorts with the bare dates.
             return sum(db.execute(f"SELECT COALESCE(SUM(cost_usd), 0) FROM {table} WHERE at >= ? AND at < ?",
-                                  (start, end)).fetchone()[0] for table in ("events", "mcp_calls"))
+                                  (start, end)).fetchone()[0] for table in ("events", "feedback", "mcp_calls"))
 
     def events(self) -> list[dict]:
         """Every event, oldest first, with the JSON columns read back."""
