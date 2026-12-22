@@ -67,7 +67,7 @@ class TrialsTest(Nights):
         (document,) = newest["briefing"]["documents"].values()
         self.assertTrue(document["content_hash"])  # a reference and its hash, not a copy of the text
         # What was considered, picked and dropped, and the cost.
-        self.assertEqual([each["title"] for each in newest["considered"]["documents"]], [document["title"]])
+        self.assertEqual([each["title"] for each in newest["considered"]["documents"]], [document["title"], "Article 14"])
         self.assertEqual([each["id"] for each in newest["picked"]], ["pick-1"])
         self.assertEqual(newest["dropped"], [])
         self.assertEqual(newest["cost"]["cap"], money.CAP)

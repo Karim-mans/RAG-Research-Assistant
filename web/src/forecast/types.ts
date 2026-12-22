@@ -41,7 +41,8 @@ export interface ReportPassage {
   url: string;
 }
 
-/** A series in one edition. A value is history when its period is on or before `history_through`, else forecast. */
+/** A series in one edition. A value is history when its period is on or before `history_through`, else
+ * forecast; a forecast of a month before the edition's own is EIA's estimate of it (kind in chart/model.ts). */
 export interface SeriesEdition extends EditionEntry {
   sheet: string;
   history_through: string | null;

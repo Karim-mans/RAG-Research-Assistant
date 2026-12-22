@@ -18,16 +18,16 @@ from .changes import kind_of_change, previous_editions, read_value
 from .files import counts_as_change
 from .outcomes import outcomes
 from .series import SERIES
-from .steo import NAMES, one_per_edition, registered_workbooks
+from .steo import NAMES, is_estimate, one_per_edition, registered_workbooks
 
 KINDS = ("revision", "realisation", "correction", "forecast_error")
 
 # The prepared question for each kind; the figures are named with their editions and release dates.
 QUESTIONS = {
-    "revision": "Why did EIA revise its forecast of {name} for {period} from {old} in the {old_edition} to {new} in "
+    "revision": "Why did EIA revise its {new_word} of {name} for {period} from {old} in the {old_edition} to {new} in "
                 "the {new_edition}?",
     "realisation": "Why was {name} for {period} recorded as {new} in the {new_edition}, when the {old_edition} had "
-                   "forecast {old}?",
+                   "{old_verb} {old}?",
     "correction": "Why did EIA change the recorded {name} for {period} from {old} in the {old_edition} to {new} in "
                   "the {new_edition}?",
     "forecast_error": "Why did the {old_edition} forecast {name} for {period} at {old}, when the outcome recorded in the "
@@ -65,9 +65,13 @@ class Investigation:
 
     def follow_up(self, question):
         old, new = self.figures
-        context = (f"{old.name} for {month_words(old.target_period)}, comparing the {old.kind} in the "
-                   f"{edition_words(old)} with the {new.kind} in the {edition_words(new)}.")
+        context = (f"{old.name} for {month_words(old.target_period)}, comparing the {kind_word(old)} in the "
+                   f"{edition_words(old)} with the {kind_word(new)} in the {edition_words(new)}.")
         return context + CUTOFF.format(cutoff=day_words(self.cutoff)) + " " + question
+
+
+def kind_word(figure):
+    return "estimate" if is_estimate(figure.kind, figure.edition, figure.target_period) else figure.kind
 
 
 def titles(question, figures, cutoff):
@@ -87,13 +91,13 @@ def change_title(old, new):
     subject = f"{month_words(old.target_period)} {SHORT_NAMES.get(old.series_id, old.name)}"
     if old.kind == "forecast" and new.kind == "history":
         verb = "match" if old.value == new.value else "differ from"
-        return f"Why did {subject} {verb} the {month_words(old.edition)} forecast?"
+        return f"Why did {subject} {verb} the {month_words(old.edition)} {kind_word(old)}?"
     first, second = month_words(old.edition), month_words(new.edition)
     if old.edition[:4] == new.edition[:4]:
         first = first.split()[0]  # "March and April 2026"
     if new.kind == "history":
         return f"Why was the recorded {subject} figure corrected between the {first} and {second} outlooks?"
-    return f"Why did the {subject} forecast change between the {first} and {second} outlooks?"
+    return f"Why did the {subject} {kind_word(new)} change between the {first} and {second} outlooks?"
 
 
 def month_words(period):
@@ -141,7 +145,8 @@ def prepare(db, change: Change) -> Investigation:
     question = QUESTIONS[change.kind].format(
         name=series.label, period=month_words(change.target_period), old=f"{old['value']} {series.unit}",
         new=f"{new['value']} {series.unit}", old_edition=edition_words(figures[0]),
-        new_edition=edition_words(figures[1]))
+        new_edition=edition_words(figures[1]), new_word=kind_word(figures[1]),
+        old_verb="estimated" if kind_word(figures[0]) == "estimate" else "forecast")
     return Investigation(change, question + CUTOFF.format(cutoff=day_words(cutoff)), figures, cutoff)
 
 
@@ -171,6 +176,8 @@ def check_error(db, change, forecast):
     both)."""
     if forecast["kind"] != "forecast":
         raise NotInvestigable(f"The {change.from_edition} edition records {change.target_period} as history.")
+    if is_estimate(forecast["kind"], change.from_edition, change.target_period):
+        raise NotInvestigable(f"The {change.from_edition} edition estimates {change.target_period}, a month already over.")
     outcome = next(iter(outcomes(db, change.series_id, change.target_period)), None)
     if outcome is None:
         raise NotInvestigable(f"The {change.to_edition} edition does not give the outcome for {change.target_period}.")

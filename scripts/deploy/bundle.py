@@ -202,6 +202,8 @@ def _stored_contents(index):
     except chroma_store.LayoutChanged as error:
         print(f"Reading collection {index.collection} through Chroma: {error}", flush=True)
         return None
+    except chroma_store.Damaged as error:
+        raise BundleError(f"Collection {index.collection}'s files are damaged, so it is not served: {error}") from error
     for key, passage in passages.items():
         if passage.text_sha256 is None:
             raise BundleError(f"Passage {key} has no stored text.")
@@ -217,7 +219,7 @@ def describe(index, version):
         model_count = model.scores["num_docs"] if model is not None else 0
     vectors = _stored_contents(index)
     # The client is closed afterwards, so the vector index it loaded is not still held when the next one is read.
-    with closing(chromadb.PersistentClient(path=str(index.chroma_dir))) as client:
+    with closing(chromadb.PersistentClient(path=str(chroma_store.readable(index.chroma_dir, index.collection)))) as client:
         collection = client.get_collection(index.collection)
         if vectors is None:
             vectors = _collection_contents(collection)
@@ -240,7 +242,7 @@ DIAGNOSTIC_RESULTS = 100  # how many neighbours a failed vector check looks thro
 
 def check_vector_index(index):
     """Run describe's vector check alone, without comparing the index's parts."""
-    with closing(chromadb.PersistentClient(path=str(index.chroma_dir))) as client:
+    with closing(chromadb.PersistentClient(path=str(chroma_store.readable(index.chroma_dir, index.collection)))) as client:
         collection = client.get_collection(index.collection)
         _check_vectors(collection, collection.get(include=[])["ids"])
 
@@ -307,6 +309,8 @@ def _copy_store(source, collection, target):
         for segment in segments:
             if (source / segment).is_dir():  # a small collection may not have written its vector index yet
                 shutil.copytree(source / segment, target / segment)
+                # Space past the vectors holds whatever the writing process's memory held: none of it is shipped.
+                chroma_store.zero_unused(target / segment)
                 _refuse_deleted(_deleted_vectors(target / segment), collection)
         with closing(chromadb.PersistentClient(path=str(full))) as client:
             for other in client.list_collections():

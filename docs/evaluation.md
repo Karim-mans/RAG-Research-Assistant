@@ -10,7 +10,6 @@ The notebook compares BM25, dense search, RRF, and RRF followed by Cohere rerank
 
 The research agent splits a comparison into one search per publisher and per month, so the notebook also runs each development question's planned searches ([searches.py](../evals/benchmarks/searches.py), written from the question alone and shared with the research agent's goldens) through the agent's own search code. A comparison whose parts sit in different documents of one publisher, such as two meetings or two articles, gets one search per part with its own focused query. As in the agent, a question with more than one planned search ranks each part on its own focus, and one with a single planned search ranks it on the whole question plus its focus. Months requested from a publisher whose editions carry no month tags are dropped with a note, saved with each search's results alongside the months that have no edition. It scores the passages they return together, against Cohere's ranking of the single unfiltered search cut at the same number of passages. That single search ranks the same screened text the agent's search sends to Cohere. Grades from an earlier run can be reused with `REUSE_GRADES_FROM`, so only newly surfaced passages need the judge. For a run on another index generation, also set `REUSE_CATALOG` to that generation's `passages.sqlite3`: a grade carries over only when the passage's text below its heading is unchanged.
 
-
 ## Evaluate answers with DeepEval
 
 The [80-question benchmark](../evals/benchmarks/README.md) includes trend analysis, cross-document synthesis, and partial or missing evidence. Run `uv run python -m evals.benchmarks` to check the references offline. The commands below collect and score the eight original pilot questions.
@@ -189,6 +188,30 @@ It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either 
 
 A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
 are corrected, then checked on a second sample that leaves the first one out (and, for a third, `--exclude` the second: what that one left out stays out).
+
+The first check (50 items, 2026-12-21) passed on oil, gas and region and failed on electricity and renewables. The fixes
+agreed after it (an item about wind, sun, water or another renewable source is renewables, not electricity; Great British Energy
+is renewables; nuclear fusion and electric or hybrid cars are no topic) are checked on a recheck of 20 fresh items instead of 50:
+
+```sh
+uv run python -m evals.news_labels sample --recheck --archive PATH --out FOLDER_2 --exclude FOLDER
+```
+
+It takes items outside the development half and every excluded sample so that each fix is exercised: at least 4 whose title or
+opening words name a renewable source (wind but not "wind down", solar, hydro, geothermal, tidal), 3 naming Great British Energy or
+GB Energy, 3 naming fusion, 3 naming electric or hybrid cars or EVs, and 4 naming electricity (electric, grid, nuclear, power plants,
+batteries) and none of the other groups' words; then any item naming these words, up to 20. An item counts towards every group it
+names. The groups are found by the words, not by the rules' labels, so the rules cannot choose items they get right. Within each group
+the publishers are taken in turn, each in an order of chance fixed by the attempt. A group with too few items is named with its count,
+and the rule is saved with the sample. `compare` sees that it is a recheck and passes it when
+electricity and renewables are each at least 80% right on both counts, all topics together at least 90%, no UK item is labelled US or
+the other way round, and at most 1 of 20 regions is wrong. The verdict says that oil, gas and region rest on the first check. A recheck
+of fewer than 20 items can fail but not pass, and `sample --recheck` refuses to run without `--exclude`.
+
+The recheck (20 items, 2026-12-22) failed as well. Both checks failed as measured, and the labels stay off. Karim then decided
+(2026-12-22) that nuclear is electricity only, wind and solar are renewables only, and an item that covers several topics gets
+several labels. So an item about a renewable source is also electricity when it names electricity in its own right: nuclear
+power, coal-, gas- or oil-fired power, the grid or transmission lines. "British thermal units" is no longer read as Britain.
 
 ## The daily briefing's test days
 

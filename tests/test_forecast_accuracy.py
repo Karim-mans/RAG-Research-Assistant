@@ -70,6 +70,20 @@ class ForecastErrorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "The 2026-03 edition forecasts .* for 2026-02, before its own month"):
             forecast_errors(self.db)
 
+    def test_an_estimate_of_a_month_already_over_is_neither_scored_nor_scored_against(self):
+        # Columns Dec 2025 to Apr 2026. For generation the last two historical months are estimates, so January is first
+        # recorded in April's edition; March's estimate of it (5.0) is no forecast and February has no outcome yet.
+        def generation(month, last_history, values):
+            return steo_workbook(month, last_history, first="2025-12", months=5,
+                                 values={**henry_hub([1.0] * 5), "TSEOTWH": values})
+        self.save("2026-01", "2026-01-13", generation("2026-01", "2025-12", [1.0, 2.0, 2.5, 3.0, 3.5]))
+        self.save("2026-03", "2026-03-10", generation("2026-03", "2026-02", [1.0, 5.0, 6.0, 4.0, 4.0]))
+        self.save("2026-04", "2026-04-07", generation("2026-04", "2026-03", [1.0, 8.0, 7.0, 6.0, 4.0]))
+        build_forecast_values(self.db)
+        found = [e for e in forecast_errors(self.db) if e["series_id"] == "TSEOTWH"]
+        self.assertEqual([(e["edition"], e["target_period"], e["latest"]["error"], e["first_reported"]["outcome"]["edition"])
+                          for e in found], [("2026-01", "2026-01", -6.0, "2026-04")])
+
     def test_accuracy_can_use_the_first_reported_outcome(self):
         self.three_editions()
         band = {a["band"]: a for a in accuracy(self.db, outcome="first_reported")

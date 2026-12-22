@@ -13,7 +13,7 @@ type ChangeDates = { format: string; changed: Record<string, string | null> };
 type Status = { format: string; sections: Record<string, Run> };
 type Run = { state: string; checked_at: string | null; changed_at: string | null };
 
-const STATES: Record<string, [label: string, note?: string]> = {
+export const STATES: Record<string, [label: string, note?: string]> = {
   updated: ["Updated"],
   nothing_new: ["Nothing new"],
   partly_updated: ["Partly updated", "Some of its sources could not be checked."],
@@ -25,7 +25,7 @@ const STATES: Record<string, [label: string, note?: string]> = {
 };
 
 // One missed night plus a margin. A run that is killed writes nothing, so only its silence tells.
-const LATE_MS = 36 * 3600 * 1000;
+export const LATE_MS = 36 * 3600 * 1000;
 
 function shownState({ state, checked_at, changed_at }: Run, changed: string | null) {
   if (checked_at && Date.now() - Date.parse(checked_at) > LATE_MS) return "late";

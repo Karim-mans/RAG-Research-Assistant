@@ -9,13 +9,19 @@ An item has any of four topics, or none (then it is listed on Home only), and on
    global. Between the US and the UK the publisher's own country wins. The opening words are read the same way when the
    title names no place; with none there either, the region is the publisher's own country.
 
-Coal, hydrogen and "clean energy" in general are no topic. Nuclear power and coal-fired power are electricity.
+Coal, hydrogen, nuclear fusion, electric and hybrid cars, and "clean energy" in general are no topic. Nuclear power and
+coal-fired power are electricity. An item about wind, sun, water or another renewable source is renewables, and also
+electricity only when it names electricity in its own right: nuclear power, coal-, gas- or oil-fired power, the grid or
+transmission lines. So "Solar generation passed coal" is renewables, and "Nuclear and hydropower output rose" both.
+Great British Energy, the UK's publicly owned clean power company, is renewables, but its nuclear arm (Great British
+Energy – Nuclear) is electricity.
 """
 
 import re
 
 # Whether the news file carries the labels, and so whether the pages show them and pick a topic's own items. Off until
-# they have been checked by hand on 50 real items (evals/news_labels/).
+# they have been checked by hand on 50 real items and, after the fixes that check led to, on a recheck of 20
+# (evals/news_labels/).
 SHOW_LABELS = False
 
 TOPICS = ("oil", "gas", "electricity", "renewables")
@@ -37,9 +43,22 @@ NOTE_ABOUT_THE_ARTICLE = re.compile(r"(the|this)?\s*(TIE|article)\b.*\b(updated|
 # Every edition of the outlook has a chapter on each topic, which its title does not say.
 COVERS = {"eia_steo": TOPICS}
 
-# Names that hold another topic's word, and the word each one is read as.
+# Electric and hybrid cars and their batteries, which are sold to drivers and are no news about electricity. One form a
+# line, the longer before the shorter that starts the same way.
+CAR_FORMS = [
+    r"(EVs?|electric[- ](vehicles?|cars?)) batter(y|ies)",
+    r"(hybrid|battery|plug-in)( hybrid)?[- ]electric( vehicles?| cars?| sales)?",  # "plug-in hybrid electric vehicles"
+    r"(electric|hybrid|plug-in)( and plug-in| or hybrid)?( hybrid)?[- ](vehicles?|cars?|vans?|trucks?|bus(es)?|SUVs?)",
+    r"hybrid( vehicle| car)? sales|hybrids|EVs?",
+]
+CARS = "|".join(CAR_FORMS)
+# Names that hold another topic's word, and the word each one is read as. Fusion makes no power yet, so it is no news
+# about electricity either. Great British Energy is the UK's clean power company, but its nuclear arm is electricity.
 READ_AS = [(re.compile(rf"\b({names})\b", re.I), word) for names, word in (
     (r"greenhouse gas(es)?|nuclear decommissioning authority|national grid|heat batter(y|ies)|wind[- ]?down", ""),
+    (rf"(nuclear )?fusion( energy| power| reactors?| plants?)?|{CARS}", ""),
+    (r"Great British Energy\W+Nuclear", "nuclear"),
+    (r"Great British Energy|GB Energy", "renewables"),
     (r"biodiesel|renewable diesel|ethanol|sustainable aviation fuel|biomass", "biofuel"),
     (r"(natural|hydrocarbon) gas( plant)? liquids|liquefied petroleum gas(es)?", "petroleum"))]
 WORDS = {
@@ -48,16 +67,16 @@ WORDS = {
     "gas": r"gas|LNG|Henry Hub|price cap|cap rates",
     "electricity": r"electric|electrical|electricity|electrify"
                    r"|power (plants?|stations?|grid|sector|generat\w+|prices?|demand|consumption|supply|markets?|cable)"
-                   r"|(coal|gas)-fired|nuclear|reactors?|grid|pylons?|batter(y|ies)|price cap|cap rates"
-                   r"|solar|wind|hydro|hydropower|hydroelectric",
-    "renewables": r"renewables?|solar|wind|hydro|hydropower|hydroelectric|geothermal|tidal|biofuels?",
+                   r"|(coal|gas)-fired|nuclear|reactors?|grid|transmission lines?|pylons?|batter(y|ies)|price cap|cap rates"
+                   r"|(coal|gas|fossil|oil|petroleum)[- ]generat(ion|ing|ed|es?)|generating (capacity|units?|plants?)",
+    "renewables": r"renewables?|solar|wind|hydro|hydropower|hydroelectric(ity)?|geothermal|tidal|biofuels?",
 }
 
 # Places, as capitalised names: "us" is a word and "US" a country.
 PLACES = {
     "us": r"U\.?S\.?(?!\w)|United States\b|America\b(?<!Latin America)(?<!South America)|Lower 48\b|Alaskan?\b|California\b"
           r"|Texas\b|New England\b|New York\b|Gulf Coast\b|Permian\b",
-    "uk": r"UK\b|United Kingdom\b|(Great )?Britain\b|British\b|England\b|Scotland\b|Scottish\b|Wales\b|Welsh\b"
+    "uk": r"UK\b|United Kingdom\b|(Great )?Britain\b|British\b(?![- ](?i:thermal))|(?<!New )England\b|Scotland\b|Scottish\b|(?<!South )Wales\b|Welsh\b"
           r"|Northern Ireland\b|North Sea\b",
     "global": r"[Gg]lobal(ly)?\b|[Ww]orld(wide)?\b|[Ii]nternational\b|[Cc]ountries\b|OPEC\b|COP\d+\b|Europe(an)?\b"
               r"|Asian?\b|Africa\b|Middle East\b|Latin America\b|South America\b|Caribbean\b|Strait of Hormuz\b|Red Sea\b"
@@ -70,9 +89,15 @@ PLACES = {
               r"|Vietnam\b|Thailand\b|Malaysia\b|Philippines\b|Taiwan\b|New Zealand\b|Oman\b|Yemen\b|Syria\b|Bahrain\b"
               r"|Libya\b|Algeria\b|Morocco\b|Mozambique\b|Ghana\b|Kenya\b|Chile\b|Peru\b|Ecuador\b|Bolivia\b|Trinidad\b",
 }
-# Praise, or money from abroad for something at home, which says nothing of other places.
-NO_PLACE = re.compile(r"\bworld(['’]s (first|\w+est|leading)|[- ](leading|class|first))\b|\binternational invest(ors?|ment)\b", re.I)
+# Praise, money from abroad for something at home, or an agency named after the world that an item quotes whatever it is
+# about: none says anything of other places.
+NO_PLACE = re.compile(r"\bworld(['’]s (first|\w+est|leading)|[- ](leading|class|first))\b|\binternational invest(ors?|ment)\b"
+                      r"|\binternational (atomic )?energy agency\b|\bworld nuclear association\b|\bworld bank\b", re.I)
 
+# Electricity named in its own right, which keeps the topic beside renewables: "Nuclear and hydropower output rose" is
+# both, "Solar generation with battery storage rises" renewables only. Fusion is read away before this is searched.
+ELECTRICITY_OF_ITS_OWN = re.compile(r"\b(nuclear|reactors?|(coal|gas|oil|petroleum|fossil)[- ](fired|generated|generation)"
+                                    r"|grid|transmission lines?)\b", re.I)
 IS_ABOUT = {topic: re.compile(rf"\b({words})\b", re.I) for topic, words in WORDS.items()}
 NAMES = {region: re.compile(rf"\b({places})") for region, places in PLACES.items()}
 
@@ -95,7 +120,12 @@ def labels(source, title, text):
 def topics_in(text):
     for names, word in READ_AS:
         text = names.sub(word, text)
-    return [topic for topic in TOPICS if IS_ABOUT[topic].search(text)]
+    found = [topic for topic in TOPICS if IS_ABOUT[topic].search(text)]
+    # The renewables page holds what renewable sources make, their electricity included, so the electricity page need
+    # not hold it twice. Only another source of power, or the grid, makes an item about electricity as well.
+    if "renewables" in found and not ELECTRICITY_OF_ITS_OWN.search(text):
+        return [topic for topic in found if topic != "electricity"]
+    return found
 
 
 def region_in(text, home):

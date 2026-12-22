@@ -18,6 +18,7 @@ import sqlite3
 import chromadb
 
 from scripts.deploy.bundle import FOUND_WITHIN
+from scripts.indexing.chroma_store import readable
 
 from .checks import CheckFailed
 
@@ -104,7 +105,7 @@ def _missed(index, ids):
     if not ids:
         return []
     missed = []
-    with closing(chromadb.PersistentClient(path=str(index.chroma_dir))) as client:
+    with closing(chromadb.PersistentClient(path=str(readable(index.chroma_dir, index.collection)))) as client:
         collection = client.get_collection(index.collection)
         for batch in batched(sorted(ids), 128):
             rows = collection.get(ids=list(batch), include=["embeddings"])
