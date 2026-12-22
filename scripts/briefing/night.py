@@ -177,6 +177,7 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
               "state": "started", "items": [], "spend": spend.summary()}
     by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing[part]}
     figure_texts = {entry["id"]: figure_of(entry).text() for entry in listing["figures"]}
+    figure_sources = {entry["id"]: figure_of(entry).record()["source_id"] for entry in listing["figures"]}
     # Searches stop at the list's cutoff, on the same clock as the values' first-seen times (UTC), which can be a day
     # after the run's local date.
     cutoff = listing["cutoff"][:10]
@@ -222,7 +223,7 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
                                                           checking.answered_verdicts),
                                             checking_call(spend, models, models.repair,
                                                           checking.REPAIR_MAX_OUTPUT_TOKENS, checking.answered_repair),
-                                            models.name)
+                                            models.name, sources=figure_sources)
         labels = openings(archive, listing)
         picks_by_id = {each["id"]: each for each in counted}
         record["items"] = [draft_item(picks_by_id[item["pick"]], found[item["pick"]], item, figure_texts,

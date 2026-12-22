@@ -12,7 +12,8 @@ import unittest
 
 from scripts.briefing import checking, money, night
 from tests.test_briefing_money import MoneyTest, Researcher, five_documents
-from tests.test_briefing_night import DAY, Checker, Model, items, listing, picks, repair
+from tests import test_briefing_night
+from tests.test_briefing_night import DAY, MOVE_ID, Checker, Model, finish, items, listing, picks, repair
 
 
 def one_item(*texts):
@@ -185,6 +186,45 @@ class CheckingTest(unittest.TestCase):
             with self.subTest(number=number):
                 raw = json.dumps({"sentences": [{"number": number, "verdict": "supported"}]})
                 self.assertEqual(checking.verdicts_of(raw, 1)[0]["verdict"], checking.NOT_SUPPORTED)
+
+class PublisherNameTest(unittest.TestCase):
+    """A figure's publisher may be named, though its text names only the data it is (an outlook's STEO cell, a move
+    worked out by code)."""
+    # The night tests' archive, offline index and real research, imported by module so their tests do not run twice.
+    setUp = test_briefing_night.NightTest.setUp
+    night, saved = test_briefing_night.NightTest.night, test_briefing_night.NightTest.saved
+
+    def night_naming(self, sentence):
+        detail, saved = self.night(
+            picks([MOVE_ID]), items(("pick-1", [(sentence, [MOVE_ID])])),
+            finish({"statement": "Henry Hub fell by $0.09 to $3.98.", "ref": "figure-3", "quote": "-0.09",
+                    "table_value": True}))
+        return detail, saved["checking"]["items"][0]
+
+    def test_eia_may_be_named_for_its_own_figure(self):
+        detail, item = self.night_naming("EIA data show Henry Hub fell by $0.09 to $3.98.")
+        self.assertEqual((detail["state"], item["outcome"]), ("drafted", "kept"))
+
+    def test_another_publisher_may_not_be_named_for_an_eia_figure(self):
+        detail, item = self.night_naming("Ofgem data show Henry Hub fell by $0.09 to $3.98.")
+        self.assertEqual(detail["state"], "all_dropped")
+        self.assertIn("the name Ofgem is not in the claims or figures it names", item["versions"][0]["reasons"][0])
+
+    def test_an_outlook_figure_is_eias_and_a_claim_names_its_own_publisher(self):
+        steo = ("Change in Henry Hub natural gas spot price, 2025 average: 0.6497910833 dollars per million Btu, worked "
+                "out by code from 3.139569083 dollars per million Btu (STEO 2025-01 edition) to 3.789360167 dollars per "
+                "million Btu (STEO 2025-02 edition)")
+        given = {"figure": {"id": "figure", "text": steo},
+                 "claim-1-1": {"id": "claim-1-1", "statement": "Storage fell by 80 Bcf.", "sources": []}}
+        sources = {"figure": "eia_steo"}
+        support = checking.support_text(["figure"], given, sources)
+        self.assertEqual(checking.code_problems("EIA raised its 2025 Henry Hub forecast by $0.65 to $3.79.", support), [])
+        self.assertEqual(checking.code_problems("Ofgem raised its 2025 Henry Hub forecast to $3.79.", support),
+                         ["the name Ofgem is not in the claims or figures it names"])
+        claim_only = checking.support_text(["claim-1-1"], given, sources)
+        self.assertEqual(checking.code_problems("EIA said storage fell by 80 Bcf.", claim_only),
+                         ["the name EIA is not in the claims or figures it names"])
+
 
 class CodeCheckTest(unittest.TestCase):
     """The code check on its own: what it catches and what it lets through to the model."""

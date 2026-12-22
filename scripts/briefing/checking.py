@@ -155,11 +155,25 @@ def season(match):
     return f"{first}-{first + 1}"
 
 
-def support_text(rests_on, given):
-    """What a sentence may draw on: the claims' statements and the figures' texts. Not the titles of the documents a
-    claim quotes, though the writer saw them: a figure or name in a title is not a claim, and the check holds a
-    sentence to its claims."""
-    parts = [given[each]["statement"] if is_claim(given[each]) else given[each]["text"] for each in rests_on]
+# How a sentence may name the publisher of a figure it rests on. A figure's text names the data it is (an outlook's
+# STEO cell, a value of the data API, a move worked out by code), not always who published it, so without this "EIA
+# raised its forecast" fails against EIA's own figures. Only the figure's own publisher is added: a name no claim or
+# figure is from still fails.
+FIGURE_PUBLISHERS = {"eia_steo": "EIA, the Energy Information Administration, Short-Term Energy Outlook",
+                     "eia_api": "EIA, the Energy Information Administration"}
+
+
+def support_text(rests_on, given, sources=None):
+    """What a sentence may draw on: the claims' statements, and the figures' texts with their publisher's names
+    (`sources` gives each figure's source id). Not the titles of the documents a claim quotes, though the writer saw
+    them: a figure or name in a title is not a claim, and the check holds a sentence to its claims."""
+    parts = []
+    for each in rests_on:
+        if is_claim(given[each]):
+            parts.append(given[each]["statement"])
+        else:
+            publisher = FIGURE_PUBLISHERS.get((sources or {}).get(each))
+            parts.append(given[each]["text"] + (f" ({publisher})" if publisher else ""))
     return plain(" \n ".join(parts))
 
 
@@ -405,14 +419,14 @@ def verdicts_of(raw, count):
 # One version of an item
 
 
-def checked_version(label, sentences, given, check_call, versions):
+def checked_version(label, sentences, given, sources, check_call, versions):
     """One version of an item, checked and added to `versions`: each sentence with the claims and figures it names,
     its code problems and its verdict, and whether the version passed. The model is asked only when every sentence
     passed code. The version is on record before the call, so one the money stops still shows its sentences."""
     shown = [{"text": s["text"], "rests_on": s["rests_on"],
               "claims": {each: given[each]["statement"] for each in s["rests_on"] if is_claim(given[each])},
               "figures": {each: given[each]["text"] for each in s["rests_on"] if not is_claim(given[each])},
-              "code": code_problems(s["text"], support_text(s["rests_on"], given))} for s in sentences]
+              "code": code_problems(s["text"], support_text(s["rests_on"], given, sources))} for s in sentences]
     version = {"version": label, "sentences": shown, "passed": False}
     versions.append(version)
     if any(s["code"] for s in shown):
@@ -464,21 +478,21 @@ def repaired(sentences, given, reasons, repair_call):
     return kept, record
 
 
-def check_item(item, given, check_call, repair_call):
+def check_item(item, given, sources, check_call, repair_call):
     """One item's checking record: every version of it, the repair, and whether it is kept (with its final
     sentences) or dropped (with the reason)."""
     record = {"pick": item["pick"], "versions": [], "repair": None}
     if check_call is None or repair_call is None:
         return {**record, "outcome": "dropped", "reason": "unchecked: no checking model is switched on"}
     try:
-        first = checked_version("written", item["sentences"], given, check_call, record["versions"])
+        first = checked_version("written", item["sentences"], given, sources, check_call, record["versions"])
         if first["passed"]:
             return {**record, "outcome": "kept", "sentences": item["sentences"]}
         sentences, record["repair"] = repaired(item["sentences"], given, first["reasons"], repair_call)
         if not sentences:
             return {**record, "outcome": "dropped", "reason": "failed its check, and the repair left no sentence: "
                     + "; ".join(first["reasons"])}
-        second = checked_version("repaired", sentences, given, check_call, record["versions"])
+        second = checked_version("repaired", sentences, given, sources, check_call, record["versions"])
         if second["passed"]:
             return {**record, "outcome": "repaired", "sentences": sentences}
         return {**record, "outcome": "dropped", "reason": "failed its check again after one repair: "
@@ -490,11 +504,12 @@ def check_item(item, given, check_call, repair_call):
                 "reason": f"unchecked: a check or repair call failed: {type(error).__name__}: {error}"}
 
 
-def check(items, received, check_call, repair_call, model):
+def check(items, received, check_call, repair_call, model, *, sources):
     """The checking record of the night: each written item checked, repaired once or dropped. `received` is what the
-    writer was given (writing.writer_input), so code and the model check against exactly what it saw."""
+    writer was given (writing.writer_input), so code and the model check against exactly what it saw; `sources` is
+    each figure's source id by its list id, so a sentence may name the figure's publisher."""
     given = {d["pick"]: {entry["id"]: entry for entry in d["claims"] + d["figures"]} for d in received["developments"]}
-    checked = [check_item(item, given[item["pick"]], check_call, repair_call) for item in items]
+    checked = [check_item(item, given[item["pick"]], sources, check_call, repair_call) for item in items]
     return {"checker": {"model": model, "same_model_as_writer": True, "note": same_model_note(model)},
             "prompts": PROMPT_VERSIONS, "items": checked,
             "kept": [{"pick": each["pick"], "sentences": each["sentences"]} for each in checked if "sentences" in each],
