@@ -15,19 +15,27 @@ A failing item is repaired once: one call that sees only the item's sentences, t
 from and the reasons it failed, and rewrites it. The repaired item is checked again by code and by the model, and
 dropped if it still fails. An item is never kept unchecked: one whose check or repair no longer fits in checking's
 share of the night's cap (money.py), whose check or repair call fails, or whose text the screening holds back, is
-dropped; the items checked before it stay. Each failed call is a problem of the night, and a night that loses every
-item it would have kept to failed calls fails, so an outage of the checking model never looks like a quiet night.
+dropped; the items checked before it stay. Each failed call is a problem of the night, and a night with no item left
+that lost any to a failed call fails in checking (night.py), so an outage of the checking model never looks like a
+night where nothing passed.
 
-An amount (a number with its unit beside it) must be one of the support's amounts with the same unit, after "to" or
-"from" the same range word, after "by" no amount the support gives after "to" or "from", and with the same value or the support's value rounded half up to the decimals the
-sentence shows (never one at an exact half, where rounding rules disagree, and never to zero); cents and pence may give a dollar or pound
-amount. A dated day must be a dated day of the support, and a month with its year one of its months. Words with digits
-("Q3", "CO2") and numbers in words ("doubled", "nine", "first quarter") must appear as written. Where unsure, code
-rejects: a true sentence it cannot match is repaired or dropped, and a wrong number is never let through for it.
+An amount (a number with its unit beside it) must be one of the support's amounts with the same unit and scale; after
+"to" or "from" the same range word; after "by" a change, never an amount the support gives after "to" or "from"; and
+with the same value or the support's value rounded half up to the decimals the sentence shows (never one at an exact
+half, where rounding rules disagree, and never to zero). Cents and pence may give a dollar or pound amount; Bcf is
+billion cubic feet and kWh kilowatthours. A dated day must be a dated day of the support, a month with its year one of
+its months, and a bare number is never read from a date. A season ("winter 2025-26") is its two years however either
+side writes it. Words with digits ("Q3", "CO2") and numbers, multiples and parts in words ("doubled", "nine",
+"tenfold", "a third", "first quarter") must appear as written. A sentence may name the publisher of a figure it rests
+on (EIA for an outlook cell or a value of EIA's data API), and no other name the support lacks. Where unsure, code
+rejects: a true sentence it cannot match is repaired or dropped.
 
-What code cannot catch: two figures with no unit or the same unit and range word swapped, a figure moved to another
-sentence's claim, or a date named elsewhere in the support. The model is told code checked only presence, and is
-asked about these; its verdicts are not measured here.
+Code checks presence, not meaning, so some wrong numbers pass it and are left to the model: two figures with no unit,
+or the same unit and range word, swapped; a value given to another edition or period than the support's; a level
+written as a change without "by", or where the support gives the level with no "to" or "from" ("down $3.41" where
+$3.41 is the new edition's figure); a figure moved to another sentence's
+claim; a number with no unit taken from another quantity ("3 rigs" from "Table 3"); or a date named elsewhere in the
+support. The model is told code checked only presence, and is asked about these; its verdicts are not measured here.
 
 The checker is the same model as the writer, so it may share the writer's blind spots; the record says so, and its
 verdicts are measured in the paid test on past days, not by these offline checks.
