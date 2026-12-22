@@ -1,0 +1,60 @@
+{
+ "format": "briefing/1",
+ "date": "2026-04-01",
+ "cutoff": "2026-04-01T03:30:00+00:00",
+ "published_at": "2026-04-01T04:05:00Z",
+ "version": 1,
+ "history": [],
+ "model": "fixture",
+ "prompts": {
+  "picking": "fixture",
+  "writing": "fixture"
+ },
+ "items": [
+  {
+   "id": "item-1",
+   "day": "2026-03-31",
+   "topics": [
+    "renewables"
+   ],
+   "region": "us",
+   "sentences": [
+    {
+     "text": "EIA expects solar to add more generating capacity in 2026 than any other source.",
+     "rests_on": [
+      "claim-1-1"
+     ]
+    }
+   ],
+   "claims": {
+    "claim-1-1": {
+     "statement": "Solar leads planned capacity additions in 2026.",
+     "citations": [
+      {
+       "quote": "Solar accounts for the largest share of planned capacity additions in 2026.",
+       "title": "Solar leads capacity additions",
+       "date": "2026-03-31",
+       "url": "https://www.eia.gov/todayinenergy/detail.php?id=3",
+       "locator": "paragraph 1",
+       "document": "snapshot-3",
+       "figure": null
+      }
+     ]
+    }
+   },
+   "figures": {}
+  }
+ ],
+ "documents": {
+  "snapshot-3": {
+   "snapshot_id": 3,
+   "source_id": "eia_news",
+   "publisher": "EIA · Today in Energy",
+   "title": "Solar leads capacity additions",
+   "url": "https://www.eia.gov/todayinenergy/detail.php?id=3",
+   "published_on": "2026-03-31",
+   "retrieved_at": "2026-03-31T06:00:00+00:00",
+   "content_hash": "0000000000000000000000000000000000000000000000000000000000000003"
+  }
+ }
+}
