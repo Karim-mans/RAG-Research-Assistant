@@ -1,0 +1,241 @@
+"""Trials (scripts/briefing/trials.py) on the password-protected dashboard, Karim's marks, the publishing command, and
+that no trial can be reached from outside.
+
+The nights are real daily runs with the fake briefing models of tests/test_briefing_night.py; the API is the site's own
+(create_app, as the server starts it). The dashboard page itself is tested in web/src/DashboardPage.test.tsx."""
+
+from datetime import date
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+from api.dashboard import PASSWORD_HEADER
+from scripts.briefing import money, published, publishing, trials
+from api.mcp import Refused, archive_reading
+from scripts.deploy import bundle
+from scripts.deploy.cli import main
+from scripts.retrieval.keyword import search_bm25
+from tests import test_daily_run
+from tests.test_briefing_night import failing_models, fake_models
+from tests.test_briefing_pages import GUESSES
+from tests.test_briefing_what_is_new import Nights, article
+
+PASSWORD = "test-dashboard-password"
+SENTENCE = b"PRIVATE DRAFT SENTENCE"
+NEVER = "1999-01-01"
+
+
+class TrialsTest(Nights):
+    api = test_daily_run.DailyRunTest.api
+
+    def run_night(self, make_models, day=14):
+        self.collectors.articles = [article(date(2026, 12, day - 1), str(day), "Henry Hub prices rose.")]
+        return self.night(day, briefing_models=make_models)
+
+    def store(self):
+        return self.paths.archive.parent / "briefings"
+
+    def dashboard(self, client):
+        reply = client.get("/api/dashboard", headers={PASSWORD_HEADER: PASSWORD})
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return reply.json()["briefings"]
+
+    def mark(self, client, night, password=PASSWORD, **body):
+        return client.post(f"/api/dashboard/briefings/{night}/mark", json=body,
+                           headers={PASSWORD_HEADER: password} if password else {})
+
+    def test_each_trial_shows_its_briefing_sources_choices_and_cost_and_takes_a_mark(self):
+        self.night(13)
+        failed = self.run_night(failing_models)
+        record = self.run_night(fake_models, day=15)
+        client = self.api(PASSWORD)
+        shown = self.dashboard(client)
+        self.assertEqual(shown["publishing"], "off")
+        newest, older = shown["trials"][:2]
+        self.assertEqual((newest["night"], newest["day"], newest["state"]), (record["version"], "2026-12-15", "drafted"))
+        self.assertEqual(older["night"], failed["version"])
+        self.assertEqual((older["state"], older["failed_in"], older["briefing"]), ("failed", "picking", None))
+        self.assertIn("the picking model is down", older["error"])
+        # The briefing as it would be published, with its quotes and sources.
+        (item,) = newest["briefing"]["items"]
+        self.assertEqual(item["sentences"][0]["text"], "PRIVATE DRAFT SENTENCE: Henry Hub prices rose.")
+        (citation,) = item["claims"]["claim-1-1"]["citations"]
+        self.assertEqual(citation["quote"], "Henry Hub prices rose.")
+        (document,) = newest["briefing"]["documents"].values()
+        self.assertTrue(document["content_hash"])  # a reference and its hash, not a copy of the text
+        # What was considered, picked and dropped, and the cost.
+        self.assertEqual([each["title"] for each in newest["considered"]["documents"]], [document["title"], "Article 14"])
+        self.assertEqual([each["id"] for each in newest["picked"]], ["pick-1"])
+        self.assertEqual(newest["dropped"], [])
+        self.assertEqual(newest["cost"]["cap"], money.CAP)
+        self.assertIsNotNone(newest["cost"]["dollars"])
+        self.assertEqual((newest["publishing"], newest["published"], newest["mark"]), ("off", False, None))
+        # Karim's mark, kept in the private store and shown with the trial; marking again replaces it.
+        self.assertEqual(self.mark(client, record["version"], good=True, reason="Clear.").status_code, 200)
+        reply = self.mark(client, record["version"], good=False, reason="  Too vague on the date. ")
+        self.assertEqual(reply.json()["mark"]["reason"], "Too vague on the date.")
+        self.assertEqual(self.dashboard(client)["trials"][0]["mark"]["good"], False)
+        self.assertTrue((self.store() / "marks" / f"{record['version']}.json").is_file())
+        for root in (self.paths.bundle_root, self.paths.public):
+            self.assertFalse([path for path in Path(root).rglob("*") if b"Too vague" in _bytes(path)])
+
+    def test_a_mark_needs_a_yes_or_no_a_reason_and_a_night_that_had_a_trial(self):
+        self.night(13)
+        record = self.run_night(fake_models)
+        client = self.api(PASSWORD)
+        for body in ({"good": True}, {"good": True, "reason": " "}, {"good": "yes", "reason": "Fine."},
+                     {"good": True, "reason": "x" * 2001}):
+            with self.subTest(body=body):
+                self.assertEqual(self.mark(client, record["version"], **body).status_code, 422)
+        reply = client.post(f"/api/dashboard/briefings/{record['version']}/mark", content=b"[1]",
+                            headers={PASSWORD_HEADER: PASSWORD})
+        self.assertEqual(reply.status_code, 422)
+        for night in ("daily-19990101T033000Z", "..%2Fnights%2Fx", "nights"):
+            with self.subTest(night=night):
+                self.assertEqual(self.mark(client, night, good=True, reason="Fine.").status_code, 404)
+        self.assertFalse((self.store() / "marks").exists())
+
+    def test_without_the_password_a_trial_answers_exactly_as_a_night_that_never_existed(self):
+        self.night(13)
+        record = self.run_night(fake_models)
+        draft = json.loads((self.store() / "drafts" / f"{record['version']}.json").read_text())
+        research_runs = [Path(each["run"]).stem for each in draft["research"] if each.get("run")]
+        self.assertTrue(research_runs)
+        client = self.api(PASSWORD)
+        never_night = "daily-19990101T033000Z"
+
+        def same(path, made_up, method="get", **options):
+            reply = getattr(client, method)(path, **options)
+            never = getattr(client, method)(made_up, **options)
+            self.assertEqual((reply.status_code, reply.content.replace(path.rsplit("/", 1)[-1].encode(), b"ID")),
+                             (never.status_code, never.content.replace(made_up.rsplit("/", 1)[-1].encode(), b"ID")),
+                             path)
+            self.assertNotIn(SENTENCE, reply.content, path)
+
+        # Guessed addresses and direct files: the day's address, the night's name, the private store's files.
+        for guess in (*GUESSES, f"{record['version']}.json", f"drafts/{record['version']}.json",
+                      f"../briefings/drafts/{record['version']}.json"):
+            same(f"/api/briefings/{guess}", f"/api/briefings/{NEVER}.json")
+        # The list.
+        self.assertEqual(client.get("/api/briefings/index.json").json()["briefings"], [])
+        self.assertNotIn(SENTENCE, client.get("/api/answers").content)
+        # Shared links: the night and its research runs are no shared answer and no run.
+        for name in (record["version"], *research_runs):
+            same(f"/api/answers/{name}", "/api/answers/never-made")
+            same(f"/api/runs/{name}", "/api/runs/never-made")
+            same(f"/api/runs/{name}/citations/P1.1", "/api/runs/never-made/citations/P1.1")
+        # The dashboard itself, and the mark, without the password or with a wrong one.
+        for password in (None, "guess"):
+            headers = {PASSWORD_HEADER: password} if password else {}
+            refused = client.get("/api/dashboard", headers=headers)
+            self.assertEqual(refused.status_code, 401)
+            self.assertNotIn(SENTENCE, refused.content)
+            same(f"/api/dashboard/briefings/{record['version']}/mark", f"/api/dashboard/briefings/{never_night}/mark",
+                 method="post", json={"good": True, "reason": "Fine."}, headers=headers)
+        # Search and the MCP server: a keyword search for the trial's own words finds what a search for words never
+        # written finds, and reading around its claim or night answers as for a ref that names nothing.
+        index = bundle.served_index(self.paths.bundle_root, self.paths.archive)
+        for query in ("PRIVATE DRAFT SENTENCE", record["version"], "claim-1-1"):
+            self.assertEqual(search_bm25(query, index_path=index.keywords),
+                             search_bm25("zzyzx qwerty", index_path=index.keywords), query)
+        read = archive_reading(index)
+
+        def reading(ref):
+            try:
+                return repr(read(ref)).replace(ref, "REF")
+            except Refused as error:
+                return f"refused: {error}".replace(ref, "REF")
+
+        for ref, made_up in (("claim-1-1", "claim-9-9"), (record["version"], never_night), ("pick-1", "pick-9")):
+            self.assertEqual(reading(ref), reading(made_up), ref)
+        # Neither holds any trace of the trial, nor does the public folder.
+        for path in [*Path(self.paths.bundle_root).rglob("*"), *Path(self.paths.public).rglob("*"), self.paths.archive]:
+            self.assertNotIn(SENTENCE, _bytes(path), path)
+        self.assertFalse((self.paths.bundle_root / published.STORE).exists())
+
+
+def _bytes(path):
+    return path.read_bytes() if path.is_file() else b""
+
+
+class PublishingCommandTest(unittest.TestCase):
+    """`python -m scripts.deploy briefings on|off|status`: the one setting, saved and published with no deploy."""
+
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root, self.public = folder / "bundles", folder / "public"
+        self.root.mkdir()
+        store = self.root / published.STORE
+        store.mkdir()
+        (store / "2026-12-14.json").write_text(json.dumps({"format": published.FORMAT, "date": "2026-12-14",
+                                                           "published_at": "2026-12-14T03:40:00Z", "items": [],
+                                                           "documents": {}}))
+        (store / "2026-12-15.json").write_text("{half a fi")
+
+    def command(self, state):
+        said = io.StringIO()
+        with redirect_stdout(said):
+            main(["briefings", state, "--root", str(self.root), "--public", str(self.public)])
+        return said.getvalue()
+
+    def listed(self):
+        return [entry["date"] for entry in json.loads((self.public / "briefings" / "index.json").read_text())["briefings"]]
+
+    def test_off_until_turned_on_and_either_way_a_published_briefing_stays(self):
+        said = self.command("status")
+        self.assertIn("is off", said)
+        self.assertIn("Left out of the public copy: 2026-12-15.json, because it cannot be read as a JSON object.", said)
+        self.assertFalse((self.root / publishing.SETTING).exists())
+        self.assertIn("is on", self.command("on"))
+        self.assertEqual(json.loads((self.root / publishing.SETTING).read_text()), {"on": True})
+        self.assertEqual(self.listed(), ["2026-12-14"])
+        self.assertIn("stay as they are", self.command("off"))
+        self.assertFalse(publishing.is_on(self.root))
+        self.assertEqual(self.listed(), ["2026-12-14"])
+        self.assertFalse((self.root / f".{publishing.SETTING}").exists())  # no half-written setting left behind
+
+
+class TrialsOfTheStoreTest(unittest.TestCase):
+    """What the dashboard reads when the store holds odd files: they are left out, never shown half."""
+
+    def test_a_draft_that_cannot_be_read_is_shown_as_unreadable_and_other_files_are_left_out(self):
+        store = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (store / "drafts").mkdir()
+        (store / "drafts" / "daily-20261214T033000Z.json").write_text("{not json")
+        (store / "drafts" / "notes.json").write_text("{}")
+        (store / "drafts" / "daily-20261215T033000Z.json").write_text(json.dumps(
+            {"version": "daily-20261215T033000Z", "day": "2026-12-15", "state": "nothing_picked", "items": []}))
+        (store / "drafts" / "daily-20261216T033000Z.json").write_text(json.dumps(
+            {"version": "daily-20261216T033000Z", "day": "2026-12-16", "state": "drafted", "items": [{"pick": "p"}],
+             "picking": {"rejected": [{"id": "pick-2"}]}}))  # an older or hand-edited draft, missing its keys
+        with self.assertLogs("scripts.briefing.trials", "WARNING"):
+            shown = trials.trials(store, root=None, archive=store / "archive.sqlite3")
+        self.assertEqual([(each["night"], each["state"]) for each in shown], [
+            ("daily-20261216T033000Z", "unreadable"), ("daily-20261215T033000Z", "nothing_picked"),
+            ("daily-20261214T033000Z", "unreadable")])
+        self.assertEqual((shown[1]["briefing"], shown[1]["considered"]["documents"]), (None, []))
+        self.assertEqual(shown[2]["day"], "2026-12-14")
+
+    def test_everything_set_aside_after_the_list_is_named_with_its_stage_and_reason(self):
+        draft = {"picking": {"rejected": [{"id": "pick-4", "reason": "names nothing new tonight"}],
+                             "merged": [{"id": "pick-2", "into": "pick-1", "reason": "shares doc-1 with pick-1"}],
+                             "skipped_for_money": [{"pick": "pick-3", "question": "Q", "reason": "over the cap"}]},
+                 "research": [{"pick": "pick-1", "counts": True},
+                              {"pick": "pick-5", "counts": False, "reason": "no cited answer (refused)"},
+                              {"pick": "pick-6", "counts": False, "error": "RuntimeError: down"}],
+                 "writing": {"rejected": [{"item": 2, "pick": "pick-1", "reason": "names no claim"}]},
+                 "checking": {"dropped": [{"pick": "pick-1", "reason": "the quote does not say it",
+                                           "sentences": [{"text": "Prices fell.", "rests_on": ["claim-1-1"]}]}]}}
+        self.assertEqual([(each["stage"], each["what"], each["reason"]) for each in trials.dropped(draft)], [
+            ("picking", "pick-4", "names nothing new tonight"), ("picking", "pick-2", "shares doc-1 with pick-1"),
+            ("research", "pick-3", "over the cap"), ("research", "pick-5", "no cited answer (refused)"),
+            ("research", "pick-6", "RuntimeError: down"), ("writing", "pick-1", "names no claim"),
+            ("checking", "pick-1", "the quote does not say it")])
+        self.assertEqual(trials.dropped(draft)[-1]["sentences"], ["Prices fell."])
+
+
+if __name__ == "__main__":
+    unittest.main()

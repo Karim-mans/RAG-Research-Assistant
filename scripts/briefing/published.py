@@ -15,13 +15,15 @@ it ended (`publish_night`). Private drafts and trials stay in the briefing store
 nothing here copies from.
 
 The public folder's copy is written again from the store by every publish (`write_public`, from
-scripts.deploy.publish), and holds nothing while publishing is off: an empty list, and no briefing at any address, which
-then answers as a day that never had one.
+scripts.deploy.publish). It holds every published briefing whether publishing is on or off: turning it off stops new
+briefings and leaves those published as they are (taking one down is a withdrawal). Until one is published it holds an
+empty list, and every day's address answers as a day that never had one.
 """
 
 from contextlib import closing
 from datetime import date
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -31,6 +33,8 @@ import sqlite3
 from scripts.sources.registry import REGISTRY, sources
 
 from . import publishing
+
+logger = logging.getLogger(__name__)
 
 STORE = "briefings"
 FORMAT = "briefing/1"
@@ -106,7 +110,7 @@ def item_of(number, item, by_id):
 def briefing_of(draft, listing, archive, *, published_at, registry=REGISTRY):
     """The briefing a drafted night publishes, holding its own quotes, links and document copies. The development each
     pick named is the picking model's own words, never checked, so it is not kept."""
-    by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing[part]}
+    by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing.get(part, ())}
     return {"format": FORMAT, "date": draft["day"], "cutoff": draft["cutoff"], "published_at": published_at,
             "version": 1, "history": [], "night": draft["version"], "model": draft["model"],
             "prompts": draft["prompts"], "spend": draft["spend"],
@@ -147,14 +151,50 @@ def publish_night(root, store, version, archive, *, published_at, registry=REGIS
 
 
 def stored(root):
-    """The published briefings, newest first. A file that is not a briefing of its own day is never shown."""
-    found = []
-    for path in (Path(root) / STORE).glob("*.json"):
-        record = _read(path)
-        if DAY_NAME.fullmatch(path.name) and record and record.get("format") == FORMAT \
-                and record.get("date") == path.stem and _is_day(path.stem):
-            found.append(record)
+    """The published briefings, newest first. A file that is not a whole briefing of its own day is never shown, and
+    never stops a publish (see `skipped`)."""
+    found = [record for path, record, problem in _checked(root) if problem is None]
     return sorted(found, key=lambda record: record["date"], reverse=True)
+
+
+def skipped(root):
+    """Files in the store left out of the public copy, each with why, for the run's record and the dashboard."""
+    return [{"file": path.name, "problem": problem} for path, record, problem in _checked(root) if problem]
+
+
+def _checked(root):
+    """Each file of the store, its briefing, and what makes it not a whole briefing (None if nothing does)."""
+    for path in sorted((Path(root) / STORE).glob("*.json")):
+        record = _read(path)
+        yield path, record, _problem(path, record)
+
+
+def _problem(path, record):
+    """Why a stored file cannot be published as it is: every field the list and the pages read must be there."""
+    if not DAY_NAME.fullmatch(path.name) or not _is_day(path.stem):
+        return "its name is not a day"
+    if record is None:
+        return "it cannot be read as a JSON object"
+    if record.get("format") != FORMAT or record.get("date") != path.stem:
+        return f"it is not a {FORMAT} briefing of {path.stem}"
+    if not isinstance(record.get("published_at"), str) or not isinstance(record.get("documents"), dict):
+        return "it has no publication time or document copies"
+    items = record.get("items")
+    if not isinstance(items, list):
+        return "it has no list of items"
+    for number, item in enumerate(items, 1):
+        if not _whole_item(item):
+            return f"item {number} is not well formed"
+    return None
+
+
+def _whole_item(item):
+    """Whether an item holds what the pages show: its id, topics, region, sentences, claims and figures."""
+    return (isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("region"), str)
+            and isinstance(item.get("topics"), list) and all(isinstance(each, str) for each in item["topics"])
+            and isinstance(item.get("sentences"), list)
+            and all(isinstance(each, dict) and isinstance(each.get("text"), str) for each in item["sentences"])
+            and isinstance(item.get("claims"), dict) and isinstance(item.get("figures"), dict))
 
 
 def _is_day(text):
@@ -174,16 +214,18 @@ def public_copy(record):
 
 def listed(record):
     """A briefing as the list names it: its day, how many items, and their topics."""
-    topics = {topic for item in record["items"] for topic in item.get("topics") or ()}
+    topics = {topic for item in record["items"] for topic in item["topics"]}
     return {"date": record["date"], "published_at": record["published_at"], "items": len(record["items"]),
             "topics": sorted(topics)}
 
 
 def write_public(root, public):
-    """Write the public copy from the store: every briefing while publishing is on, none while it is off. Each file is
-    replaced in one step, the list after the briefings it names and before those it no longer names are deleted, so a
-    page never finds a listed briefing missing. The caller holds the publish lock."""
-    briefings = stored(root) if publishing.is_on(root) else []
+    """Write the public copy from the store, every published briefing. Each file is replaced in one step, the list
+    after the briefings it names and before those it no longer names are deleted, so a page never finds a listed
+    briefing missing. The caller holds the publish lock."""
+    briefings = stored(root)
+    for each in skipped(root):
+        logger.warning("Published briefing %s left out of the public copy: %s.", each["file"], each["problem"])
     folder = Path(public) / STORE
     folder.mkdir(parents=True, exist_ok=True)
     wanted = {f"{record['date']}.json": public_copy(record) for record in briefings}

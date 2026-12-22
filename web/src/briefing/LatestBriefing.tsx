@@ -15,6 +15,8 @@ function notice(state: string | undefined, checked: string | null, day: string) 
     case "nothing_new": return `Sources were checked${when} and nothing important was new. ${last}`;
     case "partly_checked": return `Some sources could not be checked${when}, and nothing important was new in the others. ${last}`;
     case "failed": return `The last update of the briefing failed. ${last}`;
+    // Kept back on purpose (publishing off, or no models switched on): neither a failure nor a check that found nothing.
+    case "held": return `No new briefing was written${when}. ${last}`;
     case "late": return `The briefing is late: its sources have not been checked for more than 36 hours. ${last}`;
     case "partly_updated": return "Some sources could not be checked for this briefing.";
     default: return null;

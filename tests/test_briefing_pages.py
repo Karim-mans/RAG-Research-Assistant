@@ -7,6 +7,7 @@ in their own process as on the server. The pages themselves are tested in web/sr
 from datetime import date
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -54,7 +55,7 @@ class PublishedNightsTest(Nights):
     def briefing_state(self):
         return json.loads((self.paths.public / "status.json").read_text())["sections"].get("briefing")
 
-    def test_a_published_briefing_holds_its_own_quotes_links_and_document_copies_and_survives_a_rollback(self):
+    def test_a_published_briefing_holds_its_own_quotes_and_copies_survives_a_rollback_and_stays_when_turned_off(self):
         self.night(13)
         self.switch_publishing(True)
         record = self.run_night(fake_models)
@@ -85,19 +86,43 @@ class PublishedNightsTest(Nights):
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.public(f"{DAY}.json"), shown)
 
-        # Turned off, it is gone from every address and the list; on again, it is back as it was.
+        # Turned off, it stays as published, and the next night is a private trial: no new briefing, and the pages
+        # are told only that none was written.
         self.switch_publishing(False)
         publish(self.paths.bundle_root, self.paths.public)
-        self.assertEqual(self.listed_days(), [])
-        client = api(self.paths.public)
-        never = client.get("/api/briefings/1999-01-01.json")
-        for guess in GUESSES:
-            reply = client.get(f"/api/briefings/{guess}")
-            self.assertEqual((reply.status_code, reply.content), (never.status_code, never.content), guess)
-        self.assertEqual(never.status_code, 404)
-        self.switch_publishing(True)
-        publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.public(f"{DAY}.json"), shown)
+        record = self.run_night(fake_models, day=15)
+        self.assertEqual(test_daily_run.step(record, "briefing")["detail"]["briefing"]["state"], "drafted")
+        self.assertEqual(self.listed_days(), [DAY])
+        self.assertEqual(self.briefing_state()["state"], "held")
+        self.assertEqual(api(self.paths.public).get("/api/briefings/2026-12-15.json").status_code, 404)
+
+    def test_a_stored_file_that_is_not_a_whole_briefing_is_left_out_and_reported_and_the_rest_is_published(self):
+        self.night(13)
+        self.switch_publishing(True)
+        store = self.paths.bundle_root / published.STORE
+        store.mkdir()
+        broken = {"format": published.FORMAT, "published_at": "2026-12-11T03:40:00Z", "documents": {}}
+        (store / "2026-12-10.json").write_text(json.dumps({**broken, "date": "2026-12-10"}))  # no items
+        (store / "2026-12-11.json").write_text(json.dumps({**broken, "date": "2026-12-11", "items": [{"id": "item-1"}]}))
+        reported = [{"file": "2026-12-10.json", "problem": "it has no list of items"},
+                    {"file": "2026-12-11.json", "problem": "item 1 is not well formed"}]
+        # The night publishes its own briefing, says what it left out, and the index and the Explorer's files follow.
+        record = self.run_night(fake_models)
+        step = test_daily_run.step(record, "briefing")
+        self.assertEqual(step["detail"]["skipped_briefings"], reported)
+        self.assertEqual(test_daily_run.step(record, "switch")["outcome"], "ok")
+        self.assertEqual(self.listed_days(), [DAY])
+        # A publish on its own does the same: every forecast file is copied, and the dashboard names the files.
+        forecasts = self.paths.public / "forecasts"
+        shutil.rmtree(forecasts)
+        publish(self.paths.bundle_root, self.paths.public)
+        self.assertTrue(any(forecasts.rglob("*.json")))
+        self.assertEqual(self.listed_days(), [DAY])
+        self.assertEqual(published.skipped(self.paths.bundle_root), reported)
+        client = test_daily_run.DailyRunTest.api(self, "pw")
+        shown = client.get("/api/dashboard", headers={"X-Dashboard-Password": "pw"}).json()["briefings"]
+        self.assertEqual(shown["skipped"], reported)
 
     def test_with_publishing_off_a_drafted_night_leaves_nothing_public_not_even_after_it_is_turned_on(self):
         self.night(13)
@@ -105,7 +130,7 @@ class PublishedNightsTest(Nights):
         self.assertEqual(test_daily_run.step(record, "briefing")["detail"]["briefing"]["state"], "drafted")
         self.assertEqual(self.listed_days(), [])
         self.assertEqual([path.name for path in (self.paths.public / "briefings").iterdir()], ["index.json"])
-        self.assertIsNone(self.briefing_state())  # not even the night's state is told
+        self.assertEqual(self.briefing_state()["state"], "held")  # not even the trial's own state is told
         self.assertFalse((self.paths.bundle_root / "briefings").exists())
         client = api(self.paths.public)
         never = client.get("/api/briefings/1999-01-01.json")
@@ -133,6 +158,11 @@ class PublishedNightsTest(Nights):
         self.assertEqual(record["status"], "partial")
         self.assertEqual((self.briefing_state()["state"], self.briefing_state()["checked_at"]),
                          ("failed", "2026-12-16T03:30:00Z"))
+        self.assertEqual(self.listed_days(), [DAY])
+        # A night with something new but no briefing models switched on is held, never failed.
+        self.run_night(None, day=17)
+        self.assertEqual((self.briefing_state()["state"], self.briefing_state()["checked_at"][:10]),
+                         ("held", "2026-12-17"))  # the page names the night that wrote nothing
         self.assertEqual(self.listed_days(), [DAY])
 
 

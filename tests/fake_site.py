@@ -13,9 +13,12 @@ the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e
 switch leaves the status file that the pages read for each section's state; a rollback leaves it as it is.
 /api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts), and /api/fake/headlines/off/<ID> an
 outlet of the headline strip, which holds the headlines of tests/fixtures/headlines (web/e2e/headlines.spec.ts).
-Two invented briefings (web/src/briefing/fixtures) are in the store of published briefings, with publishing off:
-POST /api/fake/briefings/publishing/on (or off) turns it on, and /api/fake/briefings/night/<state> says the last night's
-briefing was updated, nothing_new, failed or late (its sources last checked three days ago).
+No briefing is published at the start, and publishing is off. POST /api/fake/briefings/publishing/on turns it on and
+puts two invented briefings (web/src/briefing/fixtures) in the store, as nights that published them would; .../off
+turns it off and takes them out again, so every other spec starts from a site with none published (turned off on the
+server, published ones stay). /api/fake/briefings/night/<state> says the last night's briefing was updated,
+nothing_new, failed, held or late (its sources last checked three days ago). Trials for the dashboard
+(GET /api/dashboard, password FAKE_DASHBOARD_PASSWORD) are invented nights in the private store beside the archive.
 """
 
 import argparse
@@ -58,6 +61,8 @@ THINKING_SECONDS = 1.5
 SHARED_QUESTION = "How much gas was in US storage in February?"
 FEEDS = Path(__file__).resolve().parent / "fixtures" / "headlines"
 FORECAST_FIXTURES = Path(__file__).resolve().parent.parent / "web" / "src" / "forecast" / "fixtures"
+# The fake site's own dashboard password, a test value: nothing real is behind it.
+FAKE_DASHBOARD_PASSWORD = "fake-dashboard"
 BRIEFING_FIXTURES = Path(__file__).resolve().parent.parent / "web" / "src" / "briefing" / "fixtures"
 
 
@@ -99,19 +104,66 @@ def install_next(bundles):
     manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "version": "next"}))
 
 
-def nightly_status(bundles, public, *, checked_at=None, not_rebuilt=frozenset(), changed=frozenset(SECTIONS)):
-    """The status file as a good run that has just ended leaves it, the briefing left out while publishing is off."""
+def nightly_status(bundles, public, *, checked_at=None, not_rebuilt=frozenset(), changed=frozenset(SECTIONS),
+                   held=frozenset()):
+    """The status file as a good run that has just ended leaves it, the briefing held while publishing is off."""
     write_status(public, bundles / "current" / FORECASTS, added={source: {} for source in DAILY_SOURCES},
                  checked_at=checked_at or timestamp(), published=True, changed=set(changed), not_rebuilt=not_rebuilt,
-                 left_out=set() if publishing.is_on(bundles) else {"briefing"})
+                 held=set(held) | (set() if publishing.is_on(bundles) else {"briefing"}))
 
 
-def store_briefings(bundles):
-    """The invented briefings, as nights that published them leave them beside the bundles."""
+def store_briefings(bundles, on=True):
+    """The invented briefings, as nights that published them leave them beside the bundles, or none."""
     store = bundles / published.STORE
-    store.mkdir(exist_ok=True)
-    for path in BRIEFING_FIXTURES.glob("*.json"):
+    shutil.rmtree(store, ignore_errors=True)
+    store.mkdir()
+    for path in BRIEFING_FIXTURES.glob("*.json") if on else ():
         shutil.copy(path, store / path.name)
+
+
+def trial_of(briefing):
+    """An invented night's draft and list, made from one of the invented briefings: what a night leaves in the private
+    store, with a pick the model got wrong and an item the check dropped, so the dashboard has each part to show."""
+    version = f"daily-{briefing['date'].replace('-', '')}T033000Z"
+    picks = [{"id": f"pick-{n}", "development": f"Development {n}", "question": f"What changed in item {n}?",
+              "rests_on": sorted({c["document"] for claim in item["claims"].values() for c in claim["citations"]}),
+              "merged": []} for n, item in enumerate(briefing["items"], 1)]
+    items = [{"pick": pick["id"], "topics": item["topics"], "region": item["region"], "rests_on": pick["rests_on"],
+              "sentences": item["sentences"], "figures": item["figures"],
+              "claims": {key: {"statement": claim["statement"],
+                               "citations": [{**c, "entry": c["document"] or c["figure"]} for c in claim["citations"]]}
+                         for key, claim in item["claims"].items()}}
+             for pick, item in zip(picks, briefing["items"])]
+    draft = {"format": "briefing-draft/1", "version": version, "day": briefing["date"], "cutoff": briefing["cutoff"],
+             "publishing": "off", "model": "fixture", "prompts": briefing["prompts"], "state": "drafted",
+             "items": items, "spend": {"cap": 0.1, "dollars": 0.0312,
+                                       "by_stage": {"picking": 0.0012, "research": 0.024, "writing": 0.003,
+                                                    "checking": 0.003}},
+             "picking": {"accepted": picks, "merged": [], "skipped_for_money": [],
+                         "rejected": [{"id": "pick-9", "reason": "names nothing new tonight"}]},
+             "research": [{"pick": pick["id"], "counts": True} for pick in picks],
+             "checking": {"dropped": [{"pick": "pick-8", "reason": "the quote does not state the figure",
+                                       "sentences": [{"text": "Wholesale gas fell by a third.", "rests_on": []}]}]}}
+    listing = {"documents": [{"id": key, "publisher": copy["publisher"], "title": copy["title"], "class": "news"}
+                             for key, copy in briefing["documents"].items()],
+               "figures": [], "outlook_changes": [],
+               "left_out": [{"id": "snapshot-99", "title": "Gas prices soar", "rule": "not_official"}]}
+    return draft, listing
+
+
+def store_trials(store):
+    """Two invented trials and a failed night in the private briefing store beside the archive."""
+    for folder in ("drafts", "nights"):
+        (store / folder).mkdir(parents=True, exist_ok=True)
+    for path in BRIEFING_FIXTURES.glob("*.json"):
+        draft, listing = trial_of(json.loads(path.read_text()))
+        (store / "drafts" / f"{draft['version']}.json").write_text(json.dumps(draft))
+        (store / "nights" / f"{draft['version']}.json").write_text(json.dumps(listing))
+    failed = {"version": "daily-20260409T033000Z", "day": "2026-04-09", "cutoff": "2026-04-09T03:30:00+00:00",
+              "publishing": "off", "state": "failed", "failed_in": "picking",
+              "error": "RuntimeError: the picking model is down", "items": [],
+              "spend": {"cap": 0.1, "dollars": 0.0, "by_stage": {}}}
+    (store / "drafts" / f"{failed['version']}.json").write_text(json.dumps(failed))
 
 
 def read_headlines(bundles):
@@ -148,20 +200,22 @@ def add_switches(app, bundles, public):
 
     @app.post("/api/fake/briefings/publishing/{state}")
     def briefing_publishing(state: str):
-        (bundles / publishing.SETTING).write_text(json.dumps({"on": state == "on"}))
+        publishing.switch(bundles, on=state == "on")
+        store_briefings(bundles, on=state == "on")
         publish(bundles, public)
         nightly_status(bundles, public)
 
     @app.post("/api/fake/briefings/night/{state}")
     def briefing_night(state: str):
-        """How the last nightly run went for the briefing: updated, nothing_new, failed, or late."""
+        """How the last nightly run went for the briefing: updated, nothing_new, failed, held, or late."""
         others = set(SECTIONS) - {"briefing"}
         if state == "late":
             three_days_ago = (datetime.now(UTC) - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
             nightly_status(bundles, public, checked_at=three_days_ago)
         else:
             nightly_status(bundles, public, changed=others | ({"briefing"} if state == "updated" else set()),
-                           not_rebuilt={"briefing"} if state == "failed" else set())
+                           not_rebuilt={"briefing"} if state == "failed" else set(),
+                           held={"briefing"} if state == "held" else set())
 
     @app.post("/api/fake/forget")
     def forget():
@@ -191,13 +245,15 @@ def create_fake_app(folder: Path):
     assert not problem and all("answer" in card for card in prepared["cards"]), (problem, prepared)
     # Published as the server publishes them; investigations are checked against that copy.
     read_headlines(bundles)
-    store_briefings(bundles)
+    store_briefings(bundles, on=False)
+    store_trials(archive.parent / "briefings")
     publish(bundles, folder / "public")
     nightly_status(bundles, folder / "public")
     install_next(bundles)
     # Room for a visitor to use up today's questions at once without being told the site is busy.
     settings = Settings(archive=archive, run_store=store.path, index="public", bundle_root=bundles, max_runs=40,
-                        visitor_key="smoke-test-key", public_dir=folder / "public")
+                        visitor_key="smoke-test-key", public_dir=folder / "public",
+                        dashboard_password=FAKE_DASHBOARD_PASSWORD)
     app = create_app(settings, answer=answer, open_collection=lambda index: "fake collection")
     add_switches(app, bundles, folder / "public")
     return app

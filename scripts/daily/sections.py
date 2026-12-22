@@ -114,28 +114,27 @@ def _state(published, changed, collected, failed, before):
 
 
 def write_status(public, served, *, added, checked_at, published, changed=frozenset(), not_rebuilt=frozenset(),
-                 left_out=frozenset()):
+                 held=frozenset()):
     """Say how the run went for each section. `added` is what each source gave or its error, `checked_at` when they
     were read, `published` whether the run's index is served, `not_rebuilt` the sections it kept as they were, and
-    `left_out` those the pages do not show at present, which the file does not name (the briefing while publishing is
-    off, so that not even a trial's failure is told).
+    `held` those it kept back on purpose, which are "held" whatever their sources did: the briefing while publishing is
+    off (so not even a trial's failure is told) or while no briefing models are switched on.
 
-    The last check moves only when one of the section's sources could be read: a publisher that refuses us was not
-    checked."""
+    The last check moves only when one of the section's sources could be read (a publisher that refuses us was not
+    checked), or for a held section, to the run that held it."""
     public = Path(public)
     before, dates = _read(public / STATUS).get("sections", {}), change_dates(served)
     sections = {}
     for name, section in SECTIONS.items():
-        if name in left_out:
-            continue
         sources, last = section.sources(set(added)), before.get(name, {})
         failed = {source for source in sources if "error" in added[source]}
         collected = sources - failed
         sections[name] = {
             # A section kept outside the bundles was published by its own step, whatever became of the switch.
-            "state": _state((published or not section.built_field) and name not in not_rebuilt, name in changed,
-                            collected, failed, last.get("state")),
-            "checked_at": checked_at if collected else last.get("checked_at"),
+            "state": "held" if name in held else _state((published or not section.built_field) and name not in not_rebuilt,
+                                                        name in changed, collected, failed, last.get("state")),
+            # A held section names the run that held it, so a page can say which night wrote nothing.
+            "checked_at": checked_at if collected or name in held else last.get("checked_at"),
             "changed_at": dates.get(name)}
     public.mkdir(parents=True, exist_ok=True)
     staged = public / f".{STATUS}"
