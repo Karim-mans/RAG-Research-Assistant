@@ -241,7 +241,9 @@ class Vectors:
         self.collection = collection
         folder = collection.store.directory / collection.vector_segment
         self.rows, self.lengths, self.data = {}, None, None
-        if folder.is_dir() and not (folder / "header.bin").is_file() and any(folder.iterdir()):
+        # A hidden file, such as the Mac's .DS_Store, is not one of the index's files.
+        if folder.is_dir() and not (folder / "header.bin").is_file() and any(
+                not path.name.startswith(".") for path in folder.iterdir()):
             raise Damaged(f"The vector index in {folder} has files but no header.bin.")
         if (folder / "header.bin").is_file():
             self._map(folder, collection.dimension)
@@ -260,7 +262,8 @@ class Vectors:
         if (label_offset - data_offset) != 4 * dimension or label_offset + 8 > size:
             raise LayoutChanged(f"The vector index in {folder} does not hold {dimension}-number vectors.")
         data_file, length_file = folder / "data_level0.bin", folder / "length.bin"
-        if missing := [path.name for path in (data_file, length_file) if not path.is_file()]:
+        needed = (data_file, length_file, folder / "link_lists.bin") if count else (data_file, length_file)
+        if missing := [path.name for path in needed if not path.is_file()]:
             raise Damaged(f"The vector index in {folder} has no {' or '.join(missing)}.")
         if data_file.stat().st_size < count * size or length_file.stat().st_size < 4 * count:
             raise Damaged(f"The vector files in {folder} are shorter than their header says ({count:,} vectors).")
@@ -268,8 +271,8 @@ class Vectors:
             return
         try:
             with open(folder / "index_metadata.pickle", "rb") as file:  # written by Chroma beside its own index
-                labels_by_id = pickle.load(file)["id_to_label"]
-        except (OSError, EOFError, pickle.UnpicklingError, KeyError, TypeError) as error:
+                labels_by_id = dict(pickle.load(file)["id_to_label"])
+        except (OSError, EOFError, pickle.UnpicklingError, KeyError, TypeError, ValueError) as error:
             raise Damaged(f"The vector index's ID map in {folder} is missing or cannot be read: {error!r}") from error
         elements = np.memmap(data_file, dtype=np.uint8, mode="r", shape=(count, size))
         labels = np.ascontiguousarray(elements[:, label_offset:label_offset + 8]).view("<u8").ravel()
@@ -324,7 +327,9 @@ class Vectors:
             (held.add if vector is not None else held.discard)(key)
         listed = set(self.collection.ids())
         if held != listed:
-            raise Damaged(f"Collection {self.collection.name} lists {len(listed):,} passages but its vector "
+            # Damaged files would show this too, but so would a log or label behaviour this module misreads, and
+            # Chroma itself then knows better: read through Chroma, and the notice says so.
+            raise LayoutChanged(f"Collection {self.collection.name} lists {len(listed):,} passages but its vector "
                                 f"files and log hold {len(held):,}, or other ones.")
 
     def get(self, ids):

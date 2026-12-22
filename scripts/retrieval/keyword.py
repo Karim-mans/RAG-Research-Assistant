@@ -134,7 +134,7 @@ def is_current(path, corpus):
             count = corpus.execute("SELECT COUNT(*) FROM passages").fetchone()[0]
             return (recipe.is_file() and recipe.read_text() == _recipe()
                     and _corpus_digest(catalog) == _corpus_digest(corpus) and _model_intact(directory, count))
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError):
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return False
 
 

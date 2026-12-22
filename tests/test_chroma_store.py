@@ -243,6 +243,13 @@ class LayoutTests(unittest.TestCase):
     def test_metadata_behind_the_log_is_refused(self):
         self.refused(lambda root, db: db.execute("UPDATE max_seq_id SET seq_id = 0"), "has not applied")
 
+    def test_vectors_that_do_not_match_the_listed_passages_are_read_through_chroma(self):
+        # Damaged files would show this, but so would a log or label behaviour misread here; Chroma knows better.
+        def forget(root, db):  # a passage with a vector that the metadata no longer lists
+            db.execute("DELETE FROM embeddings WHERE embedding_id = 'p8' AND segment_id IN "
+                       "(SELECT id FROM segments WHERE scope = 'METADATA')")
+        self.refused(forget, "lists .* passages but its vector files and log hold")
+
     def test_list_valued_metadata_is_refused(self):
         def add_list(root, db):
             row = db.execute("SELECT id FROM embeddings LIMIT 1").fetchone()[0]
@@ -287,11 +294,22 @@ class DamageTests(unittest.TestCase):
         self.stopped(lambda folder, db: (folder / "header.bin").write_bytes(b"\x01\x00"), "header .* cut short")
         self.stopped(lambda folder, db: (folder / "header.bin").unlink(), "has files but no header.bin")
 
-    def test_vectors_that_do_not_match_the_listed_passages_stop(self):
-        def forget(folder, db):  # a passage with a vector that the metadata no longer lists
-            db.execute("DELETE FROM embeddings WHERE embedding_id = 'p8' AND segment_id IN "
-                       "(SELECT id FROM segments WHERE scope = 'METADATA')")
-        self.stopped(forget, "lists .* passages but its vector files and log hold", drop=("p8",))
+    def test_a_missing_link_list_file_stops(self):
+        self.stopped(lambda folder, db: (folder / "link_lists.bin").unlink(), "has no link_lists.bin")
+
+    def test_a_stray_hidden_file_is_not_an_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            two_collections(root, flush=False)
+            with closing(sqlite3.connect(root / chroma_store.DATABASE)) as db:
+                segment = db.execute("SELECT s.id FROM segments s JOIN collections c ON c.id = s.collection "
+                                     "WHERE c.name = 'full-passages' AND s.scope = 'VECTOR'").fetchone()[0]
+            (root / segment).mkdir(exist_ok=True)
+            for name in [path.name for path in (root / segment).iterdir()]:
+                (root / segment / name).unlink()
+            (root / segment / ".DS_Store").write_bytes(b"Finder")
+            with Store(root) as store:
+                store.collection("full-passages").vectors()  # read from the log, as an index not yet written
 
 
 class RemoveExcludedTests(unittest.TestCase):
@@ -371,7 +389,8 @@ class KeywordReuseTests(unittest.TestCase):
         damages = {name: (lambda path: path.unlink()) for name in keyword.MODEL_FILES}
         damages |= {"data.csc.index.npy cut": cut, "indptr.csc.index.npy cut": cut,
                     "vocab.index.json garbled": lambda path: path.write_text("{not json"),
-                    "params.index.json recounted": recount}
+                    "params.index.json recounted": recount,
+                    "params.index.json listed": lambda path: path.write_text("[]")}
         for damage, change in damages.items():
             with self.subTest(damage), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
