@@ -43,9 +43,13 @@ def run_cost(saved):
     total sums every call that has a cost, by_model splits it by model, and unpriced_calls counts the calls that have
     none (a rerank whose units were not reported, or a model with no price), so a total is never mistaken for complete.
     """
+    return calls_cost(saved.model_call_log or [], saved.service_call_log or [])
+
+
+def calls_cost(model_calls, service_calls):
+    """run_cost's figures for calls that no one saved run holds: a run that raised, or a piece of feedback's."""
     by_model, unpriced = {}, 0
-    calls = [(c["model"], call_cost(c)) for c in saved.model_call_log or []]
-    calls += [(c["model"], c["cost_usd"]) for c in saved.service_call_log or []]
+    calls = [(c["model"], call_cost(c)) for c in model_calls] + [(c["model"], c["cost_usd"]) for c in service_calls]
     for model, dollars in calls:
         if dollars is None:
             unpriced += 1

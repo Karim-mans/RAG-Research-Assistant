@@ -20,7 +20,7 @@ from .storage import ROOT, SCHEMA_VERSION, prepare_database
 
 
 SOURCES = ("eia_news", "eia_steo", "ons", "boe", "boe_database", "fed", "ofgem", "bls", "clew", "commons_library",
-           "desnz", "eia_api", "hmt_forecasts", "bea")
+           "desnz", "eia_api", "eia_weekly", "hmt_forecasts", "bea")
 
 
 def report(source, run):
@@ -46,11 +46,12 @@ def extract(db, data_dir, source=None):
         f" {failed} pages failed; run --extract-tables again to retry them." if failed else ""), flush=True)
 
 
-def refresh(source, since, until, db_path, *, recent=False, server=False, registry=REGISTRY):
+def refresh(source, since, until, db_path, *, recent=False, server=False, registry=REGISTRY, read=None):
     """Collect and prepare the source. Server STEO and Ofgem runs leave OCR and PDF tables to the Mac.
 
     Every collector module exposes collect(run); feeds also expose recent(run). On the server a source must first
-    pass the licence gate in the source registry; a local run does not consult it. Returns the collection's counts.
+    pass the licence gate in the source registry; a local run does not consult it.
+    `read` replaces the HTTP reader (a dry run's keeps every reply). Returns the collection's counts.
     """
     def finish(db, data_dir):
         prepare(db, data_dir, server=server)
@@ -64,7 +65,7 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
     collector = import_module(f"scripts.ingestion.collectors.{source}")
     if recent and not hasattr(collector, "recent"):
         raise ValueError(f"{source} has no current feed to collect.")
-    read = paced(fetch, getattr(collector, "REQUEST_INTERVAL", 0))
+    read = paced(read or fetch, getattr(collector, "REQUEST_INTERVAL", 0))
     baseline = date.fromisoformat(json.loads((ROOT / "sources.json").read_text())["coverage_start"])
     data_dir = db_path.resolve().parent
     data_dir.mkdir(parents=True, exist_ok=True)

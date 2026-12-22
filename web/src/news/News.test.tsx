@@ -83,6 +83,81 @@ describe("with EIA's items left out, as a data series is off the site", () => {
   });
 });
 
+describe("with a file whose items carry topics and a region", () => {
+  const labelled = (title: string, topics: string[], region = "us", day = "2026-12-19") => ({ ...item(title, day), topics, region });
+  const titles = (section: Awaited<ReturnType<typeof news>>) => section.queryAllByRole("link").map(link => link.textContent!.replace(" ↗", ""));
+  const FILE = {
+    labels: true, recent: [],
+    new: [labelled("Gas storage fell", ["gas"]), labelled("Gas power grew", ["gas", "electricity"], "global"),
+      labelled("UK wind farm approved", ["electricity", "renewables"], "uk"), labelled("Consumer prices rose", [])],
+  };
+
+  test.each([
+    ["/", ["Gas storage fell", "Gas power grew", "UK wind farm approved", "Consumer prices rose"], "Official releases on every subject this site follows."],
+    ["/gas", ["Gas storage fell", "Gas power grew"], "Official releases about gas."],
+    ["/electricity", ["Gas power grew", "UK wind farm approved"], "Official releases about electricity."],
+    ["/renewables", ["UK wind farm approved"], "Official releases about renewables."],
+  ])("%s lists its own items and says what it lists", async (path, expected, words) => {
+    serve(FILE);
+    render(<Site path={path} />);
+    const section = await news();
+    expect(titles(section)).toEqual(expected);
+    expect(section.getByText(new RegExp(words))).toBeVisible();
+    if (path !== "/") expect(section.queryByText(/every subject/)).toBeNull();
+  });
+
+  test("each item says whether it is about the US, the UK or the world", async () => {
+    serve(FILE);
+    render(<Site path="/" />);
+    const items = (await news()).getAllByRole("listitem");
+    expect(items.map(entry => entry.querySelector(".stamp")!.textContent)).toEqual([
+      "US · EIA · Today in Energy · Published 19 December 2026", "Global · EIA · Today in Energy · Published 19 December 2026",
+      "UK · EIA · Today in Energy · Published 19 December 2026", "US · EIA · Today in Energy · Published 19 December 2026"]);
+  });
+
+  test("a topic with nothing new says so for itself and shows its own most recent items", async () => {
+    serve({ ...FILE, new: [labelled("Consumer prices rose", [])],
+      recent: [labelled("Solar output grew", ["electricity", "renewables"], "us", "2026-12-02"), labelled("Old gas article", ["gas"], "us", "2026-11-02")] });
+    render(<Site path="/gas" />);
+    const section = await news();
+    expect(section.getByText("Nothing new about gas was found in the last update. The most recent items:")).toBeVisible();
+    expect(titles(section)).toEqual(["Old gas article"]);
+  });
+
+  test("a topic with no items at all says so for itself", async () => {
+    serve({ ...FILE, new: [labelled("Consumer prices rose", [])] });
+    render(<Site path="/gas" />);
+    expect((await news()).getByText("No news about gas has been collected yet.")).toBeVisible();
+  });
+
+  test.each([["/", 10, "Item 1"], ["/gas", 10, "Item 11"]])("on a quiet night %s shows its newest ten", async (path, count, first) => {
+    const recent = Array.from({ length: 22 }, (_, n) => labelled(`Item ${n + 1}`, n < 10 ? ["oil"] : ["gas"], "us", "2026-12-01"));
+    serve({ labels: true, new: [], recent });
+    render(<Site path={path} />);
+    const shown = titles(await news());
+    expect([shown.length, shown[0]]).toEqual([count, first]);
+  });
+
+  test("with EIA's items left out it claims nothing about the last update", async () => {
+    serve({ labels: true, withheld: ["EIA"], new: [{ ...labelled("Price cap", []), source_id: "ofgem" }], recent: [] });
+    render(<Site path="/gas" />);
+    const section = await news();
+    expect(section.getByText("News from EIA is not shown on this site at present.")).toBeVisible();
+    expect(section.queryByText(/Nothing new|No news about/)).toBeNull();
+    expect(await section.findByText(/Last checked/)).not.toHaveTextContent("Last change");
+  });
+
+  test.each([
+    ["no topics", { ...item("Gas storage fell", "2026-12-19"), region: "us" }],
+    ["an unknown region", labelled("Gas storage fell", ["gas"], "mars")],
+  ])("an item with %s makes the list unreadable and not the page", async (_, broken) => {
+    serve({ labels: true, new: [broken], recent: [] });
+    render(<Site path="/gas" />);
+    expect(await screen.findByText("Could not load the news. Please try again later.")).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Henry Hub natural gas spot price" })).toBeInTheDocument();
+  });
+});
+
 test.each(["/gas", "/renewables"])("%s lists the news while its forecast files load, without them, and with its series off", async path => {
   serve({ new: [item("Gas storage fell", "2026-12-19")], recent: [] });
   const site = globalThis.fetch;

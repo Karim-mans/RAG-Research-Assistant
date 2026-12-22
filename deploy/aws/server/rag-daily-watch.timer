@@ -1,0 +1,11 @@
+[Unit]
+Description=Check every morning that the nightly ingestion ran
+
+[Timer]
+# After 03:30 UTC, the run's 4 hours (daily-run.service) and the site's restart. A morning the server was off is
+# caught up at the next boot.
+OnCalendar=*-*-* 08:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

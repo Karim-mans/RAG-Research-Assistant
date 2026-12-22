@@ -20,6 +20,7 @@ from time import monotonic
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
+from scripts.briefing import published, publishing, trials
 from scripts.dated_events.nightly import waiting_events
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 
@@ -116,7 +117,7 @@ def mcp_by_day(calls: list[dict], totals=None) -> list[dict]:
 
 def money(events: list[dict]) -> dict:
     """What a day's questions cost: the spend, the spend by model, and the cost per question that ran (a capped
-    question or a run that raised has no cost and is not averaged in). unpriced_calls counts calls left out of the
+    question has no cost and is not averaged in; a run that raised has what it spent before). unpriced_calls counts calls left out of the
     spend because neither the gateway nor a price list gave them a cost."""
     costed = [event for event in events if event["cost_usd"] is not None]
     spend = round(sum(event["cost_usd"] for event in costed), 6)
@@ -251,9 +252,21 @@ def load_feedback_export(text: str) -> list[dict]:
             for item in json.loads(text)["feedback"]]
 
 
-def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, spend_against_cap, archive: Path) -> None:
+def briefing_trials(store: Path, archive: Path, bundle_root: Path | None) -> dict:
+    """Whether briefings are published, and every night's trial from the private briefing store
+    (scripts/briefing/trials.py). Without a bundle root (local use) nothing is published."""
+    return {"publishing": publishing.described(bundle_root) if bundle_root else "off",
+            # Published files the public copy leaves out because they are not whole briefings.
+            "skipped": published.skipped(bundle_root) if bundle_root else [],
+            "trials": trials.trials(store, root=bundle_root, archive=archive)}
+
+
+def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, spend_against_cap, archive: Path,
+                  bundle_root: Path | None = None) -> None:
     """Add the dashboard's routes to the API. Kept here rather than in create_app, so later sections land in this file."""
     lockout = Lockout()
+    # The daily run's briefing store (scripts/daily/run.py Paths.briefings), beside the archive.
+    briefing_store = Path(archive).parent / "briefings"
 
     def refusal(request: Request) -> JSONResponse | None:
         """The reply to a request the dashboard turns away, or None to let it in. While locked even the right password
@@ -274,7 +287,7 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, s
         return {"outcome_kinds": list(OUTCOMES),
                 "days": by_day(events, feedback, read_only_day_totals(event_store)),
                 "today": {"day": today, **money([event for event in events if event["day"] == today])},
-                # Today's spend as the cap counts it: the gateway's, which includes feedback's runs, when it is on.
+                # Today's spend as the cap counts it: feedback's investigations and retries and MCP calls included.
                 "spend_cap": spend_against_cap(),
                 "speed": speed(events),
                 "service": {"throughput": throughput(events), "errors": error_rate(events),
@@ -283,9 +296,31 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, s
                 "feedback": feedback,
                 # Dated events no visitor sees until Karim accepts them (scripts/dated_events).
                 "events": waiting_events(archive),
+                # Briefing trials, private until publishing is on, and the publishing setting itself.
+                "briefings": briefing_trials(briefing_store, archive, bundle_root),
                 "mcp": {"kinds": list(MCP_KINDS), "outcome_kinds": list(MCP_OUTCOMES),
                         "days": mcp_by_day(read_only_mcp_calls(event_store),
                                            read_only_day_totals(event_store, "mcp_day_totals"))}}
+
+    @app.post("/api/dashboard/briefings/{night}/mark")
+    async def mark_trial(night: str, request: Request):
+        """Karim's mark on one night's trial: {"good": true or false, "reason": "..."}, kept in the private store."""
+        if refused := refusal(request):
+            return refused
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"status": "refused", "message": "Send the mark as a JSON object."}, status_code=422)
+        try:
+            saved = trials.mark(briefing_store, night, good=body.get("good"),
+                                reason=body.get("reason"))
+        except trials.NoSuchTrial:
+            return JSONResponse({"status": "not_found", "message": "No trial was made that night."}, status_code=404)
+        except ValueError as error:
+            return JSONResponse({"status": "refused", "message": str(error)}, status_code=422)
+        return {"status": "saved", "mark": saved}
 
     @app.get("/api/dashboard/feedback/export")
     def export_feedback(request: Request):

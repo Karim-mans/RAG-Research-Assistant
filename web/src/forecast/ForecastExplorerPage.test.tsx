@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ForecastExplorerPage } from "./ForecastExplorerPage";
 import type { ForecastSeriesFile } from "./types";
@@ -362,7 +362,9 @@ describe("shared Explorer views", () => {
     expect(screen.getByLabelText("To")).toHaveValue("2027");
     expect(screen.getByLabelText("Reveal what happened")).not.toBeChecked();
     expect(screen.queryByRole("region", { name: "Point details" })).toBeNull();
-    expect(location.search).not.toMatch(/bad|file|overlays|point/);
+    // The page writes the corrected address in an effect after it draws the chart. That effect follows the files'
+    // arrival, not a step of the test, so it can run just after the chart is found.
+    await waitFor(() => expect(location.search).not.toMatch(/bad|file|overlays|point/));
   });
 });
 
