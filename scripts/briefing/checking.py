@@ -48,7 +48,7 @@ The checker is the same model as the writer, so it may share the writer's blind 
 verdicts are measured in the paid test on past days, not by these offline checks.
 """
 
-from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from hashlib import sha256
 from itertools import pairwise
 import re
@@ -59,6 +59,7 @@ from scripts.sources.publishers import FIGURE_PUBLISHERS
 
 from . import outlets
 from .money import cap_reached_inside
+from .rounding import rounds_to
 from .screening import AS_DATA, answered_list, for_model, model_input
 from .writing import sentence_problem
 
@@ -349,16 +350,6 @@ def amounts(text, skip=()):
 
 def value(number):
     return Decimal(number.replace(",", ""))
-
-
-def rounds_to(given, shown):
-    """True when the support's value `given` is `shown` as written, or rounds half up to it, and is no exact half. A
-    value is never rounded to zero: "$0" or "0%" for $0.40 or 0.4% says there was nothing."""
-    if shown == 0 and given != 0:
-        return False
-    places = Decimal(1).scaleb(shown.as_tuple().exponent)
-    up, even = given.quantize(places, ROUND_HALF_UP), given.quantize(places, ROUND_HALF_EVEN)
-    return up == even == shown
 
 
 def same_amount(written, held):

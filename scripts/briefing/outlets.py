@@ -16,7 +16,9 @@ Three rules, all plain code (`problems`), hold every sentence of an item:
 
 - a sentence with no official support names the outlet, and says "roundup" if all it has is a roundup;
 - if all it has is second-hand, it also names who reported it first, when the outlet's text says who (`credits`);
-- a number an official claim or figure of the item states is taken from there, never from the outlet's report of it.
+- a number an official claim or figure of the item states is taken from there, never from the outlet's report of it;
+  a number is stated when written the same or, if it shows decimals, rounded as the amount check rounds
+  (rounding.py), so an outlet's "$3.79" is EIA's 3.789360167 dollars.
 
 A story is kept to one item in three places:
 
@@ -38,6 +40,8 @@ import sqlite3
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from scripts.sources.registry import REGISTRY, briefing_outlets, sources
+
+from .rounding import same_number
 
 KINDS = ORIGINAL, RELAYED, ROUNDUP = "original", "relayed", "roundup"  # best first
 # Clean Energy Wire's digests are at /news/brief-5-august-25. An outlet with no rule here has original reports only.
@@ -210,6 +214,12 @@ def _text(entry):
     return entry.get("statement") or entry.get("text") or ""
 
 
+def states(entry, number):
+    """Whether a claim or figure states a sentence's number, as written or rounded as the amount check rounds (an
+    outlet's "$3.79" is EIA's 3.789360167 dollars)."""
+    return any(same_number(number, each) for each in telling(_text(entry)))
+
+
 def problems(text, rests_on, given):
     """Why a sentence breaks the rules above. `given` are the claims and figures of its item, by id."""
     named = [given[each] for each in rests_on]
@@ -217,13 +227,14 @@ def problems(text, rests_on, given):
     if not outlets:
         return []
     found, official = [], [each for each in named if not each.get("reported_by")]
-    held = set().union(*(telling(_text(each)) for each in official))
-    for number in sorted(telling(text) - held):
-        primary = next((key for key, each in given.items()
-                        if not each.get("reported_by") and number in telling(_text(each))), None)
+    for number in sorted(telling(text)):
+        if any(states(each, number) for each in official):
+            continue
+        primary = next((key for key, each in given.items() if not each.get("reported_by") and states(each, number)),
+                       None)
         if primary:
             found.append(f"the number {number} is stated by the official source in {primary}, so rest it on that")
-        elif official and not all(each["reported_by"] in text for each in outlets if number in telling(_text(each))):
+        elif official and not all(each["reported_by"] in text for each in outlets if states(each, number)):
             found.append(f"the number {number} comes from {outlets[0]['reported_by']} alone, which it does not name")
     if official:
         return found

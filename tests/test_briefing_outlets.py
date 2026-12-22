@@ -74,6 +74,27 @@ class SentenceRules(unittest.TestCase):
         self.assertEqual(outlets.problems("The approved scheme costs 11.5 billion euros.", ["c1", "c2"], given),
                          [f"the number 11.5 comes from {WIRE} alone, which it does not name"])
 
+    def test_an_outlets_rounded_number_is_the_official_figures_number(self):
+        figure = {"id": "fig", "text": "Henry Hub spot price, 2027-01: 3.789360167 dollars per million Btu"}
+        given = {"fig": figure, "c1": reported("Henry Hub is forecast at $3.79 in January.")}
+        # True and resting on both: the outlet need not be named for EIA's number.
+        self.assertEqual(outlets.problems("Henry Hub is forecast at $3.79 in January.", ["fig", "c1"], given), [])
+        # Taken from the outlet alone though the official figure states it: rest it on that.
+        self.assertEqual(outlets.problems(f"{WIRE} reported Henry Hub at $3.79 in January.", ["c1"], given),
+                         ["the number 3.79 is stated by the official source in fig, so rest it on that"])
+        # A number that really differs, a value at an exact half or one rounded to nothing is still the outlet's alone.
+        for official, sentence, number in (("3.771 dollars", "$3.79", "3.79"), ("3.785 dollars", "$3.79", "3.79"),
+                                           ("0.4%", "0%", "0"),
+                                           # a whole number is no rounding: telling() drops units, so "4%" could be
+                                           # read from 3.6% or $3.6
+                                           ("3.6%", "4%", "4")):
+            with self.subTest(official=official, sentence=sentence):
+                differs = {"fig": {"id": "fig", "text": f"Henry Hub spot price, 2027-01: {official}"},
+                           "c1": reported(f"Henry Hub is forecast at {sentence} in January.")}
+                self.assertEqual(outlets.problems(f"Henry Hub is forecast at {sentence} in January.", ["fig", "c1"],
+                                                  differs),
+                                 [f"the number {number} comes from {WIRE} alone, which it does not name"])
+
     def test_years_and_days_are_not_numbers_that_need_a_primary_source(self):
         self.assertEqual(outlets.telling("On 9 October 2026 it fell 7% to 1,204 or 3.5, from 45."), {"7", "1204", "3.5", "45"})
 
