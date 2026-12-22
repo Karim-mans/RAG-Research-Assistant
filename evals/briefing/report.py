@@ -88,6 +88,8 @@ def run_lines(run, production=False):
     lines.append("- Why required entries and facts were missed: " + ", ".join(
         f"{cause} {run['causes'][cause]}" for cause in CAUSES) + ".")
     lines += [f"  - {step}: {count}" for step, count in run["cause_steps"].items()]
+    lines += [f"  - {each['day']} {each['entry']}" + (f" fact {each['fact'] + 1}" if each["fact"] is not None else "")
+              + f": {each['cause']}, {each['step']}: {each['detail']}" for each in run["missed"]]
     cost = run["cost"]
     lines.append(f"- Cost: average ${cost['average']:.4f} a night over {len(cost['nights'])} nights; nights over "
                  f"$0.10: {len(cost['over_cap'])}" + listed(cost["over_cap"]) + ". " + ", ".join(

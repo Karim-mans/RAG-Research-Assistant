@@ -44,6 +44,16 @@ LIMITATIONS = {
 }
 
 
+# A figure kind the replay never builds, and the limitation that says so.
+UNBUILT_KINDS = {"move": "moves", "outlook_change": "outlook_changes"}
+
+
+def feed_named(series):
+    """The nightly feed of an EIA series, named as the list names it (its API series) or as the archive does; None
+    for a series no feed collects."""
+    return next((feed for feed in FEEDS if series in (feed.api_series, feed.series_id)), None)
+
+
 def cutoff_of(day):
     return f"{day.isoformat()}T23:59:59+00:00"
 

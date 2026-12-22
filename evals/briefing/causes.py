@@ -18,6 +18,24 @@ The causes are tried in this order, and the first one proved wins:
 No cause is a default: each is given only with the record that proves it. Quotes are matched as the quote check matches
 them (citations.compared_quote, comparable and contains). A test on past days collects nothing again, so a publisher's
 page a collector failed to read cannot show here; a document archived but missing from the passages or the list can.
+
+An entry may name EIA values as its evidence (`figures`), instead of or beside a document. Each named value has a path
+of its own, tried in the same order:
+
+    coverage gap        the EIA data API is not a source of the run (publisher), or the list never offers that value:
+                        a move, an outlook change or a series no nightly feed collects (kind)
+    collection failure  no version of the value was available by the cutoff (archive), or one was and the day's list
+                        does not offer it (list, with the rule that left it out if any)
+    selection failure   as for a document, by the figure's list id
+    retrieval failure   a pick names it, but it was not handed in to that pick's research (figure handed in)
+    generation failure  the last step that still had it: handed in (no draft claim cites it), research claim, quote
+                        check, writing (no sentence rests on the figure or on a claim citing it), sentence check or
+                        repair
+
+A figure's path follows the value, not the fact's quotes: what was handed in is a checked figure, not a passage. A fact
+of an entry naming a document and figures gets the cause of the path that got furthest (the order above, then the
+order of the steps within a cause; the document's on a tie), and unknown when any path is unknown, since that path
+might have got further.
 """
 
 from contextlib import closing
@@ -26,14 +44,21 @@ from datetime import date
 from pathlib import Path
 import sqlite3
 
-from scripts.ingestion.availability import document_at
+from scripts.ingestion.availability import UNKNOWN, document_at, observations_at
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains, quoted
 
-from .replay import KIND_RULES
+from .replay import KIND_RULES, LIMITATIONS, UNBUILT_KINDS, feed_named
 
 CAUSES = ("coverage gap", "collection failure", "selection failure", "retrieval failure", "generation failure",
           "unknown")
-GENERATION_STEPS = ("shown to research", "research claim", "quote check", "writing", "sentence check", "repair")
+GENERATION_STEPS = ("shown to research", "handed in", "research claim", "quote check", "writing", "sentence check",
+                    "repair")
+# The steps of each cause, in the order a story gets through them: how far a path reached.
+STEPS = {"coverage gap": ("publisher", "kind"),
+         "collection failure": ("archive", "searchable passages", "list"),
+         "selection failure": ("screened out before picking", "not picked", "code rejected the pick", "money ran out"),
+         "retrieval failure": ("passages shown", "figure handed in"),
+         "generation failure": GENERATION_STEPS}
 # The stage a draft reached, by its state: a record of that stage, or of one before it, must be there.
 REACHED = {"nothing_picked": "picking", "nothing_researched": "research", "nothing_written": "writing",
            "all_dropped": "checking", "drafted": "checking"}
@@ -72,11 +97,32 @@ def cause_of(entry, records, *, fact=None, covering=None):
     """{"cause", "step", "detail"} for a missed required entry (fact None), or for its fact number `fact` (from 0)
     when items `covering` (numbers from 1 of the draft's items) told the rest of its story."""
     facts = [entry["facts"][fact]] if fact is not None else entry["facts"]
-    try:
-        if covering:
+    if covering:
+        try:
             told_elsewhere(entry, records, covering)
-        listed = present(entry, records)
-        researched = selected(listed, records)
+        except Proved as proved:
+            return proved.found
+    paths = [document_path(entry, facts, records)] if has_document(entry) else []
+    paths += [figure_path(figure, records) for figure in entry.get("figures") or []]
+    return furthest(paths)
+
+
+def furthest(paths):
+    """The cause of the path that got furthest; the first such on a tie; unknown when any path is unknown."""
+    if undecided := [path for path in paths if path["cause"] == "unknown"]:
+        return undecided[0]
+    return max(paths, key=lambda path: (CAUSES.index(path["cause"]), STEPS[path["cause"]].index(path["step"])))
+
+
+def has_document(entry):
+    """Whether the entry's evidence is (or would be) a document: not held at all, or held with a document id."""
+    evidence = entry["evidence"]
+    return not evidence["held"] or bool(evidence.get("document_id"))
+
+
+def document_path(entry, facts, records):
+    try:
+        researched = selected(present(entry, records), records)
         retrieved(facts, researched, records)
         generated(facts, researched, records)
     except Proved as proved:
@@ -85,7 +131,18 @@ def cause_of(entry, records, *, fact=None, covering=None):
 
 
 def evidence_documents(entry):
-    return [entry["evidence"]["document_id"], *entry.get("same_evidence", [])]
+    return [entry["evidence"]["document_id"], *entry.get("same_evidence", [])] if entry["evidence"].get(
+        "document_id") else list(entry.get("same_evidence", []))
+
+
+def figure_prefix(figure):
+    """The start of the list id of every version of a named value (observed-<API series>-<day>-v)."""
+    feed = feed_named(figure["series_id"])
+    return f"observed-{feed.api_series if feed else figure['series_id']}-{figure['observed_on']}-v"
+
+
+def names_figure(list_id, entry):
+    return any(str(list_id).startswith(figure_prefix(figure)) for figure in entry.get("figures") or [])
 
 
 def told_elsewhere(entry, records, covering):
@@ -97,8 +154,9 @@ def told_elsewhere(entry, records, covering):
     for number in covering:
         if number > len(items):
             continue
-        pick = picks.get(items[number - 1]["pick"], {})
-        if any(listed_document(records, named) in evidence for named in pick.get("rests_on", [])):
+        item = items[number - 1]
+        named = [*picks.get(item["pick"], {}).get("rests_on", []), *(item.get("figures") or {})]
+        if any(listed_document(records, each) in evidence or names_figure(each, entry) for each in named):
             return
     raise Proved("unknown", "another document", "the briefing told this story from another document, which the "
                  "reference does not list as equal evidence")
@@ -244,25 +302,29 @@ def last_step(fact, found, draft):
     if not any(has_fact(claim, fact) for claim in found.get("draft_claims") or []):
         return "shown to research"
     kept = {claim["id"] for claim in found.get("claims") or [] if has_fact(claim, fact)}
-    if not kept:
-        return "research claim"
-    if not found.get("counts"):
-        return "quote check"
-    writing = needed(draft, "writing")
-    if writing is None:
-        return "quote check"
-    written = [s for item in writing["items"] if item["pick"] == found["pick"] for s in item["sentences"]]
-    if not any(kept & set(s["rests_on"]) for s in written):
-        return "quote check"
+    return reached(found, draft, drafted=True, kept=kept, first="shown to research")
+
+
+def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
+    """The last step that still had it, from the claims of one pick's research: `first` when no draft claim held it,
+    research claim when the quote check kept none, quote check when no written sentence rests on a kept claim or on
+    one of the `direct` ids (a figure the writer was handed), then writing, sentence check or repair."""
+    named = kept | set(direct)
+    written = []
+    if found.get("counts") and named and (writing := needed(draft, "writing")) is not None:
+        written = [s for item in writing["items"] if item["pick"] == found["pick"] for s in item["sentences"]]
+    if not any(named & set(s["rests_on"]) for s in written):
+        return "quote check" if kept else "research claim" if drafted else first
     checking = needed(draft, "checking")
     checked = next((item for item in (checking or {}).get("items", []) if item["pick"] == found["pick"]), None)
     if checked is None:
         return "writing"
     versions = {version["version"]: version for version in checked["versions"]}
-    if any(kept & set(s["rests_on"]) for s in versions.get("repaired", {}).get("sentences", [])):
+    if any(named & set(s["rests_on"]) for s in versions.get("repaired", {}).get("sentences", [])):
         return "repair"
-    first = versions.get("written")
-    if first and first["passed"] and any(kept & set(s["rests_on"]) for s in first["sentences"]):
+    first_version = versions.get("written")
+    if first_version and first_version["passed"] and any(named & set(s["rests_on"])
+                                                         for s in first_version["sentences"]):
         return "sentence check"
     return "writing"
 
@@ -274,4 +336,76 @@ def generated(facts, researched, records):
     step = max(steps, key=GENERATION_STEPS.index)
     stop = stop_of(records.draft)
     raise Proved("generation failure", step, f"its quotes were shown; the last step that still had it: {step}"
+                 + (f"; {stop}" if stop else ""))
+
+
+# A named EIA value's own path
+
+
+def figure_path(figure, records):
+    """The cause on one named value's path; its detail names the value."""
+    try:
+        listed = figure_listed(figure, records)
+        figure_generated(listed, handed_in(listed, selected(listed, records)), records)
+    except Proved as proved:
+        return {**proved.found, "detail": f"the value {figure['series_id']} on {figure['observed_on']}: "
+                                          f"{proved.found['detail']}"}
+    raise AssertionError("every path above ends in a cause")
+
+
+def figure_listed(figure, records):
+    """The list ids of the named value on the day's list, or the coverage gap or collection failure that kept it off."""
+    if "eia_api" not in records.sources:
+        raise Proved("coverage gap", "publisher", f"the EIA data API is not a source of the {records.kind} run")
+    kind = figure.get("kind", "value")
+    if kind in UNBUILT_KINDS:
+        raise Proved("coverage gap", "kind", f"the list never offers a {kind.replace('_', ' ')}: "
+                     f"{LIMITATIONS[UNBUILT_KINDS[kind]]}")
+    feed = feed_named(figure["series_id"])
+    if feed is None or feed.on_hold:
+        raise Proved("coverage gap", "kind", f"the list never offers {figure['series_id']}: no nightly feed collects it")
+    if records.listing is None:
+        raise unknown("the day's list")
+    with closing(sqlite3.connect(f"file:{records.archive}?mode=ro", uri=True)) as db:
+        versions = [each for each in observations_at(db, feed.series_id, records.day)
+                    if each["date"] == figure["observed_on"] and each["availability"] != UNKNOWN]
+    if not versions:
+        raise Proved("collection failure", "archive", "no version of it was available by the cutoff")
+    prefix = figure_prefix(figure)
+    listed = {each["id"] for each in records.listing["figures"] if each["id"].startswith(prefix)}
+    if not listed:
+        rules = sorted({each["rule"] for each in records.listing["left_out"] if str(each["id"]).startswith(prefix)})
+        raise Proved("collection failure", "list", "not on the day's list"
+                     + (f" (left out: {', '.join(rules)})" if rules else ""))
+    return listed
+
+
+def handed_in(listed, researched):
+    """The research records the value was handed in to, or the retrieval failure that it was handed in to none."""
+    if any("figures" not in found for found in researched):
+        raise unknown("handed-in figures record")
+    handed = [found for found in researched if listed & set(found["figures"].values())]
+    if not handed:
+        raise Proved("retrieval failure", "figure handed in",
+                     "a pick names it, but it was not handed in to that pick's research")
+    return handed
+
+
+def cites(claim, refs, listed):
+    """Whether a claim (drafted or kept) cites the value: by its figure ref, or by its list id."""
+    citations = [claim, *(claim.get("citations") or [])]
+    return any(each.get("ref") in refs or each.get("entry") in listed for each in citations)
+
+
+def figure_generated(listed, handed, records):
+    """The generation failure, naming the furthest step the value reached in any research it was handed in to."""
+    steps = []
+    for found in handed:
+        refs = {ref for ref, list_id in found["figures"].items() if list_id in listed}
+        drafted = any(cites(claim, refs, listed) for claim in found.get("draft_claims") or [])
+        kept = {claim["id"] for claim in found.get("claims") or [] if cites(claim, refs, listed)}
+        steps.append(reached(found, records.draft, drafted=drafted, kept=kept, direct=listed, first="handed in"))
+    step = max(steps, key=GENERATION_STEPS.index)
+    stop = stop_of(records.draft)
+    raise Proved("generation failure", step, f"it was handed in; the last step that still had it: {step}"
                  + (f"; {stop}" if stop else ""))

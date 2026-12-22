@@ -45,7 +45,9 @@ RULES = {
                        "sources; when any exists, that run's figures are not valid for the production group. A "
                        "research run that left no record is unrecorded, neither clean nor outside.",
     "causes": "Every missed required entry and every missed fact of a covered entry gets one cause, worked out by "
-              "code (evals/briefing/causes.py). Unknown is always shown.",
+              "code (evals/briefing/causes.py). An entry naming EIA values follows each value's own path too, and "
+              "the path that got furthest gives the cause (the document's on a tie; unknown when any path is "
+              "unknown). Unknown is always shown.",
     "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
              "call, no search, no spending and no draft.",
     "parts": "Development, held-out and older days are scored and reported apart.",
@@ -141,6 +143,7 @@ def run_scores(kind, results):
                                            for each in result.get("outside_unrecorded", [])],
                             "valid": not outside},
         "causes": {cause: causes.get(cause, 0) for cause in CAUSES},
+        "missed": [{"day": result["day"], **cause} for result in results for cause in result["causes"]],
         "cause_steps": dict(sorted(steps.items())),
         "quiet": [{"day": result["day"], **result["quiet"]} for result in results if result["quiet_test"]],
         "failed": [f"{result['day']}: {result['failed']}" for result in results if result["failed"]],

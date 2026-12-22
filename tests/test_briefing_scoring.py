@@ -289,6 +289,197 @@ class CauseTests(unittest.TestCase):
                 self.assertEqual(self.cause(**changed), ("unknown", record))
 
 
+FIGURE = "observed-RNGWHHD-2026-06-15-v1"
+
+
+def a_figure_entry(series="RNGWHHD", observed_on="2026-06-15", kind="value", document_id=None):
+    """An entry a briefing could state only from an EIA value on the night's list (or also from a document)."""
+    evidence = {"publisher": "EIA", "reporting": "official", "title": "Henry Hub", "url": "https://example.org/hh",
+                "published_on": DAY.isoformat(), "availability": "confirmed", "held": True,
+                "source": "eia_news" if document_id else "eia_api", **({"document_id": document_id} if document_id
+                                                                         else {})}
+    return {"id": "henry-hub", "topic": "gas", "required": True, "what": "Henry Hub.", "reason": "A price.",
+            "facts": [{"fact": "Henry Hub was $3.12.", "quotes": ["3.12"]}], "evidence": evidence,
+            "figures": [{"series_id": series, "observed_on": observed_on, "kind": kind}]}
+
+
+class FigureCauseTests(unittest.TestCase):
+    """Why a fact resting on an EIA value was missed: the figure's own path through the night."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive, self.corpus = new_archive(root / "archive.sqlite3"), new_corpus(root / "passages.sqlite3")
+        save_value(self.archive, "NGHHUUS", "2026-06-15", 3.12, "2026-06-16T12:00:00+00:00")
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00",
+                  [f"In the week, {QUOTE}."])
+        add_passages(self.corpus, 1, "eia_news:1", [f"In the week, {QUOTE}."])
+        self.sources = {"eia_api", "eia_news"}
+        self.listing = self.replayed()
+        self.draft = {"state": "drafted", "items": [{"pick": "pick-1", "figures": {}}], "picking": {
+            "received": {"documents": [{"id": "snapshot-1"}], "figures": [{"id": FIGURE}], "outlook_changes": []},
+            "screened_out": [], "accepted": [{"id": "pick-1", "rests_on": [FIGURE], "question": "Gas price?"}],
+            "rejected": [], "merged": [], "skipped_for_money": []},
+            "research": [{"pick": "pick-1", "run_id": "run-1", "outcome": "cited_answer", "counts": True,
+                          "figures": {"figure-1": FIGURE},
+                          "claims": [{"id": "claim-1-1", "statement": "Henry Hub was $3.12.", "citations": [
+                              {"ref": "figure-1", "quote": "3.12", "entry": FIGURE}]}],
+                          "draft_claims": [{"statement": "Henry Hub was $3.12.", "ref": "figure-1", "quote": "3.12"}],
+                          "removed_claims": []}],
+            "writing": {"received": {}, "items": [{"pick": "pick-1", "sentences": [
+                {"text": "Henry Hub was $3.12.", "rests_on": ["claim-1-1"]}]}]},
+            "checking": {"items": [{"pick": "pick-1", "outcome": "kept", "versions": [
+                {"version": "written", "passed": True, "sentences": [
+                    {"text": "Henry Hub was $3.12.", "rests_on": ["claim-1-1"]}]}]}]}}
+        self.runs = {"run-1": None}  # the figure path needs no saved run: what was handed in is in the record
+
+    def replayed(self):
+        with closing(sqlite3.connect(self.archive)) as db:
+            return replay.replay_list(db, self.corpus, DAY, self.sources, version="test")
+
+    def found(self, entry=None, fact=None, covering=None, **changed):
+        records = causes.Records(**{"kind": "production", "day": DAY, "sources": self.sources,
+                                    "archive": self.archive, "corpus": self.corpus, "listing": self.listing,
+                                    "draft": self.draft, "runs": self.runs, **changed})
+        return causes.cause_of(entry or a_figure_entry(), records, fact=fact, covering=covering)
+
+    def cause(self, entry=None, **changed):
+        found = self.found(entry, **changed)
+        return found["cause"], found["step"]
+
+    def test_the_figure_is_named_as_the_list_or_as_the_archive_names_its_series(self):
+        self.assertEqual(self.listing["figures"][0]["id"], FIGURE)
+        self.assertEqual(self.cause(), ("generation failure", "sentence check"))
+        self.assertEqual(self.cause(a_figure_entry(series="NGHHUUS")), ("generation failure", "sentence check"))
+
+    # Coverage gap
+
+    def test_a_run_without_the_eia_data_api_has_a_coverage_gap_in_its_publisher(self):
+        self.assertEqual(self.cause(sources={"eia_news"}), ("coverage gap", "publisher"))
+
+    def test_a_move_an_outlook_change_or_a_series_the_list_never_offers_is_a_coverage_gap_in_its_kind(self):
+        for entry in (a_figure_entry(kind="move"), a_figure_entry(kind="outlook_change"),
+                      a_figure_entry(series="RWTC"), a_figure_entry(series="NOT-A-FEED")):
+            with self.subTest(entry["figures"]):
+                self.assertEqual(self.cause(entry), ("coverage gap", "kind"))
+        self.assertIn("moves", self.found(a_figure_entry(kind="move"))["detail"])
+
+    # Collection failure
+
+    def test_a_value_with_no_version_by_the_cutoff_is_a_collection_failure_in_the_archive(self):
+        save_value(self.archive, "NGHHUUS", "2026-06-16", 3.05, "2026-11-19T12:00:00+00:00")  # seen months later
+        self.assertEqual(self.cause(a_figure_entry(observed_on="2026-06-16")), ("collection failure", "archive"))
+        self.assertEqual(self.cause(a_figure_entry(observed_on="2026-06-11")), ("collection failure", "archive"))
+
+    def test_every_detail_names_the_value_it_follows(self):
+        self.draft["picking"]["accepted"] = []
+        self.assertEqual(self.found()["detail"], "the value RNGWHHD on 2026-06-15: the picking call did not pick it")
+
+    def test_a_value_available_but_not_on_the_list_is_a_collection_failure_in_the_list_with_its_rule(self):
+        self.listing = {**self.listing, "figures": [], "left_out": [
+            {"id": FIGURE, "kind": "observed", "series_id": "RNGWHHD", "day": "2026-06-15", "rule": "a rule"}]}
+        found = self.found()
+        self.assertEqual((found["cause"], found["step"]), ("collection failure", "list"))
+        self.assertIn("left out: a rule", found["detail"])
+
+    # Selection failure: the same steps as a document's
+
+    def test_selection_failures_name_the_same_steps_as_for_a_document(self):
+        picking = self.draft["picking"]
+        cases = {"screened out before picking": lambda: picking["received"].update(figures=[]),
+                 "not picked": lambda: picking.update(accepted=[]),
+                 "code rejected the pick": lambda: picking.update(rejected=[
+                     {"id": "pick-1", "answer": picking.pop("accepted")[0], "reason": "no question"}], accepted=[]),
+                 "money ran out": lambda: (self.draft.update(research=[]), picking.update(
+                     skipped_for_money=[{"pick": "pick-1", "question": "?", "reason": "cap"}]))}
+        for step, change in cases.items():
+            with self.subTest(step):
+                self.setUp()
+                picking = self.draft["picking"]
+                change()
+                self.assertEqual(self.cause(), ("selection failure", step))
+
+    # Retrieval failure
+
+    def test_a_picked_figure_not_handed_in_to_its_research_is_a_retrieval_failure(self):
+        self.draft["research"][0]["figures"] = {}
+        self.assertEqual(self.cause(), ("retrieval failure", "figure handed in"))
+
+    # Generation failure: the last step that still had it
+
+    def test_a_handed_in_figure_no_draft_claim_cites(self):
+        research = self.draft["research"][0]
+        research["claims"], research["draft_claims"] = [], []
+        self.assertEqual(self.cause(), ("generation failure", "handed in"))
+
+    def test_a_drafted_claim_on_the_figure_the_quote_check_removed(self):
+        self.draft["research"][0]["claims"] = []
+        self.assertEqual(self.cause(), ("generation failure", "research claim"))
+
+    def test_a_kept_claim_on_the_figure_the_writer_left_out(self):
+        self.draft["writing"]["items"][0]["sentences"] = []
+        self.assertEqual(self.cause(), ("generation failure", "quote check"))
+
+    def test_a_sentence_resting_on_the_figure_itself_reached_writing(self):
+        research = self.draft["research"][0]
+        research["claims"], research["draft_claims"] = [], []
+        sentence = {"text": "Henry Hub was $3.12.", "rests_on": [FIGURE]}
+        self.draft["writing"]["items"][0]["sentences"] = [sentence]
+        self.draft["checking"]["items"][0]["versions"][0]["sentences"] = [sentence]
+        self.assertEqual(self.cause(), ("generation failure", "sentence check"))
+        self.draft["checking"]["items"][0]["versions"][0]["passed"] = False
+        self.assertEqual(self.cause(), ("generation failure", "writing"))
+
+    def test_a_repaired_sentence_on_the_figure(self):
+        item = self.draft["checking"]["items"][0]
+        item["versions"][0]["passed"] = False
+        item["versions"].append({"version": "repaired", "passed": True, "sentences": [
+            {"text": "Henry Hub was $3.12.", "rests_on": ["claim-1-1"]}]})
+        self.assertEqual(self.cause(), ("generation failure", "repair"))
+
+    # Unknown: once for each record the figure path needs
+
+    def test_each_missing_record_gives_unknown_naming_it(self):
+        research = {key: value for key, value in self.draft["research"][0].items() if key != "figures"}
+        missing = {
+            "the day's list": {"listing": None},
+            "draft": {"draft": None},
+            "picking record": {"draft": {"state": "drafted"}},
+            "research record": {"draft": {**self.draft, "research": []}},
+            "handed-in figures record": {"draft": {**self.draft, "research": [research]}},
+            "writing record": {"draft": {**self.draft, "writing": None}},
+            "checking record": {"draft": {**self.draft, "checking": None}},
+        }
+        for record, changed in missing.items():
+            with self.subTest(record):
+                self.assertEqual(self.cause(**changed), ("unknown", record))
+
+    # A document and figures: the path that got furthest
+
+    def test_an_entry_naming_a_document_and_a_figure_takes_the_furthest_path(self):
+        both = a_figure_entry(document_id="eia_news:1")
+        self.assertEqual(self.cause(both), ("generation failure", "sentence check"))  # the document was not picked
+        self.draft["research"][0]["figures"] = {}
+        self.assertEqual(self.cause(both), ("retrieval failure", "figure handed in"))
+
+    def test_a_path_that_cannot_be_decided_makes_the_cause_unknown(self):
+        research = {key: value for key, value in self.draft["research"][0].items() if key != "figures"}
+        both = a_figure_entry(document_id="eia_news:1")
+        self.assertEqual(self.cause(both, draft={**self.draft, "research": [research]}),
+                         ("unknown", "handed-in figures record"))
+
+    # Told elsewhere
+
+    def test_a_covering_item_resting_on_the_figure_used_the_entrys_evidence(self):
+        self.assertEqual(self.cause(a_figure_entry(), fact=0, covering=[1]), ("generation failure", "sentence check"))
+        other = a_figure_entry(observed_on="2026-06-12")
+        self.assertEqual(self.cause(other, fact=0, covering=[1]), ("unknown", "another document"))
+
+    def test_a_covering_item_whose_sentences_rest_on_the_figure_used_it(self):
+        self.draft["picking"]["accepted"][0]["rests_on"] = ["snapshot-1"]
+        self.draft["items"][0]["figures"] = {FIGURE: "Henry Hub: $3.12"}
+        self.assertNotEqual(self.cause(a_figure_entry(), fact=0, covering=[1])[1], "another document")
+
+
 LATE_NOTICE = "the published April figure was overstated by 0.1 points"
 
 
@@ -665,6 +856,15 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(run["quiet"], [{"day": "2026-06-03", **quiet}])
         self.assertEqual(run["recall"]["own"]["of"], 0)
 
+    def test_each_cause_is_listed_with_its_entry_fact_and_detail(self):
+        result = a_result("2026-06-01", graded("2026-06-01", self.news, "partial"))
+        result["causes"] = [{"entry": "news", "fact": 1, "cause": "retrieval failure", "step": "passages shown",
+                             "detail": "not shown"}]
+        run = self.scores([result])["runs"]["archive"]
+        self.assertEqual(run["missed"], [{"day": "2026-06-01", "entry": "news", "fact": 1,
+                                          "cause": "retrieval failure", "step": "passages shown",
+                                          "detail": "not shown"}])
+
     def test_costs_are_averaged_and_nights_over_the_cap_named(self):
         run = self.scores([a_result("2026-06-01", spend=0.04), a_result("2026-06-02", spend=0.12)])["runs"]["archive"]
         self.assertEqual((run["cost"]["average"], run["cost"]["over_cap"]), (0.08, ["2026-06-02"]))
@@ -692,6 +892,10 @@ class CommandTests(unittest.TestCase):
             self.assertGreater(archive["causes"][cause] + production["causes"][cause], 0, cause)
         self.assertTrue(all(each["passed"] for each in archive["quiet"]))
         self.assertEqual(archive["leaks"]["outcomes_leaked"], ["2026-06-16 uk-cpi-may"])
+        figure = [each for each in production["missed"] if each["entry"] == "henry-hub-spot"]
+        self.assertEqual([(each["cause"], each["step"]) for each in figure], [("selection failure", "not picked")])
+        self.assertIn("2026-06-16 henry-hub-spot: selection failure, not picked: the value RNGWHHD", printed)
+        self.assertEqual((production["outside_sources"]["inputs"], production["outside_sources"]["valid"]), ([], True))
         self.assertIn("held_out: refused", printed)
 
     def test_a_real_run_stops_before_any_paid_call(self):

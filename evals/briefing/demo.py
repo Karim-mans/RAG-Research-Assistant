@@ -270,6 +270,9 @@ def invented_days():
         entry("lng-record", "gas", "eia_news:102", "eia_news", ["LNG exports set a monthly record"]),
         entry("fed-hike", "inflation_and_rates", "fed:rates-june", "fed", ["raised the target range by 0.25"]),
         entry("coal-stocks", "electricity", "eia_news:103", "eia_news", ["Coal stocks rose"], level="unknown"),
+        # A story only the day's EIA value tells: the picking call is handed it, and nothing picks it.
+        {**entry("henry-hub-spot", "gas", None, "eia_api", ["3.12"], level="confirmed"),
+         "figures": [{"series_id": "RNGWHHD", "observed_on": "2026-06-15"}]},
         entry("eu-grid-plan", "electricity", None, "an outlet", ["a grid plan"], required=False, held=False),
     ], "source_corrections": [{
         "entry": "uk-cpi-may", "corrected_on": "2026-07-05", "document_id": "ons:cpi:2026-05",
@@ -282,7 +285,7 @@ def invented_days():
                  "quiet_test": "restraint"}
     empty = {"cutoff": EMPTY, "kinds": ["quiet"], "why": "Nothing new.", "items": [], "quiet_test": "empty"}
     for each in news["items"]:
-        if not each["evidence"]["held"]:
+        if not each["evidence"]["held"] or each["evidence"]["document_id"] is None:
             each["evidence"].pop("document_id", None)
     return [news, restraint, empty]
 
