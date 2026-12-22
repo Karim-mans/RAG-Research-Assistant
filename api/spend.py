@@ -3,8 +3,10 @@ turned away until the next day. Runs already going finish; shared answers stay o
 
 The spend is read from a meter, anything with `spent(day) -> dollars`:
 - With the model gateway (RAG_GATEWAY_URL), the gateway's own spend log, which counts every call it priced: the
-  feedback's investigations and retries too, which the event store does not hold (docs/gateway.md).
-- Without it (local runs), the event store's costs for the day (EventStore.spent): the questions' runs only.
+  feedback's investigations and retries too (docs/gateway.md).
+- Without it (the server today, and local runs), the event store's costs for the day (EventStore.spent): questions,
+  feedback's investigations and retries, and MCP calls, each once it has ended, failed ones included. It is the app's
+  own estimate where a provider reports no price, and a call that failed without reporting its tokens is not in it.
 
 A spend that cannot be read caps the question (fails closed) and logs the error's type. The visitor limit fails open
 because this cap bounds the day; if this failed open too, an unreadable gateway would leave nothing bounding it. A

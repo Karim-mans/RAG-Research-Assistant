@@ -1,6 +1,6 @@
 // The page's calls: ask a question, follow its run's stream of events until it ends, give feedback and follow it the same way,
 // read a shared answer or the worked example, open a cited passage, list the shared answers, list the sources, and read the dashboard.
-import type { CitedPassage, Dashboard, FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, SourcesResponse } from "./types";
+import type { CitedPassage, Dashboard, FeedbackEvent, RunEvent, SharedAnswer, SharedListEntry, SourcesResponse, TrialMark } from "./types";
 
 // Capped: the visitor has used today's questions (the API's capped reply), but can still browse shared answers.
 export type Asked = { status: "asked"; id: string } | { status: "busy" | "capped" | "failed"; message: string };
@@ -185,6 +185,17 @@ export async function fetchDashboard(password: string): Promise<Dashboard | null
   if (response.status === 429) throw new DashboardLocked((await response.json()).message);
   if (!response.ok) throw new Error(`Dashboard request failed with ${response.status}`);
   return response.json();
+}
+
+/** Karim's mark on a night's trial, kept in the private briefing store; the API's message when it is refused. */
+export async function markTrial(password: string, night: string, good: boolean, reason: string): Promise<TrialMark> {
+  const response = await request(`/api/dashboard/briefings/${encodeURIComponent(night)}/mark`, {
+    method: "POST", headers: { "X-Dashboard-Password": password, "Content-Type": "application/json" },
+    body: JSON.stringify({ good, reason }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(body?.message ?? `Saving the mark failed with ${response.status}`);
+  return body.mark;
 }
 
 /** The feedback with its saved runs, as the export file's text. */

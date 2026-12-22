@@ -77,8 +77,9 @@ class SavedRun:
     # The publication-date cutoff (YYYY-MM-DD) the run searched within (SearchFilters.published_through): a retry
     # and the investigator keep to it. None, and left out of the row, for a run without one.
     cutoff: str | None = None
-    # Checked figures handed in to the run (figures.CheckedFigure as dicts), for an investigation of a forecast
-    # change; a retry is given them again. None, and left out of the row, for any other run.
+    # Checked figures handed in to the run (figures.CheckedFigure, ObservedFigure or ComputedFigure as dicts), for an
+    # investigation of a forecast change or a briefing's question; a retry is given them again. None, and left out of
+    # the row, for any other run.
     figures: list[dict] | None = None
     # The publishers the run could not read because one of EIA's data series was off the site, at its start or later.
     # None, and left out of the row, for any other run.

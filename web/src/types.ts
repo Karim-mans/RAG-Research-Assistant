@@ -1,3 +1,4 @@
+import type { Briefing } from "./briefing/briefing";
 // The shapes the API returns (api/answer.py and api/app.py).
 
 export type Citation = {
@@ -210,6 +211,32 @@ export type Dashboard = {
   feedback: FeedbackReview[];
   events: { listed_at: string | null; waiting: DatedEvent[] };
   mcp: { kinds: string[]; outcome_kinds: string[]; days: McpDay[] };
+  // `skipped`: published files the public copy leaves out because they are not whole briefings.
+  briefings: { publishing: "on" | "off"; skipped: { file: string; problem: string }[]; trials: Trial[] };
+};
+
+// A night's briefing as Karim reads it before anyone else (scripts/briefing/trials.py): its briefing as it would be
+// published (null when nothing was drafted), what its list considered, what it picked and set aside, and its cost.
+export type TrialMark = { good: boolean; reason: string; marked_at: string };
+export type Trial = {
+  night: string;
+  day: string;
+  state: string;
+  failed_in: string | null;
+  error: string | null;
+  publishing: "on" | "off" | null;
+  published: boolean;
+  considered: {
+    documents: { id: string; publisher: string | null; title: string | null; class: string | null }[];
+    figures: { id: string; new: boolean | null }[];
+    outlook_changes: { id: string; headline: string | null }[];
+    left_out: { id: string; title: string | null; rule: string | null }[];
+  };
+  picked: { id: string; development: string; question: string; rests_on: string[]; merged: string[] }[];
+  dropped: { stage: string; what: string; reason: string; sentences?: string[] }[];
+  cost: { cap: number; dollars: number | null; by_stage?: Record<string, number>; unreadable?: string } | null;
+  briefing: Briefing | null;
+  mark: TrialMark | null;
 };
 
 // A day of calls to the MCP server, apart from the site's questions: refusals are screened or capped calls.
