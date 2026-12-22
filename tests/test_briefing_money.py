@@ -12,16 +12,20 @@ from datetime import date
 import inspect
 import json
 import os
+import shutil
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+import cohere
 import httpx
 
 from scripts.briefing import checking, money, night, nightly, picking, writing
 from scripts.daily.explanations import metered_client
 from scripts.daily.spend import CapReached
+from scripts.retrieval.rerank import RERANK_MODEL, usd_per_search
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from tests import test_briefing_night
 from tests.test_briefing_night import DAY, Checker, Model, document, items, listing, picks, repair
@@ -135,7 +139,11 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual(self.draft()["spend"]["record"], f"spend/{self.listed['day']}.json")
 
     def test_the_plan_for_a_question_counts_the_fifth_search(self):
-        self.assertAlmostEqual(money.QUESTION_MOST, 0.019 * 5 / 4)
+        # One request per search, its unit never reported, five searches: the dearest of 21 replayed investigations
+        # reserved at most $0.0247 at its peak, inside the plan, and two questions still fit research's share.
+        self.assertEqual(money.QUESTION_MOST, 0.030)
+        self.assertGreaterEqual(money.QUESTION_MOST, 0.0247)
+        self.assertEqual(int(money.SHARES["research"] // money.QUESTION_MOST), 2)
 
     def test_a_metered_step_costs_what_its_calls_settled_at(self):
         self.normal(Researcher(metered=[(0.004, 0.003), (0.002, 0.0015)]))
@@ -143,7 +151,7 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual([step["cost"] for step in research], [0.0045])
 
     def test_a_call_that_could_pass_its_steps_plan_is_refused(self):
-        detail = self.normal(Researcher(metered=[(0.02, 0.02), (0.01, 0.01)]))
+        detail = self.normal(Researcher(metered=[(0.02, 0.02), (0.011, 0.011)]))
         [found] = self.draft()["research"]
         self.assertEqual(found["outcome"], "failed")
         self.assertIn("CapReached", found["error"])
@@ -186,7 +194,7 @@ class MoneyTest(unittest.TestCase):
 
     def test_cheap_answers_leave_room_for_more_questions(self):
         self.run_night(Model(picks(*([each] for each in FIVE))), Model(five_items(5)),
-                       Researcher(metered=[(0.01, 0.008)]), listed=five_documents())
+                       Researcher(metered=[(0.01, 0.007)]), listed=five_documents())
         self.assertEqual(len(self.researcher.asked), 5)
         self.assertEqual(self.draft()["picking"]["skipped_for_money"], [])
 
@@ -417,6 +425,51 @@ class MeteredClientTest(unittest.TestCase):
                                          index=self.index, spend=spend)
         self.assertEqual(detail["state"], "capped")
         self.assertEqual(self.sent, [])
+
+
+class BriefingRerankerTest(unittest.TestCase):
+    """The briefing's reranker: Cohere's real client over a mock transport, one request per search."""
+
+    def setUp(self):
+        self.store = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.store)
+        self.spend = money.NightSpend(self.store, "2026-12-14")
+        self.requests = []
+
+    def client(self, status):
+        def reply(request):
+            self.requests.append(request)
+            if status != 200:
+                return httpx.Response(status, json={"message": "unavailable"})
+            return httpx.Response(200, json={"id": "r", "results": [{"index": 1, "relevance_score": 0.9},
+                                                                     {"index": 0, "relevance_score": 0.1}]})
+        return cohere.ClientV2(api_key="offline", httpx_client=httpx.Client(transport=httpx.MockTransport(reply)))
+
+    def search(self, status):
+        rerank = money.briefing_reranker(self.spend, client=self.client(status))
+        with self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
+            ranked = rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)
+        return ranked, step
+
+    def test_a_search_sends_one_request_and_reserves_one_unit(self):
+        ranked, step = self.search(200)
+        self.assertEqual(ranked, (["b", "a"], None))
+        self.assertEqual(len(self.requests), 1)
+        self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())  # no units reported: it stands
+
+    def test_a_failed_search_is_not_retried_and_keeps_its_candidates_in_their_order(self):
+        ranked, step = self.search(503)
+        self.assertEqual(len(self.requests), 1)  # the site's own reranker would have sent three
+        self.assertEqual(ranked, (["a", "b"], None))  # the search still shows passages; the question goes on
+        self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())
+
+    def test_five_searches_with_no_units_fit_one_questions_plan(self):
+        rerank = money.briefing_reranker(self.spend, client=self.client(200))
+        with self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
+            self.spend.reserve("gpt-6-luna", money.QUESTION_MOST - 5 * usd_per_search())
+            for _ in range(5):
+                rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)
+        self.assertLessEqual(sum(step["metered"].values()), money.QUESTION_MOST + money.MARGIN)
 
 def killing_models(index, withheld, spend):
     """Made in the night's own process: its research exits the process the first time, as a kill would."""
