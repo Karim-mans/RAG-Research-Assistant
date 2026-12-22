@@ -3,7 +3,8 @@ import { TABS } from "../src/tabs";
 import { test } from "./visitor";
 
 // Every page a visitor can open, the ones in no tab included, on both screen sizes. What each page does is checked in
-// smoke.spec.ts and journey.spec.ts; here each must open cleanly, fit the screen and hold still while it loads.
+// smoke.spec.ts, journey.spec.ts (the Latest changes card) and journeys.spec.ts (the visitor journeys in every site
+// state); here each must open cleanly, fit the screen and hold still while it loads.
 const PAGES = [...TABS.filter((tab) => tab.on).map((tab) => tab.path), "/replay", "/answers/shared-example", "/privacy",
   "/dashboard", "/prototype/chart", "/briefings", "/briefings/2026-04-08", "/no-such-page"];
 
