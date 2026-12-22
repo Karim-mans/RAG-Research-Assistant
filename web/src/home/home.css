@@ -3,7 +3,7 @@
 .home .chart-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; }
 .home .chart-page > p, .home .home-changes > p { margin: 0; }
 .home .chart-page > p a, .home .home-changes > p a { color: var(--focus); }
-/* The changes sit in the page's grid as if unwrapped; the wrapper only holds them back until the briefing is in. */
+/* The changes sit in the page's grid as if unwrapped; the wrapper only holds them back while they wait for the briefing. */
 .home .home-changes:not([hidden]) { display: contents; }
 .home .forecast-pages { margin: -12px 0 -36px; } /* the row belongs to the page's opening, not a section of its own */
 .home .forecast-pages ul { display: flex; flex-wrap: wrap; gap: 0 24px; margin: 0; padding: 0; list-style: none; }

@@ -6,7 +6,8 @@
 # archive/briefings-replaced-TIME/, not deleted. The API is stopped while they change and the site is restarted
 # afterwards; its start publishes the briefings again. The private store goes back only beside the archive, where
 # nothing is served, and a briefing archive holding anything but plain files and folders inside it is refused before
-# anything changes, so no restore can place a draft where it is served.
+# anything changes, so no restore can place a draft where it is served. A briefing archive that the backup has but that
+# cannot be downloaded also stops the restore before anything changes.
 set -euo pipefail
 
 day=${1:?usage: restore.sh DAY (a folder under backups/ in the bucket)}
@@ -17,9 +18,15 @@ trials=${RAG_DATA:-/data}/archive/briefings  # Paths.briefings in scripts/daily/
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-unpack() {  # unpack NAME: the backup's NAME.tar.gz into $work/NAME, if it has one; only plain files and folders
+fetch() {  # fetch NAME WHAT: the backup's NAME.tar.gz into $work, if it has one; a failed download adds WHAT to $missing
+  [[ $'\t'"$held"$'\t' == *$'\t'"backups/$day/$1.tar.gz"$'\t'* ]] || return 0
+  aws s3 cp --only-show-errors "s3://$RAG_BUCKET/backups/$day/$1.tar.gz" "$work/$1.tar.gz" ||
+    missing+="${missing:+ and }$2 ($1.tar.gz)"
+}
+
+unpack() {  # unpack NAME: a fetched NAME.tar.gz into $work/NAME; only plain files and folders
   mkdir "$work/$1"
-  aws s3 cp --only-show-errors "s3://$RAG_BUCKET/backups/$day/$1.tar.gz" "$work/$1.tar.gz" 2>/dev/null || return 0
+  [ -e "$work/$1.tar.gz" ] || return 0
   python3 - "$work/$1.tar.gz" "$work/$1" <<'PY'
 import os, sys, tarfile
 archive, into = sys.argv[1:]
@@ -45,7 +52,15 @@ aws s3 cp --only-show-errors "s3://$RAG_BUCKET/backups/$day/runs.tar.gz" "$work/
 mkdir "$work/runs"
 tar -xzf "$work/runs.tar.gz" -C "$work/runs"
 [ -s "$work/runs/runs.sqlite3" ] || { echo "backups/$day/ holds no run store; nothing changed." >&2; exit 1; }
-# A backup from before the first briefing or trial has none.
+# A backup from before the first briefing or trial has none, so the bucket is asked which it holds: a download that
+# fails must not pass for "none".
+held=$(aws s3api list-objects-v2 --bucket "$RAG_BUCKET" --prefix "backups/$day/" --query "Contents[].Key" --output text) || {
+  echo "Could not see which briefings backups/$day/ holds; nothing changed. Run this again." >&2; exit 1; }
+missing=
+fetch briefings "the published briefings"
+fetch briefing-trials "the private briefing store"
+[ -z "$missing" ] || {
+  echo "Not restored: backups/$day/ holds $missing, but the download failed; nothing changed. Run this again." >&2; exit 1; }
 unpack briefings
 unpack briefing-trials
 

@@ -26,12 +26,13 @@ function notice(state: string | undefined, checked: string | null, day: string) 
 /** The briefing shown, and the day of the last briefing of all, which a topic page's may be older than. */
 export type Read = { briefing: Briefing; last: string } | "none" | "failed";
 
-/** The briefing a page shows: null while it loads, "none" when nothing is published (or nothing about the topic). */
+/** The briefing a page shows: null while it loads, "none" when none is known to be published (or none about the topic). */
 export function useLatestBriefing(topic?: string): Read | null {
   const [read, setRead] = useState<Read | null>(null);
   useEffect(() => {
     let current = true;
-    readList()
+    // A list that cannot be read names no briefing, and there may be none: the page then says nothing of one.
+    readList().catch(() => [])
       .then(async list => {
         // A topic page shows the newest briefing that has an item about it, with that briefing's day; a withdrawn one
         // is in the list only to mark it, and is left out here as it has nothing to show.
@@ -51,10 +52,10 @@ export function LatestBriefing({ topic, leave }: { topic?: string; leave?: (path
   return <BriefingBlock read={useLatestBriefing(topic)} topic={topic} leave={leave} />;
 }
 
-/** The briefing once read; Home reads it itself, so that it can hold what follows until the briefing is in place. */
+/** The briefing once read; Home reads it itself, since it decides where the briefing goes. */
 export function BriefingBlock({ read, topic, leave }: { read: Read | null; topic?: string; leave?: (path: string) => void }) {
   const run = useSectionRun("briefing");
-  // Nothing published, or not while it loads: the place takes no room. A list that cannot be read hides nothing else.
+  // Nothing published, or not while it loads: the place takes no room. "failed" is a briefing the list names.
   if (read === null || read === "none") return null;
   const heading = topic ? "From the energy briefing" : "Energy briefing";
   if (read === "failed") return (

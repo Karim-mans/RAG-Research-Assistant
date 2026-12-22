@@ -19,15 +19,25 @@ from scripts.daily.checks import RESTORED
 
 SERVER = Path(__file__).resolve().parents[1] / "deploy" / "aws" / "server"
 
-# s3 cp copies between local paths and $FAKE/bucket/KEY; every other call is logged.
+# s3 cp copies between local paths and $FAKE/bucket/KEY, except a file named in $FAKE/fails, whose download breaks off;
+# s3api list-objects-v2 names the keys under a prefix as `--output text` does. Every call is logged.
 FAKE_AWS = r'''#!/bin/bash
 set -euo pipefail
 echo "$*" >> "$FAKE/log"
 if [ "$1 $2" = "s3 cp" ]; then
   from=$4 to=$5
-  [[ "$from" == s3://* ]] && from="$FAKE/bucket/${from#s3://*/}"
+  if [[ "$from" == s3://* ]]; then
+    if grep -qsx "$(basename "$from")" "$FAKE/fails"; then echo "download failed: Connection reset" >&2; exit 1; fi
+    from="$FAKE/bucket/${from#s3://*/}"
+  fi
   [[ "$to" == s3://* ]] && { to="$FAKE/bucket/${to#s3://*/}"; mkdir -p "$(dirname "$to")"; }
   cp "$from" "$to"
+elif [ "$1 $2" = "s3api list-objects-v2" ]; then
+  if [ -e "$FAKE/no-listing" ]; then echo "listing failed: Connection reset" >&2; exit 254; fi
+  prefix=$(sed 's/.*--prefix \([^ ]*\).*/\1/' <<<"$*")
+  cd "$FAKE/bucket"
+  keys=$(find . -type f | sed 's|^\./||' | { grep "^$prefix" || [ $? = 1 ]; } | sort | paste -s -)  # 1: none
+  echo "${keys:-None}"
 fi
 '''
 FAKE_LOGGER = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n'
@@ -184,6 +194,33 @@ class BackupTests(unittest.TestCase):
                     self.assertFalse(outside.exists())
                     self.assertFalse([line for line in self.log() if line.startswith(("docker", "systemctl"))])
             (self.fake / "bucket" / "backups" / day / archive).unlink()
+
+    def test_a_restore_that_cannot_download_the_briefings_says_which_and_changes_nothing(self):
+        data = self.disk("data").parent
+        self.store(data)
+        for folder in ("index", "archive"):
+            (data / folder / "briefings").mkdir(parents=True)
+            (data / folder / "briefings" / "kept.json").write_text("live")
+        self.run_script("backup.sh", data=data)
+        (day,) = [p.name for p in (self.fake / "bucket" / "backups").iterdir()]
+        (data / "runs" / "runs.sqlite3").write_text("live")
+        published, private = "the published briefings (briefings.tar.gz)", "the private briefing store (briefing-trials.tar.gz)"
+        for fails, missing in (("briefings.tar.gz", [published]), ("briefing-trials.tar.gz", [private]),
+                               ("briefings.tar.gz\nbriefing-trials.tar.gz", [published, private]), (None, [])):
+            with self.subTest(fails=fails or "the listing"):
+                (self.fake / "fails").write_text(fails or "")
+                if not fails:
+                    (self.fake / "no-listing").touch()
+                result = self.run_script("restore.sh", day, data=data, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Restored", result.stdout)
+                self.assertIn("nothing changed", result.stderr)
+                self.assertEqual([name for name in (published, private) if name in result.stderr], missing)
+                self.assertEqual((data / "runs" / "runs.sqlite3").read_text(), "live")
+                self.assertEqual([p.name for p in (data / "runs").iterdir()], ["runs.sqlite3"])
+                self.assertEqual([p.name for folder in ("index", "archive") for p in (data / folder).iterdir()],
+                                 ["briefings", "briefings"])
+                self.assertFalse([line for line in self.log() if line.startswith(("docker", "systemctl"))])
 
     @staticmethod
     def craft(path, change):

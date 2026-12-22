@@ -1,6 +1,7 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { openPublication } from "../publication";
+import APRIL_8 from "../briefing/fixtures/2026-04-08.json";
 import { HomePage } from "./HomePage";
 
 // Two editions' 2027 for Henry Hub, as cards.json gives them: every month 4.00, then 4.20 but January 5.00.
@@ -19,8 +20,10 @@ const answer = { id: "saved", claims: [{ statement: "Demand rose.", citations: [
   { title: "April report", ref: "P1", url: "https://www.eia.gov/report" }] }] };
 
 // The site's API as Home reads it. `cards` is the Latest changes feed, already in its own order, biggest first.
-function openHome(cards: object[] | number, more: object = {}) {
+// No briefing is published unless `briefings` answers for its files.
+function openHome(cards: object[] | number, more: object = {}, briefings?: (file: string) => Promise<Response>) {
   const request = vi.fn(async (url: string, _options?: RequestInit) => {
+    if (briefings && url.startsWith("/api/briefings/")) return briefings(url.slice("/api/briefings/".length));
     if (url.endsWith("/current.json")) return Response.json({ version: "one" });
     if (url.endsWith("/cards.json")) return typeof cards === "number" ? new Response(null, { status: cards }) :
       Response.json({ format: "steo-cards/1", built_at: "2026-04-08T03:00:00Z", cards, ...more });
@@ -120,4 +123,61 @@ test("Home leads to each energy page and the replay, unless the site has no fore
   openPublication();
   render(<HomePage />);
   await waitFor(() => expect(screen.queryByRole("navigation", { name: "Forecast pages" })).toBeNull());
+});
+
+/** Home with the briefing's files held back until `arrive` is called with a file's name, and the feed answering at once. */
+function openHomeWithSlowBriefing() {
+  const files: Record<string, object> = { "2026-04-08.json": APRIL_8,
+    "index.json": { format: "briefings/1", briefings: [{ date: APRIL_8.date, topics: ["gas"], items: 3 }] } };
+  const waiting: Record<string, () => void> = {};
+  openHome([card, smaller(1)], {}, (name) =>
+    new Promise(resolve => { waiting[name] = () => resolve(Response.json(files[name])); }));
+  return async (name: string) => {
+    await waitFor(() => expect(waiting[name]).toBeDefined());
+    waiting[name]();
+  };
+}
+const inOrder = (first: HTMLElement, second: HTMLElement) =>
+  Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+test.each([["list", []], ["own file", ["index.json"]]])("a briefing %s that never answers does not keep the changes from Home", async (_, answered) => {
+  const arrive = openHomeWithSlowBriefing();
+  for (const name of answered) await arrive(name);
+  expect(await screen.findByRole("region", { name: card.headline }, { timeout: 3000 })).toBeVisible();
+  expect(screen.getByRole("article", { name: "Smaller change 1" })).toBeVisible();
+  expect(screen.queryByText(/^Loading/)).toBeNull();
+});
+
+test("a briefing leads Home when it comes in time, and one that comes later goes last, below all that is being read", async () => {
+  let arrive = openHomeWithSlowBriefing();
+  await arrive("index.json");
+  await arrive("2026-04-08.json");
+  let briefing = await screen.findByRole("region", { name: "Energy briefing" });
+  expect(inOrder(briefing, await screen.findByRole("region", { name: card.headline }))).toBe(true);
+  cleanup();
+
+  arrive = openHomeWithSlowBriefing();
+  const changes = await screen.findByRole("region", { name: card.headline }, { timeout: 3000 });
+  await arrive("index.json");
+  await arrive("2026-04-08.json");
+  briefing = await screen.findByRole("region", { name: "Energy briefing" });
+  expect(inOrder(changes, briefing)).toBe(true);
+  expect(inOrder(screen.getByRole("textbox"), briefing)).toBe(true);
+  expect(changes).toBeInTheDocument(); // the same element: what is being read was not drawn again
+});
+
+test("a briefing drawn at the top stays there when the page is busy as its time runs out", async () => {
+  const arrive = openHomeWithSlowBriefing();
+  // As soon as the briefing is drawn, keep the page busy until the wait is over.
+  const busy = new MutationObserver(() => {
+    if (!screen.queryByRole("region", { name: "Energy briefing" })) return;
+    busy.disconnect();
+    for (const end = performance.now() + 1100; performance.now() < end;);
+  });
+  busy.observe(document.body, { childList: true, subtree: true });
+  await arrive("index.json");
+  await arrive("2026-04-08.json");
+  const changes = await screen.findByRole("region", { name: card.headline }, { timeout: 3000 });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(inOrder(screen.getByRole("region", { name: "Energy briefing" }), changes)).toBe(true);
 });
