@@ -4,7 +4,7 @@ import { test } from "./visitor";
 
 // Every page a visitor can open, the ones in no tab included, on both screen sizes. What each page does is checked in
 // smoke.spec.ts and journey.spec.ts; here each must open cleanly, fit the screen and hold still while it loads.
-const PAGES = [...TABS.filter((tab) => tab.on).map((tab) => tab.path), "/replay", "/answers/shared-example", "/privacy", "/dashboard", "/prototype/chart"];
+const PAGES = [...TABS.filter((tab) => tab.on).map((tab) => tab.path), "/replay", "/answers/shared-example", "/privacy", "/dashboard", "/prototype/chart", "/no-such-page"];
 
 for (const path of PAGES) {
   test(`${path} opens without errors, fits the screen and holds still`, async ({ page }) => {
@@ -28,8 +28,7 @@ for (const path of PAGES) {
     await page.goto(path);
     const title = page.getByRole("heading", { level: 1 });
     await expect(title).toHaveCount(1);
-    // A path without a page of its own shows the Research Assistant.
-    if (path !== "/ask") await expect(title).not.toHaveText("Energy and economics research assistant");
+    if (path !== "/no-such-page") await expect(title).not.toHaveText("Page not found");
     await expect(page.getByRole("contentinfo")).toContainText("Not financial advice.");
     await page.waitForLoadState("networkidle");
     await expect(page.getByText(/^Loading/)).toHaveCount(0);

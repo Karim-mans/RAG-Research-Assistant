@@ -1,12 +1,14 @@
 """The event store, offline: one event per question, read from fixture saved runs, with an anonymised visitor ID."""
 
+from datetime import date
 import hashlib
 import sqlite3
 import time
 import unittest
 
-from api.events import EventStore
+from api.events import EventStore, read_only_feedback
 from api.visitors import visitor_id
+from scripts.monitoring import ModelUsage
 from scripts.rag_assistant.research_agent.utils.question_checks import OVER_LENGTH
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from tests.test_api import ApiCase, FakeAssistant, FakeSpend, cited_run, citation_failure_run, refusal_run
@@ -127,6 +129,21 @@ class QuestionEventTests(EventCase):
         self.assertNotIn("07700", event["question"])
         self.assertIsNone(event["cost_usd"])
 
+    def test_a_run_that_raises_keeps_the_cost_of_the_calls_made_before_it(self):
+        def broken(question, **options):
+            error = RuntimeError("Cohere timed out")
+            error.usage = ModelUsage(calls=timed_run().model_call_log, service_calls=[
+                {"kind": "embedding", "model": "text-embedding-3-small", "cost_usd": 0.00001, "cost_source": "estimate"}])
+            raise error
+
+        client = self.client(broken)
+        with self.assertLogs("api.app", "ERROR"):
+            self.ask(client)
+            [event] = self.events()
+        self.assertEqual(event["outcome"], "error")
+        self.assertAlmostEqual(event["cost_usd"], 0.00097)
+        self.assertEqual(event["cost_by_model"], {"gpt-6-luna": 0.00096, "text-embedding-3-small": 0.00001})
+
     def test_an_escalated_run_records_why_and_every_model_it_called(self):
         run = timed_run(escalated="citation_repair")
         run.model_call_log.append({"model": "gpt-6-sol", "seconds": 4.0, "input_tokens": 3000, "output_tokens": 200,
@@ -163,6 +180,17 @@ class QuestionEventTests(EventCase):
         store.record_capped("B", "q", "visitor_limit")
         self.assertEqual([(e["visitor"], e["cost_by_model"], e["unpriced_calls"]) for e in store.events()],
                          [("A", None, None), ("B", None, None)])
+
+    def test_a_store_from_before_feedback_had_a_cost_gains_its_columns_and_keeps_its_rows(self):
+        path = self.folder / "events.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE feedback (id INTEGER PRIMARY KEY, at TEXT NOT NULL, visitor TEXT NOT NULL, "
+                       "ask_id TEXT NOT NULL, run_id TEXT, question TEXT, reason TEXT, stage TEXT, retry TEXT NOT NULL, "
+                       "retry_run_id TEXT)")
+            db.execute("INSERT INTO feedback (at, visitor, ask_id, retry) VALUES ('2026-12-14T01:00:00+00:00', 'A', 'x', 'failed')")
+        store = EventStore(path)
+        self.assertEqual(store.spent(date(2026, 12, 14)), 0)
+        self.assertEqual([item["ask_id"] for item in read_only_feedback(path)], ["x"])
 
     def test_the_event_store_holds_no_address(self):
         client = self.client(FakeAssistant(timed_run()))

@@ -77,7 +77,7 @@ class ContentTests(PublishTest):
         version = self.publish()
         self.assertEqual(self.files(), {name: f"one {name}" for name in PUBLIC})
         self.assertEqual({path.name for path in self.forecasts.iterdir()}, {POINTER, version})
-        self.assertEqual({path.name for path in self.public.iterdir()}, {"forecasts", "headlines.json", "briefings"})
+        self.assertEqual({path.name for path in self.public.iterdir()}, {"forecasts", "headlines.json", "news-attention.json", "briefings"})
         # Publishing briefings is off, so their folder holds an empty list and nothing else.
         self.assertEqual([path.name for path in (self.public / "briefings").iterdir()], ["index.json"])
 

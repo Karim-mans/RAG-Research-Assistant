@@ -47,7 +47,7 @@ class GatewaySpendTests(unittest.TestCase):
 
 
 class EventSpendTests(unittest.TestCase):
-    def test_the_event_store_sums_the_costs_of_the_events_ended_on_a_utc_day(self):
+    def test_the_event_store_sums_the_costs_of_the_questions_feedback_and_mcp_calls_ended_on_a_utc_day(self):
         with TemporaryDirectory() as folder:
             store = EventStore(Path(folder) / "events.sqlite3")
             with sqlite3.connect(store.path) as db:
@@ -57,7 +57,13 @@ class EventSpendTests(unittest.TestCase):
                                 ("question", "2026-12-14T23:59:59+00:00", "v", "refusal", 0.5),
                                 ("question", "2026-12-14T12:00:00+00:00", "v", "capped", None),
                                 ("question", "2026-12-15T00:00:00+00:00", "v", "cited_answer", 7.0)])
-            self.assertAlmostEqual(store.spent(date(2026, 12, 14)), 0.75)
+                db.executemany("INSERT INTO feedback (at, visitor, ask_id, retry, cost_usd) VALUES (?, 'v', 'a', ?, ?)",
+                               [("2026-12-14T09:00:00+00:00", "retried", 0.125),
+                                ("2026-12-14T10:00:00+00:00", "failed", None),
+                                ("2026-12-15T00:00:00+00:00", "retried", 9.0)])
+                db.execute("INSERT INTO mcp_calls (at, caller, kind, outcome, cost_usd) "
+                           "VALUES ('2026-12-14T09:00:00+00:00', 'c', 'search', 'served', 0.0625)")
+            self.assertAlmostEqual(store.spent(date(2026, 12, 14)), 0.9375)
             self.assertEqual(store.spent(date(2026, 12, 1)), 0)
 
 

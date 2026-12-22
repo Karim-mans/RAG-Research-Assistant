@@ -69,11 +69,13 @@ class ObservationFileTests(unittest.TestCase):
             self.db.execute("DELETE FROM observation_versions")
         self.assertIsNone(json.loads(self.built("undated")["RNGWHHD.json"])["published_by"])
 
-    def test_daily_values_change_no_explorer_file_and_enter_no_forecast_error(self):
+    def test_daily_values_change_nothing_of_a_month_with_an_outcome_and_enter_no_forecast_error(self):
         before = self.built("before")
-        # Far from every monthly value, in months that have an outcome and were forecast by earlier editions.
+        # Far from every monthly value, in months that have an outcome and were forecast by earlier editions. Storage's
+        # outcomes end in January: February and March are EIA's estimates.
         for day in ("2025-12-31", "2026-01-30", "2026-02-27", "2026-03-31"):
             self.observe("NGHHUUS", day, 999.0, "2026-04-08T03:10:00+00:00")
+        for day in ("2025-12-26", "2026-01-30"):
             self.observe("NGWGPUS", day, 99999.0, "2026-04-08T03:10:00+00:00", frequency="weekly")
         after = self.built("after")
         self.assertEqual({name: after[name] for name in EXPLORER}, before)
@@ -82,6 +84,17 @@ class ObservationFileTests(unittest.TestCase):
         self.observe("NGHHUUS", "2026-04-02", 999.0, "2026-04-08T03:10:00+00:00")
         old, new = json.loads(before["NGHHUUS.json"]), json.loads(self.built("open")["NGHHUUS.json"])
         self.assertEqual({name for name in new if new[name] != old[name]}, {"latest_observations", "updated"})
+
+    def test_weekly_storage_in_an_estimated_month_is_a_latest_observation_and_nothing_else(self):
+        before = self.built("before")
+        for day in ("2026-01-30", "2026-02-27", "2026-03-27"):
+            self.observe("NGWGPUS", day, 99999.0, "2026-04-08T03:10:00+00:00", frequency="weekly")
+        after = self.built("after")
+        self.assertEqual({name for name in EXPLORER if after[name] != before[name]}, {"NGWGPUS.json", "index.json"})
+        old, new = json.loads(before["NGWGPUS.json"]), json.loads(after["NGWGPUS.json"])
+        self.assertEqual({name for name in new if new[name] != old[name]}, {"latest_observations", "updated"})
+        self.assertEqual([o["date"] for o in new["latest_observations"]], ["2026-02-27", "2026-03-27"])
+        self.assertNotEqual(new["errors"], [])
 
     def test_a_damaged_file_fails_the_check(self):
         self.observe("NGHHUUS", "2026-04-01", 3.1, "2026-04-08T03:10:00+00:00")

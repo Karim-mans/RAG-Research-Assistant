@@ -1,17 +1,22 @@
 // One month's forecast as each edition gave it, over the days the editions came out, in the site's chart style
 // (docs/design-system.md). It is given only the steps reached and the events the view shows, so neither its axes nor its
 // labels nor its markers can tell of a later one.
+import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
 import { ChartKey } from "../chart/ChartKey";
 import { useWidth } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
-import { LEVEL_NAMES, type Importance, type ShownEvent } from "../datedEvents";
+import { LEVEL_NAMES, LEVELS, type Importance, type ShownEvent } from "../datedEvents";
 import type { ReplayStep } from "./replay";
 
 const MARGIN = { top: 24, right: 16, bottom: 34, left: 44 };
-const HEIGHT = 340;
+// Events have rows of their own above the plot, so that ones close in time do not cover each other or the line. The
+// rows are always there: one that came with an event would move the chart as the replay plays.
+const ROW = 20;
+const PLOT = { wide: 282, narrow: 190 };
 const DAY = 24 * 60 * 60 * 1000;
 
 const time = (day: string) => Date.parse(`${day}T00:00:00Z`);
@@ -32,10 +37,24 @@ export function EventMark({ importance, x, y, later = false }: { importance: Imp
   return <circle className={className} cx={x} cy={y} r={3.5} />;
 }
 
-export function ReplayChart({ reached, events, month, outcome, label, format, axis }: {
+/** Each event's row: the first with room beside the one before it, else the one with most. */
+function rowsOf(lefts: number[], rows: number) {
+  const ends = Array<number>(rows).fill(-Infinity);
+  return lefts.map(left => {
+    const free = ends.findIndex(end => left - end >= ROW);
+    const row = free >= 0 ? free : ends.indexOf(Math.min(...ends));
+    ends[row] = left;
+    return row;
+  });
+}
+
+export function ReplayChart({ reached, events, picked, onPick, month, outcome, label, format, axis, children }: {
   reached: ReplayStep[];
   /** The events the view shows at this step. */
   events: ShownEvent[];
+  /** The ID of the event whose marker was chosen. */
+  picked: string | null;
+  onPick: (id: string) => void;
   month: string;
   /** What happened, once the visitor has asked for it. */
   outcome: number | null;
@@ -43,11 +62,17 @@ export function ReplayChart({ reached, events, month, outcome, label, format, ax
   label: string;
   format: (value: number) => string;
   axis: (value: number) => string;
+  /** What stands between the chart and its key. */
+  children?: ReactNode;
 }) {
+  const markers = useRef<SVGGElement>(null);
   const [box, width] = useWidth();
   const narrow = width < 520;
   const innerWidth = width - MARGIN.left - MARGIN.right;
-  const innerHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
+  const innerHeight = narrow ? PLOT.narrow : PLOT.wide;
+  const rows = narrow ? 3 : 2;
+  const top = rows * ROW + MARGIN.top;
+  const height = top + innerHeight + MARGIN.bottom;
   const points = reached.map(({ edition, value }) => ({
     id: edition.edition, at: time(edition.released_on), value: value.value, name: `${monthName(edition.edition)} edition` }));
   const current = points[points.length - 1];
@@ -63,13 +88,39 @@ export function ReplayChart({ reached, events, month, outcome, label, format, ax
   const target = monthStart(month) >= points[0].at ? x(monthStart(month)) : null;
   const labelLeft = x(current.at) > innerWidth / 2;
   // An event before the first step's release, or after the axis's end, has no place on it: the list still gives it.
-  const marked = events.filter(({ event }) => time(event.day) >= points[0].at && time(event.day) <= end);
+  const placed = events.filter(({ event }) => time(event.day) >= points[0].at && time(event.day) <= end)
+    .sort((a, b) => a.event.day.localeCompare(b.event.day));
+  const row = rowsOf(placed.map(({ event }) => x(time(event.day))), rows);
+  const marked = placed.map((each, i) => ({ ...each, left: x(time(each.event.day)), up: row[i] * ROW - top + ROW / 2 + 4 }));
+  // One marker is in the tab order; arrow keys move between them, as between the points of the site's other charts.
+  const stop = marked.find(({ event }) => event.id === picked)?.event.id ?? marked[0]?.event.id;
+
+  function keys(press: KeyboardEvent, i: number) {
+    if (press.key === "Enter" || press.key === " ") {
+      press.preventDefault();
+      return onPick(marked[i].event.id);
+    }
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: marked.length - 1 }[press.key];
+    if (to === undefined) return;
+    press.preventDefault();
+    if (!marked[to]) return;
+    onPick(marked[to].event.id);
+    (markers.current?.children[to] as SVGGElement | undefined)?.focus();
+  }
+
+  // A press anywhere in the events' rows takes the nearest one, so a small marker needs no exact aim.
+  function nearest(press: MouseEvent<SVGElement>) {
+    const at = localPoint(press);
+    if (!at || !marked.length) return;
+    const far = ({ left, up }: { left: number; up: number }) => Math.hypot(left - (at.x - MARGIN.left), up - (at.y - top));
+    onPick(marked.reduce((best, each) => far(each) < far(best) ? each : best).event.id);
+  }
 
   return (
     <>
       <div className={narrow ? "chart narrow" : "chart"} ref={box}>
-        <svg width={width} height={HEIGHT} role="group" aria-label={`${label}, as each edition so far forecast ${monthName(month)}`}>
-          <Group left={MARGIN.left} top={MARGIN.top}>
+        <svg width={width} height={height} role="group" aria-label={`${label}, as each edition so far forecast ${monthName(month)}`}>
+          <Group left={MARGIN.left} top={top}>
             {y.ticks(narrow ? 4 : 5).map(v => (
               <g key={v} className="grid">
                 <line x1={0} x2={innerWidth} y1={y(v)} y2={y(v)} />
@@ -94,12 +145,22 @@ export function ReplayChart({ reached, events, month, outcome, label, format, ax
               <line className="outcome" x1={0} x2={innerWidth} y1={y(outcome)} y2={y(outcome)} role="img"
                 aria-label={`What happened: ${format(outcome)}`} />
             )}
-            {marked.map(({ event, knownThen }) => (
-              <g key={event.id} role="img" aria-label={`${LEVEL_NAMES[event.importance]} event, ${dayName(event.day)}: ${event.label}${knownThen ? "" : ", not known at this step"}`}>
-                <line className="event-rule" x1={x(time(event.day))} x2={x(time(event.day))} y1={8} y2={innerHeight} />
-                <EventMark importance={event.importance} x={x(time(event.day))} y={0} later={!knownThen} />
-              </g>
+            {marked.map(({ event, left, up }) => (
+              <line key={event.id} className={`event-rule${event.id === picked ? " picked" : ""}`} x1={left} x2={left} y1={up} y2={innerHeight} />
             ))}
+            {marked.length > 0 && (
+              <rect className="event-rows" x={-MARGIN.left} y={-top} width={width} height={rows * ROW + 8} onClick={nearest} />
+            )}
+            <g ref={markers}>
+              {marked.map(({ event, knownThen, left, up }, i) => (
+                <g key={event.id} role="button" aria-pressed={event.id === picked}
+                  tabIndex={event.id === stop ? 0 : -1} onKeyDown={press => keys(press, i)} onClick={() => onPick(event.id)}
+                  className="event-marker" aria-label={`${LEVEL_NAMES[event.importance]} event, ${dayName(event.day)}: ${event.label}${knownThen ? "" : ", not known at this step"}`}>
+                  <circle className="event-ring" cx={left} cy={up} r={11} />
+                  <EventMark importance={event.importance} x={left} y={up} later={!knownThen} />
+                </g>
+              ))}
+            </g>
             <LinePath className="forecast" data={points} x={p => x(p.at)} y={p => y(p.value)} />
             {points.map(p => (
               <circle key={p.id} className="point forecast" cx={x(p.at)} cy={y(p.value)} r={p === current ? 6 : 3} role="img"
@@ -110,10 +171,26 @@ export function ReplayChart({ reached, events, month, outcome, label, format, ax
           </Group>
         </svg>
       </div>
+      {children}
       <ChartKey
         marks={["forecast", ...(target !== null ? ["edition-marker" as const] : []), ...(outcome !== null ? ["outcome" as const] : [])]}
         names={{ forecast: "Forecast, on the day each edition came out", "edition-marker": `Start of ${monthName(month)}` }}
       />
+      {marked.length > 0 && <EventKey levels={LEVELS.filter(level => marked.some(({ event }) => event.importance === level))} />}
     </>
+  );
+}
+
+/** The levels drawn, by marker: size and shape say it as well as colour. */
+function EventKey({ levels }: { levels: Importance[] }) {
+  return (
+    <ul className="event-key" aria-label="Event markers">
+      {levels.map(level => (
+        <li key={level}>
+          <svg width={20} height={20} aria-hidden="true"><EventMark importance={level} x={10} y={10} /></svg>{LEVEL_NAMES[level]} event
+        </li>
+      ))}
+      <li>Choose a marker to read about it.</li>
+    </ul>
   );
 }

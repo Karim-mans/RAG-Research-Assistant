@@ -25,6 +25,9 @@ PRIVATE = "do-not-open-before-labelling.json"
 EIA_TITLES = ("Crude oil output rose", "Natural gas storage fell", "Electricity demand grew", "Wind output grew",
               "Coal exports fell", "Global oil and natural gas demand grew", "Brazil built solar plants")
 UK_TITLES = ("New reactor approved", "Offshore wind lease signed", "Gas field plan published", "Board member appointed")
+# One title for each word group of the recheck that the titles above do not name.
+RECHECK_TITLES = ("Great British Energy board appointed", "Fusion plant site chosen", "Grants for electric cars extended",
+                  "Grid upgrade approved")
 
 
 def archive(path, sources):
@@ -40,7 +43,11 @@ def archive(path, sources):
     return path
 
 
-class LabelCheckTest(unittest.TestCase):
+class SampleCase(unittest.TestCase):
+    """Two made-up archives, and the commands run on them."""
+
+    UK = (UK_TITLES, 80)
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.archives = [
@@ -49,7 +56,7 @@ class LabelCheckTest(unittest.TestCase):
                 ("eia_steo", ["Short-Term Energy Outlook"], 12), ("fed", ["Minutes"], 12), ("bls", ["Consumer Price Index"], 12),
                 ("ons", ["Consumer price inflation, UK"], 12), ("ofgem", ["Energy price cap will fall"], 12),
                 ("commons_library", ["Interest rates"], 12), ("clew", ["Outlet story"], 12)]),
-            archive(self.root / "uk.sqlite3", [("desnz", UK_TITLES, 80)])]
+            archive(self.root / "uk.sqlite3", [("desnz", *self.UK)])]
 
     def run_command(self, *args):
         with redirect_stdout(StringIO()) as out:
@@ -62,6 +69,29 @@ class LabelCheckTest(unittest.TestCase):
         self.printed = self.run_command("sample", *given, "--out", folder, *extra)[1]
         return folder
 
+    def fill(self, folder, change=lambda items: None):
+        """A sheet filled with the rules' own labels, but for what `change` does to them."""
+        sheet, private = read(folder / "sheet.json"), read(folder / PRIVATE)
+        for item, own in zip(sheet["items"], private["items"]):
+            item.update(topics=own["topics"], region=own["region"])
+        change(sheet["items"])
+        path = self.root / "filled.json"
+        path.write_text(json.dumps(sheet))
+        return path
+
+    def compare(self, change=lambda items: None, folder=None):
+        folder = folder or self.sample()
+        code, self.printed = self.run_command("compare", folder, self.fill(folder, change))
+        return code, read(folder / "comparison.json")
+
+    def refused(self, folder, filled, words):
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_command("compare", folder, filled)
+        self.assertIn(words, str(stopped.exception))
+        self.assertFalse((folder / "comparison.json").exists())
+
+
+class LabelCheckTest(SampleCase):
     def test_the_sample_is_50_documents_with_enough_of_every_group_and_is_the_same_each_time(self):
         before = [path.read_bytes() for path in self.archives]
         folder = self.sample()
@@ -141,27 +171,6 @@ class LabelCheckTest(unittest.TestCase):
         self.assertTrue((folder / "sheet.json").is_file())
 
     # The comparison
-
-    def fill(self, folder, change=lambda items: None):
-        """A sheet filled with the rules' own labels, but for what `change` does to them."""
-        sheet, private = read(folder / "sheet.json"), read(folder / PRIVATE)
-        for item, own in zip(sheet["items"], private["items"]):
-            item.update(topics=own["topics"], region=own["region"])
-        change(sheet["items"])
-        path = self.root / "filled.json"
-        path.write_text(json.dumps(sheet))
-        return path
-
-    def compare(self, change=lambda items: None, folder=None):
-        folder = folder or self.sample()
-        code, self.printed = self.run_command("compare", folder, self.fill(folder, change))
-        return code, read(folder / "comparison.json")
-
-    def refused(self, folder, filled, words):
-        with self.assertRaises(SystemExit) as stopped:
-            self.run_command("compare", folder, filled)
-        self.assertIn(words, str(stopped.exception))
-        self.assertFalse((folder / "comparison.json").exists())
 
     def test_the_same_labels_pass(self):
         code, result = self.compare()
@@ -256,6 +265,98 @@ class LabelCheckTest(unittest.TestCase):
         folder = self.sample()
         with patch.dict(news_labels.HOME, {"fed": "uk"}):
             self.refused(folder, self.fill(folder), "rules have changed")
+
+
+class RecheckTest(SampleCase):
+    """The recheck after the rules for electricity and renewables were corrected: 20 fresh items that name them."""
+
+    UK = (UK_TITLES + RECHECK_TITLES, 160)
+
+    def recheck(self, name="re", archives=None):
+        first = self.root / "first"
+        if not first.exists():
+            self.sample("first", archives=archives)
+        return self.sample(name, "--recheck", "--exclude", first, archives=archives)
+
+    def test_it_draws_20_fresh_items_with_enough_of_each_fix_over_both_publishers(self):
+        folder = self.recheck()
+        private = read(folder / PRIVATE)
+        items = private["items"]
+        first = {item["key"] for item in read(self.root / "first" / PRIVATE)["items"]}
+        self.assertEqual(len({item["key"] for item in items}), 20)
+        self.assertFalse({item["key"] for item in items} & first)
+        self.assertFalse([item["key"] for item in items if development(item["key"])])
+        titles = Counter(item["title"].split(" (")[0] for item in items)
+        self.assertGreaterEqual(titles["Wind output grew"] + titles["Brazil built solar plants"]
+                                + titles["Offshore wind lease signed"], 4)
+        self.assertGreaterEqual(titles["Great British Energy board appointed"], 3)
+        self.assertGreaterEqual(titles["Fusion plant site chosen"], 3)
+        self.assertGreaterEqual(titles["Grants for electric cars extended"], 3)
+        self.assertGreaterEqual(titles["Electricity demand grew"] + titles["Grid upgrade approved"], 4)
+        # Every item names a fix's words: none of the titles that name none is drawn.
+        self.assertFalse(set(titles) & {"Crude oil output rose", "Gas field plan published", "New reactor approved",
+                                        "Board member appointed", "Coal exports fell"})
+        self.assertEqual({item["source_id"] for item in items}, {"eia_news", "desnz"})
+        self.assertEqual((private["check"], private["too_small"]), ("recheck", []))
+        self.assertIn("at least 3 fusion", private["rule"])
+        self.assertEqual((folder / "sheet.json").read_bytes(), (self.recheck("again") / "sheet.json").read_bytes())
+
+    def test_a_word_group_with_too_few_items_is_named(self):
+        without = archive(self.root / "without.sqlite3", [("desnz", UK_TITLES, 80)])
+        private = read(self.recheck(archives=[self.archives[0], without]) / PRIVATE)
+        short = {group["group"]: (group["chosen"], group["needed"]) for group in private["too_small"]}
+        self.assertEqual(short["fusion"], (0, 3))
+        self.assertEqual(short["Great British Energy"], (0, 3))
+        self.assertNotIn("renewable source", short)
+
+    def test_it_needs_the_first_check_to_leave_out(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.sample("re", "--recheck")
+        self.assertIn("--exclude", str(stopped.exception))
+        self.assertFalse((self.root / "re").exists())
+
+    def test_the_choice_does_not_depend_on_the_rules_labels(self):
+        keys = {item["key"] for item in read(self.recheck() / PRIVATE)["items"]}
+        with patch("evals.news_labels.sample.labels", return_value={"topics": [], "region": "us"}):
+            again = {item["key"] for item in read(self.recheck("again") / PRIVATE)["items"]}
+        self.assertEqual(keys, again)
+
+    def test_the_same_labels_pass_and_the_verdict_names_what_was_checked(self):
+        code, result = self.compare(folder=self.recheck())
+        self.assertEqual(code, 0)
+        self.assertEqual(result["verdict"], "passed")
+        self.assertIn("oil, gas and region rest on the first check", result["checked"])
+        self.assertIn("oil, gas and region rest on the first check", self.printed)
+        self.assertEqual([rule["rule"] for rule in result["rules"]],
+                         ["region", "no UK and US mix-up", "all topics", "electricity", "renewables"])
+        self.assertIn("20 of 20", self.printed)
+
+    def test_two_wrong_regions_fail_and_one_does_not(self):
+        def wrong(count):
+            def change(items):
+                for item in [item for item in items if item["region"] == "us"][:count]:
+                    item["region"] = "global"
+            return change
+        self.assertEqual(self.compare(wrong(1), self.recheck())[0], 0)
+        code, result = self.compare(wrong(2), self.recheck("two"))
+        self.assertEqual((code, result["verdict"]), (1, "failed"))
+
+    def test_electricity_below_80_percent_fails(self):
+        def change(items):
+            for item in [item for item in items if "electricity" in item["topics"]][:2]:
+                item["topics"] = [topic for topic in item["topics"] if topic != "electricity"]
+            for item in [item for item in items if "electricity" not in item["topics"]][:2]:
+                item["topics"] = [*item["topics"], "electricity"]
+        _, result = self.compare(change, self.recheck())
+        failed = [rule["rule"] for rule in result["rules"] if rule["state"] == "failed"]
+        self.assertIn("electricity", failed)
+        self.assertEqual(result["verdict"], "failed")
+
+    def test_a_short_recheck_cannot_pass(self):
+        small = archive(self.root / "small.sqlite3", [("eia_news", EIA_TITLES, 60), ("desnz", UK_TITLES, 20)])
+        code, result = self.compare(folder=self.recheck(archives=[small]))
+        self.assertEqual((code, result["verdict"]), (1, "undecided"))
+        self.assertIn("fewer than 20", self.printed)
 
 
 def read(path):
