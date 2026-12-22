@@ -80,6 +80,14 @@ class MakeModelsTest(unittest.TestCase):
             self.assertEqual((body["model"], body["instructions"], body["input"], body["store"]),
                              (ANSWER_MODEL, "Do this.", "the input", False))
 
+    def test_the_model_each_reply_reports_is_passed_to_seen(self):
+        seen = []
+        made = self.make(Provider("the answer"), seen=seen.append)
+        planned = money.call_most(ANSWER_MODEL, "Do this.", "the input", picking.MAX_OUTPUT_TOKENS)
+        with self.spend.step("picking", "k", planned, "test"):
+            made.pick("Do this.", "the input")
+        self.assertEqual(seen, [f"{ANSWER_MODEL}-2026-11-01"])  # the reply's own model, not the one asked for
+
     def test_a_call_that_could_pass_its_steps_plan_is_refused_before_it_is_sent(self):
         provider = Provider()
         made = self.make(provider)

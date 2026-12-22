@@ -30,6 +30,13 @@ def report(scores, manifest):
              f"Commit {manifest['commit']}; model {manifest['model']}; judge {manifest['judge']['name']} "
              f"(instructions {manifest['judge']['prompt_version']}); scoring rules {manifest['scoring_rules_version']}.",
              f"{scores['days']} days, {scores['quiet_days']} of them quiet.", ""]
+    if versions := manifest.get("reported_versions"):
+        lines[-1:-1] = [f"Reported versions: briefing {versions['briefing'] or 'none reported'} (expected "
+                        f"{versions['expected']}; seen {', '.join(map(str, versions['briefing_seen'])) or 'none'}); "
+                        f"judge {versions['judge'] or 'none reported'} (seen "
+                        f"{', '.join(map(str, versions['judge_seen'])) or 'none'})."]
+    if note := manifest.get("version_note"):
+        lines[2:2] = [f"**Model version:** {note}", ""]
     if stopped := manifest.get("stopped"):
         runs = manifest["runs"]
         lines += [f"Stopped {stopped['when']} the {stopped['day']} {stopped['run']} run: {stopped['why']}. "

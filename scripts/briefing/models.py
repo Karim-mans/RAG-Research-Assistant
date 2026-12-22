@@ -30,11 +30,12 @@ from . import checking, money, picking, research, writing
 from .night import Models
 
 
-def make_models(index, withheld, spend, *, transport=None, rerank_client=None):
+def make_models(index, withheld, spend, *, transport=None, rerank_client=None, seen=None):
     """The night's models, made in its own process (night.in_own_process) and metered against `spend`. `withheld()`
-    gives the publishers research may not read now. Tests pass a mock `transport` for the provider and a Cohere
+    gives the publishers research may not read now. `seen(model)`, when given, is told the model each reply reports
+    (the briefing's test freezes the version). Tests pass a mock `transport` for the provider and a Cohere
     `rerank_client`."""
-    client = metered_client(spend, transport=transport)
+    client = metered_client(spend, transport=transport, seen=seen)
 
     def stage(max_output_tokens):
         def call(instructions, text):

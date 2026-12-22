@@ -338,6 +338,24 @@ def new_result(out, part):
     return folder, earlier
 
 
+def version_note(out, part, reported):
+    """For a held-out or older pass, a plain warning when its briefing replies came from another model version than
+    the newest development result that recorded one; None when they match, or for development."""
+    version = (reported or {}).get("briefing")
+    if part == "development" or version is None:
+        return None
+    for path in sorted(Path(out).glob("development-*/result.json"), reverse=True):
+        earlier = ((read_json(path) or {}).get("reported_versions") or {}).get("briefing")
+        if earlier:
+            if earlier == version:
+                return None
+            return (f"This {part} pass was answered by {version}, but the newest development result that recorded a "
+                    f"version ({path.parent.name}) was answered by {earlier}: the design was tuned on another model "
+                    "version.")
+    return (f"This {part} pass was answered by {version}, and no development result recorded a version to compare "
+            "it with.")
+
+
 def configuration(models, judge, nightly, repo):
     return {
         "model": models.name, "priced_as": models.priced_as,
@@ -410,9 +428,11 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
         "costs": {kind: scores["runs"][kind]["cost"] for kind in RUN_KINDS},
         "runs": {"scored": len(results), "planned": len(runs)}, "stopped": stopped,
         "pass": guard.record() if guard else None,
+        "reported_versions": guard.reported() if guard else None,
         "outputs": {"days": "days/<day>/<run>/ (list.json, store/ with drafts, runs and spend, day.json)",
                     "scores": "scores.json", "report": "report.md"},
     }
+    manifest["version_note"] = version_note(out, part, manifest["reported_versions"])
     (result / "result.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1))
     (result / "scores.json").write_text(json.dumps(scores, ensure_ascii=False, indent=1))
     (result / "report.md").write_text(report(scores, manifest))

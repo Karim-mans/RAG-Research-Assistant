@@ -1125,8 +1125,12 @@ class PaidPassTests(unittest.TestCase):
         self.enterContext(unittest.mock.patch.dict(os.environ, OPENAI_API_KEY="offline"))
         self.asked = []
 
-        def make_models(index, withheld, spend, **options):
+        self.reported = {}  # the briefing model each run's replies report, by withheld publishers
+
+        def make_models(index, withheld, spend, *, seen=None):
             self.asked.append((index, withheld(), spend))
+            if seen and (reported := self.reported.get(bool(withheld()))):
+                seen(reported)
             return replace(RunnerTests.models(self, None, None, withheld()), name="gpt-6-luna")
         self.enterContext(unittest.mock.patch("scripts.briefing.models.make_models", make_models))
 
@@ -1152,6 +1156,55 @@ class PaidPassTests(unittest.TestCase):
         self.assertEqual(manifest["pass"]["most"], 1.0)
         self.assertGreater(manifest["pass"]["judge"]["spent"], 0)
         self.assertIsNone(manifest["stopped"])
+
+    def test_the_versions_replies_report_are_saved_and_a_change_stops_the_pass_after_its_run(self):
+        restraint = {"cutoff": "2026-06-17", "kinds": ["quiet"], "why": "Little.", "items": [], "quiet_test": "restraint"}
+        self.write_days([self.news, restraint], model="gpt-6-luna")
+        approve("development", "Karim", folder=self.days)
+        self.reported = {False: "gpt-6-luna-2026-05-18", True: "gpt-6-luna-2026-09-01"}
+        result = self.score_paid(transport=FakeProvider(reported="judge-x-2026-01-01").transport())
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual((manifest["stopped"]["day"], manifest["stopped"]["run"], manifest["stopped"]["when"]),
+                         ("2026-06-16", "production", "after"))
+        self.assertIn("changed partway", manifest["stopped"]["why"])
+        self.assertEqual(manifest["runs"], {"scored": 2, "planned": 4})
+        versions = manifest["reported_versions"]
+        self.assertEqual((versions["briefing"], versions["judge"]), ("gpt-6-luna-2026-05-18", "judge-x-2026-01-01"))
+        report = (result / "report.md").read_text().split("## Coverage")[0]
+        self.assertIn("Reported versions: briefing gpt-6-luna-2026-05-18", report)
+        self.assertIn("judge judge-x-2026-01-01", report)
+
+    def held_out_after(self, development_version, held_out_version):
+        (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        if development_version:
+            earlier = self.out / "development-20261201T000000Z"
+            earlier.mkdir(parents=True)
+            (earlier / "result.json").write_text(json.dumps({"reported_versions": {"briefing": development_version}}))
+        newer = self.out / "development-20261202T000000Z"  # a newer development result that recorded no version
+        newer.mkdir(parents=True, exist_ok=True)
+        (newer / "result.json").write_text(json.dumps({"reported_versions": None}))
+        news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.", "items": [an_entry()]}
+        self.write_days([self.news], model="gpt-6-luna", held_out=[news])
+        approve("development", "Karim", folder=self.days)
+        approve("held_out", "Karim", folder=self.days)
+        self.reported = {False: held_out_version, True: held_out_version}
+        result = paid.score_paid("held_out", judge_model="gpt-6-luna", most=1.0, out=self.out, repo=self.repo,
+                                 folder=self.days, archive=self.archive, corpus=self.corpus,
+                                 transport=FakeProvider().transport())
+        return (result / "report.md").read_text().split("## Coverage")[0]
+
+    def test_a_held_out_pass_on_another_version_than_development_says_so_at_the_top(self):
+        top = self.held_out_after("gpt-6-luna-2026-05-18", "gpt-6-luna-2026-09-01")
+        self.assertIn("answered by gpt-6-luna-2026-09-01, but the newest development result that recorded a version "
+                      "(development-20261201T000000Z) was answered by gpt-6-luna-2026-05-18", top)
+
+    def test_a_held_out_pass_on_the_same_version_as_development_says_nothing_of_it(self):
+        top = self.held_out_after("gpt-6-luna-2026-05-18", "gpt-6-luna-2026-05-18")
+        self.assertNotIn("newest development result", top)
+
+    def test_a_held_out_pass_with_no_development_version_to_compare_says_so(self):
+        top = self.held_out_after(None, "gpt-6-luna-2026-05-18")
+        self.assertIn("no development result recorded a version", top)
 
 
 class PaidCommandTests(unittest.TestCase):
@@ -1208,6 +1261,38 @@ class PaidCommandTests(unittest.TestCase):
         self.assertEqual((options["judge_model"], options["most"], options["out"]),
                          ("gpt-6-luna", 1.5, self.root / "results"))
         self.assertIn("# The report", printed)
+
+
+class ModelVersionTests(unittest.TestCase):
+    """The model version is frozen for a pass: the one each reply reports is recorded, and an unexpected or changed
+    one stops the pass."""
+
+    def test_the_named_model_or_a_dated_snapshot_of_it_is_accepted_and_any_other_stops_the_pass(self):
+        for reported in ("gpt-6-luna", "gpt-6-luna-2026-05-18"):
+            versions = paid.Versions("gpt-6-luna")
+            versions.briefing(reported)
+            versions.briefing(reported)
+            self.assertIsNone(versions.stop)
+            self.assertEqual(versions.record()["briefing"], reported)
+        for reported in ("gpt-6-luna-mini", "gpt-6-luna-2026-05", "gpt-7"):
+            versions = paid.Versions("gpt-6-luna")
+            versions.briefing(reported)
+            self.assertIn(f"reported {reported}", versions.stop)
+
+    def test_a_version_that_changes_partway_stops_the_pass_for_the_briefing_and_the_judge(self):
+        versions = paid.Versions("gpt-6-luna")
+        versions.briefing("gpt-6-luna-2026-05-18")
+        versions.briefing("gpt-6-luna-2026-09-01")
+        self.assertIn("changed partway", versions.stop)
+        self.assertIn("gpt-6-luna-2026-05-18", versions.stop)
+        judging = paid.Versions("gpt-6-luna")
+        judging.judge("judge-2026-01-01")  # the judge is another model: any name, but never two
+        self.assertIsNone(judging.stop)
+        judging.judge("judge-2026-02-01")
+        self.assertIn("judge's model changed partway", judging.stop)
+        self.assertEqual(judging.record(), {"expected": "gpt-6-luna", "briefing": None, "judge": "judge-2026-01-01",
+                                            "briefing_seen": [], "judge_seen": ["judge-2026-01-01",
+                                                                                "judge-2026-02-01"]})
 
 
 def a_day(cutoff, *entries, quiet=None):
