@@ -4,8 +4,9 @@ down before any comparison is made. The accuracy work (accuracy.py) reads them a
 Each rule quotes the publisher's own words and says where they were read. `outcome` is None while the publisher's words
 do not settle which figure the forecast is about: then no error may be worked out, and the page says why.
 
-The Treasury never says which figure its two fourth-quarter forecasts are about. Each has one setting below, None until
-Karim decides, with the two readings it may take; scripts/economy/accuracy.py can work out the outcome under either.
+The Treasury never says which figure its two fourth-quarter forecasts are about. Each has one setting below, with the
+two readings it may take; scripts/economy/accuracy.py can work out the outcome under either. Karim chose the ONS's own
+fourth-quarter figure for inflation (2026-12-22); Bank Rate's stays None, so its forecasts are not scored.
 """
 
 from dataclasses import asdict, dataclass
@@ -21,11 +22,17 @@ TREASURY_PDF = ("HM Treasury, Forecasts for the UK economy, December 2026 (No. 4
 
 # What the Treasury's fourth-quarter inflation forecast is compared with under each reading.
 TREASURY_CPI_READINGS = {
-    "quarter_index": "UK consumer price inflation in the fourth quarter as the ONS gives it for the quarter in series D7G7: "
-                     "the quarter's prices against the same quarter a year earlier",
+    # Starts with "The": the pages lower-case the first letter to put it in a sentence.
+    "quarter_index": "The ONS's official figure for UK consumer price inflation in the fourth quarter, as series D7G7 "
+                     "gives it for the quarter: the quarter's prices against the same quarter a year earlier",
     "monthly_average": "The average of the ONS's yearly rates for October, November and December (series D7G7)",
 }
-TREASURY_CPI_READING = None  # one of TREASURY_CPI_READINGS, once decided; nothing is compared while None
+# The ONS's official fourth-quarter figure, as saved in the copy of D7G7. None would compare nothing.
+TREASURY_CPI_READING = "quarter_index"
+# Why nothing is compared while there is no reading.
+TREASURY_CPI_UNSETTLED = ("Its data definitions name “CPI (Q4) Consumer Price Indices release, Table 2, Code D7G7”, the "
+                          "monthly yearly rate. Whether the outcome is the quarter's index against a year earlier or the "
+                          "average of the quarter's three monthly rates is to be settled before any comparison.")
 
 # What the Treasury's fourth-quarter Bank Rate forecast is compared with under each reading.
 TREASURY_BANK_RATE_READINGS = {
@@ -64,10 +71,7 @@ RULES = {
         read_in=TREASURY_PDF,
         outcome=reading_outcome(TREASURY_CPI_READING, TREASURY_CPI_READINGS),
         error_in="percentage points",
-        why_not_scored="Its data definitions name “CPI (Q4) Consumer Price Indices release, Table 2, Code D7G7”, the "
-                       "monthly yearly rate. Whether the outcome is the quarter's index against a year earlier or the "
-                       "average of the quarter's three monthly rates is to be settled before any comparison."
-                       if TREASURY_CPI_READING is None else None),
+        why_not_scored=TREASURY_CPI_UNSETTLED if TREASURY_CPI_READING is None else None),
     "HMT_BANK_RATE_Q4": Rule(
         measures="The average, highest and lowest of independent forecasts of Bank Rate in the fourth quarter.",
         stated="Official Bank rate (level in Q4, %)",

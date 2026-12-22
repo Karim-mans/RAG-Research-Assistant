@@ -16,7 +16,8 @@ from datetime import date, timedelta
 from math import fsum
 
 from scripts.economy.forecast_rules import (RULES, TREASURY_BANK_RATE_READING, TREASURY_BANK_RATE_READINGS,
-                                            TREASURY_CPI_READING, TREASURY_CPI_READINGS, reading_outcome)
+                                            TREASURY_CPI_READING, TREASURY_CPI_READINGS, TREASURY_CPI_UNSETTLED,
+                                            reading_outcome)
 from scripts.forecasts.accuracy import BANDS as MONTHLY_BANDS
 from scripts.forecasts.accuracy import MIN_TARGET_PERIODS as FEW_MONTHS
 from scripts.forecasts.accuracy import months_between
@@ -163,8 +164,7 @@ def held_forecasts(db, source, series_id, statistic):
 def treasury_cpi(db, series, reading=TREASURY_CPI_READING):
     """The Treasury's inflation forecasts against the ONS figures (`series`, the saved copy of D7G7, or None), under the
     reading decided in forecast_rules.py or the one given. Not scored while there is none."""
-    rule = RULES["HMT_CPI_Q4"]
-    why = (rule.why_not_scored if reading is None else None) or (
+    why = (TREASURY_CPI_UNSETTLED if reading is None else None) or (
         None if series else "The ONS figures have not been collected, so no forecast can be compared with them.")
     return block("HMT_CPI_Q4", "D7G7", {"latest": "the ONS's figures"},
                  held_forecasts(db, "hmt_forecasts", "HMT_CPI_Q4", "average"),

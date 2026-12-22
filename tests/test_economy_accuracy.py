@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 from scripts.economy import accuracy, inflation, rates
 from scripts.economy.accuracy import bank_rate_outcomes, score, uk_cpi_outcomes
-from scripts.economy.forecast_rules import RULES, TREASURY_BANK_RATE_READINGS, TREASURY_CPI_READINGS
+from scripts.economy.forecast_rules import (RULES, TREASURY_BANK_RATE_READINGS, TREASURY_CPI_READINGS,
+                                           TREASURY_CPI_UNSETTLED)
 from tests import forecast_fixtures as fixtures
 
 
@@ -174,11 +175,23 @@ class PageFileTests(unittest.TestCase):
         self.assertIn("published no figure for October 2025", scored["bands"][1]["missing_why"][0])
         self.assertTrue(scored["bands"][0]["few"])  # fewer than twelve target months
 
-    def test_the_treasurys_forecasts_are_not_scored_until_a_reading_is_chosen(self):
+    def test_the_treasurys_inflation_forecasts_are_scored_against_the_onss_fourth_quarter_and_bank_rate_is_not(self):
         uk, rates_uk = inflation.uk_part(self.db)["forecasts"]["accuracy"], rates.uk_part(self.db)["forecasts"]["accuracy"]
-        self.assertEqual((uk["scored"], uk["why_not_scored"]), (False, RULES["HMT_CPI_Q4"].why_not_scored))
+        rule = RULES["HMT_CPI_Q4"]
+        self.assertEqual((rule.outcome, rule.why_not_scored), (TREASURY_CPI_READINGS["quarter_index"], None))
+        self.assertTrue(rule.outcome.startswith("The ONS's official figure for UK consumer price inflation in the fourth quarter"))
+        self.assertEqual((uk["scored"], uk["why_not_scored"], uk["outcome"]), (True, None, rule.outcome))
+        # Bank Rate stays unscored, saying why.
         self.assertEqual((rates_uk["scored"], rates_uk["why_not_scored"]), (False, RULES["HMT_BANK_RATE_Q4"].why_not_scored))
-        self.assertIsNone(RULES["HMT_CPI_Q4"].outcome)
+        self.assertIsNone(RULES["HMT_BANK_RATE_Q4"].outcome)
+        self.assertIn("Until that is settled no forecast is compared", RULES["HMT_BANK_RATE_Q4"].why_not_scored)
+
+    def test_without_a_reading_the_treasurys_inflation_forecasts_are_not_scored_and_say_why(self):
+        series = {"months": ONS["months"], "quarters": ONS["quarters"]}
+        unread = accuracy.treasury_cpi(self.db, series, reading=None)
+        self.assertEqual((unread["scored"], unread["bands"]), (False, []))
+        self.assertEqual(unread["why_not_scored"], TREASURY_CPI_UNSETTLED)
+        self.assertIn("is to be settled before any comparison", TREASURY_CPI_UNSETTLED)
 
     def test_either_treasury_reading_scores_when_given(self):
         with self.db:

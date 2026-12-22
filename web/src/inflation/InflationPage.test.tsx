@@ -107,7 +107,8 @@ test("a forecast whose range is missing shows its average and says so", async ()
 });
 
 test.each([
-  ["D7G7", { figures: null }, "UK consumer price inflation is not shown on this site at present."],
+  // Publishing drops the forecasts' accuracy with D7G7: it would show what the ONS figures were.
+  ["D7G7", { figures: null, forecasts: { ...UK.forecasts!, accuracy: null } }, "UK consumer price inflation is not shown on this site at present."],
   ["HMT_CPI_Q4", { forecasts: null }, "Independent forecasts of UK inflation is not shown on this site at present."],
 ])("%s taken off the site is named, and the other stays", async (id, part, text) => {
   const uk = await open(part, [id]);
@@ -391,7 +392,17 @@ test("EIA's monthly forecasts are scored by months ahead, and those needing Octo
   expect(us).toHaveTextContent(/4 to 6 months: 1 target period was left out and counted as missing, as it compares prices with October 2025, and the Bureau of Labor Statistics published no figure for October 2025/);
 });
 
-test("the Treasury's inflation forecasts say why they have no accuracy figure", async () => {
+test("the Treasury's inflation forecasts are compared with the ONS's official fourth-quarter figure", async () => {
   const uk = await open();
-  expect(uk).toHaveTextContent(/How past independent forecasts of UK inflation didNo accuracy figure is given\. Its data definitions name/);
+  expect(uk).toHaveTextContent(
+    "Each forecast is compared with the ONS's official figure for UK consumer price inflation in the fourth quarter, as series D7G7 gives it");
+  expect(within(uk).getByRole("table", { name: "How past independent forecasts of UK inflation did, by lead time" })).toBeInTheDocument();
+  expect(uk).not.toHaveTextContent(/to be settled/);
+});
+
+test("without a reading the Treasury's inflation forecasts say why they have no accuracy figure", async () => {
+  const why = "Whether the outcome is the quarter's index against a year earlier or the average of the quarter's three monthly rates is to be settled before any comparison.";
+  const accuracy = { ...UK.forecasts!.accuracy!, scored: false, why_not_scored: why, bands: [] };
+  const uk = await open({ forecasts: { ...UK.forecasts!, accuracy } });
+  expect(uk).toHaveTextContent(`How past independent forecasts of UK inflation didNo accuracy figure is given. ${why}`);
 });
