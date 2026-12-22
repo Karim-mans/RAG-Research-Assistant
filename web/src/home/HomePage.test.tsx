@@ -148,7 +148,7 @@ test.each([["list", []], ["own file", ["index.json"]]])("a briefing %s that neve
   expect(screen.queryByText(/^Loading/)).toBeNull();
 });
 
-test("a briefing leads Home when it comes in time, and one that comes later goes below the changes being read", async () => {
+test("a briefing leads Home when it comes in time, and one that comes later goes last, below all that is being read", async () => {
   let arrive = openHomeWithSlowBriefing();
   await arrive("index.json");
   await arrive("2026-04-08.json");
@@ -162,5 +162,22 @@ test("a briefing leads Home when it comes in time, and one that comes later goes
   await arrive("2026-04-08.json");
   briefing = await screen.findByRole("region", { name: "Energy briefing" });
   expect(inOrder(changes, briefing)).toBe(true);
+  expect(inOrder(screen.getByRole("textbox"), briefing)).toBe(true);
   expect(changes).toBeInTheDocument(); // the same element: what is being read was not drawn again
+});
+
+test("a briefing drawn at the top stays there when the page is busy as its time runs out", async () => {
+  const arrive = openHomeWithSlowBriefing();
+  // As soon as the briefing is drawn, keep the page busy until the wait is over.
+  const busy = new MutationObserver(() => {
+    if (!screen.queryByRole("region", { name: "Energy briefing" })) return;
+    busy.disconnect();
+    for (const end = performance.now() + 1100; performance.now() < end;);
+  });
+  busy.observe(document.body, { childList: true, subtree: true });
+  await arrive("index.json");
+  await arrive("2026-04-08.json");
+  const changes = await screen.findByRole("region", { name: card.headline }, { timeout: 3000 });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(inOrder(screen.getByRole("region", { name: "Energy briefing" }), changes)).toBe(true);
 });
