@@ -186,7 +186,11 @@ def change_briefings(parser, args, public):
                 if args.state in ("on", "off"):
                     briefing_publishing.switch(args.root, on=args.state == "on")
                 else:
-                    print(change_briefing(parser, args))
+                    try:
+                        print(change_briefing(parser, args))
+                    except corrections.AlreadyDone as error:
+                        # A run whose public write failed saved the change; this one finishes it.
+                        print(f"Nothing to change in the store: {error} The public copy was written again.")
                 published.write_public(args.root, public, args.registry)
         except corrections.CorrectionError as error:
             parser.exit(1, f"Nothing changed: {error}\n")
@@ -217,7 +221,8 @@ def change_briefing(parser, args):
         if args.number is None:
             parser.error("Choose the version to bring back with --version.")
         made = corrections.restore(args.root, args.day, args.number, at=at)
-    return f"The briefing of {args.day} is now version {made['version']} ({made['history'][-1]['change']}), published."
+    return (f"The briefing of {args.day} is now version {made['version']} ({made['history'][-1]['change']}); "
+            "the public copy was written again.")
 
 
 def change_series(parser, args, public):

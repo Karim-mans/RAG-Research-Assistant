@@ -22,6 +22,11 @@ class CorrectionError(ValueError):
     """A change that cannot be made; nothing was written."""
 
 
+class AlreadyDone(CorrectionError):
+    """The store already holds the change, perhaps from a run whose public copy then failed: the command writes the
+    public copy again, so running it twice is how a half-finished change is finished."""
+
+
 def current(root, day):
     """The day's briefing as it is now, or CorrectionError if none of that day is published."""
     record = published.whole(Path(root) / published.STORE / f"{day}.json")
@@ -54,7 +59,7 @@ def correct(root, day, items, *, note, at):
     if unknown := sorted(_documents_cited(items) - set(now["documents"])):
         raise CorrectionError(f"The corrected items quote documents the briefing does not hold: {', '.join(unknown)}.")
     if items == now["items"]:
-        raise CorrectionError("The items are the same as the current version's, so there is nothing to correct.")
+        raise AlreadyDone("The items are the same as the current version's, so there is nothing to correct.")
     return _new_version(root, now, {"items": items}, {"change": "corrected", "note": note.strip()}, at)
 
 
@@ -62,7 +67,7 @@ def withdraw(root, day, *, reason, at):
     """A new version that shows only a notice with the reason, at the same address; its items stay in the store."""
     now = current(root, day)
     if now.get("withdrawn"):
-        raise CorrectionError(f"The briefing of {day} is already withdrawn.")
+        raise AlreadyDone(f"The briefing of {day} is already withdrawn.")
     _need(reason, "Give the reason the page will show, with --reason.")
     withdrawn = {"reason": reason.strip(), "at": at}
     return _new_version(root, now, {"withdrawn": withdrawn}, {"change": "withdrawn", "reason": reason.strip()}, at)
@@ -74,8 +79,8 @@ def restore(root, day, number, *, at):
     chosen = version(root, day, number)
     if chosen.get("withdrawn"):
         raise CorrectionError(f"Version {number} of {day} is a withdrawal; choose a version that has its items.")
-    if number == now["version"]:
-        raise CorrectionError(f"Version {number} is the current version of {day}.")
+    if not now.get("withdrawn") and (now["items"], now["documents"]) == (chosen["items"], chosen["documents"]):
+        raise AlreadyDone(f"The current version of {day} already shows the items of version {number}.")
     content = {"items": chosen["items"], "documents": chosen["documents"], "withdrawn": None}
     return _new_version(root, now, content, {"change": "restored", "from_version": number}, at)
 

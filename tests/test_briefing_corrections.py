@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.briefing import published
 from scripts.deploy import bundle
@@ -117,13 +118,47 @@ class CorrectionsTest(BriefingCase):
         self.assertEqual(self.fetch(f"{DAY}.v2.json")["items"][0]["sentences"][0]["text"], "Storage ended below average.")
         self.assertEqual(self.listed()[DAY]["topics"], ["electricity", "gas"])
 
-    def test_a_change_that_cannot_be_made_writes_nothing(self):
+    def test_a_change_saved_whose_public_copy_failed_is_published_by_running_it_again(self):
+        written = published.write_public
+        calls = []
+
+        def fails_once(*arguments):
+            calls.append(arguments)
+            if len(calls) == 1:
+                raise OSError("disk full")
+            return written(*arguments)
+
+        corrected = str(self.corrected_items("Storage ended below average."))
+        public = self.public / published.STORE / f"{DAY}.json"
+        # Each change, the text it takes off the site and the text it puts there.
+        for arguments, gone, shown in (
+                (("correct", DAY, "--file", corrected, "--note", "Below, not above."), FIRST, "Storage ended below average."),
+                (("withdraw", DAY, "--reason", "Misread."), "Storage ended below average.", "Misread."),
+                (("restore", DAY, "--version", "1"), "\"withdrawn\": {", FIRST)):
+            with self.subTest(arguments=arguments):
+                calls.clear()
+                with patch("scripts.deploy.cli.published.write_public", fails_once):
+                    self.assertIn("Run this again", self.command(*arguments, fails=True))
+                    self.assertNotIn(shown, public.read_text())  # saved, yet the site still shows the old version
+                    said = self.command(*arguments)
+                self.assertIn("The public copy was written again", said)
+                self.assertIn(shown, public.read_text())
+                self.assertNotIn(gone, public.read_text())
+        # One version per change, however many runs it took.
+        shown = self.fetch(f"{DAY}.json")
+        self.assertEqual(([change["change"] for change in shown["history"]], shown["version"]),
+                         (["corrected", "withdrawn", "restored"], 4))
+        self.assertEqual(shown["items"][0]["sentences"][0]["text"], FIRST)
+
+    def test_a_change_that_cannot_be_made_writes_nothing_and_one_already_made_only_the_same_public_copy(self):
         before = sorted(path.read_bytes() for path in self.folder.rglob("*.json"))
         path = self.corrected_items(FIRST)  # the same text: nothing to correct
-        cases = [("correct", DAY, "--file", str(path), "--note", "None."),
-                 ("correct", DAY, "--file", str(self.corrected_items("Changed.", "changed.json")), "--note", " "),
+        for arguments in (("correct", DAY, "--file", str(path), "--note", "None."), ("restore", DAY, "--version", "1")):
+            with self.subTest(arguments=arguments):
+                self.assertIn("Nothing to change in the store", self.command(*arguments))
+        cases = [("correct", DAY, "--file", str(self.corrected_items("Changed.", "changed.json")), "--note", " "),
                  ("correct", "2026-04-09", "--file", str(path), "--note", "No such day."),
-                 ("withdraw", DAY), ("restore", DAY, "--version", "1"), ("restore", DAY, "--version", "7")]
+                 ("withdraw", DAY), ("restore", DAY, "--version", "7")]
         broken = self.folder / "broken.json"
         broken.write_text(json.dumps({"items": [{"id": "item-1"}]}))
         cases.append(("correct", DAY, "--file", str(broken), "--note", "Broken."))
