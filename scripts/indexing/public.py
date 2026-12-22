@@ -160,7 +160,8 @@ def copy_vectors_from_files(directory, full, public, ids: list[str], batch_size=
 
 
 def synchronise(full, public, ids, directory=None) -> dict:
-    """Bring the public collection in line with the full one, from the store's files where they can be read."""
+    """Bring the public collection in line with the full one, from the store's files where they can be read.
+    Damaged files (chroma_store.Damaged) stop the build, with nothing written: Chroma would read the same files."""
     if directory is not None:
         try:
             return copy_vectors_from_files(directory, full, public, ids)
@@ -203,8 +204,8 @@ def remove_excluded(public, allowed: set[str], directory=None):
             with chroma_store.Store(directory) as store:
                 if store.collection(public.name).where_not("source_id", allowed) == 0:
                     return
-        except chroma_store.LayoutChanged:
-            pass
+        except (chroma_store.LayoutChanged, chroma_store.Damaged):
+            pass  # Chroma's own scan decides, and the comparison that follows stops on damaged files
     public.delete(where={"source_id": {"$nin": sorted(allowed)}})
 
 

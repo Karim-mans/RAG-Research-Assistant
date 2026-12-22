@@ -8,6 +8,7 @@ the log may differ in its last float32 digit, as Chroma rescales it, which the c
 
 from contextlib import closing
 import hashlib
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -19,7 +20,7 @@ import numpy as np
 
 from scripts.deploy import bundle
 from scripts.indexing import chroma_store, public
-from scripts.indexing.chroma_store import LayoutChanged, Store, metadata_digest
+from scripts.indexing.chroma_store import Damaged, LayoutChanged, Store, metadata_digest
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval import keyword
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
@@ -242,17 +243,55 @@ class LayoutTests(unittest.TestCase):
     def test_metadata_behind_the_log_is_refused(self):
         self.refused(lambda root, db: db.execute("UPDATE max_seq_id SET seq_id = 0"), "has not applied")
 
-    def test_vectors_that_do_not_match_the_listed_passages_are_refused(self):
-        def forget(root, db):  # a passage with a vector that the metadata no longer lists
-            db.execute("DELETE FROM embeddings WHERE embedding_id = 'p8' AND segment_id IN "
-                       "(SELECT id FROM segments WHERE scope = 'METADATA')")
-        self.refused(forget, "lists .* passages but its vector files and log hold")
-
     def test_list_valued_metadata_is_refused(self):
         def add_list(root, db):
             row = db.execute("SELECT id FROM embeddings LIMIT 1").fetchone()[0]
             db.execute("INSERT INTO embedding_metadata_array(id, key, string_value) VALUES (?, 'tags', 'a')", (row,))
         self.refused(add_list, "list-valued metadata")
+
+
+class DamageTests(unittest.TestCase):
+    """Files laid out as tested but missing, cut short or contradicting each other stop the build before a write:
+    Chroma would read the same files, so there is nothing to fall back to."""
+
+    def stopped(self, damage, message, drop=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, full, copy = two_collections(root, flush=True)
+            changes(full)
+            wanted = [key for key in through_chroma(full) if key not in drop]
+            with closing(sqlite3.connect(root / chroma_store.DATABASE)) as db:
+                segment = db.execute("SELECT s.id FROM segments s JOIN collections c ON c.id = s.collection "
+                                     "WHERE c.name = 'full-passages' AND s.scope = 'VECTOR'").fetchone()[0]
+                damage(root / segment, db)
+                db.commit()
+            before = through_chroma(copy)
+            with self.assertRaisesRegex(Damaged, message):
+                public.synchronise(full, copy, wanted, root)
+            self.assertEqual(set(through_chroma(copy)), set(before))  # nothing written
+
+    def test_a_vector_file_cut_short_stops(self):
+        def cut(folder, db):
+            data = folder / "data_level0.bin"
+            data.write_bytes(data.read_bytes()[:100])
+        self.stopped(cut, "shorter than their header says")
+
+    def test_a_missing_vector_file_stops(self):
+        self.stopped(lambda folder, db: (folder / "length.bin").unlink(), "has no length.bin")
+
+    def test_a_missing_or_cut_id_map_stops(self):
+        self.stopped(lambda folder, db: (folder / "index_metadata.pickle").unlink(), "ID map .* missing")
+        self.stopped(lambda folder, db: (folder / "index_metadata.pickle").write_bytes(b"\x80\x04"), "ID map")
+
+    def test_a_cut_or_missing_header_stops(self):
+        self.stopped(lambda folder, db: (folder / "header.bin").write_bytes(b"\x01\x00"), "header .* cut short")
+        self.stopped(lambda folder, db: (folder / "header.bin").unlink(), "has files but no header.bin")
+
+    def test_vectors_that_do_not_match_the_listed_passages_stop(self):
+        def forget(folder, db):  # a passage with a vector that the metadata no longer lists
+            db.execute("DELETE FROM embeddings WHERE embedding_id = 'p8' AND segment_id IN "
+                       "(SELECT id FROM segments WHERE scope = 'METADATA')")
+        self.stopped(forget, "lists .* passages but its vector files and log hold", drop=("p8",))
 
 
 class RemoveExcludedTests(unittest.TestCase):
@@ -287,6 +326,9 @@ class DescribeTests(unittest.TestCase):
             full.update(ids=["p1"], documents=["Changed after export."], embeddings=vectors(1, 5))
             with self.assertRaisesRegex(bundle.BundleError, "different text"):
                 bundle.describe(index, "v1")
+            with mock.patch.object(chroma_store.Collection, "passages", side_effect=Damaged("cut short")), \
+                    self.assertRaisesRegex(bundle.BundleError, "files are damaged, so it is not served: cut short"):
+                bundle.describe(index, "v1")  # not read through Chroma instead
 
 
 class KeywordReuseTests(unittest.TestCase):
@@ -315,6 +357,31 @@ class KeywordReuseTests(unittest.TestCase):
             before = current.read_text()
             (current.parent / before / keyword.RECIPE).unlink()  # as built before recipes were saved
             self.assertNotEqual(self.build(root, ["Gas prices fell."], unless_unchanged=True), before)
+
+    def test_a_damaged_generation_is_built_again(self):
+        texts = ["Gas prices fell.", "Oil rose.", "Henry Hub spot prices averaged three dollars."]
+
+        def cut(path):
+            path.write_bytes(path.read_bytes()[:-8])
+
+        def recount(path):
+            params = json.loads(path.read_text())
+            path.write_text(json.dumps(params | {"num_docs": params["num_docs"] + 1}))
+
+        damages = {name: (lambda path: path.unlink()) for name in keyword.MODEL_FILES}
+        damages |= {"data.csc.index.npy cut": cut, "indptr.csc.index.npy cut": cut,
+                    "vocab.index.json garbled": lambda path: path.write_text("{not json"),
+                    "params.index.json recounted": recount}
+        for damage, change in damages.items():
+            with self.subTest(damage), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                first = self.build(root, texts)
+                change(keyword_index_path(root / "a.sqlite3").parent / first / damage.split()[0])
+                again = self.build(root, texts, unless_unchanged=True)
+                self.assertNotEqual(again, first)
+                self.assertEqual(self.build(root, texts, unless_unchanged=True), again)  # whole now: kept
+                hits = keyword.search_bm25("Henry Hub", 3, index_path=keyword_index_path(root / "a.sqlite3"))
+                self.assertEqual([hit.id for hit in hits], ["p2"])
 
 
 if __name__ == "__main__":
