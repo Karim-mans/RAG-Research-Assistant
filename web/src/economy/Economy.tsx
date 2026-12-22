@@ -1,10 +1,9 @@
 // What the two Economy pages (Inflation, Interest rates) share: how a missing series is explained, where a forecast was
 // read, the link to the Bank of England's own report, whose forecasts this site does not show, and links to the energy
 // pages whose forecasts bear on prices and rates.
-import { useEffect, useState } from "react";
 import { notShown, type SeriesNotice } from "../forecast/notices";
 import type { ForecastTarget } from "../inflation/types";
-import { usePublication } from "../publication";
+import { useHas } from "../publication";
 import { TOPICS } from "../topic/topics";
 
 export const BANK_REPORT = "https://www.bankofengland.co.uk/monetary-policy-report/monetary-policy-report";
@@ -29,14 +28,7 @@ const RELATED = [
 
 /** The energy pages need the Explorer's files: while the publication has none, the section takes no room. */
 export function RelatedForecasts() {
-  const { has } = usePublication();
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    let current = true;
-    has("index.json").catch(() => false).then((found) => current && setShown(found));
-    return () => { current = false; };
-  }, [has]);
-  if (!shown) return null;
+  if (!useHas("index.json")) return null;
   return (
     <section className="topic-chart related" aria-labelledby="related-heading">
       <h2 id="related-heading">Related energy forecasts</h2>
