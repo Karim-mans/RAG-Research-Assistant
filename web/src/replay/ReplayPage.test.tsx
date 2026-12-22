@@ -23,6 +23,8 @@ async function open(search = "", load = invented()) {
   history.replaceState(null, "", "/replay" + search);
   const page = render(<ReplayPage load={load} />);
   await screen.findByRole("heading", { level: 2 });
+  // The answer about investigations (below) can still be on its way: it is taken here, not in the middle of the test.
+  await act(async () => {});
   return page;
 }
 
@@ -252,6 +254,36 @@ test("play goes one step at a time, pauses, and stops at the last step without r
   fireEvent.click(button("Next"));
   act(() => vi.advanceTimersByTime(60_000));
   expect(reached()).toHaveLength(2);
+});
+
+test("a view or events choice changed while the replay plays is kept by the steps after it, and the playing goes on", async () => {
+  await open("?series=BREPUUS&month=2026-03");
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  act(() => vi.advanceTimersByTime(1_000)); // part of the way to the next step
+  fireEvent.change(screen.getByRole("combobox", { name: "Events" }), { target: { value: "all" } });
+  act(() => vi.advanceTimersToNextTimer());
+  expect(reached()).toHaveLength(2);
+  expect(address()).toMatchObject({ step: "2025-11", view: "normal", events: "all" });
+  act(() => vi.advanceTimersByTime(1_000));
+  fireEvent.change(screen.getByLabelText("View"), { target: { value: "looking-back" } });
+  act(() => vi.advanceTimersToNextTimer());
+  expect(reached()).toHaveLength(3);
+  expect(address()).toMatchObject({ view: "looking-back", events: "all" });
+  act(() => vi.advanceTimersToNextTimer());
+  expect(reached()).toHaveLength(4);
+  expect(address()).toMatchObject({ view: "looking-back", events: "all" });
+});
+
+test("another series chosen while the replay plays stays chosen, at its first step", async () => {
+  await open("?series=BREPUUS&month=2026-03", invented({ "NGHHUUS.json": { ...BRENT, series: { ...BRENT.series, id: "NGHHUUS" } } }));
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  act(() => vi.advanceTimersToNextTimer());
+  fireEvent.change(screen.getByLabelText("Series"), { target: { value: "NGHHUUS" } });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(address()).toMatchObject({ series: "NGHHUUS", step: "2025-10" });
+  expect(reached()).toHaveLength(1);
 });
 
 test("each step opens the Explorer at its edition, and a revision from the step before its investigation", async () => {
