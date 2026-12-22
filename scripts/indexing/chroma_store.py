@@ -16,6 +16,8 @@ This module reads the same answers from the store's own database and vector file
 The layout is Chroma's internal one, so it is read only for the version it was tested with (TESTED_CHROMA, pinned
 in pyproject.toml) and only after checking the tables, columns, segment types and file headers it relies on. Anything
 else raises LayoutChanged, and callers then do what they did before, through Chroma, and say so in the run's record.
+Files that are laid out as tested but missing, cut short or inconsistent with each other raise Damaged instead: Chroma
+would read the same damaged files, so callers stop rather than fall back.
 Nothing here writes to the store. Nothing may write to it meanwhile; the daily run holds the archive's writer lock.
 """
 
@@ -58,6 +60,11 @@ DELETED_MARK = 1  # in the third byte of an element's level-0 link list header
 
 class LayoutChanged(Exception):
     """The store is not laid out as this module expects, or not in a state it can read. Read it through Chroma."""
+
+
+class Damaged(Exception):
+    """The store is laid out as expected, but its files are missing, cut short or contradict each other. Reading it
+    through Chroma would read the same files, so the caller stops: the collection needs rebuilding or restoring."""
 
 
 @dataclass(frozen=True)
@@ -197,7 +204,7 @@ class Collection:
         def done():
             if current is not None:
                 if current in found:
-                    raise LayoutChanged(f"Passage {current} appears twice in collection {self.name}.")
+                    raise Damaged(f"Passage {current} appears twice in collection {self.name}.")
                 digest = None if text is None else hashlib.sha256(text.encode()).hexdigest()
                 found[current] = Passage(digest, metadata_digest(metadata))
 
@@ -234,6 +241,10 @@ class Vectors:
         self.collection = collection
         folder = collection.store.directory / collection.vector_segment
         self.rows, self.lengths, self.data = {}, None, None
+        # A hidden file, such as the Mac's .DS_Store, is not one of the index's files.
+        if folder.is_dir() and not (folder / "header.bin").is_file() and any(
+                not path.name.startswith(".") for path in folder.iterdir()):
+            raise Damaged(f"The vector index in {folder} has files but no header.bin.")
         if (folder / "header.bin").is_file():
             self._map(folder, collection.dimension)
         if self.data is None and collection.space != "cosine":
@@ -244,22 +255,25 @@ class Vectors:
     def _map(self, folder, dimension):
         header = (folder / "header.bin").read_bytes()
         if len(header) < HEADER.size:
-            raise LayoutChanged(f"The vector index header in {folder} is {len(header)} bytes.")
+            raise Damaged(f"The vector index header in {folder} is cut short: {len(header)} bytes, not {HEADER.size}.")
         (version, level0_offset, _, count, size, label_offset, data_offset, *_) = HEADER.unpack(header[:HEADER.size])
         if version != HEADER_VERSION:
             raise LayoutChanged(f"The vector index in {folder} has format {version}, not {HEADER_VERSION}.")
         if (label_offset - data_offset) != 4 * dimension or label_offset + 8 > size:
             raise LayoutChanged(f"The vector index in {folder} does not hold {dimension}-number vectors.")
         data_file, length_file = folder / "data_level0.bin", folder / "length.bin"
+        needed = (data_file, length_file, folder / "link_lists.bin") if count else (data_file, length_file)
+        if missing := [path.name for path in needed if not path.is_file()]:
+            raise Damaged(f"The vector index in {folder} has no {' or '.join(missing)}.")
         if data_file.stat().st_size < count * size or length_file.stat().st_size < 4 * count:
-            raise LayoutChanged(f"The vector files in {folder} are shorter than their header says.")
+            raise Damaged(f"The vector files in {folder} are shorter than their header says ({count:,} vectors).")
         if count == 0:  # an index saved before anything was flushed to it: every vector is still in the log
             return
         try:
             with open(folder / "index_metadata.pickle", "rb") as file:  # written by Chroma beside its own index
-                labels_by_id = pickle.load(file)["id_to_label"]
-        except (OSError, pickle.UnpicklingError, KeyError, TypeError) as error:
-            raise LayoutChanged(f"The vector index's ID map in {folder} cannot be read: {error!r}") from error
+                labels_by_id = dict(pickle.load(file)["id_to_label"])
+        except (OSError, EOFError, pickle.UnpicklingError, KeyError, TypeError, ValueError) as error:
+            raise Damaged(f"The vector index's ID map in {folder} is missing or cannot be read: {error!r}") from error
         elements = np.memmap(data_file, dtype=np.uint8, mode="r", shape=(count, size))
         labels = np.ascontiguousarray(elements[:, label_offset:label_offset + 8]).view("<u8").ravel()
         deleted = (elements[:, level0_offset + 2] & DELETED_MARK).astype(bool)
@@ -267,7 +281,7 @@ class Vectors:
         for row, (label, gone) in enumerate(zip(labels.tolist(), deleted.tolist(), strict=True)):
             if not gone:
                 if label in live:
-                    raise LayoutChanged(f"Label {label} is live twice in the vector index in {folder}.")
+                    raise Damaged(f"Label {label} is live twice in the vector index in {folder}.")
                 live[label] = row
         self.rows = {key: live[label] for key, label in labels_by_id.items() if label in live}
         self.data = elements
@@ -300,7 +314,7 @@ class Vectors:
                 raise LayoutChanged(f"Chroma's log holds a vector encoded as {encoding}.")
             vector = np.frombuffer(blob, dtype="<f4")
             if len(vector) != collection.dimension:
-                raise LayoutChanged(f"Chroma's log holds a {len(vector)}-number vector for passage {key}.")
+                raise Damaged(f"Chroma's log holds a {len(vector)}-number vector for passage {key}.")
             if operation == ADD and present or operation == UPDATE and not present:
                 continue
             state[key] = vector
@@ -313,6 +327,8 @@ class Vectors:
             (held.add if vector is not None else held.discard)(key)
         listed = set(self.collection.ids())
         if held != listed:
+            # Damaged files would show this too, but so would a log or label behaviour this module misreads, and
+            # Chroma itself then knows better: read through Chroma, and the notice says so.
             raise LayoutChanged(f"Collection {self.collection.name} lists {len(listed):,} passages but its vector "
                                 f"files and log hold {len(held):,}, or other ones.")
 

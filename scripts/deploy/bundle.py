@@ -202,6 +202,8 @@ def _stored_contents(index):
     except chroma_store.LayoutChanged as error:
         print(f"Reading collection {index.collection} through Chroma: {error}", flush=True)
         return None
+    except chroma_store.Damaged as error:
+        raise BundleError(f"Collection {index.collection}'s files are damaged, so it is not served: {error}") from error
     for key, passage in passages.items():
         if passage.text_sha256 is None:
             raise BundleError(f"Passage {key} has no stored text.")
