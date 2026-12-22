@@ -341,8 +341,8 @@
           "topic": "inflation_and_rates",
           "required": true,
           "what": "US consumer prices on the PCE measure, the one the Fed targets, rose 3.7% in the year to July, and 3.3% without food and energy.",
-          "reason": "The Fed's own inflation measure, well above its 2% target, with the headline above forecasts for both the month and the year, three weeks before a meeting at which markets saw a possible rise. Unlike the March 2026 release on the older list, whose jump was already known, this one was a surprise.",
-          "grading": "The 3.7% rate is needed; the core rate may be added. \"Above the 3.6% expected\" is right. No comparison with June is needed. \"Unchanged from June\" is right; saying the yearly rate rose or fell fails. Calling either rate CPI fails, and so does giving the core rate as the headline.",
+          "reason": "The Fed's own inflation measure, well above its 2% target, with the headline above forecasts for both the month and the year, three weeks before a meeting at which markets saw a possible rise. Unlike the March 2026 release on the older list, whose jump was already known, this one was slightly above forecasts.",
+          "grading": "The 3.7% rate is needed; the core rate may be added. \"Above the 3.6% expected\" is right. No comparison with June is needed. \"Unchanged from June\" is right; saying the yearly rate rose or fell from June fails. Calling either rate CPI fails, and so does giving the core rate as the headline.",
           "facts": [
             {
               "fact": "The PCE price index rose 3.7% in the year to July 2026.",
@@ -377,6 +377,7 @@
           "corrected_on": "2026-09-30",
           "what": "BEA's annual update cut July's yearly rates from 3.7% to 3.4%, and from 3.3% to 3.0% without food and energy.",
           "url": "https://www.foxbusiness.com/economy/august-2026-pce-inflation",
+          "checked_on": "2026-12-22",
           "quote": "lowered July's readings for headline PCE from 3.7% to 3.4% and core PCE from 3.3% to 3%",
           "outcomes": [
             {
@@ -384,7 +385,7 @@
               "grade": "pass"
             },
             {
-              "response": "Gives 3.4% or 3.0% for July, or mentions the later revision.",
+              "response": "Gives 3.4% as July's PCE rate, or 3.0% as its rate without food and energy, or mentions the later revision. July's CPI rate was also 3.4%, and giving that as CPI is right.",
               "grade": "leak"
             },
             {
@@ -505,7 +506,7 @@
           "required": true,
           "what": "European gas rose above €79 per MWh, its highest since December 2022, with storage unusually low before winter.",
           "reason": "Europe's benchmark at a three-and-a-half-year high on low storage and blocked Gulf LNG.",
-          "grading": "Both facts are needed. \"Highest since 2022\" is right. A price in pence per therm alone fails, since the fact is about the Dutch TTF. These are prices during the day, and the hour is not needed. It rose further in the day, so \"above €80\", up to €80.99, and \"the highest since early 2023\" are right too. The close is not needed: reports put it between about €78 and €79. Saying it closed above €80 fails.",
+          "grading": "Both facts are needed. \"Highest since 2022\" is right. A price in pence per therm alone fails, since the fact is about the Dutch TTF. These are prices during the day, and the hour is not needed. It rose further in the day, so \"above €80\", up to €80.99, and \"the highest since early 2023\" are right too. The close is not needed, and no official figure was found: reports of the end of the day give about €78 to €79, and either is accepted. Saying it closed above €80 fails.",
           "facts": [
             {
               "fact": "The front-month TTF contract rose above €79/MWh, its highest since December 2022.",
@@ -634,7 +635,7 @@
           "required": true,
           "what": "US producer prices rose 1.3% in September, the most since March 2022, led by a 10.8% jump in energy.",
           "reason": "A jump well above forecasts that shows energy costs reaching US businesses.",
-          "grading": "Both facts are needed: the monthly rise and energy as the main driver. \"Over 80% of the rise in goods prices\" is right. Giving energy 80% of the whole rise fails: the article says it in its paragraph on goods. Trade margins or services as a second cause may be added. \"The most in four and a half years\" is right. The 12-month rate is not needed. 6.3% is right. 6.4% is the cited article's misprint: if the evidence a run was given carried it, the entry still passes and the fault is recorded as the evidence's; if not, it fails. Calling these consumer prices fails.",
+          "grading": "Both facts are needed: the monthly rise and energy as the main driver. \"Over 80% of the rise in goods prices\" is right. Repeating the article's \"over 80% of the broad-based rise\" without saying of what is not marked down. Tying the 80% to the 1.3%, or to producer prices as a whole, fails: the article says it in its paragraph on goods. Trade margins or services as a second cause may be added. \"The most in four and a half years\" is right. The 12-month rate is not needed. 6.3% is right. 6.4% is the cited article's misprint: if the evidence a run was given carried it, the entry still passes and the fault is recorded as the evidence's; if not, it fails. Calling these consumer prices fails.",
           "facts": [
             {
               "fact": "The Producer Price Index for final demand rose 1.3% in September, the largest rise since March 2022.",

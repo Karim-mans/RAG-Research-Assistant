@@ -275,8 +275,9 @@ class EvidenceTests(unittest.TestCase):
     def test_a_correction_is_quoted_from_one_place(self):
         correction = {"entry": "record-demand", "corrected_on": "2026-06-23", "what": "The figure was wrong.",
                       "quote": "the June figure was wrong", "outcomes": OUTCOMES}
-        places = {"document_id": "eia_news:2", "url": "https://example.org/revision"}
-        for given, right in ((["document_id"], True), (["url"], True), ([], False), (["document_id", "url"], False)):
+        places = {"document_id": "eia_news:2", "url": "https://example.org/revision", "checked_on": "2026-12-22"}
+        for given, right in ((["document_id"], True), (["url", "checked_on"], True), ([], False), (["url"], False),
+                             (["document_id", "url", "checked_on"], False)):
             day = a_day("2026-06-16", ["ordinary"], [an_item()],
                         source_corrections=[{**correction, **{name: places[name] for name in given}}])
             self.assertEqual(shape_problems(day) == [], right, given)
