@@ -103,6 +103,29 @@ class WhatIsNewTest(Nights):
         self.assertEqual(self.listed(failed), [("Article 1", "new")])
         self.assertEqual(self.listed(self.night(15)), [("Article 1", "new")])
 
+    def test_a_briefing_whose_news_list_failed_still_counts_so_its_stories_are_not_listed_again(self):
+        # The briefing keeps its own recovery: the news list's (news.FAILED) only concerns that list.
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        with patch("scripts.daily.news.write_news", side_effect=RuntimeError("news list broke")):
+            broken = self.night(14)
+        self.assertEqual(broken["status"], "partial", broken["steps"])
+        self.assertEqual(self.listed(broken), [("Article 1", "new")])
+        self.collectors.articles = []
+        self.assertEqual(self.listed(self.night(15)), [])
+
+    def test_a_briefing_that_failed_while_the_news_list_succeeded_leaves_its_stories_to_the_next_night(self):
+        self.night(13)
+
+        def broken(listing):
+            raise RuntimeError("picking failed")
+
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        failed = self.night(14, briefing_next=broken)
+        self.assertEqual(failed["status"], "partial", failed["steps"])
+        self.collectors.articles = []
+        self.assertEqual(self.listed(self.night(15)), [("Article 1", "new")])
+
     def test_a_quiet_night_ends_before_any_model_call_or_search(self):
         self.night(13)
 
