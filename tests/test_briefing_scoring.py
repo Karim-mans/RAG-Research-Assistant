@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import unittest.mock
 
-from evals.briefing import causes, leakage, replay, scoring
+from evals.briefing import causes, judge, leakage, replay, scoring
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
@@ -590,6 +590,26 @@ class LeakageTests(unittest.TestCase):
 STORY = f"In the week ending June 12, {QUOTE}, {OTHER}."
 
 
+class JudgeTests(unittest.TestCase):
+    """The checks every judge answer passes before it counts."""
+
+    def setUp(self):
+        self.entry = {"id": "storage-draw", "facts": [{"fact": "Fact 1."}, {"fact": "Fact 2."}]}
+        self.items = [{"number": 1}]
+
+    def test_a_wrong_fact_says_whether_the_item_stated_it_as_its_own_sources_did(self):
+        answer = {"facts": [{"verdict": "wrong", "items": [1], "why": "80 not 98", "as_in_source": True},
+                            {"verdict": "covered", "items": [1], "why": "", "as_in_source": True}]}
+        checked = judge.checked_facts(answer, self.entry, self.items)
+        self.assertEqual([each["as_in_source"] for each in checked], [True, None])
+
+    def test_a_wrong_fact_without_a_yes_or_no_on_its_source_cannot_be_scored(self):
+        for given in ({}, {"as_in_source": "yes"}, {"as_in_source": None}):
+            answer = {"facts": [{"verdict": "wrong", "items": [1], **given}, {"verdict": "missing", "items": []}]}
+            with self.assertRaisesRegex(judge.BadVerdict, "as_in_source"):
+                judge.checked_facts(answer, self.entry, self.items)
+
+
 class FakeRepo:
     def __init__(self, changed=()):
         self.changed = list(changed)
@@ -670,6 +690,35 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual((run["facts"]["covered"], run["facts"]["of"]), (1, 2))
         self.assertEqual(run["causes"]["generation failure"], 1)
         self.assertEqual(run["recall"]["own"]["share"], 1.0)
+
+    def test_a_wrong_figure_repeated_from_its_source_is_a_factual_error_and_a_source_error_and_keeps_its_credit(self):
+        # The item's own claim quotes "80 billion", so the wrong figure is as its source gave it.
+        result = self.score(judge=ScriptedJudge(wrong={"Fact 2.": "80 billion"}))
+        run = self.scores(result)["runs"]["archive"]
+        self.assertEqual(run["statuses"], {"partial": 1})
+        self.assertEqual((run["facts"]["covered"], run["facts"]["wrong"], run["facts"]["source_errors"]), (1, 1, 1))
+        self.assertEqual(run["recall"]["own"]["share"], 1.0)
+        self.assertEqual(run["wrong_answers"]["wrong_facts"], ["2026-06-16 storage-draw fact 2"])
+        self.assertEqual(run["wrong_answers"]["source_errors"], ["2026-06-16 storage-draw fact 2"])
+        self.assertEqual(run["fidelity"]["facts_unlike_source"], [])
+        [cause] = [each for each in run["missed"] if each["entry"] == "storage-draw"]
+        self.assertEqual((cause["fact"], cause["verdict"], cause["source_error"]), (1, "wrong", True))
+        self.assertIn("source error", (result / "report.md").read_text())
+
+    def test_a_wrong_fact_unlike_the_items_own_sources_is_a_factual_error_and_a_fidelity_error(self):
+        # "Stocks:" is in the item's sentence but in none of its claims' quotes.
+        run = self.scores(self.score(judge=ScriptedJudge(wrong={"Fact 2.": "Stocks:"})))["runs"]["archive"]
+        self.assertEqual(run["wrong_answers"]["wrong_facts"], ["2026-06-16 storage-draw fact 2"])
+        self.assertEqual((run["wrong_answers"]["source_errors"], run["facts"]["source_errors"]), ([], 0))
+        self.assertEqual(run["fidelity"]["facts_unlike_source"], ["2026-06-16 storage-draw fact 2"])
+        [cause] = [each for each in run["missed"] if each["entry"] == "storage-draw"]
+        self.assertEqual((cause["verdict"], cause["source_error"]), ("wrong", False))
+
+    def test_an_entry_with_a_wrong_fact_and_none_covered_is_wrong_and_does_not_appear(self):
+        run = self.scores(self.score(judge=ScriptedJudge(wrong={"Fact 1.": "80 billion"})))["runs"]["archive"]
+        self.assertEqual(run["statuses"], {"wrong": 1})
+        self.assertEqual((run["recall"]["own"]["hit"], run["facts"]["covered"]), (0, 0))
+        self.assertEqual(len([each for each in run["missed"] if each["entry"] == "storage-draw"]), 2)
 
     def test_the_production_runs_research_reads_only_the_nightly_sources(self):
         result = self.score()
@@ -776,14 +825,17 @@ def held(entry_id, source, level="estimated"):
     return {**entry, "id": entry_id, "evidence": {**entry["evidence"], "availability": level}}
 
 
-def graded(day, entry, status, kind="archive", nightly=frozenset({"eia_news"})):
+def graded(day, entry, status, kind="archive", nightly=frozenset({"eia_news"}), as_in_source=False):
     evidence = entry["evidence"]
     groups = ["overall"] + (["archive"] if evidence["held"] else []) + (
         ["production"] if evidence["held"] and evidence["source"] in nightly else [])
     verdict = {"complete": ["covered", "covered"], "partial": ["covered", "missing"], "missed": ["missing"] * 2,
-               "wrong": ["wrong", "covered"]}.get(status)
+               "wrong": ["wrong", "missing"], "partial-wrong": ["covered", "wrong"]}.get(status)
+    status = "partial" if status == "partial-wrong" else status
     return {"id": entry["id"], "required": True, "level": evidence["availability"], "groups": groups,
-            "status": status, "facts": [{"verdict": v, "items": [], "why": ""} for v in verdict] if verdict else None}
+            "status": status, "facts": [{"verdict": v, "items": [], "why": "",
+                                         "as_in_source": as_in_source if v == "wrong" else None}
+                                        for v in verdict] if verdict else None}
 
 
 def a_result(day, *entries, kind="archive", spend=0.05, outcomes=(), leaks=(), quiet=None, items=()):
@@ -847,9 +899,22 @@ class ScoringTests(unittest.TestCase):
         leaks = [{"call": "picking", "what": "document copy", "item": "snapshot 9", "why": ["late"]}]
         run = self.scores([a_result("2026-06-01", graded("2026-06-01", self.news, "wrong"), outcomes=outcomes,
                                     leaks=leaks)])["runs"]["archive"]
-        self.assertEqual(run["wrong_answers"], {"wrong_facts": ["2026-06-01 news"],
+        self.assertEqual(run["wrong_answers"], {"wrong_facts": ["2026-06-01 news fact 1"], "source_errors": [],
                                                 "outcomes_failed": ["2026-06-01 news"]})
         self.assertEqual((run["leaks"]["outcomes_leaked"], len(run["leaks"]["inputs"])), (["2026-06-01 clew"], 1))
+
+    def test_every_covered_fact_counts_even_beside_a_wrong_one_and_fidelity_is_counted_apart(self):
+        items = [{"item": 1, "unsupported": ["Prices rose because of the cold."], "wrong_figures": ["4.1%"],
+                  "repeats": None}]
+        run = self.scores([a_result("2026-06-01", graded("2026-06-01", self.news, "partial-wrong", as_in_source=True),
+                                    graded("2026-06-01", self.clew, "partial-wrong"), items=items)])["runs"]["archive"]
+        self.assertEqual((run["facts"]["covered"], run["facts"]["wrong"], run["facts"]["source_errors"]), (2, 2, 1))
+        self.assertEqual((run["recall"]["overall"]["hit"], run["recall"]["overall"]["of"]), (2, 2))
+        self.assertEqual(run["wrong_answers"]["source_errors"], ["2026-06-01 news fact 2"])
+        self.assertEqual(run["fidelity"], {"items": 1, "unsupported": 1, "wrong_figures": 1,
+                                           "facts_unlike_source": ["2026-06-01 clew fact 2"]})
+        self.assertEqual(run["items"], {"items": 1, "repeats": 0})
+        self.assertNotIn("unsupported", run["wrong_answers"])
 
     def test_every_cause_is_shown_unknown_included_and_quiet_days_stay_out_of_the_news_scores(self):
         quiet = {"test": "empty", "passed": True, "why": "as required"}
@@ -905,6 +970,14 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([(each["cause"], each["step"]) for each in figure], [("selection failure", "not picked")])
         self.assertIn("2026-06-16 henry-hub-spot: selection failure, not picked: the value RNGWHHD", printed)
         self.assertEqual((production["outside_sources"]["inputs"], production["outside_sources"]["valid"]), ([], True))
+        # The bulletin gave a wrong fuel figure and the briefing repeated it: a factual error flagged as a source
+        # error, with the entry's other fact still credited.
+        fuel = next(entry for entry in json.loads((result / "days/2026-06-16/archive/day.json").read_text())["entries"]
+                    if entry["id"] == "uk-fuel-prices")
+        self.assertEqual((fuel["status"], [each["verdict"] for each in fuel["facts"]]), ("partial", ["covered", "wrong"]))
+        self.assertEqual(archive["wrong_answers"]["source_errors"], ["2026-06-16 uk-fuel-prices fact 2"])
+        self.assertIn("2026-06-16 uk-fuel-prices fact 2 (source error)", printed)
+        self.assertIn("### Evidence fidelity", printed)
         self.assertIn("held_out: refused", printed)
 
     def test_a_real_run_stops_before_any_paid_call(self):

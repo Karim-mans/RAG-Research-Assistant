@@ -21,10 +21,14 @@ THRESHOLDS = {"nightly_source_coverage_minimum": 0.50, "nightly_source_coverage_
 
 RULES = {
     "facts": "Required facts are graded one by one by the judge: covered, missing or wrong. One item may cover the "
-             "facts of several entries.",
-    "entries": "A required entry is complete when every fact is covered, partial when some are covered and none is "
-               "wrong, wrong when any fact is stated wrongly, and missed when none is covered. It appears (counts "
-               "for recall) when complete or partial.",
+             "facts of several entries. Pass and fail measure factual accuracy: a fact stated otherwise than the "
+             "reference is wrong even when the source the briefing was given was itself wrong. The judge also says "
+             "of each wrong fact whether the item stated it as the claims and figures it rests on do (a source "
+             "error) or not (a fidelity error as well).",
+    "entries": "Credit is per fact. A required entry is complete when every fact is covered, partial when some are "
+               "covered and not all (a wrong fact beside them keeps them their credit), wrong when none is covered "
+               "and any is stated wrongly, and missed when none is covered or wrong. It appears (counts for recall) "
+               "when complete or partial. Facts covered counts every covered fact, in partial entries too.",
     "optional": "Optional entries are not graded: they neither earn nor cost anything.",
     "availability": "An entry whose evidence was unknown at the cutoff is not evaluable, never a pass. Results from "
                     "confirmed and estimated evidence are reported apart, and every figure gives the confirmed, "
@@ -34,9 +38,13 @@ RULES = {
               "group with no required entry has no recall: not available, never 0% or 100%.",
     "averages": "Results are given over all entries and as the average of the days that have the group; quiet "
                 "days are reported apart and left out of every news score.",
-    "errors": "Wrong answers (a wrong fact, or a correction or source error graded fail) and leaks (a correction "
-              "graded leak, or anything the leakage check found in a model's input) are counted apart, never as one "
-              "error rate.",
+    "errors": "Wrong answers (each wrong fact, a factual error, with how many of them are source errors; and each "
+              "correction or source error graded fail) and leaks (a correction graded leak, or anything the leakage "
+              "check found in a model's input) are counted apart, never as one error rate.",
+    "fidelity": "Evidence fidelity is reported apart and never merged into pass, fail or recall: whether each item "
+                "matches its own claims, figures and quotes, whatever the truth. It counts the judge's unsupported "
+                "statements and figures that differ from the item's own, and the wrong facts the item did not state "
+                "as its source did.",
     "source_coverage": "Nightly source coverage is the required entries whose evidence the nightly sources held, out "
                        "of all required entries. Below the minimum, publication is blocked as a source gap; it is "
                        "never a failure of the briefing and never changes its recall.",
@@ -45,8 +53,10 @@ RULES = {
                        "sources; when any exists, that run's figures are not valid for the production group. A "
                        "research run that left no record is unrecorded, neither clean nor outside, and while any is, "
                        "the run cannot be shown valid.",
-    "causes": "Every missed required entry and every missed fact of a covered entry gets one cause, worked out by "
-              "code (evals/briefing/causes.py). An entry naming EIA values follows each value's own path too, and "
+    "causes": "Every missed required entry and every fact not covered (missing or wrong) of any other gets one cause, "
+              "worked out by code (evals/briefing/causes.py) the same way for a wrong fact; a wrong fact stated as "
+              "its source did is also marked a source error beside its cause, which then names the step where the "
+              "true fact never reached the run. An entry naming EIA values follows each value's own path too, and "
               "the path that got furthest gives the cause (the document's on a tie; unknown when any path is "
               "unknown). Unknown is always shown.",
     "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
@@ -93,6 +103,18 @@ def recall(rows, group, level=None):
     return {"hit": hit, "of": len(base), "share": share(hit, len(base)), "levels": counts}
 
 
+def source_error(fact):
+    """A wrong fact the item stated as the claims and figures it rests on do: the source it was given was wrong."""
+    return fact["verdict"] == "wrong" and fact["as_in_source"] is True
+
+
+def wrong_facts(rows, as_in_source=None):
+    """"<day> <entry> fact <n>" for each wrong fact; only those the judge said were (or were not) as in the source."""
+    return [f"{row['day']} {row['id']} fact {number}" for row in rows
+            for number, each in enumerate(row["facts"] or [], 1)
+            if each["verdict"] == "wrong" and (as_in_source is None or source_error(each) is as_in_source)]
+
+
 def day_average(rows, group):
     """The average of the days' own recalls, over the days that have the group; None when no day has it."""
     found = [recall([row for row in rows if row["day"] == day], group)["share"] for day in dict.fromkeys(
@@ -125,17 +147,22 @@ def run_scores(kind, results):
         "statuses": dict(Counter(row["status"] for row in rows)),
         "facts": {"covered": sum(each["verdict"] == "covered" for each in facts),
                   "missing": sum(each["verdict"] == "missing" for each in facts),
-                  "wrong": sum(each["verdict"] == "wrong" for each in facts), "of": len(facts),
+                  "wrong": sum(each["verdict"] == "wrong" for each in facts),
+                  "source_errors": sum(map(source_error, facts)),
+                  "of": len(facts),
                   "by_level": {level: {"covered": sum(v["verdict"] == "covered" for row in evaluable
                                                       if row["level"] == level for v in row["facts"] or []),
                                        "of": sum(len(row["facts"] or []) for row in evaluable if row["level"] == level)}
                                for level in ("confirmed", "estimated")}},
-        "items": {"items": len(items), "unsupported": sum(len(each["unsupported"]) for each in items),
-                  "wrong_figures": sum(len(each["wrong_figures"]) for each in items),
-                  "repeats": sum(each["repeats"] is not None for each in items)},
-        "wrong_answers": {"wrong_facts": [f"{row['day']} {row['id']}" for row in rows if row["status"] == "wrong"],
+        "items": {"items": len(items), "repeats": sum(each["repeats"] is not None for each in items)},
+        "wrong_answers": {"wrong_facts": wrong_facts(evaluable),
+                          "source_errors": wrong_facts(evaluable, as_in_source=True),
                           "outcomes_failed": [f"{each['day']} {each['entry']}" for each in outcomes
                                               if each["grade"] == "fail"]},
+        # Fidelity to the item's own evidence, whatever the truth: never part of pass, fail or recall.
+        "fidelity": {"items": len(items), "unsupported": sum(len(each["unsupported"]) for each in items),
+                     "wrong_figures": sum(len(each["wrong_figures"]) for each in items),
+                     "facts_unlike_source": wrong_facts(evaluable, as_in_source=False)},
         "leaks": {"outcomes_leaked": [f"{each['day']} {each['entry']}" for each in outcomes if each["grade"] == "leak"],
                   "inputs": leaks,
                   "unrecorded": [f"{result['day']}: {each}" for result in results for each in result["unrecorded"]]},

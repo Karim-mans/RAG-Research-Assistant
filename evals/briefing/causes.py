@@ -1,5 +1,7 @@
-"""Why the briefing missed a required entry, or one fact of an entry it covered. Worked out by code from the saved
-records; no model is asked.
+"""Why the briefing missed a required entry, or one fact it did not cover (missing or stated wrongly). Worked out by
+code from the saved records; no model is asked. A wrong fact's cause follows the reference's own wording, so for a
+source error (the briefing repeated a source that was wrong) it names the step where the true fact never reached the
+run, usually because no passage shown held it.
 
 The causes are tried in this order, and the first one proved wins:
 
@@ -93,8 +95,9 @@ def unknown(record, detail=None):
 
 
 def cause_of(entry, records, *, fact=None, covering=None):
-    """{"cause", "step", "detail"} for a missed required entry (fact None), or for its fact number `fact` (from 0)
-    when items `covering` (numbers from 1 of the draft's items) told the rest of its story."""
+    """{"cause", "step", "detail"} for a missed required entry (fact None), or for its fact number `fact` (from 0),
+    missing or wrong, with items `covering` (numbers from 1 of the draft's items) that told the rest of its story, if
+    any."""
     facts = [entry["facts"][fact]] if fact is not None else entry["facts"]
     if covering:
         try:

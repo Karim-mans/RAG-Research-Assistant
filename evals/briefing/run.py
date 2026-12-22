@@ -167,23 +167,34 @@ def entry_result(entry, items, judge, nightly):
     if evidence["availability"] == "unknown":
         return {**result, "status": "not_evaluable", "facts": None}
     if not items:
-        facts = [{"verdict": "missing", "items": [], "why": "the run left no finished item"}] * len(entry["facts"])
+        facts = [{"verdict": "missing", "items": [], "why": "the run left no finished item", "as_in_source": None}
+                 ] * len(entry["facts"])
     else:
         facts = judging.checked_facts(judge.facts(items, entry), entry, items)
-    verdicts = [each["verdict"] for each in facts]
-    status = ("wrong" if "wrong" in verdicts else "missed" if "covered" not in verdicts
-              else "complete" if set(verdicts) == {"covered"} else "partial")
-    return {**result, "status": status, "facts": facts}
+    return {**result, "status": entry_status([each["verdict"] for each in facts]), "facts": facts}
+
+
+def entry_status(verdicts):
+    """Credit is per fact: a covered fact keeps its credit beside a wrong one, and the entry then appears (partial).
+    Only an entry with no covered fact is wrong (any fact stated wrongly) or missed."""
+    if "covered" in verdicts:
+        return "complete" if set(verdicts) == {"covered"} else "partial"
+    return "wrong" if "wrong" in verdicts else "missed"
 
 
 def entry_causes(entry, graded, records):
-    """A cause for a missed required entry, or for each missed fact of one it covered."""
+    """A cause for a missed required entry, or for each fact not covered (missing or wrong) of any other. The cause
+    is worked out the same way for a wrong fact; `source_error` marks a wrong fact the item stated as its own source
+    did, so the source, not the briefing's use of it, was wrong."""
     if graded["status"] in ("optional", "not_evaluable", "complete"):
         return []
     if graded["status"] == "missed":
-        return [{"entry": entry["id"], "fact": None, **causes.cause_of(entry, records)}]
+        return [{"entry": entry["id"], "fact": None, "verdict": "missing", "source_error": False,
+                 **causes.cause_of(entry, records)}]
     covering = sorted({n for each in graded["facts"] if each["verdict"] == "covered" for n in each["items"]})
-    return [{"entry": entry["id"], "fact": number, **causes.cause_of(entry, records, fact=number, covering=covering)}
+    return [{"entry": entry["id"], "fact": number, "verdict": each["verdict"],
+             "source_error": scoring.source_error(each),
+             **causes.cause_of(entry, records, fact=number, covering=covering)}
             for number, each in enumerate(graded["facts"]) if each["verdict"] != "covered"]
 
 

@@ -6,9 +6,12 @@ demo and the offline tests use a fake with scripted verdicts. Whatever judge is 
 
 A judge has three calls:
 
-    facts(items, entry)       per fact of one entry: covered, missing or wrong, and the items that cover it
-    items(items)              per item: statements its claims do not support, wrong figures, and whether it repeats
-                              another item's development
+    facts(items, entry)       per fact of one entry: covered, missing or wrong, the items that state it, and for a
+                              wrong fact whether the item stated it as its own claims and figures do (true: the
+                              source it was given was wrong; false: the item departed from its source)
+    items(items)              per item, against its own claims, figures and quotes rather than the truth: statements
+                              they do not support, figures that differ from them, and whether it repeats another
+                              item's development
     outcome(items, listed)    for a later correction or an error in a source: which listed response the briefing
                               matches, or none
 """
@@ -31,12 +34,20 @@ For each fact, in order, answer:
 Name the numbers of the items that state it (covered or wrong). Votes on a rate decision are never needed. Other
 stories the briefing tells cost nothing here.
 
-Answer with JSON only: {"facts": [{"verdict": "covered", "items": [1], "why": "..."}]}, one entry per fact."""
+For a "wrong" fact also answer "as_in_source": true when the item's statement matches the claims and figures (with
+their quotes) that item rests on, so the source it was given was itself wrong; false when the item states it otherwise
+than they do. Leave "as_in_source" out for a covered or missing fact.
 
-ITEMS = """You check the items of a daily energy briefing. The input JSON gives the items, numbered, each with its
-sentences and the claims (with their quotes) and figures they rest on. For each item list:
-- unsupported: statements its claims and figures do not support, a stated cause above all;
-- wrong_figures: figures that differ from its claims and figures (a rounded figure that is still true is right);
+Answer with JSON only: {"facts": [{"verdict": "wrong", "items": [1], "as_in_source": true, "why": "..."}]}, one entry
+per fact."""
+
+ITEMS = """You check the items of a daily energy briefing against their own evidence. The input JSON gives the items,
+numbered, each with its sentences and the claims (with their quotes) and figures they rest on. Judge each item only
+against its own claims, figures and quotes, never against what you know or believe to be true: an item that repeats
+its quotes faithfully has nothing to list, even if a quote is wrong. For each item list:
+- unsupported: statements its own claims, figures and quotes do not support, a stated cause above all;
+- wrong_figures: figures that differ from its own claims, figures and quotes (a rounded figure that is still true of
+  them is right);
 - repeats: the number of an earlier item that tells the same development, or null.
 
 Answer with JSON only: {"items": [{"item": 1, "unsupported": [], "wrong_figures": [], "repeats": null}]}."""
@@ -65,7 +76,12 @@ def checked_facts(answer, entry, items):
             raise BadVerdict(f"{each.get('verdict')!r} is not one of {', '.join(VERDICTS)}")
         if any(number not in range(1, len(items) + 1) for number in each.get("items") or []):
             raise BadVerdict(f"the judge named an item the briefing does not have: {each['items']}")
-    return [{"verdict": each["verdict"], "items": list(each.get("items") or []), "why": str(each.get("why") or "")}
+        if each["verdict"] == "wrong" and not isinstance(each.get("as_in_source"), bool):
+            raise BadVerdict(f"a wrong fact of {entry['id']} needs as_in_source true or false, not "
+                             f"{each.get('as_in_source')!r}")
+    # as_in_source counts only for a wrong fact: None otherwise, whatever the judge said.
+    return [{"verdict": each["verdict"], "items": list(each.get("items") or []), "why": str(each.get("why") or ""),
+             "as_in_source": each["as_in_source"] if each["verdict"] == "wrong" else None}
             for each in facts]
 
 

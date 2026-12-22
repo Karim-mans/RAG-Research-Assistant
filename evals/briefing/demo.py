@@ -166,7 +166,7 @@ def fake_models(corpus, *, questions, answers, leave_out=(), flagged=(), name="f
 
 class ScriptedJudge:
     """A fake judge. A fact is covered by an item whose sentences hold all its quotes, wrong where an item holds its
-    scripted wrong wording; an item's statements holding a scripted phrase are unsupported or wrong figures; a
+    scripted wrong wording (as in its source when that wording is also in the item's own quotes or figures); an item's statements holding a scripted phrase are unsupported or wrong figures; a
     correction or source error is matched by a scripted phrase. Nothing here is a model."""
 
     name = "scripted fake judge"
@@ -184,7 +184,13 @@ class ScriptedJudge:
             wrong = [item["number"] for item in items
                      if fact["fact"] in self.wrong and self.wrong[fact["fact"]] in " ".join(item["sentences"])]
             verdict = "wrong" if wrong else "covered" if covered else "missing"
-            verdicts.append({"verdict": verdict, "items": wrong or covered, "why": "scripted"})
+            answer = {"verdict": verdict, "items": wrong or covered, "why": "scripted"}
+            if wrong:  # as its source gave it when the wrong wording is in a quote or figure the item rests on
+                rests_on = [quote for item in items if item["number"] in wrong for claim in item["claims"]
+                            for quote in claim["quotes"]] + [json.dumps(item["figures"]) for item in items
+                                                             if item["number"] in wrong]
+                answer["as_in_source"] = any(self.wrong[fact["fact"]] in each for each in rests_on)
+            verdicts.append(answer)
         return {"facts": verdicts}
 
     def items(self, items):
@@ -208,7 +214,9 @@ NEWS, RESTRAINT, EMPTY = "2026-06-16", "2026-06-17", "2026-06-18"
 STORAGE = ["In the week ending June 12, working gas stocks fell by 98 billion cubic feet.",
            "The draw was the largest for a June week since 2010."]
 CPI = ["The Consumer Prices Index rose by 3.5% in the 12 months to May 2026, driven by energy.",
-       "That was the highest rate since February 2024."]
+       "That was the highest rate since February 2024.",
+       # The bulletin's error on the day: motor fuel prices in fact fell by 1.4%, as the reference says.
+       "Motor fuel prices fell by 4.1% over the year."]
 CPI_CORRECTED = [*CPI, "Correction: vehicle tax data overstated the published May figure by 0.1 percentage points."]
 SOLAR = ["Germany's solar auction drew bids for twice the capacity on offer."]
 FED = ["The Committee raised the target range by 0.25 percentage points to 4.5 to 4.75 percent."]
@@ -260,6 +268,9 @@ def invented_days():
               ["working gas stocks fell by 98 billion cubic feet", "the largest for a June week since 2010"]),
         entry("uk-cpi-may", "inflation_and_rates", "ons:cpi:2026-05", "ons",
               ["rose by 3.5% in the 12 months to May", "the highest rate since February 2024"]),
+        # The source was wrong: the briefing repeats its 4.1%, a factual error and a source error, and the entry
+        # keeps its credit for the fall it got right.
+        entry("uk-fuel-prices", "oil", "ons:cpi:2026-05", "ons", ["Motor fuel prices fell", "fell by 1.4%"]),
         entry("german-solar-auction", "renewables", "clew:solar-auction", "clew", ["bids for twice the capacity"]),
         entry("ttf-jump", "gas", None, "an outlet", ["TTF rose 6%"], held=False),
         entry("refinery-outage", "oil", "eia_news:101", "eia_news", ["cut Gulf Coast runs"]),
@@ -292,9 +303,11 @@ def research_answers():
     shown storage passages instead of the Fed's statement, and its search also found the German solar article, which
     the production run's research may not read (CLEW is no nightly source), so only the archive run's reranker gets it."""
     return {
-        QUESTIONS["snapshot-2"]: {"shown": ["P2.1", "P2.2", "P12.3"],
+        QUESTIONS["snapshot-2"]: {"shown": ["P2.1", "P2.2", "P2.3", "P12.4"],
                                   "claims": [("UK consumer prices rose by 3.5% in the 12 months to May, driven by "
-                                              "energy.", "P2.1", "rose by 3.5% in the 12 months to May 2026")],
+                                              "energy.", "P2.1", "rose by 3.5% in the 12 months to May 2026"),
+                                             ("Motor fuel prices fell by 4.1% over the year.", "P2.3",
+                                              "Motor fuel prices fell by 4.1%")],
                                   "removed": [("It was the highest rate since 2024.", "P2.2",
                                                "the highest rate since February 2024")]},
         QUESTIONS["snapshot-6"]: {"shown": ["P1.1", "P1.2"], "candidates": ["P6.1", "P3.1"]},
@@ -317,7 +330,7 @@ def build_world(folder):
     (days / "held_out.json").write_text(json.dumps({"part": "held_out", "days": []}))
     record_version("Invented days for the demo", folder=days)
     approve("development", "the demo", folder=days)
-    judge = ScriptedJudge(unsupported=["driven by"], outcomes={"uk-cpi-may": [("3.4%", 1), ("overstated", 2),
+    judge = ScriptedJudge(wrong={"uk-fuel-prices fact 2.": "4.1%"}, unsupported=["driven by"], outcomes={"uk-cpi-may": [("3.4%", 1), ("overstated", 2),
                                                                               ("3.5%", 0)]})
 
     def models_for(day, kind, withheld):
