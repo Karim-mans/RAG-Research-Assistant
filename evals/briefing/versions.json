@@ -122,5 +122,25 @@
       "held_out": null,
       "older": null
     }
+  },
+  {
+    "version": 8,
+    "recorded_on": "2026-12-22",
+    "note": "Fixes from an independent review of version 7: a later revision listed as a leak, clearer pass and fail wording; a correction may be quoted from outside the archive",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "9685d20721048ab40d2edd0665a82690e980e21edd42c81e48304c6fa218ee9e",
+      "older.json": "633485d5f236076185a54e3774e769c3e917d7325a032b76c2e0b833b6348fe0",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "012f97e605b8eb50407a62e59f725c0fea2d04a7517593ea026b177ba444ca49",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
   }
 ]

@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
 
 def _iso_date(text):
@@ -73,7 +73,15 @@ class SourceError(_Model):
 
 class SourceCorrection(SourceError):
     corrected_on: IsoDate
-    document_id: Text
+    # Where the correction is quoted from: a document of the archive, or a page outside it.
+    document_id: Text | None = None
+    url: Text | None = None
+
+    @model_validator(mode="after")
+    def _one_place(self):
+        if (self.document_id is None) == (self.url is None):
+            raise ValueError("needs a document_id or a url, not both")
+        return self
 
 
 class Day(_Model):

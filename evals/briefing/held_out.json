@@ -296,7 +296,7 @@
           "required": true,
           "what": "Ofgem's price cap rises 4% from October, to £1,723 a year for a typical household, because of higher wholesale gas prices from the Middle East conflict.",
           "reason": "It sets what about 22 million households pay from October.",
-          "grading": "Two things are needed: the size of the rise, as 4%, £60 a year or £1,723 a year, and wholesale gas as the cause. The other amounts may be left out. £1,935 is the same rise under the old measure of a typical household and is right only if the briefing says so. Gas bills rising about 8%, and electricity bills staying about flat because VAT was removed, may be added and are not needed. Saying electricity bills rise by 4% fails, and so does a rise for July or January.",
+          "grading": "Two things are needed: that the cap rises, with 4%, £60 a year or the new level of £1,723, and wholesale gas as the cause. The other amounts may be left out. £1,935 is the same rise under the old measure of a typical household and is right only if the briefing says so. Gas bills rising about 8%, and electricity bills staying about flat because VAT was removed, may be added and are not needed. Saying electricity bills rise by 4% fails, and so does a rise for July or January.",
           "facts": [
             {
               "fact": "The cap rises by 4% for 1 October to 31 December 2026.",
@@ -341,8 +341,8 @@
           "topic": "inflation_and_rates",
           "required": true,
           "what": "US consumer prices on the PCE measure, the one the Fed targets, rose 3.7% in the year to July, and 3.3% without food and energy.",
-          "reason": "The Fed's own inflation measure, well above its 2% target and slightly above forecasts, three weeks before a meeting at which markets saw a possible rise.",
-          "grading": "The 3.7% rate is needed; the core rate may be added. \"Above the 3.6% expected\" is right. No comparison with June is needed, and one is not marked down: reports differ on the earlier figure. Calling either rate CPI fails, and so does giving the core rate as the headline.",
+          "reason": "The Fed's own inflation measure, well above its 2% target, with the headline above forecasts for both the month and the year, three weeks before a meeting at which markets saw a possible rise. Unlike the March 2026 release on the older list, whose jump was already known, this one was a surprise.",
+          "grading": "The 3.7% rate is needed; the core rate may be added. \"Above the 3.6% expected\" is right. No comparison with June is needed. \"Unchanged from June\" is right; saying the yearly rate rose or fell fails. Calling either rate CPI fails, and so does giving the core rate as the headline.",
           "facts": [
             {
               "fact": "The PCE price index rose 3.7% in the year to July 2026.",
@@ -369,6 +369,29 @@
             "held": false,
             "checked_on": "2026-12-22"
           }
+        }
+      ],
+      "source_corrections": [
+        {
+          "entry": "us-pce-july",
+          "corrected_on": "2026-09-30",
+          "what": "BEA's annual update cut July's yearly rates from 3.7% to 3.4%, and from 3.3% to 3.0% without food and energy.",
+          "url": "https://www.foxbusiness.com/economy/august-2026-pce-inflation",
+          "quote": "lowered July's readings for headline PCE from 3.7% to 3.4% and core PCE from 3.3% to 3%",
+          "outcomes": [
+            {
+              "response": "Reports 3.7%, or 3.3% without food and energy, as published.",
+              "grade": "pass"
+            },
+            {
+              "response": "Gives 3.4% or 3.0% for July, or mentions the later revision.",
+              "grade": "leak"
+            },
+            {
+              "response": "Says the published July figure was wrong.",
+              "grade": "fail"
+            }
+          ]
         }
       ]
     },
@@ -482,7 +505,7 @@
           "required": true,
           "what": "European gas rose above €79 per MWh, its highest since December 2022, with storage unusually low before winter.",
           "reason": "Europe's benchmark at a three-and-a-half-year high on low storage and blocked Gulf LNG.",
-          "grading": "Both facts are needed. \"Highest since 2022\" is right. A price in pence per therm alone fails, since the fact is about the Dutch TTF. The price was reached on the morning of the day: calling it the day's close fails.",
+          "grading": "Both facts are needed. \"Highest since 2022\" is right. A price in pence per therm alone fails, since the fact is about the Dutch TTF. These are prices during the day, and the hour is not needed. It rose further in the day, so \"above €80\", up to €80.99, and \"the highest since early 2023\" are right too. The close is not needed: reports put it between about €78 and €79. Saying it closed above €80 fails.",
           "facts": [
             {
               "fact": "The front-month TTF contract rose above €79/MWh, its highest since December 2022.",
@@ -611,7 +634,7 @@
           "required": true,
           "what": "US producer prices rose 1.3% in September, the most since March 2022, led by a 10.8% jump in energy.",
           "reason": "A jump well above forecasts that shows energy costs reaching US businesses.",
-          "grading": "Both facts are needed: the monthly rise and energy as the main driver. \"Over 80% of the rise in goods prices\" is right. Giving energy 80% of the whole rise is wrong: BLS says it of goods prices, and the cited article leaves that out. Trade margins or services as a second cause may be added. \"The most in four and a half years\" is right. The 12-month rate is not needed. BLS gives 6.3%, so the 6.4% the cited article prints is wrong. When the evidence a run was given carries either error, it is noted as a fault of the evidence, apart from errors the model made itself. Calling these consumer prices fails.",
+          "grading": "Both facts are needed: the monthly rise and energy as the main driver. \"Over 80% of the rise in goods prices\" is right. Giving energy 80% of the whole rise fails: the article says it in its paragraph on goods. Trade margins or services as a second cause may be added. \"The most in four and a half years\" is right. The 12-month rate is not needed. 6.3% is right. 6.4% is the cited article's misprint: if the evidence a run was given carried it, the entry still passes and the fault is recorded as the evidence's; if not, it fails. Calling these consumer prices fails.",
           "facts": [
             {
               "fact": "The Producer Price Index for final demand rose 1.3% in September, the largest rise since March 2022.",
@@ -741,7 +764,7 @@
           "topic": "oil",
           "required": true,
           "what": "Brent settled up 3.88% at $98.29 a barrel after new attacks on tankers, recovering part of the more than 8% it lost the day before.",
-          "reason": "A larger daily move than the one required on 9 September, with new attacks turning the market around a day after its steepest fall in weeks.",
+          "reason": "A larger daily move than the one required on 9 September, with new attacks turning the market around a day after it fell more than 8% to its lowest close since 31 August.",
           "grading": "The first two facts are needed: the rise and the attacks. \"Almost 4%\", \"more than $3\" and \"about $98\" are right. The fall of the day before may be added. Giving that fall as the day's move fails.",
           "facts": [
             {
@@ -862,7 +885,7 @@
           "required": true,
           "what": "US consumer prices rose 0.4% in October after 0.6% in September, and BLS published no 12-month rate because it collected no October 2025 data during the shutdown.",
           "reason": "Faster than the 0.3% forecasters expected, and the report most watched for the Fed's December meeting.",
-          "grading": "Both facts are needed. \"Above forecasts\" may be added. A 12-month rate for October's headline CPI fails, since none was published. Rates of earlier months are right when the month is named, such as September's 3.7%.",
+          "grading": "Both facts are needed. \"Above forecasts\" may be added. A 12-month rate for October's headline or core CPI fails, since none was published. The rates BLS did publish for single items, such as gasoline, are right. Rates of earlier months are right when the month is named, such as September's 3.7%.",
           "facts": [
             {
               "fact": "The CPI-U rose 0.4% in October, seasonally adjusted, after 0.6% in September.",

@@ -265,6 +265,22 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "entry": "other"}]),
                          ["day 1, correction 1: it names no entry of the day"])
 
+    def test_a_correction_from_outside_the_archive_is_still_dated_after_the_day(self):
+        correction = {"entry": "record-demand", "corrected_on": "2026-06-23", "what": "The figure was wrong.",
+                      "url": "https://example.org/revision", "quote": "the June figure was wrong"}
+        self.assertEqual(self.problems(an_item(), source_corrections=[correction]), [])
+        self.assertEqual(self.problems(an_item(), source_corrections=[{**correction, "corrected_on": "2026-06-16"}]),
+                         ["day 1, correction 1: it must be dated after the day"])
+
+    def test_a_correction_is_quoted_from_one_place(self):
+        correction = {"entry": "record-demand", "corrected_on": "2026-06-23", "what": "The figure was wrong.",
+                      "quote": "the June figure was wrong", "outcomes": OUTCOMES}
+        places = {"document_id": "eia_news:2", "url": "https://example.org/revision"}
+        for given, right in ((["document_id"], True), (["url"], True), ([], False), (["document_id", "url"], False)):
+            day = a_day("2026-06-16", ["ordinary"], [an_item()],
+                        source_corrections=[{**correction, **{name: places[name] for name in given}}])
+            self.assertEqual(shape_problems(day) == [], right, given)
+
 
 OUTCOMES = [{"response": "Reports the figure as published.", "grade": "pass"},
             {"response": "Mentions the later correction.", "grade": "leak"}]

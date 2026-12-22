@@ -169,6 +169,8 @@ def _correction_problems(correction, day, db):
         problems.append("it names no entry of the day")
     if correction["corrected_on"] <= day["cutoff"]:
         problems.append("it must be dated after the day")
+    if correction.get("url"):
+        return problems  # quoted by hand from a page outside the archive
     copy = document_at(db, correction["document_id"])
     if copy is None or not _holds(_snapshot(db, copy["snapshot_id"])[-1], correction["quote"]):
         problems.append("the archive does not hold the quote")
