@@ -224,7 +224,7 @@ The scorer ([`run.py`](../evals/briefing/run.py)) runs each day twice, as if it 
 
 It refuses a list that differs from its fingerprint, a list nobody has checked, held-out and older days until `frozen.json` beside the lists names a commit the briefing, research, retrieval and scoring code still match, and a model other than the one `model.json` names. Each result is a new folder holding the configuration, the reference version, every list, draft, research run, verdict, cause and leak, `scores.json` and `report.md`; a second held-out result is named a repeat. The scoring rules and thresholds are in [`scoring.py`](../evals/briefing/scoring.py).
 
-`--demo` scores three invented days (a crowded news day with a later correction, a restraint day and an empty day) with fake models and a fake judge, in a new folder under `FOLDER`, and prints the report: it is free and touches nothing in `data/`. A paid run is not wired yet: it needs real models and a judge, and Karim's review of the scoring rules, the judge's instructions, the approval gates and the cost.
+`--demo` scores three invented days (a crowded news day with a later correction, a restraint day and an empty day) with fake models and a fake judge, in a new folder under `FOLDER`, and prints the report: it is free and touches nothing in `data/`. A paid run is not wired yet: it needs real models and a judge (for the production-equivalent run, research must answer from an index of the nightly sources only), and Karim's review of the scoring rules, the judge's instructions, the approval gates and the cost.
 
 ## Run the quality gate
 

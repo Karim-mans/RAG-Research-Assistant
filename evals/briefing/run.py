@@ -283,7 +283,7 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     """Score one part's days and save the result in a new folder under `out`; returns that folder.
 
     `models_for(day, kind)` gives the night's models for one run (scripts/briefing/night.py: Models), all named
-    `model_name`; `judge` grades the finished briefing (judge.py)."""
+    `model_name`; for the production run its research must answer from the nightly sources only; `judge` grades the finished briefing (judge.py)."""
     days, version = load_part(part, folder, model_name=model_name, repo=repo)
     if not days:
         raise Refused(f"the {part} list holds no day")
