@@ -205,6 +205,9 @@ class WhatIsNewTest(Nights):
         self.assertEqual(week["inputs"], ["observed-NW2_EPG0_SWO_R48_BCF-2026-12-05-v1",
                                           "observed-NW2_EPG0_SWO_R48_BCF-2026-12-12-v1"])
         self.assertFalse(figures["observed-NW2_EPG0_SWO_R48_BCF-2026-12-05-v1"]["new"])
+        # A move is known by the day its newer value was first seen: a date, never a phrase.
+        newer = figures["observed-NW2_EPG0_SWO_R48_BCF-2026-12-12-v1"]["first_seen"][:10]
+        self.assertEqual(week["known_by"], newer)
         self.assertEqual(figures["change-RNGWHHD-2026-12-11-v2-2026-12-12-v1"]["value"], -0.09)
         self.assertEqual(figures["change-RNGWHHD-2026-12-04-v1-2026-12-12-v1"]["value"], -0.32)
         self.assertEqual(figures["change-RNGWHHD-2026-12-11-v2-2026-12-12-v1"]["inputs"][0], "observed-RNGWHHD-2026-12-11-v2")
@@ -312,6 +315,9 @@ class PublishingSettingTest(unittest.TestCase):
             self.assertFalse(publishing.is_on(root), unreadable)
         path.write_bytes(b"\xff\xfe")
         self.assertFalse(publishing.is_on(root))
+        for looser in ('{"on": true, "by": "someone"}', '{"on": 1}'):
+            path.write_text(looser)
+            self.assertFalse(publishing.is_on(root), looser)
         path.write_text('{"on": true}')
         self.assertTrue(publishing.is_on(root))
 

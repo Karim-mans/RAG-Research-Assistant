@@ -180,7 +180,8 @@ def move(feed, label, earlier, later):
     figure = ComputedFigure(name=f"Change in {label}", unit=feed.units,
                             value=float(Decimal(str(new.value)) - Decimal(str(old.value))),
                             earlier=old.day, later=new.day, earlier_value=old.value, later_value=new.value,
-                            input_unit=feed.units, inputs=(from_id, to_id), source_id="eia_api")
+                            input_unit=feed.units, inputs=(from_id, to_id), source_id="eia_api",
+                            known_by=max(old.first_seen, new.first_seen)[:10])
     # Both versions are in the id, so a revised value makes a move of its own.
     return f"change-{feed.api_series}-{old.day}-v{old.version}-{new.day}-v{new.version}", figure
 
@@ -280,7 +281,7 @@ def yearly_figures(card, key, series):
     name = f"Change in {series.label}, {card['year']} {YEARLY[card['yearly_rule']]}"
     common = {"earlier": f"STEO {card['from_edition']} edition", "later": f"STEO {card['to_edition']} edition",
               "earlier_value": card["from_value"], "later_value": card["to_value"], "input_unit": series.unit,
-              "inputs": (), "source_id": "eia_steo"}
+              "inputs": (), "source_id": "eia_steo", "known_by": card["released_on"]}
     return [entry(f"{key}-{suffix}", ComputedFigure(name=name, unit=unit, value=value, **common), new=True)
             for suffix, value, unit in (("change", card["total"], series.unit), ("percent", card["percent"], "%"))]
 

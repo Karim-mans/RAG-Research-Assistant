@@ -34,8 +34,10 @@
    availability changed, is left out and reported (the run ends as partial), and the others are published;
 13. briefing: list what is new since the last briefing, with checked figures, and keep the list in the briefing store
    beside the archive, in no bundle or public file (`scripts/briefing`). A quiet night stops there, before any model
-   call or search. Publishing briefings is off unless Karim's setting says on; if the list cannot be made, the step
-   is reported and the index still switches;
+   call or search. Otherwise a short-lived process of its own picks, researches and writes a private draft, kept in
+   the same store; until the briefing's spend cap exists no model is configured, so it is held. Publishing briefings
+   is off unless Karim's setting says on; if the list or the draft cannot be made, the step is reported (partial)
+   and the index still switches;
 14. switch: stage the public index as a bundle beside the served ones and activate it (`scripts.deploy.bundle`),
    which serves it only once it matches its manifest. The pages' files are then published for the web server
    (`scripts.deploy.publish`); the start of the site that follows every run does so again, so a copy that fails or
@@ -55,6 +57,7 @@ outcome, time and memory (`measure.py`), what was added and, for a successful ru
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, UTC
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -198,7 +201,11 @@ class Steps:
         self.checked_at = None  # when a source was last read
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
-        self.briefing_next = None  # the briefing's steps after its list (picking onwards); none are built yet
+        # The briefing's night after its list. briefing_models(index, withheld) makes its models in the night's own
+        # process (scripts/briefing/night.py); None, as until the briefing's spend cap exists, calls no model.
+        # briefing_next replaces the whole night after the list (tests hand the list to a fake).
+        self.briefing_models = None
+        self.briefing_next = None
 
     @property
     def corpus(self):
@@ -452,19 +459,28 @@ class Steps:
         self.forecasts_sha256 = bundle.forecast_digest(self.staging)
 
     def briefing(self):
-        """List what a briefing could be about tonight. Nothing that goes wrong here stops the switch."""
+        """List what a briefing could be about tonight and make its private draft in a process of its own. Nothing that
+        goes wrong here stops the switch: it is recorded, and the run ends as partial, which alerts."""
         try:
-            # Imported here: the briefing's later steps load the assistant, which no other step needs.
-            from scripts.briefing import nightly, publishing
+            # Imported here: the briefing's night loads the assistant, which no other step needs.
+            from scripts.briefing import night, nightly, publishing
             root = self.paths.bundle_root
-            return nightly.brief(
+            then = self.briefing_next
+            if then is None and self.briefing_models is not None:
+                then = partial(night.in_own_process, make_models=self.briefing_models, store=self.paths.briefings,
+                               archive=self.paths.archive, index=public_index(self.paths.archive, self.registry),
+                               day=self.today, withheld=partial(night.withheld_now, root, self.registry))
+            detail = nightly.brief(
                 self.built(), self.paths.archive, self.paths.briefings, records=published_runs(self.paths.records),
                 served=bundle.served(root).corpus if bundle.status(root)["current"] else None, day=self.today,
                 version=self.version, cutoff=datetime.now(UTC), registry=self.registry,
                 perms=permissions(root, self.registry), cards=self.staging / "forecasts" / "cards.json",
-                publishing=publishing.described(root), then=self.briefing_next)
+                publishing=publishing.described(root), then=then)
         except Exception as error:
             return Partial({}, f"Briefing not made: {type(error).__name__}: {error}")
+        if problems := detail.get("briefing", {}).get("problems"):  # a failed night, or a question that failed
+            return Partial(detail, "Briefing: " + "; ".join(problems))
+        return detail
 
     def switch(self):
         """Serve the public index just built, once its staged copy matches its manifest; until then nothing changes."""
