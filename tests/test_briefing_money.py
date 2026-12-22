@@ -348,8 +348,9 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual(self.record()["cap"], 0.10)
         self.assertLessEqual(self.total(), money.CAP)
 
-    def prefill(self, steps, cap=money.CAP, night=DAY.isoformat()):
+    def prefill(self, steps, cap=money.CAP, night=None):
         """A record an earlier run of the night left."""
+        night = night or DAY.isoformat()
         path = self.store / "spend" / f"{night}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"format": money.FORMAT, "night": night, "cap": cap, "steps": steps}))

@@ -43,6 +43,7 @@ verdicts are measured in the paid test on past days, not by these offline checks
 
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from hashlib import sha256
+from itertools import pairwise
 import re
 
 from scripts.daily.spend import CapReached
@@ -323,7 +324,7 @@ def amounts(text, skip=()):
             scale, unit = "trillion", "cubic feet"
         found.append({"number": match["number"], "scale": scale, "unit": unit, "range": (match["range"] or "").lower(),
                       "span": match.span(), "at": match.start("number")})
-    for this, after in zip(found, found[1:]):
+    for this, after in pairwise(found):
         if this["unit"] is None and this["scale"] is None and _LINK.match(text[this["span"][1]:after["at"]]):
             this["scale"], this["unit"] = after["scale"], after["unit"]
     return found
