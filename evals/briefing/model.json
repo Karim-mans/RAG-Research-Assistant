@@ -1,0 +1,7 @@
+{
+  "model": "gpt-6-luna",
+  "knowledge_cutoff": "2026-05-18",
+  "source": "https://developers.openai.com/api/docs/models/gpt-6-luna.md",
+  "checked_on": "2026-12-22",
+  "snapshot": "OpenAI lists no dated snapshot, only the name gpt-6-luna, which is also its default snapshot. Save the model name each response returns with the run, and read the page again before the held-out pass."
+}

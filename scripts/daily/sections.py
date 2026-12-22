@@ -18,10 +18,11 @@ import json
 import os
 from pathlib import Path
 
+from scripts.daily.news import listed_publishers
 from scripts.deploy.permitted import INFLATION, RATES
 from scripts.deploy.publish import DATES, NEWS, STATUS
 from scripts.forecasts.file_format import dump
-from scripts.sources.file_dates import DATED_BY_COLLECTION
+from scripts.sources.registry import REGISTRY
 
 
 def _read(path):
@@ -73,6 +74,8 @@ class Section:
     sources: Callable
     # Where files from before there were change dates say when they were made: (file, field). None for a newer section.
     built_field: tuple[str, str] | None = None
+    # Kept outside the bundles, so no bundle dates it and it is published by its own step, whatever the switch does.
+    outside_bundles: bool = False
 
 
 SECTIONS = {
@@ -81,19 +84,24 @@ SECTIONS = {
     # Every source saves documents but EIA's data API, which gives the Explorer its latest observations, and the
     # Treasury's collected forecasts.
     "new_documents": Section(_new_documents, lambda names: names - WITHOUT_DOCUMENTS, ("documents.json", "collected_on")),
-    # Publishers with no dates of their own never reach the list, so they say nothing about it.
-    "news": Section(_news, lambda names: names - WITHOUT_DOCUMENTS - DATED_BY_COLLECTION, (NEWS, "built_at")),
+    # Publishers with no dates of their own and outlets never reach the list, so they say nothing about it.
+    "news": Section(_news, lambda names: names & listed_publishers(REGISTRY), (NEWS, "built_at")),
     "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo"}),
     "rates": Section(_economy(RATES), lambda names: names & {"boe_database", "hmt_forecasts"}),
+    # Published briefings live beside the bundles, so no bundle has them and no rollback moves them
+    # (scripts/briefing/published.py): the run says whether tonight's was published, quiet or failed, and the page
+    # shows the briefing's own day. Every source can bring something new to it.
+    "briefing": Section(lambda folder: None, set, outside_bundles=True),
 }
 
 
 def change_dates(folder):
-    """When each section in a bundle's folder last changed; None where nothing says."""
+    """When each section in a bundle's folder last changed; None where nothing says. A section kept outside the bundles
+    has no date there."""
     folder, saved = Path(folder), _read(Path(folder) / DATES).get("changed", {})
     return {name: saved.get(name) or (_read(folder / section.built_field[0]).get(section.built_field[1])
                                       if section.built_field and section.content(folder) else None)
-            for name, section in SECTIONS.items()}
+            for name, section in SECTIONS.items() if not section.outside_bundles}
 
 
 def write_change_dates(staged, served, now):
@@ -119,12 +127,15 @@ def _state(published, changed, collected, failed, before):
     return "nothing_new" if collected else before or "nothing_new"
 
 
-def write_status(public, served, *, added, checked_at, published, changed=frozenset(), not_rebuilt=frozenset()):
+def write_status(public, served, *, added, checked_at, published, changed=frozenset(), not_rebuilt=frozenset(),
+                 held=frozenset()):
     """Say how the run went for each section. `added` is what each source gave or its error, `checked_at` when they
-    were read, `published` whether the run's index is served, and `not_rebuilt` the sections it kept as they were.
+    were read, `published` whether the run's index is served, `not_rebuilt` the sections it kept as they were, and
+    `held` those it kept back on purpose, which are "held" whatever their sources did: the briefing while publishing is
+    off (so not even a trial's failure is told) or while no briefing models are switched on.
 
-    The last check moves only when one of the section's sources could be read: a publisher that refuses us was not
-    checked."""
+    The last check moves only when one of the section's sources could be read (a publisher that refuses us was not
+    checked), or for a held section, to the run that held it."""
     public = Path(public)
     before, dates = _read(public / STATUS).get("sections", {}), change_dates(served)
     sections = {}
@@ -133,9 +144,12 @@ def write_status(public, served, *, added, checked_at, published, changed=frozen
         failed = {source for source in sources if "error" in added[source]}
         collected = sources - failed
         sections[name] = {
-            "state": _state(published and name not in not_rebuilt, name in changed, collected, failed, last.get("state")),
-            "checked_at": checked_at if collected else last.get("checked_at"),
-            "changed_at": dates[name]}
+            # A section kept outside the bundles was published by its own step, whatever became of the switch.
+            "state": "held" if name in held else _state((published or section.outside_bundles) and name not in not_rebuilt,
+                                                        name in changed, collected, failed, last.get("state")),
+            # A held section names the run that held it, so a page can say which night wrote nothing.
+            "checked_at": checked_at if collected or name in held else last.get("checked_at"),
+            "changed_at": dates.get(name)}
     public.mkdir(parents=True, exist_ok=True)
     staged = public / f".{STATUS}"
     staged.write_text(dump({"format": "section-status/1", "sections": sections}), encoding="utf-8")

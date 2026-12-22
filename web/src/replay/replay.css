@@ -10,7 +10,6 @@
 @media (max-width: 600px) { .replay-buttons button { flex: 1 1 0; min-width: 0; padding-inline: 8px; } }
 .replay-step { margin: 16px 0; padding: 16px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
 .replay-step p { margin: 0 0 8px; max-width: 68ch; }
-.replay-step [role="status"] { font-size: 17px; font-variant-numeric: tabular-nums; }
 .replay-step .source { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
 .replay-step a, .replay-steps a { color: var(--forecast); text-underline-offset: 3px; }
 .replay-step .source a { padding-block: 12px; } /* a 44 px target without stretching its line */
@@ -36,7 +35,7 @@
 .event-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0; padding: 0; list-style: none; font-size: 14px; color: var(--soft); }
 .event-key li, .event-name { display: flex; align-items: center; gap: 6px; }
 .replay-event-list { margin: 0; padding: 0; list-style: none; }
-.replay-event-list li { padding: 12px 0 4px; border-top: 1px solid var(--rule); }
+.replay-event-list li { padding: 0; border-top: 1px solid var(--rule); }
 .replay-event-list p, .replay-event-list blockquote { margin: 0 0 6px; max-width: 68ch; }
 .replay-event-list blockquote { padding-left: 12px; border-left: 3px solid var(--rule); }
 .replay-event-list .source { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
@@ -47,3 +46,32 @@
 .event-availability.estimated, .event-availability.unknown { font-style: italic; }
 .event.later .event-later { font-weight: 600; }
 .event.later { border-left: 3px dashed var(--rule); padding-left: 8px; }
+/* A long name wraps beside its marker and never squeezes it. */
+.event-name svg { flex: none; }
+/* The buttons, the chart and the step's value: one view, which a phone's screen holds. */
+.replay-now { margin: 4px 0 12px; font-size: 17px; font-variant-numeric: tabular-nums; }
+.replay-player { scroll-margin-block: 8px; }
+.replay-buttons { margin-bottom: 4px; }
+.ledger .event-rule.picked { stroke: var(--ink); stroke-dasharray: none; }
+.event-rows { fill: transparent; cursor: pointer; }
+.event-marker { cursor: pointer; outline: none; }
+.ledger .event-ring { fill: none; stroke: none; }
+.ledger .event-marker[aria-pressed="true"] .event-ring { stroke: var(--ink); stroke-width: 1.5; }
+.ledger .event-marker:focus-visible { outline: none; }
+.ledger .event-marker:focus-visible .event-ring { stroke: var(--focus); stroke-width: 3; }
+.picked-event { margin: 16px 0; padding: 16px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
+.picked-event p, .picked-event blockquote { margin: 8px 0; max-width: 68ch; }
+.picked-event blockquote { padding-left: 12px; border-left: 3px solid var(--rule); }
+.picked-event .source { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+.picked-event a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); text-underline-offset: 3px; }
+.picked-event button { min-height: 44px; border: 1px solid var(--rule); border-radius: 2px; background: none; color: var(--ink); }
+.replay-list { margin: 16px 0; }
+.replay-list > summary, .replay-event-list summary { padding: 10px 0; min-height: 44px; cursor: pointer; }
+.replay-list > summary { font-weight: 600; }
+.replay-event-list summary .event-name { display: inline-flex; vertical-align: middle; max-width: calc(100% - 24px); }
+.replay-event-list .event-later { display: block; }
+@media (max-width: 600px) {
+  /* Side by side, so that the chart starts on the first screen. */
+  .ledger .replay-choice .field { grid-column: auto; min-width: 0; }
+  .ledger .replay-title { margin-top: 16px; }
+}

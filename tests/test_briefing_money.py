@@ -1,0 +1,489 @@
+"""The briefing's $0.10 cap (scripts/briefing/money.py) on every night: reached at each stage, a night killed at each
+stage and run again, reuse of what a night already paid for, and an unreadable record.
+
+Picking and writing are fake models; research is a fake Research Assistant that returns a saved run citing the
+picked document and, when asked to, meters its calls as the real metered clients would (reserve, then settle). None of
+the fakes report a cost, so their steps cost what they planned, the most.
+"""
+
+from concurrent.futures.process import BrokenProcessPool
+from dataclasses import replace
+from datetime import date
+import inspect
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import cohere
+import httpx
+
+from scripts.briefing import checking, money, night, nightly, picking, writing
+from scripts.daily.explanations import metered_client
+from scripts.daily.spend import CapReached
+from scripts.retrieval.rerank import RERANK_MODEL, usd_per_search
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+from tests import test_briefing_night
+from tests.test_briefing_night import DAY, Checker, Model, document, items, listing, picks, repair
+
+
+class Killed(BaseException):
+    """The process being stopped in the middle of a call: no except Exception runs, as with a real kill."""
+
+
+def cited_run(question, options, statement="Storage fell by 80 Bcf."):
+    """A saved run whose one claim quotes the document the question names (picks() asks "What happened to ID?")."""
+    snapshot = int(question.removeprefix("What happened to snapshot-").rstrip("?"))
+    source = {"title": "Article", "date": "2026-12-13", "snapshot_id": snapshot, "locator": "paragraph 1",
+              "url": f"https://example.org/{snapshot}"}
+    claim = {"statement": statement, "citations": [{"ref": f"P{snapshot}.1", "quote": "fell by 80 Bcf"}]}
+    return SavedRun(run_id=str(uuid4()), question=question, actual_answer=f"{statement} [P{snapshot}.1]",
+                    outcome="cited_answer", cited={"claims": [claim], "gap": None, "sources": {f"P{snapshot}.1": source}},
+                    tool_calls=[{"name": "finish_answer", "args": {"claims": [{"statement": statement}]}}],
+                    as_of=options["as_of"], cutoff=options["filters"].published_through)
+
+
+class Researcher:
+    """A fake Research Assistant. `metered` is [(reserved, settled), ...] per answer: what its calls reserve from the
+    night's spend and what they turn out to cost. `kill` stops the process during the answer."""
+
+    def __init__(self, spend=None, metered=(), kill=False, statement="Storage fell by 80 Bcf."):
+        self.spend, self.metered, self.kill, self.statement, self.asked = spend, metered, kill, statement, []
+
+    def __call__(self, question, **options):
+        self.asked.append(question)
+        for reserved, settled in self.metered:
+            self.spend.reserve("gpt-6-luna", reserved)
+            self.spend.settle("gpt-6-luna", reserved, settled)
+        if self.kill:
+            raise Killed()
+        return cited_run(question, options, self.statement)
+
+
+class Killing(Model):
+    def __call__(self, instructions, text):
+        super().__call__(instructions, text)
+        raise Killed()
+
+
+FIVE = [f"snapshot-{n}" for n in range(41, 46)]
+
+
+def five_documents():
+    """Five new documents; only the first two are in the archive, so the others are from a publisher whose opening
+    the labels do not read."""
+    return listing(document(41, "eia_news", "Gas notice 41"), document(42, "ofgem", "Gas notice 42"),
+                   *(document(n, "ofgem", f"Gas notice {n}") for n in range(43, 46)))
+
+
+def five_items(count):
+    return items(*((f"pick-{n}", [("Storage fell by 80 Bcf.", [f"claim-{n}-1"])]) for n in range(1, count + 1)))
+
+
+class MoneyTest(unittest.TestCase):
+    setUp = test_briefing_night.NightTest.setUp  # the archive, store and offline index of the night tests
+
+    def run_night(self, pick, write, researcher, listed=None, index=None, withheld=frozenset, check=None, fix=None):
+        self.listed = listed or listing()
+        self.pick, self.write, self.researcher = pick, write, researcher
+        self.check, self.repair = check or Checker(), fix or Model()
+        self.spend = money.NightSpend(self.store, self.listed["day"])
+        researcher.spend = researcher.spend or self.spend
+        models = night.Models("fake", pick, write, researcher, self.check, self.repair)
+        return night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
+                                   index=index or self.index, spend=self.spend, withheld=withheld)
+
+    def record(self):
+        return json.loads((self.store / "spend" / f"{self.listed['day']}.json").read_text())
+
+    def draft(self):
+        return json.loads((self.store / "drafts" / f"{self.listed['version']}.json").read_text())
+
+    def total(self):
+        return money.NightSpend(self.store, self.listed["day"]).spent()
+
+    def normal(self, researcher=None, **kwargs):
+        return self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), researcher or Researcher(), **kwargs)
+
+    # The record
+
+    def test_each_paid_step_is_on_record_at_its_most_before_it_starts(self):
+        seen = []
+
+        def look(*_):
+            seen.append([(step["stage"], step["cost"]) for step in self.record()["steps"]])
+
+        class Looking(Model):
+            def __call__(self, instructions, text):
+                look()
+                return super().__call__(instructions, text)
+
+        class LookingResearcher(Researcher):
+            def __call__(self, question, **options):
+                look()
+                return super().__call__(question, **options)
+
+        detail = self.run_night(Looking(picks(["snapshot-41"])), Looking(five_items(1)), LookingResearcher())
+        self.assertEqual(detail["state"], "drafted")
+        self.assertEqual(seen, [[("picking", None)],
+                                [("picking", seen[1][0][1]), ("research", None)],
+                                [("picking", seen[1][0][1]), ("research", money.QUESTION_MOST), ("writing", None)]])
+        steps = self.record()["steps"]
+        self.assertTrue(all(step["most"] > 0 and step["cost"] == step["most"] for step in steps))  # nothing metered
+        self.assertAlmostEqual(self.record()["dollars"], sum(step["most"] for step in steps))
+        self.assertEqual(detail["spend"]["dollars"], round(self.total(), 6))
+        self.assertEqual(self.draft()["spend"]["record"], f"spend/{self.listed['day']}.json")
+
+    def test_the_plan_for_a_question_counts_the_fifth_search(self):
+        # One request per search, its unit never reported, five searches: the dearest of 21 replayed investigations
+        # reserved at most $0.0247 at its peak, inside the plan, and two questions still fit research's share.
+        self.assertEqual(money.QUESTION_MOST, 0.030)
+        self.assertGreaterEqual(money.QUESTION_MOST, 0.0247)
+        self.assertEqual(int(money.SHARES["research"] // money.QUESTION_MOST), 2)
+
+    def test_a_metered_step_costs_what_its_calls_settled_at(self):
+        self.normal(Researcher(metered=[(0.004, 0.003), (0.002, 0.0015)]))
+        research = [step for step in self.record()["steps"] if step["stage"] == "research"]
+        self.assertEqual([step["cost"] for step in research], [0.0045])
+
+    def test_a_call_that_could_pass_its_steps_plan_is_refused(self):
+        detail = self.normal(Researcher(metered=[(0.02, 0.02), (0.011, 0.011)]))
+        [found] = self.draft()["research"]
+        self.assertEqual(found["outcome"], "failed")
+        self.assertIn("CapReached", found["error"])
+        self.assertEqual(detail["state"], "nothing_researched")
+        [step] = [step for step in self.record()["steps"] if step["stage"] == "research"]
+        self.assertEqual(step["cost"], 0.02)  # the refused call was never sent
+        self.assertLessEqual(self.total(), money.CAP)
+
+    def test_a_paid_call_outside_a_step_is_refused(self):
+        with self.assertRaises(CapReached):
+            money.NightSpend(self.store, "v").reserve("gpt-6-luna", 0.001)
+
+    # The cap reached at each stage
+
+    def test_the_cap_reached_in_picking_ends_the_night_before_any_call(self):
+        self.prefill([{"stage": "picking", "for": "picking", "key": "earlier", "most": 0.0079, "cost": None}])
+        detail = self.normal()
+        self.assertEqual((detail["state"], self.draft()["capped_in"]), ("capped", "picking"))
+        self.assertEqual((self.pick.calls, self.researcher.asked, self.write.calls), ([], [], []))
+        self.assertIn("cap stopped the night in picking", detail["problems"][0])
+        self.assertLessEqual(self.total(), money.CAP)
+
+    def test_questions_the_research_share_no_longer_fits_are_skipped_and_writing_is_still_paid(self):
+        detail = self.run_night(Model(picks(*([each] for each in FIVE))), Model(five_items(2)), Researcher(),
+                                listed=five_documents())
+        fits = int(money.SHARES["research"] // money.QUESTION_MOST)
+        self.assertEqual(fits, 2)
+        self.assertEqual(len(self.researcher.asked), fits)
+        skipped = self.draft()["picking"]["skipped_for_money"]
+        self.assertEqual([each["pick"] for each in skipped], ["pick-3", "pick-4", "pick-5"])
+        self.assertEqual(skipped[0]["question"], "What happened to snapshot-43?")
+        self.assertIn("could pass the briefing's $0.1 cap", skipped[0]["reason"])
+        self.assertEqual((detail["state"], detail["skipped_for_money"], detail["items"]), ("drafted", 3, 2))
+        spent = self.record()
+        self.assertLessEqual(sum(s["cost"] for s in spent["steps"] if s["stage"] == "research"), money.SHARES["research"])
+        # Checking spends only from its own share, which nothing before it touched.
+        self.assertLessEqual(self.total() - self.spend.spent("checking"), money.CAP - money.SHARES["checking"])
+        self.assertGreater(self.spend.spent("checking"), 0)
+        self.assertLessEqual(self.spend.spent("checking"), money.SHARES["checking"])
+
+    def test_cheap_answers_leave_room_for_more_questions(self):
+        self.run_night(Model(picks(*([each] for each in FIVE))), Model(five_items(5)),
+                       Researcher(metered=[(0.01, 0.007)]), listed=five_documents())
+        self.assertEqual(len(self.researcher.asked), 5)
+        self.assertEqual(self.draft()["picking"]["skipped_for_money"], [])
+
+    def test_the_cap_reached_in_writing_leaves_no_draft(self):
+        long = "Storage fell by 80 Bcf. " * 6000  # a writing input whose most is more than writing's share
+        detail = self.normal(Researcher(statement=long))
+        self.assertEqual((detail["state"], self.draft()["capped_in"], detail["items"]), ("capped", "writing", 0))
+        self.assertEqual(self.write.calls, [])
+        self.assertEqual([step["stage"] for step in self.record()["steps"]], ["picking", "research"])
+        self.assertLessEqual(self.total(), money.CAP)
+
+    # A night killed at each stage and run again
+
+    def test_a_night_killed_at_each_stage_and_run_again_never_passes_the_cap(self):
+        for n, stage in enumerate(("picking", "research", "writing", "checking")):
+            with self.subTest(stage):
+                listed = listing(version=f"daily-killed-in-{stage}", day=date(2026, 12, 1 + n))
+                pick = Killing(picks(["snapshot-41"])) if stage == "picking" else Model(picks(["snapshot-41"]))
+                write = Killing(five_items(1)) if stage == "writing" else Model(five_items(1))
+                check = Killing("{}") if stage == "checking" else None
+                with self.assertRaises(Killed):
+                    self.run_night(pick, write, Researcher(kill=stage == "research"), listed=listed, check=check)
+                killed = self.record()["steps"][-1]
+                self.assertEqual((killed["stage"], killed["cost"]), (stage, None))  # counted at its most
+                before = self.total()
+
+                detail = self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), Researcher(), listed=listed)
+                self.assertEqual(detail["state"], "drafted")
+                # What ended before the kill is reused, not bought again; the killed step is paid for again.
+                self.assertEqual(len(self.pick.calls), 1 if stage == "picking" else 0)
+                self.assertEqual(len(self.researcher.asked), 0 if stage in ("writing", "checking") else 1)
+                self.assertEqual(len(self.write.calls), 0 if stage == "checking" else 1)
+                self.assertEqual(len(self.check.calls), 1)
+                self.assertGreater(self.total(), before)
+                self.assertLessEqual(self.total(), money.CAP)
+
+    def test_a_night_killed_in_research_again_and_again_skips_the_question_once_it_cannot_fit(self):
+        listed = listing(version="daily-killed-often", day=date(2026, 12, 5))
+        totals = []
+        for _ in range(5):
+            try:
+                detail = self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), Researcher(kill=True),
+                                        listed=listed)
+            except Killed:
+                detail = None
+            totals.append(self.total())
+            self.assertLessEqual(self.total(), money.CAP)
+        self.assertEqual(detail["state"], "nothing_researched")  # the last runs could not pay for the question
+        self.assertEqual(len(self.draft()["picking"]["skipped_for_money"]), 1)
+        self.assertLessEqual(sum(s["most"] for s in self.record()["steps"] if s["stage"] == "research"),
+                             money.SHARES["research"])
+        self.assertEqual(totals[-1], totals[-2])  # nothing more is spent once nothing fits
+
+    def test_a_night_killed_in_its_own_process_is_counted_when_run_again(self):
+        listed = listing(version="daily-killed-process", day=date(2026, 12, 6))
+        nightly.save(self.store, listed)
+        self.listed = listed
+        options = {"make_models": killing_models, "store": self.store, "archive": self.archive, "index": self.index,
+                   "day": DAY, "withheld": frozenset}
+        with self.assertRaises(BrokenProcessPool):
+            night.in_own_process(listed, **options)  # the child exits in the middle of its research
+        killed = self.record()["steps"][-1]
+        self.assertEqual((killed["stage"], killed["cost"]), ("research", None))
+        detail = night.in_own_process(listed, **options)
+        self.assertEqual(detail["state"], "drafted")
+        self.assertEqual([step["stage"] for step in self.record()["steps"]], ["picking", "research", "research", "writing", "checking"])
+        self.assertAlmostEqual(detail["spend"]["by_stage"]["research"], round(2 * money.QUESTION_MOST, 6))
+        self.assertLessEqual(self.total(), money.CAP)
+
+    # Reuse
+
+    def test_a_night_run_again_reuses_everything_it_paid_for(self):
+        self.normal()
+        first, spent = self.draft(), self.total()
+        self.normal()
+        self.assertEqual((self.pick.calls, self.researcher.asked, self.write.calls, self.check.calls), ([], [], [], []))
+        self.assertEqual(self.total(), spent)
+        again = self.draft()
+        self.assertEqual(again["items"], first["items"])
+        self.assertTrue(again["research"][0]["reused"])
+        self.assertEqual(again["research"][0]["run_id"], first["research"][0]["run_id"])
+
+    def test_research_with_changed_inputs_is_paid_for_again(self):
+        cheap = [(0.01, 0.005)]
+        self.normal(Researcher(metered=cheap))
+        changed = listing()
+        changed["cutoff"] = "2026-12-15T03:30:00+00:00"
+        for listed, index in ((listing(), replace(self.index, name="another")), (changed, None)):
+            with self.subTest(index=index and index.name, cutoff=listed["cutoff"]):
+                self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), Researcher(metered=cheap),
+                               listed=listed, index=index)
+                self.assertEqual(len(self.researcher.asked), 1)
+        self.assertLessEqual(self.total(), money.CAP)
+
+    def test_research_is_not_reused_once_a_publisher_is_switched_off(self):
+        self.normal()
+        self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), Researcher(),
+                       withheld=lambda: frozenset({"ofgem"}))
+        self.assertEqual(len(self.researcher.asked), 1)
+
+    def test_an_answer_that_cannot_be_read_is_paid_for_but_not_reused(self):
+        for n, stage in enumerate(("picking", "writing")):
+            with self.subTest(stage):
+                listed = listing(version=f"daily-unreadable-{stage}", day=date(2026, 12, 7 + n))
+                bad = Model("Sorry, I cannot help with that.")
+                with self.assertRaises(night.BriefingFailed):
+                    self.run_night(bad if stage == "picking" else Model(picks(["snapshot-41"])),
+                                   bad if stage == "writing" else Model(five_items(1)), Researcher(), listed=listed)
+                detail = self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), Researcher(),
+                                        listed=listed)
+                self.assertEqual(detail["state"], "drafted")
+                asked = self.pick if stage == "picking" else self.write
+                self.assertEqual(len(asked.calls), 1)  # asked again, not given the unreadable answer back
+                self.assertLessEqual(self.total(), money.CAP)
+
+    # An unreadable record, the other caps and the cap itself
+
+    def test_an_unreadable_record_counts_as_the_whole_cap_and_is_kept(self):
+        path = self.store / "spend" / f"{DAY}.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"steps": [{"stage": "picking", "most"')  # cut short by a kill
+        detail = self.normal()
+        self.assertEqual(detail["state"], "capped")
+        self.assertEqual((self.pick.calls, self.researcher.asked, self.write.calls), ([], [], []))
+        self.assertIn("cannot be read", detail["problems"][0])
+        self.assertIsNone(detail["spend"]["dollars"])
+        self.assertEqual(path.read_text(), '{"steps": [{"stage": "picking", "most"')
+
+    def test_the_night_writes_only_its_own_record_and_no_other_cap(self):
+        self.normal()
+        root = self.archive.parent
+        self.assertEqual(sorted(p.name for p in (self.store / "spend").iterdir()), [f"{self.listed['day']}.json"])
+        self.assertEqual([p for p in root.rglob("*") if p.suffix == ".jsonl" or "spend" in p.name and p != self.store / "spend"],
+                         [])
+        self.assertFalse((root / "daily-runs").exists() or (root / "explanation-spend").exists())
+
+    def test_the_cap_cannot_be_raised_by_a_setting_an_argument_or_a_record(self):
+        self.assertEqual(money.CAP, 0.10)
+        self.assertEqual(list(inspect.signature(money.NightSpend).parameters), ["store", "night"])
+        self.assertNotIn("cap", inspect.signature(night.make_briefing).parameters)
+        source = Path(money.__file__).read_text()
+        self.assertNotIn("os.environ", source)
+        self.assertNotIn("getenv", source)
+        with self.assertRaises(TypeError):
+            money.SHARES["research"] = 1.0
+        self.prefill([{"stage": "research", "for": "pick-1", "key": "earlier", "most": 0.05, "cost": 0.05}], cap=5.0)
+        with patch.dict(os.environ, {"BRIEFING_CAP_USD": "10", "RAG_BRIEFING_CAP": "10"}):
+            self.run_night(Model(picks(*([each] for each in FIVE))), Model(five_items(5)), Researcher(),
+                           listed=five_documents())
+        self.assertEqual(len(self.researcher.asked), 0)  # $0.010 left of research's share fits no question
+        self.assertEqual(self.record()["cap"], 0.10)
+        self.assertLessEqual(self.total(), money.CAP)
+
+    def prefill(self, steps, cap=money.CAP, night=None):
+        """A record an earlier run of the night left."""
+        night = night or DAY.isoformat()
+        path = self.store / "spend" / f"{night}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"format": money.FORMAT, "night": night, "cap": cap, "steps": steps}))
+
+
+class MeteredClientTest(unittest.TestCase):
+    """The night's model calls through the metered client real models use (explanations.metered_client), answered by
+    a mock transport: each step's plan must cover what the client reserves for the request it sends."""
+    setUp = MoneyTest.setUp
+    record, draft = MoneyTest.record, MoneyTest.draft
+
+    def client(self, spend, fakes):
+        """A metered client whose provider answers each call with the fake model for its instructions."""
+        def reply(request):
+            body = json.loads(request.content)
+            self.sent.append((body["instructions"], len(request.content)))
+            answer = fakes[body["instructions"]](body["instructions"], body["input"])
+            usage = {"input_tokens": 500, "output_tokens": 100, "total_tokens": 600,
+                     "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}
+            message = {"type": "message", "id": "m", "role": "assistant", "status": "completed",
+                       "content": [{"type": "output_text", "text": answer, "annotations": []}]}
+            return httpx.Response(200, json={"id": "r", "object": "response", "created_at": 0, "model": body["model"],
+                                             "status": "completed", "output": [message], "parallel_tool_calls": False,
+                                             "tool_choice": "auto", "tools": [], "usage": usage})
+        self.enterContext(patch.dict(os.environ, {"OPENAI_API_KEY": "offline"}))
+        return metered_client(spend, transport=httpx.MockTransport(reply))
+
+    def test_every_call_the_night_makes_is_sent_through_the_metered_client(self):
+        self.sent = []
+        # Quotes, dashes, a pound sign and an accent: the request escapes them, so its body grows past the text.
+        self.listed = listing(document(41, "eia_news", 'Gas "storage" fell \u2014 \u201cby far\u201d, \u00a3 and caf\u00e9'),
+                              document(42, "ofgem", "Price cap rises in January"))
+        spend = money.NightSpend(self.store, self.listed["day"])
+        fakes = {picking.INSTRUCTIONS: Model(picks(["snapshot-41"])),
+                 writing.INSTRUCTIONS: Model(five_items(1)),
+                 checking.CHECK_INSTRUCTIONS: Checker(**{"80 Bcf.": "the claim says by 80 Bcf"}),
+                 checking.REPAIR_INSTRUCTIONS: Model(repair("Storage fell by 80 Bcf in the week."))}
+        client = self.client(spend, fakes)
+
+        def call(max_output_tokens):
+            return lambda instructions, text: client.responses.create(
+                model="gpt-6-luna", instructions=instructions, input=text, max_output_tokens=max_output_tokens
+            ).output_text
+
+        models = night.Models("gpt-6-luna", call(picking.MAX_OUTPUT_TOKENS), call(writing.MAX_OUTPUT_TOKENS),
+                              Researcher(spend), call(checking.CHECK_MAX_OUTPUT_TOKENS),
+                              call(checking.REPAIR_MAX_OUTPUT_TOKENS))
+        detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
+                                     index=self.index, spend=spend)
+        self.assertEqual(detail["state"], "drafted", detail["problems"])
+        self.assertEqual([instructions for instructions, _ in self.sent],
+                         [picking.INSTRUCTIONS, writing.INSTRUCTIONS, checking.CHECK_INSTRUCTIONS,
+                          checking.REPAIR_INSTRUCTIONS, checking.CHECK_INSTRUCTIONS])
+        paid = [step for step in self.record()["steps"] if step["stage"] != "research"]
+        for step in paid:  # metered at what the provider reported, within the plan
+            self.assertEqual(set(step["metered"]), {"gpt-6-luna"})
+            self.assertLessEqual(step["cost"], step["most"])
+        self.assertLessEqual(spend.spent(), money.CAP)
+
+
+    def test_a_call_the_meter_refuses_ends_the_night_capped_not_failed(self):
+        """The OpenAI client wraps the meter's CapReached in APIConnectionError; the night still reads it as capped."""
+        self.sent = []
+        self.listed = listing(document(41, "eia_news", "Gas storage fell"))
+        spend = money.NightSpend(self.store, self.listed["day"])
+        client = self.client(spend, {picking.INSTRUCTIONS: Model(picks(["snapshot-41"]))})
+        pick = lambda instructions, text: client.responses.create(
+            model="gpt-6-luna", instructions=instructions, input=text, max_output_tokens=picking.MAX_OUTPUT_TOKENS
+        ).output_text
+        models = night.Models("gpt-6-luna", pick, None, Researcher(spend), None, None)
+        with patch.object(money, "ENVELOPE_BYTES", -10_000):  # a plan smaller than the request, so the meter refuses
+            detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
+                                         index=self.index, spend=spend)
+        self.assertEqual(detail["state"], "capped")
+        self.assertEqual(self.sent, [])
+
+
+class BriefingRerankerTest(unittest.TestCase):
+    """The briefing's reranker: Cohere's real client over a mock transport, one request per search."""
+
+    def setUp(self):
+        self.store = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.store)
+        self.spend = money.NightSpend(self.store, "2026-12-14")
+        self.requests = []
+
+    def client(self, status):
+        def reply(request):
+            self.requests.append(request)
+            if status != 200:
+                return httpx.Response(status, json={"message": "unavailable"})
+            return httpx.Response(200, json={"id": "r", "results": [{"index": 1, "relevance_score": 0.9},
+                                                                     {"index": 0, "relevance_score": 0.1}]})
+        return cohere.ClientV2(api_key="offline", httpx_client=httpx.Client(transport=httpx.MockTransport(reply)))
+
+    def search(self, status):
+        rerank = money.briefing_reranker(self.spend, client=self.client(status))
+        with self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
+            ranked = rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)
+        return ranked, step
+
+    def test_a_search_sends_one_request_and_reserves_one_unit(self):
+        ranked, step = self.search(200)
+        self.assertEqual(ranked, (["b", "a"], None))
+        self.assertEqual(len(self.requests), 1)
+        self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())  # no units reported: it stands
+
+    def test_a_failed_search_is_not_retried_and_keeps_its_candidates_in_their_order(self):
+        ranked, step = self.search(503)
+        self.assertEqual(len(self.requests), 1)  # the site's own reranker would have sent three
+        self.assertEqual(ranked, (["a", "b"], None))  # the search still shows passages; the question goes on
+        self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())
+
+    def test_five_searches_with_no_units_fit_one_questions_plan(self):
+        rerank = money.briefing_reranker(self.spend, client=self.client(200))
+        with self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
+            self.spend.reserve("gpt-6-luna", money.QUESTION_MOST - 5 * usd_per_search())
+            for _ in range(5):
+                rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)
+        self.assertLessEqual(sum(step["metered"].values()), money.QUESTION_MOST + money.MARGIN)
+
+def killing_models(index, withheld, spend):
+    """Made in the night's own process: its research exits the process the first time, as a kill would."""
+    marker = Path(index.archive).parent / "killed-once"
+
+    def ask(question, **options):
+        if not marker.exists():
+            marker.touch()
+            os._exit(9)
+        return cited_run(question, options)
+
+    return night.Models("fake", Model(picks(["snapshot-41"])), Model(five_items(1)), ask, Checker(), Model())
+
+
+if __name__ == "__main__":
+    unittest.main()

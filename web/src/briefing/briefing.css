@@ -1,0 +1,35 @@
+/* The briefing on Home, the topic pages and its own page (docs/design-system.md's ledger palette). */
+.briefing { min-width: 0; overflow-wrap: anywhere; margin-bottom: 32px; }
+.topic .briefing { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--rule); }
+.briefing h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+.briefing p, .record-body .about-briefing { max-width: 68ch; }
+.briefing-notice { margin: 0 0 8px; font-weight: 600; }
+.about-briefing { margin: 0 0 12px; font-size: 14px; color: var(--soft); }
+.briefing-items { margin: 0; padding: 0; list-style: none; }
+.briefing-items > li { padding: 12px 0; border-top: 1px solid var(--rule); }
+.briefing-items .stamp { margin: 0 0 4px; font-size: 14px; color: var(--soft); }
+.briefing-items article > p { margin: 0 0 8px; }
+.briefing-items summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--focus); font-weight: 600; }
+.briefing-sources { margin: 0 0 8px; padding-left: 20px; font-size: 14px; }
+.briefing-sources li { margin: 4px 0 12px; }
+.briefing-sources .publisher, .briefing-sources .date { color: var(--soft); }
+.briefing-sources .outlet-credit { margin: 4px 0 0; color: var(--soft); }
+.briefing-sources a { color: var(--focus); }
+.briefing-sources blockquote { margin: 4px 0 0; padding-left: 12px; border-left: 3px solid var(--outcome); }
+/* The follow-up's button and box as the Research Assistant's page draws them (research.css), on every page with items. */
+.briefing-items button {
+  min-height: 44px; padding: 8px 16px; border: 1px solid var(--forecast); border-radius: 2px;
+  color: var(--forecast); background: var(--panel); font: inherit; font-weight: 600;
+}
+.briefing-items button[type="submit"] { min-width: 96px; color: #fff; background: var(--band); }
+.briefing-items button:disabled { color: var(--soft); background: var(--bg); border-color: var(--rule); cursor: default; }
+.briefing-items button:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
+.briefing-items textarea {
+  padding: 12px; color: var(--ink); background: var(--bg); border: 1px solid var(--soft); border-radius: 2px;
+  font: inherit; resize: vertical;
+}
+.briefing-items label { font-weight: 600; }
+form.follow-up { display: grid; gap: 8px; max-width: 68ch; }
+.briefing-links { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.briefing-links a, .briefing-list a { display: inline-flex; align-items: center; min-height: 44px; color: var(--focus); }
+.briefing-list { padding-left: 20px; }

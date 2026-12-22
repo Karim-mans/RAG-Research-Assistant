@@ -161,7 +161,7 @@ class ExplanationsTest(unittest.TestCase):
         def stopped(question, **options):
             self.assertEqual(options["withheld"](), frozenset())
             self.switch(off=True)
-            self.assertEqual(options["withheld"](), {"eia_news", "eia_steo"})
+            self.assertEqual(options["withheld"](), {"eia_news", "eia_steo", "eia_weekly"})
             raise TakenOff("Text from eia_news is not available.")
 
         detail = step(self.night(stopped), "explanations")["detail"]
@@ -173,7 +173,7 @@ class ExplanationsTest(unittest.TestCase):
 
     def test_an_answer_made_without_eias_text_is_never_kept_as_the_explanation(self):
         self.workbook("2026-02", "2026-02-10", [110.] * 36, ["NGHHUUS"])
-        self.night(Assistant(replace(in_scope(cited_run()), withheld=["eia_news", "eia_steo"])))
+        self.night(Assistant(replace(in_scope(cited_run()), withheld=["eia_news", "eia_steo", "eia_weekly"])))
         again = Assistant()
         self.night(again)
         self.assertTrue(again.calls)  # not reused
