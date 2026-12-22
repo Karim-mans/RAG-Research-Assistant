@@ -8,6 +8,7 @@ model or index, only files.
     forecasts/<version>/<name>  one publication, complete before the pointer names it and never changed after
     status.json                 how the last nightly run went for each section, written by the run itself
     headlines.json              other outlets' headlines (scripts/headlines/strip.py)
+    news-attention.json         the news meter of the Oil and Gas pages (scripts/news_attention/meter.py)
     briefings/                  the published briefings and their list, none while publishing is off
                                 (scripts/briefing/published.py)
 
@@ -34,6 +35,7 @@ from scripts.dated_events.events_file import FILE as EVENTS
 from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import OBSERVATION_FILES
 from scripts.headlines import strip
+from scripts.news_attention import meter
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -46,6 +48,7 @@ DATES = "sections.json"  # when each section of the publication last changed (sc
 NEWS = "news.json"  # what official publishers put out (scripts/daily/news.py)
 STATUS = "status.json"  # how the last nightly run went for each section, beside the publications: no switch moves it
 HEADLINES = strip.HEADLINES  # other outlets' headlines, beside the publications too
+METER = meter.FILE  # the Oil and Gas pages' news meter, beside them too
 # How long a publication stays after another took its place, for the pages still open on it.
 KEPT_SECONDS = 48 * 3600
 _NAMES = {"index.json", "cards.json", "documents.json", NEWS, NOTICES, DATES, EVENTS, *(f"{series.code}.json" for series in SERIES),
@@ -91,6 +94,7 @@ def publish(root, public, *, registry=REGISTRY):
                 _delete(forecasts / old)
         _prune(forecasts)
         strip.publish(root, public, registry=registry)
+        meter.publish(root, public, registry=registry)
     return sorted(files)
 
 
@@ -101,6 +105,7 @@ def withdraw(root, public):
     forecasts = Path(public) / FORECASTS
     with publish_lock(root):
         strip.withdraw(public)  # its headlines can state the series' figures too
+        meter.withdraw(public)  # it states the daily prices
         if forecasts.exists():
             withdrawn = forecasts.with_name(f".withdrawn-{FORECASTS}-{time.time_ns()}")
             forecasts.rename(withdrawn)

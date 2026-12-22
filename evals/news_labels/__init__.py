@@ -5,5 +5,6 @@
 3. `compare` saves the filled sheet, then says whether the rules pass.
 
 The labels may be shown on the site (`SHOW_LABELS`) only after a pass. If they fail, the rules are corrected and checked
-on a fresh sample. docs/evaluation.md has the commands.
+on a fresh sample: 50 items again, or, for the first check's agreed fixes to electricity and renewables, a recheck of 20
+fresh items that name them (`sample --recheck`). docs/evaluation.md has the commands.
 """

@@ -1,18 +1,31 @@
 // What the chart needs to know about a point, kept apart from drawing so it reads like the glossary.
 import type { Edition, Point } from "./types";
 
-export type Kind = "history" | "forecast";
+/** An estimate is the publisher's figure for a month already over when the edition came out, before the real one was known.
+ * The files record it as a forecast, since it is not what happened. */
+export type Kind = "history" | "estimate" | "forecast";
 
-export function kind(edition: Edition, month: string): Kind {
-  return edition.lastHistory !== null && month <= edition.lastHistory ? "history" : "forecast";
+export function kind(edition: Pick<Edition, "id" | "lastHistory">, month: string): Kind {
+  if (edition.lastHistory !== null && month <= edition.lastHistory) return "history";
+  return month < edition.id ? "estimate" : "forecast";
 }
 
-/** The edition's history and forecast lines; the forecast starts at the last historical month so the two join. */
+/** The edition's lines, each starting where the one before it ends so that they join. `forecast` is everything that is not
+ * history; `estimate` and `ahead` are its two parts, the first empty where the edition estimates no month. */
 export function lines(edition: Edition) {
+  const forecast = edition.points.filter((p) => edition.lastHistory === null || p.month >= edition.lastHistory);
+  const last = estimates(edition).at(-1)?.month;
   return {
     history: edition.points.filter((p) => kind(edition, p.month) === "history"),
-    forecast: edition.points.filter((p) => edition.lastHistory === null || p.month >= edition.lastHistory),
+    forecast,
+    estimate: last ? forecast.filter((p) => p.month <= last) : [],
+    ahead: last ? forecast.filter((p) => p.month >= last) : forecast,
   };
+}
+
+/** The months the edition estimates. */
+export function estimates(edition: Edition): Point[] {
+  return edition.points.filter((p) => kind(edition, p.month) === "estimate");
 }
 
 /** The outcome line: what the newest edition records as history. */
