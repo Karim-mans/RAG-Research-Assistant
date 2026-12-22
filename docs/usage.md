@@ -199,7 +199,7 @@ Each step in the record, failed ones included, has four figures (`scripts/daily/
 
 The record is saved again as each step starts. A run killed for memory therefore leaves the figures of every step before it, and its last step, marked `interrupted`, is the one it was killed in. The dashboard's Ingestion section shows the last five measured runs side by side, one table per figure.
 
-The Latest changes tab's "new today" cards list the documents the latest successful run brought in: those first saved after the previous successful run ended, including what a Mac refresh added in between, grouped by publisher with title, publication date, link and, for EIA news, the stored summary. A failed run adds nothing; its documents appear with the next successful run. Publishers left out of the public index never appear. To write the file by hand from the run records (read-only on the archive):
+The Latest changes tab's "new today" cards list the documents the latest successful run brought in: those first saved after the previous successful run ended, including what a Mac refresh added in between, grouped by publisher with title, publication date, link and, for EIA news, the stored summary. A failed run adds nothing; its documents appear with the next successful run. Publishers left out of the public index never appear, nor does a news outlet's report published more than a week before. To write the file by hand from the run records (read-only on the archive):
 
 ```sh
 uv run python -m scripts.cards --out PATH
