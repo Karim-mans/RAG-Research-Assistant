@@ -70,6 +70,11 @@ def run_lines(run, production=False):
         + listed([f"{leak['day']} {leak['call']}: {leak['what']} {leak['item']}" for leak in run["leaks"]["inputs"]])
         + f"; unrecorded inputs: {len(run['leaks']['unrecorded'])}" + listed(run["leaks"]["unrecorded"]) + ".",
     ]
+    for outcome in run["outcomes"]:
+        lines.append(f"  - {outcome['day']} {outcome['kind']} on {outcome['entry']}: {outcome['grade']} (the briefing "
+                     f"matches response {outcome['response']}, graded {outcome['judged']}"
+                     + ("; the later correction was in a model's input" if outcome["later_correction_in_input"]
+                        else "") + ")")
     outside = run["outside_sources"]
     lines.append(f"- Inputs from outside the run's sources: {len(outside['inputs'])}" + listed(
         [f"{each['day']} {each['call']}: {each['item']} ({each['publisher']})" for each in outside["inputs"]])
@@ -80,11 +85,6 @@ def run_lines(run, production=False):
     elif outside["valid"] is None and production:
         lines.append("- These figures cannot be shown valid for the production group: some research left no "
                      "record to check.")
-    for outcome in run["outcomes"]:
-        lines.append(f"  - {outcome['day']} {outcome['kind']} on {outcome['entry']}: {outcome['grade']} (the briefing "
-                     f"matches response {outcome['response']}, graded {outcome['judged']}"
-                     + ("; the later correction was in a model's input" if outcome["later_correction_in_input"]
-                        else "") + ")")
     lines.append("- Quiet days: " + ("; ".join(
         f"{each['day']} {each['test']} {'passed' if each['passed'] else 'FAILED'} ({each['why']})"
         for each in run["quiet"]) or "none") + ".")
