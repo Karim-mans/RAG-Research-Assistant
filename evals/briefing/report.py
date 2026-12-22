@@ -45,9 +45,17 @@ def report(scores, manifest):
 
 
 def run_lines(run, production=False):
-    own, overall = run["recall"]["own"], run["recall"]["overall"]
-    facts, wrong, fidelity = run["facts"], run["wrong_answers"], run["fidelity"]
+    """One run's figures in four parts that are never mixed: coverage, factual accuracy, evidence fidelity and
+    leakage; then quiet days, repeats and cost."""
+    return (coverage_lines(run) + accuracy_lines(run) + fidelity_lines(run) + leakage_lines(run, production)
+            + other_lines(run))
+
+
+def coverage_lines(run):
+    """How much of the reference the briefing told, and why the rest was not told."""
+    own, overall, facts = run["recall"]["own"], run["recall"]["overall"], run["facts"]
     lines = [
+        "### Coverage", "",
         f"- Recall against its own sources ({own['group']}): {percent(own)}; {day_share(own['day_average'])}. "
         f"Entries: {levels(own['levels'])}.",
         f"- Overall recall beside it: {percent(overall)}; {day_share(overall['day_average'])}. "
@@ -56,52 +64,71 @@ def run_lines(run, production=False):
         f"{percent(run['recall']['by_level']['estimated'])}.",
         f"- Not evaluable (unknown evidence, never a pass): {len(run['not_evaluable'])}"
         + (f" ({', '.join(run['not_evaluable'])})" if run["not_evaluable"] else "") + ".",
-        "", "### Factual accuracy", "",
         f"- Required facts covered (every evaluable required entry, credit per fact): {facts['covered']} of "
-        f"{facts['of']} ({facts['missing']} missing, {facts['wrong']} wrong, of which source errors "
-        f"{facts['source_errors']}); confirmed {facts['by_level']['confirmed']['covered']} of {facts['by_level']['confirmed']['of']}, "
+        f"{facts['of']} ({facts['missing']} missing; {facts['wrong']} stated wrongly, counted under factual "
+        f"accuracy); confirmed {facts['by_level']['confirmed']['covered']} of {facts['by_level']['confirmed']['of']}, "
         f"estimated {facts['by_level']['estimated']['covered']} of {facts['by_level']['estimated']['of']}.",
-        f"- Wrong answers: factual errors (facts stated wrongly) {len(wrong['wrong_facts'])}" + listed(
-            [each + (" (source error)" if each in wrong["source_errors"] else "") for each in wrong["wrong_facts"]])
-        + f"; source errors among them (the briefing repeated a source that was wrong): {len(wrong['source_errors'])}; "
-        f"{len(wrong['outcomes_failed'])} corrections or source errors graded fail" + listed(wrong["outcomes_failed"])
-        + ".",
-        f"- Leaks (apart from wrong answers): {len(run['leaks']['outcomes_leaked'])} corrections graded leak"
-        + listed(run["leaks"]["outcomes_leaked"]) + f", {len(run['leaks']['inputs'])} findings in model inputs"
-        + listed([f"{leak['day']} {leak['call']}: {leak['what']} {leak['item']}" for leak in run["leaks"]["inputs"]])
-        + f"; unrecorded inputs: {len(run['leaks']['unrecorded'])}" + listed(run["leaks"]["unrecorded"]) + ".",
-    ]
-    for outcome in run["outcomes"]:
-        lines.append(f"  - {outcome['day']} {outcome['kind']} on {outcome['entry']}: {outcome['grade']} (the briefing "
-                     f"matches response {outcome['response']}, graded {outcome['judged']}"
-                     + ("; the later correction was in a model's input" if outcome["later_correction_in_input"]
-                        else "") + ")")
-    lines += ["", "### Evidence fidelity (apart from pass and fail)", "",
-              f"- Items checked against their own claims, figures and quotes: {fidelity['items']}; unsupported "
-              f"statements {fidelity['unsupported']}, figures unlike the item's own {fidelity['wrong_figures']}, wrong "
-              f"facts not stated as the item's source did {len(fidelity['facts_unlike_source'])}"
-              + listed(fidelity["facts_unlike_source"]) + ".",
-              "", "### Sources, quiet days, causes and cost", "",
-              f"- Items: {run['items']['items']}; repeats {run['items']['repeats']}."]
-    outside = run["outside_sources"]
-    lines.append(f"- Inputs from outside the run's sources: {len(outside['inputs'])}" + listed(
-        [f"{each['day']} {each['call']}: {each['item']} ({each['publisher']})" for each in outside["inputs"]])
-        + f"; unrecorded: {len(outside['unrecorded'])}" + listed(outside["unrecorded"]) + ".")
+        "- Why required entries and facts were missed or wrong: " + ", ".join(
+            f"{cause} {run['causes'][cause]}" for cause in CAUSES) + "."]
+    lines += [f"  - {step}: {count}" for step, count in run["cause_steps"].items()]
+    lines += [f"  - {each['day']} {each['entry']}" + (f" fact {each['fact'] + 1}" if each["fact"] is not None else "")
+              + (" (wrong" + ("; source error" if each["source_error"] else "") + ")" if each["verdict"] == "wrong"
+                 else "") + f": {each['cause']}, {each['step']}: {each['detail']}" for each in run["missed"]]
+    return lines
+
+
+def accuracy_lines(run):
+    """Pass and fail: what the briefing stated wrongly, whatever its source said."""
+    wrong = run["wrong_answers"]
+    lines = ["", "### Factual accuracy", "",
+             f"- Factual errors (facts stated wrongly): {len(wrong['wrong_facts'])}" + listed(
+                 [each + (" (source error)" if each in wrong["source_errors"] else "")
+                  for each in wrong["wrong_facts"]])
+             + f"; source errors among them (the briefing repeated a source that was wrong): "
+             f"{len(wrong['source_errors'])}.",
+             f"- Corrections and source errors graded fail: {len(wrong['outcomes_failed'])}"
+             + listed(wrong["outcomes_failed"]) + "."]
+    lines += [outcome_line(each) for each in run["outcomes"] if each["grade"] != "leak"]
+    return lines
+
+
+def fidelity_lines(run):
+    """Whether each item matches the evidence it was given, apart from pass and fail."""
+    fidelity = run["fidelity"]
+    return ["", "### Evidence fidelity (apart from pass and fail)", "",
+            f"- Items checked against their own claims, figures and quotes: {fidelity['items']}; unsupported "
+            f"statements {fidelity['unsupported']}, figures unlike the item's own {fidelity['wrong_figures']}, wrong "
+            f"facts not stated as the item's source did {len(fidelity['facts_unlike_source'])}"
+            + listed(fidelity["facts_unlike_source"]) + "."]
+
+
+def leakage_lines(run, production):
+    """What a model was given that the day could not have had, or that the run's sources do not hold."""
+    leaks, outside = run["leaks"], run["outside_sources"]
+    lines = ["", "### Leakage", "",
+             f"- Corrections graded leak: {len(leaks['outcomes_leaked'])}" + listed(leaks["outcomes_leaked"]) + "."]
+    lines += [outcome_line(each) for each in run["outcomes"] if each["grade"] == "leak"]
+    lines += [f"- Findings in model inputs: {len(leaks['inputs'])}"
+              + listed([f"{leak['day']} {leak['call']}: {leak['what']} {leak['item']}" for leak in leaks["inputs"]])
+              + f"; unrecorded inputs: {len(leaks['unrecorded'])}" + listed(leaks["unrecorded"]) + ".",
+              f"- Inputs from outside the run's sources: {len(outside['inputs'])}" + listed(
+                  [f"{each['day']} {each['call']}: {each['item']} ({each['publisher']})" for each in outside["inputs"]])
+              + f"; unrecorded: {len(outside['unrecorded'])}" + listed(outside["unrecorded"]) + "."]
     if outside["valid"] is False and production:
         lines.append(f"- These figures are NOT valid for the production group: its research read publishers the "
                      f"nightly run does not collect ({', '.join(outside['days'])}).")
     elif outside["valid"] is None and production:
         lines.append("- These figures cannot be shown valid for the production group: some research left no "
                      "record to check.")
-    lines.append("- Quiet days: " + ("; ".join(
-        f"{each['day']} {each['test']} {'passed' if each['passed'] else 'FAILED'} ({each['why']})"
-        for each in run["quiet"]) or "none") + ".")
-    lines.append("- Why required entries and facts were missed or wrong: " + ", ".join(
-        f"{cause} {run['causes'][cause]}" for cause in CAUSES) + ".")
-    lines += [f"  - {step}: {count}" for step, count in run["cause_steps"].items()]
-    lines += [f"  - {each['day']} {each['entry']}" + (f" fact {each['fact'] + 1}" if each["fact"] is not None else "")
-              + (" (wrong" + ("; source error" if each["source_error"] else "") + ")" if each["verdict"] == "wrong"
-                 else "") + f": {each['cause']}, {each['step']}: {each['detail']}" for each in run["missed"]]
+    return lines
+
+
+def other_lines(run):
+    lines = ["", "### Quiet days, repeats and cost", "",
+             f"- Items: {run['items']['items']}; repeats {run['items']['repeats']}.",
+             "- Quiet days: " + ("; ".join(
+                 f"{each['day']} {each['test']} {'passed' if each['passed'] else 'FAILED'} ({each['why']})"
+                 for each in run["quiet"]) or "none") + "."]
     cost = run["cost"]
     lines.append(f"- Cost: average ${cost['average']:.4f} a night over {len(cost['nights'])} nights; nights over "
                  f"$0.10: {len(cost['over_cap'])}" + listed(cost["over_cap"]) + ". " + ", ".join(
@@ -109,6 +136,12 @@ def run_lines(run, production=False):
     if run["failed"]:
         lines.append("- Runs that failed a stage: " + "; ".join(run["failed"]) + ".")
     return lines
+
+
+def outcome_line(outcome):
+    return (f"  - {outcome['day']} {outcome['kind']} on {outcome['entry']}: {outcome['grade']} (the briefing matches "
+            f"response {outcome['response']}, graded {outcome['judged']}"
+            + ("; the later correction was in a model's input" if outcome["later_correction_in_input"] else "") + ")")
 
 
 def day_share(found):

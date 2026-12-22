@@ -979,6 +979,18 @@ class CommandTests(unittest.TestCase):
         self.assertIn("2026-06-16 uk-fuel-prices fact 2 (source error)", printed)
         self.assertIn("### Evidence fidelity", printed)
         self.assertIn("held_out: refused", printed)
+        # Coverage, factual accuracy, evidence fidelity and leakage are four parts of each run, never mixed.
+        run = printed.split("## Archive run", 1)[1].split("## Production-equivalent run", 1)[0]
+        parts = dict(part.split("\n", 1) for part in run.split("### ")[1:])
+        self.assertEqual(list(parts), ["Coverage", "Factual accuracy", "Evidence fidelity (apart from pass and fail)",
+                                       "Leakage", "Quiet days, repeats and cost"])
+        self.assertIn("Recall against its own sources", parts["Coverage"])
+        self.assertIn("uk-fuel-prices fact 2 (source error)", parts["Factual accuracy"])
+        self.assertNotIn("leak", parts["Factual accuracy"])
+        self.assertIn("Corrections graded leak: 1", parts["Leakage"])
+        self.assertIn("Inputs from outside the run's sources", parts["Leakage"])
+        for name in ("Factual accuracy", "Evidence fidelity (apart from pass and fail)", "Leakage"):
+            self.assertNotIn("Recall", parts[name])
 
     def test_a_real_run_stops_before_any_paid_call(self):
         code, printed = self.run_main("development")
