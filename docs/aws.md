@@ -255,6 +255,8 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 
 ## News-attention trial
 
+Switched off on 2026-12-21 after one night, all refused; the meter uses GDELT's daily files instead ([why](news-attention.md)). The commands below stay for the record.
+
 For seven nights the server can ask GDELT, a free project that counts the world's news, how many articles mentioned oil. It decides whether GDELT is reliable enough to use ([what is asked and what is known so far](news-attention.md)). It runs at 01:30 UTC in a small container of its own, beside the running site: it holds no keys, reads no archive, costs nothing, and visitors see nothing of it. It ends before the 03:00 backup and the daily ingestion.
 
 ```bash
