@@ -2,7 +2,6 @@
   {"publisher": "eia_news", "query": "natural gas storage Henry Hub prices"},
   {"publisher": "eia_steo", "query": "Brent crude oil price forecast"},
   {"publisher": "bls", "query": "consumer price index all items"},
-  {"publisher": "bea", "query": "personal consumption expenditures PCE price index"},
   {"publisher": "ons", "query": "consumer prices inflation CPIH"},
   {"publisher": "fed", "query": "federal funds rate target range"},
   {"publisher": "boe_database", "query": "Official Bank Rate"},

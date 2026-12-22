@@ -19,6 +19,8 @@ export interface UsPart {
   outlook: UsOutlook | null;
   /** Absent from files written before PCE was collected. */
   pce?: UsPce | null;
+  /** PCE excluding food and energy (DPCCRG), in the same shape. Absent from files written before it was added. */
+  pce_core?: UsPce | null;
 }
 
 export interface InflationFigures {

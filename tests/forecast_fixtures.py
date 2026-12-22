@@ -198,12 +198,13 @@ def us_inflation(db):
 
 def us_pce(db):
     """BEA's monthly PCE price index to February 2026, from the real reply cut to its two kept series: a copy of
-    27 February 2026 to January, and one of 27 March to February that revises January."""
+    27 February 2026 to January, and one of 27 March to February that revises January of each series."""
     real = json.loads((Path(__file__).parent / "fixtures/collectors/bea/T20804_M_2023-2026.json").read_text())
     rows = [row for row in real["BEAAPI"]["Results"]["Data"]
             if row["SeriesCode"] in ("DPCERG", "DPCCRG") and row["TimePeriod"] <= "2026M02"]
-    for day, last, january in (("2026-02-27", "2026M01", "126.300"), ("2026-03-27", "2026M02", None)):
-        kept = [row if january is None or row["TimePeriod"] != "2026M01" else {**row, "DataValue": january}
+    first_january = {"DPCERG": "126.300", "DPCCRG": "128.100"}
+    for day, last, january in (("2026-02-27", "2026M01", first_january), ("2026-03-27", "2026M02", {})):
+        kept = [{**row, "DataValue": january[row["SeriesCode"]]} if january and row["TimePeriod"] == "2026M01" else row
                 for row in rows if row["TimePeriod"] <= last]
         reply = {"BEAAPI": {**real["BEAAPI"], "Results": {**real["BEAAPI"]["Results"], "Data": kept}}}
         store_article(db, {"source": "bea", "title": "T20804", "published_on": None,

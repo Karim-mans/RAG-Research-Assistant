@@ -5,7 +5,8 @@
    (passage IDs are citations, so one that vanishes or changes breaks saved answers and the benchmark). The text
    compared is what an answer can quote: a document summary added to the heading later, as when a summary skipped
    one day is written the next, changes no citation, and blocking it would block every run after;
-3. sanity_searches: each search in sanity_searches.json finds a passage of its publisher. A public publisher with
+3. sanity_searches: each search in sanity_searches.json finds a passage of its publisher. There is one per public
+   publisher, but for those the registry marks "searched": false, whose files never become passages. A public publisher with
    no passages in either index yet (a source added to the registry but not collected, such as boe_database before
    its first collection) is listed as not collected instead of blocking every run; once it is served, its search
    must find something;
@@ -29,7 +30,7 @@ from scripts.retrieval.keyword import TOKEN_OPTIONS, keyword_hits, open_keyword_
 from scripts.sources.registry import REGISTRY, public_publishers
 
 CHECKS = ("passage_count", "existing_passages", "sanity_searches", "excluded_publishers")
-# A small fixed list, one search per public publisher; the tests run it too. Kept beside this module, not under
+# A small fixed list, one search per public publisher that is searched; the tests run it too. Kept beside this module, not under
 # tests/, because the server's image holds no tests.
 SANITY_SEARCHES = Path(__file__).with_name("sanity_searches.json")
 

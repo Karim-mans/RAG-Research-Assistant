@@ -179,6 +179,7 @@ class PceFiguresTest(unittest.TestCase):
                               raw, retrieved_at=f"{day}T21:00:00+00:00")
             self.assertEqual(write_inflation(db, self.folder), [])
         us, = json.loads((self.folder / "inflation.json").read_text())["parts"]
+        self.us = us
         return us["pce"]
 
     def test_fourth_quarter_rates_compare_the_october_to_december_average_with_a_year_earlier(self):
@@ -195,6 +196,27 @@ class PceFiguresTest(unittest.TestCase):
         self.assertEqual((years["2026"]["value"], years["2026"]["missing"]),
                          (None, "the site holds no figure for November 2026"))
         self.assertEqual(list(years), ["2024", "2025", "2026"])
+
+    def test_pce_without_food_and_energy_has_its_own_block_with_fourth_quarter_rates(self):
+        self.pce(("2026-12-21", REPLY))
+        core = self.us["pce_core"]
+        self.assertEqual({k: core[k] for k in ("series_id", "unit", "url")}, {
+            "series_id": "DPCCRG", "unit": "%", "url": "https://www.bea.gov/data/personal-consumption-expenditures-price-index"})
+        years = {year["year"]: year for year in core["years"]}
+        # Worked by hand from the fixture's DPCCRG rows:
+        # Q4 2023: (120.321 + 120.525 + 120.694) / 3 = 120.513333
+        # Q4 2024: (123.816 + 123.989 + 124.198) / 3 = 124.001
+        # Q4 2025: (127.165 + 127.363 + 127.765) / 3 = 127.431
+        self.assertAlmostEqual(years["2024"]["value"], 2.8940090, places=6)  # 124.001 / 120.513333, shown as 2.9%
+        self.assertAlmostEqual(years["2025"]["value"], 2.7661067, places=6)  # 127.431 / 124.001, shown as 2.8%
+        self.assertEqual((years["2026"]["value"], years["2026"]["missing"]),
+                         (None, "the site holds no figure for November 2026"))
+        months = {m["period"]: m for m in core["values"]}
+        # October 2026, 131.312, against October 2025, 127.165.
+        self.assertAlmostEqual(months["2026-10"]["value"], 3.2611174, places=6)
+        self.assertEqual(months["2026-10"]["index"], {"value": 131.312, "seen_on": "2026-12-21"})
+        # The all-items block is unchanged beside it.
+        self.assertEqual(self.us["pce"]["series_id"], "DPCERG")
 
     def test_a_month_missing_from_the_fourth_quarter_leaves_the_years_rate_missing(self):
         years = {y["year"]: y for y in self.pce(("2026-12-21", without(REPLY, "DPCERG", "2024M11")))["years"]}

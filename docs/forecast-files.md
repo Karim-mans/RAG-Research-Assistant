@@ -93,7 +93,7 @@ The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`
 
 ## Permissions and the off switch
 
-`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `RWTC`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it. The Inflation page's five series, `D7G7` (ONS), `HMT_CPI_Q4` (HM Treasury), `CUUR0000SA0` (BLS), `CICPIUS` (EIA) and `DPCERG` (BEA, whose credit carries the notice BEA's terms require), each take only their own block out of `inflation.json`; `CICPIUS` is one of EIA's, so with it off the report text is withheld too.
+`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `RWTC`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it. The Inflation page's six series, `D7G7` (ONS), `HMT_CPI_Q4` (HM Treasury), `CUUR0000SA0` (BLS), `CICPIUS` (EIA), `DPCERG` and `DPCCRG` (BEA, whose credits carry the notice BEA's terms require), each take only their own block out of `inflation.json`; `CICPIUS` is one of EIA's, so with it off the report text is withheld too.
 
 ```bash
 uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
@@ -156,7 +156,7 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 
 The nightly run writes `inflation.json` beside the Explorer's files (`scripts/economy/inflation.py`), whatever becomes of those. A country whose part cannot be built keeps the part being served, the other is rebuilt, and the run is partial. A served file that cannot be read counts as none. A country without figures has no part and does not hold up the other; with neither there is no file, and the page stays out of the navigation. It is a file of its own because `index.json` refuses fields it does not know.
 
-`{"format": "inflation/1", "parts": [...]}` has one part per country. `uk` has `figures` and `forecasts`, `us` has `figures`, `outlook` and `pce`. Any block is null when the archive lacks it or it may not be shown; `series.json` tells which. Publishing passes on only these fields.
+`{"format": "inflation/1", "parts": [...]}` has one part per country. `uk` has `figures` and `forecasts`, `us` has `figures`, `outlook`, `pce` and `pce_core`. Any block is null when the archive lacks it or it may not be shown; `series.json` tells which. Publishing passes on only these fields.
 
 | Field | Meaning |
 |---|---|
@@ -171,6 +171,7 @@ The US sources publish a price index, so the yearly rates are worked out when th
 | `outlook` | EIA's newest edition holding the index, with the release and link of the workbook its values were read from: `series_id`, `unit`, `edition`, `released_on`, `file_name`, `sheet`, `url` and `values` `{period, value, kind, index, year_before, missing}`. `index` and `year_before` are the two values the rate is worked out from, each `{value, cell}` or null. `kind` is that of the month's own index: `history`, `forecast`, `estimate` (EIA's, for a month already over when the outlook came out) or null for no figure. |
 
 | `pce` | PCE prices from BEA (`DPCERG`, seasonally adjusted), the measure of the Fed's inflation projections, from every saved copy of BEA's Table 2.8.4: `series_id`, `unit`, `url`, `values` `{period, value, missing, index, first}` and `years` `{year, value, seen_on, missing, first}`. `index` is the latest index held and `first` the first, each `{value, seen_on}` with the day the site first saw it; `first` is null when the two are the same. A year's `value` is its fourth quarter on the fourth quarter before: the average index of October to December against the same average a year earlier. Rates use the latest figures; a year's `first` is the rate the earliest copy able to work it out gave. |
+| `pce_core` | PCE prices excluding food and energy (`DPCCRG`), from the same copies and in the same shape as `pce`. The page draws it in a chart of its own under the all-items one: the chart draws one line per edition with no legend for two measures, and each series is switched off alone. |
 
 `missing` is null for a month with a rate, and otherwise says why there is none (`value` is then null). The consumer price rates for October 2025 and October 2026 are always missing, even in an edition with an estimate for October 2025. BEA published October 2025, so the PCE rates have it.
 
@@ -180,7 +181,7 @@ The Treasury's forecasts are averages and ranges of independent ones. They come 
 
 ## Fixtures
 
-`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, WTI moving as Brent does but by less, no passages yet for April's oil prices, renewable generation missing from February's workbook, daily and weekly values from January 2025 into April 2026, one Table 2 figure, UK inflation with collected forecasts, US consumer prices from both sources, and US PCE prices from two copies of BEA's real table, the second revising January 2026. The other values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
+`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, WTI moving as Brent does but by less, no passages yet for April's oil prices, renewable generation missing from February's workbook, daily and weekly values from January 2025 into April 2026, one Table 2 figure, UK inflation with collected forecasts, US consumer prices from both sources, and US PCE prices, all items and excluding food and energy, from two copies of BEA's real table, the second revising January 2026 of each. The other values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
 
 ## Latest changes number cards
 

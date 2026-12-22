@@ -23,6 +23,7 @@ US_CPI = "CUUR0000SA0"  # not seasonally adjusted, the index the official yearly
 US_CPI_PAGE = f"https://data.bls.gov/timeseries/{US_CPI}"
 US_OUTLOOK = "CICPIUS"
 US_PCE = "DPCERG"  # PCE, seasonally adjusted: the measure of the Federal Reserve's inflation projections
+US_PCE_CORE = "DPCCRG"  # PCE excluding food and energy, from the same table
 US_PCE_PAGE = "https://www.bea.gov/data/personal-consumption-expenditures-price-index"
 
 
@@ -51,8 +52,10 @@ def uk_part(db):
 
 
 def us_part(db):
-    figures, outlook, pce = us_figures(db), us_outlook(db), us_pce(db)
-    return {"country": "us", "figures": figures, "outlook": outlook, "pce": pce} if figures or outlook or pce else None
+    figures, outlook, pce, pce_core = us_figures(db), us_outlook(db), us_pce(db), us_pce(db, US_PCE_CORE)
+    if not (figures or outlook or pce or pce_core):
+        return None
+    return {"country": "us", "figures": figures, "outlook": outlook, "pce": pce, "pce_core": pce_core}
 
 
 def uk_figures(db):
@@ -136,12 +139,12 @@ def us_outlook(db):
             "sheet": rows[0][4], "values": values}
 
 
-def us_pce(db):
-    """PCE inflation from the saved copies of BEA's table, each month's and each year's fourth quarter on the fourth
+def us_pce(db, series=US_PCE):
+    """PCE inflation (or, with US_PCE_CORE, PCE excluding food and energy) from the saved copies of BEA's table, each month's and each year's fourth quarter on the fourth
     quarter before. A copy is saved only when a figure changed, on the day it was first seen, so a month's first and
     latest index come from reading the copies in order. Rates use the latest index; a year's first rate is the one the
     earliest copy able to work it out gave. Nothing here says what was known before the first copy."""
-    copies = [(retrieved_at[:10], bea.parse(raw)[US_PCE]) for raw, retrieved_at in db.execute(
+    copies = [(retrieved_at[:10], bea.parse(raw)[series]) for raw, retrieved_at in db.execute(
         "SELECT raw_html, retrieved_at FROM snapshots WHERE document_json ->> '$.source' = 'bea' "
         "AND document_json ->> '$.title' = ? ORDER BY id", (bea.TABLE,))]
     if not copies:
@@ -164,7 +167,7 @@ def us_pce(db):
         years.append({"year": str(year), "value": latest and latest["value"], "seen_on": latest and latest["seen_on"],
                       "first": first if first != latest else None,
                       "missing": lacking and f"the site holds no figure for {month_name(lacking)}"})
-    return {"series_id": US_PCE, "unit": "%", "url": US_PCE_PAGE, "values": values, "years": years}
+    return {"series_id": series, "unit": "%", "url": US_PCE_PAGE, "values": values, "years": years}
 
 
 def first_and_latest(copies):

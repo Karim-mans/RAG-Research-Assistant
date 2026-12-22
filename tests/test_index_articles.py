@@ -100,6 +100,34 @@ class PassageTests(unittest.TestCase):
                 self.assertEqual(export.export_corpus(archive, corpus, self.encoding), 1)
             self.assertEqual(output.getvalue(), "")
 
+    def test_beas_saved_table_is_never_exported_and_the_other_sources_passages_are_unchanged(self):
+        from pathlib import Path
+
+        from scripts.economy.inflation import us_pce
+        from scripts.ingestion.evidence import prepare_files
+        from scripts.ingestion.storage import store_asset
+
+        reply = (Path(__file__).parent / "fixtures" / "collectors" / "bea" / "T20804_M_2023-2026.json").read_bytes()
+        html = b"""<div class="tie-article"><span class="date">January 2, 2025</span>
+                   <h1>Storage report</h1><p>Inventories reached 400 Bcf.</p></div>"""
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(Path(tmp) / "archive.sqlite3")) as db:
+            db.row_factory = sqlite3.Row
+            prepare_database(db)
+            store_article(db, eia.parse_article(html, f"{eia.ARTICLE}?id=42", date(2025, 1, 2)), html)
+            store_asset(db, Path(tmp), "bls", "index_series", "https://api.bls.gov/CUUR0000SA0", b'{"Results": {}}',
+                        Path("bls"), "CUUR0000SA0.json", {"series_id": "CUUR0000SA0"})
+            prepare_files(db, Path(tmp))
+            before = [(p.id, p.text, p.metadata) for p in export.passages(db, self.encoding)]
+            # The collector's own call (bea.collect), turned into a snapshot as every downloaded file is.
+            store_asset(db, Path(tmp), "bea", "index_series", "https://apps.bea.gov/api/data?TableName=T20804",
+                        reply, Path("research_sources/bea"), "T20804.json", {"series_id": "T20804"})
+            self.assertEqual(prepare_files(db, Path(tmp)), 1)
+            after = [(p.id, p.text, p.metadata) for p in export.passages(db, self.encoding)]
+            # The Inflation page still reads BEA's figures from the snapshot.
+            self.assertEqual(us_pce(db)["series_id"], "DPCERG")
+        self.assertEqual({meta["source_id"] for _, _, meta in before}, {"eia_news", "bls"})
+        self.assertEqual(after, before)
+
     def test_chroma_preserves_citations_and_embeds_only_missing_records(self):
         url = f"{eia.ARTICLE}?id=42"
         html = b"""<div class="tie-article"><span class="date">January 2, 2025</span>

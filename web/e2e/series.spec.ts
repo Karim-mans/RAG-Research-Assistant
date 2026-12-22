@@ -17,6 +17,7 @@ test.afterEach(async ({ request }) => {
   await site(request, "series/on/CICPIUS");
   await site(request, "series/on/CUUR0000SA0");
   await site(request, "series/on/DPCERG");
+  await site(request, "series/on/DPCCRG");
 });
 
 test("an open page drops a series taken off the site once the visitor comes back, and shows it again after", async ({ page, request }) => {
@@ -144,20 +145,28 @@ test("the US part has its own chart, opens on its cells, and each of its two sou
   expect(problems).toEqual([]);
 });
 
-test("PCE inflation has its own chart and table, and taking it off removes both and leaves consumer prices", async ({ page, request }) => {
+test("each PCE measure has its own chart and table, and taking one off removes both and leaves the rest", async ({ page, request }) => {
   await page.goto("/inflation");
   const us = page.getByRole("region", { name: "United States" });
-  const pceChart = us.getByRole("group", { name: /US PCE inflation/ });
-  const pceTable = us.getByRole("table", { name: /Rise in PCE prices in the fourth quarter/ });
-  await expect(pceChart).toBeVisible();
-  await expect(pceTable).toBeVisible();
-  await expect(us.getByText(/not endorsed or certified by BEA/)).toBeVisible();
+  const pceChart = us.getByRole("group", { name: /^US PCE inflation, / });
+  const pceTable = us.getByRole("table", { name: /^Rise in PCE prices in the fourth quarter/ });
+  const coreChart = us.getByRole("group", { name: /^US PCE inflation excluding food and energy, / });
+  const coreTable = us.getByRole("table", { name: /^Rise in PCE prices excluding food and energy in the fourth quarter/ });
+  for (const shown of [pceChart, pceTable, coreChart, coreTable]) await expect(shown).toBeVisible();
+  await expect(us.getByText(/not endorsed or certified by BEA/).first()).toBeVisible();
   await site(request, "series/off/DPCERG");
   await page.reload();
   await expect(us.getByText(/US PCE inflation is not shown on this site at present/)).toBeVisible();
   await expect(pceChart).toHaveCount(0);
   await expect(pceTable).toHaveCount(0);
+  await expect(coreChart).toBeVisible();
   await expect(us.getByRole("group", { name: /April 2026 edition/ })).toBeVisible();
+  await site(request, "series/off/DPCCRG");
+  await page.reload();
+  await expect(us.getByText(/US PCE inflation excluding food and energy is not shown on this site at present/)).toBeVisible();
+  await expect(coreChart).toHaveCount(0);
+  await expect(coreTable).toHaveCount(0);
+  await expect(us.getByText(/not endorsed or certified by BEA/)).toHaveCount(0);
 });
 
 test("an open Gas page drops the daily prices taken off the site, in every publication, and keeps its monthly chart", async ({ page, request }) => {

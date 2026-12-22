@@ -15,6 +15,10 @@ const NOTICES = [
     id: "DPCERG", label: "US PCE inflation", shown: true,
     credit: "Source: BEA, values through February 2026. This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
   },
+  {
+    id: "DPCCRG", label: "US PCE inflation excluding food and energy", shown: true,
+    credit: "Source: BEA, excluding food and energy, values through February 2026. This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
+  },
 ];
 const BEA_NOTICE = "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.";
 
@@ -233,7 +237,7 @@ test("PCE inflation has a chart of its own, apart from consumer prices, saying w
 
 test("each year's fourth quarter on the fourth quarter before is given with the day it was first held", async () => {
   const us = await openUs();
-  const table = within(us).getByRole("table", { name: /fourth quarter.*Fed’s projections/ });
+  const table = within(us).getByRole("table", { name: /^Rise in PCE prices in the fourth quarter.*Fed’s projections/ });
   expect(within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
     ["Year", "Latest", "First held by this site"],
     ["October to December 2024", "2.5% (held since 27 February 2026)", "the same"],
@@ -244,7 +248,7 @@ test("each year's fourth quarter on the fourth quarter before is given with the 
 
 test("a month BEA revised shows the figure first held beside the latest, each with its day", async () => {
   const us = await openUs();
-  const table = within(us).getByRole("table", { name: /first held and the latest/, hidden: true });
+  const table = within(us).getByRole("table", { name: /^PCE price index \(2017 = 100\): the figure first held and the latest/, hidden: true });
   expect(within(table).getAllByRole("row", { hidden: true }).map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
     ["Month", "First held", "Latest"],
     ["January 2026", "126.3 (held since 27 February 2026)", "128.845 (held since 27 March 2026)"],
@@ -254,9 +258,9 @@ test("a month BEA revised shows the figure first held beside the latest, each wi
 test("BEA's notice stands right under the PCE chart", async () => {
   const us = await openUs();
   expect(us).toHaveTextContent(`Source: BEA, values through February 2026. ${BEA_NOTICE} BEA’s PCE price index`);
-  const chart = within(us).getByRole("group", { name: /US PCE inflation/ });
-  const notice = within(us).getByText((_, element) => element?.className === "credit" && element.textContent!.includes(BEA_NOTICE));
-  const table = within(us).getByRole("table", { name: /Fed’s projections/ });
+  const chart = within(us).getByRole("group", { name: /^US PCE inflation, / });
+  const notice = within(us).getAllByText((_, element) => element?.className === "credit" && element.textContent!.includes(BEA_NOTICE))[0];
+  const table = within(us).getByRole("table", { name: /^Rise in PCE prices in the fourth quarter/ });
   expect(chart.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
@@ -266,14 +270,45 @@ test("BEA's notice stays when no credit is given", async () => {
   expect(await screen.findByRole("region", { name: "United States" })).toHaveTextContent(`${BEA_NOTICE} BEA’s PCE price index`);
 });
 
+test("PCE without food and energy has a chart of its own under the all-items one, with its own fourth-quarter rates", async () => {
+  const us = await openUs();
+  const all = within(us).getByRole("group", { name: "US PCE inflation, yearly change in US PCE prices, per cent" });
+  const core = within(us).getByRole("group", {
+    name: "US PCE inflation excluding food and energy, yearly change in US PCE prices excluding food and energy, per cent",
+  });
+  expect(all.compareDocumentPosition(core) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(core).getByRole("button", { name: "February 2026: 3.0%, history" })).toBeInTheDocument();
+  expect(us).toHaveTextContent("PCE prices excluding food and energy rose 3.0% in the year to February 2026.");
+  expect(us).toHaveTextContent(`Source: BEA, excluding food and energy, values through February 2026. ${BEA_NOTICE}`);
+  const table = within(us).getByRole("table", { name: /^Rise in PCE prices excluding food and energy in the fourth quarter/ });
+  expect(within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Year", "Latest", "First held by this site"],
+    ["October to December 2024", "2.9% (held since 27 February 2026)", "the same"],
+    ["October to December 2025", "2.8% (held since 27 February 2026)", "the same"],
+    ["October to December 2026", "none: the site holds no figure for October 2026", "the same"],
+  ]);
+  const revised = within(us).getByRole("table", { name: /^PCE price index excluding food and energy/, hidden: true });
+  expect(within(revised).getAllByRole("row", { hidden: true })[1]).toHaveTextContent(
+    "January 2026128.1 (held since 27 February 2026)128.27 (held since 27 March 2026)");
+});
+
+test("each PCE measure is taken off alone", async () => {
+  const us = await openUs({ pce_core: null }, ["DPCCRG"]);
+  expect(within(us).getByRole("status")).toHaveTextContent("US PCE inflation excluding food and energy is not shown on this site at present.");
+  expect(within(us).queryByRole("group", { name: /excluding food and energy/ })).toBeNull();
+  expect(within(us).getByRole("group", { name: /^US PCE inflation, / })).toBeInTheDocument();
+});
+
 test("PCE taken off the site is named, and consumer prices stay", async () => {
-  const us = await openUs({ pce: null }, ["DPCERG"]);
-  expect(within(us).getByRole("status")).toHaveTextContent("US PCE inflation is not shown on this site at present.");
+  const us = await openUs({ pce: null, pce_core: null }, ["DPCERG", "DPCCRG"]);
+  expect(within(us).getAllByRole("status")[0]).toHaveTextContent("US PCE inflation is not shown on this site at present.");
   expect(within(us).queryByRole("group", { name: /PCE/ })).toBeNull();
   expect(within(us).getByRole("group", { name: /US consumer prices/ })).toBeInTheDocument();
   expect(us).not.toHaveTextContent(BEA_NOTICE);
 });
 
 test("before PCE is collected the page says so", async () => {
-  expect(await openUs({ pce: null })).toHaveTextContent("The PCE figures have not been collected yet.");
+  const us = await openUs({ pce: null, pce_core: null });
+  expect(us).toHaveTextContent("The PCE figures have not been collected yet.");
+  expect(us).toHaveTextContent("The PCE figures excluding food and energy have not been collected yet.");
 });
