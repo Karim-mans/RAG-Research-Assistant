@@ -1,6 +1,7 @@
 """Picking: one model call chooses what tonight's briefing is about, and code decides which of its picks stand.
 
-The model is given the night's list and nothing else of it: its documents (publisher, title, date, class and summary),
+The model is given the night's list and nothing else of it: its documents (publisher, title, date, class and summary;
+an outlet's also with its kind, opening words and the official document it reports on, outlets.py),
 its figures (each as the text a checked figure states) and its outlook changes. Never `left_out`, which names
 documents and values that were withheld or switched off. Each entry is screened first (screening.py).
 
@@ -13,31 +14,38 @@ Code then keeps a pick only if:
 
 Two picks about the same development are merged: a pick that shares any entry with one already kept is folded into
 that one, which keeps its own question and gains what the later pick named. Sharing counts an outlook change's own
-figures and the two values a move is worked out from, so "the storage draw" and "this week's storage value" are one
-development. At most MAX_PICKS are kept, in the model's order; the rest are rejected.
+figures, the two values a move is worked out from and the official document an outlet reports on, so "the storage draw"
+and "this week's storage value" are one development. Sharing only a roundup does not count: it holds many stories. At most MAX_PICKS are kept, in the model's order; the rest are rejected.
 """
 
 from hashlib import sha256
 
 from scripts.rag_assistant.research_agent.utils.figures import from_saved
 
+from .outlets import ROUNDUP
 from .screening import AS_DATA, answered_list, for_model, model_input
 
 MAX_PICKS = 5
 # The most the picking call may write; a real model is called with it, and the briefing's cap plans with it (money.py).
 MAX_OUTPUT_TOKENS = 2000
 LIST_FIELDS = ("id", "publisher", "title", "published_on", "class")
+OUTLET_FIELDS = ("reporting", "opening", "reports_on")  # only an outlet's document has them
 CHANGE_FIELDS = ("id", "series_id", "year", "from_edition", "to_edition", "released_on", "headline", "figures")
 NOT_FIGURE_FIELDS = ("id", "type", "new", "replaces")
 
-INSTRUCTIONS = f"""You choose what tonight's energy briefing is about. The input JSON lists what official publishers
-released since the last briefing: documents (publisher, title, date and a summary when there is one), figures (values
+INSTRUCTIONS = f"""You choose what tonight's energy briefing is about. The input JSON lists what was released since the
+last briefing: documents (publisher, title, date and a summary when there is one), figures (values
 read from the publishers' data, and changes worked out by code from them) and changes to the latest outlook.
 
 Pick the developments that matter most to someone following energy markets, at most {MAX_PICKS}; fewer on a day with
 less to say, and none if nothing matters. For each, give a short name, the ids of the entries it rests on (only ids
 from the input, at least one of them new) and one research question that a research assistant searching official
 publications will answer about it. One development per pick: put everything about one development in the same pick.
+
+A document with "reporting" is a news outlet's: "original" is its own report, "roundup" a digest of several stories
+other outlets reported. Prefer an official release of the same development, and put both in one pick. When a pick
+rests on an outlet, name the one story the question is about, and ask both what the outlet reported and what the
+official source says, above all for any number. Two stories of one roundup are two picks.
 
 Answer with JSON only: {{"picks": [{{"development": "...", "rests_on": ["id", ...], "question": "..."}}]}}.
 {AS_DATA}"""
@@ -54,7 +62,7 @@ def offered_entries(listing, summaries):
     """What the model may see of the list, each part apart: documents, figures and outlook changes."""
     documents = []
     for entry in listing["documents"]:
-        shown = {key: entry.get(key) for key in LIST_FIELDS}
+        shown = {key: entry.get(key) for key in LIST_FIELDS} | {key: entry[key] for key in OUTLET_FIELDS if key in entry}
         if summary := summaries.get(entry["snapshot_id"]):
             shown["summary"] = summary
         documents.append(shown)
@@ -78,9 +86,11 @@ def model_list(listing, summaries):
 
 
 def links(listing):
-    """{id: ids it brings with it}: an outlook change its figures, a move the two values it comes from."""
+    """{id: ids it brings with it}: an outlook change its figures, a move the two values it comes from, an outlet's
+    report the official document it is about."""
     linked = {entry["id"]: set(entry.get("figures") or ()) for entry in listing["outlook_changes"]}
     linked |= {entry["id"]: set(entry.get("inputs") or ()) for entry in listing["figures"]}
+    linked |= {entry["id"]: {entry["reports_on"]} for entry in listing["documents"] if entry.get("reports_on")}
     return linked
 
 
@@ -110,6 +120,7 @@ def checked_picks(answer, payload, listing):
     new = {entry["id"] for entry in payload["documents"] + payload["outlook_changes"]}
     new |= {entry["id"] for entry in payload["figures"] if entry["new"]}
     linked = links(listing)
+    roundups = {entry["id"] for entry in listing["documents"] if entry.get("reporting") == ROUNDUP}
     accepted, rejected, merged = [], [], []
     for number, pick in enumerate(answer, 1):
         pick_id = f"pick-{number}"
@@ -117,7 +128,7 @@ def checked_picks(answer, payload, listing):
             rejected.append({"id": pick_id, "answer": pick, "reason": reason})
             continue
         named = list(dict.fromkeys(pick["rests_on"]))
-        reached = reach(named, linked)
+        reached = reach(named, linked) - roundups
         same = next((kept for kept in accepted if reach(kept["rests_on"], linked) & reached), None)
         if same:
             shared = sorted(reach(same["rests_on"], linked) & reached)

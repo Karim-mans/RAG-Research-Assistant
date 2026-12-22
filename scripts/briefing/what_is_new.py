@@ -2,8 +2,9 @@
 
 The list holds, since the last briefing's cutoff:
 
-    documents        newly published or revised documents of official publishers, classed as the news list classes
-                     them (scripts/daily/news.py); a document collected late is left out
+    documents        newly published or revised documents of official publishers and of the outlets a briefing may
+                     draw on (outlets.py), classed as the news list classes them (scripts/daily/news.py); a document
+                     collected late is left out, and so is an outlet's report of a release an earlier night listed
     figures          new daily and weekly values from EIA's data API, as checked figures with their day, unit, version
                      and request, and the moves code works out from them (a day's and a week's)
     outlook_changes  the Latest changes cards of an outlook edition the last briefing did not have, each with the two
@@ -14,7 +15,7 @@ never shown, so what it listed is listed again. With no briefing yet, the list s
 news list does; with no good night either, nothing can be new.
 
 A switched-off series (scripts/sources/permissions.py) is never on the list: its figures are left out, and so is all of
-EIA's text while any of EIA's series may not be quoted or given to a model. Only the archive's official publishers,
+EIA's text while any of EIA's series may not be quoted or given to a model. Only those publishers' documents,
 EIA's data API and the outlook's own tables are read, so outlet headlines (scripts/headlines) and news-attention
 figures (scripts/news_attention) cannot reach the list.
 
@@ -37,8 +38,10 @@ from scripts.forecasts.series import SERIES
 from scripts.ingestion.collectors.eia_api import FEEDS, LOOKBACK
 from scripts.rag_assistant.research_agent.utils.figures import ComputedFigure, ObservedFigure
 from scripts.sources.cpi import is_superseded
-from scripts.sources.registry import official_publishers, public_publishers, sources
+from scripts.sources.registry import briefing_outlets, briefing_publishers, public_publishers, sources
 from scripts.sources.steo import readable_title
+
+from . import outlets
 
 FORMAT = "briefing-night/1"
 VERSIONS = """SELECT observed_on, value, request, first_seen FROM observation_versions
@@ -68,13 +71,13 @@ def refused(perms, series_id):
 # Documents
 
 
-def document_rule(row, shown, allowed, official, withheld):
+def document_rule(row, shown, allowed, eligible, withheld):
     """The rule that leaves a document's newest copy out before its text is read, or None."""
     source = row["source"]
-    if source not in official:
-        return "not_official"
     if source not in allowed:
         return "not_public"
+    if source not in eligible:
+        return "not_eligible"
     if is_superseded(source, row["url"]):
         return "superseded"
     if row["id"] not in shown:
@@ -90,8 +93,7 @@ def documents(db, shown, served, nights, since, day, registry, withheld):
     """(listed, left out) among the documents whose newest copy arrived since `since`."""
     db.row_factory = sqlite3.Row
     names = {entry["id"]: entry["publisher"] for entry in sources(registry)}
-    official = official_publishers(registry)
-    allowed = public_publishers(registry) & official
+    allowed, eligible, journalism = public_publishers(registry), briefing_publishers(registry), briefing_outlets(registry)
 
     def arrived(copy):
         return news.held_since(copy) > since or news.is_tonights(copy, nights, served)
@@ -107,7 +109,7 @@ def documents(db, shown, served, nights, since, day, registry, withheld):
         item = {"id": f"snapshot-{latest['id']}", "kind": "document", "snapshot_id": latest["id"], "source_id": source,
                 "publisher": names.get(source, source),
                 "title": readable_title(source, latest["title"]) if latest["title"] else None, "url": latest["url"]}
-        rule = document_rule(latest, shown, allowed, official, withheld)
+        rule = document_rule(latest, shown, allowed, eligible, withheld)
         if rule is None:
             item["published_on"] = published = news.newest_date(db, copies)
             changed = news.last_change(copies, lambda copy: news.words(news.saved(db, copy)))
@@ -126,8 +128,35 @@ def documents(db, shown, served, nights, since, day, registry, withheld):
             left.append({**item, "rule": rule})
         else:
             listed.append(item)
+    listed, repeated = with_outlets(db, listed, groups, journalism, eligible - journalism)
     listed.sort(key=lambda item: (item["published_on"], item["id"]), reverse=True)
-    return listed, left
+    return listed, left + repeated
+
+
+def with_outlets(db, listed, groups, journalism, official):
+    """(listed, left out) once each outlet's document says what kind it is, how it opens and which listed official
+    document it reports on. A report of a release that an earlier night had is left out: that release was the news."""
+    tonight = {item["id"]: item for item in listed if item["source_id"] in official}
+    releases = [{"id": f"snapshot-{copies[-1]['id']}", "url": copies[-1]["url"],
+                 "title": readable_title(source, copies[-1]["title"] or ""), "published_on": copies[-1]["published_on"]}
+                for (source, _), copies in groups.items() if source in official]
+    kept, repeated = [], []
+    for item in listed:
+        if item["source_id"] not in journalism:
+            kept.append(item)
+            continue
+        doc, kind = news.saved(db, {"id": item["snapshot_id"]}), outlets.reporting(item["source_id"], item["url"])
+        item |= {"reporting": kind, "opening": outlets.opening(doc, kind)}
+        release = None
+        if kind == outlets.ORIGINAL:
+            release = outlets.official_match(item["title"], doc.get("links"), item["published_on"], releases)
+        if release and release["id"] not in tonight:
+            repeated.append({**item, "rule": "official_release_listed_before"})
+            continue
+        if release:
+            item["reports_on"] = release["id"]
+        kept.append(item)
+    return kept, repeated
 
 
 # Daily and weekly values

@@ -18,10 +18,16 @@ repair before an item is dropped).
 
 from hashlib import sha256
 
+from .outlets import claim_origin
 from .screening import AS_DATA, answered_list, for_model, model_input
 
 INSTRUCTIONS = f"""You write tonight's energy briefing. The input JSON gives developments, each with claims (statements
 already checked against quoted sources) and figures (values read from the publishers' data, or worked out by code).
+
+A claim with "reported_by" rests on that news outlet and on no official source. A sentence that rests only on such
+claims names the outlet ("Clean Energy Wire reported that ..."); if the claims' "reporting" is "roundup", the outlet is
+passing on what others reported, and the sentence says so ("... according to a Clean Energy Wire roundup"). Take a
+number from a claim without "reported_by", or from a figure, whenever one states it. Never call an outlet official.
 
 Write one short item per development: what is new and why it matters, in plain words, in two or three sentences.
 Use only the claims and figures given for that development. Each sentence names the ids of the claims and figures it
@@ -38,13 +44,15 @@ MAX_OUTPUT_TOKENS = 3000
 PROMPT_VERSION = sha256(INSTRUCTIONS.encode()).hexdigest()[:16]
 
 
-def writer_input(picks, research, figure_texts):
-    """(what the writer receives, ids screened out): for each counted pick, its claims and its figures."""
+def writer_input(picks, research, figure_texts, origins=None):
+    """(what the writer receives, ids screened out): for each counted pick, its claims and its figures. `origins` are
+    the outlets behind quoted documents (outlets.origins); a claim only they support says so."""
     developments, screened_out = [], []
     for pick in picks:
         found = research[pick["id"]]
         claims = [{"id": claim["id"], "statement": claim["statement"],
-                   "sources": [{"title": c["title"], "date": c["date"]} for c in claim["citations"]]}
+                   "sources": [{"title": c["title"], "date": c["date"]} for c in claim["citations"]],
+                   **claim_origin(claim, origins or {})}
                   for claim in found["claims"]]
         figures = [{"id": each, "text": figure_texts[each]} for each in found["figures"].values()]
         kept = []
@@ -100,10 +108,10 @@ def answered_items(raw):
     return answered_list(raw, "items", "writing")
 
 
-def write(picks, research, figure_texts, model):
+def write(picks, research, figure_texts, model, origins=None):
     """Ask the model once and return the writing record: what it received, its raw answer, each sentence kept with
     the ids it names, and what was rejected and why."""
-    payload, screened_out = writer_input(picks, research, figure_texts)
+    payload, screened_out = writer_input(picks, research, figure_texts, origins)
     raw = model(INSTRUCTIONS, model_input(payload))
     answer = answered_items(raw)
     items, rejected = checked_items(answer, payload)

@@ -1,0 +1,177 @@
+"""Journalism in the briefing (scripts/briefing/outlets.py): an outlet is named, a roundup is called one, a number comes
+from the official source when it states it, and a story told by both is one item."""
+
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+
+from scripts.briefing import outlets, picking, published
+from scripts.briefing.checking import code_problems, support_text
+from scripts.briefing.night import item_labels
+from scripts.briefing.writing import writer_input
+from scripts.ingestion.storage import prepare_database
+
+WIRE = "Clean Energy Wire"
+SITE = "https://www.cleanenergywire.org/news/"
+
+
+def said(statement, **origin):
+    return {"id": "claim", "statement": statement, **origin}
+
+
+def reported(statement, kind="original"):
+    return said(statement, reported_by=WIRE, reporting=kind)
+
+
+class SentenceRules(unittest.TestCase):
+    def test_a_sentence_on_an_outlet_alone_names_it(self):
+        given = {"c1": reported("Grid fees will fall by 6%.")}
+        self.assertEqual(outlets.problems("Grid fees will fall by 6%.", ["c1"], given),
+                         [f"it rests on {WIRE}'s reporting and does not name it"])
+        named = f"{WIRE} reported that grid fees will fall by 6%."
+        self.assertEqual(outlets.problems(named, ["c1"], given), [])
+        self.assertEqual(code_problems(named, support_text(["c1"], given)), [])  # the name itself is supported
+
+    def test_a_roundup_is_called_one_unless_the_outlets_own_report_supports_it_too(self):
+        given = {"c1": reported("Storage is at 7%.", "roundup"), "c2": reported("Storage is at 7%.")}
+        text = f"{WIRE} said storage is at 7%."
+        self.assertEqual(outlets.problems(text, ["c1"], given),
+                         ["it rests on a roundup of other outlets' reports and does not say so"])
+        self.assertEqual(outlets.problems(f"Storage is at 7%, according to a {WIRE} roundup.", ["c1"], given), [])
+        self.assertEqual(outlets.problems(text, ["c1", "c2"], given), [])
+
+    def test_a_number_the_official_source_states_is_taken_from_it(self):
+        given = {"c1": reported("Demand reached 759,180 MW."), "c2": said("Demand reached 759,180 MW on 29 July.")}
+        text = f"{WIRE} reported demand of 759,180 MW."
+        self.assertEqual(outlets.problems(text, ["c1"], given),
+                         ["the number 759180 is stated by the official source in c2, so rest it on that"])
+        self.assertEqual(outlets.problems("Demand reached 759,180 MW.", ["c2"], given), [])
+        self.assertEqual(outlets.problems("Demand reached 759,180 MW.", ["c1", "c2"], given), [])
+
+    def test_a_number_only_the_outlet_has_names_it_beside_an_official_claim(self):
+        given = {"c1": reported("The scheme costs 11.5 billion euros."), "c2": said("The scheme was approved.")}
+        self.assertEqual(outlets.problems("The approved scheme costs 11.5 billion euros.", ["c1", "c2"], given),
+                         [f"the number 11.5 comes from {WIRE} alone, which it does not name"])
+
+    def test_years_and_days_are_not_numbers_that_need_a_primary_source(self):
+        self.assertEqual(outlets.telling("On 9 October 2026 it fell 7% to 1,204 or 3.5, from 45."), {"7", "1204", "3.5", "45"})
+
+
+RELEASE = {"id": "snapshot-1", "url": "https://www.eia.gov/todayinenergy/detail.php?id=65864",
+           "title": "U.S. electricity peak demand set new records twice in July", "published_on": "2025-08-05"}
+
+
+class SameStory(unittest.TestCase):
+    def match(self, title, *links, published="2025-08-05"):
+        found = outlets.official_match(title, [{"label": "", "url": url} for url in links], published, [RELEASE])
+        return found and found["id"]
+
+    def test_a_report_matches_the_release_it_links_to_and_shares_words_with(self):
+        link = "https://eia.gov/todayinenergy/detail.php?id=65864&utm_source=x#chart"
+        self.assertEqual(self.match("US electricity demand hits record", link), "snapshot-1")
+        self.assertIsNone(self.match("German coalition agrees grid reform", link))  # a background link
+        self.assertIsNone(self.match("US electricity demand hits record"))  # like it, but neither linked nor nearly the same
+        self.assertIsNone(self.match("US electricity demand hits record", link, published="2025-08-20"))
+        self.assertIsNone(self.match("US electricity demand hits record", link, published="2025-08-04"))
+        self.assertIsNone(self.match("US electricity demand hits record", link.replace("65864", "65001")))
+
+    def test_nearly_the_same_title_matches_without_a_link(self):
+        self.assertEqual(self.match("US electricity peak demand sets new records twice in July"), "snapshot-1")
+
+    def listing(self):
+        wire = {"kind": "document", "class": "new", "publisher": WIRE, "published_on": "2025-08-05", "source_id": "clew"}
+        return {"documents": [
+            {**wire, "id": "snapshot-1", "publisher": "EIA", "source_id": "eia_news", "title": "Peak demand", "snapshot_id": 1},
+            {**wire, "id": "snapshot-2", "title": "Demand", "reporting": "original", "opening": "x", "reports_on": "snapshot-1",
+             "snapshot_id": 2},
+            {**wire, "id": "snapshot-3", "title": "In brief", "reporting": "roundup", "opening": "x", "snapshot_id": 3}],
+            "figures": [], "outlook_changes": []}
+
+    def picked(self, *chosen):
+        listing = self.listing()
+        payload, _ = picking.model_list(listing, {})
+        answer = [{"development": "d", "rests_on": ids, "question": "q"} for ids in chosen]
+        accepted, _, merged = picking.checked_picks(answer, payload, listing)
+        return [pick["rests_on"] for pick in accepted], len(merged)
+
+    def test_picks_of_a_release_and_of_its_report_are_one_and_two_stories_of_a_roundup_are_two(self):
+        self.assertEqual(self.picked(["snapshot-1"], ["snapshot-2"]), ([["snapshot-1", "snapshot-2"]], 1))
+        self.assertEqual(self.picked(["snapshot-3"], ["snapshot-3"]), ([["snapshot-3"], ["snapshot-3"]], 0))
+
+    def repeats(self, statement, *also, development="Demand record", entry="snapshot-3"):
+        by_id = {each["id"]: each for each in self.listing()["documents"]}
+        picks = [{"id": "pick-1", "development": development, "rests_on": [entry]},
+                 {"id": "pick-2", "development": "US demand sets a record", "rests_on": ["snapshot-1"]}]
+        claim = {"id": "claim-1-1", "statement": statement, "on_new": True,
+                 "citations": [{"entry": each} for each in (entry, *also)]}
+        research = {"pick-1": {"claims": [claim]},
+                    "pick-2": {"claims": [{"id": "claim-2-1", "statement": "Demand hit 759,180 MW, up 1.9%.",
+                                           "citations": [{"entry": "snapshot-1"}]}]}}
+        kept, dropped = outlets.repeats(picks, research, by_id)
+        return [pick["id"] for pick in kept], [each["pick"] for each in dropped]
+
+    def test_after_research_the_outlets_pick_gives_way_to_the_official_one_with_the_same_story(self):
+        self.assertEqual(self.repeats("Demand reached 759,180 MW, 1.9% more."), (["pick-2"], ["pick-1"]))
+        self.assertEqual(self.repeats("It was a record.", "snapshot-1"), (["pick-2"], ["pick-1"]))
+        self.assertEqual(self.repeats("Aid of 11.5 billion euros was approved.", development="French aid"),
+                         (["pick-1", "pick-2"], []))
+        # One number in common is chance unless the two are named alike.
+        self.assertEqual(self.repeats("Aid rose 1.9%.", development="French aid"), (["pick-1", "pick-2"], []))
+
+
+class Origins(unittest.TestCase):
+    def setUp(self):
+        self.archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "archive.sqlite3"
+        with closing(sqlite3.connect(self.archive)) as db, db:
+            prepare_database(db)
+            for id_, source, url in ((1, "eia_news", "https://www.eia.gov/x"), (2, "clew", SITE + "german-grid-fees"),
+                                     (3, "clew", SITE + "brief-9-october-26")):
+                doc = {"source": source, "title": f"T{id_}", "published_on": "2026-10-09",
+                       "metadata": {"byline": "Ada Writer" if source == "clew" else None}}
+                db.execute("INSERT INTO snapshots VALUES (?, ?, ?, ?, ?, ?)",
+                           (id_, url, "2026-10-09T10:00:00+00:00", f"h{id_}", json.dumps(doc), b""))
+
+    def test_a_claim_says_who_reported_it_only_when_no_official_source_supports_it(self):
+        found = outlets.origins(self.archive, {1, 2, 3})
+        self.assertEqual({key: each["reporting"] for key, each in found.items()},
+                         {"snapshot-2": "original", "snapshot-3": "roundup"})
+
+        def origin(*entries):
+            return outlets.claim_origin({"citations": [{"entry": each} for each in entries]}, found).get("reporting")
+        self.assertEqual([origin("snapshot-2"), origin("snapshot-3"), origin("snapshot-3", "snapshot-2")],
+                         ["original", "roundup", "original"])
+        self.assertEqual([origin("snapshot-1"), origin("snapshot-3", "snapshot-1"), origin("figure"), origin(None)], [None] * 4)
+
+    def test_the_writer_is_told_which_claims_are_an_outlets(self):
+        claims = [{"id": f"claim-1-{n}", "statement": "s", "citations": [{"title": "t", "date": "d", "entry": f"snapshot-{n}"}]}
+                  for n in (1, 2)]
+        payload, _ = writer_input([{"id": "pick-1", "development": "d"}], {"pick-1": {"claims": claims, "figures": {}}}, {},
+                                  outlets.origins(self.archive, {1, 2}))
+        official, outlet = payload["developments"][0]["claims"]
+        self.assertNotIn("reported_by", official)
+        self.assertEqual((outlet["reported_by"], outlet["reporting"]), (WIRE, "original"))
+
+    def test_a_published_copy_carries_what_the_licence_asks_for(self):
+        copies = published.document_copies(self.archive, {1, 3})
+        self.assertNotIn("licence", copies["snapshot-1"])
+        self.assertEqual({key: copies["snapshot-3"][key] for key in ("reporting", "byline", "licence", "licence_url")},
+                         {"reporting": "roundup", "byline": "Ada Writer", "licence": "CC BY 4.0",
+                          "licence_url": "https://creativecommons.org/licenses/by/4.0/"})
+
+    def test_a_roundup_item_is_labelled_from_the_words_quoted_from_it(self):
+        by_id = {"snapshot-3": {"id": "snapshot-3", "kind": "document", "source_id": "clew", "title": "In brief | 9 October",
+                                "reporting": "roundup"}}
+        claims = [{"citations": [{"entry": "snapshot-3", "quote": "EU gas storage was at a record low"}]}]
+        self.assertEqual(item_labels({"rests_on": ["snapshot-3"]}, by_id, {}, claims), {"topics": ["gas"], "region": "global"})
+
+    def test_the_kind_is_read_from_the_address(self):
+        for slug, kind in (("brief-5-august-25", "roundup"), ("brief-19-december-25", "roundup"),
+                           ("brief-history-german-coal", "original"), ("german-grid-fees", "original")):
+            self.assertEqual(outlets.reporting("clew", SITE + slug), kind, slug)
+
+
+if __name__ == "__main__":
+    unittest.main()

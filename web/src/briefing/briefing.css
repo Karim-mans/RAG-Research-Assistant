@@ -13,6 +13,7 @@
 .briefing-sources { margin: 0 0 8px; padding-left: 20px; font-size: 14px; }
 .briefing-sources li { margin: 4px 0 12px; }
 .briefing-sources .publisher, .briefing-sources .date { color: var(--soft); }
+.briefing-sources .outlet-credit { margin: 4px 0 0; color: var(--soft); }
 .briefing-sources a { color: var(--focus); }
 .briefing-sources blockquote { margin: 4px 0 0; padding-left: 12px; border-left: 3px solid var(--outcome); }
 /* The follow-up's button and box as the Research Assistant's page draws them (research.css), on every page with items. */
