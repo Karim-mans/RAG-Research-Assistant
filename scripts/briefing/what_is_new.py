@@ -57,6 +57,7 @@ def since_when(previous, nights):
 
 
 def briefing_failed(record):
+    """Whether a served night's briefing step ended with an error, after or before its list was saved."""
     return any(step.get("step") == "briefing" and step.get("error") for step in record.get("steps", []))
 
 

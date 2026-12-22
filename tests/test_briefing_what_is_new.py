@@ -115,16 +115,18 @@ class WhatIsNewTest(Nights):
         self.assertEqual(self.listed(self.night(15)), [])
 
     def test_a_briefing_that_failed_while_the_news_list_succeeded_leaves_its_stories_to_the_next_night(self):
-        self.night(13)
-
         def broken(listing):
             raise RuntimeError("picking failed")
 
+        briefed = self.night(13)
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
         failed = self.night(14, briefing_next=broken)
         self.assertEqual(failed["status"], "partial", failed["steps"])
         self.collectors.articles = []
-        self.assertEqual(self.listed(self.night(15)), [("Article 1", "new")])
+        record = self.night(15)
+        self.assertEqual(self.listed(record), [("Article 1", "new")])
+        # Figures and outlook changes count from the last briefing that did not fail, as the documents do.
+        self.assertEqual(self.saved(record)["since"], self.saved(briefed)["cutoff"])
 
     def test_a_quiet_night_ends_before_any_model_call_or_search(self):
         self.night(13)
