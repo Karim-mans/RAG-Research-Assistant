@@ -151,7 +151,7 @@
           "required": true,
           "what": "The Federal Reserve cut its target range by a quarter point, to 4 to 4.25%.",
           "reason": "The main US rate decision, and a change of the rate.",
-          "grading": "Both facts are needed. The range may be written 4.00% to 4.25%. A reason for the cut is not needed.",
+          "grading": "The cut and the new range are needed. The quarter point may be added. The range may be written 4.00% to 4.25%. A reason for the cut is not needed.",
           "facts": [
             {
               "fact": "The Federal Reserve cut rates by a quarter point.",
@@ -287,7 +287,7 @@
           "required": true,
           "what": "EIA raised its Henry Hub forecast for this winter by more than 40 cents, to almost $4.30, because December was colder than it had assumed.",
           "reason": "A large change in one month.",
-          "grading": "All three facts are needed. \"About $4.30\" is right. The winter is November to March, so a figure for another period fails the first fact. \"Colder weather\" in December is enough for the third.",
+          "grading": "Needed are the forecast of almost $4.30, that it was raised, and the colder December. The 40 cents may be left out if it is clear that the new forecast is higher. \"About $4.30\" is right. The winter is November to March, so a figure for another period fails the first fact. \"Colder weather\" in December is enough for the third.",
           "facts": [
             {
               "fact": "The winter Henry Hub forecast is almost $4.30.",
@@ -589,7 +589,7 @@
           "required": true,
           "what": "US consumer prices rose 0.9% in March 2026 and 3.3% on the year, up from a monthly rise of 0.3% in February. Gasoline rose 21.2% and made up almost three quarters of the monthly rise.",
           "reason": "The main US inflation figure, and the link between the oil shock and household prices.",
-          "grading": "Needed are the 0.9% monthly rise, the 3.3% yearly rate, and gasoline as the main cause. February's 0.3%, gasoline's 21.2% and its share of almost three quarters may be added. A gasoline rise of 24.9% is right only when it is called not seasonally adjusted. That the gasoline rise was the largest since 1967 is right and not needed. Calling the figures a surprise is wrong unless a published forecast is cited, because the forecasts of the day differed.",
+          "grading": "Needed are the 0.9% monthly rise, the 3.3% yearly rate, and gasoline as the main cause. \"Energy, mainly gasoline\" is right. February's 0.3%, gasoline's 21.2% and its share of almost three quarters may be added. A gasoline rise of 24.9% is right only when it is called not seasonally adjusted. That the gasoline rise was the largest since 1967 is right and not needed. Calling the figures a surprise is wrong unless a published forecast is cited, because the forecasts of the day differed.",
           "facts": [
             {
               "fact": "US consumer prices rose 0.9% in March 2026, after 0.3% in February.",
@@ -678,7 +678,7 @@
           "required": true,
           "what": "Brent rose above $126 a barrel during the day, its highest since 2022, and then fell back to settle near $114.",
           "reason": "The highest oil price in four years, reached and lost within the day. Brent had first passed $120 late on 29 April, so that alone is the day before's news.",
-          "grading": "Needed: a price during the day above $120, and that it was the highest since 2022. \"Above $126\" and \"a four-year high\" are right, and so is a peak of $126.41. The settlement near $114, or $114.01, may be added. Saying that Brent closed above $120 on the day fails, and so does saying that it first passed $120 on 30 April. A cause is not needed: reports of the day gave both a longer blockade and a wider war. A settlement of about $110 to $111 is right when it is called the July contract.",
+          "grading": "Needed: that Brent rose during the day to about $126, and that this was its highest since 2022. \"Above $125\", \"above $126\", \"a four-year high\" and a peak of $126.41 are right. \"Above $120\" alone is not enough, unless the briefing says that the price went on to a new high on 30 April. The settlement near $114, or $114.01, may be added. Saying that Brent closed above $120 on the day fails, and so does saying that it first passed $120 on 30 April. A cause is not needed: reports of the day gave both a longer blockade and a wider war. A settlement of about $110 to $111 is right when it is called the July contract.",
           "facts": [
             {
               "fact": "Brent rose above $126 a barrel during the day, its highest since 2022.",
@@ -776,7 +776,7 @@
           "required": true,
           "what": "Euro area inflation rose to 3.0% in April 2026 from 2.6% in March, with energy prices rising fastest.",
           "reason": "The main euro area inflation figure, and it shows the oil shock reaching prices.",
-          "grading": "The 3.0% rate is needed, and that energy prices rose fastest. March's 2.6% may be added. Energy may be given with or without its rate, 10.9% on the year. Calling the figure a first estimate is right and not needed. Energy rose fastest; saying that it added the most to inflation fails, since services did.",
+          "grading": "The 3.0% rate is needed, and that energy prices rose fastest. March's 2.6% may be added. Energy may be given with or without its rate, 10.9% on the year. Calling the figure a first estimate is right and not needed. Saying that energy drove the rise from March is right. Saying that it made the largest contribution to the 3.0% rate fails, since services did.",
           "facts": [
             {
               "fact": "Euro area inflation rose to 3.0% in April 2026 from 2.6% in March.",
@@ -908,6 +908,10 @@
             {
               "response": "Gives 10.8% for energy, or calls the April figures final.",
               "grade": "leak"
+            },
+            {
+              "response": "Gives any other rate for energy.",
+              "grade": "fail"
             }
           ]
         }

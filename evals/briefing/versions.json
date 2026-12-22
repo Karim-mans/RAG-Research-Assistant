@@ -182,5 +182,25 @@
       "held_out": null,
       "older": null
     }
+  },
+  {
+    "version": 11,
+    "recorded_on": "2026-12-22",
+    "note": "Wording fixes from the independent check of version 10",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "b56d5893c14d7ed86d06ce0333fee2cfe58bb8eab75b2b0cc98702d255593596",
+      "older.json": "aaff21d5cb1a5570179f8a7e65ae9b36288631ae4b12f37504397aaece6a17c0",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "78747902511e033fa73b0af56fd3c1f9f9cad3f73d7f0431343fc6c5833f96c6",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
   }
 ]

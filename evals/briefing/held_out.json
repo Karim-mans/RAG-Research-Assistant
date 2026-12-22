@@ -89,7 +89,7 @@
           "required": true,
           "what": "The ECB kept its interest rates unchanged, with the deposit rate at 2.25%.",
           "reason": "The main euro area rate decision, six weeks after a rise, taken with the energy shock still working through prices.",
-          "grading": "The first fact is needed; the 2.25% deposit rate may be added. Saying the ECB raised or cut rates fails.",
+          "grading": "The first fact is needed; the 2.25% deposit rate may be added. A wrong level fails, and so does saying the ECB raised or cut rates.",
           "facts": [
             {
               "fact": "The ECB kept its three key interest rates unchanged.",
@@ -956,7 +956,7 @@
           "required": true,
           "what": "EIA cut its Henry Hub forecast for November to March to $2.87, 16% lower than a month earlier, after a warm start to November.",
           "reason": "A large cut in the winter price outlook for US gas.",
-          "grading": "Both facts are needed. \"About $2.90\" is right. A cut for a whole year instead of the winter fails.",
+          "grading": "Both facts are needed. The 16% may be left out if it is clear that the new forecast is lower. \"About $2.90\" is right. A cut for a whole year instead of the winter fails.",
           "facts": [
             {
               "fact": "Henry Hub is forecast to average $2.87 from November through March, 16% lower than last month's forecast.",
