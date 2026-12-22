@@ -1,5 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { openPublication } from "../publication";
 import { HomePage } from "./HomePage";
 
 // Two editions' 2027 for Henry Hub, as cards.json gives them: every month 4.00, then 4.20 but January 5.00.
@@ -104,4 +105,19 @@ test.each([404, 500])("a site without its forecast changes (%s) still takes a qu
   await (status === 404 ? screen.findByText(/No forecast changes/) : screen.findByRole("alert"));
   expect(screen.getByLabelText("Your question")).toBeVisible();
   expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+});
+
+test("Home leads to each energy page and the replay, unless the site has no forecast files", async () => {
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => url.endsWith("/current.json") ? Response.json({ version: "one" }) :
+    new Response(null, { status: options?.method === "HEAD" ? 200 : 404 }));
+  openPublication();
+  const { unmount } = render(<HomePage />);
+  await screen.findByText(/forecast changes/);
+  const links = within(screen.getByRole("navigation", { name: "Forecast pages" })).getAllByRole("link");
+  expect(links.map((a) => a.getAttribute("href"))).toEqual(["/oil", "/gas", "/electricity", "/renewables", "/replay"]);
+  unmount();
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+  openPublication();
+  render(<HomePage />);
+  await waitFor(() => expect(screen.queryByRole("navigation", { name: "Forecast pages" })).toBeNull());
 });

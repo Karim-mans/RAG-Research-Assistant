@@ -103,6 +103,46 @@ class WhatIsNewTest(Nights):
         self.assertEqual(self.listed(failed), [("Article 1", "new")])
         self.assertEqual(self.listed(self.night(15)), [("Article 1", "new")])
 
+    def test_a_briefing_whose_news_list_failed_still_counts_so_its_stories_are_not_listed_again(self):
+        # The briefing keeps its own recovery: the news list's (news.FAILED) only concerns that list.
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        with patch("scripts.daily.news.write_news", side_effect=RuntimeError("news list broke")):
+            broken = self.night(14)
+        self.assertEqual(broken["status"], "partial", broken["steps"])
+        self.assertEqual(self.listed(broken), [("Article 1", "new")])
+        self.collectors.articles = []
+        self.assertEqual(self.listed(self.night(15)), [])
+
+    def test_a_briefing_that_failed_while_the_news_list_succeeded_leaves_its_stories_to_the_next_night(self):
+        def broken(listing):
+            raise RuntimeError("picking failed")
+
+        briefed = self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        failed = self.night(14, briefing_next=broken)
+        self.assertEqual(failed["status"], "partial", failed["steps"])
+        self.collectors.articles = []
+        record = self.night(15)
+        self.assertEqual(self.listed(record), [("Article 1", "new")])
+        # Figures and outlook changes count from the last briefing that did not fail, as the documents do.
+        self.assertEqual(self.saved(record)["since"], self.saved(briefed)["cutoff"])
+
+    def test_a_briefing_drafted_with_a_problem_still_counts_so_its_stories_are_not_listed_again(self):
+        # A night that drafted its briefing while one question failed ends the step partial, with an error; it made a
+        # briefing all the same, so the next night must not list its stories again.
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        drafted = self.night(14)
+        path = self.paths.records / f"{drafted['version']}.json"
+        record = json.loads(path.read_text())
+        step = test_daily_run.step(record, "briefing")
+        step["error"] = "Briefing made with problems: a question failed"
+        step["detail"]["briefing"] = {"state": "drafted", "problems": ["a question failed"]}
+        path.write_text(json.dumps(record))
+        self.collectors.articles = []
+        self.assertEqual(self.listed(self.night(15)), [])
+
     def test_a_quiet_night_ends_before_any_model_call_or_search(self):
         self.night(13)
 

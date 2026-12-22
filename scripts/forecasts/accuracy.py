@@ -43,6 +43,7 @@ def forecast_errors(db):
     """Every forecast whose target period has an outcome: its horizon, the cell it came from, and its error against
     the latest outcome and against the first-reported one, each with the outcome's edition and cell."""
     units = {series.code: series.unit for series in SERIES}
+    estimated = {series.code for series in SERIES if series.estimated_months}
     known = {(o["series_id"], o["target_period"]): o for o in outcomes(db)}
     errors = []
     for series_id, edition, period, value, snapshot_id, file_name, sheet, cell in db.execute(
@@ -54,6 +55,8 @@ def forecast_errors(db):
         if series_id not in units:
             raise ValueError(f"forecast_values holds {series_id}, which is not a tracked series: rebuild the table")
         horizon = months_between(edition, period)
+        if horizon < 0 and series_id in estimated:
+            continue  # an estimate of a month already over is no forecast, and scoring it would flatter the rest
         if horizon < 0:  # STEO forecasts start at its own month; anything earlier is a misread workbook
             raise ValueError(f"The {edition} edition forecasts {series_id} for {period}, before its own month "
                              f"({file_name} {sheet}!{cell})")

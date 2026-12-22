@@ -23,6 +23,8 @@ async function open(search = "", load = invented()) {
   history.replaceState(null, "", "/replay" + search);
   const page = render(<ReplayPage load={load} />);
   await screen.findByRole("heading", { level: 2 });
+  // The answer about investigations (below) can still be on its way: it is taken here, not in the middle of the test.
+  await act(async () => {});
   return page;
 }
 
@@ -32,7 +34,16 @@ const reached = () => within(screen.getByRole("list", { name: "Steps so far" }))
 // The page writes its address in an effect, which can run a moment after a load-driven render is on the screen.
 const address = () => Object.fromEntries(new URLSearchParams(location.search));
 
-beforeEach(() => history.replaceState(null, "", "/replay"));
+const investigations = (answer: object) => vi.stubGlobal("fetch", async (url: string) =>
+  url === "/api/investigations" ? Response.json(answer) : new Response(null, { status: 404 }));
+
+// The page asks the API whether investigations can start. Every test answers it here, at once: left to the network, the
+// answer came at a moment of its own and updated the page outside the test's control, once even after a fake clock was
+// installed, so that Play did not move on.
+beforeEach(() => {
+  history.replaceState(null, "", "/replay");
+  investigations({ available: true });
+});
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 test("opens on Brent for October 2026 at its first step", async () => {
@@ -245,8 +256,35 @@ test("play goes one step at a time, pauses, and stops at the last step without r
   expect(reached()).toHaveLength(2);
 });
 
-const investigations = (answer: object) => vi.stubGlobal("fetch", async (url: string) =>
-  url === "/api/investigations" ? Response.json(answer) : new Response(null, { status: 404 }));
+test("a view or events choice changed while the replay plays is kept by the steps after it, and the playing goes on", async () => {
+  await open("?series=BREPUUS&month=2026-03");
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  act(() => vi.advanceTimersByTime(1_000)); // part of the way to the next step
+  fireEvent.change(screen.getByRole("combobox", { name: "Events" }), { target: { value: "all" } });
+  act(() => vi.advanceTimersToNextTimer());
+  expect(reached()).toHaveLength(2);
+  expect(address()).toMatchObject({ step: "2025-11", view: "normal", events: "all" });
+  act(() => vi.advanceTimersByTime(1_000));
+  fireEvent.change(screen.getByLabelText("View"), { target: { value: "looking-back" } });
+  act(() => vi.advanceTimersToNextTimer());
+  expect(reached()).toHaveLength(3);
+  expect(address()).toMatchObject({ view: "looking-back", events: "all" });
+  act(() => vi.advanceTimersToNextTimer());
+  expect(reached()).toHaveLength(4);
+  expect(address()).toMatchObject({ view: "looking-back", events: "all" });
+});
+
+test("another series chosen while the replay plays stays chosen, at its first step", async () => {
+  await open("?series=BREPUUS&month=2026-03", invented({ "NGHHUUS.json": { ...BRENT, series: { ...BRENT.series, id: "NGHHUUS" } } }));
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  act(() => vi.advanceTimersToNextTimer());
+  fireEvent.change(screen.getByLabelText("Series"), { target: { value: "NGHHUUS" } });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(address()).toMatchObject({ series: "NGHHUUS", step: "2025-10" });
+  expect(reached()).toHaveLength(1);
+});
 
 test("each step opens the Explorer at its edition, and a revision from the step before its investigation", async () => {
   investigations({ available: true });
@@ -323,7 +361,7 @@ const event = (id: string) => (EVENTS as EventsFile).events.find(e => e.id === i
 const eventList = () => screen.getByRole("region", { name: /^Dated events/ });
 const eventItems = () => within(screen.getByRole("list", { name: "Events shown" })).getAllByRole("listitem");
 const eventNames = () => eventItems().map(item => item.querySelector("strong")!.textContent);
-const markers = (container: HTMLElement) => [...container.querySelectorAll("svg[role=group] g[role=img]")];
+const markers = (container: HTMLElement) => [...container.querySelectorAll("svg[role=group] .event-marker")];
 
 test("at every step of the normal view no event first available later is on the page, in any text, label, count or marker", async () => {
   const { container } = await open("?series=BREPUUS&month=2026-03&events=all");
@@ -403,9 +441,47 @@ test("each event shows its level, its availability in words, EIA's sentence and 
   // The level by shape as well as colour: a diamond for major, a square for significant.
   expect(fire.querySelector("polygon.event-mark.major")).not.toBeNull();
   expect(quota.querySelector("rect.event-mark.significant")).not.toBeNull();
-  expect(screen.getByRole("img", { name: "Significant event, 20 October 2025: Invented quota cut" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Significant event, 20 October 2025: Invented quota cut" })).toBeInTheDocument();
   expect(eventList()).toHaveTextContent("timing alone is not a cause");
   expect(eventList()).toHaveTextContent("collected later, often long after it was published");
+});
+
+test("a marker chosen by press or by keyboard shows its event in full under the chart, and going back drops it", async () => {
+  await open("?series=BREPUUS&month=2026-03&step=2026-03&events=all");
+  const chosen = () => screen.queryByRole("region", { name: "Chosen event" });
+  expect(chosen()).toBeNull();
+  const strait = screen.getByRole("button", { name: /Invented strait closure/ });
+  await userEvent.click(strait);
+  expect(strait).toHaveAttribute("aria-pressed", "true");
+  expect(chosen()).toHaveTextContent("Invented strait closure, 2 March 2026. Major.");
+  expect(chosen()).toHaveTextContent(event("inv-strait").quote!);
+  expect(within(chosen()!).getByRole("link", { name: "Read it at the EIA" })).toHaveAttribute("href", event("inv-strait").url);
+  strait.focus();
+  await userEvent.keyboard("{Home}");
+  const quota = screen.getByRole("button", { name: /Invented quota cut/ });
+  expect(quota).toHaveFocus();
+  expect(chosen()).toHaveTextContent("Invented quota cut");
+  await userEvent.keyboard("{End}");
+  expect(strait).toHaveFocus();
+  // One stop for the tab key, however many markers there are.
+  expect(markers(document.body).filter(each => each.getAttribute("tabindex") === "0")).toEqual([strait]);
+  await userEvent.click(button("Previous"));
+  expect(chosen()).toBeNull();
+  expect(document.body).not.toHaveTextContent("Invented strait closure");
+  await userEvent.click(button("Next"));
+  await userEvent.click(within(chosen()!).getByRole("button", { name: "Close" }));
+  expect(chosen()).toBeNull();
+});
+
+test("markers close in time stand in rows apart, and the chart keeps its height as they come", async () => {
+  const near = (EVENTS as EventsFile).events.filter(e => e.id === "inv-quota").flatMap(e => [1, 2].map(n => ({ ...e, id: `near-${n}`, label: `Near ${n}` })));
+  const { container } = await open("?series=BREPUUS&month=2026-03", invented({ "events.json": { ...EVENTS, events: near } }));
+  const height = () => container.querySelector("svg[role=group]")!.getAttribute("height");
+  const before = height();
+  await userEvent.click(button("Next"));
+  const [one, two] = markers(container).map(each => each.querySelector("circle")!.getAttribute("cy"));
+  expect(one).not.toBe(two);
+  expect(height()).toBe(before);
 });
 
 test("an event is a reason for a change only with EIA's sentence saying so, shown beside the step", async () => {

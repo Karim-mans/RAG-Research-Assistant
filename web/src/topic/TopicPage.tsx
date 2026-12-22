@@ -3,8 +3,9 @@
 // daily prices and weekly storage have files of their own, and the page works without them.
 import { useEffect, useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
+import { EstimateNote } from "../chart/EstimateNote";
 import { ForecastChart } from "../chart/ForecastChart";
-import { dayName, monthName } from "../chart/model";
+import { dayName, estimates, monthName } from "../chart/model";
 import { AccuracyPanel } from "../forecast/AccuracyPanel";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
@@ -15,19 +16,22 @@ import { LatestBriefing } from "../briefing/LatestBriefing";
 import { News } from "../news/News";
 import { usePublication, type Load } from "../publication";
 import { replayLink } from "../replay/replay";
+import { SectionDate } from "../SectionDate";
 import { Headlines } from "./Headlines";
+import { NewsMeter } from "./NewsMeter";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
+import { summary } from "./summary";
 
 /** Daily or weekly values with the credit they are shown under. */
 type Recent = { file: ObservationFile; credit: string };
 
-/** A series with the newest edition that holds it, its daily or weekly values if there are any, and the name of those
- * that were taken off the site. */
-type Shown = { file: ForecastSeriesFile; edition: SeriesEdition; recent: Recent | null; recentOff?: string };
+/** A series with the newest edition that holds it, its daily or weekly values if there are any, and otherwise why a chart
+ * that should have them does not. */
+type Shown = { file: ForecastSeriesFile; edition: SeriesEdition; recent: Recent | null; withoutRecent?: string };
 
-/** What the page shows, and the names of its series that were taken off the site. */
-type Read = { shown: Shown[]; off: string[] };
+/** What the page shows, the names of its series that were taken off the site, and the day the files were built. */
+type Read = { shown: Shown[]; off: string[]; built: string | null };
 
 /** Whether a file has what the chart reads, so that a damaged one costs the page its daily line and nothing else. */
 function isDrawable(file: ObservationFile | null): file is ObservationFile {
@@ -42,6 +46,12 @@ async function readRecent(notice: SeriesNotice | undefined, load: Load): Promise
   return isDrawable(file) ? { file, credit: notice.credit } : null;
 }
 
+/** Why a chart that should have daily or weekly values has none: a line that is missing without a word looks like a fault. */
+function missingRecent({ label, shown, credit }: SeriesNotice) {
+  if (!shown) return notShown(label);
+  return `${label}: ${credit ? "not available at the moment" : "not collected yet"}, so this chart has monthly values only.`;
+}
+
 /** The topic's series, in its order. One whose file is missing is left out; without the index there are none. */
 async function readSeries(topic: Topic, load: Load): Promise<Read> {
   const [index, notices] = await Promise.all([load("index.json") as Promise<ForecastIndex>, readNotices(load)]);
@@ -52,9 +62,10 @@ async function readSeries(topic: Topic, load: Load): Promise<Read> {
     const [file, recent] = await Promise.all([
       load(entry.file).catch(() => null) as Promise<ForecastSeriesFile | null>, readRecent(notice, load)]);
     const edition = file?.editions.find((e) => e.edition === file.updated.edition);
-    return file && edition ? [{ file, edition, recent, recentOff: notice && !notice.shown ? notice.label : undefined }] : [];
+    return file && edition ? [{ file, edition, recent, withoutRecent: notice && !recent ? missingRecent(notice) : undefined }] : [];
   }));
-  return { shown: read.flat(), off: notices.filter((n) => topic.series.includes(n.id) && !n.shown).map((n) => n.label) };
+  return { shown: read.flat(), off: notices.filter((n) => topic.series.includes(n.id) && !n.shown).map((n) => n.label),
+    built: index.built_at };
 }
 
 export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load }) {
@@ -65,12 +76,12 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   useEffect(() => {
     let current = true;
     setRead(null);
-    readSeries(topic, load).catch(() => ({ shown: [], off: [] })).then((series) => current && setRead(series));
+    readSeries(topic, load).catch(() => ({ shown: [], off: [], built: null })).then((series) => current && setRead(series));
     return () => { current = false; };
   }, [topic, load]);
 
   if (!read) return <TopicLayout topic={topic} briefing={<LatestBriefing topic={topic.news} />} news={<News topic={topic.news} />} charts={<p className="loading">Loading the forecast data…</p>} />;
-  const { shown, off } = read;
+  const { shown, off, built } = read;
   if (!shown.length && !off.length) return (
     <TopicLayout topic={topic} briefing={<LatestBriefing topic={topic.news} />} news={<News topic={topic.news} />} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>}
       headlines={<Headlines />} />
@@ -79,9 +90,11 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
     <TopicLayout
       topic={topic}
       charts={<>
+        <SectionDate section="explorer" built={built} />
         {shown.map((series) => <SeriesChart key={series.file.series.id} {...series} />)}
         {off.map((label) => <p key={label} role="status">{notShown(label)}</p>)}
         {shown.length + off.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
+        <NewsMeter series={topic.series} />
       </>}
       briefing={<LatestBriefing topic={topic.news} />}
       news={<News topic={topic.news} />}
@@ -91,7 +104,7 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   );
 }
 
-function SeriesChart({ file, edition, recent, recentOff }: Shown) {
+function SeriesChart({ file, edition, recent, withoutRecent }: Shown) {
   const [point, setPoint] = useState<string | null>(null);
   const [monthlyOnly, setMonthlyOnly] = useState(false);
   const { id, label, unit } = file.series;
@@ -101,15 +114,21 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
   const to = edition.values[edition.values.length - 1].period.slice(0, 4);
   const heading = `chart-${id}`;
   const replay = replayLink(file);
+  const drawn = asChartEdition(edition);
+  const range = { from: `${from}-01`, through: `${to}-12` };
+  const estimated = estimates(drawn).some((p) => p.month >= range.from);
   const daily = monthlyOnly ? null : recent;
   const scope = daily ? OBSERVATION_SCOPE[id] : undefined;
   const covering = scope ? `, ${scope.label}` : "";
   const frequency = daily?.file.series.frequency;
   const dailyName = `${frequency === "weekly" ? "Weekly" : "Daily"} values${covering}`;
   const newest = daily?.file.values.at(-1);
+  const line = summary(file, edition, recent?.file ?? null);
   return (
     <section className="topic-chart" aria-labelledby={heading}>
       <h2 id={heading}>{label}</h2>
+      {line && <p className="chart-summary">{line}</p>}
+      {withoutRecent && <p className="chart-without" role="status">{withoutRecent}</p>}
       {recent && (
         <label className="toggle">
           <input type="checkbox" checked={monthlyOnly} onChange={(e) => setMonthlyOnly(e.target.checked)} />
@@ -117,7 +136,7 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
         </label>
       )}
       <ForecastChart
-        editions={[asChartEdition(edition)]}
+        editions={[drawn]}
         focus={0}
         overlays={[]}
         showOutcome={false}
@@ -129,12 +148,13 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
         onSelect={setPoint}
         format={format}
         axis={axis}
-        range={{ from: `${from}-01`, through: `${to}-12` }}
+        range={range}
       />
-      <ChartKey marks={[...(daily ? ["daily" as const] : []), "history", "forecast", "edition-marker"]} names={{
+      <ChartKey marks={[...(daily ? ["daily" as const] : []), "history", ...(estimated ? ["estimate" as const] : []), "forecast", "edition-marker"]} names={{
         daily: dailyName, history: `Completed months${scope ? ", US total" : ""}`,
         forecast: `EIA’s monthly forecast${scope ? ", US total" : ""}`, "edition-marker": "Forecast published",
       }} />
+      <EstimateNote edition={drawn} range={range} />
       {daily && newest && (
         <p className="credit">
           Newest {frequency} value{covering}: {format(newest.value)} for {dayName(newest.date)}
@@ -142,7 +162,6 @@ function SeriesChart({ file, edition, recent, recentOff }: Shown) {
           {scope && `${scope.note} `}{daily.credit}.
         </p>
       )}
-      {recentOff && <p role="status">{notShown(recentOff)}</p>}
       <p className="credit">
         Source: EIA, Short-Term Energy Outlook, <a href={edition.url}>{monthName(edition.edition)} edition</a>, released{" "}
         {dayName(edition.released_on)}. Monthly figures, {unit}.

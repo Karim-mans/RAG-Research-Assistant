@@ -17,11 +17,16 @@ EXPLANATION = [
     ["topics", "One, several or none of: oil, gas, electricity, renewables. Write none when there is none."],
     ["oil", "Crude oil and what is made or sold with it: petrol, diesel, jet fuel, heating oil, propane."],
     ["gas", "Natural gas, piped or liquefied."],
-    ["electricity", "Making, moving, storing, using or pricing electricity, whatever it is made from: nuclear, coal, gas, "
-                    "wind and sun included."],
-    ["renewables", "Wind, sun, water and other renewable sources, and biofuels."],
+    ["electricity", "Making, moving, storing, using or pricing electricity: generation, the grid, batteries, power prices, "
+                    "nuclear power, coal- and gas-fired power. Not wind, sun, water or other renewable sources: see "
+                    "renewables."],
+    ["renewables", "Wind, sun, water and other renewable sources, biofuels, and Great British Energy (the UK's publicly "
+                   "owned clean power company; its nuclear arm, Great British Energy – Nuclear, is electricity). An item about a "
+                   "renewable source is renewables, and also electricity only when it names nuclear power, coal-, gas- or "
+                   "oil-fired power, the grid or transmission lines: \"Nuclear and hydropower output rose\" is both, "
+                   "\"Solar generation passed coal\" renewables only."],
     ["none", "Everything else: energy in general with no source named (bills, clean energy, energy security), coal mining, "
-             "hydrogen, carbon capture, inflation, interest rates."],
+             "hydrogen, nuclear fusion, electric and hybrid cars and their sales, carbon capture, inflation, interest rates."],
     ["Short-Term Energy Outlook", "EIA's monthly forecasts. Every edition and its data tables have chapters on oil, natural "
                                   "gas, electricity, renewables and coal."],
     ["Energy price cap", "Ofgem's limit on what suppliers may charge households for gas and electricity."],
