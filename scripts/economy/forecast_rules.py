@@ -1,5 +1,5 @@
 """What each economy forecast is, what it may be compared with, and in what its error is measured: one place, written
-down before any comparison is made. The accuracy work reads them; this file compares nothing.
+down before any comparison is made. The accuracy work (accuracy.py) reads them and does every comparison.
 
 Each rule quotes the publisher's own words and says where they were read. `outcome` is None while the publisher's words
 do not settle which figure the forecast is about: then no error may be worked out, and the page says why.

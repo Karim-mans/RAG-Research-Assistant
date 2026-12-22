@@ -11,9 +11,11 @@ const BANDS: Record<string, string> = {
 
 /** "+0.25" or "−0.25" in points; "+27.5" in hundredths of a point. */
 function signed(value: number, hundredths: boolean) {
-  const size = Math.abs(value).toFixed(hundredths ? 1 : 2);
-  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${size}`;
+  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${unsigned(value, hundredths)}`;
 }
+
+/** "0.25" in points; "27.5" in hundredths of a point. */
+const unsigned = (value: number, hundredths: boolean) => Math.abs(value).toFixed(hundredths ? 1 : 2);
 
 function yearsText(years: string[]) {
   if (!years.length) return "none";
@@ -34,8 +36,8 @@ export function Accuracy({ accuracy, name }: { accuracy: Scored; name: string })
   const fewest = accuracy.no_average_below;
   const figures = (band: AccuracyBand, outcome: "latest" | "first") => {
     const scored = band[outcome];
-    if (scored) return [<td key="bias">{signed(scored.bias, hundredths)}</td>, <td key="size">{signed(scored.size, hundredths).replace("+", "")}</td>];
-    const why = !band.forecasts ? "none" : `no average: fewer than ${fewest} years`;
+    if (scored) return [<td key="bias">{signed(scored.bias, hundredths)}</td>, <td key="size">{unsigned(scored.size, hundredths)}</td>];
+    const why = !band.forecasts ? "none" : fewest === null ? "no average" : `no average: fewer than ${fewest} years`;
     return [<td key="bias">{why}</td>, <td key="size">{why}</td>];
   };
   return (

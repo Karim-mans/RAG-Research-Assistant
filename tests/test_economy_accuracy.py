@@ -3,10 +3,11 @@
 from contextlib import closing
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from scripts.economy import accuracy, inflation, rates
 from scripts.economy.accuracy import bank_rate_outcomes, score, uk_cpi_outcomes
-from scripts.economy.forecast_rules import RULES, TREASURY_CPI_READINGS
+from scripts.economy.forecast_rules import RULES, TREASURY_BANK_RATE_READINGS, TREASURY_CPI_READINGS
 from tests import forecast_fixtures as fixtures
 
 
@@ -101,6 +102,16 @@ ONS = {"months": [{"year": "2025", "month": month, "value": value}
 BANK_RATE = [{"day": "2025-08-07", "value": 4.0}, {"day": "2025-11-06", "value": 3.75}]
 
 
+class SpanTests(unittest.TestCase):
+    def test_monthly_bands_on_different_months_of_one_year_say_so(self):
+        scored = score([forecast("2026-01", "2026-02", 3.0), forecast("2025-01", "2026-11", 3.0)],
+                       {"2026-02": {"latest": 2.0}, "2026-11": {"latest": 2.0}}, yearly=False)
+        self.assertTrue(scored["years_differ"])
+        same = score([forecast("2026-01", "2026-02", 3.0), forecast("2025-01", "2026-02", 3.0)],
+                     {"2026-02": {"latest": 2.0}}, yearly=False)
+        self.assertFalse(same["years_differ"])
+
+
 class TreasuryReadingTests(unittest.TestCase):
     def test_inflation_as_the_quarters_own_figure_or_as_the_average_of_its_three_months(self):
         self.assertEqual(uk_cpi_outcomes(ONS, "quarter_index"), {"2025-Q4": {"latest": 2.5}})
@@ -189,4 +200,16 @@ class PageFileTests(unittest.TestCase):
                                bank_rate_outcomes(rate["values"], rate["read_on"], reading), yearly=True, scale=100,
                                min_years=1)
                 self.assertAlmostEqual(scored["bands"][1]["latest"]["bias"], expected)
-                self.assertFalse(accuracy.treasury_bank_rate(self.db, rate, reading)["why_not_scored"])
+                scored = accuracy.treasury_bank_rate(self.db, rate, reading)
+                self.assertEqual((scored["why_not_scored"], scored["outcome"]),
+                                 (None, TREASURY_BANK_RATE_READINGS[reading]))
+
+    def test_the_feds_year_end_medians_are_scored_in_hundredths_against_the_middle_of_the_range(self):
+        # 2025's medians: March and June 3.9 (6-11 months ahead), September and December 3.6 (0-5), against the middle
+        # of 3-1/2 to 3-3/4, 3.625, set by the statement of 10 December 2025.
+        with patch.object(accuracy, "MIN_YEARS", 1):
+            scored = rates.us_part(self.db)["projections"]["accuracy"]
+        self.assertEqual((scored["outcome_series"], scored["error_in"]),
+                         ("FED_TARGET_RANGE", "hundredths of a percentage point"))
+        self.assertEqual([(b["band"], b["forecasts"], b["years"], b["latest"]) for b in scored["bands"][:2]],
+                         [("0-5", 2, ["2025"], {"bias": -2.5, "size": 2.5}), ("6-11", 2, ["2025"], {"bias": 27.5, "size": 27.5})])

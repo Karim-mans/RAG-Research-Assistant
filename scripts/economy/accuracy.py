@@ -15,7 +15,8 @@ missing. Nothing is pooled across countries, measures or sources: each call scor
 from datetime import date, timedelta
 from math import fsum
 
-from scripts.economy.forecast_rules import RULES, TREASURY_BANK_RATE_READING, TREASURY_CPI_READING
+from scripts.economy.forecast_rules import (RULES, TREASURY_BANK_RATE_READING, TREASURY_BANK_RATE_READINGS,
+                                            TREASURY_CPI_READING, TREASURY_CPI_READINGS, reading_outcome)
 from scripts.forecasts.accuracy import BANDS as MONTHLY_BANDS
 from scripts.forecasts.accuracy import MIN_TARGET_PERIODS as FEW_MONTHS
 from scripts.forecasts.accuracy import months_between
@@ -40,14 +41,19 @@ def band_of(lead, bands):
     return next(name for name, first, last in bands if lead >= first and (last is None or lead <= last))
 
 
-def score(forecasts, outcomes, yearly, missing=None, scale=1, few_years=FEW_YEARS, min_years=MIN_YEARS):
+def score(forecasts, outcomes, yearly, missing=None, scale=1, few_years=None, min_years=None):
     """Per lead-time band, the bias and average size of error against each outcome given.
 
     `forecasts` are {edition, period, value}; `outcomes` maps a target period to {"latest": value} and, where the source
     gives it, {"first": value}; `missing` maps a target period the publisher never gave a figure for to the reason. A
     period in neither is not known yet and is passed over. Errors are multiplied by `scale`, 100 for hundredths of a
-    point. Each band counts its forecasts, target periods and years, and the missing targets it left out."""
+    point. Each band counts its forecasts, target periods and years, and the missing targets it left out. Every outcome
+    has a latest figure, which the counts follow."""
     missing = missing or {}
+    few_years = FEW_YEARS if few_years is None else few_years
+    min_years = MIN_YEARS if min_years is None else min_years
+    if any("latest" not in outcome for outcome in outcomes.values()):
+        raise ValueError("Every outcome needs its latest figure")
     bands = MONTHLY_BANDS if not yearly else YEARLY_BANDS
     held = {name: {"errors": {}, "missing": {}} for name, _, _ in bands}
     for f in forecasts:
@@ -61,7 +67,9 @@ def score(forecasts, outcomes, yearly, missing=None, scale=1, few_years=FEW_YEAR
             for name, value in outcome.items():
                 place["errors"].setdefault(name, {}).setdefault(f["period"], []).append(scale * (f["value"] - value))
     figures = [summary(name, held[name], yearly, few_years, min_years) for name, _, _ in bands]
-    covered = {tuple(b["years"]) for b in figures if b["years"]}
+    # Year ends differ by the years they rest on; months, as on the energy pages, by their first and last month.
+    spans = [sorted(held[name]["errors"].get("latest", {})) for name, _, _ in bands]
+    covered = {tuple(b["years"]) if yearly else (span[0], span[-1]) for b, span in zip(figures, spans) if span}
     return {"bands": figures, "years_differ": len(covered) > 1}
 
 
@@ -92,17 +100,17 @@ def uk_cpi_outcomes(series, reading):
     ONS's own figure for the fourth quarter, or the average of its October, November and December rates. A year
     lacking any of the three months has no average. The ONS rarely revises consumer prices and the copy holds only its
     newest figures, so there is no first figure to give beside them."""
+    if reading_outcome(reading, TREASURY_CPI_READINGS) is None:
+        raise ValueError("No reading of the Treasury's inflation forecasts was given")
     if reading == "quarter_index":
         return {f"{q['year']}-Q4": {"latest": float(q["value"])} for q in series.get("quarters", ()) if q["quarter"] == "Q4"}
-    if reading == "monthly_average":
-        months = {(m["year"], m["month"]): float(m["value"]) for m in series["months"]}
-        found = {}
-        for year in sorted({year for year, _ in months}):
-            quarter = [months.get((year, month)) for month in ("October", "November", "December")]
-            if None not in quarter:
-                found[f"{year}-Q4"] = {"latest": tidy(mean(quarter))}
-        return found
-    raise ValueError(f"{reading!r} is not one of the readings quarter_index, monthly_average")
+    months = {(m["year"], m["month"]): float(m["value"]) for m in series["months"]}  # the monthly average
+    found = {}
+    for year in sorted({year for year, _ in months}):
+        quarter = [months.get((year, month)) for month in ("October", "November", "December")]
+        if None not in quarter:
+            found[f"{year}-Q4"] = {"latest": tidy(mean(quarter))}
+    return found
 
 
 def bank_rate_outcomes(values, read_on, reading):
@@ -110,8 +118,8 @@ def bank_rate_outcomes(values, read_on, reading):
     TREASURY_BANK_RATE_READINGS: the rate in force on 31 December, or its average over every day of October to
     December. A quarter counts once the rate is known to its last day (`read_on`, the last day the Database was read)
     and, for the average, from its first day."""
-    if reading not in ("quarter_end", "quarter_average"):
-        raise ValueError(f"{reading!r} is not one of the readings quarter_end, quarter_average")
+    if reading_outcome(reading, TREASURY_BANK_RATE_READINGS) is None:
+        raise ValueError("No reading of the Treasury's Bank Rate forecasts was given")
     found = {}
     for year in range(int(values[0]["day"][:4]), int(read_on[:4]) + 1):
         first, last = date(year, 10, 1), date(year, 12, 31)
@@ -130,11 +138,13 @@ def in_force(values, day):
     return [v["value"] for v in values if v["day"] <= day.isoformat()][-1]
 
 
-def block(series_id, outcome_series, labels, forecasts=(), outcomes=None, yearly=True, missing=None, scale=1, why=None):
+def block(series_id, outcome_series, labels, forecasts=(), outcomes=None, yearly=True, missing=None, scale=1, why=None,
+          outcome=None):
     """A forecast series' accuracy as the page files carry it: what it is compared with, by lead time, and how few the
-    figures rest on; or, with `why`, that it is not scored and why. `labels` names each outcome given."""
+    figures rest on; or, with `why`, that it is not scored and why. `labels` names each outcome given; `outcome` says
+    what they are where the rule does not, as for a Treasury reading not yet decided."""
     rule = RULES[series_id]
-    base = {"outcome_series": outcome_series, "outcome": rule.outcome, "error_in": rule.error_in,
+    base = {"outcome_series": outcome_series, "outcome": outcome or rule.outcome, "error_in": rule.error_in,
             "lead_time": LEAD_TIME[yearly], "outcomes": labels,
             "few_below": FEW_YEARS if yearly else FEW_MONTHS, "few_in": "years" if yearly else "target months",
             "no_average_below": MIN_YEARS if yearly else None}
@@ -158,7 +168,8 @@ def treasury_cpi(db, series, reading=TREASURY_CPI_READING):
         None if series else "The ONS figures have not been collected, so no forecast can be compared with them.")
     return block("HMT_CPI_Q4", "D7G7", {"latest": "the ONS's figures"},
                  held_forecasts(db, "hmt_forecasts", "HMT_CPI_Q4", "average"),
-                 None if why else uk_cpi_outcomes(series, reading), why=why)
+                 None if why else uk_cpi_outcomes(series, reading), why=why,
+                 outcome=reading_outcome(reading, TREASURY_CPI_READINGS))
 
 
 def treasury_bank_rate(db, rate, reading=TREASURY_BANK_RATE_READING):
@@ -169,7 +180,8 @@ def treasury_bank_rate(db, rate, reading=TREASURY_BANK_RATE_READING):
         None if rate else "Bank Rate has not been collected, so no forecast can be compared with it.")
     return block("HMT_BANK_RATE_Q4", "IUDBEDR", {"latest": "Bank Rate as the Bank of England Database gives it"},
                  held_forecasts(db, "hmt_forecasts", "HMT_BANK_RATE_Q4", "average"),
-                 None if why else bank_rate_outcomes(rate["values"], rate["read_on"], reading), scale=100, why=why)
+                 None if why else bank_rate_outcomes(rate["values"], rate["read_on"], reading), scale=100, why=why,
+                 outcome=reading_outcome(reading, TREASURY_BANK_RATE_READINGS))
 
 
 def fed_rate(db, rate):
