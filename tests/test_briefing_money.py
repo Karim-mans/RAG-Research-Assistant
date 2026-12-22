@@ -20,7 +20,7 @@ from scripts.briefing import money, night, nightly
 from scripts.daily.spend import CapReached
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from tests import test_briefing_night
-from tests.test_briefing_night import DAY, Model, document, items, listing, picks
+from tests.test_briefing_night import DAY, Checker, Model, document, items, listing, picks
 
 
 class Killed(BaseException):
@@ -73,18 +73,19 @@ def five_documents():
 
 
 def five_items(count):
-    return items(*((f"pick-{n}", [(f"Sentence {n}.", [f"claim-{n}-1"])]) for n in range(1, count + 1)))
+    return items(*((f"pick-{n}", [("Storage fell by 80 Bcf.", [f"claim-{n}-1"])]) for n in range(1, count + 1)))
 
 
 class MoneyTest(unittest.TestCase):
     setUp = test_briefing_night.NightTest.setUp  # the archive, store and offline index of the night tests
 
-    def run_night(self, pick, write, researcher, listed=None, index=None, withheld=frozenset):
+    def run_night(self, pick, write, researcher, listed=None, index=None, withheld=frozenset, check=None, fix=None):
         self.listed = listed or listing()
         self.pick, self.write, self.researcher = pick, write, researcher
+        self.check, self.repair = check or Checker(), fix or Model()
         self.spend = money.NightSpend(self.store, self.listed["version"])
         researcher.spend = researcher.spend or self.spend
-        models = night.Models("fake", pick, write, researcher)
+        models = night.Models("fake", pick, write, researcher, self.check, self.repair)
         return night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
                                    index=index or self.index, spend=self.spend, withheld=withheld)
 
@@ -174,7 +175,10 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual((detail["state"], detail["skipped_for_money"], detail["items"]), ("drafted", 3, 2))
         spent = self.record()
         self.assertLessEqual(sum(s["cost"] for s in spent["steps"] if s["stage"] == "research"), money.SHARES["research"])
-        self.assertLessEqual(self.total(), money.CAP - money.SHARES["checking"])  # checking's share is untouched
+        # Checking spends only from its own share, which nothing before it touched.
+        self.assertLessEqual(self.total() - self.spend.spent("checking"), money.CAP - money.SHARES["checking"])
+        self.assertGreater(self.spend.spent("checking"), 0)
+        self.assertLessEqual(self.spend.spent("checking"), money.SHARES["checking"])
 
     def test_cheap_answers_leave_room_for_more_questions(self):
         self.run_night(Model(picks(*([each] for each in FIVE))), Model(five_items(5)),
@@ -193,13 +197,14 @@ class MoneyTest(unittest.TestCase):
     # A night killed at each stage and run again
 
     def test_a_night_killed_at_each_stage_and_run_again_never_passes_the_cap(self):
-        for stage in ("picking", "research", "writing"):
+        for stage in ("picking", "research", "writing", "checking"):
             with self.subTest(stage):
                 listed = listing(version=f"daily-killed-in-{stage}")
                 pick = Killing(picks(["snapshot-41"])) if stage == "picking" else Model(picks(["snapshot-41"]))
                 write = Killing(five_items(1)) if stage == "writing" else Model(five_items(1))
+                check = Killing("{}") if stage == "checking" else None
                 with self.assertRaises(Killed):
-                    self.run_night(pick, write, Researcher(kill=stage == "research"), listed=listed)
+                    self.run_night(pick, write, Researcher(kill=stage == "research"), listed=listed, check=check)
                 killed = self.record()["steps"][-1]
                 self.assertEqual((killed["stage"], killed["cost"]), (stage, None))  # counted at its most
                 before = self.total()
@@ -208,8 +213,9 @@ class MoneyTest(unittest.TestCase):
                 self.assertEqual(detail["state"], "drafted")
                 # What ended before the kill is reused, not bought again; the killed step is paid for again.
                 self.assertEqual(len(self.pick.calls), 1 if stage == "picking" else 0)
-                self.assertEqual(len(self.researcher.asked), 0 if stage == "writing" else 1)
-                self.assertEqual(len(self.write.calls), 1)
+                self.assertEqual(len(self.researcher.asked), 0 if stage in ("writing", "checking") else 1)
+                self.assertEqual(len(self.write.calls), 0 if stage == "checking" else 1)
+                self.assertEqual(len(self.check.calls), 1)
                 self.assertGreater(self.total(), before)
                 self.assertLessEqual(self.total(), money.CAP)
 
@@ -242,7 +248,7 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual((killed["stage"], killed["cost"]), ("research", None))
         detail = night.in_own_process(listed, **options)
         self.assertEqual(detail["state"], "drafted")
-        self.assertEqual([step["stage"] for step in self.record()["steps"]], ["picking", "research", "research", "writing"])
+        self.assertEqual([step["stage"] for step in self.record()["steps"]], ["picking", "research", "research", "writing", "checking"])
         self.assertAlmostEqual(detail["spend"]["by_stage"]["research"], round(2 * money.QUESTION_MOST, 6))
         self.assertLessEqual(self.total(), money.CAP)
 
@@ -252,7 +258,7 @@ class MoneyTest(unittest.TestCase):
         self.normal()
         first, spent = self.draft(), self.total()
         self.normal()
-        self.assertEqual((self.pick.calls, self.researcher.asked, self.write.calls), ([], [], []))
+        self.assertEqual((self.pick.calls, self.researcher.asked, self.write.calls, self.check.calls), ([], [], [], []))
         self.assertEqual(self.total(), spent)
         again = self.draft()
         self.assertEqual(again["items"], first["items"])
@@ -347,7 +353,7 @@ def killing_models(index, withheld, spend):
             os._exit(9)
         return cited_run(question, options)
 
-    return night.Models("fake", Model(picks(["snapshot-41"])), Model(five_items(1)), ask)
+    return night.Models("fake", Model(picks(["snapshot-41"])), Model(five_items(1)), ask, Checker(), Model())
 
 
 if __name__ == "__main__":
