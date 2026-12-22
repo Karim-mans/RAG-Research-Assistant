@@ -11,7 +11,7 @@ that bundles are made from.
 
 --move makes the new store the way staging makes a bundle's (scripts.deploy.bundle._copy_store: the other
 collections deleted from a copy, the database compacted, no deleted passages or their logged text, nothing past the
-vectors), checks that it holds the same passages, text, metadata and vectors as the collection it came from, and only
+vectors), merges the full-text index the deletion left marked, checks that it holds the same passages, text, metadata and vectors as the collection it came from, and only
 then renames it into place. It holds the archive's writer lock throughout, so no nightly run or Mac check-out writes
 meanwhile, and refuses while the archive is checked out. The public collection in `chroma` is left as it was, so
 --undo (or a release from before this change, which knows nothing of `chroma-public`) serves from it again; the next
@@ -56,12 +56,26 @@ def move(chroma: Path, archive: Path, collection: str = PUBLIC_COLLECTION) -> di
         staging = chroma.parent / f".{target.name}.moving-{stamp()}"
         try:
             bundle._copy_store(chroma, collection, staging)
+            compact_search_text(staging)
             counts = same_collection(chroma, staging, collection)
             os.rename(staging, target)  # all at once: the nightly run finds the new store whole or not at all
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
     return counts | {"store": str(target)}
+
+
+def compact_search_text(store: Path):
+    """Merge Chroma's full-text index into one segment and compact the database. Deleting the full collection from
+    the copy leaves a deletion marker in that index for each of its passages (about 3 of the 5 GB on the full-size
+    stand-in); merging drops them, leaving the same index. Done on the new store before it is checked and used."""
+    database = Path(store) / chroma_store.DATABASE
+    compacted = database.with_name(database.name + ".compact")
+    with closing(sqlite3.connect(database)) as db:
+        with db:
+            db.execute("INSERT INTO embedding_fulltext_search(embedding_fulltext_search) VALUES('optimize')")
+        db.execute("VACUUM INTO ?", (str(compacted),))  # beside it, not in the system's temporary folder
+    os.replace(compacted, database)
 
 
 def undo(chroma: Path, archive: Path) -> Path:

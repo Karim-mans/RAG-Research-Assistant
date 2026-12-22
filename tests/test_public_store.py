@@ -67,6 +67,10 @@ class MoveTests(unittest.TestCase):
             self.assertFalse(holds(moved, PRIVATE))  # the full collection's text was compacted away
             self.assertEqual(files(index.chroma_dir), before)  # kept, for going back
             public_store.same_collection(index.chroma_dir, moved, index.collection)
+            for store in (index.chroma_dir, moved):  # Chroma's full-text search finds the same passages
+                with closing(chromadb.PersistentClient(path=str(store))) as client:
+                    found = client.get_collection(index.collection).get(where_document={"$contains": "Storage"}, include=[])
+                self.assertEqual(found["ids"], ["eia_news:1:1"])
             self.assertEqual([path.name for path in root.iterdir() if path.name.startswith(".")], [])
 
     def test_the_move_is_refused_when_done_already_during_a_run_or_a_check_out(self):
