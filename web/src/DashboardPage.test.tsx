@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DashboardPage } from "./DashboardPage";
 import { Site } from "./Site";
+import BRIEFING from "./briefing/fixtures/2026-04-01.json";
 
 function reply(status: number, body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -69,6 +70,7 @@ const figures = {
                 quote: "The price increase followed Iran’s closure of the Strait of Hormuz on March 2.",
                 commodities: ["BREPUUS", "NGHHUUS"], published_on: "2026-03-26", availability: "estimated" }],
   },
+  briefings: { publishing: "off", skipped: [], trials: [] },
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -335,4 +337,76 @@ test("says so when no event waits, and when none were listed yet", async () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
     page.unmount();
   }
+});
+
+// A night's trial as api/dashboard.py sends it (scripts/briefing/trials.py), with the invented briefing of 1 April.
+const trial = {
+  night: "daily-20260401T033000Z", day: "2026-04-01", state: "drafted", failed_in: null, error: null,
+  publishing: "off", published: false,
+  considered: { documents: [{ id: "snapshot-3", publisher: "EIA · Today in Energy", title: "Solar leads capacity additions", class: "news" }],
+                figures: [], outlook_changes: [], left_out: [{ id: "snapshot-99", title: "Gas prices soar", rule: "not_official" }] },
+  picked: [{ id: "pick-1", development: "Solar leads additions", question: "What leads 2026 additions?", rests_on: ["snapshot-3"], merged: [] }],
+  dropped: [{ stage: "checking", what: "pick-2", reason: "the quote does not state the figure", sentences: ["Wind fell."] }],
+  cost: { cap: 0.1, dollars: 0.0312, by_stage: {} }, briefing: BRIEFING, mark: null,
+};
+
+test("each trial shows its briefing with sources, what was considered, picked and dropped, its cost, and the publishing setting", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, briefings: { publishing: "off", skipped: [], trials: [trial] } })));
+  render(<DashboardPage />);
+  await signIn();
+  const shown = within(await screen.findByRole("article", { name: "Trial of 2026-04-01" }));
+  expect(screen.getByText(/Publishing is off: each night's briefing is a private trial/)).toBeInTheDocument();
+  expect(shown.getByText(/Drafted · Cost \$0\.0312 of \$0\.10 · Private/)).toBeInTheDocument();
+  expect(shown.getByText("EIA expects solar to add more generating capacity in 2026 than any other source.")).toBeInTheDocument();
+  expect(shown.getByText("“Solar accounts for the largest share of planned capacity additions in 2026.”")).toBeVisible();
+  expect(shown.getByText("Considered: 1 documents, 0 figures, 0 outlook changes, 1 left out")).toBeInTheDocument();
+  expect(shown.getByText("Left out (not_official) · Gas prices soar")).toBeInTheDocument();
+  expect(shown.getByText(/pick-1: Solar leads additions/)).toBeInTheDocument();
+  expect(shown.getByText("checking · pick-2: the quote does not state the figure (“Wind fell.”)")).toBeInTheDocument();
+  // No visitor reads a trial, so it offers no follow-up question.
+  expect(shown.queryByRole("button", { name: "Ask a follow-up question" })).toBeNull();
+});
+
+test("a trial is marked good or not with a reason, sent with the password in a header", async () => {
+  const fetch = vi.fn((url: string) => url === "/api/dashboard"
+    ? reply(200, { ...figures, briefings: { publishing: "on", skipped: [], trials: [trial] } })
+    : reply(200, { status: "saved", mark: { good: false, reason: "Too vague.", marked_at: "2026-12-21T09:00:00+00:00" } }));
+  vi.stubGlobal("fetch", fetch);
+  render(<DashboardPage />);
+  await signIn();
+  const shown = within(await screen.findByRole("article", { name: "Trial of 2026-04-01" }));
+  expect(screen.getByText(/Publishing is on/)).toBeInTheDocument();
+  const save = shown.getByRole("button", { name: "Save the mark" });
+  expect(save).toBeDisabled();
+  await userEvent.click(shown.getByLabelText("Not good"));
+  expect(save).toBeDisabled(); // a mark needs its reason
+  await userEvent.type(shown.getByLabelText("Reason"), "Too vague.");
+  await userEvent.click(save);
+  expect(await shown.findByRole("status")).toHaveTextContent("Marked not good on 2026-12-21 09:00.");
+  const [url, options] = fetch.mock.calls[1] as unknown as [string, RequestInit];
+  expect(url).toBe("/api/dashboard/briefings/daily-20260401T033000Z/mark");
+  expect(options.headers).toMatchObject({ "X-Dashboard-Password": "secret" });
+  expect(JSON.parse(options.body as string)).toEqual({ good: false, reason: "Too vague." });
+});
+
+test("a refused mark says why", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/dashboard"
+    ? reply(200, { ...figures, briefings: { publishing: "off", skipped: [], trials: [{ ...trial, mark: { good: true, reason: "Fine.", marked_at: "2026-12-20T09:00:00+00:00" } }] } })
+    : reply(422, { status: "refused", message: "Give a reason, at most 2000 characters." })));
+  render(<DashboardPage />);
+  await signIn();
+  const shown = within(await screen.findByRole("article", { name: "Trial of 2026-04-01" }));
+  expect(shown.getByRole("status")).toHaveTextContent("Marked good on 2026-12-20 09:00.");
+  expect(shown.getByLabelText("Good")).toBeChecked();
+  await userEvent.click(shown.getByRole("button", { name: "Save the mark" }));
+  expect(await shown.findByRole("alert")).toHaveTextContent("Give a reason, at most 2000 characters.");
+});
+
+test("published files left out of the public copy are named with why", async () => {
+  const skipped = [{ file: "2026-12-10.json", problem: "it has no list of items" }];
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...figures, briefings: { publishing: "on", skipped, trials: [] } })));
+  render(<DashboardPage />);
+  await signIn();
+  expect(await screen.findByText("2026-12-10.json: it has no list of items")).toBeInTheDocument();
+  expect(screen.getByText("No trial has been made yet.")).toBeInTheDocument();
 });

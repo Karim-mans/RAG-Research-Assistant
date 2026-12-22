@@ -1,7 +1,8 @@
-// The site's front page: the newest outlook's biggest change, the next three, and a box to ask a question. Opening it
-// reads ready-made files and asks whether investigations are available; a model runs only when a visitor asks or
-// investigates.
+// The site's front page: the last energy briefing (once publishing is on), the newest outlook's biggest change, the
+// next three, and a box to ask a question. Opening it reads ready-made files and asks whether investigations are
+// available; a model runs only when a visitor asks or investigates.
 import { useEffect, useState } from "react";
+import { BriefingBlock, useLatestBriefing } from "../briefing/LatestBriefing";
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
 import { News } from "../news/News";
@@ -14,6 +15,9 @@ import "../chart/chart.css";
 import "./home.css";
 
 export function HomePage() {
+  // The briefing leads the page, but its files arrive on their own. Until they have, the changes below are held (their
+  // files still load meanwhile), so a briefing that appears never pushes down what a visitor is already reading.
+  const briefing = useLatestBriefing();
   return (
     <main className="ledger home">
       <header className="band">
@@ -23,7 +27,11 @@ export function HomePage() {
       </header>
       <div className="chart-page">
         <ForecastPages />
-        <Changes />
+        {briefing === null && <Status state="loading" label="the briefing and latest changes" />}
+        <BriefingBlock read={briefing} />
+        <div className="home-changes" hidden={briefing === null}>
+          <Changes />
+        </div>
         <AskBox />
         <News />
       </div>

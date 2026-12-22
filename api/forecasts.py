@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
+from scripts.briefing import published as briefings
 from scripts.deploy.publish import FORECASTS, HEADLINES, METER, POINTER, STATUS, is_public, pointed
 from scripts.forecasts.file_format import BUDGETS, problems_in_index
 from scripts.forecasts.series import SERIES
@@ -87,6 +88,17 @@ def mount_forecasts(app, published: PublishedFiles):
     def news_meter():
         """The Oil and Gas pages' news meter (scripts/news_attention/meter.py)."""
         return beside(METER)
+
+    @app.api_route("/api/briefings/{name}", methods=["GET", "HEAD"])
+    def briefing_file(name: str):
+        """A published briefing or their list, from the public folder's copy (scripts/briefing/published.py): none
+        while publishing is off, so every briefing's address answers as a day that never had one."""
+        if name != briefings.LIST and not briefings.DAY_NAME.fullmatch(name):
+            raise HTTPException(404)
+        path = published.public and published.public / briefings.STORE / name
+        if not path or path.is_symlink() or not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="application/json", headers={"Cache-Control": "no-cache"})
 
     @app.get(f"/api/forecasts/{POINTER}")
     def pointer():

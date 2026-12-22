@@ -107,6 +107,26 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(list(runs.iterdir()), [])
         self.assertFalse((self.fake / "log").exists())
 
+    def test_the_published_briefings_are_backed_up_and_restored_beside_the_bundles(self):
+        runs = self.disk("old")
+        sqlite3.connect(runs / "runs.sqlite3").execute("CREATE TABLE runs (x)").connection.commit()
+        self.run_script("backup.sh", data=runs.parent)  # before the first briefing: none, and still a backup
+        (day,) = [p.name for p in (self.fake / "bucket" / "backups").iterdir()]
+        self.assertEqual([p.name for p in (self.fake / "bucket" / "backups" / day).iterdir()], ["runs.tar.gz"])
+        briefings = runs.parent / "index" / "briefings"
+        briefings.mkdir(parents=True)
+        (briefings / "2026-12-14.json").write_text('{"date": "2026-12-14"}')
+        self.run_script("backup.sh", data=runs.parent)
+
+        fresh = self.disk("new")
+        (fresh.parent / "index" / "briefings").mkdir(parents=True)
+        (fresh.parent / "index" / "briefings" / "2026-12-20.json").write_text("newer")
+        self.run_script("restore.sh", day, data=fresh.parent)
+        restored = fresh.parent / "index" / "briefings"
+        self.assertEqual((restored / "2026-12-14.json").read_text(), '{"date": "2026-12-14"}')
+        (aside,) = (fresh.parent / "index").glob("briefings-replaced-*")
+        self.assertEqual((aside / "2026-12-20.json").read_text(), "newer")
+
     def test_a_backup_without_a_run_store_changes_nothing_on_restore(self):
         (self.fake / "bucket" / "backups" / "2026-01-01").mkdir(parents=True)
         empty = self.root / "empty"
