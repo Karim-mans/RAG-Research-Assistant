@@ -465,6 +465,7 @@ class NightlyRunTest(Nights):
             self.assertEqual(draft["spend"]["dollars"], round(saved["dollars"], 6))
 
     def test_without_models_the_night_calls_none_and_keeps_the_list(self):
+        self.assertIsNone(self.steps().briefing_models)  # models.make_models exists, but nothing switches it on
         record = self.run_night(None)
         detail = test_daily_run.step(record, "briefing")["detail"]
         self.assertEqual(detail["state"], "listed")
