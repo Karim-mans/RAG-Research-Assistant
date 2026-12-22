@@ -203,7 +203,7 @@ beside `documents.json`, from the archive and limited to what the public index h
 `"official": true` in `sources.json`. An independent outlet such as Clean Energy Wire stays in the index, in search and in
 `documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
 (404), and then the pages show no news section. Home and the topic pages show the same list, which says that it covers every
-subject: items carry no topic yet.
+subject: the items' topics and region are not published yet (see [topics and region](#topics-and-region)).
 
 `{"format": "news/1", "built_at", "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
 `published_on` (the publisher's own date, never null), `class` and `collected_on` (UTC day the archive first held it, or the
@@ -236,6 +236,31 @@ over what this one would have listed (`news_failed` in the run's record).
 While a data series is off the site, EIA's items are left out of both lists of the published file, which then has `withheld`
 (see [the off switch](#permissions-and-the-off-switch)). The bundle keeps the whole list, and the nightly run compares with
 that one, so the filter never counts as a change.
+
+### Topics and region
+
+Word rules give each item its topics (oil, gas, electricity, renewables; several or none) and a region (`us`, `uk`,
+`global`), with no model (`scripts/sources/news_labels.py`). They read the title, and for EIA's articles and weekly reports and the UK energy department also the
+publisher's own opening words, up to 500 characters. EIA's articles also have summaries written by a model in the archive;
+the rules do not use them.
+
+- **Topics** come from the title, and from the opening words only when the title names none. Every edition of the
+  Short-Term Energy Outlook has all four, and the price cap has gas and electricity.
+- **Region** is that of the place named first, in the title or else in the opening words; another country, several or the world
+  is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.
+
+**They are off.** `SHOW_LABELS` in that module stays `False` until the rules have passed a check against 50 items labelled by hand
+([how](evaluation.md#check-the-news-labels)). While it is off, `news.json` and every page are as described above. Once on, from the next
+nightly run:
+
+- the file has `"labels": true`, and every item has `topics` and `region`. The format stays `news/1`, and the pages still read a
+  file without them, such as a bundle rolled back to;
+- each item shows US, UK or Global. Home lists every item and a topic page its own, and each says which;
+- `recent` holds the ten newest other items and the ten newest of each topic, newest first, and the same again among the
+  publishers besides EIA. Home and each topic page show their first ten.
+
+The off switch for a data series leaves EIA's items out of a labelled file in the same way, and what is left is still the newest of
+the other publishers.
 
 ## Latest changes
 
