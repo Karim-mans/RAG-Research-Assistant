@@ -48,7 +48,7 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 ## Daily and weekly values (`RNGWHHD.json`, `RBRTE.json`, `RWTC.json`, `NW2_EPG0_SWO_R48_BCF.json`)
 
-The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files are unchanged by these and never name them, so one can be taken off the site alone. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
+The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files never name them, so one can be taken off the site alone. A value reaches an Explorer file only as one of its `latest_observations`, for a month after the series' last outcome (for storage that includes the months EIA has only estimated), and publishing leaves those out too when the daily or weekly series is off. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
 
 | Field | Meaning |
 |---|---|
