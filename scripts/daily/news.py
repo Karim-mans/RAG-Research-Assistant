@@ -37,13 +37,14 @@ from scripts.sources import economy_news
 from scripts.sources.cpi import is_superseded
 from scripts.sources import news_labels
 from scripts.sources.file_dates import DATED_BY_COLLECTION, publisher_date
-from scripts.sources.registry import official_publishers, public_publishers, publishers_besides_eia, sources
+from scripts.sources.registry import (official_publishers, public_publishers, publishers_besides_eia, sources,
+                                     unsearched_publishers)
 from scripts.sources.steo import readable_title
 
 RECENT = 10  # what a quiet night shows, on Home and on each topic's and Economy page
-# Sources that give the list nothing: EIA's data API and the Treasury's collected forecasts are figures and no
-# documents, and the others give no dates.
-UNLISTED = DATED_BY_COLLECTION | {"eia_api", "hmt_forecasts"}
+# Sources that give the list nothing: the unsearched ones save figures for the pages, never in the index the list is
+# drawn from (EIA's data API, BEA's table, the Treasury's averages), and the others give no dates.
+UNLISTED = DATED_BY_COLLECTION | unsearched_publishers()
 # In a night's record when its news list could not be built: the next one takes over what it would have listed.
 FAILED = "news_failed"
 
