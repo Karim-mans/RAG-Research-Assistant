@@ -162,12 +162,6 @@ class ServerTest(unittest.TestCase):
 
 
 class StartTests(ServerTest):
-    def test_a_deploy_keeps_the_nightly_run_s_installed_units_current(self):
-        (self.fake / "log").unlink()
-        self.assertEqual(self.script("start.sh").returncode, 0)
-        self.assertTrue([line for line in (self.fake / "log").read_text().splitlines()
-                         if line.startswith("cp ") and "daily-run.service" in line])
-
     def test_a_new_bundle_recreates_only_the_api(self):
         self.publish(bundle="v2")
         result = self.script("start.sh")
@@ -210,6 +204,12 @@ class StartTests(ServerTest):
                 self.assertEqual(json.loads((self.public / "forecasts" / "current.json").read_text())["version"], "v1")
                 self.assertNotIn("stop proxy", self.containers())
                 self.assertEqual(self.healthy_minutes(), 1)
+
+    def test_a_deploy_keeps_the_nightly_run_s_installed_units_current(self):
+        (self.fake / "log").unlink()
+        self.assertEqual(self.script("start.sh").returncode, 0)
+        self.assertTrue([line for line in (self.fake / "log").read_text().splitlines()
+                         if line.startswith("cp ") and "daily-run.service" in line])
 
 
 class NightlyRunTests(ServerTest):
