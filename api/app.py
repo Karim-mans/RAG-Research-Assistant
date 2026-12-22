@@ -766,8 +766,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.get("/api/sources")
     def list_sources():
         last_run, collected = read_only_freshness(settings.event_store)
-        root = settings.bundle_root if published else None
-        return {"sources": site_sources(index, figures, root, collected=collected), "last_run": last_run,
+        folders = (settings.bundle_root, settings.public_dir) if published else (None, None)
+        return {"sources": site_sources(index, figures, *folders, collected=collected), "last_run": last_run,
                 **dates_shown(forecast_dates, allowed())}
 
     def healthy():

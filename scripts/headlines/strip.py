@@ -95,10 +95,22 @@ def publish(root, public, *, registry=REGISTRY):
 
 
 def held(root, *, registry=REGISTRY):
-    """When each outlet that is switched on and has headlines was last read, whether or not they may be shown now."""
+    """The outlets switched on that have headlines, whether or not they may be shown now."""
     saved, on = _saved(Path(root) / HEADLINES), switched_on(root)
-    return {id_: datetime.fromisoformat(saved[id_]["refreshed_at"]) for id_ in outlets(registry)
-            if id_ in on and saved.get(id_, {}).get("headlines")}
+    return frozenset(id_ for id_ in outlets(registry) if id_ in on and saved.get(id_, {}).get("headlines"))
+
+
+def shown(public, now):
+    """The outlets whose headlines the pages show, by the public file: the page hides one last read too long ago."""
+    found = _read(Path(public) / HEADLINES).get("outlets") or []
+    return frozenset(each["id"] for each in found if _is_recent(each.get("refreshed_at"), now))
+
+
+def _is_recent(read_at, now):
+    try:
+        return now - datetime.fromisoformat(read_at) <= SHOWN_FOR
+    except (TypeError, ValueError):
+        return False
 
 
 def withdraw(public):

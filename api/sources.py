@@ -5,7 +5,7 @@ credit line and terms, whether the Research Assistant can search it, and what of
 from datetime import datetime, UTC
 from pathlib import Path
 
-from scripts.deploy.permitted import ECONOMY, figures_held, may_quote
+from scripts.deploy.permitted import ECONOMY, figures_held
 from scripts.forecasts.file_format import OBSERVATION_FILES
 from scripts.headlines import strip
 from scripts.news_attention import meter
@@ -17,8 +17,10 @@ from scripts.sources.registry import REGISTRY, sources
 
 GDELT = "gdelt"  # its figures are the news meter's, which is no data series
 
+
 def source_list(index: SearchIndex, registry=REGISTRY, *, collected: dict[str, str] | None = None) -> list[dict]:
-    """The MCP server's list: registry entries for the publishers in the archive (PUBLISHERS) that this index may show, in registry order.
+    """The MCP server's list: registry entries for the publishers in the archive (PUBLISHERS) that this index may show,
+    in registry order.
 
     The registry also records sources that are never collected, which the site cannot serve, and the public index
     leaves out publishers marked "public_index": false. `collected` is each publisher's collection date from the last
@@ -42,12 +44,13 @@ def held_figures(directory: Path | None) -> frozenset[str]:
     return figures_held({path.name: path.read_bytes() for path in paths if path.is_file() and not path.is_symlink()})
 
 
-def site_sources(index: SearchIndex, figures: frozenset[str], root: Path | None, registry=REGISTRY, *,
-                 collected: dict[str, str] | None = None) -> list[dict]:
+def site_sources(index: SearchIndex, figures: frozenset[str], root: Path | None, public: Path | None,
+                 registry=REGISTRY, *, collected: dict[str, str] | None = None) -> list[dict]:
     """Every registry entry with something on the site, in registry order. A publisher that has nothing yet is left out.
 
-    `figures` are the series held (held_figures) and `root` the folder of the bundles, where what is switched off, the
-    headlines and the news history are kept; None where the pages' files are not published. Each entry says:
+    `figures` are the series held (held_figures). `root` is the folder of the bundles, where what is switched off, the
+    headlines and the news history are kept, and `public` the one the pages read headlines and the news meter from.
+    Without it (local use) they show neither. Each entry says:
 
     - `search`: "yes" if the Research Assistant can search its documents, "paused" while they are withheld, else "no";
     - `shown`: "figures" and "headlines", where the pages show some;
@@ -55,8 +58,9 @@ def site_sources(index: SearchIndex, figures: frozenset[str], root: Path | None,
     """
     allowed = permissions(root, registry)
     searchable, withheld = searchable_publishers(index.keywords, index.publishers), allowed.withheld_publishers()
-    headlines = strip.held(root, registry=registry) if root else {}
-    now = datetime.now(UTC)
+    beside = {"headlines": ("Headlines", strip.held(root, registry=registry), strip.shown(public, datetime.now(UTC))),
+              "figures": ("News meter", {GDELT} if meter.held(root) else (), {GDELT} if meter.shown(public) else ()),
+              } if root and public else {}
     outlets, latest, collected = strip.outlets(registry), latest_releases(index), collected or {}
     listed = []
     for entry in sources(registry):
@@ -66,11 +70,11 @@ def site_sources(index: SearchIndex, figures: frozenset[str], root: Path | None,
                 shown = ["figures"]
             else:
                 hidden.append(terms.label)
-        if id_ == GDELT and root and (news := meter.has_figures(root, allowed)) is not None:
-            (shown if news else hidden).append("figures" if news else "News meter")
-        if id_ in headlines:
-            current = may_quote(allowed) and now - headlines[id_] <= strip.SHOWN_FOR
-            (shown if current else hidden).append("headlines" if current else "Headlines")
+        for kind, (name, held, on_pages) in beside.items():
+            if id_ in on_pages:
+                shown.append(kind)
+            elif id_ in held:
+                hidden.append(name)
         if not (id_ in searchable or shown or hidden):
             continue
         listed.append({**{field: entry.get(field) for field in ("id", "publisher", "licence", "credit", "terms_url")},
