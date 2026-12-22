@@ -424,6 +424,15 @@ class CodeCheckTest(unittest.TestCase):
             with self.subTest(sentence):
                 self.assertEqual(checking.code_problems(sentence, checking.plain(support)), [])
 
+    def test_a_count_is_never_read_from_a_date(self):
+        for support in ("Released 2026-12-05, 80 rigs.", "Released December 12, 2026: 80 rigs.",
+                        "Edition 2026-12: 80 rigs."):
+            with self.subTest(support):
+                self.assertNotEqual(checking.code_problems("There were 12 rigs.", checking.plain(support)), [])
+                self.assertEqual(checking.code_problems("There were 80 rigs in 2026.", checking.plain(support)), [])
+        self.assertEqual(checking.code_problems("There were 12 rigs on December 5.",
+                                                checking.plain("On 2026-12-05 there were 12 rigs.")), [])
+
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
         self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)

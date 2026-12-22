@@ -240,6 +240,18 @@ def dated_months(text):
     return found
 
 
+def undated(text):
+    """The text with each date's month and day left out and its year kept, so a sentence's bare number is never read
+    from a date (12 rigs from 2026-12-05) while "in 2026" still finds its year."""
+    taken = []
+    for (start, end), (_, _, year) in sorted(dated_days(text) + dated_months(text), key=lambda found: found[0]):
+        if not taken or start >= taken[-1][1]:  # one date may be read twice ("December 5, 2026" and its parts)
+            taken.append((start, end, year))
+    for start, end, year in reversed(taken):
+        text = text[:start] + (str(year) if year else "") + text[end:]
+    return text
+
+
 def month_year_problem(date, support):
     month, _, year = date
     held = [(m, y) for _, (m, _, y) in dated_months(support) + dated_days(support)]
@@ -375,11 +387,12 @@ def code_problems(text, support):
                  if not contains(lowered, match.group().lower())]
     skip = [span for span, _ in dates] + [match.span() for match in codes]
     problems += amount_problems(sentence, support, skip)
+    counted = undated(support)
     for found in _NUMBER.finditer(sentence):
         number = found.group()
         if any(start <= found.start() < end for start, end in skip):
             continue
-        if not (contains(support, number) or contains(support.replace(",", ""), number.replace(",", ""))
+        if not (contains(counted, number) or contains(counted.replace(",", ""), number.replace(",", ""))
                 or any(each["number"] == number for each in amounts(sentence, skip) if each["unit"])):
             problems.append(f"the number {number} is not in the claims or figures it names")
     for word in dict.fromkeys(found.group().lower() for found in _WORD_NUMBER.finditer(sentence)):
