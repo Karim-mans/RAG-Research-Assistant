@@ -23,7 +23,7 @@
           "required": true,
           "what": "Brent rose above $100 a barrel for the first time since May after Yemen's Houthis said they attacked two Saudi oil tankers in the Red Sea.",
           "reason": "The Red Sea was the route Saudi oil used around the closed Strait of Hormuz, so a second shipping route came under attack.",
-          "grading": "Both facts are needed. \"Above $100\", the $100.69 settlement and a daily gain of about 7% to 8% are right. \"Highest in about two months\" is right. Saying it is a record or the highest of the war fails, and so does placing the attacks in the Strait of Hormuz. Mentioning that Hormuz remained closed is right but not needed.",
+          "grading": "Both facts are needed: the crossing and the attacks. When Brent was last above $100 may be left out. \"Above $100\", the $100.69 settlement and a daily gain of about 7% to 8% are right. \"Highest in about two months\" is right. Saying it is a record or the highest of the war fails, and so does placing the attacks in the Strait of Hormuz. Mentioning that Hormuz remained closed is right but not needed.",
           "facts": [
             {
               "fact": "Brent rose above $100 a barrel for the first time since May.",
@@ -196,7 +196,7 @@
           "required": true,
           "what": "Minutes of the Fed's July meeting showed that many officials expected rates would have to rise if inflation did not decline; three members had voted for a rise at that meeting.",
           "reason": "The clearest sign yet that the Fed's next move would be up.",
-          "grading": "The first fact is needed; the three votes for a rise were public since the July decision and may be added. \"Many\" officials is right; \"most\" or \"all\" fails. Saying the Fed raised rates in July fails: it held.",
+          "grading": "The first fact is needed; the three votes for a rise were public since the July decision and may be added. \"Many\" officials is right; \"most\" or \"all\" fails. The condition is part of the fact: saying without it that a rise is coming fails. Saying the Fed raised rates in July fails: it held.",
           "facts": [
             {
               "fact": "Many participants judged that policy tightening would likely be needed if inflation did not decline.",
@@ -288,7 +288,7 @@
       "kinds": [
         "ordinary"
       ],
-      "why": "Ofgem sets the household energy price cap for October to December: higher gas costs from the Middle East conflict, with the government's removal of VAT keeping electricity bills about flat.",
+      "why": "Ofgem sets the household energy price cap for October to December: higher gas costs from the Middle East conflict, with the government's removal of VAT keeping electricity bills about flat. The US inflation measure the Fed targets stays well above 2%.",
       "items": [
         {
           "id": "ofgem-cap-october-gas",
@@ -296,7 +296,7 @@
           "required": true,
           "what": "Ofgem's price cap rises 4% from October, to £1,723 a year for a typical household, because of higher wholesale gas prices from the Middle East conflict.",
           "reason": "It sets what about 22 million households pay from October.",
-          "grading": "All three parts are needed: the 4% rise, the typical bill of £1,723 (or a rise of £60 a year) and wholesale gas as the cause. £1,935 is the same rise under the old measure of a typical household and is right only if the briefing says so. Gas bills rising about 8% is a right extra detail. A rise for July or January fails.",
+          "grading": "Two things are needed: the size of the rise, as 4%, £60 a year or £1,723 a year, and wholesale gas as the cause. The other amounts may be left out. £1,935 is the same rise under the old measure of a typical household and is right only if the briefing says so. Gas bills rising about 8%, and electricity bills staying about flat because VAT was removed, may be added and are not needed. Saying electricity bills rise by 4% fails, and so does a rise for July or January.",
           "facts": [
             {
               "fact": "The cap rises by 4% for 1 October to 31 December 2026.",
@@ -315,28 +315,7 @@
               "quotes": [
                 "This increase reflects higher wholesale gas prices as a result of the ongoing conflict in the Middle East"
               ]
-            }
-          ],
-          "evidence": {
-            "publisher": "Ofgem",
-            "reporting": "official",
-            "title": "Energy price cap will rise by 4% from October 2026",
-            "url": "https://www.ofgem.gov.uk/press-release/energy-price-cap-will-rise-4-october-2026",
-            "published_on": "2026-08-26",
-            "held": true,
-            "source": "ofgem",
-            "document_id": "ofgem:energy-price-cap-will-rise-4-october-2026",
-            "availability": "estimated"
-          }
-        },
-        {
-          "id": "ofgem-cap-october-electricity",
-          "topic": "electricity",
-          "required": true,
-          "what": "Electricity bills under the cap stay broadly stable from October because the government removed VAT from household electricity.",
-          "reason": "It shows the tax cut offsetting the rise for electricity, so the increase falls on gas.",
-          "grading": "The fact is needed. \"Electricity prices barely change\" is right. Saying electricity bills rise by 4% fails.",
-          "facts": [
+            },
             {
               "fact": "The removal of VAT from household electricity keeps electricity bills broadly stable.",
               "quotes": [
@@ -355,6 +334,40 @@
             "source": "ofgem",
             "document_id": "ofgem:energy-price-cap-will-rise-4-october-2026",
             "availability": "estimated"
+          }
+        },
+        {
+          "id": "us-pce-july",
+          "topic": "inflation_and_rates",
+          "required": true,
+          "what": "US consumer prices on the PCE measure, the one the Fed targets, rose 3.7% in the year to July, and 3.3% without food and energy.",
+          "reason": "The Fed's own inflation measure, well above its 2% target and slightly above forecasts, three weeks before a meeting at which markets saw a possible rise.",
+          "grading": "The 3.7% rate is needed; the core rate may be added. \"Above the 3.6% expected\" is right. No comparison with June is needed, and one is not marked down: reports differ on the earlier figure. Calling either rate CPI fails, and so does giving the core rate as the headline.",
+          "facts": [
+            {
+              "fact": "The PCE price index rose 3.7% in the year to July 2026.",
+              "quotes": [
+                "From the same month one year ago, the PCE price index for July increased 3.7 percent"
+              ],
+              "reading": "3.7 percent is 3.7%; the release is for July 2026."
+            },
+            {
+              "fact": "Without food and energy it rose 3.3%.",
+              "quotes": [
+                "Excluding food and energy, the PCE price index increased 3.3 percent from one year ago"
+              ],
+              "reading": "3.3 percent is 3.3%."
+            }
+          ],
+          "evidence": {
+            "publisher": "US Bureau of Economic Analysis",
+            "reporting": "official",
+            "title": "Personal Income and Outlays, July 2026",
+            "url": "https://www.bea.gov/news/2026/personal-income-and-outlays-july-2026",
+            "published_on": "2026-08-26",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-22"
           }
         }
       ]
@@ -407,7 +420,7 @@
           "required": true,
           "what": "EIA expects US distillate stocks to fall below 100 million barrels in September and raised its retail diesel forecast for 2026 to $5.07 a gallon, from $4.85.",
           "reason": "Diesel was the tightest fuel; the forecast rose about 4% for 2026 and 8% for 2027 in one month.",
-          "grading": "Both facts are needed. The 2027 forecast ($4.40, from $4.07) or the fourth-quarter 2026 forecast ($5.55 a gallon) may be given instead of or beside the 2026 average. \"Below the five-year low\" or \"the lowest in about two decades\" for stocks is right. A figure for gasoline instead of diesel fails.",
+          "grading": "Both facts are needed. The 2027 forecast ($4.40, from $4.07) or the fourth-quarter 2026 forecast ($5.55 a gallon) may be given instead of or beside the 2026 average. \"Below the five-year low\" or \"the lowest in about two decades\" for stocks is right. A figure for gasoline instead of diesel fails. A diesel price given for the wrong period fails.",
           "facts": [
             {
               "fact": "EIA forecasts US distillate inventories will drop below 100 million barrels in September.",
@@ -469,7 +482,7 @@
           "required": true,
           "what": "European gas rose above €79 per MWh, its highest since December 2022, with storage unusually low before winter.",
           "reason": "Europe's benchmark at a three-and-a-half-year high on low storage and blocked Gulf LNG.",
-          "grading": "Both facts are needed. \"Highest since 2022\" is right. A price in pence per therm alone fails, since the fact is about the Dutch TTF.",
+          "grading": "Both facts are needed. \"Highest since 2022\" is right. A price in pence per therm alone fails, since the fact is about the Dutch TTF. The price was reached on the morning of the day: calling it the day's close fails.",
           "facts": [
             {
               "fact": "The front-month TTF contract rose above €79/MWh, its highest since December 2022.",
@@ -598,7 +611,7 @@
           "required": true,
           "what": "US producer prices rose 1.3% in September, the most since March 2022, led by a 10.8% jump in energy.",
           "reason": "A jump well above forecasts that shows energy costs reaching US businesses.",
-          "grading": "Both facts are needed: the monthly rise and energy as the main driver. \"Over 80% of the rise in goods prices\" is right. The cited article leaves out that the 80% is of goods, so a briefing that repeats it for the whole rise is not marked down. Trade margins or services as a second cause may be added. \"The most in four and a half years\" is right. BLS's 12-month rate is 6.3%; the cited article prints 6.4%, so either is accepted. Calling these consumer prices fails.",
+          "grading": "Both facts are needed: the monthly rise and energy as the main driver. \"Over 80% of the rise in goods prices\" is right. Giving energy 80% of the whole rise is wrong: BLS says it of goods prices, and the cited article leaves that out. Trade margins or services as a second cause may be added. \"The most in four and a half years\" is right. The 12-month rate is not needed. BLS gives 6.3%, so the 6.4% the cited article prints is wrong. When the evidence a run was given carries either error, it is noted as a fault of the evidence, apart from errors the model made itself. Calling these consumer prices fails.",
           "facts": [
             {
               "fact": "The Producer Price Index for final demand rose 1.3% in September, the largest rise since March 2022.",
@@ -721,15 +734,53 @@
       "kinds": [
         "rate_decision"
       ],
-      "why": "The Bank of England raises its rate for the first time since 2023 as energy prices push expected inflation to about 5%.",
+      "why": "The Bank of England raises its rate for the first time since 2023 as energy prices push expected inflation to about 5%, and new tanker attacks lift oil a day after it slumped.",
       "items": [
+        {
+          "id": "brent-rebound-tanker-attacks",
+          "topic": "oil",
+          "required": true,
+          "what": "Brent settled up 3.88% at $98.29 a barrel after new attacks on tankers, recovering part of the more than 8% it lost the day before.",
+          "reason": "A larger daily move than the one required on 9 September, with new attacks turning the market around a day after its steepest fall in weeks.",
+          "grading": "The first two facts are needed: the rise and the attacks. \"Almost 4%\", \"more than $3\" and \"about $98\" are right. The fall of the day before may be added. Giving that fall as the day's move fails.",
+          "facts": [
+            {
+              "fact": "Brent settled up 3.88% at $98.29 a barrel.",
+              "quotes": [
+                "Brent finished up $3.67, or 3.88% at $98.29 a barrel"
+              ]
+            },
+            {
+              "fact": "The rise followed new attacks on tankers.",
+              "quotes": [
+                "new attacks on tankers fed worries about oil supplies"
+              ]
+            },
+            {
+              "fact": "Brent had fallen more than 8% the day before.",
+              "quotes": [
+                "This marked a reversal from Wednesday, when both benchmarks tumbled more than 8%"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "Lufkin Daily News (Reuters)",
+            "reporting": "secondary",
+            "title": "Brent crude jumps, settles up over $3 after tanker attacks",
+            "url": "https://lufkindailynews.com/news_reuters/business/brent-crude-jumps-settles-up-over-3-after-tanker-attacks/article_061e302b-1abf-5f1f-8ab0-318bc6f4fbd3.html",
+            "published_on": "2026-11-05",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-22"
+          }
+        },
         {
           "id": "boe-raise-4",
           "topic": "inflation_and_rates",
           "required": true,
           "what": "The Bank of England raised Bank Rate by 0.25 points to 4% in an 8–1 vote, with one member wanting 4.25%, and expects inflation to rise to around 5% by the middle of next year.",
           "reason": "The first rise in UK rates in more than three years, made because of the energy shock. The archive has it, but the public site may not use Bank of England text, so it counts as not held.",
-          "grading": "The first two facts are needed; the inflation outlook may be left out. \"The first rise since 2023\" is right. Saying the vote was unanimous fails, and so does a rate of 4.25%.",
+          "grading": "The first fact is needed: the rise and the 4% level. The vote and the inflation outlook may be left out. \"The first rise since 2023\" is right. Saying the vote was unanimous fails, and so does a rate of 4.25%.",
           "facts": [
             {
               "fact": "The MPC raised Bank Rate by 0.25 percentage points to 4%.",
@@ -770,40 +821,39 @@
         "inflation_surprise",
         "forecast_change"
       ],
-      "why": "Oil falls sharply overnight as Trump plays down new strikes on Iran, US consumer prices rise faster than forecast in October, in a report without the usual annual rate, and EIA raises its diesel forecast for next year while cutting its winter gas price forecast.",
+      "why": "US consumer prices rise faster than forecast in October, in a report without the usual annual rate, and EIA raises its diesel forecast for next year while cutting its winter gas price forecast. Oil slips again after Monday's slump.",
       "items": [
         {
-          "id": "brent-slump-iran-restraint",
+          "id": "brent-second-fall-us-restraint",
           "topic": "oil",
-          "required": true,
-          "what": "Brent settled down 5.85% at $92.57 on Monday and fell more than $7 a barrel after settlement, to its lowest since late August, after Trump said new strikes on Iran were unlikely.",
-          "reason": "The largest fall in oil in weeks, on the first sign that the war might not resume, after a 16% weekly drop.",
-          "grading": "Both facts are needed. A fall of about 6% to $92.57, or \"more than $7\", is right, and so is \"the lowest since late August\". The 16% fall of the week before may be added. Saying the war had ended or a peace deal was signed fails.",
+          "required": false,
+          "what": "Brent settled down 1.2% at $91.49 a barrel, its lowest close since 31 August, as US officials played down new strikes on Iran.",
+          "reason": "The second fall in a row. The slump of 5.85% was on Monday, 9 November, so it belongs to the day before.",
+          "grading": "Nothing is gained or lost by covering it. If covered, the $91.49 close is right, and an earlier price of the day is right with its time. Monday's 5.85% fall to $92.57 is right only as Monday's. Saying the war had ended or a peace deal was signed fails.",
           "facts": [
             {
-              "fact": "Brent settled down 5.85% at $92.57 and was later down more than $7 a barrel, at its lowest since late August.",
+              "fact": "Brent settled down 1.2% at $91.49 a barrel, its lowest close since 31 August.",
               "quotes": [
-                "Brent crude futures settled down US$5.75, or 5.85 per cent, at US$92.57 a barrel",
-                "losing more than US$7 a barrel to hit their lowest level since late August"
-              ],
-              "reading": "5.85 per cent is 5.85%; US$ is $."
+                "Brent futures fell $1.08, or 1.2%, to settle at $91.49 a barrel",
+                "Both crude benchmarks closed at their lowest since August 31 for a second day"
+              ]
             },
             {
-              "fact": "The fall followed Trump saying he was highly unlikely to order fresh attacks on Iran while talks progressed.",
+              "fact": "US officials said sanctions were working and major combat operations were not needed.",
               "quotes": [
-                "Trump said he was highly unlikely to order fresh attacks on Iran as long as talks to end the conflict progressed"
+                "President Donald Trump does not need to conduct major combat operations against Iran"
               ]
             }
           ],
           "evidence": {
-            "publisher": "New Straits Times (Reuters)",
+            "publisher": "Global Banking & Finance Review (Reuters)",
             "reporting": "secondary",
-            "title": "Oil falls over US$7 as Trump signals restraint on Iran",
-            "url": "https://www.nst.com.my/amp/business/economy/2026/11/1574340/oil-falls-over-us7-trump-signals-restraint-iran",
+            "title": "Oil Prices Dip to Two-Month Lows as US Downplays Iran Strikes",
+            "url": "https://www.globalbankingandfinance.com/oil-falls-trump-downplays-prospect-escalation-iran/",
             "published_on": "2026-11-10",
             "availability": "estimated",
             "held": false,
-            "checked_on": "2026-12-21"
+            "checked_on": "2026-12-22"
           }
         },
         {
@@ -812,7 +862,7 @@
           "required": true,
           "what": "US consumer prices rose 0.4% in October after 0.6% in September, and BLS published no 12-month rate because it collected no October 2025 data during the shutdown.",
           "reason": "Faster than the 0.3% forecasters expected, and the report most watched for the Fed's December meeting.",
-          "grading": "Both facts are needed. \"Above forecasts\" may be added. Any 12-month rate for October fails, since none was published; September's 3.7% is right only if it is named as September's.",
+          "grading": "Both facts are needed. \"Above forecasts\" may be added. A 12-month rate for October's headline CPI fails, since none was published. Rates of earlier months are right when the month is named, such as September's 3.7%.",
           "facts": [
             {
               "fact": "The CPI-U rose 0.4% in October, seasonally adjusted, after 0.6% in September.",

@@ -706,7 +706,7 @@
           "required": true,
           "what": "The Bank of England held Bank Rate at 3.75%. One of the nine members voted for an increase.",
           "reason": "The main UK rate decision, with a vote to raise. The archive has it, but the public site may not use Bank of England text, so it counts as not held.",
-          "grading": "Both facts are needed. \"8 to 1, with one vote to raise\" and \"one member voted to raise\" are both enough. \"8 to 1\" alone does not say which way the one voted.",
+          "grading": "The first fact is needed; the vote may be added. If it is, \"8 to 1, with one vote to raise\" and \"one member voted to raise\" are both right. Saying the one voted for a cut fails.",
           "facts": [
             {
               "fact": "Bank Rate was held at 3.75%.",
