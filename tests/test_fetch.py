@@ -21,7 +21,7 @@ from urllib.request import AbstractHTTPHandler
 from urllib.response import addinfourl
 
 from scripts.ingestion import cli
-from scripts.ingestion.collectors import eia_api
+from scripts.ingestion.collectors import eia_api, eia_news
 from scripts.ingestion.common import LeftAlone, _closed, fetch, limited_waits
 from scripts.ingestion.refusals import explain
 
@@ -68,7 +68,8 @@ class FetchTest(unittest.TestCase):
         for key, value in fields.items():
             found[key] = value
         response = addinfourl(io.BytesIO(body), found, request.full_url, status)
-        response.msg = {200: "OK", 302: "Found", 403: "Forbidden", 404: "Not Found", 429: "Too Many Requests", 503: "Service Unavailable"}[status]
+        response.msg = {200: "OK", 302: "Found", 403: "Forbidden", 404: "Not Found", 408: "Timeout", 429: "Too Many Requests", 500: "Error",
+                        502: "Bad Gateway", 504: "Gateway Timeout", 503: "Service Unavailable"}[status]
         return response
 
     def refused(self, url, body, content_type="text/html", status=403):
@@ -142,6 +143,27 @@ class WaitTests(FetchTest):
         self.now += 7201
         self.assertEqual(fetch("https://example.org/a"), b"page")
 
+    def test_a_long_wait_asked_for_at_the_last_try_or_after_a_redirect_is_respected_too(self):
+        answers = iter(("1", "1", "1", "7200"))
+        self.reply = lambda *_: (429, {"Retry-After": next(answers)}, b"slow down")
+        for _ in range(2):
+            with self.assertRaisesRegex(LeftAlone, "example.org asked us to wait"):
+                fetch("https://example.org/a")
+        self.assertEqual(len(self.sent), 4)
+        self.reply = lambda url, _: (302, {"Location": "https://busy.example/b"}, b"") if "start" in url else \
+            (429, {"Retry-After": "121"}, b"slow down")
+        for url in ("https://start.example/a", "https://start.example/c", "https://busy.example/b"):
+            with self.assertRaisesRegex(LeftAlone, "busy.example asked us to wait 3 minutes"):
+                fetch(url)
+        self.assertEqual(len(self.sent), 6)
+
+    def test_ordinary_tries_are_as_before(self):
+        for status in (408, 429, 500, 502, 503, 504):
+            with self.subTest(status):
+                self.slept.clear()
+                self.refused("https://example.org/", b"later", "text/plain", status=status)
+                self.assertEqual(self.slept, [1, 2, 4])
+
     def test_another_site_is_asked_as_usual(self):
         self.busy("7200")
         with self.assertRaises(LeftAlone):
@@ -184,6 +206,28 @@ class WaitTests(FetchTest):
                 with suppress(ConnectionResetError):
                     fetch("https://example.org/a")
         self.assertLessEqual(sum(self.slept), 600)
+
+    def test_a_lost_connection_s_message_leaves_the_key_out(self):
+        def lost(*_):
+            raise ConnectionResetError(f"lost {API}")
+        self.reply = lost
+        with patch("scripts.ingestion.common.ALL_WAITS", 0), self.assertRaises(LeftAlone) as raised:
+            fetch(API)
+        self.assertNotIn(KEY, "".join(traceback.format_exception(raised.exception)))
+
+    def test_a_collection_s_waits_count_together(self):
+        def collect(run):
+            for number in range(50):
+                run.read(f"https://example.org/{number}")
+        self.busy("100")
+        with tempfile.TemporaryDirectory() as folder, patch.object(eia_news, "collect", collect), \
+                redirect_stdout(io.StringIO()):
+            for _ in range(2):  # each collection has its own
+                self.busy("100")
+                self.slept.clear()
+                with self.assertRaisesRegex(LeftAlone, "10 minutes allowed for a source"):
+                    cli.refresh("eia_news", date(2026, 12, 16), date(2026, 12, 20), Path(folder) / "eia.sqlite3")
+                self.assertEqual(self.slept, [100] * 6)
 
     def test_a_night_loses_only_the_source_that_was_asked_to_wait_and_records_why(self):
         self.busy("7200")

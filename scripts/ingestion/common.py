@@ -74,19 +74,23 @@ class _Waits:
 
     def wait(self, url, seconds, error):
         """Wait before the next try, or raise LeftAlone if that is too long."""
-        host = urlsplit(url).hostname
+        refused = isinstance(error, HTTPError)
+        host = urlsplit((error.url if refused else None) or url).hostname  # after a redirect, where it led
         if seconds > ONE_WAIT:
             reason = (f"{host} asked us to wait {_minutes(seconds)}, more than the {_minutes(ONE_WAIT)} allowed, so it is "
                       "left alone until then")
-            _closed[host] = time.monotonic() + seconds, reason
+            for asked in {host, urlsplit(url).hostname}:
+                _closed[asked] = time.monotonic() + seconds, reason
         elif self.spent + seconds > ALL_WAITS:
             reason = self.over = (f"waiting for {host} came to more than the {_minutes(ALL_WAITS)} allowed for a source, "
                                   "so it is not asked again tonight")
         else:
             self.spent += seconds
+            if refused:
+                error.close()  # its connection need not stay open meanwhile
             time.sleep(seconds)
             return
-        if isinstance(error, HTTPError):
+        if refused:
             explain(error, url)
             said = str(error)
         else:
@@ -131,11 +135,11 @@ def fetch(url):
             with urlopen(request, timeout=35) as response:
                 return response.read()
         except HTTPError as error:
-            if error.code not in {408, 429, 500, 502, 503, 504} or attempt == 3:
-                explain(error, url)
-                raise
             asked = _asked_wait(error)
             failure, delay = error, 2 ** attempt if asked is None else asked
+            if error.code not in {408, 429, 500, 502, 503, 504} or (attempt == 3 and delay <= ONE_WAIT):
+                explain(error, url)
+                raise
         except (OSError, IncompleteRead) as error:
             if attempt == 3:
                 raise
