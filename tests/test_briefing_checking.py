@@ -409,6 +409,21 @@ class CodeCheckTest(unittest.TestCase):
         self.assertEqual(checking.code_problems("Growth was 0%.", checking.plain("Growth was 0.0%.")), [])
         self.assertEqual(checking.code_problems("Growth was 0.4%.", checking.plain("Growth was 0.43%.")), [])
 
+    def test_barrels_a_day_are_an_amount_with_their_scale(self):
+        wrong = [("Output was 13.5 thousand b/d and stocks 2 million barrels.", "Output was 13.5 million b/d."),
+                 ("Output was 13.5 million b/d.", "Output was 13.5 million barrels."),
+                 ("Stocks were 13.5 million barrels.", "Output was 13.5 million barrels per day.")]
+        for support, sentence in wrong:
+            with self.subTest(sentence):
+                self.assertNotEqual(checking.code_problems(sentence, checking.plain(support)), [])
+        true = [("US crude oil production averaged 13.4927 million barrels per day in 2025.",
+                 "US crude production averaged 13.5 million b/d in 2025."),
+                ("Crude production was 13.5 million b/d.", "Crude production was 13.5 million barrels per day."),
+                ("Stocks fell 1.27 million barrels.", "Stocks fell 1.3 million barrels.")]
+        for support, sentence in true:
+            with self.subTest(sentence):
+                self.assertEqual(checking.code_problems(sentence, checking.plain(support)), [])
+
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
         self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)

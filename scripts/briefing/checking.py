@@ -95,7 +95,7 @@ _PERCENT = re.compile(r"\bper ?cent\b", re.I)
 # Both texts are read with their units written one way first (units_one_way), as the amount check reads them.
 UNITS = {"%": r"%", "percentage points": r"\bpercentage points?\b", "cents": r"\bcents?\b",
          "pence": r"\bpence\b|\d ?p\b", "cubic feet": r"\bcubic f(?:ee|oo)t\b",
-         "cubic metres": r"\bcubic met(?:re|er)s?\b", "MMBtu": r"mmbtu\b", "barrels": r"\bbarrels?\b|\bbbl\b",
+         "cubic metres": r"\bcubic met(?:re|er)s?\b", "MMBtu": r"mmbtu\b", "barrels": r"\bbarrels?\b(?! (?:a|per) day)|\bbbl\b",
          "b/d": r"\bb/d\b|\bbarrels? (?:a|per) day\b", "gallons": r"\bgallons?\b",
          "kWh": r"\bkwh\b", "MWh": r"\bmwh\b", "GWh": r"\bgwh\b", "TWh": r"\btwh\b", "kW": r"\bkw\b",
          "MW": r"\bmw\b", "GW": r"\bgw\b",
@@ -266,7 +266,8 @@ _AFTER = [(r"percentage points?\b|pp\b", "percentage points"), (r"%|per ?cent\b"
           (r"pence\b|p\b", "pence"), (r"bcf\b", "Bcf"), (r"tcf\b", "Tcf"), (r"cubic f(?:ee|oo)t\b", "cubic feet"),
           (r"cubic met(?:re|er)s?\b", "cubic metres"), (r"kwh\b|kilowatt-?hours?\b", "kWh"), (r"mwh\b|megawatt-?hours?\b", "MWh"),
           (r"gwh\b|gigawatt-?hours?\b", "GWh"),
-          (r"twh\b|terawatt-?hours?\b", "TWh"), (r"kw\b", "kW"), (r"mw\b", "MW"), (r"gw\b", "GW"), (r"barrels?\b|bbl\b", "barrels"),
+          (r"twh\b|terawatt-?hours?\b", "TWh"), (r"kw\b", "kW"), (r"mw\b", "MW"), (r"gw\b", "GW"),
+          (r"b/d\b|barrels? (?:a|per) day\b", "b/d"), (r"barrels?\b|bbl\b", "barrels"),
           (r"gallons?\b", "gallons"), (r"tonnes?\b|tons?\b", "tonnes"), (r"dollars?\b|\$|usd\b", "$"),
           (r"pounds?\b|£|gbp\b", "£"), (r"euros?\b|€|eur\b", "€")]
 _AMOUNT = re.compile(r"(?:\b(?P<range>to|from|by) )?(?P<currency>US\$|[$£€])?(?<![\w.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
