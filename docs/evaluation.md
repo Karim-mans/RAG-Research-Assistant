@@ -214,6 +214,18 @@ uv run python -m evals.briefing --approve development NAME
 
 The command only reads the archive and is free. On its own it checks the development days and that neither file changed since its version. `--record` checks both files in full: the split, every quote against the copy of the document that was available on the day, the dates and the availability levels. Quotes from pages outside the archive were copied by hand on their `checked_on` date and are not checked again. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked one list by hand, `development` or `held_out`. A list keeps its approval until it changes. The paid run that scores the briefing must refuse a list nobody has checked.
 
+### Scoring the test days
+
+```sh
+uv run python -m evals.briefing.score --demo --out FOLDER
+```
+
+The scorer ([`run.py`](../evals/briefing/run.py)) runs each day twice, as if it were that day: an archive run offered every archived source and a production-equivalent run offered only the nightly sources. Each run replays the day's list as the nightly run would have had it at midnight UTC ([`replay.py`](../evals/briefing/replay.py): the copy of each document available by then, values first seen that day, each with its availability level; unknown material is left out), makes the briefing with the night's own code, and is graded. A judge ([`judge.py`](../evals/briefing/judge.py)) grades each required fact as covered, missing or wrong, each item's unsupported statements, wrong figures and repeats, and which listed response a correction or source error matches. Code then gives every missed required entry and every missed fact of a covered entry one cause ([`causes.py`](../evals/briefing/causes.py): coverage gap, collection failure, selection failure, retrieval failure, generation failure or unknown, each with the step it names), and checks everything every model call received for later copies, later figure versions and later corrections ([`leakage.py`](../evals/briefing/leakage.py)). An entry may list `same_evidence`: other archived documents holding the same evidence, checked by hand.
+
+It refuses a list that differs from its fingerprint, a list nobody has checked, held-out and older days until `frozen.json` beside the lists names a commit the briefing, research, retrieval and scoring code still match, and a model other than the one `model.json` names. Each result is a new folder holding the configuration, the reference version, every list, draft, research run, verdict, cause and leak, `scores.json` and `report.md`; a second held-out result is named a repeat. The scoring rules and thresholds are in [`scoring.py`](../evals/briefing/scoring.py).
+
+`--demo` scores three invented days (a crowded news day with a later correction, a restraint day and an empty day) with fake models and a fake judge, in a new folder under `FOLDER`, and prints the report: it is free and touches nothing in `data/`. A paid run is not wired yet: it needs real models and a judge, and Karim's review of the scoring rules, the judge's instructions, the approval gates and the cost.
+
 ## Run the quality gate
 
 The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.

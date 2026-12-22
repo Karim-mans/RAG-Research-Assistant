@@ -1,0 +1,149 @@
+"""The figures of one part (development, held-out or older), from the graded runs of its days. Plain arithmetic.
+
+Every figure is reported for each run apart: the archive run (every archived source) and the production-equivalent
+run (only the sources the nightly run collects). RULES below is the scoring as Karim agreed it, saved with each result.
+"""
+
+from collections import Counter
+from hashlib import sha256
+import json
+from statistics import mean
+
+from scripts.briefing.money import CAP
+
+from .causes import CAUSES
+from .coverage import coverage_groups
+
+LEVELS = ("confirmed", "estimated", "unknown")
+# Each run's recall is counted over the required entries its own sources could reach.
+OWN_GROUP = {"archive": "archive", "production": "production"}
+THRESHOLDS = {"nightly_source_coverage_minimum": 0.50, "nightly_source_coverage_target": 0.75, "cap_usd": CAP}
+
+RULES = {
+    "facts": "Required facts are graded one by one by the judge: covered, missing or wrong. One item may cover the "
+             "facts of several entries.",
+    "entries": "A required entry is complete when every fact is covered, partial when some are covered and none is "
+               "wrong, wrong when any fact is stated wrongly, and missed when none is covered. It appears (counts "
+               "for recall) when complete or partial.",
+    "optional": "Optional entries are not graded: they neither earn nor cost anything.",
+    "availability": "An entry whose evidence was unknown at the cutoff is not evaluable, never a pass. Results from "
+                    "confirmed and estimated evidence are reported apart, and every figure gives the confirmed, "
+                    "estimated and unknown counts.",
+    "recall": "The archive run's recall is over the required entries the archive holds, the production run's over "
+              "those the nightly sources hold; overall recall over every required entry is given beside each. A "
+              "group with no required entry has no recall: not available, never 0% or 100%.",
+    "averages": "Results are given over all entries and as the average of the days that have the group; quiet "
+                "days are reported apart and left out of every news score.",
+    "errors": "Wrong answers (a wrong fact, or a correction or source error graded fail) and leaks (a correction "
+              "graded leak, or anything the leakage check found in a model's input) are counted apart, never as one "
+              "error rate.",
+    "source_coverage": "Nightly source coverage is the required entries whose evidence the nightly sources held, out "
+                       "of all required entries. Below the minimum, publication is blocked as a source gap; it is "
+                       "never a failure of the briefing and never changes its recall.",
+    "causes": "Every missed required entry and every missed fact of a covered entry gets one cause, worked out by "
+              "code (evals/briefing/causes.py). Unknown is always shown.",
+    "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
+             "call, no search, no spending and no draft.",
+    "parts": "Development, held-out and older days are scored and reported apart.",
+}
+RULES_VERSION = sha256(json.dumps([RULES, THRESHOLDS], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def appeared(status):
+    return status in ("complete", "partial")
+
+
+def share(hit, of):
+    return round(hit / of, 4) if of else None
+
+
+def coverage(days, nightly):
+    """The three coverage groups with counts, each split by the level of its evidence."""
+    levels = {f"{day['cutoff']} {item['id']}": item["evidence"]["availability"]
+              for day in days for item in day["items"]}
+    return {group: {"entries": len(names), "levels": {level: sum(levels[name] == level for name in names)
+                                                      for level in LEVELS}}
+            for group, names in coverage_groups(days, nightly).items()}
+
+
+def source_coverage(groups):
+    """The nightly sources' share of the required entries, against the minimum and the target."""
+    held, of = groups["production"]["entries"], groups["overall"]["entries"]
+    found = share(held, of)
+    minimum, target = THRESHOLDS["nightly_source_coverage_minimum"], THRESHOLDS["nightly_source_coverage_target"]
+    return {"held": held, "of": of, "share": found, "minimum": minimum, "target": target,
+            "meets_minimum": None if found is None else found >= minimum,
+            "meets_target": None if found is None else found >= target,
+            "blocks_publication": None if found is None else found < minimum}
+
+
+def recall(rows, group, level=None):
+    """{"hit", "of", "share", "levels"} over the required entries of a group, all its days together."""
+    inside = [row for row in rows if group in row["groups"]]
+    counts = {each: sum(row["level"] == each for row in inside) for each in LEVELS}
+    base = [row for row in inside if row["status"] != "not_evaluable" and (level is None or row["level"] == level)]
+    hit = sum(appeared(row["status"]) for row in base)
+    return {"hit": hit, "of": len(base), "share": share(hit, len(base)), "levels": counts}
+
+
+def day_average(rows, group):
+    """The average of the days' own recalls, over the days that have the group; None when no day has it."""
+    found = [recall([row for row in rows if row["day"] == day], group)["share"] for day in dict.fromkeys(
+        row["day"] for row in rows)]
+    found = [each for each in found if each is not None]
+    return {"share": round(mean(found), 4) if found else None, "days": len(found)}
+
+
+def run_scores(kind, results):
+    """The figures of one run kind over the part's days."""
+    news = [result for result in results if not result["quiet_test"]]
+    rows = [{**entry, "day": result["day"]} for result in news for entry in result["entries"] if entry["required"]]
+    own = OWN_GROUP[kind]
+    evaluable = [row for row in rows if row["status"] != "not_evaluable"]
+    facts = [verdict for row in evaluable for verdict in row["facts"] or []]
+    items = [flag for result in news for flag in result["items"]]
+    outcomes = [outcome for result in results for outcome in result["outcomes"]]
+    leaks = [{**leak, "day": result["day"]} for result in results for leak in result["leaks"]]
+    causes = Counter(cause["cause"] for result in results for cause in result["causes"])
+    steps = Counter(f"{cause['cause']}: {cause['step']}" for result in results for cause in result["causes"])
+    spend = [{"day": result["day"], "dollars": result["spend"]} for result in results]
+    return {
+        "recall": {"own": {"group": own, **recall(rows, own), "day_average": day_average(rows, own)},
+                   "overall": {"group": "overall", **recall(rows, "overall"),
+                               "day_average": day_average(rows, "overall")},
+                   "by_level": {level: recall(rows, own, level) for level in ("confirmed", "estimated")}},
+        "not_evaluable": [f"{row['day']} {row['id']}" for row in rows if row["status"] == "not_evaluable"],
+        "statuses": dict(Counter(row["status"] for row in rows)),
+        "facts": {"covered": sum(each["verdict"] == "covered" for each in facts),
+                  "missing": sum(each["verdict"] == "missing" for each in facts),
+                  "wrong": sum(each["verdict"] == "wrong" for each in facts), "of": len(facts),
+                  "by_level": {level: {"covered": sum(v["verdict"] == "covered" for row in evaluable
+                                                      if row["level"] == level for v in row["facts"] or []),
+                                       "of": sum(len(row["facts"] or []) for row in evaluable if row["level"] == level)}
+                               for level in ("confirmed", "estimated")}},
+        "items": {"items": len(items), "unsupported": sum(len(each["unsupported"]) for each in items),
+                  "wrong_figures": sum(len(each["wrong_figures"]) for each in items),
+                  "repeats": sum(each["repeats"] is not None for each in items)},
+        "wrong_answers": {"wrong_facts": [f"{row['day']} {row['id']}" for row in rows if row["status"] == "wrong"],
+                          "outcomes_failed": [f"{each['day']} {each['entry']}" for each in outcomes
+                                              if each["grade"] == "fail"]},
+        "leaks": {"outcomes_leaked": [f"{each['day']} {each['entry']}" for each in outcomes if each["grade"] == "leak"],
+                  "inputs": leaks,
+                  "unrecorded": [f"{result['day']}: {each}" for result in results for each in result["unrecorded"]]},
+        "outcomes": outcomes,
+        "causes": {cause: causes.get(cause, 0) for cause in CAUSES},
+        "cause_steps": dict(sorted(steps.items())),
+        "quiet": [{"day": result["day"], **result["quiet"]} for result in results if result["quiet_test"]],
+        "failed": [f"{result['day']}: {result['failed']}" for result in results if result["failed"]],
+        "cost": {"nights": spend, "average": round(mean(each["dollars"] for each in spend), 6) if spend else None,
+                 "over_cap": [each["day"] for each in spend if each["dollars"] > CAP + 1e-9]},
+    }
+
+
+def part_scores(part, days, results, nightly):
+    """Everything the report states of one part."""
+    groups = coverage(days, nightly)
+    return {"part": part, "days": len(days), "quiet_days": sum(bool(day.get("quiet_test")) for day in days),
+            "coverage": groups, "nightly_source_coverage": source_coverage(groups),
+            "runs": {kind: run_scores(kind, [result for result in results if result["run"] == kind])
+                     for kind in OWN_GROUP}}

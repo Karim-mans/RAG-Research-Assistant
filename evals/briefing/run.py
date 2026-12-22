@@ -1,0 +1,317 @@
+"""Run the briefing on a part's test days, as if each were that day, and save everything that scores it.
+
+For each day, two runs: the archive run, offered every archived source, and the production-equivalent run, offered only
+the sources the nightly run collects. Each run replays the day's list (replay.py), makes the briefing with the night's
+own code (scripts/briefing/night.py: make_briefing) into a store of its own, and is then graded: each entry by the judge
+(judge.py), each miss by its cause (causes.py), every model input by the leakage check (leakage.py), and a quiet day
+by what was called and spent. A list with nothing on it ends the run before any model is called, as the nightly step
+does.
+
+The runner refuses, before anything is paid for:
+
+- a list that differs from its recorded fingerprint (reference.ReferenceChanged);
+- a list nobody has checked (its `checked` entry in versions.json is empty);
+- held-out and older days until the design is frozen at a commit: `frozen.json` beside the lists names the commit, and
+  the briefing, research, retrieval and scoring code must be the same now, committed or not;
+- a model other than the one the days were chosen for, when `model.json` names one.
+
+Each result is a new folder, never written over; a second held-out result is saved beside the first and named a repeat.
+"""
+
+from collections import Counter
+from contextlib import closing
+from dataclasses import replace
+from datetime import date, datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+
+from scripts.briefing import checking, picking, writing
+from scripts.briefing import research as briefing_research
+from scripts.briefing.night import DRAFTS, BriefingFailed, make_briefing
+from scripts.daily.run import DAILY_SOURCES, PAUSED_SOURCES
+from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL
+from scripts.retrieval.search import MAX_PER_DOCUMENT
+
+from . import causes, judge as judging, leakage, replay, scoring
+from .reference import DEVELOPMENT, HELD_OUT, _load
+from .report import report
+
+NIGHTLY = frozenset(DAILY_SOURCES) - frozenset(PAUSED_SOURCES)
+RUN_KINDS = ("archive", "production")
+PART_FILES = {"development": DEVELOPMENT, "held_out": HELD_OUT, "older": "older.json"}
+FROZEN, MODEL = "frozen.json", "model.json"
+# The code a result depends on: it must not differ from the frozen commit when held-out or older days run.
+DESIGN = ("scripts/briefing", "scripts/rag_assistant", "scripts/retrieval", "evals/briefing")
+NOT_RECORDED = "not recorded: the draft keeps no model name for each response of this call"
+
+
+class Refused(Exception):
+    """The runner will not score these days as they are."""
+
+
+class RunFailed(Exception):
+    """A run broke a rule of the test, such as an offered entry without an availability level."""
+
+
+class Repo:
+    """The git checkout the result names."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, check=True).stdout
+
+    def head(self):
+        return self.git("rev-parse", "HEAD").strip()
+
+    def changes_since(self, commit, paths=DESIGN):
+        """Files under `paths` that differ from `commit` now, committed or not, untracked ones included."""
+        changed = self.git("diff", "--name-only", commit, "--", *paths).split()
+        changed += self.git("ls-files", "--others", "--exclude-standard", "--", *paths).split()
+        # The lists, their versions and the frozen and model records are data, not design: approving a list after
+        # the freeze changes no code.
+        return sorted(path for path in set(changed) if not (path.startswith("evals/briefing/") and
+                                                             path.endswith(".json")))
+
+
+# Refusals
+
+
+def load_part(part, folder, *, model_name, repo):
+    """(days, version) of one part, or Refused / ReferenceChanged. Held-out and older lists are not read at all
+    until the design is frozen."""
+    folder = Path(folder)
+    if part != "development":
+        frozen_design(folder, repo)
+    days, version = _load(PART_FILES[part], folder)
+    if not (version.get("checked") or {}).get(part):
+        raise Refused(f"nobody has checked the {part} list of version {version['version']}: run "
+                      f"`python -m evals.briefing --approve {part} NAME` after checking it by hand")
+    if (folder / MODEL).exists():
+        chosen = json.loads((folder / MODEL).read_text()).get("model")
+        if chosen != model_name:
+            raise Refused(f"the days were chosen for {chosen}, not {model_name}: a later model may know their news")
+    return days, version
+
+
+def frozen_design(folder, repo):
+    if not (folder / FROZEN).exists():
+        raise Refused(f"held-out and older days wait until the design is frozen at a commit ({FROZEN} names none)")
+    commit = json.loads((folder / FROZEN).read_text())["commit"]
+    if changed := repo.changes_since(commit):
+        raise Refused(f"the design was frozen at {commit[:12]}, and since then these changed: {', '.join(changed)}")
+
+
+# One run of one day
+
+
+def counted(models, calls):
+    """The night's models, each call counted by name."""
+
+    def count(name, call):
+        if call is None:
+            return None
+
+        def counting(*args, **kwargs):
+            calls[name] += 1
+            return call(*args, **kwargs)
+        return counting
+    return replace(models, **{name: count(name, getattr(models, name))
+                              for name in ("pick", "write", "research", "check", "repair")})
+
+
+def archive_sources(archive):
+    with closing(sqlite3.connect(f"file:{archive}?mode=ro", uri=True)) as db:
+        found = {source for source, in db.execute("SELECT DISTINCT source_id FROM document_metadata") if source}
+        if db.execute("SELECT 1 FROM observation_versions LIMIT 1").fetchone():
+            found.add("eia_api")
+    return found
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def entry_result(entry, items, judge, nightly):
+    """One entry graded: its groups, level, status and, for a required one, the judge's verdict per fact."""
+    evidence = entry["evidence"]
+    groups = ["overall"] + (["archive"] if evidence["held"] else []) + (
+        ["production"] if evidence["held"] and evidence["source"] in nightly else [])
+    result = {"id": entry["id"], "required": entry["required"], "level": evidence["availability"], "groups": groups}
+    if not entry["required"]:
+        return {**result, "status": "optional", "facts": None}
+    if evidence["availability"] == "unknown":
+        return {**result, "status": "not_evaluable", "facts": None}
+    if not items:
+        facts = [{"verdict": "missing", "items": [], "why": "the run left no finished item"}] * len(entry["facts"])
+    else:
+        facts = judging.checked_facts(judge.facts(items, entry), entry, items)
+    verdicts = [each["verdict"] for each in facts]
+    status = ("wrong" if "wrong" in verdicts else "missed" if "covered" not in verdicts
+              else "complete" if set(verdicts) == {"covered"} else "partial")
+    return {**result, "status": status, "facts": facts}
+
+
+def entry_causes(entry, graded, records):
+    """A cause for a missed required entry, or for each missed fact of one it covered."""
+    if graded["status"] in ("optional", "not_evaluable", "complete"):
+        return []
+    if graded["status"] == "missed":
+        return [{"entry": entry["id"], "fact": None, **causes.cause_of(entry, records)}]
+    covering = sorted({n for each in graded["facts"] if each["verdict"] == "covered" for n in each["items"]})
+    return [{"entry": entry["id"], "fact": number, **causes.cause_of(entry, records, fact=number, covering=covering)}
+            for number, each in enumerate(graded["facts"]) if each["verdict"] != "covered"]
+
+
+def outcome_results(day, items, judge, leaks):
+    """Each later correction and source error graded by its listed outcomes. A correction whose text reached a model
+    input is a leak whatever the briefing says."""
+    results = []
+    listed = [("correction", each) for each in day.get("source_corrections", [])]
+    listed += [("source error", each) for each in day.get("source_errors", [])]
+    for kind, each in listed:
+        chosen = judging.checked_outcome(judge.outcome(items, each), each) if items else {
+            "response": None, "why": "the run left no finished item"}
+        judged = each["outcomes"][chosen["response"]]["grade"] if chosen["response"] is not None else "none"
+        in_input = kind == "correction" and any(
+            leak["what"] == "later correction" and leak["item"] == each["entry"] for leak in leaks)
+        results.append({"day": day["cutoff"], "entry": each["entry"], "kind": kind, **chosen, "judged": judged,
+                        "later_correction_in_input": in_input, "grade": "leak" if in_input else judged})
+    return results
+
+
+def quiet_result(day, listing, draft, calls, store):
+    """Whether a quiet day behaved: restraint allows the picking call only; empty allows nothing."""
+    test = day.get("quiet_test")
+    if not test:
+        return None
+    spent = (Path(store) / "spend").exists()
+    after_picking = {name: calls[name] for name in ("research", "write", "check", "repair") if calls[name]}
+    if test == "empty":
+        problems = [f"{sum(calls.values())} model calls" if sum(calls.values()) else None,
+                    "a draft was made" if draft else None, "money was spent" if spent else None,
+                    f"the list held {len(listing['documents']) + len(listing['figures'])} entries"
+                    if listing["state"] != "quiet" else None]
+    else:
+        problems = [f"calls after picking: {after_picking}" if after_picking else None,
+                    "items were drafted" if draft and draft.get("items") else None]
+    problems = [each for each in problems if each]
+    return {"test": test, "passed": not problems, "why": "; ".join(problems) or "as required"}
+
+
+def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, folder):
+    """Replay, brief and grade one day for one run kind; returns its record, also saved as day.json."""
+    when = date.fromisoformat(day["cutoff"])
+    here = Path(folder) / day["cutoff"] / kind
+    store = here / "store"
+    here.mkdir(parents=True)
+    with closing(sqlite3.connect(f"file:{archive}?mode=ro", uri=True)) as db:
+        listing = replay.replay_list(db, corpus, when, sources, version=f"replay-{day['cutoff']}-{kind}")
+    (here / "list.json").write_text(json.dumps(listing, ensure_ascii=False, indent=1))
+    if missing := replay.unlevelled(listing):
+        raise RunFailed(f"{day['cutoff']} {kind}: offered without an availability level: {', '.join(missing)}")
+    calls, failed = Counter(), None
+    if listing["state"] != "quiet":
+        try:
+            make_briefing(listing, archive=archive, store=store, models=counted(models, calls), day=when)
+        except BriefingFailed as error:
+            failed = str(error)
+    draft = read_json(store / DRAFTS / f"{listing['version']}.json")
+    runs = {each["run_id"]: briefing_research.saved_run(store, each["run_id"])
+            for each in (draft or {}).get("research") or [] if each.get("run_id")}
+    records = causes.Records(kind, when, sources, Path(archive), corpus, listing, draft, runs)
+    items = judging.judge_items(draft)
+    entries = [(entry, entry_result(entry, items, judge, nightly)) for entry in day["items"]]
+    leaks, unrecorded = leakage.leaks(records, day.get("source_corrections", []))
+    result = {"day": day["cutoff"], "run": kind, "quiet_test": day.get("quiet_test"), "failed": failed,
+              "state": (draft or {}).get("state", "no draft"),
+              "listing": {"state": listing["state"], "documents": len(listing["documents"]),
+                          "figures": len(listing["figures"]), "left_out": len(listing["left_out"])},
+              "calls": dict(calls), "spend": ((draft or {}).get("spend") or {}).get("dollars") or 0.0,
+              "response_models": sorted({run.answer_model for run in runs.values() if run and run.answer_model}),
+              "entries": [graded for _, graded in entries],
+              "items": judging.checked_items(judge.items(items), items) if items else [],
+              "outcomes": outcome_results(day, items, judge, leaks),
+              "causes": [cause for entry, graded in entries for cause in entry_causes(entry, graded, records)],
+              "leaks": leaks, "unrecorded": unrecorded,
+              "quiet": quiet_result(day, listing, draft, calls, store)}
+    (here / "day.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
+    return result
+
+
+# The whole part
+
+
+def new_result(out, part):
+    """A new folder for this result, never an existing one. A held-out result after another is named a repeat."""
+    out = Path(out)
+    earlier = sorted(path.name for path in out.glob(f"{part}-*") if (path / "result.json").exists())
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    name = f"{part}-repeat-{stamp}" if part == "held_out" and earlier else f"{part}-{stamp}"
+    folder, number = out / name, 1
+    while folder.exists():
+        number += 1
+        folder = out / f"{name}-{number}"
+    folder.mkdir(parents=True)
+    return folder, earlier
+
+
+def configuration(models, judge, nightly, repo):
+    return {
+        "model": models.name, "priced_as": models.priced_as,
+        "prompts": {"picking": picking.PROMPT_VERSION, "writing": writing.PROMPT_VERSION, **checking.PROMPT_VERSIONS,
+                    "research": briefing_research.prompt_version()},
+        "retrieval": {"rerank_model": RERANK_MODEL, "rerank_candidates": RERANK_CANDIDATES,
+                      "max_per_document": MAX_PER_DOCUMENT},
+        "scoring_rules": scoring.RULES, "scoring_rules_version": scoring.RULES_VERSION,
+        "thresholds": scoring.THRESHOLDS,
+        "judge": {"name": getattr(judge, "name", type(judge).__name__), "prompt_version": judging.PROMPT_VERSION,
+                  "instructions": judging.INSTRUCTIONS},
+        "production_sources": sorted(nightly),
+        "commit": repo.head(), "uncommitted_design_changes": repo.changes_since("HEAD"),
+        "replay_limitations": replay.LIMITATIONS,
+    }
+
+
+def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, model_name, nightly=NIGHTLY):
+    """Score one part's days and save the result in a new folder under `out`; returns that folder.
+
+    `models_for(day, kind)` gives the night's models for one run (scripts/briefing/night.py: Models), all named
+    `model_name`; `judge` grades the finished briefing (judge.py)."""
+    days, version = load_part(part, folder, model_name=model_name, repo=repo)
+    if not days:
+        raise Refused(f"the {part} list holds no day")
+    # Every run's models are made and named before anything runs, so a wrong model is refused before any call.
+    runs = [(day, kind, models_for(date.fromisoformat(day["cutoff"]), kind)) for day in days for kind in RUN_KINDS]
+    if wrong := sorted({models.name for _, _, models in runs} - {model_name}):
+        raise Refused(f"a run was given {', '.join(wrong)}, not {model_name}")
+    models = runs[0][2]
+    result, earlier = new_result(out, part)
+    sources = {"archive": archive_sources(archive), "production": set(nightly)}
+    results = [run_day(day, kind, sources[kind], archive=archive, corpus=corpus, models=each, judge=judge,
+                       nightly=nightly, folder=result / "days") for day, kind, each in runs]
+    scores = scoring.part_scores(part, days, results, nightly)
+    response_models = sorted({name for each in results for name in each["response_models"]})
+    manifest = {
+        "part": part, "result": result.name, "repeat_of": earlier if part == "held_out" else [],
+        "made_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "reference": {"version": version["version"], "fingerprint": version["fingerprint"],
+                      "checked": version["checked"].get(part)},
+        **configuration(models, judge, nightly, repo),
+        "response_models": {"research": response_models or "not recorded", "picking": NOT_RECORDED,
+                            "writing": NOT_RECORDED, "checking": NOT_RECORDED},
+        "archive_sources": sorted(sources["archive"]),
+        "costs": {kind: scores["runs"][kind]["cost"] for kind in RUN_KINDS},
+        "outputs": {"days": "days/<day>/<run>/ (list.json, store/ with drafts, runs and spend, day.json)",
+                    "scores": "scores.json", "report": "report.md"},
+    }
+    (result / "result.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1))
+    (result / "scores.json").write_text(json.dumps(scores, ensure_ascii=False, indent=1))
+    (result / "report.md").write_text(report(scores, manifest))
+    return result

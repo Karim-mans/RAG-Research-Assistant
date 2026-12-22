@@ -56,6 +56,9 @@ class Entry(_Model):
     grading: Text | None = None  # other wordings that are right, and what is wrong
     facts: Annotated[list[Fact], Field(min_length=1)]
     evidence: Annotated[HeldEvidence | OutsideEvidence, Field(discriminator="held")]
+    # Other archived documents that hold the same evidence, checked by hand: a briefing that tells the story from one of
+    # them has used the entry's evidence (evals/briefing/causes.py).
+    same_evidence: list[Text] = []
 
 
 class Outcome(_Model):

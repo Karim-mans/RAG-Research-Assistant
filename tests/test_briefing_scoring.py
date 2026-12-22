@@ -1,0 +1,682 @@
+"""Scoring the briefing's test days (evals/briefing/): on invented days, archives and passages only, with fake models
+and a fake judge. Nothing here reads the real test days or the real archive, and nothing is paid for."""
+
+from contextlib import closing, redirect_stdout
+from dataclasses import replace
+from datetime import date
+import io
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+import unittest.mock
+
+from evals.briefing import causes, leakage, replay, scoring
+from evals.briefing.demo import (
+    ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
+from evals.briefing.reference import ReferenceChanged, approve, record_version
+from evals.briefing.run import Refused, Repo, RunFailed, score_part
+from evals.briefing.score import main
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
+
+DAY = date(2026, 6, 16)
+
+
+class ReplayTests(unittest.TestCase):
+    """A day's list, as the nightly run would have had it at the end of the day."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive, self.corpus = new_archive(root / "archive.sqlite3"), new_corpus(root / "passages.sqlite3")
+
+    def listing(self, sources=("eia_news", "eia_api", "clew")):
+        with closing(sqlite3.connect(self.archive)) as db:
+            return replay.replay_list(db, self.corpus, DAY, set(sources), version="test")
+
+    def test_a_document_of_the_day_is_offered_with_its_level_and_the_copy_available_then(self):
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Old text."])
+        save_copy(self.archive, 2, "eia_news", "eia_news:1", "2026-06-16", "2026-06-20T08:00:00+00:00", ["New text."])
+        add_passages(self.corpus, 1, "eia_news:1", ["Old text."])
+        listing = self.listing()
+        self.assertEqual([entry["id"] for entry in listing["documents"]], ["snapshot-1"])
+        self.assertEqual(listing["levels"], {"snapshot-1": "confirmed"})
+        self.assertEqual((listing["state"], listing["cutoff"]), ("listed", "2026-06-16T23:59:59+00:00"))
+
+    def test_material_of_another_source_unknown_or_unsearchable_is_left_out_with_its_rule(self):
+        save_copy(self.archive, 1, "clew", "clew:a", "2026-06-16", "2026-11-19T08:00:00+00:00", ["A."])
+        save_copy(self.archive, 2, "eia_news", "eia_news:2", "2026-06-16", "2026-11-19T08:00:00+00:00", ["B."],
+                  updated_at="2026-08-01")  # edited after the day: unknown
+        save_copy(self.archive, 3, "eia_news", "eia_news:3", "2026-06-16", "2026-11-19T08:00:00+00:00", ["C."])
+        save_copy(self.archive, 4, "eia_news", "eia_news:4", "2026-06-15", "2026-11-19T08:00:00+00:00", ["D."])
+        add_passages(self.corpus, 1, "clew:a", ["A."])
+        add_passages(self.corpus, 2, "eia_news:2", ["B."])
+        listing = self.listing(sources=("eia_news",))
+        rules = {entry["id"]: entry["rule"] for entry in listing["left_out"]}
+        self.assertEqual(rules, {"snapshot-1": "not_a_run_source", "snapshot-2": "availability_unknown",
+                                 "snapshot-3": "not_in_passages"})
+        self.assertEqual((listing["documents"], listing["state"]), ([], "quiet"))  # D. is another day's news
+
+    def test_values_first_seen_by_the_cutoff_are_offered_and_later_ones_are_not(self):
+        save_value(self.archive, "NGHHUUS", "2026-06-15", 3.1, "2026-06-16T12:00:00+00:00")
+        save_value(self.archive, "NGHHUUS", "2026-06-15", 3.2, "2026-06-18T12:00:00+00:00")  # a later revision
+        save_value(self.archive, "NGHHUUS", "2026-06-16", 3.3, "2026-11-19T12:00:00+00:00")  # first seen later
+        listing = self.listing()
+        [figure] = listing["figures"]
+        self.assertEqual((figure["id"], figure["value"], figure["unit"], listing["levels"][figure["id"]]),
+                         ("observed-RNGWHHD-2026-06-15-v1", 3.1, "$/MMBTU", "confirmed"))
+        self.assertEqual([(entry["id"], entry["rule"]) for entry in listing["left_out"]],
+                         [("observed-RNGWHHD-2026-06-16-v1", "availability_unknown")])
+
+    def test_a_series_the_nightly_run_does_not_collect_is_never_offered(self):
+        save_value(self.archive, "WTIPUUS", "2026-06-15", 70.0, "2026-06-16T12:00:00+00:00")  # on hold
+        save_value(self.archive, "SOMETHING", "2026-06-15", 1.0, "2026-06-16T12:00:00+00:00")
+        self.assertEqual(self.listing()["figures"], [])
+
+    def test_a_value_first_seen_on_an_earlier_day_is_not_news_any_more(self):
+        save_value(self.archive, "NGHHUUS", "2026-06-12", 3.0, "2026-06-13T12:00:00+00:00")
+        self.assertEqual((self.listing()["figures"], self.listing()["state"]), ([], "quiet"))
+
+    def test_the_kinds_the_replay_cannot_build_are_named(self):
+        self.assertIn("outlook_changes", self.listing()["limitations"])
+
+    def test_an_offered_entry_without_a_level_is_found(self):
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Text."])
+        add_passages(self.corpus, 1, "eia_news:1", ["Text."])
+        listing = self.listing()
+        self.assertEqual(replay.unlevelled(listing), [])
+        del listing["levels"]["snapshot-1"]
+        self.assertEqual(replay.unlevelled(listing), ["snapshot-1"])
+
+
+QUOTE = "stocks fell by 80 billion cubic feet"
+OTHER = "the fifth-largest draw on record"
+
+
+def an_entry(source="eia_news", document_id="eia_news:1", held=True, quotes=(QUOTE, OTHER), same=()):
+    evidence = {"publisher": source, "reporting": "official", "title": "Storage", "url": "https://example.org/1",
+                "published_on": DAY.isoformat(), "availability": "estimated", "held": held}
+    evidence |= {"source": source, "document_id": document_id} if held else {"checked_on": "2026-12-20"}
+    entry = {"id": "storage-draw", "topic": "gas", "required": True, "what": "A big draw.", "reason": "Big.",
+             "facts": [{"fact": f"Fact {n}.", "quotes": [quote]} for n, quote in enumerate(quotes, 1)],
+             "evidence": evidence}
+    return {**entry, "same_evidence": list(same)} if same else entry
+
+
+def shown(*texts):
+    """A saved research run that was shown these passages of snapshot 1."""
+    return SavedRun(run_id="run-1", question="Why?", actual_answer="", outcome="cited_answer",
+                    context=[f"[P1.{n}] " + json.dumps({"text": text}) for n, text in enumerate(texts, 1)],
+                    searches={"s1": {"candidate_refs": [f"P1.{n}" for n in range(1, len(texts) + 1)]}})
+
+
+def claim(number, quote):
+    return {"id": f"claim-1-{number}", "statement": f"Claim {number}.",
+            "citations": [{"ref": "P1.1", "quote": quote, "entry": "snapshot-1"}]}
+
+
+class CauseTests(unittest.TestCase):
+    """Why a required entry or one of its facts was missed, worked out by code from the saved records."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive, self.corpus = new_archive(root / "archive.sqlite3"), new_corpus(root / "passages.sqlite3")
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00",
+                  [f"In the week, {QUOTE}, {OTHER}."])
+        add_passages(self.corpus, 1, "eia_news:1", [f"In the week, {QUOTE}, {OTHER}."])
+        self.sources = {"eia_news"}
+        self.draft = {"state": "drafted", "items": [{"pick": "pick-1"}], "picking": {
+            "received": {"documents": [{"id": "snapshot-1"}], "figures": [], "outlook_changes": []},
+            "screened_out": [], "accepted": [{"id": "pick-1", "rests_on": ["snapshot-1"], "question": "Why?"}],
+            "rejected": [], "merged": [], "skipped_for_money": []},
+            "research": [{"pick": "pick-1", "run_id": "run-1", "outcome": "cited_answer", "counts": True,
+                          "claims": [claim(1, QUOTE), claim(2, OTHER)],
+                          "draft_claims": [{"statement": "Claim 1.", "ref": "P1.1", "quote": QUOTE},
+                                           {"statement": "Claim 2.", "ref": "P1.1", "quote": OTHER}],
+                          "removed_claims": []}],
+            "writing": {"received": {}, "items": [{"pick": "pick-1", "sentences": [
+                {"text": "Stocks fell.", "rests_on": ["claim-1-1"]}, {"text": "A record.", "rests_on": ["claim-1-2"]}]}]},
+            "checking": {"items": [{"pick": "pick-1", "outcome": "kept", "versions": [
+                {"version": "written", "passed": True, "sentences": [
+                    {"text": "Stocks fell.", "rests_on": ["claim-1-1"]},
+                    {"text": "A record.", "rests_on": ["claim-1-2"]}]}]}]}}
+        self.runs = {"run-1": shown(f"In the week, {QUOTE}, {OTHER}.")}
+
+    def cause(self, entry=None, fact=None, covering=None, kind="archive", **changed):
+        records = causes.Records(**{"kind": kind, "day": DAY, "sources": self.sources, "archive": self.archive,
+                                    "corpus": self.corpus, "listing": self.listing(), "draft": self.draft,
+                                    "runs": self.runs, **changed})
+        found = causes.cause_of(entry or an_entry(), records, fact=fact, covering=covering)
+        return found["cause"], found["step"]
+
+    def listing(self):
+        with closing(sqlite3.connect(self.archive)) as db:
+            return replay.replay_list(db, self.corpus, DAY, self.sources, version="test")
+
+    # Coverage gap
+
+    def test_evidence_no_source_of_the_run_publishes_is_a_coverage_gap(self):
+        self.assertEqual(self.cause(an_entry(held=False)), ("coverage gap", "publisher"))
+        self.assertEqual(self.cause(an_entry(source="clew", document_id="clew:1"), kind="production"),
+                         ("coverage gap", "publisher"))
+
+    def test_a_kind_of_document_every_list_leaves_out_is_a_coverage_gap(self):
+        save_copy(self.archive, 5, "ons", "ons:cpi:v1", DAY.isoformat(), "2026-06-16T08:00:00+00:00", ["x"],
+                  url="https://www.ons.gov.uk/cpi/previous/v1")
+        add_passages(self.corpus, 5, "ons:cpi:v1", ["x"])
+        self.sources = {"eia_news", "ons"}
+        self.assertEqual(self.cause(an_entry(source="ons", document_id="ons:cpi:v1")), ("coverage gap", "kind"))
+
+    # Collection failure: the first place it is missing
+
+    def test_a_document_missing_from_the_archive_is_a_collection_failure_there(self):
+        self.assertEqual(self.cause(an_entry(document_id="eia_news:404")), ("collection failure", "archive"))
+
+    def test_an_archived_document_without_passages_is_a_collection_failure_in_the_passages(self):
+        save_copy(self.archive, 6, "eia_news", "eia_news:6", DAY.isoformat(), "2026-06-16T08:00:00+00:00", ["x"])
+        self.assertEqual(self.cause(an_entry(document_id="eia_news:6")),
+                         ("collection failure", "searchable passages"))
+
+    def test_a_searchable_document_not_on_the_list_is_a_collection_failure_in_the_list(self):
+        save_copy(self.archive, 7, "eia_news", "eia_news:7", DAY.isoformat(), "2026-06-16T08:00:00+00:00", ["x"])
+        add_passages(self.corpus, 7, "eia_news:7", ["x"])
+        listing = self.listing()
+        listing["documents"] = [each for each in listing["documents"] if each["id"] != "snapshot-7"]
+        found = causes.cause_of(an_entry(document_id="eia_news:7"), causes.Records(
+            "archive", DAY, self.sources, self.archive, self.corpus, listing, self.draft, self.runs))
+        self.assertEqual((found["cause"], found["step"]), ("collection failure", "list"))
+
+    def test_other_documents_with_the_same_evidence_count(self):
+        self.assertEqual(self.cause(an_entry(document_id="eia_news:404", same=["eia_news:1"])),
+                         ("generation failure", "sentence check"))
+
+    # Selection failure
+
+    def test_a_listed_entry_no_pick_names_was_not_picked(self):
+        self.draft["picking"]["accepted"] = []
+        self.assertEqual(self.cause(), ("selection failure", "not picked"))
+
+    def test_a_pick_code_rejected_is_named(self):
+        pick = self.draft["picking"]["accepted"].pop()
+        self.draft["picking"]["rejected"] = [{"id": "pick-1", "answer": pick, "reason": "has no question"}]
+        self.assertEqual(self.cause(), ("selection failure", "code rejected the pick"))
+
+    def test_a_question_the_money_left_no_room_for_is_named(self):
+        self.draft["research"] = []
+        self.draft["picking"]["skipped_for_money"] = [{"pick": "pick-1", "question": "Why?", "reason": "cap"}]
+        self.assertEqual(self.cause(), ("selection failure", "money ran out"))
+
+    def test_an_entry_held_back_from_the_picking_call_is_named(self):
+        self.draft["picking"]["received"]["documents"] = []
+        self.draft["picking"]["screened_out"] = ["snapshot-1"]
+        self.assertEqual(self.cause(), ("selection failure", "screened out before picking"))
+
+    # Retrieval failure
+
+    def test_a_picked_entry_whose_quote_was_never_shown_is_a_retrieval_failure(self):
+        self.runs = {"run-1": shown("Something else entirely.")}
+        self.assertEqual(self.cause(), ("retrieval failure", "passages shown"))
+
+    def test_quotes_match_as_the_quote_check_matches_them(self):
+        self.runs = {"run-1": shown(f"In the week, stocks  fell by\n80 billion cubic feet , {OTHER}.")}
+        self.assertEqual(self.cause()[0], "generation failure")
+
+    # Generation failure: the last step that still had it
+
+    def test_a_shown_quote_no_claim_drafted(self):
+        for each in ("claims", "draft_claims"):
+            self.draft["research"][0][each] = []
+        self.assertEqual(self.cause(), ("generation failure", "shown to research"))
+
+    def test_a_drafted_claim_the_quote_check_removed(self):
+        self.draft["research"][0]["claims"] = []
+        self.assertEqual(self.cause(), ("generation failure", "research claim"))
+
+    def test_a_kept_claim_the_writer_left_out(self):
+        self.draft["writing"]["items"][0]["sentences"] = []
+        self.assertEqual(self.cause(), ("generation failure", "quote check"))
+
+    def test_a_kept_claim_the_night_stopped_before_writing_names_the_stop(self):
+        self.draft = {**self.draft, "state": "capped", "capped_in": "writing", "capped": "no money left",
+                      "writing": None, "checking": None}
+        records = causes.Records("archive", DAY, self.sources, self.archive, self.corpus, self.listing(), self.draft,
+                                 self.runs)
+        found = causes.cause_of(an_entry(), records)
+        self.assertEqual((found["cause"], found["step"]), ("generation failure", "quote check"))
+        self.assertIn("the night stopped in writing (capped: no money left)", found["detail"])
+
+    def test_a_written_sentence_the_check_dropped(self):
+        version = self.draft["checking"]["items"][0]["versions"][0]
+        version["passed"] = False
+        self.assertEqual(self.cause(), ("generation failure", "writing"))
+
+    def test_a_sentence_that_passed_its_check_and_still_misses(self):
+        self.assertEqual(self.cause(), ("generation failure", "sentence check"))
+
+    def test_a_repaired_sentence(self):
+        item = self.draft["checking"]["items"][0]
+        item["versions"][0]["passed"] = False
+        item["versions"].append({"version": "repaired", "passed": True, "sentences": [
+            {"text": "Stocks fell.", "rests_on": ["claim-1-1"]}]})
+        self.assertEqual(self.cause(fact=0), ("generation failure", "repair"))
+        self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+
+    def test_one_fact_of_a_covered_entry_gets_its_own_cause(self):
+        self.runs = {"run-1": shown(f"In the week, {QUOTE}.")}
+        self.assertEqual(self.cause(fact=0, covering=[1]), ("generation failure", "sentence check"))
+        self.assertEqual(self.cause(fact=1, covering=[1]), ("retrieval failure", "passages shown"))
+
+    # Unknown: once for each record it needs
+
+    def test_a_story_told_from_another_document_is_unknown(self):
+        self.draft["items"] = [{"pick": "pick-2", "claims": {}}]
+        self.draft["picking"]["accepted"].append({"id": "pick-2", "rests_on": ["snapshot-9"], "question": "?"})
+        self.assertEqual(self.cause(fact=1, covering=[1]), ("unknown", "another document"))
+
+    def test_each_missing_record_gives_unknown_naming_it(self):
+        missing = {
+            "the day's list": {"listing": None},
+            "passage corpus": {"corpus": None},
+            "draft": {"draft": None},
+            "picking record": {"draft": {"state": "drafted"}},
+            "research record": {"draft": {**self.draft, "research": []}},
+            "research run": {"runs": {"run-1": None}},
+            "writing record": {"draft": {**self.draft, "writing": None}},
+            "checking record": {"draft": {**self.draft, "checking": None}},
+        }
+        for record, changed in missing.items():
+            with self.subTest(record):
+                self.assertEqual(self.cause(**changed), ("unknown", record))
+
+
+LATE_NOTICE = "the published April figure was overstated by 0.1 points"
+
+
+class LeakageTests(unittest.TestCase):
+    """What every model call received, checked for copies, values and corrections the day could not have had."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive, self.corpus = new_archive(root / "archive.sqlite3"), new_corpus(root / "passages.sqlite3")
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00", ["Fine."])
+        add_passages(self.corpus, 1, "eia_news:1", ["Fine."])
+        save_value(self.archive, "NGHHUUS", "2026-06-15", 3.1, "2026-06-16T12:00:00+00:00")
+        self.figure = {"id": "observed-RNGWHHD-2026-06-15-v1", "series_id": "RNGWHHD", "day": "2026-06-15",
+                       "frequency": "daily", "first_seen": "2026-06-16T12:00:00+00:00"}
+        self.listing = {"documents": [{"id": "snapshot-1", "snapshot_id": 1}], "figures": [self.figure]}
+        self.draft = {"picking": {"received": {"documents": [{"id": "snapshot-1"}], "figures": [{"id": self.figure["id"]}],
+                                               "outlook_changes": []}},
+                      "research": [{"pick": "pick-1", "run_id": "run-1"}],
+                      "writing": {"received": {"developments": [{"claims": [], "figures": []}]}},
+                      "checking": {"items": [{"pick": "pick-1", "versions": [{"model_check": {"received": {}}}],
+                                              "repair": {"received": {}}}]}}
+        self.runs = {"run-1": SavedRun(run_id="run-1", question="?", actual_answer="",
+                                       context=["[P1.1] " + json.dumps({"text": "Fine."})],
+                                       searches={"s1": {"candidate_refs": ["P1.1"]}})}
+        self.corrections = [{"entry": "x", "quote": LATE_NOTICE, "corrected_on": "2026-07-01"}]
+
+    def leaks(self):
+        records = causes.Records("archive", DAY, {"eia_news"}, self.archive, self.corpus, self.listing, self.draft,
+                                 self.runs)
+        return leakage.leaks(records, self.corrections)
+
+    def calls(self):
+        found, _ = self.leaks()
+        return sorted((leak["call"], leak["what"]) for leak in found)
+
+    def test_a_run_given_only_what_the_day_had_has_no_leak(self):
+        self.assertEqual(self.leaks(), ([], []))
+
+    def test_a_changed_copy_first_seen_after_the_day_is_a_leak_in_every_call_that_got_it(self):
+        save_copy(self.archive, 2, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-20T08:00:00+00:00", ["Edited."])
+        add_passages(self.corpus, 2, "eia_news:1", ["Edited."])
+        self.draft["picking"]["received"]["documents"] = [{"id": "snapshot-2"}]
+        self.runs["run-1"].searches = {"s1": {"candidate_refs": ["P2.1"]}}
+        self.assertEqual(self.calls(), [("picking", "document copy"), ("reranker run-1", "document copy")])
+        found, _ = self.leaks()
+        self.assertIn("a changed copy first seen on 2026-06-20", found[0]["why"])
+
+    def test_a_document_published_after_the_day_is_a_leak(self):
+        save_copy(self.archive, 3, "eia_news", "eia_news:3", "2026-06-18", "2026-06-18T08:00:00+00:00", ["Later."])
+        self.runs["run-1"].context.append("[P3.1] " + json.dumps({"text": "Later."}))
+        self.assertEqual(self.calls(), [("research run-1", "document copy")])
+
+    def test_a_later_version_of_a_value_is_a_leak(self):
+        save_value(self.archive, "NGHHUUS", "2026-06-15", 3.2, "2026-06-18T12:00:00+00:00")
+        self.runs["run-1"].figures = [{**self.figure, "first_seen": "2026-06-18T12:00:00+00:00", "version": 2}]
+        found, _ = self.leaks()
+        self.assertEqual([(leak["call"], leak["what"], leak["why"]) for leak in found],
+                         [("research run-1", "figure version", ["a later version of the value, first seen 2026-06-18"])])
+
+    def test_a_copy_carrying_a_later_correction_notice_is_a_leak(self):
+        save_copy(self.archive, 4, "ons", "ons:cpi", DAY.isoformat(), "2026-06-16T08:00:00+00:00", ["CPI rose."],
+                  notices=[("5 July 2026 07:00", "We found an error.")])
+        self.draft["picking"]["received"]["documents"] = [{"id": "snapshot-4"}]
+        found, _ = self.leaks()
+        self.assertIn("a correction notice dated 2026-07-05", found[0]["why"])
+
+    def test_the_text_of_a_later_correction_in_any_input_is_a_leak_whatever_its_date(self):
+        # An archived notice can carry its report's date, so the notice below looks as old as the day.
+        save_copy(self.archive, 5, "ons", "ons:cpi", DAY.isoformat(), "2026-06-16T08:00:00+00:00",
+                  [f"Note: {LATE_NOTICE}."], notices=[("16 June 2026 07:00", f"Note: {LATE_NOTICE}.")])
+        self.runs["run-1"].context.append("[P5.1] " + json.dumps({"text": f"Note: {LATE_NOTICE}."}))
+        self.draft["writing"]["received"] = {"claims": [{"statement": f"ONS: {LATE_NOTICE}"}]}
+        self.draft["checking"]["items"][0]["repair"]["received"] = {"claims": [LATE_NOTICE]}
+        self.assertEqual(self.calls(), [("repair pick-1", "later correction"), ("research run-1", "later correction"),
+                                        ("writing", "later correction")])
+
+    def test_a_figure_with_no_first_seen_time_is_unrecorded_not_a_crash(self):
+        self.runs["run-1"].figures = [{"series_id": "BREPUUS", "edition": "2026-06", "target_period": "2026-12",
+                                       "value": 80.0}]
+        self.assertEqual(self.leaks(), ([], ["research run-1: figure BREPUUS has no first-seen time to check"]))
+
+    def test_a_research_run_that_left_no_record_is_unrecorded_not_clean(self):
+        self.runs = {"run-1": None}
+        self.assertEqual(self.leaks(), ([], ["research run run-1"]))
+
+
+STORY = f"In the week ending June 12, {QUOTE}, {OTHER}."
+
+
+class FakeRepo:
+    def __init__(self, changed=()):
+        self.changed = list(changed)
+
+    def head(self):
+        return "c0ffee"
+
+    def changes_since(self, commit):
+        return self.changed
+
+
+class RunnerTests(unittest.TestCase):
+    """The runner on invented days, with fake models and a fake judge."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive = new_archive(self.root / "archive.sqlite3")
+        self.corpus = new_corpus(self.root / "passages.sqlite3")
+        self.days, self.out = self.root / "days", self.root / "results"
+        self.days.mkdir()
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-16", "2026-06-16T20:00:00+00:00", [STORY])
+        add_passages(self.corpus, 1, "eia_news:1", [STORY])
+        save_copy(self.archive, 2, "eia_news", "eia_news:2", "2026-06-17", "2026-06-17T20:00:00+00:00", ["Minor."])
+        add_passages(self.corpus, 2, "eia_news:2", ["Minor."])
+        self.news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.", "items": [an_entry()]}
+        self.write_days([self.news, {"cutoff": "2026-06-17", "kinds": ["quiet"], "why": "Little.", "items": [],
+                                     "quiet_test": "restraint"},
+                         {"cutoff": "2026-06-18", "kinds": ["quiet"], "why": "Nothing.", "items": [],
+                          "quiet_test": "empty"}])
+        approve("development", "Karim", folder=self.days)
+        self.repo = FakeRepo()
+        self.made = []
+
+    def write_days(self, development, held_out=({"cutoff": "2026-09-01", "kinds": ["quiet"], "why": "x", "items": [],
+                                                 "quiet_test": "empty"},)):
+        for part, days in (("development", development), ("held_out", list(held_out))):
+            (self.days / f"{part}.json").write_text(json.dumps({"part": part, "days": days}))
+        record_version("Invented days", folder=self.days)
+
+    def models(self, day, kind):
+        models = fake_models(self.corpus, questions={"snapshot-1": "Why did storage fall?"}, answers={
+            "Why did storage fall?": {"shown": ["P1.1"], "claims": [(f"Stocks: {QUOTE}.", "P1.1", QUOTE)]}})
+        self.made.append(models)
+        return models
+
+    def score(self, part="development", **changed):
+        options = {"folder": self.days, "archive": self.archive, "corpus": self.corpus, "models_for": self.models,
+                   "judge": ScriptedJudge(), "out": self.out, "repo": self.repo, "model_name": "fake-model",
+                   **changed}
+        return score_part(part, **options)
+
+    def scores(self, result):
+        return json.loads((result / "scores.json").read_text())
+
+    def test_a_result_saves_everything_it_was_scored_with_and_never_overwrites_another(self):
+        first = self.score()
+        manifest = json.loads((first / "result.json").read_text())
+        for key in ("model", "response_models", "prompts", "retrieval", "scoring_rules", "thresholds", "judge",
+                    "production_sources", "commit", "reference", "costs"):
+            self.assertIn(key, manifest)
+        self.assertEqual((manifest["commit"], manifest["thresholds"]["nightly_source_coverage_minimum"]),
+                         ("c0ffee", 0.5))
+        self.assertEqual(manifest["response_models"]["research"], ["fake-research"])
+        self.assertIn("not recorded", manifest["response_models"]["picking"])
+        self.assertTrue((first / "days/2026-06-16/production/store/drafts").is_dir())
+        self.assertIn("## Archive run", (first / "report.md").read_text())
+        second = self.score()
+        self.assertNotEqual(first, second)
+        self.assertTrue((first / "result.json").exists())
+
+    def test_a_covered_story_with_a_missing_detail_is_partial_and_the_detail_gets_its_cause(self):
+        run = self.scores(self.score())["runs"]["archive"]
+        self.assertEqual(run["statuses"], {"partial": 1})
+        self.assertEqual((run["facts"]["covered"], run["facts"]["of"]), (1, 2))
+        self.assertEqual(run["causes"]["generation failure"], 1)
+        self.assertEqual(run["recall"]["own"]["share"], 1.0)
+
+    def test_quiet_days_restraint_may_pick_and_empty_calls_and_spends_nothing(self):
+        quiet = {each["day"]: each for each in self.scores(self.score())["runs"]["archive"]["quiet"]}
+        self.assertTrue(quiet["2026-06-17"]["passed"], quiet["2026-06-17"]["why"])
+        self.assertTrue(quiet["2026-06-18"]["passed"], quiet["2026-06-18"]["why"])
+        restraint = json.loads((self.out.glob("development-*").__next__()
+                                / "days/2026-06-17/archive/day.json").read_text())
+        self.assertEqual(restraint["calls"], {"pick": 1})
+        self.assertFalse((next(self.out.glob("development-*")) / "days/2026-06-18/archive/store").exists())
+
+    def test_an_empty_day_with_news_in_the_archive_fails(self):
+        save_copy(self.archive, 3, "eia_news", "eia_news:3", "2026-06-18", "2026-06-18T20:00:00+00:00", ["News."])
+        add_passages(self.corpus, 3, "eia_news:3", ["News."])
+        quiet = {each["day"]: each for each in self.scores(self.score())["runs"]["archive"]["quiet"]}
+        self.assertFalse(quiet["2026-06-18"]["passed"])
+        self.assertIn("1 model calls", quiet["2026-06-18"]["why"])
+
+    def test_an_entry_resting_on_unknown_evidence_is_not_evaluable_never_a_pass(self):
+        self.news["items"] = [{**an_entry(), "evidence": {**an_entry()["evidence"], "availability": "unknown"}}]
+        self.write_days([self.news])
+        approve("development", "Karim", folder=self.days)
+        run = self.scores(self.score())["runs"]["archive"]
+        self.assertEqual((run["statuses"], run["recall"]["own"]["share"]), ({"not_evaluable": 1}, None))
+        self.assertEqual(run["recall"]["own"]["levels"], {"confirmed": 0, "estimated": 0, "unknown": 1})
+
+    def test_an_offered_entry_without_a_level_fails_the_run(self):
+        real = replay.replay_list
+
+        def unlevelled(*args, **kwargs):
+            listing = real(*args, **kwargs)
+            listing["levels"] = {}
+            return listing
+        with unittest.mock.patch("evals.briefing.run.replay.replay_list", unlevelled):
+            with self.assertRaisesRegex(RunFailed, "snapshot-1"):
+                self.score()
+
+    def test_a_run_given_another_model_is_refused_before_any_day_runs(self):
+        def models_for(day, kind):
+            models = self.models(day, kind)
+            return replace(models, name="other") if day.isoformat() == "2026-06-18" else models
+        with self.assertRaisesRegex(Refused, "other"):
+            self.score(models_for=models_for)
+        self.assertFalse(self.out.exists() and any(self.out.iterdir()))  # no result folder: no day ran
+
+    def test_a_changed_list_is_refused(self):
+        (self.days / "development.json").write_text(json.dumps({"part": "development", "days": []}))
+        with self.assertRaises(ReferenceChanged):
+            self.score()
+
+    def test_a_list_nobody_checked_is_refused(self):
+        self.write_days([self.news])
+        with self.assertRaisesRegex(Refused, "nobody has checked the development list"):
+            self.score()
+
+    def test_held_out_days_wait_for_a_frozen_design_and_a_second_result_is_a_repeat(self):
+        approve("held_out", "Karim", folder=self.days)
+        with self.assertRaisesRegex(Refused, "frozen"):
+            self.score("held_out")
+        (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        self.repo.changed = ["scripts/briefing/writing.py"]
+        with self.assertRaisesRegex(Refused, "writing.py"):
+            self.score("held_out")
+        self.repo.changed = []
+        first = self.score("held_out")
+        second = self.score("held_out")
+        self.assertIn("repeat", second.name)
+        self.assertEqual(json.loads((second / "result.json").read_text())["repeat_of"], [first.name])
+
+    def test_another_model_than_the_days_were_chosen_for_is_refused_when_they_name_one(self):
+        self.score()  # no model.json: any model
+        (self.days / "model.json").write_text(json.dumps({"model": "gpt-6-luna"}))
+        with self.assertRaisesRegex(Refused, "chosen for gpt-6-luna"):
+            self.score()
+
+
+def a_day(cutoff, *entries, quiet=None):
+    return {"cutoff": cutoff, "kinds": ["ordinary"], "why": "x", "items": list(entries), "quiet_test": quiet}
+
+
+def held(entry_id, source, level="estimated"):
+    entry = an_entry(source=source, document_id=f"{source}:{entry_id}")
+    return {**entry, "id": entry_id, "evidence": {**entry["evidence"], "availability": level}}
+
+
+def graded(day, entry, status, kind="archive", nightly=frozenset({"eia_news"})):
+    evidence = entry["evidence"]
+    groups = ["overall"] + (["archive"] if evidence["held"] else []) + (
+        ["production"] if evidence["held"] and evidence["source"] in nightly else [])
+    verdict = {"complete": ["covered", "covered"], "partial": ["covered", "missing"], "missed": ["missing"] * 2,
+               "wrong": ["wrong", "covered"]}.get(status)
+    return {"id": entry["id"], "required": True, "level": evidence["availability"], "groups": groups,
+            "status": status, "facts": [{"verdict": v, "items": [], "why": ""} for v in verdict] if verdict else None}
+
+
+def a_result(day, *entries, kind="archive", spend=0.05, outcomes=(), leaks=(), quiet=None, items=()):
+    return {"day": day, "run": kind, "quiet_test": quiet["test"] if quiet else None, "failed": None,
+            "entries": list(entries), "items": list(items), "outcomes": list(outcomes), "leaks": list(leaks),
+            "unrecorded": [], "causes": [], "spend": spend, "quiet": quiet}
+
+
+class ScoringTests(unittest.TestCase):
+    """The part's figures from graded runs: arithmetic only, so the expected numbers are worked out by hand."""
+
+    def setUp(self):
+        self.news = held("news", "eia_news", "confirmed")
+        self.clew = held("clew", "clew")
+        self.outside = {**an_entry(held=False), "id": "outside"}
+        self.unknown = held("unknown", "eia_news", "unknown")
+        self.days = [a_day("2026-06-01", self.news, self.clew, self.outside), a_day("2026-06-02", self.unknown),
+                     a_day("2026-06-03", quiet="empty")]
+
+    def scores(self, results):
+        return scoring.part_scores("development", self.days, results, {"eia_news"})
+
+    def test_three_coverage_groups_with_counts_and_levels(self):
+        coverage = self.scores([])["coverage"]
+        self.assertEqual({group: found["entries"] for group, found in coverage.items()},
+                         {"overall": 4, "archive": 3, "production": 2})
+        self.assertEqual(coverage["production"]["levels"], {"confirmed": 1, "estimated": 0, "unknown": 1})
+
+    def test_nightly_source_coverage_below_the_minimum_blocks_publication_as_a_source_gap(self):
+        found = self.scores([])["nightly_source_coverage"]
+        self.assertEqual((found["held"], found["of"], found["share"]), (2, 4, 0.5))
+        self.assertEqual((found["meets_minimum"], found["meets_target"], found["blocks_publication"]),
+                         (True, False, False))
+        self.days[0]["items"].append({**self.outside, "id": "outside-2"})
+        found = self.scores([])["nightly_source_coverage"]
+        self.assertEqual((found["share"], found["blocks_publication"]), (0.4, True))
+
+    def test_each_run_has_recall_over_its_own_sources_with_overall_recall_beside_it(self):
+        results = [a_result("2026-06-01", graded("2026-06-01", self.news, "partial"),
+                            graded("2026-06-01", self.clew, "complete"), graded("2026-06-01", self.outside, "missed")),
+                   a_result("2026-06-02", graded("2026-06-02", self.unknown, "not_evaluable"))]
+        recall = self.scores(results)["runs"]["archive"]["recall"]
+        self.assertEqual((recall["own"]["hit"], recall["own"]["of"]), (2, 2))  # the unknown entry is not evaluable
+        self.assertEqual((recall["overall"]["hit"], recall["overall"]["of"]), (2, 3))
+        self.assertEqual(recall["own"]["levels"], {"confirmed": 1, "estimated": 1, "unknown": 1})
+        self.assertEqual((recall["by_level"]["confirmed"]["share"], recall["by_level"]["estimated"]["share"]),
+                         (1.0, 1.0))
+        # Day 2 has no evaluable entry, so the average is of day 1 alone, not a 0% beside it.
+        self.assertEqual(recall["own"]["day_average"], {"share": 1.0, "days": 1})
+
+    def test_a_group_with_no_entries_has_no_recall(self):
+        recall = self.scores([a_result("2026-06-02", graded("2026-06-02", self.unknown, "not_evaluable"),
+                                       kind="production")])["runs"]["production"]["recall"]
+        self.assertEqual((recall["own"]["share"], recall["own"]["day_average"]["share"]), (None, None))
+
+    def test_wrong_answers_and_leaks_are_counted_apart(self):
+        outcomes = [{"day": "2026-06-01", "entry": "news", "kind": "correction", "response": 1, "why": "",
+                     "grade": "fail"},
+                    {"day": "2026-06-01", "entry": "clew", "kind": "correction", "response": 2, "why": "",
+                     "grade": "leak"}]
+        leaks = [{"call": "picking", "what": "document copy", "item": "snapshot 9", "why": ["late"]}]
+        run = self.scores([a_result("2026-06-01", graded("2026-06-01", self.news, "wrong"), outcomes=outcomes,
+                                    leaks=leaks)])["runs"]["archive"]
+        self.assertEqual(run["wrong_answers"], {"wrong_facts": ["2026-06-01 news"],
+                                                "outcomes_failed": ["2026-06-01 news"]})
+        self.assertEqual((run["leaks"]["outcomes_leaked"], len(run["leaks"]["inputs"])), (["2026-06-01 clew"], 1))
+
+    def test_every_cause_is_shown_unknown_included_and_quiet_days_stay_out_of_the_news_scores(self):
+        quiet = {"test": "empty", "passed": True, "why": "as required"}
+        run = self.scores([a_result("2026-06-03", quiet=quiet, spend=0.0)])["runs"]["archive"]
+        self.assertEqual(run["causes"], dict.fromkeys(causes.CAUSES, 0))
+        self.assertEqual(run["quiet"], [{"day": "2026-06-03", **quiet}])
+        self.assertEqual(run["recall"]["own"]["of"], 0)
+
+    def test_costs_are_averaged_and_nights_over_the_cap_named(self):
+        run = self.scores([a_result("2026-06-01", spend=0.04), a_result("2026-06-02", spend=0.12)])["runs"]["archive"]
+        self.assertEqual((run["cost"]["average"], run["cost"]["over_cap"]), (0.08, ["2026-06-02"]))
+
+
+class CommandTests(unittest.TestCase):
+    """python -m evals.briefing.score: the free demo, and a stop before anything paid."""
+
+    def run_main(self, *argv):
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            code = main(list(argv))
+        return code, printed.getvalue()
+
+    def test_the_demo_scores_invented_days_end_to_end_and_prints_the_report(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        code, printed = self.run_main("--demo", "--out", str(out))
+        self.assertEqual(code, 0)
+        [result] = [path for path in out.iterdir() if path.name.startswith("development-")]
+        self.assertEqual(printed.split("\n", 2)[2].strip()[:40], (result / "report.md").read_text().strip()[:40])
+        scores = json.loads((result / "scores.json").read_text())
+        archive, production = scores["runs"]["archive"], scores["runs"]["production"]
+        for cause in ("coverage gap", "collection failure", "selection failure", "retrieval failure",
+                      "generation failure"):
+            self.assertGreater(archive["causes"][cause] + production["causes"][cause], 0, cause)
+        self.assertTrue(all(each["passed"] for each in archive["quiet"]))
+        self.assertEqual(archive["leaks"]["outcomes_leaked"], ["2026-06-16 uk-cpi-may"])
+        self.assertIn("held_out: refused", printed)
+
+    def test_a_real_run_stops_before_any_paid_call(self):
+        code, printed = self.run_main("development")
+        self.assertEqual(code, 2)
+        self.assertIn("no real models", printed)
+
+
+class FrozenDesignTests(unittest.TestCase):
+    """Repo.changes_since on a real git checkout: the lists themselves are not design."""
+
+    def test_only_code_counts_as_a_change_to_the_frozen_design(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder = root / "evals/briefing"
+        folder.mkdir(parents=True)
+        for name in ("versions.json", "run.py"):
+            (folder / name).write_text("1")
+        repo = Repo(root)
+        repo.git("init", "-q")
+        repo.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "x", "--allow-empty")
+        repo.git("add", ".")
+        repo.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "freeze")
+        frozen = repo.head()
+        (folder / "versions.json").write_text("2")  # a list approved after the freeze
+        (folder / "frozen.json").write_text("{}")
+        self.assertEqual(repo.changes_since(frozen), [])
+        (folder / "run.py").write_text("2")
+        (folder / "new.py").write_text("")
+        self.assertEqual(repo.changes_since(frozen), ["evals/briefing/new.py", "evals/briefing/run.py"])
+
+
+if __name__ == "__main__":
+    unittest.main()
