@@ -9,3 +9,6 @@ Type=oneshot
 EnvironmentFile=/opt/rag/site.env
 ExecStart=/bin/bash /opt/rag/server/daily.sh
 TimeoutStartSec=4h
+# At a stop only the script is signalled: it ends the container, then waits while the site starts again.
+KillMode=mixed
+TimeoutStopSec=30min

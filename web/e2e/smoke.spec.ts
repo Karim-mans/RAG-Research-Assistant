@@ -268,15 +268,19 @@ test("the Forecast Explorer opens on the newest edition, overlays another, narro
   // A tap shows the value; nothing spills sideways on a phone.
   await page.getByRole("button", { name: "April 2026: 2,917 Bcf, forecast" }).click();
   await expect(page.getByText("Apr 2026: 2,917 Bcf")).toBeVisible();
+  // Storage for March is still an estimate, so January is the newest outcome.
+  await expect(page.getByRole("button", { name: /^March 2026: .*, estimate$/ })).toBeAttached();
+  await expect(page.getByText(/^February 2026 and March 2026 are EIA’s own estimates/)).toBeVisible();
   // Revealing what happened draws the outcomes and the latest observation, and the overlaid edition's errors.
   await page.getByRole("checkbox", { name: "Reveal what happened" }).check();
-  await expect(page.getByRole("img", { name: /^Outcome for March 2026: .*, as the April 2026 edition records it/ })).toBeAttached();
-  await expect(page.getByRole("img", { name: /^Latest observation, .*, provisional$/ })).toBeAttached();
+  await expect(page.getByRole("img", { name: /^Outcome for January 2026: .*, as the April 2026 edition records it/ })).toBeAttached();
+  // Weekly storage covers the two estimated months and the first days of April.
+  await expect(page.getByRole("img", { name: /^Latest observation, .*, provisional$/ })).toHaveCount(9);
   await expect(page.getByRole("table", { name: "How far off the forecasts were" })).toBeVisible();
   const accuracy = page.getByRole("region", { name: "Forecast accuracy" });
-  await expect(accuracy).toContainText("44.3 Bcf too high");
+  await expect(accuracy).toContainText("35 Bcf too high");
   await accuracy.getByLabel("Score accuracy against").selectOption({ label: "First-reported outcome" });
-  await expect(accuracy).toContainText("3 distinct months");
+  await expect(accuracy).toContainText("1 distinct month");
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });

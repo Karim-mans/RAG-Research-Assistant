@@ -83,6 +83,17 @@ The archive was upgraded to schema version 7, then one normal run followed, whic
 
 Nothing was stopped for memory. The prepared explanations were off. A night that adds many passages needs more than this one did.
 
+### Reading the index from its files (21 December 2026)
+
+Measured on a stand-in of the server's index in a cloud container (15 GB of memory, a fast disk, one Rayon worker): 234,321 passages in the full collection and 233,865 public ones, with random 1,536-number vectors. Opening a collection through Chroma loads its whole vector index, so the public index step had held both (3.77 GB, which matched the server's peak swap that night), and the switch had read every passage's text back through Chroma twice. Both now read Chroma's files instead (docs/indexing.md). Memory is anonymous memory, which cannot be dropped without swapping; the vector files read in place are cached disk pages the system can drop.
+
+| Night | Public index step before | After | Peak memory before | After |
+| --- | --- | --- | --- | --- |
+| Nothing new | 131 s | 32 s | 3.77 GB | 0.39 GB |
+| 2,000 new and 50 revised passages | 197 s | 99 s | 3.53 GB | 2.34 GB (the public vector index, opened to write) |
+
+Both ways wrote the same 2,050 passages and left the same public collection (vectors within 7.5e-9). Describing the index before the switch took 40 s and 46 s through Chroma and takes 8 s and 12 s now, still searching one vector through Chroma each time. The rest of the switch, copying the Chroma store into the bundle, still takes about 260 s here; keeping the public collection in its own store is the next step. The server is slower in both, mostly from swapping, so its own nights are the real measure.
+
 ## Still to measure on the server
 
 - The explanations step, which has never run there.

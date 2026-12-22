@@ -25,7 +25,7 @@ from pathlib import Path
 
 from scripts.forecasts.series import SERIES
 
-from .publishers import eia_publishers, is_eia
+from .publishers import PUBLISHERS
 from .registry import REGISTRY, public_publishers, publishers_besides_eia, sources
 
 DECISIONS = "series-off.json"
@@ -49,7 +49,7 @@ class Terms:
 class Permissions:
     terms: dict[str, Terms]
     off: frozenset[str]
-    not_eia: frozenset[str] = frozenset()  # the sources known to be another publisher's
+    not_eia: frozenset[str] = frozenset()  # the sources known to be another publisher's (registry.is_eia)
 
     def may(self, permission, series_id):
         """Whether a series is on the site and the registry allows this use of it."""
@@ -59,12 +59,12 @@ class Permissions:
     def may_all_eia(self, permission):
         """Whether every one of EIA's data series allows this use: those registered under a source of EIA's, and the
         outlook's even with no entry."""
-        eia = {terms.id for terms in self.terms.values() if is_eia(terms.source)}
+        eia = {terms.id for terms in self.terms.values() if terms.source not in self.not_eia}
         return all(self.may(permission, each) for each in {*eia, *(series.code for series in SERIES)})
 
     def withheld_publishers(self):
         """The publishers whose text no visitor, model or reranker may be given now."""
-        return frozenset() if self.may_all_eia("quote") and self.may_all_eia("model") else eia_publishers()
+        return frozenset() if self.may_all_eia("quote") and self.may_all_eia("model") else frozenset(PUBLISHERS) - self.not_eia
 
     def shows_observations(self, series_id):
         """Whether the latest observations in an outlook series' Explorer file may be shown."""

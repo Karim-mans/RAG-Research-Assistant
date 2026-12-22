@@ -116,7 +116,7 @@ def mcp_by_day(calls: list[dict], totals=None) -> list[dict]:
 
 def money(events: list[dict]) -> dict:
     """What a day's questions cost: the spend, the spend by model, and the cost per question that ran (a capped
-    question or a run that raised has no cost and is not averaged in). unpriced_calls counts calls left out of the
+    question has no cost and is not averaged in; a run that raised has what it spent before). unpriced_calls counts calls left out of the
     spend because neither the gateway nor a price list gave them a cost."""
     costed = [event for event in events if event["cost_usd"] is not None]
     spend = round(sum(event["cost_usd"] for event in costed), 6)
@@ -274,7 +274,7 @@ def add_dashboard(app: FastAPI, event_store: Path, password: str | None, runs, s
         return {"outcome_kinds": list(OUTCOMES),
                 "days": by_day(events, feedback, read_only_day_totals(event_store)),
                 "today": {"day": today, **money([event for event in events if event["day"] == today])},
-                # Today's spend as the cap counts it: the gateway's, which includes feedback's runs, when it is on.
+                # Today's spend as the cap counts it: feedback's investigations and retries and MCP calls included.
                 "spend_cap": spend_against_cap(),
                 "speed": speed(events),
                 "service": {"throughput": throughput(events), "errors": error_rate(events),
