@@ -1,7 +1,7 @@
 // The site's front page: the last energy briefing (once publishing is on), the newest outlook's biggest change, the
 // next three, and a box to ask a question. Opening it reads ready-made files and asks whether investigations are
 // available; a model runs only when a visitor asks or investigates.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { BriefingBlock, useLatestBriefing } from "../briefing/LatestBriefing";
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
@@ -14,10 +14,22 @@ import { Featured } from "./Featured";
 import "../chart/chart.css";
 import "./home.css";
 
+/** How long the changes wait for the briefing, in milliseconds. */
+const BRIEFING_WAIT = 1000;
+
 export function HomePage() {
-  // The briefing leads the page, but its files arrive on their own. Until they have, the changes below are held (their
-  // files still load meanwhile), so a briefing that appears never pushes down what a visitor is already reading.
+  // The briefing leads the page, but its files arrive on their own. The changes are held for them a moment (their own
+  // files still load meanwhile). A briefing that comes later goes last on the page, so it never pushes down what a
+  // visitor is already reading or typing.
   const briefing = useLatestBriefing();
+  const [late, setLate] = useState(false);
+  // A layout effect, so that drawing the briefing stops the timer at once and a briefing at the top never moves.
+  useLayoutEffect(() => {
+    if (briefing !== null) return;
+    const timer = setTimeout(() => setLate(true), BRIEFING_WAIT);
+    return () => clearTimeout(timer);
+  }, [briefing]);
+  const held = briefing === null && !late;
   return (
     <main className="ledger home">
       <header className="band">
@@ -27,13 +39,14 @@ export function HomePage() {
       </header>
       <div className="chart-page">
         <ForecastPages />
-        {briefing === null && <Status state="loading" label="the briefing and latest changes" />}
-        <BriefingBlock read={briefing} />
-        <div className="home-changes" hidden={briefing === null}>
+        {held && <Status state="loading" label="the briefing and latest changes" />}
+        {!late && <BriefingBlock read={briefing} />}
+        <div className="home-changes" hidden={held}>
           <Changes />
         </div>
         <AskBox />
         <News />
+        {late && <BriefingBlock read={briefing} />}
       </div>
     </main>
   );

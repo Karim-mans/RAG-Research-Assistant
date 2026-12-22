@@ -15,14 +15,17 @@ electricity only when it names electricity in its own right: nuclear power, coal
 transmission lines. So "Solar generation passed coal" is renewables, and "Nuclear and hydropower output rose" both.
 Great British Energy, the UK's publicly owned clean power company, is renewables, but its nuclear arm (Great British
 Energy – Nuclear) is electricity.
+
+The rules are frozen at v1 since 2026-12-22. They may change only to correct a materially misleading label, such as a US
+story labelled UK.
 """
 
 import re
 
-# Whether the news file carries the labels, and so whether the pages show them and pick a topic's own items. Off until
-# they have been checked by hand on 50 real items and, after the fixes that check led to, on a recheck of 20
-# (evals/news_labels/).
-SHOW_LABELS = False
+# Whether the news file carries the labels, and so whether the pages show them and pick a topic's own items. On since
+# Karim accepted v1 (2026-12-22), although both checks by hand failed as measured (docs/evaluation.md, "Results of the
+# label checks").
+SHOW_LABELS = True
 
 TOPICS = ("oil", "gas", "electricity", "renewables")
 REGIONS = ("us", "uk", "global")

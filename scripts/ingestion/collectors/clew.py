@@ -6,6 +6,7 @@ from urllib.parse import urljoin, urlsplit
 from ..common import clean_text, document, endpoints, extract_body, parse_html
 
 
+REQUEST_INTERVAL = 1  # A small newsroom's site: stay gentle.
 # The publisher has used two Drupal templates in the collection period.
 FIELDS = ("field--name-field-global-teaser", "field--name-field-global-text",
           "field-name-field-global-text", "field--name-field-title", "field-name-field-title")

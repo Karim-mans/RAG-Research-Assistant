@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from "react";
 import { dayName } from "../chart/model";
 import { handOver } from "../home/AskBox";
-import { REGIONS, sourcesOf, topicName, type Briefing, type Item } from "./briefing";
+import { REGIONS, sourcesOf, topicName, type Briefing, type DocumentCopy, type Item } from "./briefing";
 import "./briefing.css";
 
 /** What every page with a briefing says of it. */
@@ -59,6 +59,7 @@ function BriefingItem({ briefing, item, open, leave, followUp }: {
                 {url ? <a href={url} target="_blank" rel="noopener noreferrer">{title}</a> : title}
                 {day && <span className="date"> · {dayName(day.slice(0, 10))}</span>}
                 <blockquote>“{citation.quote}”</blockquote>
+                {copy?.reporting && <OutletCredit copy={copy} />}
               </li>
             );
           })}
@@ -67,6 +68,20 @@ function BriefingItem({ briefing, item, open, leave, followUp }: {
       </details>
       {followUp && <FollowUp item={item} leave={leave} />}
     </article>
+  );
+}
+
+/** What a news outlet's document is, and the credit its licence asks for: authors, licence and that we changed it. */
+function OutletCredit({ copy }: { copy: DocumentCopy }) {
+  return (
+    <p className="outlet-credit">
+      {copy.reporting === "roundup" ? "News roundup: second-hand, from other outlets’ reports."
+        : copy.reporting === "relayed" ? `News report, second-hand: first reported by ${copy.credits?.join(", ")}.`
+        : `News report, not an official source.${copy.credits?.length ? ` It also credits ${copy.credits.join(", ")}.` : ""}`}
+      {copy.byline && ` By ${copy.byline}.`}
+      {copy.licence && <>{" "}Text licensed under <a href={copy.licence_url} target="_blank" rel="noopener noreferrer">{copy.licence}</a>;
+        summarised here by AI, with quotes unchanged.</>}
+    </p>
   );
 }
 

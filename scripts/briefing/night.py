@@ -7,15 +7,19 @@
               a failing item is repaired once, then dropped (checking.py)
 
 Each stage stops the night early when it leaves nothing for the next: no pick that stands, no research that counts,
-no item written, no item left after checking. The last briefing then stays. Every paid step goes through the briefing's own $0.10 cap (money.py):
+no item written, no item left after checking. The last briefing then stays. An item checking could not check (out of
+money, an answer that cannot be read, a failed call) is dropped and is a problem of the night, as a failed question
+is. A night with no item left that lost any that way never ends as if nothing passed its check: it is capped in
+checking when every such item was lost to money, as any stage that cannot be paid for is, and otherwise fails in
+checking. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit. A
-night run again (the same run version) shares the record, so it cannot spend the cap twice, and it reuses what it
-already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
+night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
+and it reuses what it already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
 
 Topic and region of each item come from the news labels' plain rules (scripts/sources/news_labels.py) applied to what
 the item rests on, never from a model: the topics of all its documents and figures, and the region they share, or
-"global" when they differ. The labels are not yet checked by Karim, so nothing is published from them; the private
+"global" when they differ. A roundup is labelled from the words quoted from it, since its title names no story. The labels are not yet checked by Karim, so nothing is published from them; the private
 draft may carry them.
 
 The draft and the records of each stage are saved in the briefing store beside the archive
@@ -44,7 +48,7 @@ from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.sources import news_labels
 from scripts.sources.permissions import permissions
 
-from . import checking, money, picking, research, writing
+from . import checking, money, outlets, picking, research, writing
 from .nightly import NIGHTS
 from .picking import figure_of
 
@@ -69,6 +73,11 @@ class Models:
     priced_as: str = ANSWER_MODEL
 
 
+class CheckingFailed(Exception):
+    """Every item the night still had was dropped, and some could not be checked: a failed call or an answer that
+    could not be read."""
+
+
 class BriefingFailed(Exception):
     """A stage of the night failed; the run's record names the stage."""
 
@@ -83,17 +92,24 @@ class BriefingFailed(Exception):
 # Labels
 
 
-def entry_labels(entry, opening):
+def entry_labels(entry, opening, quoted=""):
     """{"topics", "region"} of one list entry by the news labels' rules. A document is labelled as the news list
-    labels it; a figure or an outlook change, which EIA publishes, by its own name or headline."""
+    labels it; an outlet's by its title, or a roundup's by the words `quoted` from it, and it has no home country; a
+    figure or an outlook change, which EIA publishes, by its own name or headline."""
+    if entry.get("reporting"):
+        text = quoted if entry["reporting"] == outlets.ROUNDUP else entry["title"] or ""
+        return {"topics": news_labels.topics_in(text), "region": news_labels.region_in(text, "global") or "global"}
     if entry.get("kind") == "document" and entry["source_id"] in news_labels.HOME:
         return news_labels.labels(entry["source_id"], entry["title"] or "", opening)
     name = entry.get("headline") or entry.get("name") or ""
     return {"topics": news_labels.topics_in(name), "region": news_labels.region_in(name, "us") or "us"}
 
 
-def item_labels(pick, by_id, openings):
-    found = [entry_labels(by_id[each], openings.get(each, "")) for each in pick["rests_on"]]
+def item_labels(pick, by_id, openings, claims=()):
+    quotes = {}
+    for citation in (citation for claim in claims for citation in claim["citations"]):
+        quotes[citation["entry"]] = f"{quotes.get(citation['entry'], '')} {citation['quote']}".strip()
+    found = [entry_labels(by_id[each], openings.get(each, ""), quotes.get(each, "")) for each in pick["rests_on"]]
     topics = [topic for topic in news_labels.TOPICS if any(topic in each["topics"] for each in found)]
     regions = {each["region"] for each in found}
     return {"topics": topics, "region": regions.pop() if len(regions) == 1 else "global"}
@@ -169,7 +185,7 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
     saved and raised as BriefingFailed. A question whose research failed is a problem of the night, not its end.
     `index` is the one research answers from and `withheld()` the publishers it may not read now, both named in what
     a reuse compares; `spend` is the night's record (money.py), opened here when not given."""
-    spend = spend or money.NightSpend(store, listing["version"])
+    spend = spend or money.NightSpend(store, listing["day"])
     record = {"format": FORMAT, "version": listing["version"], "day": day.isoformat(), "cutoff": listing["cutoff"],
               "publishing": listing["publishing"], "model": models.name,
               "prompts": {"picking": picking.PROMPT_VERSION, "writing": writing.PROMPT_VERSION,
@@ -177,6 +193,7 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
               "state": "started", "items": [], "spend": spend.summary()}
     by_id = {entry["id"]: entry for part in ("documents", "figures", "outlook_changes") for entry in listing[part]}
     figure_texts = {entry["id"]: figure_of(entry).text() for entry in listing["figures"]}
+    figure_sources = {entry["id"]: figure_of(entry).record()["source_id"] for entry in listing["figures"]}
     # Searches stop at the list's cutoff, on the same clock as the values' first-seen times (UTC), which can be a day
     # after the run's local date.
     cutoff = listing["cutoff"][:10]
@@ -207,12 +224,18 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         counted = [each for each in picks if each["id"] in found and found[each["id"]]["counts"]]
         if not counted:
             return finish(record, store, "nothing_researched", spend)
+        # A story an outlet and an official source both have is one item, told from the official source.
+        counted, record["same_story"] = outlets.repeats(counted, found, by_id)
+        origins = outlets.origins(archive, {int(citation["entry"].removeprefix("snapshot-"))
+                                            for each in counted for claim in found[each["id"]]["claims"]
+                                            for citation in claim["citations"]
+                                            if (citation["entry"] or "").startswith("snapshot-")})
         current = "writing"
         stage(record, store, current)
         write_call = spend.paid_call("writing", models.write, model=models.priced_as,
                                      max_output_tokens=writing.MAX_OUTPUT_TOKENS, inputs=(models.name,),
                                      usable=writing.answered_items)
-        record["writing"] = writing.write(counted, found, figure_texts, write_call)
+        record["writing"] = writing.write(counted, found, figure_texts, write_call, origins)
         if not record["writing"]["items"]:
             return finish(record, store, "nothing_written", spend)
         current = "checking"
@@ -222,17 +245,26 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
                                                           checking.answered_verdicts),
                                             checking_call(spend, models, models.repair,
                                                           checking.REPAIR_MAX_OUTPUT_TOKENS, checking.answered_repair),
-                                            models.name)
+                                            models.name, sources=figure_sources)
+        if not record["checking"]["kept"] and (lost := record["checking"]["unchecked"]):
+            # Nothing left, and not for what the items say, which is no quiet night: out of money it is capped like
+            # any stage that cannot be paid for, else checking failed.
+            if all(each["cause"] == checking.MONEY for each in lost):
+                raise CapReached("; ".join(dict.fromkeys(each["detail"] for each in lost)))
+            raise CheckingFailed("; ".join(checking_problems(lost)))
         labels = openings(archive, listing)
         picks_by_id = {each["id"]: each for each in counted}
         record["items"] = [draft_item(picks_by_id[item["pick"]], found[item["pick"]], item, figure_texts,
-                                      item_labels(picks_by_id[item["pick"]], by_id, labels))
+                                      item_labels(picks_by_id[item["pick"]], by_id, labels, found[item["pick"]]["claims"]))
                            for item in record["checking"]["kept"]]
         return finish(record, store, "drafted" if record["items"] else "all_dropped", spend)
     except CapReached as error:  # the stage could not be paid for: the night ends with what it has, and no draft
         record.update(capped_in=current, capped=str(error), items=[])
         return finish(record, store, "capped", spend)
     except Exception as error:
+        if refused := money.cap_reached_inside(error):  # a metered client's refusal, wrapped by the provider's client
+            record.update(capped_in=current, capped=str(refused), items=[])
+            return finish(record, store, "capped", spend)
         record.update(state="failed", failed_in=current, error=f"{type(error).__name__}: {error}",
                       spend=spend.summary())
         save(store, record)
@@ -247,6 +279,10 @@ def checking_call(spend, models, call, max_output_tokens, usable):
                            inputs=(models.name,), usable=usable)
 
 
+def checking_problems(unchecked):
+    return [f"checking {each['pick']} was not checked ({each['cause']}): {each['detail']}" for each in unchecked]
+
+
 def finish(record, store, state, spend):
     record["state"] = state
     record["spend"] = spend.summary()
@@ -254,6 +290,7 @@ def finish(record, store, state, spend):
     save(store, record)
     found = record.get("research") or []
     problems = [f"research for {each['pick']} failed: {each['error']}" for each in found if each["outcome"] == "failed"]
+    problems += checking_problems((record.get("checking") or {}).get("unchecked", []))
     if state == "capped":
         problems.append(f"the briefing's ${money.CAP} cap stopped the night in {record['capped_in']}: {record['capped']}")
     skipped = (record.get("picking") or {}).get("skipped_for_money", [])
@@ -272,7 +309,7 @@ def night_from_store(make_models, *, store, version, archive, index, day, withhe
     it, and the draft. Reading the list back from the store means what was given to the picking call is exactly what
     the night saved."""
     listing = json.loads((Path(store) / NIGHTS / f"{version}.json").read_text(encoding="utf-8"))
-    spend = money.NightSpend(store, version)
+    spend = money.NightSpend(store, listing["day"])  # by date, so every run of the night shares it
     return make_briefing(listing, archive=archive, store=store, models=make_models(index, withheld, spend), day=day,
                          index=index, spend=spend, withheld=withheld)
 

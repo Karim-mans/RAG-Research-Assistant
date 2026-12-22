@@ -814,11 +814,11 @@ class RunnerTests(unittest.TestCase):
                           run["fidelity"]["facts_unlike_source"]), ([], 0, []))
         [night] = [each for each in run["nights"] if each["day"] == "2026-06-16"]
         self.assertEqual((night["state"], [each["step"] for each in night["unchecked"]]),
-                         ("all_dropped", ["money ran out"]))
+                         ("capped", ["money ran out"]))
         text = (result / "report.md").read_text()
         self.assertIn("Lost unchecked: 1 (money ran out 1)", text)
         self.assertIn("not the writer's", text)
-        self.assertIn("2026-06-16: all_dropped; items lost unchecked 1 (money ran out 1)", text)
+        self.assertIn("2026-06-16: capped; items lost unchecked 1 (money ran out 1)", text)
 
     def test_the_problems_a_night_reports_itself_are_in_the_report(self):
         def down(question, **options):
