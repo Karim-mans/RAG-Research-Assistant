@@ -1,0 +1,259 @@
+"""Check what a visitor can fetch from the public folder against what may be there. Reads files only; changes nothing.
+
+    python -m scripts.deploy audit --root DIR --public DIR [--private DIR]
+
+Three rules, each a problem line naming the file:
+
+- Every file belongs to a feature listed in FEATURES, as deploy/Caddyfile answers it. Names that begin with a dot are a
+  copy still being written or removed (scripts/deploy/publish.py); no address reaches them, so they are not counted.
+- Every series whose values a file holds has an entry in the registry and may be shown now. In a publication its
+  series.json must give it a credit; the news meter carries its own.
+- Nothing private is in any file: a trial briefing, an event Karim did not approve as it stands, a named forecaster's
+  row, a document of a publisher kept off the public index (the Bank of England's minutes among them), or a key. A key
+  is found by its form, by a field named like one, or by the value of a key the environment holds; no value is printed.
+"""
+
+import json
+import os
+from pathlib import Path
+import re
+
+from scripts.briefing import published
+from scripts.dated_events.events_file import FILE as EVENTS
+from scripts.dated_events.review import read_reviewed
+from scripts.forecasts import SERIES
+from scripts.forecasts.file_format import OBSERVATION_FILES
+from scripts.headlines import strip
+from scripts.ingestion.collectors.eia_api import FEEDS
+from scripts.news_attention import meter
+from scripts.sources.permissions import permissions
+from scripts.sources.registry import REGISTRY, public_publishers
+
+from .permitted import ECONOMY, EVENT_FIELDS, NOTICES
+from .publish import DATES, FORECASTS, NEWS, POINTER, STATUS
+
+PAUSED = "paused"  # left by deploy/aws/server/daily.sh while the run has stopped the API
+REPORT = re.compile(r"report_[0-9]{4}_(0[1-9]|1[0-2])\.json")
+# Each feature and the files it is shown from: names inside a publication (forecasts/<version>/<name>), or paths in
+# the public folder.
+FEATURES = {
+    "Forecast Explorer": {"names": {"index.json", *(f"{s.code}.json" for s in SERIES), *OBSERVATION_FILES},
+                          "name_pattern": REPORT},
+    "Latest changes": {"names": {"cards.json", "documents.json", NEWS}},
+    "Economy pages": {"names": set(ECONOMY)},
+    "Forecast replay events": {"names": {EVENTS}},
+    "Section dates and credits": {"names": {DATES, NOTICES}},
+    "The pointer to the current publication": {"paths": {f"{FORECASTS}/{POINTER}"}},
+    "Section status": {"paths": {STATUS}},
+    "Headlines from other outlets": {"paths": {strip.HEADLINES}},
+    "News meter": {"paths": {meter.FILE}},
+    "Paused notice": {"paths": {PAUSED}},
+    "Daily briefings": {"paths": {f"{published.STORE}/{published.LIST}"},
+                        "path_pattern": re.compile(rf"{published.STORE}/({published.DAY_NAME.pattern}|"
+                                                   rf"{published.VERSION_NAME.pattern})")},
+}
+PUBLICATION = re.compile(r"[A-Za-z0-9-]+-[0-9a-f]{12}")
+HMT_ROWS = {"period", "average", "highest", "lowest"}  # all a forecasts target may hold (hmt_forecasts.STATISTICS)
+MINUTES = re.compile(r"bankofengland\.co\.uk/[^\"\s]*minutes", re.IGNORECASE)
+KEY_FORMS = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+                       r"|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}")
+KEY_FIELD = re.compile(r"(api_?key|secret|password|token|credential)", re.IGNORECASE)
+KEY_NAME = re.compile(r"(KEY|PASSWORD|TOKEN|SECRET)$")
+
+
+def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
+    """Everything wrong with the public folder, one line each; none if it passes. `private` is the private briefing
+    store beside the archive, whose trials are looked for; `approved` is for tests (default: reviewed.json)."""
+    public, allowed = Path(public), permissions(root, registry)
+    approved = {e["id"]: e for e in (read_reviewed()["approved"] if approved is None else approved)}
+    trials = _trial_sentences(root, private)
+    secrets = {name: value for name, value in os.environ.items() if KEY_NAME.search(name) and len(value) >= 8}
+    found = []
+    for path in sorted(p for p in public.rglob("*") if p.is_file() and not _hidden(p.relative_to(public))):
+        where = path.relative_to(public).as_posix()
+        if _feature(where) is None:
+            found.append(f"{where}: belongs to no listed feature")
+            continue
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            content = json.loads(raw) if where != PAUSED else None
+        except ValueError:
+            found.append(f"{where}: cannot be read")
+            continue
+        found += [f"{where}: {problem}" for problem in
+                  _series_problems(where, path, content, allowed) + _private(where, raw, content, approved, trials,
+                                                                            registry) + _keys(raw, content, secrets)]
+    return found
+
+
+def _hidden(relative):
+    return any(part.startswith(".") for part in relative.parts)
+
+
+def _feature(where):
+    """The feature a file in the public folder belongs to, or None."""
+    parts = where.split("/")
+    # A publication's file, named after its bundle and content (publish._put), or one of a release from before there
+    # were versions, kept loose (publish._permit_loose).
+    in_publication = parts[0] == FORECASTS and where != f"{FORECASTS}/{POINTER}" and \
+        (len(parts) == 2 or len(parts) == 3 and PUBLICATION.fullmatch(parts[1]))
+    for feature, files in FEATURES.items():
+        if in_publication and (parts[-1] in files.get("names", ()) or
+                               ("name_pattern" in files and files["name_pattern"].fullmatch(parts[-1]))):
+            return feature
+        if where in files.get("paths", ()) or ("path_pattern" in files and files["path_pattern"].fullmatch(where)):
+            return feature
+    return None
+
+
+def _series_problems(where, path, content, allowed):
+    held = _series_in(where, content, allowed)
+    if not held:
+        return []
+    credits = {}
+    if where.startswith(f"{FORECASTS}/"):
+        try:
+            notices = json.loads((path.parent / NOTICES).read_text(encoding="utf-8"))["series"]
+            credits = {n["id"]: n["credit"] for n in notices if n.get("shown")}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    elif where == meter.FILE:
+        credits = {series: topic.get("credit") for topic in content.get("topics", {}).values()
+                   for series in _with_daily(topic.get("series"))}
+    found = []
+    for series in sorted(held):
+        if series.startswith("unknown:"):  # published.series_of: a figure whose id names no known series
+            found.append(f"holds a figure, {series.removeprefix('unknown:')}, of no registered series")
+        elif series not in allowed.terms:
+            found.append(f"holds {series}, which has no entry in the registry")
+        elif not allowed.may("show", series):
+            found.append(f"holds {series}, which may not be shown now")
+        elif not where.startswith(published.STORE) and not credits.get(series):
+            found.append(f"holds {series}, but {NOTICES if where.startswith(FORECASTS) else 'the file'} gives it no "
+                         "credit")
+    return found
+
+
+def _with_daily(series):
+    """An outlook series and the daily or weekly series shown beside it, whose values it carries."""
+    return {series, *(feed.api_series for feed in FEEDS if feed.series_id == series)} if series else set()
+
+
+def _series_in(where, content, allowed):
+    """The series whose values a file holds. The index and series.json name every series without holding values."""
+    name = where.rsplit("/", 1)[-1]
+    if not isinstance(content, dict) or name in ("index.json", NOTICES, DATES, POINTER, STATUS) \
+            or where == f"{published.STORE}/{published.LIST}":
+        return set()
+    if where.startswith(f"{published.STORE}/"):
+        return {series for item in content.get("items", ()) if not item.get("withheld")
+                for series in published.series_of(item, allowed)}
+    if where == meter.FILE:
+        return {series for topic in content.get("topics", {}).values() if topic.get("state") == "shown"
+                for series in _with_daily(topic.get("series"))}
+    held = set()
+    if feed := OBSERVATION_FILES.get(name):
+        held.add(feed.api_series)
+    code = name.removesuffix(".json")
+    if code in {s.code for s in SERIES}:
+        held.add(code)
+        if content.get("latest_observations"):
+            held |= _with_daily(code) - {code}
+    _walk(content, held)
+    return held
+
+
+def _walk(value, held):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if key in ("series_id", "outcome_series") and isinstance(inner, str):
+                held.add(inner)
+            elif key == "commodities" and isinstance(inner, list):
+                held |= {each for each in inner if isinstance(each, str)}
+            elif key == "series" and isinstance(inner, str):
+                held.add(inner)
+            else:
+                _walk(inner, held)
+    elif isinstance(value, list):
+        for inner in value:
+            _walk(inner, held)
+
+
+def _trial_sentences(root, private):
+    """The sentences of private drafts that no published briefing holds."""
+    if not private or not (Path(private) / "drafts").is_dir():
+        return set()
+    shown = {s["text"] for record in published.stored(root) for item in record["items"] for s in item["sentences"]}
+    drafted = set()
+    for path in (Path(private) / "drafts").glob("*.json"):
+        try:
+            drafted |= {s["text"] for item in json.loads(path.read_text())["items"] for s in item["sentences"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return drafted - shown
+
+
+def _private(where, raw, content, approved, trials, registry):
+    found = []
+    if isinstance(content, dict) and (str(content.get("format", "")).startswith("briefing-draft")
+                                      or {"picking", "checking", *published.PRIVATE} & set(content)):
+        found.append("is a private trial briefing")
+    elif any(sentence in raw for sentence in trials):
+        found.append("holds a sentence of a trial briefing that was never published")
+    if where.endswith(f"/{EVENTS}") and isinstance(content, dict):
+        for event in content.get("events", ()):
+            ok = approved.get(event.get("id"))
+            if ok is None or any(event.get(f) != ok.get(f) for f in EVENT_FIELDS
+                                 if not (f in ("quote", "title") and event.get(f) is None)):
+                found.append(f"event {event.get('id')} is not as Karim approved it")
+    named = sorted({key for target in _targets(content) for key in target if key not in HMT_ROWS})
+    if named:
+        found.append(f"holds a forecast row other than the average, highest and lowest ({', '.join(named)})")
+    kept_off = sorted(_sources(content) - public_publishers(registry))
+    found += [f"holds a document of {source}, which is kept off the public index" for source in kept_off]
+    if MINUTES.search(raw):
+        found.append("holds the Bank of England's minutes")
+    return found
+
+
+def _targets(content):
+    """The forecast targets of the Economy pages' files, wherever a part holds them."""
+    parts = content.get("parts", ()) if isinstance(content, dict) else ()
+    return [target for part in parts if isinstance(part, dict) and isinstance(part.get("forecasts"), dict)
+            for target in part["forecasts"].get("targets", ()) if isinstance(target, dict)]
+
+
+def _sources(value):
+    """The publishers named as a document's source anywhere in a file."""
+    found = set()
+    if isinstance(value, dict):
+        if isinstance(value.get("source_id"), str):
+            found.add(value["source_id"])
+        if isinstance(value.get("documents"), list) and isinstance(value.get("id"), str):  # documents.json's publishers
+            found.add(value["id"])
+        for inner in value.values():
+            found |= _sources(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            found |= _sources(inner)
+    return found
+
+
+def _keys(raw, content, secrets):
+    found = ["holds what looks like a key"] if KEY_FORMS.search(raw) else []
+    found += [f"holds a field named {name}" for name in sorted(_key_fields(content))]
+    found += [f"holds the value of {name}" for name, value in sorted(secrets.items()) if value in raw]
+    return found
+
+
+def _key_fields(value):
+    found = set()
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if KEY_FIELD.search(key) and isinstance(inner, str) and inner:
+                found.add(key)
+            found |= _key_fields(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            found |= _key_fields(inner)
+    return found

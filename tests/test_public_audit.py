@@ -1,0 +1,182 @@
+"""The check of the public folder (scripts/deploy/audit.py): every file a visitor can fetch belongs to a listed feature,
+every series in it is registered, shown and credited, and nothing private is in any of them. The folder is published
+from the pages' fixtures as the server publishes it (tests/test_series_switch.py), with the invented briefings published
+and the news meter on."""
+
+from contextlib import redirect_stdout
+import io
+import json
+import shutil
+from unittest.mock import patch
+
+from scripts.briefing import publishing
+from scripts.dated_events.events_file import FILE as EVENTS, EVENT, events_file
+from scripts.dated_events.review import read_reviewed
+from scripts.deploy.audit import problems
+from scripts.deploy.cli import main
+from scripts.deploy.publish import _NAMES, NEWS
+from scripts.news_attention import history, meter
+from tests.fake_site import BRIEFING_FIXTURES, store_trials
+from tests.test_news_attention_meter import NOW, ordinary, weeks
+from tests.test_series_switch import SeriesCase
+
+# Two of Karim's approved events, as the nightly check writes them into a bundle.
+APPROVED = [{**{key: event.get(key) for key in EVENT}, "available_on": event["published_on"], "reasons": []}
+            for event in read_reviewed()["approved"][:2]]
+
+
+class AuditCase(SeriesCase):
+    def setUp(self):
+        super().setUp()
+        publishing.switch(self.root, on=True)
+        (self.root / "briefings").mkdir(exist_ok=True)
+        for path in BRIEFING_FIXTURES.glob("*.json"):
+            shutil.copy(path, self.root / "briefings" / path.name)
+        saved = history.empty()
+        history.current(saved)["weeks"]["oil"] = weeks(*ordinary(12), (12.5, 8.0, "fell", 68.5))
+        history.save(self.root / history.FILE, saved)
+        meter.switch(self.root, on=True, now=NOW)
+        self.private = self.root.parent / "archive" / "briefings"
+        store_trials(self.private)
+        (self.root / "bundles" / "two" / "forecasts" / EVENTS).write_text(json.dumps(events_file(APPROVED)))
+        self.run_command("publish")
+
+    def found(self, **options):
+        return problems(self.public, self.root, private=self.private, **options)
+
+    def current(self, name):
+        return self.forecasts / self.pointer()["version"] / name
+
+    def change(self, path, change):
+        data = json.loads(path.read_text())
+        change(data)
+        path.write_text(json.dumps(data))
+
+
+class FilesTests(AuditCase):
+    def test_a_published_site_with_every_feature_on_passes(self):
+        self.assertTrue((self.public / "briefings" / "2026-04-08.json").exists())
+        self.assertTrue(json.loads((self.public / meter.FILE).read_text())["topics"])
+        self.assertEqual(self.found(), [])
+
+    def test_an_unlisted_file_fails_wherever_it_is(self):
+        for path in (self.current("extra.json"), self.public / "notes.txt", self.public / "briefings" / "draft.json",
+                     self.forecasts / "backup" / "index.json"):
+            with self.subTest(path=path):
+                path.parent.mkdir(exist_ok=True)
+                path.write_text("{}")
+                self.assertEqual(self.found(), [f"{path.relative_to(self.public)}: belongs to no listed feature"])
+                path.unlink()
+
+    def test_a_copy_still_being_written_is_not_counted_as_no_address_reaches_it(self):
+        (self.forecasts / ".new").mkdir()
+        (self.forecasts / ".new" / "index.json").write_text("{}")
+        self.assertEqual(self.found(), [])
+
+    def test_every_name_a_publication_may_hold_belongs_to_a_feature(self):
+        for name in [*_NAMES, "report_2026_05.json"]:
+            if not self.current(name).exists():
+                self.current(name).write_text("{}")
+        self.assertEqual(self.found(), [])
+
+    def test_a_file_that_cannot_be_read_fails(self):
+        self.current("cards.json").write_text("{")
+        self.assertEqual(self.found(), ["forecasts/" + self.pointer()["version"] + "/cards.json: cannot be read"])
+
+
+class SeriesTests(AuditCase):
+    def registry(self, change):
+        from tests.test_series_switch import RegistryTests
+        return RegistryTests.registry(self, change)
+
+    def test_a_series_with_no_entry_in_the_registry_fails_where_it_is_held(self):
+        registry = self.registry(lambda e: None if e["id"] == "RNGWHHD" else e)
+        found = self.found(registry=registry)
+        self.assertIn(f"forecasts/{self.pointer()['version']}/RNGWHHD.json: holds RNGWHHD, which has no entry in the "
+                      "registry", found)
+        self.assertIn("briefings/2026-04-08.json: holds a figure, observed-RNGWHHD-2026-04-02-v1, of no registered "
+                      "series", found)
+
+    def test_a_series_shown_without_a_credit_fails(self):
+        self.change(self.current("series.json"), lambda data: next(
+            s for s in data["series"] if s["id"] == "NGHHUUS").update(credit=None))
+        self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/{name}: holds NGHHUUS, but series.json "
+                                        "gives it no credit" for name in ("NGHHUUS.json", "cards.json", "events.json")
+                                        if "NGHHUUS" in self.current(name).read_text()])
+
+    def test_a_series_switched_off_but_still_in_a_file_fails(self):
+        (self.root / "series-off.json").write_text(json.dumps({"off": ["BREPUUS"]}))  # decided, but not yet published
+        found = self.found()
+        self.assertIn(f"forecasts/{self.pointer()['version']}/BREPUUS.json: holds BREPUUS, which may not be shown now",
+                      found)
+        self.assertIn(f"{meter.FILE}: holds BREPUUS, which may not be shown now", found)
+        self.run_command("series", "off", "BREPUUS")
+        self.assertEqual(self.found(), [])
+
+
+class PrivateTests(AuditCase):
+    def test_a_trial_briefing_fails_by_its_format_or_by_its_text(self):
+        draft = next((self.private / "drafts").glob("*.json"))
+        shutil.copy(draft, self.public / "briefings" / "2026-04-09.json")
+        self.assertIn("briefings/2026-04-09.json: is a private trial briefing", self.found())
+        (self.public / "briefings" / "2026-04-09.json").unlink()
+        trial = json.loads(draft.read_text())
+        trial["items"][0]["sentences"][0]["text"] = "A sentence only a trial night wrote."
+        draft.write_text(json.dumps(trial))
+        self.change(self.public / "briefings" / "2026-04-01.json",
+                    lambda data: data["items"][0]["sentences"][0].update(text="A sentence only a trial night wrote."))
+        self.assertEqual(self.found(), ["briefings/2026-04-01.json: holds a sentence of a trial briefing that was never "
+                                        "published"])
+
+    def test_an_event_karim_did_not_approve_or_one_changed_since_fails(self):
+        self.assertEqual(len(json.loads(self.current(EVENTS).read_text())["events"]), 2)
+        approved = [{**event, "label": "As approved"} for event in APPROVED]
+        self.assertEqual(self.found(approved=approved),
+                         [f"forecasts/{self.pointer()['version']}/events.json: event {event['id']} is not as Karim "
+                          "approved it" for event in approved])
+        self.assertEqual(self.found(approved=[]),
+                         [f"forecasts/{self.pointer()['version']}/events.json: event {event['id']} is not as Karim "
+                          "approved it" for event in approved])
+
+    def test_a_named_forecasters_figure_fails(self):
+        self.change(self.current("inflation.json"), lambda data: data["parts"][0]["forecasts"]["targets"][0].update(
+            {"Example Bank": {"value": 98.7654, "read_from": "row 11"}}))
+        self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/inflation.json: holds a forecast row "
+                                        "other than the average, highest and lowest (Example Bank)"])
+
+    def test_bank_of_england_minutes_or_any_document_kept_off_the_public_index_fail(self):
+        minutes = {"source_id": "boe", "publisher": "boe", "title": "Monetary Policy Summary and minutes",
+                   "url": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026",
+                   "published_on": "2026-11-06", "class": "new", "collected_on": "2026-11-07"}
+        self.change(self.current(NEWS), lambda data: data["new"].append(minutes))
+        self.change(self.public / "headlines.json", lambda data: data.update(outlets=[{"items": [{"url": minutes["url"]}]}]))
+        self.assertEqual(self.found(), [
+            f"forecasts/{self.pointer()['version']}/{NEWS}: holds a document of boe, which is kept off the public index",
+            f"forecasts/{self.pointer()['version']}/{NEWS}: holds the Bank of England's minutes",
+            "headlines.json: holds the Bank of England's minutes"])
+
+    def test_a_key_fails_by_its_form_its_name_or_its_value_and_the_value_is_never_said(self):
+        self.change(self.current("cards.json"), lambda data: data.update(note="sk-proj-" + "a1B2" * 8))
+        self.change(self.current("index.json"), lambda data: data.update(dashboard_password="hunter2hunter2"))
+        self.change(self.current(NEWS), lambda data: data["new"][0].update(title="cohere-made-up-value-123"))
+        with patch.dict("os.environ", {"COHERE_API_KEY": "cohere-made-up-value-123"}):
+            found = self.found()
+        version = self.pointer()["version"]
+        self.assertEqual(found, [f"forecasts/{version}/cards.json: holds what looks like a key",
+                                 f"forecasts/{version}/index.json: holds a field named dashboard_password",
+                                 f"forecasts/{version}/{NEWS}: holds the value of COHERE_API_KEY"])
+        self.assertNotIn("hunter2", " ".join(found))
+
+
+class CommandTests(AuditCase):
+    def test_the_command_lists_the_problems_and_fails_or_says_the_folder_passed(self):
+        said = io.StringIO()
+        with redirect_stdout(said):
+            main(["audit", "--root", str(self.root), "--public", str(self.public), "--private", str(self.private)])
+        self.assertIn("passed", said.getvalue())
+        (self.public / "notes.txt").write_text("")
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped, \
+                patch("sys.stderr", new_callable=io.StringIO) as error:
+            main(["audit", "--root", str(self.root), "--public", str(self.public), "--private", str(self.private)])
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertIn("notes.txt: belongs to no listed feature", error.getvalue())
