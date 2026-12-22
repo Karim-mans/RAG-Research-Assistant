@@ -124,7 +124,8 @@ function Replay({ file, found, place, events, onChange }: {
     if (last) return setPlaying(false);
     const next = setTimeout(() => go(at + 1), STEP_MS);
     return () => clearTimeout(next);
-  }, [playing, at, last]);
+    // The view and the events shown are part of where the next step goes: a change of either starts its wait again.
+  }, [playing, at, last, lookingBack, visibility]);
 
   const { format, axis } = unitFormat(file.series.unit);
   const reached = steps.slice(0, at + 1);
