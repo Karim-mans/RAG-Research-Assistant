@@ -12,10 +12,18 @@ address, no title, no story count. A topic whose daily prices may not be shown i
 publication, so no bundle or rollback moves it, and it is written again whenever a series is switched
 (scripts/deploy/publish.py), as the headlines strip is. It is always there, so a page asking for it is never refused:
 with no history it holds no topic.
+
+The meter shows only while news attention is switched on (`site.sh news-on`), the same setting that lets the nightly run
+read GDELT's files. The setting lives in Parameter Store, which only the nightly container is given, so its value is
+also kept in a small file beside the bundles, news-meter-on.json, as headlines-on.json and series-off.json keep theirs:
+`site.sh news-on` and `news-off` write it at once (python -m scripts.deploy news-meter), and every nightly run writes it
+again from the setting it was given. Every publish, whether nightly, a switch, a rollback or a start of the site, reads
+it. No file, or one that cannot be read, means off, so a history loaded onto the server shows nothing until then.
 """
 
 from datetime import date, timedelta
 from fractions import Fraction
+import json
 from math import floor
 from pathlib import Path
 
@@ -25,6 +33,7 @@ from scripts.sources.registry import REGISTRY
 from . import history
 
 FILE = "news-attention.json"  # the public one; the private history has the same name in another folder
+DECISION = "news-meter-on.json"  # beside the bundles: whether news attention is switched on
 FORMAT = "news-meter/1"
 MIN_EARLIER = 12
 MAX_EARLIER = 104
@@ -122,13 +131,32 @@ def credit(allowed, series, through):
     return terms.credit.replace("{date}", f"{date.fromisoformat(through):%-d %B %Y}")
 
 
+def switched_on(root):
+    """Whether the meter may be shown: only a readable decision that says on."""
+    try:
+        decision = json.loads((Path(root) / DECISION).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(decision, dict) and decision.get("on") is True
+
+
+def switch(root, *, on, now):
+    """Save whether news attention is on, if that changed. The caller holds the publish lock."""
+    if (Path(root) / DECISION).exists() and switched_on(root) == on:
+        return
+    history.save(Path(root) / DECISION, {"on": on, "changed_at": now})
+
+
 def publish(root, public, *, registry=REGISTRY):
     """Write the public file from the history beside the bundles under `root`. The caller holds the publish lock.
 
     The file is always written, so a page that asks for it is never refused: with no history, or one that cannot be
     read, it holds no topic and the page shows no meter. A topic that cannot be scored is left out and the other stays,
     so that the meter never stops the publications around it; the reasons are returned. Only a file that cannot be
-    written raises."""
+    written raises. While news attention is off it holds no topic either."""
+    if not switched_on(root):
+        withdraw(public)
+        return None
     try:
         data = history.load(Path(root) / history.FILE)
         shown, problems = topics(data, permissions(root, registry)) if data["histories"] else ({}, [])

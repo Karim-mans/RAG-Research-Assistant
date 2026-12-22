@@ -9,7 +9,8 @@
    apart from the archive and published at once. A feed that fails is a notice;
 3b. news_attention: GDELT's daily files still needed for the weekly news history (`scripts/news_attention`), off
    unless Karim's setting says on. The history is a private file beside the bundles, and the archive is only read,
-   for prices. The Oil and Gas pages' meter is then published from it (`meter.py`). Whatever goes wrong is a notice;
+   for prices. The Oil and Gas pages' meter is then published from it (`meter.py`), and the setting is saved beside the
+   bundles so that every other publish follows it: off publishes no meter. Whatever goes wrong is a notice;
 4. summarize: a summary for each new EIA news document (paid). It comes before the export, which puts each summary
    in its passages' headings, so new passages are embedded once with their summary rather than again the next day;
 5. export, 6. keywords, 7. embed (paid, new or changed passages only), 8. public_index: as `python -m
@@ -253,16 +254,18 @@ class Steps:
 
     def news_attention(self):
         """Read the GDELT files the weekly news history still needs. Nothing that goes wrong here stops the run."""
-        if not self.reads_news_attention:
-            return {"skipped": "switched off (RAG_DAILY_NEWS_ATTENTION is not on)"}
+        detail = {"skipped": "switched off (RAG_DAILY_NEWS_ATTENTION is not on)"}
         try:
-            detail = news_collect.nightly(self.paths.bundle_root / news_history.FILE, self.paths.archive, self.today,
-                                          fetch=self.fetch_news_file, sleep=self.news_sleep)
+            if self.reads_news_attention:
+                detail = news_collect.nightly(self.paths.bundle_root / news_history.FILE, self.paths.archive, self.today,
+                                              fetch=self.fetch_news_file, sleep=self.news_sleep)
         except Exception as error:
             return {"notice": f"News attention was not updated ({type(error).__name__}: {error})."[:500]}
         if self.paths.public:
             try:
                 with publish_lock(self.paths.bundle_root):
+                    # The setting this run was given is kept for the publishes outside it (meter.py): off shows nothing.
+                    news_meter.switch(self.paths.bundle_root, on=self.reads_news_attention, now=timestamp())
                     problem = news_meter.publish(self.paths.bundle_root, self.paths.public, registry=self.registry)
             except Exception as error:
                 problem = f"{type(error).__name__}: {error}"
