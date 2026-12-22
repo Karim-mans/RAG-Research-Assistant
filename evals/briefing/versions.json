@@ -1,0 +1,67 @@
+[
+  {
+    "version": 1,
+    "recorded_on": "2026-12-20",
+    "note": "First lists, proposed for Karim's check",
+    "files": {
+      "development.json": "dff7962e738845063f0da9d3865a1377b0a4be627e7e8e5d06bb716bb375de5d",
+      "held_out.json": "6da9b76f78e8bffbfa9648a2f8e9ba0121e404669fd185359840a7a3349297dd"
+    },
+    "fingerprint": "6dd2bb2c67886939cbc18de1aba7c24ab3c54648527d81cd653feb72799c0ad4",
+    "checked": {
+      "development": null,
+      "held_out": null
+    }
+  },
+  {
+    "version": 2,
+    "recorded_on": "2026-12-20",
+    "note": "Karim's review of the development days: quotes for every fact, optional entries, nightly sources, graded corrections and source errors, two kinds of quiet day",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "695cbb028b454d62ad4989223e9bff94649933f0e69a4b7351ed4b08f9006f11"
+    },
+    "fingerprint": "42aee9aa2189ec253398e9b689cfd568a3b5d856366d02eae7c4be3e2b182049",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null
+    }
+  },
+  {
+    "version": 3,
+    "recorded_on": "2026-12-20",
+    "note": "One held-out day replaced, because earlier test code showed an entry of it",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "3e27ae3b7d8d94d128a97d0ca182bc4d4601c6ede19a7520bfee790f64d7af1a"
+    },
+    "fingerprint": "1e24dbce4acc18c785e8f77ea67ee5a17f6110c240af570d1718ff4b33102151",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null
+    }
+  },
+  {
+    "version": 4,
+    "recorded_on": "2026-12-20",
+    "note": "Held-out days revised after an independent review: entries, evidence and grading notes. Development days unchanged",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "b7698cf2bebf5cc220564444c1b937df7c4ce3eba0c48de1ea3fbc14b6dd3dbf"
+    },
+    "fingerprint": "3816b6495df4a1e02e52a023a0a1c53f3bcefd410c940eeb374120994a30888e",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null
+    }
+  }
+]

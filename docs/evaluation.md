@@ -190,6 +190,30 @@ It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either 
 A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
 are corrected, then checked on a second sample that leaves the first one out (and, for a third, `--exclude` the second: what that one left out stays out).
 
+## The daily briefing's test days
+
+The daily briefing is judged on 20 past days chosen before it first ran ([`evals/briefing/`](../evals/briefing/)): 12 development days in `development.json`, which changes are made on, and eight held-out days in `held_out.json`, run once when the design is fixed. Each day has a cutoff and a list of entries.
+
+- **Entries** are `required` or optional. An optional entry earns nothing and costs nothing. Each says why it matters, where it was published, whether that is official or secondary reporting, whether the archive holds it, and the availability level of its evidence at the cutoff (`confirmed`, `estimated` or `unknown`).
+- **Facts** are what a briefing must get right about an entry, each with its own quotes, so a right story with a missing detail can be told from a wrong one. A figure the source writes another way has its `reading` explained. One briefing item may cover the facts of several entries. An entry's `grading` says which other wordings are right and what is wrong.
+- **News of the day** is news that a source published on the day. An event of the day before counts when the source named in the entry first reports or confirms it on the day. Dates are UTC.
+- **Figures** may be rounded if the rounded figure is still true of the source. A fact with two parts needs both.
+- **Other stories** that a briefing covers and supports, and that are on no list, cost nothing.
+- **Corrections** published after the day and **errors in a source** list the responses that pass, fail or show a leak. A leak caused by the test set-up, such as a later notice handed to a model, is counted apart from wrong answers.
+- **Quiet days** list no entries. `restraint` means documents exist and none is important enough: the picking call may run, and nothing after it. `empty` means nothing is new: no call, no search and no spending. An empty day is a pass or fail of its own and is left out of every news score.
+
+Coverage is reported over three groups together ([`coverage.py`](../evals/briefing/coverage.py)): every required entry (overall), those the archive holds (archive), and those from the sources the nightly run collects today (production). The archive holds Clean Energy Wire and the US inflation releases, which the nightly run does not collect, so archive coverage alone would overstate what visitors get.
+
+The held-out lists stay out of development. The everyday check verifies the held-out file's fingerprint without parsing or showing its contents. Recording a version checks both lists, and names a held-out day only by its number. Do not open the file while changing the briefing.
+
+```sh
+uv run python -m evals.briefing
+uv run python -m evals.briefing --record "What changed and why"
+uv run python -m evals.briefing --approve development NAME
+```
+
+The command only reads the archive and is free. On its own it checks the development days and that neither file changed since its version. `--record` checks both files in full: the split, every quote against the copy of the document that was available on the day, the dates and the availability levels. Quotes from pages outside the archive were copied by hand on their `checked_on` date and are not checked again. `versions.json` keeps every version with its fingerprint, and loading a changed list fails until the change is undone or recorded. `--approve` notes the person who checked one list by hand, `development` or `held_out`. A list keeps its approval until it changes. The paid run that scores the briefing must refuse a list nobody has checked.
+
 ## Run the quality gate
 
 The [gate run](../evals/gate/) asks the visitor questions (`evals/benchmarks/visitor.json`) of the answering step only, `run_question` on the public index: no review, investigation or retry, since visitors get the first answer. Questions run one at a time and nothing is graded against a reference; the answers are read by hand. It is a paid run.

@@ -1,0 +1,110 @@
+"""The shape of a test day. docs/evaluation.md says what each part is for."""
+
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, ValidationError
+
+
+def _iso_date(text):
+    if date.fromisoformat(text).isoformat() != text:
+        raise ValueError("not YYYY-MM-DD")
+    return text
+
+
+Text = Annotated[str, Field(pattern=r"\w")]
+IsoDate = Annotated[str, AfterValidator(_iso_date)]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Fact(_Model):
+    fact: Text
+    quotes: Annotated[list[Text], Field(min_length=1)]
+    reading: Text | None = None  # links fact and quotes where the source writes it another way ("3-3/4")
+
+
+class _Evidence(_Model):
+    publisher: Text
+    reporting: Literal["official", "secondary"]
+    title: Text
+    url: Text
+    published_on: IsoDate
+    availability: Literal["confirmed", "estimated", "unknown"]
+    edit_sign: Text | None = None  # what in the text or the page shows an edit after the day
+
+
+class HeldEvidence(_Evidence):
+    held: Literal[True]
+    source: Text
+    document_id: Text
+
+
+class OutsideEvidence(_Evidence):
+    held: Literal[False]
+    checked_on: IsoDate
+
+
+class Entry(_Model):
+    id: Text
+    topic: Literal["oil", "gas", "electricity", "renewables", "inflation_and_rates"]
+    required: StrictBool
+    what: Text
+    reason: Text
+    grading: Text | None = None  # other wordings that are right, and what is wrong
+    facts: Annotated[list[Fact], Field(min_length=1)]
+    evidence: Annotated[HeldEvidence | OutsideEvidence, Field(discriminator="held")]
+
+
+class Outcome(_Model):
+    response: Text
+    # A leak shows that the run saw something published after the day.
+    grade: Literal["pass", "fail", "leak"]
+
+
+class SourceError(_Model):
+    entry: Text
+    what: Text
+    quote: Text
+    outcomes: list[Outcome]
+
+
+class SourceCorrection(SourceError):
+    corrected_on: IsoDate
+    document_id: Text
+
+
+class Day(_Model):
+    cutoff: IsoDate
+    kinds: Annotated[list[Literal["supply_shock", "forecast_change", "storage_surprise", "rate_decision",
+                                  "inflation_surprise", "crowded", "quiet", "ordinary"]], Field(min_length=1)]
+    why: Text
+    items: list[Entry]
+    quiet_test: Literal["restraint", "empty"] | None = None
+    source_corrections: list[SourceCorrection] = []
+    source_errors: list[SourceError] = []
+
+
+# How a problem names the lists inside a day.
+PLACES = {"items": "entry", "source_corrections": "correction", "source_errors": "source error"}
+
+
+def shape_problems(day):
+    """Where a day lacks something or holds something not allowed, by position and field and never by value."""
+    try:
+        Day.model_validate(day)
+    except ValidationError as error:
+        return [f"{_place(problem['loc'])} is missing or not valid" for problem in error.errors()]
+    return []
+
+
+def _place(location):
+    """("items", 1, "facts", 0, "quotes") is ", entry 2: fact 1 quotes"."""
+    parts = [part for part, before in zip(location, (None, *location)) if before != "evidence"]  # its shape's tag
+    place = ""
+    if parts and parts[0] in PLACES and len(parts) > 1:
+        place, parts = f", {PLACES[parts[0]]} {parts[1] + 1}", parts[2:]
+    path = " ".join(str(part + 1) if isinstance(part, int) else part for part in parts) or "it"
+    return f"{place}: {path.replace('facts ', 'fact ')}"
