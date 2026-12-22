@@ -4,8 +4,7 @@
 2. Someone fills in the sheet's topics and regions without having seen the rules' labels.
 3. `compare` saves the filled sheet, then says whether the rules pass.
 
-After a failure the rules are corrected and checked on a fresh sample: 50 items again, or, for the first check's agreed
-fixes to electricity and renewables, a recheck of 20 fresh items that name them (`sample --recheck`). Both checks failed as
-measured. Karim accepted the corrected rules as v1 on 2026-12-22, so the labels are on the site (`SHOW_LABELS`) and the
-rules are frozen. docs/evaluation.md has the commands and the results.
+The first check (50 items) failed. So did a recheck of 20 fresh items that name what its agreed fixes to electricity and
+renewables are about (`sample --recheck`). Karim accepted the corrected rules as v1 on 2026-12-22, so the labels are on
+the site (`SHOW_LABELS`) and the rules are frozen. docs/evaluation.md has the commands and the results.
 """

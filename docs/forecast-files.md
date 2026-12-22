@@ -202,8 +202,8 @@ There is no separate generation call. The nightly forecasts step records the cou
 beside `documents.json`, from the archive and limited to what the public index holds of official publishers: those with
 `"official": true` in `sources.json`. An independent outlet such as Clean Energy Wire stays in the index, in search and in
 `documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
-(404), and then the pages show no news section. Home lists every item and a topic page its own, by the
-labels each item carries (see [topics and region](#topics-and-region)).
+(404), and then the pages show no news section. Home lists items on every subject and a topic
+page only its own (see [topics and region](#topics-and-region)).
 
 `{"format": "news/1", "built_at", "labels": true, "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
 `published_on` (the publisher's own date, never null), `class`, `collected_on` (UTC day the archive first held it, or the
@@ -253,11 +253,11 @@ the rules do not use them.
   is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.
 
 The rules are frozen at v1 since 2026-12-22, when Karim accepted them although both checks by hand had failed as measured
-([results](evaluation.md#results-of-the-label-checks)). In the file, from
-the first nightly run with the labels on, and on the pages:
+([results](evaluation.md#results-of-the-label-checks)). From the
+first nightly run with the labels on:
 
 - the file has `"labels": true`, and every item has `topics` and `region`;
-- each item shows US, UK or Global. Home lists every item and a topic page its own, and each says which;
+- each item shows US, UK or Global. Home and each topic page say which items they list;
 - `recent` holds the ten newest other items and the ten newest of each topic, newest first, and the same again among the
   publishers besides EIA. Home and each topic page show their first ten;
 - a file without `labels`, such as one in a bundle rolled back to, is still `news/1`: every page then shows the same plain list, which

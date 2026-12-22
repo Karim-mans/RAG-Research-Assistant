@@ -8,9 +8,10 @@ the page has progress to show. Feedback is investigated by a fake investigator w
 One cited answer is on the shared list from the start. Runs and events go to a temporary folder, removed on exit.
 The Forecast Explorer's files are the frontend fixtures (web/src/forecast/fixtures), served at /api/forecasts/. The
 nightly step that prepares explanations has run on them with the same fake, so the first five cards open a saved one.
-A second bundle, "next", is installed beside them, with a labelled news list (web/e2e/news.spec.ts), and POST /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to
-the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a
-switch leaves the status file that the pages read for each section's state; a rollback leaves it as it is.
+A second bundle, "next", is installed beside them, with a labelled news list (web/e2e/news.spec.ts). POST
+/api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to the open pages what a nightly run, a rollback
+and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a switch leaves the status file that the pages
+read for each section's state; a rollback leaves it as it is.
 /api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts), and /api/fake/headlines/off/<ID> an
 outlet of the headline strip, which holds the headlines of tests/fixtures/headlines (web/e2e/headlines.spec.ts).
 """

@@ -23,8 +23,8 @@ story labelled UK.
 import re
 
 # Whether the news file carries the labels, and so whether the pages show them and pick a topic's own items. On since
-# Karim accepted v1 (2026-12-22), although both checks by hand failed as measured (docs/evaluation.md, "Check the news
-# labels").
+# Karim accepted v1 (2026-12-22), although both checks by hand failed as measured (docs/evaluation.md, "Results of the
+# label checks").
 SHOW_LABELS = True
 
 TOPICS = ("oil", "gas", "electricity", "renewables")

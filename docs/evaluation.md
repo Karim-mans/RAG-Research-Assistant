@@ -187,8 +187,9 @@ It writes `sheet.json` and `sheet.csv`, the same sheet twice, to fill in either 
 - the region is right on at least 48 of 50, and no UK item is labelled US or the other way round;
 - over all topics, at least 90% of the labels given are right and at least 90% of the right ones are given, and no topic is below 80% on either.
 
-A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. After a failure the rules
-are corrected, then checked on a second sample that leaves the first one out (and, for a third, `--exclude` the second: what that one left out stays out).
+A sample of fewer than 50 items can fail but not pass, and a group that was too small is named beside the verdict. Until the rules were
+frozen, a failure meant correcting them, then checking them on a second sample that leaves the first one out (and, for a third,
+`--exclude` the second: what that one left out stays out).
 
 The first check (50 items) passed on oil, gas and region and failed on electricity and renewables. The fixes agreed after it
 (an item about wind, sun, water or another renewable source is renewables, not electricity; Great British Energy is renewables; nuclear fusion and electric or hybrid cars are no topic) were checked on a recheck of 20 fresh items instead of 50:
@@ -221,7 +222,7 @@ After the recheck Karim settled the definitions (2026-12-22): nuclear is electri
 and an item that covers several topics gets several labels. So an item about a renewable source is also electricity when it names electricity in its own right: nuclear
 power, coal-, gas- or oil-fired power, the grid or transmission lines. "British thermal units" is no longer read as Britain.
 
-**Retrospective, not independent accuracy.** These are the same items with today's rules and the definitions settled on 2026-12-22:
+**Retrospective, not independent accuracy.** These are the same items with the v1 rules and the definitions settled on 2026-12-22:
 
 | Items | Topic labels given that are right | Right topic labels that are given | Region right |
 |---|---|---|---|
