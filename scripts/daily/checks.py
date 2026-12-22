@@ -34,6 +34,11 @@ CHECKS = ("passage_count", "existing_passages", "sanity_searches", "excluded_pub
 SANITY_SEARCHES = Path(__file__).with_name("sanity_searches.json")
 
 
+# Beside the bundles while the archive is one put back from a copy (deploy/aws/server/restore-archive.sh) and no index
+# built from it has been served yet.
+RESTORED = "archive-restored"
+
+
 class CheckFailed(Exception):
     """A new index failed a check, named in `check`; the index being served keeps serving."""
 
@@ -46,11 +51,16 @@ def sanity_searches(path=SANITY_SEARCHES):
     return json.loads(Path(path).read_text())
 
 
-def check_index(new, served_corpus, *, registry=REGISTRY, searches=None):
+def check_index(new, served_corpus, *, registry=REGISTRY, searches=None, restored=False, unread=()):
     """Run the checks on new (a `bundle.Index`; only its corpus and keyword index are read) in order and return what each found; raise CheckFailed at the first that fails.
 
     served_corpus is the corpus of the index being served, or None before the first index is served, when there is
     nothing to compare with.
+
+    restored: the archive was put back from a copy since the served index was built (RESTORED). What was collected
+    again then has other snapshot numbers, so a served passage counts as kept when its document still holds its text.
+    One that is gone all the same (a text its publisher has since replaced) is counted, not refused, unless a source
+    could not be read tonight (`unread`): then it may only be waiting to be collected again.
     """
     searches = sanity_searches() if searches is None else searches
     with closing(open_corpus(new.corpus)) as db:
@@ -61,8 +71,9 @@ def check_index(new, served_corpus, *, registry=REGISTRY, searches=None):
         with closing(open_corpus(served_corpus)) as db:
             served = _citable_texts(db)
             served_publishers = _publishers(db)
-    return {"passage_count": _passage_count(texts, served),
-            "existing_passages": _existing_passages(texts, served),
+    kept = {"restored_archive": _kept_after_restore(texts, served, unread)} if restored and served is not None else \
+        {"passage_count": _passage_count(texts, served), "existing_passages": _existing_passages(texts, served)}
+    return {**kept,
             "sanity_searches": _sanity_searches(new.keywords, searches, public_publishers(registry),
                                                 publishers | served_publishers),
             "excluded_publishers": _excluded_publishers(publishers, registry)}
@@ -102,6 +113,19 @@ def _existing_passages(texts, served):
         raise CheckFailed("existing_passages", f"{len(changed):,} passages of the served index have different "
                                                f"text, such as {', '.join(changed[:3])}.")
     return {"compared": len(served)}
+
+
+def _kept_after_restore(texts, served, unread):
+    def document(key):  # a passage ID is <document>:<snapshot>:<content hash>:<position>
+        return key.rsplit(":", 3)[0]
+
+    held = {(document(key), digest) for key, digest in texts.items()}
+    gone = sorted(key for key, digest in served.items() if (document(key), digest) not in held)
+    if gone and unread:
+        raise CheckFailed("existing_passages", f"the archive was restored, and {len(gone):,} passages of the served "
+                          f"index have not been collected again, such as {', '.join(gone[:3])}. The index is replaced "
+                          f"once every source can be read; tonight {', '.join(unread)} could not.")
+    return {"passages": len(texts), "served": len(served), "gone": len(gone)}
 
 
 def _sanity_searches(keywords, searches, public, present):

@@ -310,7 +310,7 @@ class ItHoldsTests(SeriesCase):
         self.run_command("rollback")
         self.assertEqual(json.loads(self.published()["documents.json"])["from"], "one")
         self.assertEqual(self.everywhere(DAILY[0]), [])
-        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo"})  # for the Assistant
+        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo", "eia_weekly"})  # for the Assistant
 
     def test_each_daily_oil_price_leaves_every_publication_alone_and_a_rollback_does_not_bring_it_back(self):
         for daily, outlook, other in (("RBRTE", "BREPUUS", "RWTC"), ("RWTC", "WTIPUUS", "RBRTE")):
@@ -325,6 +325,15 @@ class ItHoldsTests(SeriesCase):
                     self.assertEqual(json.loads(self.published()[f"{outlook}.json"])["latest_observations"], [])
                 self.run_command("switch", "two")
                 self.run_command("series", "on", daily)
+
+    def test_weekly_storage_leaves_the_estimated_months_too_and_the_outlooks_figures_stay(self):
+        def storage():
+            return json.loads(self.published()["NGWGPUS.json"])
+        shown = storage()
+        self.assertLess(shown["latest_observations"][0]["date"], "2026-03")  # a month EIA only estimates so far
+        self.run_command("series", "off", "NW2_EPG0_SWO_R48_BCF")
+        self.assertEqual(list(self.public.rglob("NW2_EPG0_SWO_R48_BCF.json")), [])
+        self.assertEqual(storage(), {**shown, "latest_observations": [], "updated": {**shown["updated"], "observed_through": None}})
 
     def test_wti_is_published_before_its_daily_prices_are_collected_and_a_bundle_from_before_it_still_is(self):
         for version in ("one", "two"):
@@ -358,7 +367,7 @@ class ItHoldsTests(SeriesCase):
         shutil.rmtree(self.public)
         self.run_command("publish")  # every start of the server, so every deploy and restart
         self.assertEqual(self.everywhere(DAILY[0]), [])
-        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo"})
+        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo", "eia_weekly"})
 
     def test_a_decision_that_cannot_be_read_counts_as_off_for_every_series(self):
         for damaged in ("", "{", "[]", "{}", '{"off": ["RNGWHHD"]}', '{"off": null}'):

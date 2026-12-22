@@ -1,0 +1,144 @@
+{
+ "format": "briefing/1",
+ "date": "2026-04-08",
+ "cutoff": "2026-04-08T03:30:00+00:00",
+ "published_at": "2026-04-08T04:10:00Z",
+ "version": 1,
+ "history": [],
+ "model": "fixture",
+ "prompts": {
+  "picking": "fixture",
+  "writing": "fixture"
+ },
+ "items": [
+  {
+   "id": "item-1",
+   "day": "2026-04-07",
+   "topics": [
+    "gas"
+   ],
+   "region": "us",
+   "sentences": [
+    {
+     "text": "US natural gas storage ended the winter above its five-year average, EIA reported on 7 April 2026.",
+     "rests_on": [
+      "claim-1-1"
+     ]
+    },
+    {
+     "text": "That leaves more gas in reserve going into the injection season.",
+     "rests_on": [
+      "claim-1-2"
+     ]
+    }
+   ],
+   "claims": {
+    "claim-1-1": {
+     "statement": "Storage ended winter above the five-year average.",
+     "citations": [
+      {
+       "quote": "Storage ended winter above average.",
+       "title": "Storage ended winter above average",
+       "date": "2026-04-07",
+       "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
+       "locator": "paragraph 1",
+       "document": "snapshot-1",
+       "figure": null
+      }
+     ]
+    },
+    "claim-1-2": {
+     "statement": "Inventories start the injection season higher than usual.",
+     "citations": [
+      {
+       "quote": "inventories start the injection season higher than usual",
+       "title": "Storage ended winter above average",
+       "date": "2026-04-07",
+       "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
+       "locator": "paragraph 1",
+       "document": "snapshot-1",
+       "figure": null
+      }
+     ]
+    }
+   },
+   "figures": {}
+  },
+  {
+   "id": "item-2",
+   "day": "2026-04-07",
+   "topics": [
+    "gas"
+   ],
+   "region": "us",
+   "sentences": [
+    {
+     "text": "The Henry Hub spot price was $3.05 per million Btu on 2 April 2026, a past daily value.",
+     "rests_on": [
+      "observed-RNGWHHD-2026-04-02-v1"
+     ]
+    }
+   ],
+   "claims": {},
+   "figures": {
+    "observed-RNGWHHD-2026-04-02-v1": "Daily Henry Hub natural gas spot price (RNGWHHD) for 2026-04-02: 3.05 $/MMBTU, a past daily value (version 1, first seen 2026-04-07); EIA API natural-gas/pri/fut, series RNGWHHD"
+   }
+  },
+  {
+   "id": "item-3",
+   "day": "2026-04-01",
+   "topics": [
+    "electricity",
+    "gas"
+   ],
+   "region": "uk",
+   "sentences": [
+    {
+     "text": "Ofgem's price cap for April to June 2026 is lower than the cap before it.",
+     "rests_on": [
+      "claim-3-1"
+     ]
+    }
+   ],
+   "claims": {
+    "claim-3-1": {
+     "statement": "The April to June cap is lower than the previous one.",
+     "citations": [
+      {
+       "quote": "The price cap for April to June is lower than the previous cap.",
+       "title": "Energy price cap",
+       "date": "2026-04-01",
+       "url": "https://www.ofgem.gov.uk/press-release/energy-price-cap-example",
+       "locator": "paragraph 1",
+       "document": "snapshot-2",
+       "figure": null
+      }
+     ]
+    }
+   },
+   "figures": {}
+  }
+ ],
+ "documents": {
+  "snapshot-1": {
+   "snapshot_id": 1,
+   "source_id": "eia_news",
+   "publisher": "EIA · Today in Energy",
+   "title": "Storage ended winter above average",
+   "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
+   "published_on": "2026-04-07",
+   "retrieved_at": "2026-04-07T06:00:00+00:00",
+   "content_hash": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "snapshot-2": {
+   "snapshot_id": 2,
+   "source_id": "ofgem",
+   "publisher": "Ofgem",
+   "title": "Energy price cap",
+   "url": "https://www.ofgem.gov.uk/press-release/energy-price-cap-example",
+   "published_on": "2026-04-01",
+   "retrieved_at": "2026-04-01T06:00:00+00:00",
+   "content_hash": "0000000000000000000000000000000000000000000000000000000000000002"
+  }
+ }
+}

@@ -19,9 +19,13 @@ fi
 # What a nightly run killed outright left behind: the web server would go on calling the site paused (daily.sh).
 bash "$here/daily-running.sh" || rm -f "$data/public/paused"
 
-# The server's timers (rag-*.timer beside this script: the health heartbeat) are installed first, so they run
+# The server's timers (rag-*.timer beside this script: the health heartbeat among them) are installed first, so they run
 # however far this script gets; the heartbeat reports only while the site answers.
 cp "$here"/rag-*.service "$here"/rag-*.timer /etc/systemd/system/
+# The nightly run's own are switched on by hand (site.sh daily-on); once they are installed, a deploy keeps them current.
+if systemctl cat daily-run.timer >/dev/null 2>&1; then
+  cp "$here"/daily-run.service "$here"/daily-run.timer /etc/systemd/system/
+fi
 systemctl daemon-reload
 for timer in "$here"/rag-*.timer; do systemctl enable --now "$(basename "$timer")"; done
 
@@ -62,9 +66,16 @@ export SITE_ADDRESS=${domain:-:80}
 # The data disk's folders belong to the app's user (uid 1000 in the API image).
 install -d -o 1000 -g 1000 "$data/index" "$data/archive" "$data/runs" "$data/store" "$data/public"
 
-# The full archive, which lookups by reference read and which is never served whole.
+# The full archive, which lookups by reference read and which is never served whole. A new data disk gets the newest
+# night's copy (daily.sh), since the server's archive has been the only full one since the first run; before that run
+# there is only the copy uploaded from the Mac (site.sh archive). A listing that fails stops the start rather than
+# passing for "no copies", which would bring back the old one.
 if [ ! -s "$data/archive/eia.sqlite3" ]; then
-  aws s3 cp --only-show-errors "s3://$RAG_BUCKET/archive/eia.sqlite3" "$data/archive/.eia.sqlite3.part"
+  copy=$(aws s3api list-objects-v2 --bucket "$RAG_BUCKET" --prefix backups/ \
+    --query "sort(Contents[?ends_with(Key, '/eia.sqlite3')].Key || \`[]\`) | [-1]" --output text)
+  [ -n "$copy" ] && [ "$copy" != None ] || copy=archive/eia.sqlite3
+  echo "No archive on the data disk: fetching $copy."
+  aws s3 cp --only-show-errors "s3://$RAG_BUCKET/$copy" "$data/archive/.eia.sqlite3.part"
   chown 1000:1000 "$data/archive/.eia.sqlite3.part"
   mv "$data/archive/.eia.sqlite3.part" "$data/archive/eia.sqlite3"
 fi

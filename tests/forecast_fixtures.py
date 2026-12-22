@@ -1,12 +1,12 @@
 """The frontend's forecast fixture files: what the builder writes from a small made-up archive of four STEO editions.
 
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
-forecasts after it, a corrected history month, a series one edition lacks, daily and weekly values from January 2025
-into April 2026, one reported Table 2 figure, and for the Inflation page UK inflation with the Treasury's collected
-forecasts and US consumer prices as the statistics office and EIA give them, without October 2025. WTI moves as Brent
-does, by a little less, so the two share a card. Some editions list invented report passages (refs, page locators and
-links shaped like the real ones); April's lists none for Brent and WTI, as before a report is searched. Rewrite the files
-after a format change with
+forecasts after it (for electricity and storage, estimates of the last two months before them), a corrected history
+month, a series one edition lacks, daily and weekly values from January 2025 into April 2026, one reported Table 2
+figure, and for the Inflation page UK inflation with the Treasury's collected forecasts and US consumer prices as the
+statistics office and EIA give them, without October 2025. WTI moves as Brent does, by a little less, so the two share a
+card. Some editions list invented report passages (refs, page locators and links shaped like the real ones); April's
+lists none for Brent and WTI, as before a report is searched. Rewrite the files after a format change with
 `python -m tests.forecast_fixtures`; a test fails while they differ from what the builder writes.
 """
 

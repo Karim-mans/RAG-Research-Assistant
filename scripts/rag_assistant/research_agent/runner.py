@@ -9,6 +9,7 @@ import chromadb
 from langchain_core.messages import HumanMessage
 
 from scripts.gateway import openai_endpoint
+from scripts.indexing.chroma_store import readable
 from scripts.indexing.embeddings import article_embedder
 from scripts.monitoring import RetrievedContext, agent_run
 from scripts.retrieval.corpus import latest_reference_months
@@ -45,9 +46,10 @@ def retry_prompt(question, hint=None, detail=None):
 
 
 def local_collection(index=None):
-    """Open an index's Chroma collection (the full index's by default)."""
+    """Open an index's Chroma collection (the full index's by default), without letting Chroma write to it
+    (chroma_store.readable): the served index is a checked bundle."""
     index = index or FULL
-    chroma = chromadb.PersistentClient(path=str(index.chroma))
+    chroma = chromadb.PersistentClient(path=str(readable(index.chroma, index.collection)))
     return chroma.get_collection(index.collection, embedding_function=article_embedder())
 
 
@@ -70,7 +72,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
     if given, is that index's collection already open. The saved run records a named index. The run summary
     covers this call only. If the run raises, the error carries the run's ID as `run_id`, so a caller can
-    still name it. A retry's `hint` is added to the prompt; the length cap counts the question alone. With an
+    still name it, and its calls so far as `usage` (monitoring.ModelUsage), which were paid for. A retry's `hint` is added to the prompt; the length cap counts the question alone. With an
     escalation model set, a citation repair uses it, and `escalate` (the retry after an investigation) runs the
     whole question on it. `scope_check(question) -> {"verdict": ...}` replaces the default scope check (tests
     pass a fake); it reads the screened question without the hint, alongside the first search. A retry (with a
@@ -88,10 +90,11 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     question): it already passed the scope check, so the default check is skipped, as on a retry. A reply is checked
     again, with the question, since it adds words of the visitor's to the prompt.
 
-    `figures` are checked figures (figures.CheckedFigure, or their saved dicts) handed in to an investigation of a
-    forecast change: stated to the model apart from retrieved text, citable as figure-1, figure-2, ... with their
-    cells, and saved with the run (also as shown passages, so the investigator can open them). Figures need a cutoff,
-    and one from an edition released after it is refused, both before any model call. With figures, each claim is
+    `figures` are checked figures (figures.CheckedFigure, ObservedFigure or ComputedFigure, or their saved dicts)
+    handed in to an investigation of a forecast change or a briefing's question: stated to the model apart from
+    retrieved text, citable as figure-1, figure-2, ... with where they were read, and saved with the run (also as shown
+    passages, so the investigator can open them). Figures need a cutoff, and one released or first seen after it is
+    refused, both before any model call. With figures, each claim is
     labelled by what it cites (figures.label_claims) and every figure is listed with its cell among the sources.
 
     `client` (an OpenAI client) and `reranker` (called as rerank.rerank_passages is) replace the defaults for every
@@ -121,7 +124,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
                              [seen, *callbacks], scope_check or (default_scope_check(client) if check_scope_by_default else None), as_of, detail,
                              clarify, figures, reranker or rerank_passages, withheld)
         except Exception as error:
-            error.run_id = run.run_id
+            error.run_id, error.usage = run.run_id, run.usage
             raise
     asked_for = run.scope_check["detail"] if run.outcome == "needs_detail" else None
     # A cited passage no model call saw (a citation moved to a table row) is saved too, marked as not shown.
@@ -186,9 +189,11 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
                            tuple(figures), withheld)
     # The figures join the evidence so a claim can cite them; the model reads them in the system prompt.
     start = {"messages": [HumanMessage(content=prompt)], "evidence": checked_figures.evidence(figures)}
-    result = graph.with_config(callbacks=callbacks).invoke(start, context=context)
-    if scope is not None and run.scope_check is None:  # the run ended without a first search
-        settle_scope_check(run, scope, 0)
+    try:
+        result = graph.with_config(callbacks=callbacks).invoke(start, context=context)
+    finally:
+        if scope is not None and run.scope_check is None:  # the run ended without a first search, or raised before it
+            settle_scope_check(run, scope, 0)
     evidence = result.get("evidence") or {}
     calls = [executed for message in result["messages"] for call in getattr(message, "tool_calls", None) or []
              for executed in executed_calls(call)]

@@ -130,7 +130,8 @@ export function ForecastChart({
   const defined = (p: { value: number }) => !Number.isNaN(p.value);
   const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(p.value) };
   const history = within(lines(edition).history);
-  const forecast = within(lines(edition).forecast);
+  const estimate = within(lines(edition).estimate);
+  const forecast = within(lines(edition).ahead);
   // One keyboard target per month. The focused edition wins overlaps, but a gap in it
   // must not make a visible comparison point unreachable.
   const targets = new Map<string, Edition["points"][number] & { index: number }>();
@@ -264,6 +265,7 @@ export function ForecastChart({
               aria-label={`${recent.label}, ${dayName(daily[0].date)} to ${dayName(daily[daily.length - 1].date)}`} />
           )}
           {!(latest && showOutcome) && <LinePath className="history" data={broken(history)} defined={defined} {...at} />}
+          {estimate.length > 0 && <LinePath className="estimate" data={broken(estimate)} defined={defined} {...at} />}
           <LinePath className="forecast" data={broken(forecast)} defined={defined} {...at} />
           {observed.map((o) => (
             <path

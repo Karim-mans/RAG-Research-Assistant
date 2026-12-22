@@ -4,7 +4,7 @@ Run collector commands from the repository root. The [source inventory](../sourc
 
 ## Licence gate
 
-Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). `official` says whether the publisher is a public body; only those appear in the site's news list. The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index, its bundle and the site's Sources page read the same fields; the Sources API (`/api/sources`) also gives the date of each publisher's latest release in the index it serves, the date collection has reached as the last successful daily run recorded it (null for a publisher not collected on the server yet), and the last daily run's day, finish time and status (`last_run`, null before the first run; never its error). Both come from the daily runs table in the event store.
+Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). `official` says whether the publisher is a public body; only those appear in the site's news list. `briefing` set to `"journalism"` lets the daily briefing also draw on an outlet that is in the public index (Clean Energy Wire is the only one); it makes nothing official, and the briefing follows the rules in [usage.md](usage.md#journalism-in-the-briefing). The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index, its bundle and the site's Sources page read the same fields; the Sources API (`/api/sources`) also gives the date of each publisher's latest release in the index it serves, the date collection has reached as the last successful daily run recorded it (null for a publisher not collected on the server yet), and the last daily run's day, finish time and status (`last_run`, null before the first run; never its error). Both come from the daily runs table in the event store.
 
 An entry's `series` records what may be done with each data series on the pages; see [forecast-files.md](forecast-files.md#permissions-and-the-off-switch). Its `headlines` names an outlet's feed for the topic pages' [headline strip](forecast-files.md#headlines-from-other-outlets), which no collector reads and no index holds.
 
@@ -26,7 +26,7 @@ On the server, STEO and Ofgem file preparation reads workbook cells and native P
 
 For local runs and other sources, each run then extracts the table rows in that source's PDFs that have none saved yet (usually just the new ones) with Docling, locally: about 1.5 seconds for an ordinary page and 10–20 seconds for a dense statistical table. The rows are saved in the archive's `pdf_table_pages` table, per extractor version, outside the snapshot so that a snapshot's content hash and passage IDs never change. `uv run python -m scripts.ingestion --extract-tables` extracts every PDF page without saved rows, for a first backfill of the whole archive (a few hours) or to retry failed pages; an interrupted run keeps the pages it finished. A Docling upgrade changes the extractor version, so the pages are extracted again. Pass `--db` to extract the tables of another archive. Every collector module exposes `collect(run)`, which receives a shared `Collection` with the database, the date window and the HTTP reader, and saves documents through `run.save` and files through `run.asset`. A collector for a source with a current feed also exposes `recent(run)`. A collector that sets `REQUEST_INTERVAL` gets that many seconds between requests.
 
-Shared HTTP and source lookup live in [common.py](../scripts/ingestion/common.py). [storage.py](../scripts/ingestion/storage.py) saves snapshots and assets. [evidence.py](../scripts/ingestion/evidence.py) prepares saved files for indexing and uses the shared [PDF reader](../scripts/ingestion/pdf.py) and [PDF table extractor](../scripts/ingestion/pdf_tables.py).
+Shared HTTP and source lookup live in [common.py](../scripts/ingestion/common.py). It names this project to every publisher, and to EIA's sites adds a link to this repository, since EIA refuses the plain name. A refused request's error keeps the status, the content type and the start of the page, without the address, and for a request that carries a key only its ordinary words ([refusals.py](../scripts/ingestion/refusals.py)). [storage.py](../scripts/ingestion/storage.py) saves snapshots and assets. [evidence.py](../scripts/ingestion/evidence.py) prepares saved files for indexing and uses the shared [PDF reader](../scripts/ingestion/pdf.py) and [PDF table extractor](../scripts/ingestion/pdf_tables.py).
 
 Downloaded files are registered in the SQLite `source_assets` table. Each row identifies the publisher, URL, file revision (SHA-256) and local path. For STEO files, `metadata_json` records the edition and release date (`edition` and `released_on`). ONS series files store the series code in `series_id` and `title`. Run `uv run python -m scripts.ingestion --migrate-metadata` to import the legacy registries in an older archive.
 
@@ -135,6 +135,40 @@ A feed refresh does not move the resume point for date-window collection.
 A change in extracted content creates a new snapshot with the retrieved HTML and UTC
 retrieval time. Compare that time with the article's publication date when establishing
 which version was available for a historical answer.
+
+## Collect EIA's weekly reports
+
+`eia_weekly.py` reads the highlights of the Weekly Petroleum Status Report and the summary of the Weekly Natural Gas Storage Report. **It was written without seeing either page**: EIA refused this project's requests on 2026-12-20 and no saved copy existed. Its tests use made-up pages, so they prove what it does with the form described here and not that EIA's pages have it. It stays out of the nightly run (`PAUSED_SOURCES` in `scripts/daily/run.py`) until a dry run has been read and the first collection approved.
+
+- **Taken:** the paragraphs of the petroleum report's `highlights.pdf`, up to its first table, and the storage report's summary paragraph. The list `ALLOWED` in the collector names every address it may read.
+- **Left out:** all tables, spreadsheets, CSV files, charts and pictures, and the full petroleum report. Any other longer paragraph on the storage page, such as a note on a reclassification, is printed as left out. The original reply, tables included, is kept in the archive as for every source, but is not indexed.
+- **Dates:** a report is dated by the release date its page states. Each week is a document of its own, named by the Friday it ended on.
+- **Corrections:** every run reads both current reports again, so one corrected before the next report comes out is saved as a new copy of the same document, which the news list shows as revised. A later correction, or one to the tables alone, is not seen.
+- **Past weeks:** petroleum reports come from the report's archive. No archive of the storage report's text is known, so one starts with the first collection. A week in which it could not be read is lost, and the run that saves the next report says so once, as an error. A petroleum report missing between two others, or a current page that stays the same for more than 14 days, is an error too. A petroleum week that the current page skipped is fetched from the archive. One already saved is not fetched from there again.
+- **Links:** both current addresses show a new report each week, so the link of an older citation leads to the latest one. Reports read from the petroleum archive have a lasting address.
+
+A page in any other form stops the collection with an error that quotes what it saw, and nothing of that report is saved. The other report still is. What the collector supposes, none of it checked against a live page:
+
+| Supposed | Where from |
+|---|---|
+| The current reports are at `www.eia.gov/petroleum/supply/weekly/` and `ir.eia.gov/ngs/ngs.html` | Links in Today in Energy articles in the archive |
+| The petroleum page links to one `pdf/highlights.pdf`, and its archive at `archive/` links to `YYYY/YYYY_MM_DD/wpsr_YYYY_MM_DD.php`, all past editions on one page, each with the same file under its own folder | General knowledge |
+| Each page states "week ending" and "Release Date" or "Released" once each, as "December 11, 2026" or "Dec. 11, 2026"; "Next Release" comes with a capital | General knowledge |
+| A week ends on a Friday and its report comes out within 14 days; two petroleum releases are at most 14 days apart | General knowledge |
+| The highlights open with "U.S. crude oil refinery inputs averaged", name the week in the first paragraph, and stand before the tables, with no written line after them, and no heading or page footer inside | General knowledge |
+| The storage page is HTML with a `<p>` that opens with "Working gas in storage was" and says "as of Friday," with the date | General knowledge |
+| The text is EIA's own and in the public domain | EIA's reuse page, as recorded in `sources.json` for its other publications |
+
+### Dry run
+
+Once EIA answers this project's client again, run the first command. It asks for the current reports and about two past editions. When its output looks right, run the second for the whole period since January 2025: about two requests for each weekly petroleum report, one a second. Both save into a new folder and only read the corpus of the archive they compare with. `--beside` names that archive.
+
+```sh
+uv run python -m scripts.daily.dry_run eia_weekly --since $(date -v-21d +%F) --folder /tmp/eia-weekly-recent --beside data/eia.sqlite3
+uv run python -m scripts.daily.dry_run eia_weekly --folder /tmp/eia-weekly-all --beside data/eia.sqlite3
+```
+
+It lists each file with its size, the documents by date, their passages, tokens and embedding cost, the nightly growth limits, and what each publisher already holds. It keeps every page and file it received in `replies/`, numbered as listed, also when the collection then fails, and names an address that was refused. If a page has another form, correct the block of constants at the top of the collector, or the two functions that cut out the text. Then replace the made-up pages in `tests/test_eia_weekly.py` with the saved replies, the archive's whole listing included. The command works for any other source that stores documents.
 
 ## Document metadata
 

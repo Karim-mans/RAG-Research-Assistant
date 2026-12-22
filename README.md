@@ -200,7 +200,7 @@ The [usage guide](docs/usage.md) covers the CLI, Docker, Studio, the web page an
 | [scripts/ingestion/](scripts/ingestion/) | Collectors, archive schema and migrations, PDF table extraction ([guide](docs/ingestion.md)) |
 | [scripts/indexing/](scripts/indexing/) | Passage export, chunking, embedding ([guide](docs/indexing.md)) |
 | [scripts/retrieval/](scripts/retrieval/) | BM25, dense search, fusion, hybrid search, reranking |
-| [scripts/sources/](scripts/sources/) | Source-specific indexing rules (CPI edition months) |
+| [scripts/sources/](scripts/sources/) | Source-specific rules (CPI edition months, news topics and regions) |
 | [scripts/rag_assistant/](scripts/rag_assistant/) | The graph, the research agent and the investigator agent |
 | [evals/](evals/) | Benchmark, retrieval, answer, agent and whole-assistant evaluations ([guide](docs/evaluation.md)) |
 | [tests/](tests/) | Offline unit tests |

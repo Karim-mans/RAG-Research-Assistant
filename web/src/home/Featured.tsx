@@ -2,8 +2,8 @@
 // builder orders them), told in steps beside a larger chart. It follows each new edition by itself.
 import { useState } from "react";
 import { ChartKey } from "../chart/ChartKey";
-import { dayName, monthName } from "../chart/model";
-import { unitFormat } from "../forecast/display";
+import { dayName, estimates, monthName } from "../chart/model";
+import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Investigations } from "../forecast/investigations";
 import { Explanation } from "../latest/Explanation";
 import { caption, CardChart, CardLinks, Pair, Split, type Card } from "../latest/LatestPage";
@@ -52,6 +52,8 @@ export function Featured({ card, investigations, partial }: {
     if (story[current].point && story[current].point !== month) setCurrent(1);
   }
   const recorded = card.chart[focus].history_through?.startsWith(card.year);
+  const estimated = estimates(asChartEdition({ ...card.chart[focus], values: card.chart[focus].points }))
+    .some(({ month }) => month.startsWith(card.year));
   return (
     <section className="latest featured" aria-labelledby="featured-heading">
       <p className="stamp">Biggest change {partial && "shown here "}in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
@@ -69,7 +71,7 @@ export function Featured({ card, investigations, partial }: {
       </ol>
       <CardChart card={card} focus={focus} height={320} point={point} onSelect={pick} />
       <p className="chart-caption">{caption(card)}</p>
-      <ChartKey marks={[...(recorded ? ["history" as const] : []), "forecast", ...(focus ? ["earlier" as const] : [])]} />
+      <ChartKey marks={[...(recorded ? ["history" as const] : []), ...(estimated ? ["estimate" as const] : []), "forecast", ...(focus ? ["earlier" as const] : [])]} />
       <Explanation card={card} investigations={investigations} />
       <CardLinks card={card} point={point} />
     </section>

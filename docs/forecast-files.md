@@ -18,6 +18,7 @@ Format name: `steo-forecast-files/1`, in the `format` field of the index and the
 - Values read from a cell are written exactly as read. Calculated numbers (changes, errors, yearly figures, accuracy) keep ten significant digits.
 - **Value references.** A value is found by an edition and a target period: `editions[edition].values[period]`, which holds its `cell`; the edition entry holds the workbook's file name, sheet and EIA link. Outcomes, changes, errors and yearly figures point at values this way instead of copying cells, and accuracy bands point at errors by `[edition, period]`. The check refuses any reference that does not resolve, and any calculated number that disagrees with the values it names.
 - A value is **history** in an edition when its period is on or before the edition's `history_through`, otherwise **forecast**.
+- A forecast of a month before the edition's own is EIA's **estimate** of it. The workbook's `Dates` sheet gives one last historical month for every series, but the electricity and storage figures come out later than prices, and EIA fills the gap itself. So for those four series the newest two months the sheet calls historical are recorded as forecasts (`estimated_months` in `scripts/forecasts/series.py`, which says what that rests on), and `history_through` is two months earlier than the sheet's. An estimate is never an outcome and is not scored as a forecast. Its changes are revisions until an edition records the real figure, which is a realisation. The pages mark it as an estimate (`kind` in `web/src/chart/model.ts`).
 
 ## index.json
 
@@ -56,7 +57,7 @@ Its registry entry states two rules of its own:
 
 ## Daily and weekly values (`RNGWHHD.json`, `RBRTE.json`, `RWTC.json`, `NW2_EPG0_SWO_R48_BCF.json`)
 
-The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files are unchanged by these and never name them, so one can be taken off the site alone. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
+The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files never name them, so one can be taken off the site alone. A value reaches an Explorer file only as one of its `latest_observations`, for a month after the series' last outcome (for storage that includes the months EIA has only estimated), and publishing leaves those out too when the daily or weekly series is off. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
 
 | Field | Meaning |
 |---|---|
@@ -104,7 +105,7 @@ uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
 - **The decision** is saved as `series-off.json` beside the bundles, outside every bundle and release, so a nightly run, rollback, deploy or restart applies it and never replaces it. No file means that nothing was switched off; a file that cannot be read means that everything is off.
 - **What is published.** The bundles keep every value. Publishing leaves out what may not be shown (`scripts/deploy/permitted.py`): the series' file, its cards, its latest observations and its file of daily or weekly values (which also goes when the outlook series it is drawn beside is off). While any of EIA's series may not be quoted, no report text is published, and no item by EIA in the new documents or the news list, titles included, for any series: a passage about electricity or the title of an article can state a gas price, and no list of words would catch them all. Other publishers' items stay. In these lists a source counts as EIA's if an address in its `sources.json` entry is at eia.gov, so one added later is covered without a change here; so does a source with no address or no entry (`publishers_besides_eia` in `scripts/sources/registry.py`). The command rebuilds every kept publication this way, under a new version, moves the pointer and deletes the old folder at once. Nothing restarts.
 - **What the pages say.** `series.json` (`series-notices/1`) in each publication gives every series' `shown`, `download` and dated `credit`, and `cards.json` names in `withheld` the series whose cards were left out. `documents.json` and `news.json` get `"withheld": ["EIA"]` when an item was left out; the nightly files never have the field. `events.json` loses the events of a series that is off, and while EIA's text may not be quoted every event keeps its label, level and day but not its sentence, title or reasons, with `"withheld": ["EIA"]`. The pages name what is not shown. Where no other publisher's new items are left, they do not say that nothing was new, and the section's date line gives only the last check, since the last change may be of something left out.
-- **EIA's reports and articles.** While any of EIA's series may not be quoted or given to the model, all text of EIA's publishers (now `eia_steo` and `eia_news`) is withheld, whichever of its series is off, for the same reason as above (`Permissions.withheld_publishers`). A publisher counts as EIA's by its ID or name in `scripts/sources/publishers.py`, so one added later is withheld too, and a series as EIA's by the source it is listed under in `sources.json`. Another publisher's series withholds nothing here. The API and the MCP server read the decision on every request and during a run, so nothing restarts.
+- **EIA's reports and articles.** While any of EIA's series may not be quoted or given to the model, all text of EIA's publishers (now `eia_steo`, `eia_news` and `eia_weekly`) is withheld, whichever of its series is off, for the same reason as above (`Permissions.withheld_publishers`). A publisher counts as EIA's by its ID or name in `scripts/sources/publishers.py`, so one added later is withheld too, and a series as EIA's by the source it is listed under in `sources.json`. Another publisher's series withholds nothing here. The API and the MCP server read the decision on every request and during a run, so nothing restarts.
 - **The Research Assistant and the MCP search** search the other publishers. The withheld passages are left out before candidates are picked, so they never reach the reranker, the answer model or the investigator, and others take their place. A search of one of EIA's publishers, or a reading of its text by ref, is empty and says why. The Assistant's page says that EIA's reports are not available (`GET /api/notice`).
 - **Work already under way.** A run that has read EIA's text stops before its next model call. The visitor is told why and gets the question back. A run that has read none carries on without it. Feedback's investigation stops in the same way and says so; a stopped retry leaves the first answer.
 - **Saved answers.** An answer is hidden if its run was shown EIA's text, cited or not, or if its record does not say what it was shown, as with old runs. Its link says it is not shown at present. A retry after feedback is hidden too unless it was made while the text was withheld, because the investigator's hint may repeat what it read. Other answers stay, and an answer being streamed is checked again before each claim.
@@ -140,7 +141,7 @@ The topic pages end with a strip of other outlets' headlines (`web/src/topic/Hea
 There is no one "updated" date for the site: each section gives its own (`web/src/SectionDate.tsx`), from two small files that `scripts/daily/sections.py` writes.
 
 - `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ..., "news": ..., "inflation": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents or no news. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
-- `/api/status.json` sits beside the publications, so no switch or rollback moves it: `{"format": "section-status/1", "sections": {"explorer": {"state", "checked_at", "changed_at"}, ...}}`. Every run writes it as it ends, whatever its result.
+- `/api/status.json` sits beside the publications, so no switch or rollback moves it: `{"format": "section-status/1", "sections": {"explorer": {"state", "checked_at", "changed_at"}, ...}}`. Every run writes it as it ends, whatever its result. It also names `briefing`, the published briefings kept beside the bundles (`scripts/briefing/published.py`), whose `changed_at` is always null since a briefing shows its own day (its files are `/api/briefings/index.json`, `DAY.json` and, once corrected, each earlier version as `DAY.vN.json`; a correction, withdrawal or restore writes them at once, and an item resting on a switched-off series is a notice in every version until the series is on again): `updated` when the night published one, `nothing_new` when nothing was picked or none was left after checking, `failed` when the night failed or was capped, and `held` (with the run's `checked_at`) when no models are switched on or publishing briefings is off, so a page says only that no new briefing was written that night and never tells a trial's outcome.
 
 | `state` | Meaning |
 |---|---|
@@ -235,12 +236,13 @@ There is no separate generation call. The nightly forecasts step records the cou
 beside `documents.json`, from the archive and limited to what the public index holds of official publishers: those with
 `"official": true` in `sources.json`. An independent outlet such as Clean Energy Wire stays in the index, in search and in
 `documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
-(404), and then the pages show no news section. Home and the topic pages show the same list, which says that it covers every
-subject: items carry no topic yet.
+(404), and then the pages show no news section. Home lists items on every subject and a topic
+page only its own (see [topics and region](#topics-and-region)).
 
-`{"format": "news/1", "built_at", "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
-`published_on` (the publisher's own date, never null), `class` and `collected_on` (UTC day the archive first held it, or the
-revised text). `new` is this night's news; `recent` the ten most recent other items, which the pages show when `new` is empty.
+`{"format": "news/1", "built_at", "labels": true, "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
+`published_on` (the publisher's own date, never null), `class`, `collected_on` (UTC day the archive first held it, or the
+revised text), `topics` and `region`. `new` is this night's news; `recent` the most recent other items, which a page shows when
+`new` has none for it.
 
 | `class` | Meaning |
 |---|---|
@@ -269,6 +271,34 @@ over what this one would have listed (`news_failed` in the run's record).
 While a data series is off the site, EIA's items are left out of both lists of the published file, which then has `withheld`
 (see [the off switch](#permissions-and-the-off-switch)). The bundle keeps the whole list, and the nightly run compares with
 that one, so the filter never counts as a change.
+
+### Topics and region
+
+Word rules give each item its topics (oil, gas, electricity, renewables; several or none) and a region (`us`, `uk`,
+`global`), with no model (`scripts/sources/news_labels.py`). They read the title, and for EIA's articles and weekly reports and the UK energy department also the
+publisher's own opening words, up to 500 characters. EIA's articles also have summaries written by a model in the archive;
+the rules do not use them.
+
+- **Topics** come from the title, and from the opening words only when the title names none. Every edition of the
+  Short-Term Energy Outlook has all four, and the price cap has gas and electricity. An item about wind, sun, water or another renewable source is renewables, and also electricity only when it names electricity in its own right: nuclear power, coal-, gas- or oil-fired power, the grid or transmission lines:
+  "Solar generation passed coal" is renewables only, "Nuclear and hydropower output rose" both. Nuclear and coal- or
+  gas-fired power are electricity, Great British Energy is renewables (its nuclear arm electricity), and nuclear fusion and electric or hybrid cars are no topic.
+- **Region** is that of the place named first, in the title or else in the opening words; another country, several or the world
+  is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.
+
+The rules are frozen at v1 since 2026-12-22, when Karim accepted them although both checks by hand had failed as measured
+([results](evaluation.md#results-of-the-label-checks)). From the
+first nightly run with the labels on:
+
+- the file has `"labels": true`, and every item has `topics` and `region`;
+- each item shows US, UK or Global. Home and each topic page say which items they list;
+- `recent` holds the ten newest other items and the ten newest of each topic, newest first, and the same again among the
+  publishers besides EIA. Home and each topic page show their first ten;
+- a file without `labels`, such as one in a bundle rolled back to, is still `news/1`: every page then shows the same plain list, which
+  says that it covers every subject. `SHOW_LABELS = False` in the module makes the next nightly run write such a file.
+
+The off switch for a data series leaves EIA's items out of a labelled file in the same way, and what is left is still the newest of
+the other publishers.
 
 ## Latest changes
 
