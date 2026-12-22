@@ -7,9 +7,11 @@
               a failing item is repaired once, then dropped (checking.py)
 
 Each stage stops the night early when it leaves nothing for the next: no pick that stands, no research that counts,
-no item written, no item left after checking. The last briefing then stays. A check or repair call that fails drops
-its item and is a problem of the night, as a failed question is; a night that has no item left and lost any to a
-failed call fails in checking, so an outage never ends a night as if nothing passed its check. Every paid step goes through the briefing's own $0.10 cap (money.py):
+no item written, no item left after checking. The last briefing then stays. An item checking could not check (out of
+money, an answer that cannot be read, a failed call) is dropped and is a problem of the night, as a failed question
+is. A night with no item left that lost any that way never ends as if nothing passed its check: it is capped in
+checking when every such item was lost to money, as any stage that cannot be paid for is, and otherwise fails in
+checking. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit. A
 night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
@@ -72,7 +74,8 @@ class Models:
 
 
 class CheckingFailed(Exception):
-    """Every item the night still had was dropped because its check or repair call failed."""
+    """Every item the night still had was dropped, and some could not be checked: a failed call or an answer that
+    could not be read."""
 
 
 class BriefingFailed(Exception):
@@ -243,9 +246,12 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
                                             checking_call(spend, models, models.repair,
                                                           checking.REPAIR_MAX_OUTPUT_TOKENS, checking.answered_repair),
                                             models.name, sources=figure_sources)
-        if not record["checking"]["kept"] and (failed := record["checking"]["failed_calls"]):
-            # Nothing left, and not for what the items say: the checking model failed, which is no quiet night.
-            raise CheckingFailed("; ".join(checking_problems(failed)))
+        if not record["checking"]["kept"] and (lost := record["checking"]["unchecked"]):
+            # Nothing left, and not for what the items say, which is no quiet night: out of money it is capped like
+            # any stage that cannot be paid for, else checking failed.
+            if all(each["cause"] == checking.MONEY for each in lost):
+                raise CapReached("; ".join(dict.fromkeys(each["detail"] for each in lost)))
+            raise CheckingFailed("; ".join(checking_problems(lost)))
         labels = openings(archive, listing)
         picks_by_id = {each["id"]: each for each in counted}
         record["items"] = [draft_item(picks_by_id[item["pick"]], found[item["pick"]], item, figure_texts,
@@ -273,8 +279,8 @@ def checking_call(spend, models, call, max_output_tokens, usable):
                            inputs=(models.name,), usable=usable)
 
 
-def checking_problems(failed_calls):
-    return [f"checking {each['pick']} failed: {each['error']}" for each in failed_calls]
+def checking_problems(unchecked):
+    return [f"checking {each['pick']} was not checked ({each['cause']}): {each['detail']}" for each in unchecked]
 
 
 def finish(record, store, state, spend):
@@ -284,7 +290,7 @@ def finish(record, store, state, spend):
     save(store, record)
     found = record.get("research") or []
     problems = [f"research for {each['pick']} failed: {each['error']}" for each in found if each["outcome"] == "failed"]
-    problems += checking_problems((record.get("checking") or {}).get("failed_calls", []))
+    problems += checking_problems((record.get("checking") or {}).get("unchecked", []))
     if state == "capped":
         problems.append(f"the briefing's ${money.CAP} cap stopped the night in {record['capped_in']}: {record['capped']}")
     skipped = (record.get("picking") or {}).get("skipped_for_money", [])

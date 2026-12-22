@@ -20,6 +20,20 @@ def one_item(*texts):
     return items(("pick-1", [(text, ["claim-1-1"]) for text in texts]))
 
 
+class ReadableOnce(Checker):
+    """A fake checker whose first answer is readable and every later one is `later`."""
+
+    def __init__(self, later):
+        super().__init__()
+        self.later = later
+
+    def __call__(self, instructions, text):
+        if self.calls:
+            self.calls.append({"instructions": instructions, "input": text})
+            return self.later
+        return super().__call__(instructions, text)
+
+
 class CheckingTest(unittest.TestCase):
     setUp = MoneyTest.setUp
     run_night, draft, record, prefill = MoneyTest.run_night, MoneyTest.draft, MoneyTest.record, MoneyTest.prefill
@@ -101,11 +115,45 @@ class CheckingTest(unittest.TestCase):
         self.assertEqual(item["repair"]["rejected"][0]["reason"], "names claim-9-9, which it was not given")
         self.assertIn("the repair left no sentence", item["reason"])
 
-    def test_a_check_answer_that_cannot_be_read_keeps_nothing(self):
-        detail = self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 80 Bcf."], check=Model("Looks fine.", "OK"),
-                               fix=Model(repair("Storage fell by 80 Bcf in all.")))
-        self.assertEqual(detail["state"], "all_dropped")
-        self.assertIn("could not be read", self.checked()["reason"])
+    def two_items(self, check=None, fix=None):
+        """A night with two picks, each written as one true sentence."""
+        return self.run_night(Model(picks(["snapshot-41"], ["snapshot-42"])),
+                              Model(items(("pick-1", [("Storage fell by 80 Bcf.", ["claim-1-1"])]),
+                                          ("pick-2", [("Storage fell by 80 Bcf.", ["claim-2-1"])]))),
+                              Researcher(), listed=five_documents(), check=check, fix=fix)
+
+    def test_a_check_answer_that_cannot_be_read_leaves_its_item_unchecked_not_repaired(self):
+        cut_short = '{"sentences": [{"num'
+        for name, answer in (("cut short", cut_short),
+                             ("no verdict for the sentence", json.dumps({"sentences": [{"number": 2, "verdict": "supported"}]})),
+                             ("an unknown verdict", json.dumps({"sentences": [{"number": 1, "verdict": "maybe"}]}))):
+            with self.subTest(name):
+                self.setUp()
+                detail = self.two_items(check=ReadableOnce(answer), fix=Model(repair("Storage fell by 80 Bcf in all.")))
+                self.assertEqual((detail["state"], detail["items"], detail["dropped"]), ("drafted", 1, 1))
+                self.assertEqual(self.repair.calls, [])  # an answer that was not read is no failure on content
+                [_, lost] = self.draft()["checking"]["items"]
+                self.assertEqual(lost["unchecked"]["cause"], "unreadable answer")
+                self.assertIn("could not be read", lost["unchecked"]["detail"])
+                self.assertTrue(lost["reason"].startswith("unchecked: "), lost["reason"])
+                self.assertEqual(self.draft()["checking"]["unchecked"],
+                                 [{"pick": "pick-2", "cause": "unreadable answer", "detail": lost["unchecked"]["detail"]}])
+                self.assertEqual(len(detail["problems"]), 1)
+                self.assertIn("pick-2", detail["problems"][0])
+                self.assertIn("unreadable answer", detail["problems"][0])
+
+    def test_a_night_whose_every_item_is_lost_to_unreadable_answers_fails_and_names_each(self):
+        # The check reads "not supported" for both, and neither repair answer can be read.
+        with self.assertRaises(night.BriefingFailed) as failed:
+            self.two_items(check=Checker(Storage="the claim says otherwise"), fix=Model("Sorry,", "Sorry,"))
+        self.assertEqual(failed.exception.stage, "checking")
+        for pick in ("pick-1", "pick-2"):
+            self.assertIn(f"checking {pick} was not checked (unreadable answer)", str(failed.exception))
+        unchecked = self.draft()["checking"]["unchecked"]
+        self.assertEqual([(each["pick"], each["cause"]) for each in unchecked],
+                         [("pick-1", "unreadable answer"), ("pick-2", "unreadable answer")])
+        self.assertIn("repair's answer could not be read", unchecked[0]["detail"])
+        self.assertEqual(self.draft()["state"], "failed")
 
     def test_fewer_than_three_items_are_fine(self):
         detail = self.run_night(Model(picks(["snapshot-41"], ["snapshot-42"])),
@@ -115,14 +163,22 @@ class CheckingTest(unittest.TestCase):
         self.assertEqual((detail["state"], detail["items"], detail["dropped"]), ("drafted", 1, 1))
         self.assertEqual([item["pick"] for item in self.draft()["items"]], ["pick-1"])
 
-    def test_checking_money_running_out_drops_the_unchecked_items(self):
+    def test_checking_money_running_out_drops_the_unchecked_items_and_caps_the_night(self):
         self.prefill([{"stage": "checking", "for": "checking", "key": "earlier", "most": 0.0199, "cost": 0.0199}])
         detail = self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 80 Bcf."])
-        self.assertEqual((detail["state"], detail["items"]), ("all_dropped", 0))
+        # Nothing was checked, so the night is capped in checking, never a quiet night where nothing passed.
+        self.assertEqual((detail["state"], detail["items"]), ("capped", 0))
         self.assertEqual(self.check.calls, [])
-        reason = self.draft()["checking"]["dropped"][0]["reason"]
+        saved = self.draft()
+        self.assertEqual(saved["capped_in"], "checking")
+        reason = saved["checking"]["dropped"][0]["reason"]
         self.assertTrue(reason.startswith("unchecked: "), reason)
         self.assertIn("checking's $0.02 share", reason)
+        [lost] = saved["checking"]["unchecked"]
+        self.assertEqual((lost["pick"], lost["cause"]), ("pick-1", "money"))
+        self.assertIn("checking's $0.02 share", lost["detail"])
+        self.assertIn("checking pick-1 was not checked (money)", detail["problems"][0])
+        self.assertIn("cap stopped the night in checking", detail["problems"][-1])
         self.assertLessEqual(self.spend.spent("checking"), money.SHARES["checking"])
 
     def test_checks_and_repairs_spend_only_from_checkings_share(self):
@@ -177,7 +233,10 @@ class CheckingTest(unittest.TestCase):
         reason = self.draft()["checking"]["dropped"][0]["reason"]
         self.assertTrue(reason.startswith("unchecked: a check or repair call failed: TimeoutError"), reason)
         # The failed call is a problem of the night, as a failed question is, so the run reports it.
-        self.assertEqual(detail["problems"], ["checking pick-2 failed: TimeoutError: the provider timed out"])
+        detail_of = "a check or repair call failed: TimeoutError: the provider timed out"
+        self.assertEqual(detail["problems"], [f"checking pick-2 was not checked (failed call): {detail_of}"])
+        self.assertEqual(self.draft()["checking"]["unchecked"],
+                         [{"pick": "pick-2", "cause": "failed call", "detail": detail_of}])
 
     def test_a_night_whose_every_item_is_lost_to_failed_calls_fails_and_names_each(self):
         class Down(Checker):
@@ -192,7 +251,8 @@ class CheckingTest(unittest.TestCase):
                            Researcher(), listed=five_documents(), check=Down())
         self.assertEqual(failed.exception.stage, "checking")
         for pick in ("pick-1", "pick-2"):
-            self.assertIn(f"checking {pick} failed: TimeoutError: the provider is down", str(failed.exception))
+            self.assertIn(f"checking {pick} was not checked (failed call): a check or repair call failed: "
+                          "TimeoutError: the provider is down", str(failed.exception))
         saved = self.draft()
         self.assertEqual((saved["state"], saved["failed_in"], saved["items"]), ("failed", "checking", []))
         self.assertEqual(len(saved["checking"]["dropped"]), 2)  # the record of what was checked stays
@@ -201,6 +261,11 @@ class CheckingTest(unittest.TestCase):
         detail = self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 95 Bcf."],
                                fix=Model(repair("Storage fell by 90 Bcf.")))
         self.assertEqual((detail["state"], detail["problems"]), ("all_dropped", []))
+        # So do read "not supported" verdicts, before and after the repair.
+        detail = self.two_items(check=Checker(Storage="the claim says otherwise"),
+                                fix=Model(repair("Storage fell by 80 Bcf."), repair("Storage fell by 80 Bcf.")))
+        self.assertEqual((detail["state"], detail["problems"]), ("all_dropped", []))
+        self.assertEqual(self.draft()["checking"]["unchecked"], [])
 
     def test_a_cap_refusal_wrapped_by_the_providers_client_is_the_cap_not_an_outage(self):
         class Refused(Checker):
@@ -212,10 +277,24 @@ class CheckingTest(unittest.TestCase):
                     raise ConnectionError("Connection error.") from refusal
 
         detail = self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 80 Bcf."], check=Refused())
-        self.assertEqual((detail["state"], detail["problems"]), ("all_dropped", []))
+        self.assertEqual(detail["state"], "capped")  # not failed: the money ran out, the provider did not fail
         self.assertIn("checking's $0.02 share is spent", self.draft()["checking"]["dropped"][0]["reason"])
+        self.assertEqual([each["cause"] for each in self.draft()["checking"]["unchecked"]], ["money"])
 
-    def test_contradicting_or_malformed_verdicts_are_not_supported(self):
+    def test_a_night_lost_partly_to_money_and_partly_to_a_failed_call_fails(self):
+        class RefusedThenDown(Checker):
+            def __call__(self, instructions, text):
+                self.calls.append((instructions, text))
+                if len(self.calls) > 1:
+                    raise TimeoutError("the provider is down")
+                raise money.CapReached("checking's $0.02 share is spent")
+
+        with self.assertRaises(night.BriefingFailed) as failed:
+            self.two_items(check=RefusedThenDown())
+        self.assertIn("checking pick-1 was not checked (money)", str(failed.exception))
+        self.assertIn("checking pick-2 was not checked (failed call)", str(failed.exception))
+
+    def test_contradicting_verdicts_are_not_supported_and_malformed_ones_unreadable(self):
         both = json.dumps({"sentences": [{"number": 1, "verdict": "not_supported", "reason": "direction wrong"},
                                          {"number": 1, "verdict": "supported", "reason": "scope fine"}]})
         self.assertEqual(checking.verdicts_of(both, 1)[0]["verdict"], checking.NOT_SUPPORTED)
@@ -223,7 +302,8 @@ class CheckingTest(unittest.TestCase):
         for number in ([1], {"a": 1}, True, "1"):
             with self.subTest(number=number):
                 raw = json.dumps({"sentences": [{"number": number, "verdict": "supported"}]})
-                self.assertEqual(checking.verdicts_of(raw, 1)[0]["verdict"], checking.NOT_SUPPORTED)
+                with self.assertRaisesRegex(ValueError, "no readable verdict for sentence 1"):
+                    checking.verdicts_of(raw, 1)
 
 class PublisherNameTest(unittest.TestCase):
     """A figure's publisher may be named, though its text names only the data it is (an outlook's STEO cell, a move

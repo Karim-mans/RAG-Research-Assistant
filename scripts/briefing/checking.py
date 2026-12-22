@@ -12,15 +12,18 @@ Each item is checked in two steps, code first:
    A sentence that fails fails its item, and the item goes to repair without a model call.
 2. The model. One call per item gives a verdict per sentence on what code cannot see: direction (slower growth is not
    a fall), a forecast written as past or the past as a forecast, a stated cause, scope, and a doubt left out. Code
-   obeys a "not supported" verdict, and a sentence the answer gives no readable verdict for counts as not supported.
+   obeys a "not supported" verdict. An answer that cannot be read, or that gives a sentence no readable verdict, is no
+   verdict: the item was not checked (below), and is not sent to repair as if it had failed on what it says.
 
 A failing item is repaired once: one call that sees only the item's sentences, the claims and figures it was written
 from and the reasons it failed, and rewrites it. The repaired item is checked again by code and by the model, and
-dropped if it still fails. An item is never kept unchecked: one whose check or repair no longer fits in checking's
-share of the night's cap (money.py), whose check or repair call fails, or whose text the screening holds back, is
-dropped; the items checked before it stay. Each failed call is a problem of the night, and a night with no item left
-that lost any to a failed call fails in checking (night.py), so an outage of the checking model never looks like a
-night where nothing passed.
+dropped if it still fails. An item is never kept unchecked: one whose text the screening holds back is dropped, and
+one that could not be checked is dropped and recorded as unchecked with its cause: "money" when its check or repair no
+longer fits in checking's share of the night's cap (money.py), "unreadable answer" when the check's or the repair's
+answer cannot be read (cut short, say), "failed call" when the call fails. The items checked before it stay. Each
+unchecked item is a problem of the night, and a night with no item left that lost any unchecked is capped or fails in
+checking (night.py), so running out of money, unreadable answers or an outage never look like a night where nothing
+passed.
 
 An amount (a number with its unit beside it) must be one of the support's amounts with the same unit and scale; after
 "to" or "from" the same range word; after "by" a change, never an amount the support gives after "to" or "from"
@@ -59,6 +62,8 @@ from .screening import AS_DATA, answered_list, for_model, model_input
 from .writing import sentence_problem
 
 SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
+# Why an item was lost without a check, as the record names it (a test's scorer reads these).
+MONEY, UNREADABLE, FAILED_CALL = "money", "unreadable answer", "failed call"
 
 CHECK_INSTRUCTIONS = f"""You check one item of tonight's energy briefing. The input JSON gives its sentences, each with
 the ids of the claims and figures it rests on, and those claims (statements already checked against quoted sources)
@@ -460,13 +465,10 @@ def answered_verdicts(raw):
 
 
 def verdicts_of(raw, count):
-    """One verdict per sentence, by number. A sentence with no readable verdict, or a verdict other than supported,
-    counts as not supported: nothing is kept on a verdict that was not given. A sentence given more than one verdict is
+    """One verdict per sentence, by number; ValueError when the answer cannot be read or a sentence has no readable
+    verdict, since an item is never judged on a verdict that was not given. A sentence given more than one verdict is
     supported only if every one says so."""
-    try:
-        answer = answered_verdicts(raw)
-    except ValueError as error:
-        return [{"verdict": NOT_SUPPORTED, "reason": f"the check's answer could not be read ({error})"}] * count
+    answer = answered_verdicts(raw)
     by_number = {}
     for each in answer:  # only a whole number names a sentence (True, "1" or [1] does not)
         if isinstance(each, dict) and type(each.get("number")) is int:
@@ -476,8 +478,8 @@ def verdicts_of(raw, count):
         given = by_number.get(number, [])
         said = {each.get("verdict") for each in given}
         if not given or not said <= {SUPPORTED, NOT_SUPPORTED}:
-            verdicts.append({"verdict": NOT_SUPPORTED, "reason": f"no readable verdict for sentence {number}"})
-        elif NOT_SUPPORTED in said:  # one "not supported" stands, whatever else the answer says of the sentence
+            raise ValueError(f"no readable verdict for sentence {number}")
+        if NOT_SUPPORTED in said:  # one "not supported" stands, whatever else the answer says of the sentence
             verdicts.append({"verdict": NOT_SUPPORTED, "reason": "; ".join(
                 str(each.get("reason") or "") for each in given if each.get("verdict") == NOT_SUPPORTED)})
         else:
@@ -509,10 +511,15 @@ def checked_version(label, sentences, given, sources, check_call, versions):
                        reasons=["the item's text was held back by the screening, so it cannot be checked"])
         return version
     raw = check_call(CHECK_INSTRUCTIONS, model_input(payload))
-    for sentence, verdict in zip(shown, verdicts_of(raw, len(shown))):
+    version["model_check"] = {"received": payload, "raw_answer": raw}
+    try:
+        verdicts = verdicts_of(raw, len(shown))
+    except ValueError as error:  # not a verdict on what the item says: the item is left unchecked (check_item)
+        version.update(unreadable=f"the check's answer could not be read ({error})")
+        return version
+    for sentence, verdict in zip(shown, verdicts):
         sentence["verdict"] = verdict
-    version.update(model_check={"received": payload, "raw_answer": raw},
-                   passed=all(s["verdict"]["verdict"] == SUPPORTED for s in shown),
+    version.update(passed=all(s["verdict"]["verdict"] == SUPPORTED for s in shown),
                    reasons=[f"sentence {n}: not supported: {s['verdict']['reason']}" for n, s in enumerate(shown, 1)
                             if s["verdict"]["verdict"] != SUPPORTED])
     return version
@@ -537,8 +544,8 @@ def repaired(sentences, given, reasons, repair_call):
     record = {"received": payload, "raw_answer": raw, "rejected": []}
     try:
         answer = answered_repair(raw)
-    except ValueError as error:
-        return [], {**record, "error": str(error)}
+    except ValueError as error:  # check_item leaves the item unchecked
+        return [], {**record, "unreadable": f"the repair's answer could not be read ({error})"}
     kept = []
     for sentence in answer:
         if reason := sentence_problem(sentence, set(given)):
@@ -548,33 +555,43 @@ def repaired(sentences, given, reasons, repair_call):
     return kept, record
 
 
+def unchecked(record, cause, detail):
+    """An item's record dropped because it could not be checked, for `cause` (MONEY, UNREADABLE or FAILED_CALL)."""
+    return {**record, "outcome": "dropped", "unchecked": {"cause": cause, "detail": detail},
+            "reason": f"unchecked: {detail}"}
+
+
 def check_item(item, given, sources, check_call, repair_call):
     """One item's checking record: every version of it, the repair, and whether it is kept (with its final
-    sentences) or dropped (with the reason)."""
+    sentences) or dropped (with the reason, and with `unchecked` when it was lost without a check)."""
     record = {"pick": item["pick"], "versions": [], "repair": None}
     if check_call is None or repair_call is None:
         return {**record, "outcome": "dropped", "reason": "unchecked: no checking model is switched on"}
     try:
         first = checked_version("written", item["sentences"], given, sources, check_call, record["versions"])
+        if "unreadable" in first:
+            return unchecked(record, UNREADABLE, first["unreadable"])
         if first["passed"]:
             return {**record, "outcome": "kept", "sentences": item["sentences"]}
         sentences, record["repair"] = repaired(item["sentences"], given, first["reasons"], repair_call)
+        if "unreadable" in record["repair"]:
+            return unchecked(record, UNREADABLE, record["repair"]["unreadable"])
         if not sentences:
             return {**record, "outcome": "dropped", "reason": "failed its check, and the repair left no sentence: "
                     + "; ".join(first["reasons"])}
         second = checked_version("repaired", sentences, given, sources, check_call, record["versions"])
+        if "unreadable" in second:
+            return unchecked(record, UNREADABLE, second["unreadable"])
         if second["passed"]:
             return {**record, "outcome": "repaired", "sentences": sentences}
         return {**record, "outcome": "dropped", "reason": "failed its check again after one repair: "
                 + "; ".join(second["reasons"])}
     except CapReached as error:  # a check or repair that no longer fits leaves the item unchecked, and so dropped
-        return {**record, "outcome": "dropped", "reason": f"unchecked: {error}"}
+        return unchecked(record, MONEY, str(error))
     except Exception as error:  # a provider's error loses this item only, not the items checked before it
         if refused := cap_reached_inside(error):  # the cap's refusal, wrapped by the provider's client: no outage
-            return {**record, "outcome": "dropped", "reason": f"unchecked: {refused}"}
-        failed = f"{type(error).__name__}: {error}"
-        return {**record, "outcome": "dropped", "failed_call": failed,
-                "reason": f"unchecked: a check or repair call failed: {failed}"}
+            return unchecked(record, MONEY, str(refused))
+        return unchecked(record, FAILED_CALL, f"a check or repair call failed: {type(error).__name__}: {error}")
 
 
 def check(items, received, check_call, repair_call, model, *, sources):
@@ -588,9 +605,8 @@ def check(items, received, check_call, repair_call, model, *, sources):
             "kept": [{"pick": each["pick"], "sentences": each["sentences"]} for each in checked if "sentences" in each],
             "dropped": [{"pick": each["pick"], "reason": each["reason"], "sentences": last_sentences(each, item)}
                         for each, item in zip(checked, items) if each["outcome"] == "dropped"],
-            # Items lost to a failed call, not to what they say: the night reports each (night.py).
-            "failed_calls": [{"pick": each["pick"], "error": each["failed_call"]} for each in checked
-                             if "failed_call" in each]}
+            # Items lost without a check, not for what they say: the night reports each (night.py).
+            "unchecked": [{"pick": each["pick"], **each["unchecked"]} for each in checked if "unchecked" in each]}
 
 
 def last_sentences(checked, item):
