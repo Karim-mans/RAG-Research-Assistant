@@ -56,6 +56,32 @@ def since_when(previous, nights):
     return nights[-1].ended if nights else None
 
 
+# A briefing that ended in one of these states made no briefing (scripts/briefing/night.py; "started" is a night killed
+# while drafting). Any other state made one, even when the step reports problems.
+NO_BRIEFING = {"failed", "capped", "started"}
+
+
+def briefing_failed(record):
+    """Whether a served night's briefing step failed without making a briefing: an error, and either no briefing state
+    (the list or the step itself failed) or a state that made none. A step partial for a failed question, a publish
+    problem or a skipped file still briefed its stories."""
+    for step in record.get("steps", []):
+        if step.get("step") == "briefing" and step.get("error"):
+            made = ((step.get("detail") or {}).get("briefing") or {}).get("state")
+            return made is None or made in NO_BRIEFING
+    return False
+
+
+def briefed_nights(records):
+    """The nights whose index was served and whose briefing step did not fail, oldest first. The briefing keeps its own
+    recovery: a night whose news list failed (news.FAILED) still briefed its stories, and one whose briefing failed
+    leaves them to the next night, whatever its news list did."""
+    briefed = [news.Night(datetime.fromisoformat(record["started_at"]), datetime.fromisoformat(record["ended_at"]),
+                          record.get("added") or {})
+               for record in records if not briefing_failed(record)]
+    return sorted(briefed, key=lambda night: night.ended)
+
+
 def may_use(perms, series_id):
     """Whether a series may be stated by a briefing: given to the model and quoted, by the off switch's own rule."""
     return perms.may("model", series_id) and perms.may("quote", series_id)
@@ -281,7 +307,7 @@ def what_is_new(db, *, shown, served, records, previous, day, cutoff, registry, 
     """The night's list as saved, from an open archive. `shown` are the snapshots of the new public index, `served`
     those of the index served until now, `records` the earlier nights that served theirs, `previous` the last
     briefing's own record (or None) and `cards` the staged Latest changes cards."""
-    nights = news.good_nights(records)
+    nights = briefed_nights(records)
     since = since_when(previous, nights)
     listed, left, figures = [], [], []
     if since is not None:
