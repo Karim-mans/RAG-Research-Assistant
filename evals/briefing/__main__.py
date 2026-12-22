@@ -12,11 +12,13 @@ import sys
 
 from evals.benchmarks.cases import ROOT, open_catalog
 from scripts.daily.run import DAILY_SOURCES, PAUSED_SOURCES
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
-from .checks import check_days, check_split
+from .checks import check_days, check_model, check_split
 from .coverage import coverage_groups
 from .reference import (
-    HERE, PARTS, approve, changed_files, current_version, load_development, read_days, record_version)
+    HERE, PARTS, approve, changed_files, current_version, load_development, read_days, read_model,
+    record_version)
 
 NIGHTLY = set(DAILY_SOURCES) - set(PAUSED_SOURCES)
 # The older days come before the answer model's knowledge cutoff, so they are reported apart and never in the main score.
@@ -38,14 +40,15 @@ def main(argv=None, folder=HERE):
 
     if args.record:
         parts = read_days(folder)
-        problems = check_split(**parts) or _archive_problems(parts, args.archive)
+        problems = check_split(**parts) or [*check_model(read_model(folder), ANSWER_MODEL, parts["held_out"]),
+                                            *_archive_problems(parts, args.archive)]
     else:
         # The held-out days are only hashed here, so everyday work never reads them.
         number = current_version(folder)["version"]
         problems = [f"{name} differs from version {number}" for name in changed_files(folder)]
         if not problems:
             parts = {"development": load_development(folder)[0]}
-            problems = _archive_problems(parts, args.archive)
+            problems = [*check_model(read_model(folder), ANSWER_MODEL, []), *_archive_problems(parts, args.archive)]
     if problems:
         print("\n".join(problems))
         return 1
@@ -57,6 +60,8 @@ def main(argv=None, folder=HERE):
         overall, archive, production = (len(group) for group in coverage_groups(days, NIGHTLY).values())
         print(f"{part}: {overall} required entries, {archive} held by the archive, "
               f"{production} from sources collected nightly" + (OLDER_WARNING if part == "older" else ""))
+    model = read_model(folder)
+    print(f"answer model: {model['model']}, knowledge cutoff {model['knowledge_cutoff']}")
     version = current_version(folder)
     checked = ", ".join(f"{part} " + (f"checked by {check['by']}" if check else "not checked by anyone yet")
                         for part, check in version["checked"].items())

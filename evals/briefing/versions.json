@@ -82,5 +82,25 @@
       "held_out": null,
       "older": null
     }
+  },
+  {
+    "version": 6,
+    "recorded_on": "2026-12-22",
+    "note": "One held-out day replaced to spread the days, chosen without looking at the archive; the exact answer model and its knowledge cutoff are part of the version",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "2cc03889ff53a6713f6c126d86044755ab2a7faa96c990c247415b8231b480da",
+      "older.json": "2e070007e1997614eadd7193dede43f1d0c2a538bc95db66afe409741b0c010b",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "cea35d89e9fbfc5daf2d88c113a748e2009e4f0bbc666bd828198ed77ba2a382",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
   }
 ]

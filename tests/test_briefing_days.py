@@ -11,17 +11,21 @@ import tempfile
 import unittest
 
 from evals.briefing.__main__ import main
-from evals.briefing.checks import check_days, check_split
+from evals.briefing.checks import check_days, check_model, check_split
 from evals.briefing.coverage import coverage_groups
 from evals.briefing.models import shape_problems
 from evals.briefing.reference import (
-    ReferenceChanged, approve, changed_files, current_version, load_development, load_held_out, load_older,
-    record_version)
+    ReferenceChanged, approve, changed_files, current_version, load_development, load_held_out, load_model,
+    load_older, record_version)
 from scripts.ingestion.storage import prepare_database, store_article
 
 
 def a_file(part, *days):
     return {"part": part, "days": list(days)}
+
+
+def write_model(folder, name="gpt-6-luna", cutoff="2026-01-15"):
+    (folder / "model.json").write_text(json.dumps({"model": name, "knowledge_cutoff": cutoff}))
 
 
 class FrozenFilesTests(unittest.TestCase):
@@ -30,6 +34,7 @@ class FrozenFilesTests(unittest.TestCase):
         self.write("development", {"cutoff": "2026-03-02"})
         self.write("held_out", {"cutoff": "2026-03-09"})
         self.write("older", {"cutoff": "2025-03-09"})
+        write_model(self.folder)
         record_version("First lists", folder=self.folder)
 
     def write(self, part, *days):
@@ -67,6 +72,19 @@ class FrozenFilesTests(unittest.TestCase):
         self.assertEqual(changed_files(self.folder), ["older.json"])
         with self.assertRaisesRegex(ReferenceChanged, "older.json"):
             load_older(self.folder)
+
+    def test_the_days_are_refused_for_another_model(self):
+        self.assertEqual(load_model("gpt-6-luna", self.folder)["knowledge_cutoff"], "2026-01-15")
+        with self.assertRaisesRegex(ReferenceChanged, "for gpt-6-luna, not gpt-7"):
+            load_model("gpt-7", self.folder)
+
+    def test_another_model_or_cutoff_is_a_new_version(self):
+        first = current_version(self.folder)
+        write_model(self.folder, cutoff="2026-02-01")
+        self.assertEqual(changed_files(self.folder), ["model.json"])
+        with self.assertRaisesRegex(ReferenceChanged, "model.json"):
+            load_model("gpt-6-luna", self.folder)
+        self.assertNotEqual(record_version("New cutoff", folder=self.folder)["fingerprint"], first["fingerprint"])
 
     def test_a_list_added_after_a_version_counts_as_changed_until_recorded(self):
         versions = json.loads((self.folder / "versions.json").read_text())
@@ -454,6 +472,20 @@ class SplitTests(unittest.TestCase):
             ["held_out day 1, entry 2: fact 2 quotes 1 is missing or not valid"])
 
 
+A_MODEL = {"model": "gpt-6-luna", "knowledge_cutoff": "2026-05-18"}
+
+
+class ModelTests(unittest.TestCase):
+    def test_the_held_out_days_come_a_month_after_the_models_knowledge_cutoff(self):
+        days = [a_day("2026-06-17"), a_day("2026-06-16")]
+        self.assertEqual(check_model(A_MODEL, "gpt-6-luna", days),
+                         ["held_out day 2 is less than 30 days after the model's knowledge cutoff"])
+
+    def test_the_model_in_use_is_the_one_the_days_are_for(self):
+        self.assertEqual(check_model(A_MODEL, "gpt-7", []),
+                         ["the days are for gpt-6-luna, and the answer model is gpt-7"])
+
+
 class CoverageTests(unittest.TestCase):
     """The three groups coverage is counted over. A wider group is never narrowed to flatter the score."""
 
@@ -495,6 +527,7 @@ class CommandTests(unittest.TestCase):
     def write(self):
         for part, days in self.parts.items():
             (self.folder / f"{part}.json").write_text(json.dumps(a_file(part, *days)))
+        write_model(self.folder)
 
     def run_command(self, *arguments):
         with redirect_stdout(io.StringIO()) as printed:

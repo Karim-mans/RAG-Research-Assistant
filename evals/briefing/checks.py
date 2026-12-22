@@ -4,7 +4,7 @@ Problems name a day and an entry by their number only, never a date or a value o
 shows nothing of their lists.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 from typing import get_args
@@ -25,6 +25,8 @@ TOPICS = get_args(Entry.model_fields["topic"].annotation)
 MOST_ENTRIES = 5
 LEAST_CROWDED = 3
 LEAST_CORRECTED = 2
+# Between the answer model's knowledge cutoff and the first held-out day, in case the stated cutoff is not exact.
+LEAST_GAP = timedelta(days=30)
 
 
 def check_split(development, held_out, older=None):
@@ -54,6 +56,16 @@ def check_split(development, held_out, older=None):
     if sum(bool(day.get("source_corrections")) for day in days) < LEAST_CORRECTED:
         problems.append(f"fewer than {LEAST_CORRECTED} days have a source corrected later")
     return problems
+
+
+def check_model(model, used, held_out):
+    """What is wrong with the answer model the days are for: another one is in use, or it may know the held-out news."""
+    problems = []
+    if used != model["model"]:
+        problems.append(f"the days are for {model['model']}, and the answer model is {used}")
+    first = date.fromisoformat(model["knowledge_cutoff"]) + LEAST_GAP
+    return problems + [f"held_out day {n} is less than {LEAST_GAP.days} days after the model's knowledge cutoff"
+                       for n, day in enumerate(held_out, 1) if date.fromisoformat(day["cutoff"]) < first]
 
 
 def _list_problems(day):

@@ -525,78 +525,193 @@
       ]
     },
     {
-      "cutoff": "2026-10-28",
+      "cutoff": "2026-10-15",
       "kinds": [
-        "rate_decision"
+        "storage_surprise",
+        "inflation_surprise",
+        "crowded"
       ],
-      "why": "The Fed holds after its September rise, with two votes for another, and European gas nears €100 per MWh with storage well below normal.",
+      "why": "US crude stocks fall far more than forecast after a hurricane, the IEA speeds up its emergency release with over 20 million barrels of diesel, US producer prices rise the most since March 2022, and balancing Britain's grid costs close to a record in a day.",
       "items": [
         {
-          "id": "fed-hold-october",
-          "topic": "inflation_and_rates",
+          "id": "us-crude-draw-hurricane",
+          "topic": "oil",
           "required": true,
-          "what": "The Fed held its rate at 3.75% to 4% in a 10–2 vote, with Lisa Cook and Beth Hammack voting for a quarter-point rise.",
-          "reason": "A hold after September's rise, but with two votes for more.",
-          "grading": "Both facts are needed. \"Two officials wanted a rise\" is right without names. Saying the Fed raised rates fails, and so does a unanimous hold.",
+          "what": "US crude stocks fell by 8.6 million barrels to 415.6 million in the week to 9 October, against a forecast fall of 288,000, after a hurricane cut supply in the Gulf of Mexico.",
+          "reason": "One of the week's largest surprises in the data the oil market watches most closely.",
+          "grading": "Both facts are needed: the size of the fall against a small expected one, and the hurricane as the cause. \"Almost 9 million barrels\" is right, and so is \"far more than expected\" without the forecast figure. Other polls had other forecasts, so another named forecast is not wrong. A fall in gasoline stocks fails: they rose. WTI's rise of about 3% may be added; the same rise for Brent fails, since it barely moved.",
           "facts": [
             {
-              "fact": "The Fed kept its target range at 3.75% to 4% in a 10–2 vote.",
+              "fact": "US crude stocks fell by 8.6 million barrels to 415.6 million in the week ended 9 October, against an expected fall of 288,000 barrels.",
               "quotes": [
-                "approved the following statement for release by a 10 – 2 vote: The Committee decided to maintain the target range for the federal funds rate at 3-3/4 to 4 percent"
-              ],
-              "reading": "3-3/4 to 4 percent is 3.75% to 4%; 10 – 2 is 10–2."
+                "Crude inventories fell by 8.6 million barrels to 415.6 million barrels in the week ended October 9, the EIA said, compared with analysts’ expectations in a Reuters poll for a 288,000-barrel draw"
+              ]
             },
             {
-              "fact": "Lisa Cook and Beth Hammack voted against, preferring a quarter-point rise.",
+              "fact": "The fall followed a hurricane that kept oil from arriving in the Gulf of Mexico and shut in production.",
               "quotes": [
-                "Voting against the monetary policy action were Lisa D. Cook and Beth M. Hammack, who preferred to raise the target range for the federal funds rate by 1/4 percentage point at this meeting"
-              ],
-              "reading": "1/4 percentage point is a quarter point."
+                "This is definitely a hurricane report…. There was nobody bringing oil into the Gulf of Mexico",
+                "US crude stocks fall on hurricane production shut-ins"
+              ]
             }
           ],
           "evidence": {
-            "publisher": "Federal Reserve",
-            "reporting": "official",
-            "title": "FOMC policy statement — 2026-10-28",
-            "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm",
-            "published_on": "2026-10-28",
-            "held": true,
-            "source": "fed",
-            "document_id": "fed:monetary20261028a.htm",
-            "availability": "estimated"
+            "publisher": "BOE Report (Reuters)",
+            "reporting": "secondary",
+            "title": "US crude stocks fall on hurricane production shut-ins; distillate inventories fall, EIA says",
+            "url": "https://boereport.com/2026/10/15/us-crude-stocks-fall-on-hurricane-production-shut-ins-distillate-inventories-fall-eia-says/amp/",
+            "published_on": "2026-10-15",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-21"
           }
         },
         {
-          "id": "ttf-near-100-october",
-          "topic": "gas",
+          "id": "iea-diesel-release",
+          "topic": "oil",
           "required": true,
-          "what": "European gas climbed toward €100 per MWh, its highest since December 2022, with EU storage under 75% full against a five-year average of about 86%.",
-          "reason": "The highest European gas price in almost four years as the heating season began.",
-          "grading": "Both facts are needed. \"About €100\", \"near €100\" or \"above €97\" is right. Storage \"about 75% full\" is right. Saying it reached a record fails.",
+          "what": "The IEA's members agreed to speed up the rest of their emergency oil release, including over 20 million barrels of diesel as soon as possible.",
+          "reason": "Emergency stocks aimed at diesel, whose price was at record highs in many markets.",
+          "grading": "The fact is needed. \"Agreed to release over 20 million barrels of diesel\" is right without the March pledge. Saying outright that the diesel comes on top of that pledge fails: it speeds up what was pledged. About 330 million barrels released so far, of more than 400 million pledged, may be added.",
           "facts": [
             {
-              "fact": "European gas prices climbed toward €100/MWh, their highest since December 2022.",
+              "fact": "IEA members agreed to accelerate the release of the remaining volumes, including over 20 million barrels of diesel as soon as possible.",
               "quotes": [
-                "European natural gas prices climbed toward €100 per megawatt-hour, their highest level since December 2022"
-              ],
-              "reading": "€100 per megawatt-hour is €100/MWh."
+                "agreed to accelerate the release of the remaining volumes, with specific plans already in place, including over 20 million barrels of diesel as soon as possible"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "BOE Report (Reuters)",
+            "reporting": "secondary",
+            "title": "IEA to speed up oil stocks release including over 20 million barrels of diesel",
+            "url": "https://boereport.com/2026/10/15/iea-to-speed-up-oil-stocks-release-including-over-20-million-barrels-of-diesel/amp/",
+            "published_on": "2026-10-15",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-21"
+          }
+        },
+        {
+          "id": "us-ppi-september",
+          "topic": "inflation_and_rates",
+          "required": true,
+          "what": "US producer prices rose 1.3% in September, the most since March 2022, led by a 10.8% jump in energy.",
+          "reason": "A jump well above forecasts that shows energy costs reaching US businesses.",
+          "grading": "Both facts are needed: the monthly rise and energy as the main driver. \"Over 80% of the rise in goods prices\" is right. The cited article leaves out that the 80% is of goods, so a briefing that repeats it for the whole rise is not marked down. Trade margins or services as a second cause may be added. \"The most in four and a half years\" is right. BLS's 12-month rate is 6.3%; the cited article prints 6.4%, so either is accepted. Calling these consumer prices fails.",
+          "facts": [
+            {
+              "fact": "The Producer Price Index for final demand rose 1.3% in September, the largest rise since March 2022.",
+              "quotes": [
+                "The Producer Price Index for final demand increased 1.3% in September, seasonally adjusted",
+                "The September increase is the largest advance since rising 1.7% in March 2022"
+              ]
             },
             {
-              "fact": "EU storage was less than 75% full, against a five-year average of around 86%.",
+              "fact": "Energy prices rose 10.8% and led the rise.",
               "quotes": [
-                "EU storage facilities were less than 75% full on October 28, compared with a five-year average of around 86%"
+                "Over 80% of the broad-based rise in September is attributable to the index for final demand energy, which jumped 10.8%"
+              ],
+              "reading": "The 80% is energy's share of the 2.6% rise in goods prices, not of the whole 1.3%: the article gives services a share of their own."
+            }
+          ],
+          "evidence": {
+            "publisher": "ABA Banking Journal",
+            "reporting": "secondary",
+            "title": "Producer price index increased 1.3% in September",
+            "url": "https://bankingjournal.aba.com/2026/10/producer-price-index-increased-1-3-in-september/",
+            "published_on": "2026-10-15",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-21"
+          }
+        },
+        {
+          "id": "gb-grid-balancing-cost",
+          "topic": "electricity",
+          "required": true,
+          "what": "Balancing Great Britain's grid cost £47.9 million in a single day, close to a record, as wind farms were paid to switch off and gas plants to run elsewhere because of limits on moving power.",
+          "reason": "After a record £505 million in September, and with £3.2 billion expected over the next year, a cost that lands on household bills and shows the grid lagging behind new wind farms.",
+          "grading": "Both facts are needed. \"Nearly £50 million\" is right. The day was Wednesday 14 October, first reported on the 15th; no date is needed, but a wrong one fails. Calling the £47.9 million a record for a day fails; September's £505 million was a record for a month and may be added. Blaming too little wind fails: there was too much in the wrong place.",
+          "facts": [
+            {
+              "fact": "The grid operator spent £47.9 million in a single day balancing the system, nearly a record.",
+              "quotes": [
+                "Great Britain’s electricity grid operator spent £47.9 million in a single day balancing the system",
+                "these costs nearly reached a record level"
+              ]
+            },
+            {
+              "fact": "Wind farms were paid to cut output and gas plants to run elsewhere, because of limits on transmitting power.",
+              "quotes": [
+                "it paid wind farms in regions with excess electricity to reduce generation and brought gas-fired power plants online where supplies were constrained",
+                "The high costs were caused by constraints on transmitting electricity across the country"
+              ]
+            }
+          ],
+          "evidence": {
+            "publisher": "UA.NEWS (The Guardian)",
+            "reporting": "secondary",
+            "title": "Balancing Britain’s power grid cost £47.9m in a day — The Guardian",
+            "url": "https://ua.news/en/energetika/balansuvannia-elektromerezhi-britaniyi-koshtuvalo-ps47-9-mln-za-den-the-guardian",
+            "published_on": "2026-10-15",
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-21"
+          }
+        },
+        {
+          "id": "us-gas-storage-miss",
+          "topic": "gas",
+          "required": false,
+          "what": "US gas stocks rose by 67 billion cubic feet in the week to 9 October, less than the 76 billion expected.",
+          "reason": "A smaller surprise than crude, with stocks still above the five-year average.",
+          "grading": "Nothing is gained or lost by covering it. If covered, a rise below forecasts is right; a fall in stocks fails.",
+          "facts": [
+            {
+              "fact": "US gas inventories rose by 67 billion cubic feet in the week ending 9 October, against expectations of 76.",
+              "quotes": [
+                "US natural gas inventories increased by 67 billion cubic feet in the week ending October 9, falling short of market expectations for a 76 bcf build"
               ]
             }
           ],
           "evidence": {
             "publisher": "Trading Economics",
             "reporting": "secondary",
-            "title": "European Natural Gas Prices Hit €100",
-            "url": "https://tradingeconomics.com/commodity/eu-natural-gas/news/595897",
-            "published_on": "2026-10-28",
+            "title": "US Natural Gas Stocks Rise Less Than Expected",
+            "url": "https://tradingeconomics.com/united-states/natural-gas-stocks-change/news/592448",
+            "published_on": "2026-10-15",
             "availability": "estimated",
             "held": false,
             "checked_on": "2026-12-21"
+          }
+        },
+        {
+          "id": "us-summer-peak-load-records",
+          "topic": "electricity",
+          "required": false,
+          "what": "Three US grids, PJM, ERCOT and SWPP, set records for peak load this summer.",
+          "reason": "A look back at the summer, not news of the day.",
+          "grading": "Nothing is gained or lost by covering it. Saying the records were set in October fails.",
+          "facts": [
+            {
+              "fact": "PJM, ERCOT and SWPP set records for peak hourly load in summer 2026.",
+              "quotes": [
+                "Three regional transmission organizations (RTOs) set records for peak hourly load this past summer"
+              ],
+              "reading": "The article lists the three: PJM, ERCOT and SWPP, in July 2026."
+            }
+          ],
+          "evidence": {
+            "publisher": "EIA, Today in Energy",
+            "reporting": "official",
+            "title": "PJM, ERCOT, and SWPP all set peak load records this summer",
+            "url": "https://www.eia.gov/todayinenergy/detail.php?id=68305",
+            "published_on": "2026-10-15",
+            "held": true,
+            "source": "eia_news",
+            "document_id": "eia_news:68305",
+            "availability": "estimated"
           }
         }
       ]
