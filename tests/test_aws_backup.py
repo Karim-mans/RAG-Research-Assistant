@@ -7,6 +7,7 @@ from contextlib import closing
 import fcntl
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -119,6 +120,7 @@ class BackupTests(unittest.TestCase):
         self.assertFalse([line for line in self.log() if line.startswith(("docker", "systemctl"))])
 
 
+@unittest.skipUnless(shutil.which("flock"), "restore-archive.sh runs on the server and needs flock, which macOS lacks")
 class ArchiveRestoreTests(BackupTests):
     def setUp(self):
         super().setUp()

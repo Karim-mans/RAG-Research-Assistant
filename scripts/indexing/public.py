@@ -14,9 +14,12 @@ and the counts carry a notice saying so.
 from contextlib import closing
 from itertools import batched
 from pathlib import Path
+import shutil
 import sqlite3
 from tempfile import TemporaryDirectory
+from uuid import UUID
 
+import chromadb
 from filelock import FileLock
 import numpy as np
 
@@ -173,6 +176,27 @@ def synchronise(full, public, ids, directory=None) -> dict:
 
 # Fixed when a collection is created; ef_search can be changed later.
 BUILD_SETTINGS = ("space", "ef_construction", "max_neighbors")
+
+
+def drop_collection(directory: Path, name: str):
+    """Delete a collection, if it is there, and its vector folder, which Chroma leaves behind (1.4 GB for the public one).
+
+    Only the folders this collection's own segments had are removed, and only once the store's database no longer names
+    them, so no folder that any collection uses is touched. No client may have the store open."""
+    def segments(where="", values=()):
+        with closing(sqlite3.connect((directory / chroma_store.DATABASE).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return {row[0] for row in db.execute("SELECT s.id FROM segments s LEFT JOIN collections c "
+                                                 f"ON c.id = s.collection {where}", values)}
+
+    with closing(chromadb.PersistentClient(path=str(directory))) as client:
+        if name not in {collection.name for collection in client.list_collections()}:
+            return
+        own = segments("WHERE c.name = ?", (name,))
+        client.delete_collection(name)
+    for segment in own - segments():
+        folder = directory / str(UUID(segment))  # a folder's name, never a path
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder, ignore_errors=True)  # what cannot be removed only takes space
 
 
 def matching_collection(client, full, name: str, embedding_function):

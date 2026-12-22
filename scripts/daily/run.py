@@ -77,6 +77,7 @@ from scripts.headlines import feeds, strip
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
 from scripts.indexing.export import export_corpus
+from scripts.indexing.public import drop_collection
 from scripts.indexing.summaries import summarize_source
 from scripts.ingestion.cli import refresh
 from scripts.retrieval.corpus import corpus_path
@@ -276,9 +277,8 @@ class Steps:
             # The passages served before the restore that are no longer in the archive would be deleted from the
             # collection, but stay in its files, and the switch refuses to copy those. Its vectors are copied again
             # from the full collection, so nothing is paid for.
-            name = self.built().collection
-            if name in (collection.name for collection in self.chroma().list_collections()):
-                self.chroma().delete_collection(name)
+            self.close_chroma()
+            drop_collection(self.paths.chroma, self.built().collection)
         return build_public(self.chroma(), self.paths.archive, self.embedder, self.registry)
 
     def built(self):
