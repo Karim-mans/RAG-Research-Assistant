@@ -52,6 +52,10 @@ REPORTED_WITHIN = timedelta(days=3)
 _WORD = re.compile(r"[a-z0-9]+(?:[.,][0-9]+)*")
 _COMMON = frozenset("a an and are as at be by for from has have in into is it its new of on or over says say than that "
                     "the their this to up was were will with after amid more most us eu uk".split())
+# Words that many of a night's energy stories share, so two picks named with them need not be one story.
+_GENERIC = frozenset("january february march april may june july august september october november december jan feb mar "
+                     "apr jun jul aug sep sept oct nov dec energy price power gas oil electricity market supply demand "
+                     "term short long outlook forecast report record high low rise fall cut week month year".split())
 _YEAR = re.compile(r"(19|20)\d\d")
 _NUMBER = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?(?:\s?(?:%|per ?cent\b))?", re.I)
 
@@ -246,8 +250,8 @@ def rank(pick, by_id):
 def same_story(outlet_pick, other, research, by_id):
     """Why a pick resting on outlets alone tells the other pick's story, or None. One of its new claims quotes a
     roundup's story of a release the other pick rests on, or quotes a document the other rests on; or the two share the
-    numbers that tell them: two and a word of their names, or one and two words. A roundup in common is no
-    evidence in itself, since it holds many stories."""
+    numbers that tell them, with two words of their names that are not generic. A roundup in common is no evidence in
+    itself, since it holds many stories."""
     roundups = {key for key, entry in by_id.items() if entry.get("reporting") == ROUNDUP}
     ours = [claim for claim in research[outlet_pick["id"]]["claims"] if claim.get("on_new")]
     theirs = research[other["id"]]["claims"]
@@ -262,8 +266,8 @@ def same_story(outlet_pick, other, research, by_id):
             return f"{claim['id']} also quotes {min(shared)}"
     numbers = set().union(*(telling(each["statement"]) for each in ours)) & \
         set().union(*(telling(each["statement"]) for each in theirs))
-    named = words(outlet_pick["development"]) & words(other["development"])
-    if len(numbers) >= 2 and named or numbers and len(named) >= 2:
+    named = (words(outlet_pick["development"]) & words(other["development"])) - _GENERIC
+    if numbers and len(named) >= 2:
         return f"both state {', '.join(sorted(numbers))}"
     return None
 

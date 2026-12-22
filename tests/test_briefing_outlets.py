@@ -147,10 +147,11 @@ class SameStory(unittest.TestCase):
         self.assertEqual(self.picked(["snapshot-1"], ["snapshot-2"]), ([["snapshot-1", "snapshot-2"]], 1))
         self.assertEqual(self.picked(["snapshot-3"], ["snapshot-3"]), ([["snapshot-3"], ["snapshot-3"]], 0))
 
-    def repeats(self, statement, *also, development="Demand record", entry="snapshot-3"):
+    def repeats(self, statement, *also, development="Heat wave demand record", entry="snapshot-3",
+                official="US heat wave sets a demand record"):
         by_id = {each["id"]: each for each in self.listing()["documents"]}
         picks = [{"id": "pick-1", "development": development, "rests_on": [entry]},
-                 {"id": "pick-2", "development": "US demand sets a record", "rests_on": ["snapshot-1"]}]
+                 {"id": "pick-2", "development": official, "rests_on": ["snapshot-1"]}]
         claim = {"id": "claim-1-1", "statement": statement, "on_new": True,
                  "citations": [{"entry": each} for each in (entry, *also)]}
         research = {"pick-1": {"claims": [claim]},
@@ -164,7 +165,12 @@ class SameStory(unittest.TestCase):
         self.assertEqual(self.repeats("It was a record.", "snapshot-1"), (["pick-2"], ["pick-1"]))
         self.assertEqual(self.repeats("Aid of 11.5 billion euros was approved.", development="French aid"),
                          (["pick-1", "pick-2"], []))
-        # One number in common is chance unless the two are named alike.
+        # Numbers in common are chance unless the two are named alike, and months and generic words name no story.
+        for ours, theirs in (("Dispatch from Italy | November '26", "Short-Term Energy Outlook, November 2026"),
+                             ("Italian gas and power prices rise", "US gas and power prices rise"),
+                             ("Italian heat pumps", "US heat record")):
+            self.assertEqual(self.repeats("It reached 759,180 and 1.9%.", development=ours, official=theirs),
+                             (["pick-1", "pick-2"], []), ours)
         self.assertEqual(self.repeats("Aid rose 1.9%.", development="French aid"), (["pick-1", "pick-2"], []))
 
 
