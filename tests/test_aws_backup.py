@@ -36,7 +36,7 @@ elif [ "$1 $2" = "s3api list-objects-v2" ]; then
   if [ -e "$FAKE/no-listing" ]; then echo "listing failed: Connection reset" >&2; exit 254; fi
   prefix=$(sed 's/.*--prefix \([^ ]*\).*/\1/' <<<"$*")
   cd "$FAKE/bucket"
-  keys=$(find . -type f | sed 's|^\./||' | grep "^$prefix" | sort | paste -s) || true
+  keys=$(find . -type f | sed 's|^\./||' | { grep "^$prefix" || [ $? = 1 ]; } | sort | paste -s -)  # 1: none
   echo "${keys:-None}"
 fi
 '''
