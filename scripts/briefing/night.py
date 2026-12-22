@@ -10,8 +10,8 @@ Each stage stops the night early when it leaves nothing for the next: no pick th
 no item written, no item left after checking. The last briefing then stays. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit. A
-night run again (the same run version) shares the record, so it cannot spend the cap twice, and it reuses what it
-already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
+night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
+and it reuses what it already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
 
 Topic and region of each item come from the news labels' plain rules (scripts/sources/news_labels.py) applied to what
 the item rests on, never from a model: the topics of all its documents and figures, and the region they share, or
@@ -169,7 +169,7 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
     saved and raised as BriefingFailed. A question whose research failed is a problem of the night, not its end.
     `index` is the one research answers from and `withheld()` the publishers it may not read now, both named in what
     a reuse compares; `spend` is the night's record (money.py), opened here when not given."""
-    spend = spend or money.NightSpend(store, listing["version"])
+    spend = spend or money.NightSpend(store, listing["day"])
     record = {"format": FORMAT, "version": listing["version"], "day": day.isoformat(), "cutoff": listing["cutoff"],
               "publishing": listing["publishing"], "model": models.name,
               "prompts": {"picking": picking.PROMPT_VERSION, "writing": writing.PROMPT_VERSION,
@@ -272,7 +272,7 @@ def night_from_store(make_models, *, store, version, archive, index, day, withhe
     it, and the draft. Reading the list back from the store means what was given to the picking call is exactly what
     the night saved."""
     listing = json.loads((Path(store) / NIGHTS / f"{version}.json").read_text(encoding="utf-8"))
-    spend = money.NightSpend(store, version)
+    spend = money.NightSpend(store, listing["day"])  # by date, so every run of the night shares it
     return make_briefing(listing, archive=archive, store=store, models=make_models(index, withheld, spend), day=day,
                          index=index, spend=spend, withheld=withheld)
 

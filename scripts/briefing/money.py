@@ -1,7 +1,9 @@
 """The briefing's own spend cap: $0.10 a night, apart from ingestion's daily cap and the explanations' cap per edition.
 
-A night is one run version: a night run again after a kill or a failure shares its record
-(data/briefings/spend/<run version>.json) and so cannot spend the cap twice.
+A night is one date, the day its list was made for: every run of that night shares its record
+(data/briefings/spend/<day>.json), however many times it is run again after a kill, a failure or a failed switch,
+and so cannot spend the cap twice. Each nightly run has a fresh version (scripts/daily/run.py: new_version), so the
+date is what joins them, as with ingestion's daily cap.
 
 Each paid step (the picking call, one question's research, the writing call, each check or repair call) is planned at the most it can cost and
 written to the record, fsynced, before it starts; once it ends its cost replaces that most. A step that never ended (a
@@ -74,9 +76,10 @@ def key(*inputs):
 class NightSpend:
     """What one night's briefing has spent, by step, against the cap."""
 
-    def __init__(self, store, version):
-        self.path = Path(store) / SPEND / f"{version}.json"
-        self.version, self.steps, self.unreadable = version, [], None
+    def __init__(self, store, night):
+        """`night` is the night's date as its list gives it (listing["day"]), not the run's version."""
+        self.path = Path(store) / SPEND / f"{night}.json"
+        self.night, self.steps, self.unreadable = night, [], None
         self.current, self.lock = None, Lock()
         if not self.path.exists():
             return
@@ -182,7 +185,7 @@ class NightSpend:
         partial.replace(self.path)
 
     def record(self):
-        return {"format": FORMAT, "version": self.version, "cap": CAP, "shares": dict(SHARES),
+        return {"format": FORMAT, "night": self.night, "cap": CAP, "shares": dict(SHARES),
                 "dollars": round(self.spent(), 9), "steps": self.steps}
 
     def summary(self):
@@ -191,7 +194,7 @@ class NightSpend:
             return {"cap": CAP, "dollars": None, "unreadable": self.unreadable}
         return {"cap": CAP, "dollars": round(self.spent(), 6),
                 "by_stage": {stage: round(self.spent(stage), 6) for stage in SHARES},
-                "record": f"{SPEND}/{self.version}.json"}
+                "record": f"{SPEND}/{self.night}.json"}
 
     def paid_call(self, stage, call, *, model, max_output_tokens, inputs=(), usable):
         """`call(instructions, text)` made a paid step of `stage`: reused when the same instructions and text were

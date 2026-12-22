@@ -8,6 +8,7 @@ the fakes report a cost, so their steps cost what they planned, the most.
 
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import replace
+from datetime import date
 import inspect
 import json
 import os
@@ -83,20 +84,20 @@ class MoneyTest(unittest.TestCase):
         self.listed = listed or listing()
         self.pick, self.write, self.researcher = pick, write, researcher
         self.check, self.repair = check or Checker(), fix or Model()
-        self.spend = money.NightSpend(self.store, self.listed["version"])
+        self.spend = money.NightSpend(self.store, self.listed["day"])
         researcher.spend = researcher.spend or self.spend
         models = night.Models("fake", pick, write, researcher, self.check, self.repair)
         return night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models, day=DAY,
                                    index=index or self.index, spend=self.spend, withheld=withheld)
 
     def record(self):
-        return json.loads((self.store / "spend" / f"{self.listed['version']}.json").read_text())
+        return json.loads((self.store / "spend" / f"{self.listed['day']}.json").read_text())
 
     def draft(self):
         return json.loads((self.store / "drafts" / f"{self.listed['version']}.json").read_text())
 
     def total(self):
-        return money.NightSpend(self.store, self.listed["version"]).spent()
+        return money.NightSpend(self.store, self.listed["day"]).spent()
 
     def normal(self, researcher=None, **kwargs):
         return self.run_night(Model(picks(["snapshot-41"])), Model(five_items(1)), researcher or Researcher(), **kwargs)
@@ -128,7 +129,7 @@ class MoneyTest(unittest.TestCase):
         self.assertTrue(all(step["most"] > 0 and step["cost"] == step["most"] for step in steps))  # nothing metered
         self.assertAlmostEqual(self.record()["dollars"], sum(step["most"] for step in steps))
         self.assertEqual(detail["spend"]["dollars"], round(self.total(), 6))
-        self.assertEqual(self.draft()["spend"]["record"], f"spend/{self.listed['version']}.json")
+        self.assertEqual(self.draft()["spend"]["record"], f"spend/{self.listed['day']}.json")
 
     def test_the_plan_for_a_question_counts_the_fifth_search(self):
         self.assertAlmostEqual(money.QUESTION_MOST, 0.019 * 5 / 4)
@@ -197,9 +198,9 @@ class MoneyTest(unittest.TestCase):
     # A night killed at each stage and run again
 
     def test_a_night_killed_at_each_stage_and_run_again_never_passes_the_cap(self):
-        for stage in ("picking", "research", "writing", "checking"):
+        for n, stage in enumerate(("picking", "research", "writing", "checking")):
             with self.subTest(stage):
-                listed = listing(version=f"daily-killed-in-{stage}")
+                listed = listing(version=f"daily-killed-in-{stage}", day=date(2026, 12, 1 + n))
                 pick = Killing(picks(["snapshot-41"])) if stage == "picking" else Model(picks(["snapshot-41"]))
                 write = Killing(five_items(1)) if stage == "writing" else Model(five_items(1))
                 check = Killing("{}") if stage == "checking" else None
@@ -220,7 +221,7 @@ class MoneyTest(unittest.TestCase):
                 self.assertLessEqual(self.total(), money.CAP)
 
     def test_a_night_killed_in_research_again_and_again_skips_the_question_once_it_cannot_fit(self):
-        listed = listing(version="daily-killed-often")
+        listed = listing(version="daily-killed-often", day=date(2026, 12, 5))
         totals = []
         for _ in range(5):
             try:
@@ -237,7 +238,7 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual(totals[-1], totals[-2])  # nothing more is spent once nothing fits
 
     def test_a_night_killed_in_its_own_process_is_counted_when_run_again(self):
-        listed = listing(version="daily-killed-process")
+        listed = listing(version="daily-killed-process", day=date(2026, 12, 6))
         nightly.save(self.store, listed)
         self.listed = listed
         options = {"make_models": killing_models, "store": self.store, "archive": self.archive, "index": self.index,
@@ -284,9 +285,9 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual(len(self.researcher.asked), 1)
 
     def test_an_answer_that_cannot_be_read_is_paid_for_but_not_reused(self):
-        for stage in ("picking", "writing"):
+        for n, stage in enumerate(("picking", "writing")):
             with self.subTest(stage):
-                listed = listing(version=f"daily-unreadable-{stage}")
+                listed = listing(version=f"daily-unreadable-{stage}", day=date(2026, 12, 7 + n))
                 bad = Model("Sorry, I cannot help with that.")
                 with self.assertRaises(night.BriefingFailed):
                     self.run_night(bad if stage == "picking" else Model(picks(["snapshot-41"])),
@@ -301,7 +302,7 @@ class MoneyTest(unittest.TestCase):
     # An unreadable record, the other caps and the cap itself
 
     def test_an_unreadable_record_counts_as_the_whole_cap_and_is_kept(self):
-        path = self.store / "spend" / "daily-20261214T033000Z.json"
+        path = self.store / "spend" / f"{DAY}.json"
         path.parent.mkdir(parents=True)
         path.write_text('{"steps": [{"stage": "picking", "most"')  # cut short by a kill
         detail = self.normal()
@@ -314,14 +315,14 @@ class MoneyTest(unittest.TestCase):
     def test_the_night_writes_only_its_own_record_and_no_other_cap(self):
         self.normal()
         root = self.archive.parent
-        self.assertEqual(sorted(p.name for p in (self.store / "spend").iterdir()), [f"{self.listed['version']}.json"])
+        self.assertEqual(sorted(p.name for p in (self.store / "spend").iterdir()), [f"{self.listed['day']}.json"])
         self.assertEqual([p for p in root.rglob("*") if p.suffix == ".jsonl" or "spend" in p.name and p != self.store / "spend"],
                          [])
         self.assertFalse((root / "daily-runs").exists() or (root / "explanation-spend").exists())
 
     def test_the_cap_cannot_be_raised_by_a_setting_an_argument_or_a_record(self):
         self.assertEqual(money.CAP, 0.10)
-        self.assertEqual(list(inspect.signature(money.NightSpend).parameters), ["store", "version"])
+        self.assertEqual(list(inspect.signature(money.NightSpend).parameters), ["store", "night"])
         self.assertNotIn("cap", inspect.signature(night.make_briefing).parameters)
         source = Path(money.__file__).read_text()
         self.assertNotIn("os.environ", source)
@@ -336,11 +337,11 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual(self.record()["cap"], 0.10)
         self.assertLessEqual(self.total(), money.CAP)
 
-    def prefill(self, steps, cap=money.CAP, version="daily-20261214T033000Z"):
+    def prefill(self, steps, cap=money.CAP, night=DAY.isoformat()):
         """A record an earlier run of the night left."""
-        path = self.store / "spend" / f"{version}.json"
+        path = self.store / "spend" / f"{night}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"format": money.FORMAT, "version": version, "cap": cap, "steps": steps}))
+        path.write_text(json.dumps({"format": money.FORMAT, "night": night, "cap": cap, "steps": steps}))
 
 
 def killing_models(index, withheld, spend):

@@ -6,6 +6,7 @@ a sentence holding a chosen word. So these tests show only that code obeys the v
 itself; whether a real model's verdicts are right is measured in the paid test on past days.
 """
 
+from datetime import date
 import json
 import unittest
 
@@ -22,10 +23,10 @@ class CheckingTest(unittest.TestCase):
     setUp = MoneyTest.setUp
     run_night, draft, record, prefill = MoneyTest.run_night, MoneyTest.draft, MoneyTest.record, MoneyTest.prefill
 
-    def night_of(self, statement, written, check=None, fix=None, version="daily-20261214T033000Z"):
+    def night_of(self, statement, written, check=None, fix=None, version="daily-20261214T033000Z", day=DAY):
         """A night with one pick whose one claim states `statement`, written as `written`."""
         return self.run_night(Model(picks(["snapshot-41"])), Model(one_item(*written)), Researcher(statement=statement),
-                              listed=listing(version=version), check=check, fix=fix)
+                              listed=listing(version=version, day=day), check=check, fix=fix)
 
     def checked(self):
         [item] = self.draft()["checking"]["items"]
@@ -58,11 +59,11 @@ class CheckingTest(unittest.TestCase):
             "forecast as fact": ("EIA expects prices to fall by 5% in 2027.", "Prices fell by 5% in 2027.",
                                  "Prices fell by 5% in 2027, EIA said.", "fell"),
         }
-        for name, (statement, written, repaired, word) in cases.items():
+        for n, (name, (statement, written, repaired, word)) in enumerate(cases.items()):
             with self.subTest(name):
                 check = Checker(**{word: f"the claims do not support it ({name})"})
                 detail = self.night_of(statement, [written], check=check, fix=Model(repair(repaired)),
-                                       version=f"daily-{name.replace(' ', '-')}")
+                                       version=f"daily-{name.replace(' ', '-')}", day=date(2026, 12, 1 + n))
                 self.assertEqual((detail["state"], detail["items"]), ("all_dropped", 0))
                 item = self.checked()
                 self.assertEqual([v["sentences"][0]["code"] for v in item["versions"]], [[], []])  # code passed both
@@ -132,7 +133,7 @@ class CheckingTest(unittest.TestCase):
 
     def test_without_a_checking_model_nothing_is_kept(self):
         self.listed = listing()
-        self.spend = money.NightSpend(self.store, self.listed["version"])
+        self.spend = money.NightSpend(self.store, self.listed["day"])
         models = night.Models("fake", Model(picks(["snapshot-41"])), Model(one_item("Storage fell by 80 Bcf.")),
                               Researcher(spend=self.spend))
         detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, models=models,
