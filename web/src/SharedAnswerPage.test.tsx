@@ -21,6 +21,7 @@ const shared = {
   }],
   gap: "No figure for March.",
   message: null,
+  answered_at: "2026-12-14T23:30:00+00:00",
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -36,6 +37,15 @@ test("shows the shared question and its answer with citations, read by its ID", 
   expect(fetch).toHaveBeenCalledWith("/api/answers/ask-1");
   // Only a read: no question is asked and no stream is opened.
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test.each([null, "2026-11-10"])("says when it was answered, whether its question had a cutoff or not (%s)", async (cutoff) => {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { ...shared, cutoff })));
+  render(<SharedAnswerPage id="ask-1" />);
+  const line = await screen.findByText(/^Answered on/);
+  expect(line).toHaveTextContent("Answered on 14 December 2026");
+  expect(line.querySelector("time")).toHaveAttribute("dateTime", shared.answered_at);
+  expect(screen.queryAllByText("Using documents up to 10 November 2026")).toHaveLength(cutoff ? 1 : 0);
 });
 
 const CHANGE = "Why did the January 2027 Henry Hub forecast change between the October and November 2026 outlooks?";
