@@ -379,6 +379,10 @@ class Steps:
                 details = {"kept_previous": forecasts.keep_previous(self.paths.bundle_root / "current", out)}
                 self.not_rebuilt = {"explorer", "forecast_changes"}
             shutil.rmtree(out.with_name(out.name + ".partial"), ignore_errors=True)
+            for section in forecasts.ECONOMY_PAGES:
+                if economy_problem := forecasts.build_economy(self, out, section):
+                    problem = "; ".join(filter(None, (problem, economy_problem)))
+                    self.not_rebuilt = self.not_rebuilt | {section}
             details["documents"] = documents.write_documents(
                 self.built(), out, self.today, self.registry, since=last_published(self.paths.records))
             if news_problem := self.write_news(out, details):

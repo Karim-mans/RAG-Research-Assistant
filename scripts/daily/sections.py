@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 
 from scripts.daily.news import UNLISTED
+from scripts.deploy.permitted import INFLATION, RATES
 from scripts.deploy.publish import DATES, NEWS, STATUS
 from scripts.forecasts.file_format import dump
 
@@ -56,28 +57,40 @@ def _news(folder):
     return _read(folder / NEWS).get("new") or None
 
 
+def _economy(name):
+    """An Economy page's whole file."""
+    return lambda folder: _read(folder / name) or None
+
+
+WITHOUT_DOCUMENTS = frozenset({"eia_api", "hmt_forecasts"})  # sources that save figures, not documents
+
+
 @dataclass(frozen=True)
 class Section:
     # What the section shows, to compare with what was served before; None when it has nothing.
     content: Callable
     # The daily sources behind it, given every source of the run.
     sources: Callable
-    # Where files from before there were change dates say when they were made: (file, field); None for a section kept
-    # outside the bundles.
-    built_field: tuple[str, str] | None
+    # Where files from before there were change dates say when they were made: (file, field). None for a newer section.
+    built_field: tuple[str, str] | None = None
+    # Kept outside the bundles, so no bundle dates it and it is published by its own step, whatever the switch does.
+    outside_bundles: bool = False
 
 
 SECTIONS = {
     "explorer": Section(_explorer, lambda names: names & {"eia_steo", "eia_api"}, ("index.json", "built_at")),
     "forecast_changes": Section(_forecast_changes, lambda names: names & {"eia_steo"}, ("cards.json", "built_at")),
-    # Every source saves documents but EIA's data API, which gives the Explorer its latest observations.
-    "new_documents": Section(_new_documents, lambda names: names - {"eia_api"}, ("documents.json", "collected_on")),
+    # Every source saves documents but EIA's data API, which gives the Explorer its latest observations, and the
+    # Treasury's collected forecasts.
+    "new_documents": Section(_new_documents, lambda names: names - WITHOUT_DOCUMENTS, ("documents.json", "collected_on")),
     # Publishers with no dates of their own never reach the list, so they say nothing about it.
     "news": Section(_news, lambda names: names - UNLISTED, (NEWS, "built_at")),
+    "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo", "bea", "fed"}),
+    "rates": Section(_economy(RATES), lambda names: names & {"boe_database", "hmt_forecasts", "fed"}),
     # Published briefings live beside the bundles, so no bundle has them and no rollback moves them
     # (scripts/briefing/published.py): the run says whether tonight's was published, quiet or failed, and the page
     # shows the briefing's own day. Every source can bring something new to it.
-    "briefing": Section(lambda folder: None, set, None),
+    "briefing": Section(lambda folder: None, set, outside_bundles=True),
 }
 
 
@@ -86,8 +99,8 @@ def change_dates(folder):
     has no date there."""
     folder, saved = Path(folder), _read(Path(folder) / DATES).get("changed", {})
     return {name: saved.get(name) or (_read(folder / section.built_field[0]).get(section.built_field[1])
-                                      if section.content(folder) else None)
-            for name, section in SECTIONS.items() if section.built_field}
+                                      if section.built_field and section.content(folder) else None)
+            for name, section in SECTIONS.items() if not section.outside_bundles}
 
 
 def write_change_dates(staged, served, now):
@@ -131,7 +144,7 @@ def write_status(public, served, *, added, checked_at, published, changed=frozen
         collected = sources - failed
         sections[name] = {
             # A section kept outside the bundles was published by its own step, whatever became of the switch.
-            "state": "held" if name in held else _state((published or not section.built_field) and name not in not_rebuilt,
+            "state": "held" if name in held else _state((published or section.outside_bundles) and name not in not_rebuilt,
                                                         name in changed, collected, failed, last.get("state")),
             # A held section names the run that held it, so a page can say which night wrote nothing.
             "checked_at": checked_at if collected or name in held else last.get("checked_at"),

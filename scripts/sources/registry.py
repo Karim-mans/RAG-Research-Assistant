@@ -11,6 +11,11 @@ its bundle hold only those sources. The Sources page reads the same fields.
 
 `official` says whether the publisher is a public body (a government department, regulator, central bank, statistics
 office or parliament) and not an outlet or a research group. The news list holds official publishers only.
+
+`searched: false` marks a source whose saved files are figures for the pages only (BEA's PCE table, EIA's daily
+prices, the Treasury's averages): its snapshots are never exported as passages, so they are never embedded, never in
+either index and never seen by the Assistant. It is separate from `public_index`, which also decides whether a source
+may run on the server at all.
 """
 
 import json
@@ -51,6 +56,11 @@ def public_publishers(registry=REGISTRY):
 def official_publishers(registry=REGISTRY):
     """Publishers whose registry entry says "official": true. One that does not say is not taken for official."""
     return frozenset(entry["id"] for entry in sources(registry) if entry.get("official") is True)
+
+
+def unsearched_publishers(registry=REGISTRY):
+    """Publishers whose registry entry says "searched": false. One that does not say is searched."""
+    return frozenset(entry["id"] for entry in sources(registry) if entry.get("searched") is False)
 
 
 EIA_NAME = re.compile(r"\bEIA\b|Energy Information Administration")

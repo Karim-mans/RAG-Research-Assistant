@@ -20,7 +20,7 @@ from .storage import ROOT, SCHEMA_VERSION, prepare_database
 
 
 SOURCES = ("eia_news", "eia_steo", "ons", "boe", "boe_database", "fed", "ofgem", "bls", "clew", "commons_library",
-           "desnz", "eia_api", "eia_weekly")
+           "desnz", "eia_api", "eia_weekly", "hmt_forecasts", "bea")
 
 
 def report(source, run):
