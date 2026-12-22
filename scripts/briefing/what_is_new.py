@@ -56,9 +56,20 @@ def since_when(previous, nights):
     return nights[-1].ended if nights else None
 
 
+# A briefing that ended in one of these states made no briefing (scripts/briefing/night.py; "started" is a night killed
+# while drafting). Any other state made one, even when the step reports problems.
+NO_BRIEFING = {"failed", "capped", "started"}
+
+
 def briefing_failed(record):
-    """Whether a served night's briefing step ended with an error, after or before its list was saved."""
-    return any(step.get("step") == "briefing" and step.get("error") for step in record.get("steps", []))
+    """Whether a served night's briefing step failed without making a briefing: an error, and either no briefing state
+    (the list or the step itself failed) or a state that made none. A step partial for a failed question, a publish
+    problem or a skipped file still briefed its stories."""
+    for step in record.get("steps", []):
+        if step.get("step") == "briefing" and step.get("error"):
+            made = ((step.get("detail") or {}).get("briefing") or {}).get("state")
+            return made is None or made in NO_BRIEFING
+    return False
 
 
 def briefed_nights(records):
