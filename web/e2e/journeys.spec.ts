@@ -43,9 +43,10 @@ async function open(page: Page, request: APIRequestContext, state: State, series
   if (state.published) await site(request, "briefings/publishing/on");
   if (state.night) await site(request, `briefings/night/${state.night}`);
   if (state.seriesOff) await site(request, `series/off/${series}`);
-  await page.context().route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.request().resourceType() === "document"
-    ? route.fulfill({ contentType: "text/html", body: "<title>Outside</title><h1>Outside page</h1>" })
-    : route.abort());
+  await page.context().route(/^https?:\/\/(?!127\.0\.0\.1)/, async route => {
+    if (route.request().resourceType() === "document") await route.fulfill({ contentType: "text/html", body: "<title>Outside</title><h1>Outside page</h1>" });
+    else await route.abort();
+  });
   if (state.paused) {
     // As paused.spec.ts: the web server answers the API for it, and still hands out its own files.
     await page.route(/\/api\/(?!forecasts\/|status\.json|headlines\.json|news-attention\.json|briefings\/)/, route =>
