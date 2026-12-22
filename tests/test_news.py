@@ -177,6 +177,21 @@ class NewsTest(test_daily_run.DailyRunTest):
         self.night(16)
         self.assertEqual(self.listed(), [])
 
+    def test_a_file_downloaded_on_a_failed_night_is_news_when_read_even_after_a_night_that_left_its_source_out(self):
+        self.night(13)
+        self.collectors.fail = "eia_steo"
+        self.assertEqual(self.night(14)["status"], "partial")  # downloaded at 03:30, not readable yet
+        self.collectors.fail = None
+        ordinary = self.steps
+        self.steps = lambda *args, **options: without(ordinary(*args, **options), "eia_steo")
+        self.night(15)  # the source is left out, so its file is still not prepared
+        self.steps = ordinary
+        self.archived(source_file("eia_steo", "dec26.pdf", "a", date(2026, 12, 13), "Prices rise."), 14, hour=3)
+        self.night(16)
+        self.assertEqual(self.listed(), [("Short-Term Energy Outlook, December 2026", "2026-12-13", "new")])
+        self.night(17)
+        self.assertEqual(self.listed(), [])
+
     def test_a_backfill_of_a_source_that_later_nights_left_out_is_not_news(self):
         self.night(9)
         ordinary = self.steps

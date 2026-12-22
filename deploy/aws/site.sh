@@ -22,6 +22,10 @@
 #   deploy/aws/site.sh explanations-on let the nightly run prepare the Latest changes cards' explanations (paid, at
 #                                      most $0.25 per outlook edition); off until this is run
 #   deploy/aws/site.sh explanations-off stop preparing them; the rest of the nightly run is unchanged
+#   deploy/aws/site.sh news-on         let the nightly run read GDELT's daily files for the weekly news history (free,
+#                                      at most 10 files a night), and show the Oil and Gas pages' news meter from it at
+#                                      once; off until this is run
+#   deploy/aws/site.sh news-off        stop reading them and take the meter down at once; the history file stays
 #   deploy/aws/site.sh headlines on|off|status [ID...]
 #                                      have the next nightly run read another outlet's headlines for the topic pages, take
 #                                      them down at once, or list the outlets with their IDs. None is on to begin with
@@ -206,6 +210,10 @@ push_image() {  # push_image REPOSITORY_OUTPUT DOCKERFILE TAG PLATFORM, unless t
 # tests) leaves the site as it is.
 SITE_FILES=(api scripts web deploy sources.json pyproject.toml uv.lock
             evals/__init__.py evals/answer_quality/__init__.py evals/answer_quality/files.py)
+# The page's own tests, which are in web/ but never in the built page. Only a deploy whose every change is among these
+# is skipped; anything not named here (the fixtures, the build's settings) still deploys.
+PAGE_TESTS=(':(exclude,glob)web/src/**/*.test.ts' ':(exclude,glob)web/src/**/*.test.tsx'
+            ':(exclude)web/src/test-setup.ts' ':(exclude)web/e2e' ':(exclude)web/playwright.config.ts')
 
 images() {
   local tag platform
@@ -269,7 +277,7 @@ deploy() {
   local running
   running=$(get_parameter image-tag)
   if [ -n "$running" ] && git cat-file -e "$running^{commit}" 2>/dev/null; then
-    if git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}"; then
+    if git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}" "${PAGE_TESTS[@]}"; then
       echo "Nothing the site runs has changed since $running; not deploying."
       return
     fi
@@ -402,12 +410,20 @@ daily_on() {
 }
 
 daily_off() {
-  on_server "Switch off the nightly run" "systemctl disable --now daily-run.timer"
+  on_server "Switch off the nightly run" "systemctl disable --now daily-run.timer && rm -f /data/daily-run-ended"
 }
 
 explanations() {  # explanations on|off: read by the next nightly run (deploy/aws/server/daily.sh)
   printf %s "$1" | put_parameter daily-explanations String
   echo "Prepared explanations are $1 from the next nightly run."
+}
+
+news_attention() {  # news_attention on|off: read by the next nightly run (deploy/aws/server/daily.sh)
+  printf %s "$1" | put_parameter daily-news-attention String
+  echo "The weekly news history is $1 from the next nightly run."
+  # The meter's copy of the setting, which every publish reads (scripts/news_attention/meter.py). Should this fail, the
+  # next nightly run writes it from the parameter.
+  on_server "News meter $1" "bash /opt/rag/server/series.sh news-meter $1"
 }
 
 series() {  # series off|on|status [ID...]: see deploy/aws/server/series.sh
@@ -454,5 +470,7 @@ case "${1:-}" in
   news-trial-off) load_outputs; news_trial_off ;;
   explanations-on) load_outputs; explanations on ;;
   explanations-off) load_outputs; explanations off ;;
+  news-on) load_outputs; news_attention on ;;
+  news-off) load_outputs; news_attention off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;
 esac

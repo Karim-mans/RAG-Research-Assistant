@@ -18,6 +18,7 @@ Format name: `steo-forecast-files/1`, in the `format` field of the index and the
 - Values read from a cell are written exactly as read. Calculated numbers (changes, errors, yearly figures, accuracy) keep ten significant digits.
 - **Value references.** A value is found by an edition and a target period: `editions[edition].values[period]`, which holds its `cell`; the edition entry holds the workbook's file name, sheet and EIA link. Outcomes, changes, errors and yearly figures point at values this way instead of copying cells, and accuracy bands point at errors by `[edition, period]`. The check refuses any reference that does not resolve, and any calculated number that disagrees with the values it names.
 - A value is **history** in an edition when its period is on or before the edition's `history_through`, otherwise **forecast**.
+- A forecast of a month before the edition's own is EIA's **estimate** of it. The workbook's `Dates` sheet gives one last historical month for every series, but the electricity and storage figures come out later than prices, and EIA fills the gap itself. So for those four series the newest two months the sheet calls historical are recorded as forecasts (`estimated_months` in `scripts/forecasts/series.py`, which says what that rests on), and `history_through` is two months earlier than the sheet's. An estimate is never an outcome and is not scored as a forecast. Its changes are revisions until an edition records the real figure, which is a realisation. The pages mark it as an estimate (`kind` in `web/src/chart/model.ts`).
 
 ## index.json
 
@@ -47,7 +48,7 @@ Every accuracy figure must be shown with its forecast count, distinct target mon
 
 ## Daily and weekly values (`RNGWHHD.json`, `RBRTE.json`, `RWTC.json`, `NW2_EPG0_SWO_R48_BCF.json`)
 
-The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files are unchanged by these and never name them, so one can be taken off the site alone. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
+The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files never name them, so one can be taken off the site alone. A value reaches an Explorer file only as one of its `latest_observations`, for a month after the series' last outcome (for storage that includes the months EIA has only estimated), and publishing leaves those out too when the daily or weekly series is off. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
 
 | Field | Meaning |
 |---|---|
@@ -245,12 +246,15 @@ publisher's own opening words, up to 500 characters. EIA's articles also have su
 the rules do not use them.
 
 - **Topics** come from the title, and from the opening words only when the title names none. Every edition of the
-  Short-Term Energy Outlook has all four, and the price cap has gas and electricity.
+  Short-Term Energy Outlook has all four, and the price cap has gas and electricity. An item about wind, sun, water or another renewable source is renewables, and also electricity only when it names electricity in its own right: nuclear power, coal-, gas- or oil-fired power, the grid or transmission lines:
+  "Solar generation passed coal" is renewables only, "Nuclear and hydropower output rose" both. Nuclear and coal- or
+  gas-fired power are electricity, Great British Energy is renewables (its nuclear arm electricity), and nuclear fusion and electric or hybrid cars are no topic.
 - **Region** is that of the place named first, in the title or else in the opening words; another country, several or the world
   is `global`. Between the US and the UK the publisher's own country wins. With no place named it is the publisher's own country.
 
-**They are off.** `SHOW_LABELS` in that module stays `False` until the rules have passed a check against 50 items labelled by hand
-([how](evaluation.md#check-the-news-labels)). While it is off, `news.json` and every page are as described above. Once on, from the next
+**They are off.** `SHOW_LABELS` in that module stays `False` until the rules have passed a check against items labelled by hand
+([how](evaluation.md#check-the-news-labels)): the first 50 passed on oil, gas and region, and the rules for electricity and
+renewables were corrected and wait for a recheck of 20. While it is off, `news.json` and every page are as described above. Once on, from the next
 nightly run:
 
 - the file has `"labels": true`, and every item has `topics` and `region`. The format stays `news/1`, and the pages still read a

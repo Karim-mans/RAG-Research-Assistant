@@ -4,10 +4,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 const FILES = "/api/forecasts/";
-// Beside the publications, so in none of them: how the last nightly run went for each section (SectionDate.tsx), and
-// other outlets' headlines (topic/Headlines.tsx).
+// Beside the publications, so in none of them: how the last nightly run went for each section (SectionDate.tsx), other
+// outlets' headlines (topic/Headlines.tsx) and the news meter (topic/NewsMeter.tsx).
 const STATUS = "/api/status.json";
 const HEADLINES = "/api/headlines.json";
+const METER = "/api/news-attention.json";
 
 /** Reads one data file by name. */
 export type Load = (name: string) => Promise<unknown>;
@@ -15,7 +16,7 @@ export type Load = (name: string) => Promise<unknown>;
 /** Thrown when the publication holds no such file: an older bundle lacks some. */
 export class NotPublished extends Error {}
 
-type Publication = { load: Load; status: Load; headlines: Load; has: (name: string) => Promise<boolean> };
+type Publication = { load: Load; status: Load; headlines: Load; meter: Load; has: (name: string) => Promise<boolean> };
 
 let current = publication();
 const pages = new Set<() => void>();
@@ -27,17 +28,18 @@ export function openPublication() {
 }
 
 // The files beside the publications are read again when the tab comes back into view, keeping the version: a page left
-// open overnight then tells of the night's run and drops an outlet switched off since, and a file that could not be read
+// open overnight then tells of the night's run and drops an outlet or a meter switched off since, and a file that could not be read
 // is tried again. Not within a minute, so switching between tabs does not read them each time.
 const FRESH_MS = 60 * 1000;
 const lastRead: Record<string, { at: number; failed: boolean }> = {};
 const isStale = (path: string) => path in lastRead && (lastRead[path].failed || Date.now() - lastRead[path].at > FRESH_MS);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible" || ![STATUS, HEADLINES].some(isStale)) return;
+  if (document.visibilityState !== "visible" || ![STATUS, HEADLINES, METER].some(isStale)) return;
   current = {
     ...current,
     status: isStale(STATUS) ? beside(STATUS) : current.status,
     headlines: isStale(HEADLINES) ? beside(HEADLINES) : current.headlines,
+    meter: isStale(METER) ? beside(METER) : current.meter,
   };
   pages.forEach(changed => changed());
 });
@@ -104,6 +106,7 @@ function publication(): Publication {
     },
     status: beside(STATUS),
     headlines: beside(HEADLINES),
+    meter: beside(METER),
     has: async name => (await read(name, { method: "HEAD" }))?.ok ?? false,
   };
   return self;

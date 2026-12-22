@@ -32,7 +32,9 @@ export function HowItWorksPage() {
           <h2>Where the numbers come from</h2>
           <DataFlow />
           <p>Each month the US Energy Information Administration (EIA) publishes its Short-Term Energy Outlook.
-            The archive keeps each edition, including the point where history ends and forecasts begin.</p>
+            The archive keeps each edition, including the point where history ends and forecasts begin.
+            For electricity and storage, the last months before an edition are often EIA’s own estimates. They are marked as
+            such, and never count as what happened.</p>
           <p>Python reads seven series from the spreadsheets and prepares the chart files in advance.
             It calculates changes and forecast errors without AI. Each value keeps its workbook, sheet and cell.</p>
           <a href="/sources">Sources</a>

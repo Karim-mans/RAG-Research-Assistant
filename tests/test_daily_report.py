@@ -200,11 +200,12 @@ class KilledRunTest(unittest.TestCase):
         left = json.loads(saved.read_text())
         self.assertEqual(left["status"], "interrupted")
         self.assertEqual([(entry["step"], entry["outcome"]) for entry in left["steps"]],
-                         [("backup", "ok"), ("collect", "ok"), ("headlines", "ok"), ("summarize", "interrupted")])
-        for entry in left["steps"][:3]:
+                         [("backup", "ok"), ("collect", "ok"), ("headlines", "ok"), ("news_attention", "ok"),
+                          ("summarize", "interrupted")])
+        for entry in left["steps"][:4]:
             self.assertGreater(entry["peak_memory_bytes"], 0)
             self.assertIn("seconds", entry)
-        self.assertNotIn("seconds", left["steps"][3])
+        self.assertNotIn("seconds", left["steps"][4])
         # And the dashboard has the run, as one that stopped at the step it was killed in.
         [row] = report.IngestionRuns(store).runs()
         self.assertEqual((row["status"], row["step"], row["ended_at"]), ("interrupted", "summarize", None))
