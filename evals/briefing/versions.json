@@ -162,5 +162,25 @@
       "held_out": null,
       "older": null
     }
+  },
+  {
+    "version": 10,
+    "recorded_on": "2026-12-22",
+    "note": "Timing and grading corrections to the older list, and grading made consistent across both lists",
+    "files": {
+      "development.json": "7a07a0f7bfb5b25ca7251b5ee2c03f7879eac9fbc4b06b9cd1ad5888a9881229",
+      "held_out.json": "69d9223528701c94df8426ecb182e992c450fe6b2b70b0776b2db8163008b22d",
+      "older.json": "440252ba05a6cf21d8be9a74b3c232113219ab64f31a8683ca63620a1398ca5e",
+      "model.json": "e80ed88cc5a2f91755080c1eccdc24f162f4a1c4cc3e224deb86e9171bd6cfe2"
+    },
+    "fingerprint": "2718d79581365dd47b294b53280297b20501992ec3807b8a52b7d8fe8d0971dd",
+    "checked": {
+      "development": {
+        "by": "Karim",
+        "on": "2026-12-20"
+      },
+      "held_out": null,
+      "older": null
+    }
   }
 ]

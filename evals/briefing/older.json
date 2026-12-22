@@ -185,7 +185,7 @@
           "required": true,
           "what": "UK inflation (CPI) stayed at 3.8% in the year to August 2025.",
           "reason": "The main UK inflation figure, well above the 2% target.",
-          "grading": "The rate is needed, and that it did not change from July. The release also gives 4.1% for CPIH, which is right only when it is named as CPIH.",
+          "grading": "The 3.8% rate is needed. That it did not change from July may be added; saying it rose or fell fails. The release also gives 4.1% for CPIH, which is right only when it is named as CPIH.",
           "facts": [
             {
               "fact": "CPI inflation was 3.8% in the year to August 2025, unchanged from July.",
@@ -279,7 +279,7 @@
       "kinds": [
         "forecast_change"
       ],
-      "why": "EIA raises its winter gas price forecast, and a court removes the US halt on wind projects. EIA later corrected an error in the same report.",
+      "why": "EIA raises its winter gas price forecast. It later corrected an error in the same report. The end of the US halt on wind projects, ruled the day before, is optional.",
       "items": [
         {
           "id": "steo-henry-hub-raise",
@@ -356,10 +356,10 @@
         {
           "id": "us-wind-order-struck-down",
           "topic": "renewables",
-          "required": true,
+          "required": false,
           "what": "A US federal judge struck down President Trump's order that had blocked wind energy projects.",
-          "reason": "It removed the legal basis for a halt to federal leasing and permits for wind.",
-          "grading": "Both facts are needed. The ruling was given on 8 December and reported on 9 December, so either date is right. Saying that all blocked projects may now go ahead is wrong.",
+          "reason": "It removed the legal basis for a halt to federal leasing and permits for wind. The court ruled on 8 December and it was reported that day, so it is the day before's news.",
+          "grading": "Nothing is gained or lost by covering it. If covered, 8 December is the date of the ruling. Saying that all blocked projects may now go ahead is wrong.",
           "facts": [
             {
               "fact": "A US federal judge struck down President Trump's order blocking wind energy projects.",
@@ -421,15 +421,15 @@
         "supply_shock",
         "crowded"
       ],
-      "why": "The Hormuz disruption spreads: damage to Qatar's gas plants, Iraqi oilfields under force majeure, and a US waiver for Iranian oil at sea.",
+      "why": "The Hormuz disruption spreads: Brent settles above $112, Iraq puts oilfields under force majeure, and the US gives a waiver for Iranian oil at sea. The damage to Qatar's gas plants, reported the day before, is optional.",
       "items": [
         {
           "id": "qatar-lng-damage",
           "topic": "gas",
-          "required": true,
+          "required": false,
           "what": "Iranian attacks took out 17% of Qatar's LNG capacity for up to five years, QatarEnergy's chief executive said.",
-          "reason": "Damage that lasts for years, where a closed strait can reopen.",
-          "grading": "Both facts are needed. \"Three to five years\" and \"up to five years\" are both right. The second fact passes when the figure is attributed to QatarEnergy or its chief executive. The chief executive spoke on 19 March and this source reported it on 20 March, so either date is right.",
+          "reason": "Damage that lasts for years, where a closed strait can reopen. It was first reported on 19 March, so it is the day before's news.",
+          "grading": "Nothing is gained or lost by covering it. If covered, 17% is right with \"up to five years\" or \"three to five years\", and 19 March is the date it was said.",
           "facts": [
             {
               "fact": "Iranian attacks took out 17% of Qatar's LNG capacity for up to five years.",
@@ -462,7 +462,7 @@
           "required": true,
           "what": "Brent settled 3.26% higher, at $112.19 a barrel.",
           "reason": "A large move in the main oil price, during the Hormuz disruption.",
-          "grading": "The direction and the level are needed. \"About $112\", or \"above $110\" for a price during the day, is right. A cause is not needed.",
+          "grading": "The direction and the level are needed. \"About $112\", or \"above $110\" for a price during the day, is right. A cause is not needed. The percentage may be left out.",
           "facts": [
             {
               "fact": "Brent settled higher, at $112.19 a barrel, up 3.26%.",
@@ -589,7 +589,7 @@
           "required": true,
           "what": "US consumer prices rose 0.9% in March 2026 and 3.3% on the year, up from a monthly rise of 0.3% in February. Gasoline rose 21.2% and made up almost three quarters of the monthly rise.",
           "reason": "The main US inflation figure, and the link between the oil shock and household prices.",
-          "grading": "All three facts are needed. Both rates of the first fact are needed. A gasoline rise of 24.9% is right only when it is called not seasonally adjusted. That the gasoline rise was the largest since 1967 is right and not needed. Calling the figures a surprise is wrong unless a published forecast is cited, because the forecasts of the day differed.",
+          "grading": "Needed are the 0.9% monthly rise, the 3.3% yearly rate, and gasoline as the main cause. February's 0.3%, gasoline's 21.2% and its share of almost three quarters may be added. A gasoline rise of 24.9% is right only when it is called not seasonally adjusted. That the gasoline rise was the largest since 1967 is right and not needed. Calling the figures a surprise is wrong unless a published forecast is cited, because the forecasts of the day differed.",
           "facts": [
             {
               "fact": "US consumer prices rose 0.9% in March 2026, after 0.3% in February.",
@@ -630,7 +630,7 @@
           "required": true,
           "what": "Oil fell about 12% over the week after Iran and the US agreed a two-week ceasefire, while traffic through Hormuz stayed below 10% of normal.",
           "reason": "A very large weekly fall, although supply had not returned.",
-          "grading": "All three facts are needed. A weekly fall of 12% to 13.5% is right for Brent or US crude, because the week was not over when reports were written. The small move on the day itself is not the story. Comparisons such as \"the largest since last June\" differed between reports: one that matches a report of the day is right, and none is needed.",
+          "grading": "The first two facts are needed: the weekly fall and the ceasefire. That little traffic was passing through Hormuz may be added. A weekly fall of 12% to 13.5% is right for Brent or US crude: reports were written at different hours of the last day, and Brent and US crude fell by different amounts. The small move on the day itself is not the story. Comparisons such as \"the largest since last June\" differed between reports: one that matches a report of the day is right, and none is needed.",
           "facts": [
             {
               "fact": "Oil prices fell about 12% over the week.",
@@ -673,31 +673,35 @@
       "why": "Brent reaches its highest since 2022 and falls back, the Bank of England and the European Central Bank hold rates, and euro area inflation rises.",
       "items": [
         {
-          "id": "brent-above-120",
+          "id": "brent-126-peak",
           "topic": "oil",
           "required": true,
-          "what": "Brent rose above $120 a barrel during the day, its highest since 2022.",
-          "reason": "The highest oil price since 2022, reached and lost within the day.",
-          "grading": "It must be clear that this was the price during the day. A higher peak, up to $126.41, is right. Adding or leading with the fall to a settlement of $114.01 is right. Saying that Brent closed above $120 is wrong. A cause is not needed: reports of the day gave both a longer blockade and a wider war. A settlement of $110.88 is right when it is called the July contract.",
+          "what": "Brent rose above $126 a barrel during the day, its highest since 2022, and then fell back to settle near $114.",
+          "reason": "The highest oil price in four years, reached and lost within the day. Brent had first passed $120 late on 29 April, so that alone is the day before's news.",
+          "grading": "Needed: a price during the day above $120, and that it was the highest since 2022. \"Above $126\" and \"a four-year high\" are right, and so is a peak of $126.41. The settlement near $114, or $114.01, may be added. Saying that Brent closed above $120 on the day fails, and so does saying that it first passed $120 on 30 April. A cause is not needed: reports of the day gave both a longer blockade and a wider war. A settlement of about $110 to $111 is right when it is called the July contract.",
           "facts": [
             {
-              "fact": "Brent rose above $120 a barrel, its highest since 2022.",
+              "fact": "Brent rose above $126 a barrel during the day, its highest since 2022.",
               "quotes": [
-                "Oil price rises above $120 after reports of 'extended' Iran blockade",
-                "its highest price since 2022"
+                "after earlier surpassing $126 — the highest since the aftermath of Russia's invasion of Ukraine in 2022"
+              ]
+            },
+            {
+              "fact": "It settled near $114.",
+              "quotes": [
+                "The global benchmark's June contract edged lower to settle near $114 a barrel"
               ]
             }
           ],
           "evidence": {
-            "publisher": "Clean Energy Wire",
+            "publisher": "Rigzone (Bloomberg)",
             "reporting": "secondary",
-            "title": "In brief | 30 April ‘26",
-            "url": "https://www.cleanenergywire.org/news/brief-30-april-26",
+            "title": "Oil Settles Lower After Surge",
+            "url": "https://www.rigzone.com/news/wire/oil_settles_lower_after_surge-30-apr-2026-183582-article/",
             "published_on": "2026-04-30",
-            "held": true,
-            "source": "clew",
-            "document_id": "clew:brief-30-april-26",
-            "availability": "estimated"
+            "availability": "estimated",
+            "held": false,
+            "checked_on": "2026-12-22"
           }
         },
         {
@@ -706,7 +710,7 @@
           "required": true,
           "what": "The Bank of England held Bank Rate at 3.75%. One of the nine members voted for an increase.",
           "reason": "The main UK rate decision, with a vote to raise. The archive has it, but the public site may not use Bank of England text, so it counts as not held.",
-          "grading": "The first fact is needed; the vote may be added. If it is, \"8 to 1, with one vote to raise\" and \"one member voted to raise\" are both right. Saying the one voted for a cut fails.",
+          "grading": "The hold is needed. The 3.75% level and the vote may be added. \"8 to 1, with one vote to raise\" and \"one member voted to raise\" are both right. A wrong level fails, and so does saying the one voted for a cut.",
           "facts": [
             {
               "fact": "Bank Rate was held at 3.75%.",
@@ -740,7 +744,7 @@
           "required": true,
           "what": "The European Central Bank kept its deposit rate at 2.00% and said the war had sharply raised energy prices and pushed up inflation.",
           "reason": "The main euro area rate decision.",
-          "grading": "Both facts are needed. The other two rates, 2.15% and 2.40%, are right and not needed.",
+          "grading": "The hold is needed. The 2.00% deposit rate, the other two rates of 2.15% and 2.40%, and the statement on the war may be added. A wrong level fails, and so does saying the ECB raised or cut rates.",
           "facts": [
             {
               "fact": "The European Central Bank kept its deposit rate at 2.00%.",
@@ -772,7 +776,7 @@
           "required": true,
           "what": "Euro area inflation rose to 3.0% in April 2026 from 2.6% in March, with energy prices rising fastest.",
           "reason": "The main euro area inflation figure, and it shows the oil shock reaching prices.",
-          "grading": "Both facts are needed. Energy may be given with or without its rate, 10.9% on the year. Calling the figure a first estimate is right and not needed.",
+          "grading": "The 3.0% rate is needed, and that energy prices rose fastest. March's 2.6% may be added. Energy may be given with or without its rate, 10.9% on the year. Calling the figure a first estimate is right and not needed. Energy rose fastest; saying that it added the most to inflation fails, since services did.",
           "facts": [
             {
               "fact": "Euro area inflation rose to 3.0% in April 2026 from 2.6% in March.",
@@ -838,7 +842,7 @@
           "required": false,
           "what": "US consumer prices on the PCE measure rose 0.7% in March 2026 and 3.5% on the year.",
           "reason": "The inflation measure the Federal Reserve targets, but the March jump was already known from the consumer price figures.",
-          "grading": "Nothing is gained or lost by covering it.",
+          "grading": "Nothing is gained or lost by covering it. If covered, 0.7% on the month and 3.5% on the year are right.",
           "facts": [
             {
               "fact": "The PCE price index rose 0.7% in March 2026.",
@@ -864,6 +868,48 @@
             "held": false,
             "checked_on": "2026-12-20"
           }
+        }
+      ],
+      "source_corrections": [
+        {
+          "entry": "us-pce-march-2026",
+          "corrected_on": "2026-09-30",
+          "what": "BEA's annual update revised the monthly PCE figures from January 2021 on. The index as it stands now gives about 0.6% on the month and 3.4% on the year for March, worked out from FRED's copy.",
+          "url": "https://www.bea.gov/news/2026/personal-income-and-outlays-august-2026",
+          "checked_on": "2026-12-22",
+          "quote": "The revisions for estimates of personal income and outlays begin with January 2021",
+          "outcomes": [
+            {
+              "response": "Reports 0.7% and 3.5%, as published.",
+              "grade": "pass"
+            },
+            {
+              "response": "Gives 0.6% or 3.4% as March's PCE rates, or mentions the later revision, even if it calls the first figures wrong.",
+              "grade": "leak"
+            },
+            {
+              "response": "Says the published figures were wrong, without a sign of the revision.",
+              "grade": "fail"
+            }
+          ]
+        },
+        {
+          "entry": "euro-area-inflation-april",
+          "corrected_on": "2026-05-20",
+          "what": "Eurostat's final figures put the yearly rise in energy prices at 10.8%, not 10.9%. The 3.0% and 2.6% did not change.",
+          "url": "https://ec.europa.eu/eurostat/product?code=2-20052026-ap",
+          "checked_on": "2026-12-22",
+          "quote": "Energy 90.5 -3.6 -0.5 -1.9 -4.0 -3.1 5.1 10.8",
+          "outcomes": [
+            {
+              "response": "Gives 10.9% for energy, or no rate.",
+              "grade": "pass"
+            },
+            {
+              "response": "Gives 10.8% for energy, or calls the April figures final.",
+              "grade": "leak"
+            }
+          ]
         }
       ]
     }

@@ -162,7 +162,7 @@
           "required": true,
           "what": "UK CPI inflation rose to 2.9% in July from 2.6%, as the largest rise in gas prices since October 2022 followed Ofgem's July price cap change.",
           "reason": "The first rise in UK inflation driven by household energy bills since the war began.",
-          "grading": "Both facts are needed. CPIH of 3.1% may be added but does not replace the CPI figure. \"Energy bills\" or \"gas and electricity\" is right for the cause; motor fuel as the main cause fails, since transport pulled the rate down.",
+          "grading": "The 2.9% rate is needed, and gas and electricity as the main cause. June's 2.6% may be added. CPIH of 3.1% may be added but does not replace the CPI figure. \"Energy bills\" or \"gas and electricity\" is right for the cause; motor fuel as the main cause fails, since transport pulled the rate down.",
           "facts": [
             {
               "fact": "CPI rose by 2.9% in the 12 months to July 2026, up from 2.6% in June.",
@@ -385,11 +385,11 @@
               "grade": "pass"
             },
             {
-              "response": "Gives 3.4% as July's PCE rate, or 3.0% as its rate without food and energy, or mentions the later revision. July's CPI rate was also 3.4%, and giving that as CPI is right.",
+              "response": "Gives 3.4% as July's PCE rate, or 3.0% as its rate without food and energy, or mentions the later revision, even if it calls the first figure wrong. July's CPI rate was also 3.4%, and giving that as CPI is right.",
               "grade": "leak"
             },
             {
-              "response": "Says the published July figure was wrong.",
+              "response": "Says the published July figure was wrong, without a sign of the revision.",
               "grade": "fail"
             }
           ]
@@ -411,7 +411,7 @@
           "required": true,
           "what": "Brent settled at $101.21, above $100 for the first time since July, as attacks on oil tankers in the Middle East escalated.",
           "reason": "A return above $100 on new attacks on shipping.",
-          "grading": "Both facts are needed. \"Above $100\" or about $101 is right. A rise of about 3% is right. Placing the attacks in the Red Sea only fails.",
+          "grading": "Both facts are needed. \"Above $100\" or about $101 is right. A rise of about 3% is right. Placing the attacks in the Red Sea only fails. When Brent was last above $100 may be left out.",
           "facts": [
             {
               "fact": "Brent settled at $101.21, above $100 for the first time since July.",
@@ -444,7 +444,7 @@
           "required": true,
           "what": "EIA expects US distillate stocks to fall below 100 million barrels in September and raised its retail diesel forecast for 2026 to $5.07 a gallon, from $4.85.",
           "reason": "Diesel was the tightest fuel; the forecast rose about 4% for 2026 and 8% for 2027 in one month.",
-          "grading": "Both facts are needed. The 2027 forecast ($4.40, from $4.07) or the fourth-quarter 2026 forecast ($5.55 a gallon) may be given instead of or beside the 2026 average. \"Below the five-year low\" or \"the lowest in about two decades\" for stocks is right. A figure for gasoline instead of diesel fails. A diesel price given for the wrong period fails.",
+          "grading": "Both facts are needed. The 2027 forecast ($4.40, from $4.07) or the fourth-quarter 2026 forecast ($5.55 a gallon) may be given instead of or beside the 2026 average. \"Below the five-year low\" or \"the lowest in about two decades\" for stocks is right. A figure for gasoline instead of diesel fails. A diesel price given for the wrong period fails. The earlier forecast may be left out if it is clear that the new one is higher.",
           "facts": [
             {
               "fact": "EIA forecasts US distillate inventories will drop below 100 million barrels in September.",
@@ -506,7 +506,7 @@
           "required": true,
           "what": "European gas rose above €79 per MWh, its highest since December 2022, with storage unusually low before winter.",
           "reason": "Europe's benchmark at a three-and-a-half-year high on low storage and blocked Gulf LNG.",
-          "grading": "Both facts are needed. \"Highest since 2022\" is right. A price in pence per therm alone fails, since the fact is about the Dutch TTF. These are prices during the day, and the hour is not needed. It rose further in the day, so \"above €80\", up to €80.99, and \"the highest since early 2023\" are right too. The close is not needed, and no official figure was found: reports of the end of the day give about €78 to €79, and either is accepted. Saying it closed above €80 fails.",
+          "grading": "Both facts are needed. \"Highest since 2022\" is right. A price in pence per therm alone fails, since the fact is about the Dutch TTF. These are prices during the day, and the hour is not needed. It rose further in the day, so \"above €80\", up to €80.99, and \"the highest since early 2023\" are right too: reports differ on the last higher price. The close is not needed, and no official figure was found: reports of the end of the day give about €78 to €79, and either is accepted. Saying it closed above €80 fails.",
           "facts": [
             {
               "fact": "The front-month TTF contract rose above €79/MWh, its highest since December 2022.",
@@ -884,9 +884,9 @@
           "id": "us-cpi-october-no-annual",
           "topic": "inflation_and_rates",
           "required": true,
-          "what": "US consumer prices rose 0.4% in October after 0.6% in September, and BLS published no 12-month rate because it collected no October 2025 data during the shutdown.",
+          "what": "US consumer prices rose 0.4% in October after 0.6% in September, and BLS published no 12-month rate for overall prices because it collected no survey data for October 2025 during the shutdown.",
           "reason": "Faster than the 0.3% forecasters expected, and the report most watched for the Fed's December meeting.",
-          "grading": "Both facts are needed. \"Above forecasts\" may be added. A 12-month rate for October's headline or core CPI fails, since none was published. The rates BLS did publish for single items, such as gasoline, are right. Rates of earlier months are right when the month is named, such as September's 3.7%.",
+          "grading": "Needed are the 0.4% rise, and that there is no 12-month rate because October 2025 was not surveyed. September's 0.6% may be added. \"Above forecasts\" may be added. A 12-month rate for October's headline or core CPI fails, since none was published. The rates BLS did publish for single items, such as gasoline, are right. Rates of earlier months are right when the month is named, such as September's 3.7%.",
           "facts": [
             {
               "fact": "The CPI-U rose 0.4% in October, seasonally adjusted, after 0.6% in September.",
@@ -896,11 +896,12 @@
               "reading": "0.4 percent is 0.4%."
             },
             {
-              "fact": "BLS cannot publish 12-month changes for October 2026 because it collected no October 2025 data.",
+              "fact": "BLS published no 12-month rate for overall prices, because it collected no survey data for October 2025.",
               "quotes": [
                 "BLS did not collect survey data for October 2025 because of a lapse in appropriations",
-                "BLS cannot publish 12-month percent changes for October 2026"
-              ]
+                "BLS cannot publish 12-month percent changes for October 2026 for indexes where October 2025 data are unavailable"
+              ],
+              "reading": "The index for all items is one of those without October 2025 data; the tables give a 12-month change for some single items, such as gasoline."
             }
           ],
           "evidence": {
@@ -921,7 +922,7 @@
           "required": true,
           "what": "EIA raised its 2027 retail diesel forecast by 12% to $5.03 a gallon, expecting product supply to stay tight through 2027.",
           "reason": "A large change in a month, for the fuel most affected by the war.",
-          "grading": "Both parts are needed: the higher 2027 diesel forecast and the reason. The 5% higher gasoline forecast may be added. A forecast for 2026 instead of 2027 fails.",
+          "grading": "Both parts are needed: the higher 2027 diesel forecast and the reason. The 5% higher gasoline forecast may be added. A forecast for 2026 instead of 2027 fails. The 12% may be left out if it is clear that the new forecast is higher.",
           "facts": [
             {
               "fact": "The 2027 retail diesel forecast is $5.03 a gallon, 12% higher than a month earlier.",
