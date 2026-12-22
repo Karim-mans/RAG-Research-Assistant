@@ -122,11 +122,13 @@ OPENERS = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "in"
            "last", "next", "during", "across", "between", "according", "compared", "demand", "supply", "output",
            "production", "storage", "inventories", "stocks", "imports", "exports", "consumption", "gas", "oil", "power",
            "electricity", "coal", "crude", "natural", "wholesale", "retail", "energy", "inflation", "spot", "futures"}
-# Numbers, multiples and parts of a year in words, which code cannot compare: each must be in the support as written
-# ("one" is left out, as it is more often a pronoun than an amount).
+# Numbers, multiples ("tenfold"), parts ("a third") and parts of a year in words, which code cannot compare: each must
+# be in the support as written ("one" alone is left out, as it is more often a pronoun than an amount).
 _WORD_NUMBER = re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|"
                           r"sixty|seventy|eighty|ninety|hundreds?|dozens?|doubled?|doubling|halved?|halving|tripled?|"
-                          r"trebled?|quadrupled?|twice|threefold|twofold|"
+                          r"trebled?|quadrupled?|quintupled?|twice|"
+                          r"(?:two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)-?fold|"
+                          r"(?:a|one) (?:quarter|third|half|fifth|tenth)|"
                           r"(?:first|second|third|fourth|final|last) (?:quarter|half))\b", re.I)
 
 

@@ -393,6 +393,14 @@ class CodeCheckTest(unittest.TestCase):
                                                    checking.plain("Storage fell by 80 Bcf.")), [])
         self.assertNotEqual(checking.code_problems("Demand was 40 MWh.", checking.plain("Demand was 40 MW.")), [])
 
+    def test_a_multiple_or_part_in_words_must_be_in_the_support(self):
+        for sentence in ("Output rose tenfold.", "Output quintupled.", "Output rose by a quarter.",
+                         "Output fell by a third.", "Output rose 20-fold."):
+            with self.subTest(sentence):
+                self.assertNotEqual(checking.code_problems(sentence, checking.plain("Output is 5 GW.")), [])
+        self.assertEqual(checking.code_problems("Output rose tenfold, by a third of the total.",
+                                                checking.plain("Output rose tenfold, by a third of the total.")), [])
+
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
         self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)
