@@ -2,9 +2,10 @@
 below urllib, so redirects and headers are urllib's own; nothing is sent."""
 
 from base64 import b64encode
-from contextlib import redirect_stdout
-from datetime import date
+from contextlib import redirect_stdout, suppress
+from datetime import date, datetime, timedelta, timezone
 from email.message import Message
+from email.utils import format_datetime
 from html import escape
 from http.client import BadStatusLine, InvalidURL
 import io
@@ -21,7 +22,7 @@ from urllib.response import addinfourl
 
 from scripts.ingestion import cli
 from scripts.ingestion.collectors import eia_api
-from scripts.ingestion.common import fetch
+from scripts.ingestion.common import LeftAlone, _closed, fetch, limited_waits
 from scripts.ingestion.refusals import explain
 
 PLAIN = "MacroEnergyResearchAssistant/0.1"
@@ -67,7 +68,7 @@ class FetchTest(unittest.TestCase):
         for key, value in fields.items():
             found[key] = value
         response = addinfourl(io.BytesIO(body), found, request.full_url, status)
-        response.msg = {200: "OK", 302: "Found", 403: "Forbidden", 404: "Not Found", 503: "Service Unavailable"}[status]
+        response.msg = {200: "OK", 302: "Found", 403: "Forbidden", 404: "Not Found", 429: "Too Many Requests", 503: "Service Unavailable"}[status]
         return response
 
     def refused(self, url, body, content_type="text/html", status=403):
@@ -76,6 +77,127 @@ class FetchTest(unittest.TestCase):
             fetch(url)
         self.assertEqual(raised.exception.code, status)
         return str(raised.exception)
+
+
+class WaitTests(FetchTest):
+    """A site can ask for a wait before the next try. The nightly run, which keeps the Assistant stopped, takes a short
+    one and leaves the site alone for a long one."""
+
+    def setUp(self):
+        super().setUp()
+        self.now, self.slept = 1000.0, []
+        self.enterContext(patch("scripts.ingestion.common.time.sleep", self.sleep))
+        self.enterContext(patch("scripts.ingestion.common.time.monotonic", lambda: self.now))
+        self.enterContext(patch.dict("scripts.ingestion.common._closed", clear=True))
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+    def busy(self, retry_after, then=b"page", refusals=1):
+        """Each address answers 429 with this Retry-After so many times, then the page."""
+        asked = {}
+
+        def reply(url, _):
+            asked[url] = asked.get(url, 0) + 1
+            if asked[url] <= refusals:
+                return 429, {"Content-Type": "text/plain"} | ({"Retry-After": retry_after} if retry_after else {}), b"slow down"
+            return 200, {}, then
+        self.reply = reply
+
+    def test_a_short_wait_is_kept_as_asked(self):
+        for asked, waited in (("30", 30), ("120", 120), ("0", 1), (None, 1)):
+            with self.subTest(asked):
+                self.slept.clear()
+                self.busy(asked)
+                self.assertEqual(fetch("https://example.org/a"), b"page")
+                self.assertEqual(self.slept, [waited])
+
+    def test_a_date_is_a_wait_until_then_and_one_that_cannot_be_read_is_no_wait_asked(self):
+        soon = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=60), usegmt=True)
+        self.busy(soon)
+        self.assertEqual(fetch("https://example.org/a"), b"page")
+        self.assertAlmostEqual(self.slept.pop(), 60, delta=3)
+        for asked in ("Tue, 01 Dec 2026 00:00:00 -0000", "soon", "\u00b2", "-5"):
+            with self.subTest(asked):
+                self.slept.clear()
+                self.busy(asked)
+                self.assertEqual(fetch("https://example.org/a"), b"page")
+                self.assertEqual(self.slept, [1])
+
+    def test_a_long_wait_is_not_waited_for_and_the_site_is_left_alone_until_it_is_over(self):
+        for asked in ("7200", "9" * 5000, format_datetime(datetime.now(timezone.utc) + timedelta(hours=2), usegmt=True)):
+            with self.subTest(asked[:30]):
+                self.sent.clear()
+                self.busy(asked)
+                with self.assertRaisesRegex(LeftAlone, r"HTTP Error 429: .*slow down.*example\.org asked us to wait"):
+                    fetch("https://example.org/a")
+                with self.assertRaisesRegex(LeftAlone, "example.org asked us to wait"):
+                    fetch("https://example.org/b")
+                self.assertEqual((self.slept, len(self.sent)), ([], 1))
+                _closed.clear()
+        self.busy("7200")
+        with self.assertRaises(LeftAlone):
+            fetch("https://example.org/a")
+        self.now += 7201
+        self.assertEqual(fetch("https://example.org/a"), b"page")
+
+    def test_another_site_is_asked_as_usual(self):
+        self.busy("7200")
+        with self.assertRaises(LeftAlone):
+            fetch("https://example.org/a")
+        self.reply = lambda *_: (200, {}, b"page")
+        self.assertEqual(fetch("https://example.com/a"), b"page")
+
+    def test_a_source_s_waits_are_limited_together_and_the_next_source_starts_afresh(self):
+        self.busy("100")
+
+        def collect(host):
+            with limited_waits():
+                for number in range(50):
+                    fetch(f"https://{host}/{number}")
+        for host in ("example.org", "example.com"):
+            self.slept.clear()
+            self.sent.clear()
+            with self.assertRaisesRegex(LeftAlone, "10 minutes"):
+                collect(host)
+            self.assertEqual(self.slept, [100] * 6)
+            self.assertEqual(len(self.sent), 13)  # each page twice, and the seventh, whose wait would pass the limit, once
+
+    def test_after_its_waits_are_used_up_a_source_that_carries_on_asks_nothing(self):
+        self.busy("100")
+        with limited_waits():
+            failed = 0
+            for number in range(50):
+                try:
+                    fetch(f"https://example.org/{number}")
+                except LeftAlone:
+                    failed += 1
+        self.assertEqual((failed, len(self.sent)), (44, 13))
+
+    def test_the_waits_after_lost_connections_count_too(self):
+        def lost(*_):
+            raise ConnectionResetError("reset")
+        self.reply = lost
+        with limited_waits(), self.assertRaisesRegex(LeftAlone, "reset"):
+            for _ in range(200):
+                with suppress(ConnectionResetError):
+                    fetch("https://example.org/a")
+        self.assertLessEqual(sum(self.slept), 600)
+
+    def test_a_night_loses_only_the_source_that_was_asked_to_wait_and_records_why(self):
+        self.busy("7200")
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"EIA_API_KEY": KEY}), \
+                redirect_stdout(io.StringIO()):
+            for source, host in (("eia_api", "api.eia.gov"), ("eia_news", "www.eia.gov")):
+                with self.subTest(source):
+                    self.sent.clear()
+                    with self.assertRaises(RuntimeError) as raised:
+                        cli.refresh(source, date(2026, 12, 16), date(2026, 12, 20), Path(folder) / "eia.sqlite3")
+                    self.assertIn(f"{host} asked us to wait 120 minutes", str(raised.exception))
+                    self.assertEqual(len(self.sent), 1)
+                    self.assertNotIn(KEY, "".join(traceback.format_exception(raised.exception)))
+        self.assertEqual(self.slept, [])
 
 
 class NameTests(FetchTest):

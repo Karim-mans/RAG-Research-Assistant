@@ -1,10 +1,13 @@
 """HTTP, source registry and document extraction shared across collectors."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import cache
 from http.client import IncompleteRead
+from math import ceil
 from pathlib import Path
 import sqlite3
 import time
@@ -15,7 +18,7 @@ from urllib.request import BaseHandler, Request, build_opener
 
 from lxml import html
 
-from scripts.ingestion.refusals import explain
+from scripts.ingestion.refusals import explain, without_key
 from scripts.ingestion.storage import store_article, store_asset
 from scripts.sources.registry import sources as registry_sources
 
@@ -46,8 +49,83 @@ def urlopen(url, timeout):
     return _opener().open(url, timeout=timeout)
 
 
+ONE_WAIT = 2 * 60  # seconds: the longest wait a site may ask for that is waited out
+ALL_WAITS = 10 * 60  # and all the waits of one source's collection together
+
+
+class LeftAlone(RuntimeError):
+    """A site or source not asked any more, because it asked for longer waits than the nightly run can take: the
+    Research Assistant is stopped until the run ends."""
+
+
+_closed = {}  # host: (when it may be asked again, by time.monotonic, and why not before)
+
+
+class _Waits:
+    """The waits of one source's collection between tries."""
+
+    def __init__(self):
+        self.spent, self.over = 0, None
+
+    def check(self, url):
+        until, reason = _closed.get(urlsplit(url).hostname, (0, None))
+        if reason := self.over or (reason if time.monotonic() < until else None):
+            raise LeftAlone(reason)
+
+    def wait(self, url, seconds, error):
+        """Wait before the next try, or raise LeftAlone if that is too long."""
+        host = urlsplit(url).hostname
+        if seconds > ONE_WAIT:
+            reason = (f"{host} asked us to wait {_minutes(seconds)}, more than the {_minutes(ONE_WAIT)} allowed, so it is "
+                      "left alone until then")
+            _closed[host] = time.monotonic() + seconds, reason
+        elif self.spent + seconds > ALL_WAITS:
+            reason = self.over = (f"waiting for {host} came to more than the {_minutes(ALL_WAITS)} allowed for a source, "
+                                  "so it is not asked again tonight")
+        else:
+            self.spent += seconds
+            time.sleep(seconds)
+            return
+        if isinstance(error, HTTPError):
+            explain(error, url)
+            said = str(error)
+        else:
+            said = without_key(str(error), url)
+        raise LeftAlone(f"{said}; {reason}")
+
+
+def _minutes(seconds):
+    return f"{ceil(seconds / 60)} minutes"
+
+
+_waits = ContextVar("waits", default=None)
+
+
+@contextmanager
+def limited_waits():
+    """Count every wait inside towards one limit, ALL_WAITS: a source's collection."""
+    token = _waits.set(_Waits())
+    try:
+        yield
+    finally:
+        _waits.reset(token)
+
+
+def _asked_wait(error):
+    """The seconds a refusal's Retry-After asks for; None if it asks for none that can be read."""
+    asked = ((error.headers or {}).get("Retry-After") or "").strip()
+    try:
+        if asked.isdecimal():
+            return int(asked[:12])  # a number with more digits is as far beyond any limit
+        return (parsedate_to_datetime(asked) - datetime.now(timezone.utc)).total_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def fetch(url):
     request = Request(url)
+    waits = _waits.get() or _Waits()
+    waits.check(url)
     for attempt in range(4):
         try:
             with urlopen(request, timeout=35) as response:
@@ -56,16 +134,13 @@ def fetch(url):
             if error.code not in {408, 429, 500, 502, 503, 504} or attempt == 3:
                 explain(error, url)
                 raise
-            retry = error.headers.get("Retry-After")
-            delay = 2 ** attempt
-            if retry:
-                delay = (int(retry) if retry.isdigit() else
-                         (parsedate_to_datetime(retry) - datetime.now(timezone.utc)).total_seconds())
-        except (OSError, IncompleteRead):
+            asked = _asked_wait(error)
+            failure, delay = error, 2 ** attempt if asked is None else asked
+        except (OSError, IncompleteRead) as error:
             if attempt == 3:
                 raise
-            delay = 2 ** attempt
-        time.sleep(max(1, delay))
+            failure, delay = error, 2 ** attempt
+        waits.wait(url, max(1, delay), failure)
 
 
 def paced(read, seconds):
