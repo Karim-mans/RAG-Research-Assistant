@@ -239,8 +239,14 @@
         "by": "Karim",
         "on": "2026-12-20"
       },
-      "held_out": null,
-      "older": null
+      "held_out": {
+        "by": "Karim",
+        "on": "2026-12-22"
+      },
+      "older": {
+        "by": "Karim",
+        "on": "2026-12-22"
+      }
     }
   }
 ]
