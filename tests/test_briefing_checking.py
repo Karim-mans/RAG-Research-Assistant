@@ -356,6 +356,28 @@ class CodeCheckTest(unittest.TestCase):
         self.assertNotEqual(checking.code_problems("Prices for winter 2026-27 rise.",
                                                    checking.plain("Prices for winter 2025-26 rise.")), [])
 
+    def test_an_amount_after_by_is_a_change_never_a_level(self):
+        change = ("Change in Henry Hub natural gas spot price, 2025 average: 0.6497910833 dollars per million Btu, "
+                  "worked out by code from 3.139569083 dollars per million Btu (STEO 2025-01 edition) to 3.789360167 "
+                  "dollars per million Btu (STEO 2025-02 edition)")
+        output = ("Change in US crude oil production, 2026 average: -0.2 million barrels per day, worked out by code "
+                  "from 13.7 million barrels per day (STEO 2026-11 edition) to 13.5 million barrels per day "
+                  "(STEO 2026-12 edition)")
+        true = [(change, "The 2025 Henry Hub forecast was raised by $0.65 to $3.79."),
+                (change, "The 2025 Henry Hub forecast was raised by 65 cents."),
+                (output, "The 2026 US crude oil production forecast was cut by 0.2 million barrels per day."),
+                ("Demand rose 3% in 2026.", "Demand rose by 3% in 2026."),
+                ("Storage fell by 80 Bcf.", "Storage fell by 80 Bcf.")]
+        for support, sentence in true:
+            with self.subTest(sentence):
+                self.assertEqual(checking.code_problems(sentence, checking.plain(support)), [])
+        wrong = [(change, "The 2025 Henry Hub forecast was raised by $3.79."),
+                 (output, "The 2026 US crude oil production forecast was cut by 13.5 million barrels per day."),
+                 ("Storage rose to 3,500 Bcf.", "Storage rose by 3,500 Bcf.")]
+        for support, sentence in wrong:
+            with self.subTest(sentence):
+                self.assertIn("after 'by'", " ".join(checking.code_problems(sentence, checking.plain(support))))
+
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
         self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)

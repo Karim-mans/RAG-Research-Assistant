@@ -19,7 +19,7 @@ dropped; the items checked before it stay. Each failed call is a problem of the 
 item it would have kept to failed calls fails, so an outage of the checking model never looks like a quiet night.
 
 An amount (a number with its unit beside it) must be one of the support's amounts with the same unit, after "to" or
-"from" the same range word, and with the same value or the support's value rounded half up to the decimals the
+"from" the same range word, after "by" no amount the support gives after "to" or "from", and with the same value or the support's value rounded half up to the decimals the
 sentence shows (never one at an exact half, where rounding rules disagree); cents and pence may give a dollar or pound
 amount. A dated day must be a dated day of the support, and a month with its year one of its months. Words with digits
 ("Q3", "CO2") and numbers in words ("doubled", "nine", "first quarter") must appear as written. Where unsure, code
@@ -241,7 +241,9 @@ def date_problem(date, support_dates):
 
 # Amounts: a number with its unit as written beside it, and the range word before it ("from 7% to 2%"). A sentence's
 # amount must be an amount of its support with the same unit, and, after "to" or "from", the same range word, so two
-# figures cannot swap places or units. Its value must be the support's, or the support's rounded half up to the
+# figures cannot swap places or units. After "by" it is a change, so it may not be an amount the support puts after
+# "to" or "from" (a level): "raised by $3.79" fails where the support moves "to 3.79", while "rose by 3%" passes against
+# "rose 3%" or a change worked out by code. Its value must be the support's, or the support's rounded half up to the
 # decimals the sentence shows (20.69682387% may be 20.7%); a value at an exact half, where rounding rules disagree, is
 # not accepted.
 _AFTER = [(r"percentage points?\b|pp\b", "percentage points"), (r"%|per ?cent\b", "%"), (r"cents?\b", "cents"),
@@ -251,7 +253,7 @@ _AFTER = [(r"percentage points?\b|pp\b", "percentage points"), (r"%|per ?cent\b"
           (r"twh\b|terawatt-?hours?\b", "TWh"), (r"kw\b", "kW"), (r"mw\b", "MW"), (r"gw\b", "GW"), (r"barrels?\b|bbl\b", "barrels"),
           (r"gallons?\b", "gallons"), (r"tonnes?\b|tons?\b", "tonnes"), (r"dollars?\b|\$|usd\b", "$"),
           (r"pounds?\b|£|gbp\b", "£"), (r"euros?\b|€|eur\b", "€")]
-_AMOUNT = re.compile(r"(?:\b(?P<range>to|from) )?(?P<currency>US\$|[$£€])?(?<![\w.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
+_AMOUNT = re.compile(r"(?:\b(?P<range>to|from|by) )?(?P<currency>US\$|[$£€])?(?<![\w.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
                      r"(?![\w.]\w|,\d)(?: ?(?P<scale>thousand|million|billion|trillion)\b)?"
                      r"(?: ?(?P<unit>" + "|".join(f"(?:{pattern})" for pattern, _ in _AFTER) + r"))?", re.I)
 _LINK = re.compile(r"^ ?(?:to|and|-|–|or) ?(?:US\$|[$£€])?$", re.I)
@@ -301,6 +303,8 @@ def rounds_to(given, shown):
 def same_amount(written, held):
     if written["scale"] != held["scale"] or (written["range"] in ("to", "from") and written["range"] != held["range"]):
         return False
+    if written["range"] == "by" and held["range"] in ("to", "from"):  # a change, never a level the support moved to
+        return False
     shown, given = abs(value(written["number"])), abs(value(held["number"]))
     if written["unit"] == held["unit"]:
         return rounds_to(given, shown)
@@ -315,10 +319,17 @@ def amount_problems(sentence, support, skip):
     held = [each for each in amounts(support) if each["unit"]]
     problems = []
     for written in amounts(sentence, skip):
-        if written["unit"] and not any(same_amount(written, each) for each in held):
-            as_written = sentence[written["span"][0]:written["span"][1]]
-            problems.append(f"the amount {as_written} is not in the claims or figures it names with that unit"
-                            + (f" after '{written['range']}'" if written["range"] in ("to", "from") else ""))
+        if not written["unit"] or any(same_amount(written, each) for each in held):
+            continue
+        as_written = sentence[written["span"][0]:written["span"][1]]
+        if written["range"] == "by":
+            as_written = as_written[len("by "):]  # the range word is no part of the amount
+            if any(same_amount({**written, "range": ""}, each) for each in held):
+                problems.append(f"the amount {as_written} after 'by' is a level in the claims or figures it names, "
+                                "not a change")
+                continue
+        problems.append(f"the amount {as_written} is not in the claims or figures it names with that unit"
+                        + (f" after '{written['range']}'" if written["range"] in ("to", "from") else ""))
     return problems
 
 
