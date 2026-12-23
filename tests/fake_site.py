@@ -12,7 +12,8 @@ A second bundle, "next", is installed beside them, and POST /api/fake/switch/<bu
 the open pages what a nightly run, a rollback and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a
 switch leaves the status file that the pages read for each section's state; a rollback leaves it as it is.
 POST /api/fake/night/quiet, .../failed and .../source/<ID> leave the status file of a night that switched nothing,
-.../killed half a copy of a publication, and .../start publishes again as the next start does (web/e2e/rehearsal.spec.ts).
+.../switched serves the next bundle without publishing it, .../killed leaves half a copy of a publication, and .../start
+publishes again as the next start does (web/e2e/rehearsal.spec.ts).
 /api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts), and /api/fake/headlines/off/<ID> an
 outlet of the headline strip, which holds the headlines of tests/fixtures/headlines (web/e2e/headlines.spec.ts).
 No briefing is published at the start, and publishing is off. POST /api/fake/briefings/publishing/on turns it on and
@@ -42,6 +43,7 @@ from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
 
+from fastapi import HTTPException
 import uvicorn
 
 from api.app import create_app
@@ -196,19 +198,24 @@ def add_switches(app, bundles, public):
 
     @app.post("/api/fake/night/{outcome}")
     def night(outcome: str):
-        """A night that switched nothing: quiet (nothing new), failed (its index was not served), or killed while it
-        published, which leaves half a copy no address reaches and no status. `start` is the next start of the site,
-        which publishes again, as it does after a killed run, a restore or a failed API."""
+        """A night that switched nothing: quiet (nothing new) or failed (its index was not served); one killed after it
+        switched to the next bundle and before it published (`switched`), or while it published (`killed`), which
+        leaves half a copy no address reaches; neither writes a status. `start` is the next start of the site, which
+        publishes again, as it does after a killed run, a restore or a failed API."""
         if outcome == "quiet":
             nightly_status(bundles, public, changed=set())
         elif outcome == "failed":
             nightly_status(bundles, public, changed=set(), published=False)
+        elif outcome == "switched":
+            bundle.switch(bundles, "next")
         elif outcome == "killed":
             half = public / FORECASTS / ".new"
             half.mkdir(exist_ok=True)
             (half / "index.json").write_text('{"format": "half a fi')
-        else:
+        elif outcome == "start":
             publish(bundles, public)
+        else:
+            raise HTTPException(404, f"No such night: {outcome}")
 
     @app.post("/api/fake/rollback")
     def rollback():

@@ -87,12 +87,19 @@ test("each source failing alone marks only the sections it feeds", async ({ page
   }
 });
 
-test("a run killed while publishing leaves the pages on one complete publication, and the next start tidies up", async ({ page, request }) => {
+test("a killed run leaves the pages on one complete publication, and the next start publishes what it switched to", async ({ page, request }) => {
   const open = await openPages(page);
+  // Killed before its switch: nothing changes, not even the status. Killed after it: the earlier publication serves.
+  await site(request, "night/switched");
+  await stillWorking(open, /^Updated Last change 8 April 2026/);
+  // Killed while publishing: half a copy that no address reaches.
   await site(request, "night/killed");
-  await stillWorking(open, /Last change 8 April 2026/);
+  await stillWorking(open, /^Updated Last change 8 April 2026/);
   await site(request, "night/start");
-  await stillWorking(open, /Last change 8 April 2026/);
+  await open.latest.reload();
+  await expect(documentsDate(open.latest)).toContainText(/^Updated Last change 8 May 2026/);
+  await expect(open.latest.locator(".move").first()).toContainText(NEXT);
+  expect((await request.post("/api/fake/night/no-such-night")).status()).toBe(404);
 });
 
 test("with the API failing, the pages keep working and only its parts show an error; the start after it recovers", async ({ page, request }) => {
