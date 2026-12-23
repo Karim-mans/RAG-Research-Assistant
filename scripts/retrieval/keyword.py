@@ -163,8 +163,9 @@ def build_keyword_index(path, corpus_file, unless_unchanged=False):
 def build_keyword_index_apart(path, corpus_file, unless_unchanged=False, build=None):
     """build_keyword_index in a child process of its own, which returns the build's memory to the system when it exits.
 
-    Tokenising the whole corpus peaks near 1.9 GB for the public index, and a process that built it in place still
-    holds about 0.5 GB afterwards, which the nightly run then carries into loading a vector index on the 2 GB server.
+    A process that builds it in place keeps part of the build's memory afterwards (about 250 MB measured on the
+    Mac's public index; more on a synthetic corpus of longer passages), which the nightly run would carry into
+    loading a vector index on the 2 GB server. The child costs about 75 MB more at its peak than building in place.
     The child is started afresh (spawn), not forked from a process holding Chroma's threads. Whatever stops it, an
     error or the system killing it for memory, raises here, so the step fails rather than passing. build stands in for
     build_keyword_index in tests (a module-level function, so the child can import it)."""
