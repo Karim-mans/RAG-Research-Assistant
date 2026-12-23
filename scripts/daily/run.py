@@ -4,7 +4,8 @@
 2. collect: each daily source from its resume checkpoint (`source_refresh_state`) through today, through the licence
    gate, as `python -m scripts.ingestion SOURCE --server` does; a missed day is caught up by the next run, and a
    failed collection does not advance its checkpoint. A source that fails is recorded and the others carry on; the
-   step fails only if every source does. The Fed's projections are read here too, from the pages its collector saved;
+   step fails only if no publisher could be read. The Fed's projections are read here too, from the pages its
+   collector saved;
 3. headlines: the feeds of the outlets Karim switched on, for the topic pages' strip (`scripts/headlines`). They are kept
    apart from the archive and published at once. A feed that fails is a notice;
 3b. news_attention: GDELT's daily files still needed for the weekly news history (`scripts/news_attention`), off
@@ -234,18 +235,14 @@ class Steps:
 
     def collect(self):
         """Collect each source on its own: one that fails keeps its checkpoint and is retried by the next run."""
-        failed = {}
         for source in self.sources:
             if source == sections.FED_PROJECTIONS:
                 self.added[source] = self.read_projections()
-                if "error" in self.added[source]:
-                    failed[source] = self.added[source]["error"]
                 continue
             try:
                 run = refresh(source, None, self.today, self.paths.archive, server=True, registry=self.registry)
             except Exception as error:
-                failed[source] = f"{type(error).__name__}: {error}"
-                self.added[source] = {"error": failed[source]}
+                self.added[source] = {"error": f"{type(error).__name__}: {error}"}
                 continue
             self.checked_at = timestamp()
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
@@ -253,6 +250,7 @@ class Steps:
                 self.added[source]["not_collected"] = run.not_collected
             if run.observations:
                 self.added[source]["observations"] = run.observations
+        failed = {source: gave["error"] for source, gave in self.added.items() if "error" in gave}
         if not failed:
             return self.added
         reason = "; ".join(f"Collecting {source} failed: {error}" for source, error in failed.items())
@@ -270,8 +268,12 @@ class Steps:
                 changed, problems = fed_projections.save(db)
         except Exception as error:
             return {"error": f"{type(error).__name__}: {error}"}
-        return {"documents": 0, **({"observations": changed} if changed else {}),
-                **({"error": " ".join(problems)} if problems else {})}
+        gave = {"documents": 0}
+        if changed:
+            gave["observations"] = changed
+        if problems:
+            gave["error"] = " ".join(problems)
+        return gave
 
     def headlines(self):
         """Read the outlets Karim switched on and publish their headlines. They rest on no later step, so a night that

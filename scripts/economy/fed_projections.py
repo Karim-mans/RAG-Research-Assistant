@@ -135,7 +135,7 @@ def header(rows, first_year):
 
 def row(rows, name, width):
     """The one row of that name; the meeting before's row under it has another name."""
-    found = [r for r in rows if r[0]["text"] == name]
+    found = [r for r in rows if r and r[0]["text"] == name]
     if len(found) != 1 or len(found[0]) != width:
         raise ValueError(f"Table 1 has {len(found)} rows named {name!r}" if len(found) != 1 else
                          f"the row {name!r} has {len(found[0])} cells, not {width}")

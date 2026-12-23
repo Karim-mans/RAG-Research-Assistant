@@ -209,8 +209,9 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         uk, kept = self.inflation()["parts"]
         self.assertEqual((uk["figures"]["values"][-1]["value"], kept), (2.9, us))
 
-    def test_the_economy_sources_wait_for_their_first_collection_and_a_night_leaves_them_out_unless_named(self):
-        for named in ((), ECONOMY):
+    def test_a_night_leaves_the_paused_sources_out_unless_they_are_named(self):
+        self.assertLessEqual(set(ECONOMY), set(daily.DAILY_SOURCES))
+        for named, expected in ((), set(daily.DAILY_SOURCES) - set(daily.PAUSED_SOURCES)), (ECONOMY, set(ECONOMY)):
             archive = self.paths.archive
             environment = {"OPENAI_API_KEY": "test", daily_cli.CAP_SETTING: "0.20",
                            daily_cli.EVENT_STORE_SETTING: str(archive.parent / "events.sqlite3")}
@@ -219,7 +220,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
                     patch.object(daily_cli, "run", return_value={"version": "daily-1", "status": "succeeded", "steps": []}):
                 daily_cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive),
                                 *(["--sources", *named] if named else [])])
-            self.assertEqual(set(ECONOMY) & set(steps.call_args.kwargs["sources"]), set(named))
+            self.assertEqual(set(steps.call_args.kwargs["sources"]), expected)
 
     def economy(self, *, key=KEY, treasury=None):
         """The real collectors of the economy sources, with GOV.UK and BEA faked, and one held page of projections."""
@@ -270,12 +271,19 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.section("news")[0], "updated")  # they give the lists of documents nothing
 
     def test_reading_the_held_projections_does_not_make_up_for_every_publisher_failing(self):
-        self.economy(key="")
+        self.economy()
+        good = self.first_night()
         self.treasury.raw = b""
-        record = self.night(14, sources=ECONOMY)
+        for page in ("rates", "inflation"):
+            self.assertEqual(self.section(page)[1], good)
+        with patch.dict("os.environ", {"BEA_API_KEY": ""}):
+            some = self.night(15, sources=("eia_news", *ECONOMY))
+            record = self.night(16, sources=ECONOMY)
+        self.assertEqual(some["status"], "partial")  # EIA news was read, but none of these pages' publishers
         self.assertEqual((record["status"], record["steps"][1]["outcome"]), ("failed", "failed"))
-        self.assertGreater(record["added"]["fed_projections"]["observations"], 0)
-        self.assertIsNone(json.loads((self.paths.public / "status.json").read_text())["sections"]["rates"]["checked_at"])
+        self.assertEqual(record["added"]["fed_projections"], {"documents": 0})
+        for page in ("rates", "inflation"):
+            self.assertEqual(self.section(page)[:2], ("failed", good))
 
     def test_a_killed_night_writes_nothing(self):
         self.first_night()

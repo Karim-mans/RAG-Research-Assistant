@@ -111,6 +111,7 @@ class FedProjectionsTest(unittest.TestCase):
             if meeting == "20250618":
                 doc["tables"][0]["rows"] = [row for row in doc["tables"][0]["rows"]
                                             if row[0]["text"] != "Federal funds rate"]
+                doc["tables"][0]["rows"].append([])  # an empty row is no reason to lose the other meetings
             if meeting == "20251210":
                 doc["tables"] = doc["tables"][1:]  # Table 1 gone: the charts' tables are not read in its place
             return doc
@@ -192,7 +193,7 @@ class FedProjectionsTest(unittest.TestCase):
         run = Collection(self.db, Path(self.enterContext(tempfile.TemporaryDirectory())), date(2026, 12, 9),
                          date(2026, 12, 9), saved_pages("fed", pages))
         fed.collect(run)
-        # The collector itself writes no projections: the live archive changes only when they are read by hand.
+        # The collector itself writes no projections: the nightly run reads them after it.
         self.assertEqual(sorted(saved(self.db, fed_projections.RATE)), ["2026-09"])
         self.assertEqual(fed_projections.save(self.db), (3 * (4 + 4), []))
         rate = saved(self.db, fed_projections.RATE)

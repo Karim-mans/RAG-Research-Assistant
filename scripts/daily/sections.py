@@ -85,7 +85,7 @@ SECTIONS = {
     "explorer": Section(_explorer, lambda names: names & {"eia_steo", "eia_api"}, ("index.json", "built_at")),
     "forecast_changes": Section(_forecast_changes, lambda names: names & {"eia_steo"}, ("cards.json", "built_at")),
     # Every source saves documents but the unsearched ones: EIA's data API, which gives the Explorer its latest
-    # observations, the Treasury's collected forecasts and BEA's table.
+    # observations, the Treasury's collected forecasts, the Fed's projections and BEA's table.
     "new_documents": Section(_new_documents, lambda names: names - WITHOUT_DOCUMENTS, ("documents.json", "collected_on")),
     # Publishers with no dates of their own and outlets never reach the list, so they say nothing about it.
     "news": Section(_news, lambda names: names & listed_publishers(REGISTRY), (NEWS, "built_at")),
@@ -146,7 +146,7 @@ def write_status(public, served, *, added, checked_at, published, changed=frozen
     for name, section in SECTIONS.items():
         sources, last = section.sources(set(added)), before.get(name, {})
         failed = {source for source in sources if "error" in added[source]}
-        collected = sources - failed
+        collected = sources - failed - {FED_PROJECTIONS}  # pages already held: reading them checks no publisher
         sections[name] = {
             # A section kept outside the bundles was published by its own step, whatever became of the switch.
             "state": "held" if name in held else _state((published or section.outside_bundles) and name not in not_rebuilt,

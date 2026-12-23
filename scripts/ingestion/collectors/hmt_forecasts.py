@@ -101,6 +101,8 @@ def without_single_figures(figures):
     ahead = [key for key in ranges if not ended(key)]
     if len(unexpected := [key for key in single if not ended(key)]) > len(ahead) * MAX_SINGLE:
         raise ValueError(f"{len(unexpected)} of the {len(ahead)} ranges are one number, {unexpected[-1]} among them.")
+    if len(kept) > MAX_FIGURES:
+        raise ValueError(f"The file of averages gives {len(kept):,} figures, over {MAX_FIGURES:,}.")
     return kept, single
 
 
@@ -138,8 +140,6 @@ def collect(run):
     url = averages_file(json.loads(run.read(endpoints(SOURCE)["Listing"])))
     raw = run.read(url)
     figures, _ = without_single_figures(parse(raw))
-    if len(figures) > MAX_FIGURES:
-        raise ValueError(f"The file of averages gives {len(figures):,} figures, over {MAX_FIGURES:,}.")
     run.processed += len(editions(figures))
     run.files += 1
     run.observations += save(run.db, figures, url, sha256(raw).hexdigest())
