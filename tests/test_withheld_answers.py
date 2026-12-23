@@ -3,6 +3,7 @@ no saved, streamed, shared or example answer that was given text of EIA's report
 
 import copy
 from dataclasses import replace
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,7 @@ from api.limits import utc_today
 from api.mcp import archive_reading, archive_search, mcp_server, publisher_list
 from api.progress import StopWhenTakenOff
 from api.store import RunStore
+from scripts.deploy.bundle import served_index
 from scripts.monitoring import ModelCalls, ModelUsage
 from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
@@ -32,6 +34,7 @@ from scripts.rag_assistant.investigator_agent.utils.tools import TOOLS
 from scripts.retrieval import refs
 from scripts.retrieval.keyword import keyword_index_path
 from scripts.sources.permissions import DECISIONS, TakenOff, WithheldText, switch
+from scripts.sources.registry import REGISTRY
 from tests.offline_search import PretendReranker
 from tests.test_api import ApiCase, FakeAssistant, in_scope, read_events, refusal_run
 from tests.test_reader import archive_with_a_table
@@ -84,6 +87,17 @@ class MayShowTests(unittest.TestCase):
         self.assertTrue(may_show(without_eia(retry_hint="Look at gas costs.", withheld=sorted(EIA)), EIA))
 
 
+    def test_a_run_given_text_of_a_publisher_the_index_no_longer_serves_may_not_be_shown(self):
+        without_ofgem = frozenset({"eia_news", "ons"})
+        for run in (without_eia(), shown_but_not_cited(), shown_run("other-cited", EIA_PASSAGE, OFGEM_PASSAGE)):
+            self.assertFalse(may_show(run, frozenset(), without_ofgem), run.run_id)
+            self.assertTrue(may_show(run, frozenset(), without_ofgem | {"ofgem"}), run.run_id)
+            self.assertTrue(may_show(run, frozenset(), None), run.run_id)  # the full index, on a developer's machine
+        self.assertFalse(may_show(replace(without_eia(), model_contexts=None), frozenset(), without_ofgem))
+        self.assertTrue(may_show(citing_eia(), frozenset(), without_ofgem))
+        self.assertTrue(may_show(replace(refusal_run(), model_contexts=None), frozenset(), without_ofgem))
+
+
 class SwitchableApi(ApiCase):
     """An API that reads the switch from a folder of its own."""
 
@@ -128,6 +142,19 @@ class AnswerTests(SwitchableApi):
         self.switch(off=False)
         self.assertEqual({address: client.get(address).text for address in addresses},
                          {address: reply.text for address, reply in before.items()})
+
+    def test_answers_given_text_of_a_publisher_that_is_no_longer_public_are_hidden_after_the_deploy(self):
+        _, (eia, both, ofgem) = self.answered(citing_eia(), shown_but_not_cited(), without_eia())
+        data = json.loads(REGISTRY.read_text())
+        next(source for source in data["sources"] if source["id"] == "ofgem")["public_index"] = False
+        registry = self.root / "sources.json"
+        registry.write_text(json.dumps(data))
+        with patch("api.app.served_index", partial(served_index, registry=registry)):
+            client = self.client(FakeAssistant(), **self.settings, example_answer=ofgem)
+        for address in (*self.pages(both, "P3.1")[:3], *self.pages(ofgem, "P3.1")[:3], "/api/example"):
+            reply = client.get(address)
+            self.assertEqual((reply.status_code, reply.json()["status"]), (404, "not_shown"), address)
+        self.assertEqual([a["id"] for a in client.get("/api/answers").json()["answers"]], [eia])
 
     def test_an_unreadable_decision_hides_them_too(self):
         client, (cited,) = self.answered(citing_eia())
@@ -181,7 +208,7 @@ class AnswerTests(SwitchableApi):
         client, (ask_id,) = self.answered(replace(run, cited={**run.cited, "claims": claims}))
         looks = []
 
-        def shown(run, withheld):  # off once two lookups, the answer and its first claim have passed
+        def shown(run, withheld, served):  # off once two lookups, the answer and its first claim have passed
             looks.append(withheld)
             return len(looks) <= 4
         with patch("api.app.may_show", shown):

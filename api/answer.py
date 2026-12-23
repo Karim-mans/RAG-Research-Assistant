@@ -137,9 +137,14 @@ def shared_view(entry) -> dict | None:
     return view if view["kind"] == "answer" else None
 
 
-def may_show(run: SavedRun, withheld: frozenset[str]) -> bool:
+def may_show(run: SavedRun, withheld: frozenset[str], served: frozenset[str] | None = None) -> bool:
     """Whether a saved run's answer may be shown while these publishers' text is withheld: only if its record shows that
-    the run was given none of it, cited or not. Any text it was given can be in its words, its gap or its refusal."""
+    the run was given none of it, cited or not. Any text it was given can be in its words, its gap or its refusal.
+
+    Nor may it be shown once it was given a passage of a publisher the index does not serve (`served`, None: it serves
+    all), one that has stopped being public since."""
+    if any(passage.get("source_id") and not serves(served, passage["source_id"]) for passage in run.passages().values()):
+        return False
     if not withheld:
         return True
     if run.retry_hint and not withheld <= set(run.withheld or ()):
