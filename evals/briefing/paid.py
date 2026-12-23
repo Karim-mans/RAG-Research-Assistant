@@ -35,6 +35,7 @@ Nothing here runs until Karim says yes to a paid run.
 
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -47,7 +48,8 @@ from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import archive_index, public_corpus_path, public_index
-from scripts.retrieval.keyword import ARCHIVE, _corpus_digest, open_catalog  # its own digest of a catalog's rows
+# keyword's own checks: a digest of a catalog's rows, and whether a generation's model is whole
+from scripts.retrieval.keyword import ARCHIVE, _corpus_digest, _model_intact, open_catalog
 from scripts.retrieval.rerank import MissingKeyError, cohere_client
 
 from . import judge as judging
@@ -381,12 +383,30 @@ def separate_folder(archive, out, data=None):
         writes[f"the {index.name} keyword index's lock"] = Path(f"{index.keywords}.lock")
         writes[f"the {index.name} index's Chroma folder"] = index.chroma
     data = [Path(each).resolve() for each in (data_folders() if data is None else data)]
-    inside = [f"{what} ({path})" for what, path in writes.items()
-              if any(path.resolve().is_relative_to(each) for each in data)]
+    inside = [f"{what} ({path})" for what, path in writes.items() if any(lies_in(path, each) for each in data)]
     if inside:
         raise Refused(f"with --archive nothing may be written under {' or '.join(map(str, data))}: "
                       f"{'; '.join(inside)}")
     return writes
+
+
+def lies_in(path, folder):
+    """Whether `path` is `folder` or inside it as the filesystem sees it. The path is resolved first (`..` and links,
+    dangling ones too, are followed; the spelling is kept), then one of its existing ancestors must be the same folder
+    (same device and inode), so other capitals on a case-insensitive volume and the /System/Volumes/Data spelling of
+    a macOS firmlink are caught. A folder that does not exist is compared by name, without regard to capitals."""
+    path, folder = Path(path).resolve(), Path(folder).resolve()
+    if not folder.is_dir():
+        return Path(str(path).casefold()).is_relative_to(Path(str(folder).casefold()))
+    return any(each.exists() and os.path.samefile(each, folder) for each in (path, *path.parents))
+
+
+def whole(directory, passages):
+    """keyword._model_intact, with a file cut short (which it raises on) counted as not whole."""
+    try:
+        return _model_intact(directory, passages)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
 
 
 # Vectors read back from each Chroma collection to check they are its corpus's passages, spread over the corpus.
@@ -397,10 +417,11 @@ def matching_folder(archive):
     """How many passages and vectors the archive's full and public index hold, or Refused unless every piece beside
     the archive belongs to it: the archive is recent enough (run.recent_archive), and for each index its passage
     corpus, keyword index and Chroma collection exist, every passage's snapshot is in the archive with the same
-    content hash and URL (as research's lookups require), the keyword index's catalog is an exact copy of the corpus
-    (its digest, so text changed under the same ids is caught), and the collection holds a vector for each passage
-    by count, with a sample of them read back carrying the corpus's snapshot and content hash. About half a minute on
-    the real folder; nothing is written outside the folder's own keyword locks and Chroma."""
+    content hash and URL (as research's lookups require), the keyword index's CURRENT names a generation folder holding
+    its catalog, the catalog is an exact copy of the corpus (its digest, so text changed under the same ids is caught)
+    and the model is whole and scores that many passages, and the collection holds a vector for each passage by count,
+    with a sample of them read back carrying the corpus's snapshot and content hash. About half a minute on the real
+    folder; nothing is written outside the folder's own keyword locks and Chroma."""
     archive = Path(archive)
     recent_archive(archive)
     return {index.name: matching_index(archive, index, corpus) for index, corpus in indexes_of(archive)}
@@ -417,12 +438,23 @@ def matching_index(archive, index, corpus):
         raise Refused(f"the {name} index has no passage corpus at {corpus}")
     if not index.keywords.is_file():
         raise Refused(f"the {name} index has no keyword index at {index.keywords}")
+    try:
+        current = index.keywords.read_text().strip()
+    except UnicodeDecodeError:
+        current = None
+    # A generation is named as keyword_index_destination names it; anything else (empty, `..`, a path) is refused.
+    if not current or not re.fullmatch(r"[0-9a-f]{32}", current) or not (
+            index.keywords.parent / current / "passages.sqlite3").is_file():
+        raise Refused(f"the {name} keyword index's CURRENT names no generation with a catalog: {current!r}")
     with closing(read_only(corpus)) as db:
-        with open_catalog(index.keywords) as (_, catalog):
+        passages = db.execute("SELECT count(*) FROM passages").fetchone()[0]
+        with open_catalog(index.keywords) as (directory, catalog):
             if _corpus_digest(catalog) != _corpus_digest(db):
                 raise Refused(f"the {name} keyword index was not built from its corpus {corpus}")
+            if not whole(directory, passages):  # a missing file would only give no keyword results
+                raise Refused(f"the {name} keyword index is not whole: its model in {directory} lacks a file, cannot "
+                              f"be read or does not score its {passages} passages")
         db.execute("ATTACH ? AS archive", (f"{archive.resolve().as_uri()}?mode=ro",))
-        passages = db.execute("SELECT count(*) FROM passages").fetchone()[0]
         strays = db.execute(
             "SELECT count(DISTINCT snapshot_id) FROM passages AS p WHERE NOT EXISTS (SELECT 1 FROM archive.snapshots "
             "AS s WHERE s.id = p.snapshot_id AND s.content_hash = json_extract(p.metadata, '$.content_hash') "
