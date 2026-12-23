@@ -16,6 +16,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from unittest.mock import patch
 
 from scripts.briefing import publishing
 from scripts.daily import run as daily
@@ -133,7 +134,7 @@ class RehearsalTest(test_section_status.SectionStatusTest):
         served = self.current_bundle()
         self.workbook("2027-01", "2026-12-16", [3.] * 13)
         with self.subTest("failed"), \
-                test_section_status.patch.object(bundle, "stage", side_effect=OSError("no disk space")):
+                patch.object(bundle, "stage", side_effect=OSError("no disk space")):
             self.assertEqual(self.night(16)["status"], "failed")
         self.assertEqual(self.current_bundle(), served)
         self.assert_site(served)
@@ -209,7 +210,7 @@ os._exit(137)
         self.good_nights()
         before = self.current_bundle()
         self.workbook("2027-01", "2026-12-16", [3.] * 13)
-        with test_section_status.patch.object(daily, "publish", lambda *args, **kwargs: []):
+        with patch.object(daily, "publish", lambda *args, **kwargs: []):
             self.assertIn(self.night(16)["status"], ("succeeded", "partial"))  # switched; its files are not published
         tonight = self.current_bundle()
         self.kill("""
