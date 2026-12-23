@@ -12,6 +12,7 @@ saved, and kept out of the saved address and every error. A request without a va
 body; other errors come with status 200 too, inside the reply.
 """
 
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
@@ -35,6 +36,10 @@ MONTH = re.compile(r"(\d{4})M(\d{2})")
 NUMBER = re.compile(r"\d+(\.\d+)?")
 HIDDEN = "[key]"
 MAX_BYTES = 1_500_000  # about four times the reply of December 2026, which grows by some 90 KB a year
+
+# In all of the table, January 1959 to October 2026, neither series moved more than 1.23% in a month (up in March 1980;
+# the largest fall is 1.18%, in November 2008).
+MAX_MONTHLY_CHANGE = 0.03
 
 
 def api_request(first_year, last_year):
@@ -104,6 +109,12 @@ def parse(raw):
         figures[code][period] = float(value)
     if lacking := [code for code, values in figures.items() if not values]:
         raise ValueError(f"BEA's table {TABLE} has no rows for {', '.join(lacking)}.")
+    for code, values in figures.items():
+        months = sorted(values)
+        for before, after in pairwise(months):
+            if abs(values[after] - values[before]) > MAX_MONTHLY_CHANGE * values[before]:
+                raise ValueError(f"BEA's {code} goes from {values[before]} in {before} to {values[after]} in {after}, "
+                                 f"over {MAX_MONTHLY_CHANGE:.0%}, so nothing of the reply is kept.")
     return figures
 
 

@@ -150,7 +150,7 @@ class HmtForecastsTest(unittest.TestCase):
         for problem, raw in (
                 ("other columns", good.replace(b"forecaster", b"source")),
                 ("no rows for", lines[0]),
-                ("no longer has 2 editions, 2010-01", lines[0] + b"".join(
+                ("lacks [0-9]+ figures saved before, .* in editions 2010-01 to 2019-01", lines[0] + b"".join(
                     x for x in lines[1:] if b",40179," not in x and b",43466," not in x)),
                 ("outside its range", good.replace(b"Independent,3.691560592,CPI (Q4)", b"Independent,36.9,CPI (Q4)")),
                 ("repeats a figure or holds none", good.replace(b"Highest,4,CPI (Q4)", b"Highest,nan,CPI (Q4)")),
@@ -161,6 +161,32 @@ class HmtForecastsTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, problem):
                     self.collect()
                 self.assertEqual(self.query("SELECT * FROM yearly_forecasts"), rows)
+
+    def test_a_file_that_lost_rows_inside_its_editions_is_refused_naming_them(self):
+        self.collect()
+        good, rows = self.site.raw, self.query("SELECT * FROM yearly_forecasts")
+        lines = good.splitlines(keepends=True)
+        without = lambda *texts: b"".join(line for line in lines if not all(text in line for text in texts))
+        for problem, raw in (
+                ("lacks 22 figures saved before, of HMT_BANK_RATE_Q4, in editions 2010-01 to 2026-11", without(b"Bank rate")),
+                ("lacks 3 figures saved before, of HMT_CPI_Q4, in editions 2026-11 to 2026-11, the first the average for 2027-Q4",
+                 without(b"2027,46327,", b"CPI (Q4)")),
+                # The averages alone, as when their label changes: every forecast still has its range.
+                ("lacks [0-9]+ figures saved before, of HMT_BANK_RATE_Q4, HMT_CPI_Q4", without(b",Independent,"))):
+            with self.subTest(problem):
+                self.site.raw = raw
+                with self.assertRaisesRegex(ValueError, problem):
+                    self.collect()
+                self.assertEqual(self.query("SELECT * FROM yearly_forecasts"), rows)
+
+    def test_a_range_corrected_to_one_number_leaves_the_archive_and_is_not_taken_for_a_lost_row(self):
+        self.collect()
+        corrected = re.sub(rb"(?m)^(2027,46327,46327,(?:Highest|Lowest)),[^,]*,(CPI \(Q4\))", rb"\1,2.5,\2", self.site.raw)
+        self.assertNotEqual(corrected, self.site.raw)
+        self.site.raw = re.sub(rb"(?m)^(2027,46327,46327,Independent),[^,]*,(CPI \(Q4\))", rb"\1,2.5,\2", corrected)
+        self.collect()
+        self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts WHERE edition='2026-11' "
+                                    "AND series_id='HMT_CPI_Q4' AND target_period='2027-Q4'"), [(0,)])
 
     def test_only_the_spreadsheet_of_averages_is_read_and_only_at_its_usual_size(self):
         every, averages = self.site.listing["details"]["attachments"]

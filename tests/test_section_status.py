@@ -285,6 +285,14 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         for page in ("rates", "inflation"):
             self.assertEqual(self.section(page)[:2], ("failed", good))
 
+    def test_reading_the_held_projections_by_hand_keeps_every_last_check(self):
+        self.economy()
+        good = self.first_night()
+        self.assertEqual(self.section("briefing")[1], good)
+        self.assertEqual(self.night(15, sources=("fed_projections",))["status"], "succeeded", self.problems)
+        for name, section in self.status()["sections"].items():
+            self.assertEqual(section["checked_at"], good, name)
+
     def test_a_killed_night_writes_nothing(self):
         self.first_night()
         before = (self.paths.public / "status.json").read_bytes()

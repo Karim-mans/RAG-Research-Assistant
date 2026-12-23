@@ -91,7 +91,7 @@ A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 K
 uv run --env-file .env python -m scripts.ingestion bea
 ```
 
-**At night.** Paused, as are the Treasury's forecasts and the Fed's projections: see [the Economy pages' sources at night](#the-economy-pages-sources-at-night). A reply over 1.5 MB, about four times the real one, is refused.
+**At night.** Paused, as are the Treasury's forecasts and the Fed's projections: see [the Economy pages' sources at night](#the-economy-pages-sources-at-night). A reply over 1.5 MB, about four times the real one, is refused. So is one in which a series moves more than 3% from one month to the next: from January 1959 to October 2026 the most was 1.23%.
 
 ## Collect UK energy department announcements
 
@@ -127,7 +127,7 @@ uv run python -m scripts.ingestion.collectors.hmt_forecasts   # dry run: lists f
 uv run python -m scripts.ingestion hmt_forecasts
 ```
 
-Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. A file that gives over 5,000 figures, against 2,225 in December 2026, is refused and the saved figures stay. The nightly run has this source paused ([below](#the-economy-pages-sources-at-night)).
+Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. A file that gives over 5,000 figures, against 2,225 in December 2026, is refused and the saved figures stay. So is one that lacks a figure saved before, whether a whole edition or some of its rows, and the record says which; only a range that became one number may go. The nightly run has this source paused ([below](#the-economy-pages-sources-at-night)).
 
 On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation; 197 of them and 1,150 figures would be kept. A saved copy of the same file (2026-12-18) gives 1,075 figures of Bank Rate besides, so 2,225 in all. The December 2026 edition was already out, but not yet in the file.
 

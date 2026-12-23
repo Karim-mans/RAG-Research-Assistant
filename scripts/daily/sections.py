@@ -152,7 +152,8 @@ def write_status(public, served, *, added, checked_at, published, changed=frozen
             "state": "held" if name in held else _state((published or section.outside_bundles) and name not in not_rebuilt,
                                                         name in changed, collected, failed, last.get("state")),
             # A held section names the run that held it, so a page can say which night wrote nothing.
-            "checked_at": checked_at if collected or name in held else last.get("checked_at"),
+            # A run that read no publisher has no moment to give, and keeps the last one.
+            "checked_at": (checked_at if collected or name in held else None) or last.get("checked_at"),
             "changed_at": dates.get(name)}
     public.mkdir(parents=True, exist_ok=True)
     staged = public / f".{STATUS}"

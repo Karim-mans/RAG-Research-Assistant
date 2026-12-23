@@ -116,9 +116,10 @@ def editions(keys):
     return {edition for _, edition, *_ in keys}
 
 
-def save(db, figures, url, digest):
+def save(db, figures, single, url, digest):
     """Make the table hold the file's figures, each with its place in this file. Returns how many values are new or
-    revised. A file that has lost editions is refused, since it would take them from the archive."""
+    revised. A file that lacks a figure saved before is refused, since it would take it from the archive, unless that
+    forecast's range is now one number (`single`), which may not be kept."""
     read = {key: (value, url, digest, f"row {row}") for key, (value, row) in figures.items()}
     saved = {}
     for row in db.execute("SELECT series_id, edition, target_period, statistic, value, url, sha256, locator "
@@ -126,8 +127,11 @@ def save(db, figures, url, digest):
         saved[row[:4]] = row[4:]
     if saved == read:
         return 0
-    if lost := editions(saved) - editions(read):
-        raise ValueError(f"The file of averages no longer has {len(lost)} editions, {min(lost)} among them.")
+    if lost := [key for key in saved.keys() - read.keys() if key[:3] not in single]:
+        series, held = sorted({key[0] for key in lost}), sorted(editions(lost))
+        _, edition, target, statistic = min(lost, key=lambda key: (key[1], key[0], key[2], key[3]))
+        raise ValueError(f"The file of averages lacks {len(lost)} figures saved before, of {', '.join(series)}, in editions "
+                         f"{held[0]} to {held[-1]}, the first the {statistic} for {target} in {edition}. The saved ones stay.")
     now = datetime.now(timezone.utc).isoformat()
     with db:
         db.execute("DELETE FROM yearly_forecasts WHERE source_id = ?", (SOURCE,))
@@ -139,10 +143,10 @@ def save(db, figures, url, digest):
 def collect(run):
     url = averages_file(json.loads(run.read(endpoints(SOURCE)["Listing"])))
     raw = run.read(url)
-    figures, _ = without_single_figures(parse(raw))
+    figures, single = without_single_figures(parse(raw))
     run.processed += len(editions(figures))
     run.files += 1
-    run.observations += save(run.db, figures, url, sha256(raw).hexdigest())
+    run.observations += save(run.db, figures, single, url, sha256(raw).hexdigest())
 
 
 def dry_run(read):
