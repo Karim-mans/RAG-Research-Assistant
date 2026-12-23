@@ -19,6 +19,7 @@ event, forecast row or field) is cut when long. A folder that is not there, or n
 with nothing found.
 """
 
+from dataclasses import dataclass
 from functools import partial
 import json
 import os
@@ -32,12 +33,13 @@ from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import OBSERVATION_FILES
 from scripts.ingestion.collectors import hmt_forecasts
 from scripts.ingestion.collectors.eia_api import FEEDS
+from scripts.headlines import strip
 from scripts.news_attention import meter
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers, sources
 
 from . import bundle
-from .permitted import ECONOMY, EVENT_FIELDS, NOTICES
+from .permitted import ECONOMY, EVENT_FIELDS, NOTICES, may_quote
 from .publish import DATES, FORECASTS, HEADLINES, NEWS, POINTER, STATUS
 
 PAUSED = "paused"  # left by deploy/aws/server/daily.sh while the run has stopped the API
@@ -81,6 +83,7 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
     trials = _trial_texts(root, private)
     secrets = {name: value for name, value in os.environ.items() if KEY_NAME.search(name) and len(value) >= 8}
     name = partial(_named, secrets=secrets)
+    decisions = _decisions(root, allowed, registry)
     found = []
     if not (public / FORECASTS / POINTER).is_file():
         # An empty folder, say the image's own /srv/public in a container started without the mount, finds nothing.
@@ -97,7 +100,7 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
             found.append(f"{where}: cannot be read")
             continue
         found += [f"{where}: {problem}" for problem in _file_problems(where, path, raw, content, approved, trials,
-                                                                         registry, allowed, secrets, name)]
+                                                                         registry, allowed, decisions, secrets, name)]
     # A known name can still hold a key: no line is printed with one.
     return [_hide_keys(line, secrets) for line in found]
 
@@ -108,7 +111,7 @@ def public_files(public):
     return sorted(p for p in public.rglob("*") if p.is_file() and not _hidden(p.relative_to(public)))
 
 
-def _file_problems(where, path, raw, content, approved, trials, registry, allowed, secrets, name):
+def _file_problems(where, path, raw, content, approved, trials, registry, allowed, decisions, secrets, name):
     """The problems of one file. Every public file is a JSON object; one of another shape somewhere inside gets a line,
     and the other files are still checked. The key rule reads the raw text, so it runs whatever the shape."""
     keys = _keys(raw, content, secrets, name)
@@ -116,10 +119,44 @@ def _file_problems(where, path, raw, content, approved, trials, registry, allowe
         return ["is not a JSON object", *keys]
     try:
         return [*_series_problems(where, path, content, allowed, name),
-                *_private(where, raw if content is None else content, approved, trials, registry, name), *keys]
+                *_private(where, raw if content is None else content, approved, trials, registry, name),
+                *_switched_off(where, content, decisions, name), *keys]
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         return [f"has a part of a shape the check does not know ({type(error).__name__}), so it was not fully checked",
                 *keys]
+
+
+@dataclass(frozen=True)
+class Decisions:
+    """What Karim's saved decisions take off the site, read as the publish step reads them."""
+    outlets: frozenset  # the headline strip's outlets switched on
+    known_outlets: frozenset
+    quote: bool  # while any series may not be quoted, the strip is empty (strip.publish)
+    meter: bool
+    withdrawn: frozenset  # the days whose stored briefing is withdrawn: every public version shows only the notice
+
+
+def _decisions(root, allowed, registry):
+    return Decisions(frozenset(strip.switched_on(root)), frozenset(strip.outlets(registry)), may_quote(allowed),
+                     meter.switched_on(root),
+                     frozenset(record["date"] for record in published.stored(root) if record.get("withdrawn")))
+
+
+def _switched_off(where, content, decisions, name):
+    """Anything still public that a decision took down: the publish step does it, and this catches one that did not."""
+    found = []
+    if where == HEADLINES:
+        shown = [each.get("id") for each in content.get("outlets") or ()]
+        if shown and not decisions.quote:
+            found.append("shows headlines while a series may not be quoted")
+        found += [f"shows {outlet if outlet in decisions.known_outlets else name(str(outlet))}, whose headlines are "
+                  "switched off" for outlet in shown if outlet not in decisions.outlets]
+    elif where == meter.FILE and content.get("topics") and not decisions.meter:
+        found.append("shows the news meter, which is switched off")
+    elif where.startswith(f"{published.STORE}/") and where.split("/")[-1][:10] in decisions.withdrawn \
+            and (content.get("items") or content.get("documents")):
+        found.append("shows the text of a briefing that was withdrawn")
+    return found
 
 
 def _unlisted(where, name):

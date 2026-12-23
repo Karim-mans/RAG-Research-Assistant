@@ -9,12 +9,13 @@ import json
 import shutil
 from unittest.mock import patch
 
-from scripts.briefing import publishing
+from scripts.briefing import corrections, publishing
 from scripts.dated_events.events_file import FILE as EVENTS, EVENT, events_file
 from scripts.dated_events.review import read_reviewed
 from scripts.deploy.audit import problems
 from scripts.deploy.cli import main
 from scripts.deploy.publish import _NAMES, NEWS
+from scripts.headlines import strip
 from scripts.news_attention import history, meter
 from tests.fake_site import BRIEFING_FIXTURES, store_trials
 from tests.test_news_attention_meter import NOW, ordinary, weeks
@@ -270,6 +271,43 @@ class PrivateTests(AuditCase):
         self.assertIn("[a key]", said)
         self.assertIn("[the value of COHERE_API_KEY]", said)
         self.assertIn("a-privat… (39 characters)", said)
+
+
+class SwitchedOffTests(AuditCase):
+    """What a decision took down must not be public: the publish step does it, and the check catches a step that did
+    not."""
+
+    def publish_headlines(self):
+        strip.save(self.root, {"eia_news": {"refreshed_at": NOW, "headlines": [
+            {"title": "Henry Hub rose", "url": "https://www.eia.gov/todayinenergy/1", "at": NOW}]}})
+        strip.switch(self.root, ["eia_news"], on=True, now=NOW)
+        self.run_command("publish")
+        self.assertTrue(json.loads((self.public / strip.HEADLINES).read_text())["outlets"])
+        self.assertEqual(self.found(), [])
+
+    def test_an_outlet_switched_off_but_still_public_fails(self):
+        self.publish_headlines()
+        strip.switch(self.root, ["eia_news"], on=False, now=NOW)  # decided, but not yet published
+        self.assertEqual(self.found(), [f"{strip.HEADLINES}: shows eia_news, whose headlines are switched off"])
+
+    def test_headlines_still_public_while_a_series_may_not_be_quoted_fail(self):
+        self.publish_headlines()
+        (self.root / "series-off.json").write_text(json.dumps({"off": ["BREPUUS"]}))
+        self.assertIn(f"{strip.HEADLINES}: shows headlines while a series may not be quoted", self.found())
+
+    def test_the_meter_switched_off_but_still_public_fails(self):
+        meter.switch(self.root, on=False, now=NOW)
+        self.assertEqual(self.found(), [f"{meter.FILE}: shows the news meter, which is switched off"])
+
+    def test_a_withdrawn_briefing_whose_text_is_still_public_fails_in_every_version(self):
+        kept = (self.public / "briefings" / "2026-04-08.json").read_text()
+        corrections.withdraw(self.root, "2026-04-08", reason="A figure was wrong.", at=NOW)
+        self.run_command("publish")
+        self.assertEqual(self.found(), [])
+        for name in ("2026-04-08.json", "2026-04-08.v1.json"):  # a publish step that failed to take the text down
+            (self.public / "briefings" / name).write_text(kept)
+        self.assertEqual(self.found(), [f"briefings/{name}: shows the text of a briefing that was withdrawn"
+                                        for name in ("2026-04-08.json", "2026-04-08.v1.json")])
 
 
 class CommandTests(AuditCase):
