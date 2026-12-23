@@ -304,6 +304,30 @@ The bucket holds the archive's nightly copies and visitors' runs for 7 days, but
 
 These steps for a lost disk have not been rehearsed on the server.
 
+### Taking the archive back from version 8 on the server
+
+Version 8 adds the `yearly_forecasts` table ([ingestion](ingestion.md#take-back-the-yearly-forecasts-table)). Code from before it refuses a version 8 archive, so the nightly run would fail every night (the site stays up). Before going back to images from before version 8 (`deploy/aws/site.sh rollback`, or the `Deploy` workflow's rollback), take the archive back first, with the newer images still in place. Not during a run.
+
+1. From the Mac, switch the nightly run off:
+   ```bash
+   deploy/aws/site.sh daily-off
+   ```
+2. On the server (`aws ssm start-session --target SERVER_ID`), stop the API, keep a copy of the archive, and take it back. It prints the number of collected forecasts it drops; the Treasury's file can be collected again for free.
+   ```bash
+   sudo docker stop rag-assistant-api-1
+   sudo cp -p /data/archive/eia.sqlite3 /data/archive/eia-at-version-8.sqlite3
+   sudo docker run --rm --user 1000 -v /data/archive:/srv/rag/archive "$(sudo docker inspect -f '{{.Config.Image}}' rag-assistant-api-1)" python -c "import sqlite3; from scripts.ingestion.storage import revert_yearly_forecasts as r; r(sqlite3.connect('/srv/rag/archive/eia.sqlite3'))"
+   ```
+   The same `docker run` wrapper made the backup on the server on 23 December 2026; the taking back itself was rehearsed on a copy of the live archive on a Mac, not on the server. It refuses an archive at any version but 8 and changes nothing then. It runs in one transaction, so a failure leaves the archive at version 8.
+3. From the Mac, start the site again, then roll the images back if that was the aim:
+   ```bash
+   deploy/aws/site.sh restart
+   deploy/aws/site.sh rollback
+   ```
+4. Switch the nightly run on again with `deploy/aws/site.sh daily-on` once the served images and the archive's version agree.
+
+To undo it, put the copy from step 2 back with the API stopped (`sudo mv /data/archive/eia-at-version-8.sqlite3 /data/archive/eia.sqlite3`), then `deploy/aws/site.sh restart`. Going further back, to version 6, works the same way with `revert_observation_versions`, after this step.
+
 ## News-attention trial
 
 Switched off on 2026-12-21 after one night, all refused; the meter uses GDELT's daily files instead ([why](news-attention.md)). The commands below stay for the record.
