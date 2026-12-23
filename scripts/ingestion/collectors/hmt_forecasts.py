@@ -33,6 +33,10 @@ MAX_FIGURES = 5_000  # that file gives 2,225, and an edition about 12
 # 35 of 736; another 18 are for a quarter already over. Bank Rate has more than inflation: it stood still for years, and
 # 12 of its ranges read 0 to 0 in 2018 and 2019.
 MAX_SINGLE = 0.2
+# That share is of the whole file, where one edition has four ranges or fewer. So the newest edition, the one the pages
+# show, is also judged alone: since mid-2020 no edition had more than one range of one number.
+MAX_SINGLE_NEWEST = 1
+MAX_WITHDRAWN = 3  # forecasts saved before that one run may take away as now of one number; a correction is one or two
 
 # The file's own names, and what the archive calls them. What each figure measures is in scripts/economy/forecast_rules.py.
 SERIES = {"CPI (Q4)": "HMT_CPI_Q4", "Official Bank rate (Q4)": "HMT_BANK_RATE_Q4"}
@@ -101,6 +105,12 @@ def without_single_figures(figures):
     ahead = [key for key in ranges if not ended(key)]
     if len(unexpected := [key for key in single if not ended(key)]) > len(ahead) * MAX_SINGLE:
         raise ValueError(f"{len(unexpected)} of the {len(ahead)} ranges are one number, {unexpected[-1]} among them.")
+    if ahead:
+        newest = max(editions(ahead))
+        there = [key for key in ahead if key[1] == newest]
+        if (count := sum(key in single for key in there)) > MAX_SINGLE_NEWEST:
+            raise ValueError(f"The file of averages has changed: in the newest edition, {newest}, {count} of the "
+                             f"{len(there)} ranges are one number.")
     if len(kept) > MAX_FIGURES:
         raise ValueError(f"The file of averages gives {len(kept):,} figures, over {MAX_FIGURES:,}.")
     return kept, single
@@ -132,6 +142,11 @@ def save(db, figures, single, url, digest):
         _, edition, target, statistic = min(lost, key=lambda key: (key[1], key[0], key[2], key[3]))
         raise ValueError(f"The file of averages lacks {len(lost)} figures saved before, of {', '.join(series)}, in editions "
                          f"{held[0]} to {held[-1]}, the first the {statistic} for {target} in {edition}. The saved ones stay.")
+    withdrawn = sorted({key[:3] for key in saved.keys() - read.keys()}, key=lambda key: (key[1], key[0], key[2]))
+    if len(withdrawn) > MAX_WITHDRAWN:
+        series, edition, target = withdrawn[0]
+        raise ValueError(f"The file of averages would take {len(withdrawn)} forecasts saved before away, the first {series} "
+                         f"for {target} in {edition}, as their ranges are now one number. The saved ones stay.")
     now = datetime.now(timezone.utc).isoformat()
     with db:
         db.execute("DELETE FROM yearly_forecasts WHERE source_id = ?", (SOURCE,))

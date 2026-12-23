@@ -29,6 +29,27 @@ NAMED_RATE = b"2027,46327,46327,Example Bank,7.6543,Official Bank rate (Q4),5\r\
 KEPT = 47  # figures kept from the fixture: 25 of inflation and 22 of Bank Rate
 
 
+def full_length(collapsed=()):
+    """Averages for as many editions as the real file has, 197 to November 2026, each with two years of both series: in
+    a file this long, one edition is a small share. In each (edition, series, target year) of `collapsed`, the highest
+    figure stands in all three rows."""
+    rows = [(SAMPLES / "averages.csv").read_bytes().splitlines()[0].decode("cp1252")]
+    for n in range(2010 * 12 + 6, 2026 * 12 + 11):
+        year, month = n // 12, n % 12 + 1
+        day = (date(year, month, 1) - date(1899, 12, 30)).days
+        for series in ("CPI (Q4)", "Official Bank rate (Q4)"):
+            for target in (year, year + 1):
+                one = (f"{year}-{month:02}", series, target) in collapsed
+                rows += [f"{target},{day},{day},{who},{4.5 if one else value},{series},5"
+                         for who, value in (("Independent", 3.1), ("Highest", 4.5), ("Lowest", 2.2))]
+    return ("\r\n".join(rows) + "\r\n").encode("cp1252")
+
+
+def whole(*editions):
+    return {(edition, series, int(edition[:4]) + ahead) for edition in editions
+            for series in ("CPI (Q4)", "Official Bank rate (Q4)") for ahead in (0, 1)}
+
+
 class GovUk:
     """GOV.UK's listing and the one file that may be read; anything else asked for is an error."""
 
@@ -187,6 +208,33 @@ class HmtForecastsTest(unittest.TestCase):
         self.collect()
         self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts WHERE edition='2026-11' "
                                     "AND series_id='HMT_CPI_Q4' AND target_period='2027-Q4'"), [(0,)])
+
+    def test_a_file_of_the_real_length_that_would_take_several_saved_forecasts_away_is_refused(self):
+        self.site.raw = full_length()
+        self.assertEqual(self.collect().observations, 2364)
+        rows = self.query("SELECT * FROM yearly_forecasts")
+        years = [f"{year}-{month:02}" for year in (2023, 2024, 2025) for month in range(1, 13)]
+        for editions, said in ((["2026-11"], "in the newest edition, 2026-11, 4 of the 4 ranges are one number"),
+                               (["2020-05"], "would take 4 forecasts saved before away, the first HMT_BANK_RATE_Q4 for 2020-Q4 in 2020-05"),
+                               (years, "would take 144 forecasts saved before away, the first .* in 2023-01")):
+            with self.subTest(said):
+                self.site.raw = full_length(whole(*editions))
+                with self.assertRaisesRegex(ValueError, said):
+                    self.collect()
+                self.assertEqual(self.query("SELECT * FROM yearly_forecasts"), rows)
+        self.site.raw = full_length({("2026-11", "CPI (Q4)", 2027), ("2020-05", "CPI (Q4)", 2020)})
+        self.collect()  # two forecasts corrected to one number
+        self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts"), [(2364 - 6,)])
+
+    def test_a_newest_edition_mostly_of_one_number_is_refused_though_nothing_of_it_was_saved(self):
+        for collapsed in (whole("2026-11"), {("2026-11", "CPI (Q4)", 2026), ("2026-11", "CPI (Q4)", 2027)}):
+            self.site.raw = full_length(collapsed)
+            for read in (self.collect, lambda: hmt_forecasts.dry_run(self.site)):
+                with redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                        ValueError, f"in the newest edition, 2026-11, {len(collapsed)} of the 4 ranges are one number"):
+                    read()
+        self.site.raw = full_length(whole("2018-11"))  # as real older editions are
+        self.assertEqual(self.collect().observations, 2364 - 12)
 
     def test_only_the_spreadsheet_of_averages_is_read_and_only_at_its_usual_size(self):
         every, averages = self.site.listing["details"]["attachments"]
