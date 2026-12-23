@@ -15,6 +15,7 @@ import unittest
 import unittest.mock
 
 import httpx
+import openai
 
 from evals.briefing import causes, judge, leakage, paid, replay, scoring
 from evals.briefing.demo import (
@@ -22,6 +23,7 @@ from evals.briefing.demo import (
 from evals.briefing.reference import ReferenceChanged, approve, record_version
 from evals.briefing.run import RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed, score_part
 from evals.briefing.score import main
+from scripts.ingestion import storage
 from scripts.daily.spend import CapReached, price
 from scripts.indexing.embeddings import COLLECTION
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
@@ -63,6 +65,39 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(rules, {"snapshot-1": "not_a_run_source", "snapshot-2": "availability_unknown",
                                  "snapshot-3": "not_in_passages"})
         self.assertEqual((listing["documents"], listing["state"]), ([], "quiet"))  # D. is another day's news
+
+    def corrected_bulletin(self):
+        """An ONS bulletin as the archive holds one corrected after the day: the current page, collected later with a
+        correction notice dated after the day, and the edition it replaced (/previous/v1), saved as a document of its
+        own with the text readers had on the day."""
+        bulletin = "https://www.ons.gov.uk/cpi/april2026"
+        save_copy(self.archive, 316, "ons", "ons:cpi:2026-05", DAY.isoformat(), "2026-11-19T19:33:30+00:00",
+                  ["Corrected."], url=bulletin, notices=[("5 July 2026 07:00", "An error has been identified.")])
+        save_copy(self.archive, 317, "ons", "ons:cpi:2026-05:previous/v1", DAY.isoformat(),
+                  "2026-11-19T19:33:31+00:00", ["As published."], url=f"{bulletin}/previous/v1")
+        for snapshot, document in ((316, "ons:cpi:2026-05"), (317, "ons:cpi:2026-05:previous/v1")):
+            add_passages(self.corpus, snapshot, document, ["Text."], source="ons")
+
+    def test_a_bulletin_corrected_after_the_day_is_offered_as_the_edition_readers_had_on_the_day(self):
+        self.corrected_bulletin()
+        listing = self.listing(sources=("ons",))
+        [offered] = listing["documents"]
+        self.assertEqual((offered["id"], offered["document_id"], offered["class"]),
+                         ("snapshot-317", "ons:cpi:2026-05", "new"))
+        self.assertEqual(listing["levels"], {"snapshot-317": "estimated"})
+        # The replaced edition's own document is the same text, already offered as its bulletin: left out once.
+        self.assertEqual([(each["document_id"], each["rule"]) for each in listing["left_out"]],
+                         [("ons:cpi:2026-05:previous/v1", "superseded")])
+
+    def test_a_copy_the_archive_cannot_find_leaves_its_document_out_and_never_stops_the_replay(self):
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00", ["A."])
+        add_passages(self.corpus, 1, "eia_news:1", ["A."])
+        with unittest.mock.patch.object(replay, "document_at", lambda db, document, day: {
+                "snapshot_id": 99, "availability": "confirmed"}):
+            listing = self.listing()
+        self.assertEqual(listing["documents"], [])
+        self.assertEqual([(each["document_id"], each["rule"]) for each in listing["left_out"]],
+                         [("eia_news:1", "copy_missing")])
 
     def test_values_first_seen_by_the_cutoff_are_offered_and_later_ones_are_not(self):
         save_value(self.archive, "NGHHUUS", "2026-06-15", 3.1, "2026-06-16T12:00:00+00:00")
@@ -177,6 +212,12 @@ class CauseTests(unittest.TestCase):
         add_passages(self.corpus, 5, "ons:cpi:v1", ["x"])
         self.sources = {"eia_news", "ons"}
         self.assertEqual(self.cause(an_entry(source="ons", document_id="ons:cpi:v1")), ("coverage gap", "kind"))
+
+    def test_a_bulletin_corrected_after_the_day_is_on_the_list_so_missing_it_is_no_coverage_gap(self):
+        ReplayTests.corrected_bulletin(self)
+        self.sources = {"eia_news", "ons"}
+        cause, _ = self.cause(an_entry(source="ons", document_id="ons:cpi:2026-05"))
+        self.assertEqual(cause, "selection failure")  # it reached the list; this draft never had it on picking's
 
     # Collection failure: the first place it is missing
 
@@ -339,6 +380,50 @@ class CauseTests(unittest.TestCase):
         self.draft["writing"]["items"][0]["sentences"] = []
         self.assertEqual(self.cause(), ("generation failure", "quote check"))
 
+    # Provider failure: a timeout, outage or failed call, never the briefing's doing
+
+    def test_a_question_the_provider_failed_is_a_provider_failure_and_any_other_failed_question_is_not(self):
+        self.draft["research"][0] = {"pick": "pick-1", "outcome": "failed", "counts": False, "run_id": None,
+                                     "error": "APITimeoutError: Request timed out."}
+        found = causes.cause_of(an_entry(), self.records())
+        self.assertEqual((found["cause"], found["step"]), ("provider failure", "research"))
+        self.assertIn("APITimeoutError", found["detail"])
+        self.draft["research"][0]["error"] = "RuntimeError: no research here"
+        self.assertEqual(self.cause()[0], "unknown")
+
+    def test_a_night_the_provider_stopped_in_writing_lost_its_researched_stories_to_the_provider(self):
+        self.draft.update(state="failed", failed_in="writing", error="APIConnectionError: Connection error.")
+        del self.draft["writing"], self.draft["checking"]
+        self.assertEqual(self.cause(), ("provider failure", "writing"))
+        self.draft["error"] = "ValueError: the writer's answer was not JSON"  # not the provider's
+        self.assertEqual(self.cause(), ("generation failure", "quote check"))
+
+    def test_a_night_the_provider_stopped_in_picking_lost_every_story_on_its_list(self):
+        self.draft = {"state": "failed", "failed_in": "picking", "error": "InternalServerError: Error code: 503",
+                      "items": []}
+        self.assertEqual(self.cause(), ("provider failure", "picking"))
+
+    def test_a_check_the_provider_failed_is_a_provider_failure_and_other_failed_calls_stay_unchecked(self):
+        self.drop_unchecked(unchecked={"cause": "failed call",
+                                       "detail": "a check or repair call failed: APITimeoutError: Request timed out."})
+        self.assertEqual(self.cause(), ("provider failure", "checking"))
+        self.drop_unchecked(unchecked={"cause": "failed call", "detail": "a check or repair call failed: KeyError: 'x'"})
+        self.assertEqual(self.cause(), ("unchecked", "call failed"))
+
+    def test_a_night_the_provider_stopped_in_research_lost_the_claims_waiting_for_the_writer(self):
+        self.draft.update(state="failed", failed_in="research", error="APIConnectionError: Connection error.")
+        del self.draft["writing"], self.draft["checking"]
+        self.assertEqual(self.cause(), ("provider failure", "research"))
+
+    def test_what_a_run_lost_to_the_provider_is_listed(self):
+        self.draft.update(state="failed", failed_in="writing", error="APITimeoutError: Request timed out.")
+        self.draft["research"].append({"pick": "pick-2", "outcome": "failed", "counts": False, "run_id": None,
+                                       "error": "RateLimitError: Error code: 429"})
+        self.assertEqual(causes.provider_losses(self.draft), {
+            "night": "writing: APITimeoutError: Request timed out.",
+            "questions": ["pick-2: RateLimitError: Error code: 429"], "checks": []})
+        self.assertEqual(causes.provider_losses(None), {"night": None, "questions": [], "checks": []})
+
     def test_an_unchecked_item_beats_a_story_lost_at_writing_but_not_one_that_passed_the_check(self):
         path = {"cause": "unchecked", "step": "money ran out", "detail": ""}
         for step, winner in (("shown to research", "unchecked"), ("writing", "unchecked"),
@@ -439,6 +524,12 @@ class FigureCauseTests(unittest.TestCase):
         self.assertEqual(self.listing["figures"][0]["id"], FIGURE)
         self.assertEqual(self.cause(), ("generation failure", "sentence check"))
         self.assertEqual(self.cause(a_figure_entry(series="NGHHUUS")), ("generation failure", "sentence check"))
+
+    def test_a_value_handed_to_a_writer_the_provider_stopped_is_a_provider_failure(self):
+        self.draft.update(state="failed", failed_in="writing", error="APITimeoutError: Request timed out.")
+        del self.draft["writing"], self.draft["checking"]
+        self.draft["research"][0].update(claims=[], draft_claims=[])
+        self.assertEqual(self.cause(), ("provider failure", "writing"))
 
     # Coverage gap
 
@@ -699,6 +790,44 @@ class JudgeTests(unittest.TestCase):
                 judge.checked_facts(answer, self.entry, self.items)
 
 
+    def test_a_facts_answer_of_any_other_shape_cannot_be_scored(self):
+        good = {"verdict": "covered", "items": [1], "why": ""}
+        for answer in ({"facts": ["covered", "covered"]},  # the checker's examples, and other shapes
+                       {"facts": [{"verdict": "covered", "items": 1}, good]},
+                       {"facts": [{"verdict": ["covered"], "items": [1]}, good]},
+                       {"facts": [{"verdict": {"x": 1}, "items": [1]}, good]},
+                       {"facts": [{"verdict": "covered", "items": ["1"]}, good]},
+                       {"facts": [{"verdict": "covered", "items": [True]}, good]},
+                       {"facts": [{"verdict": "covered", "items": [[1]]}, good]},
+                       {"facts": [None, good]}, {"facts": {"a": 1}}, {"facts": "covered"}, [1], None, "x", 3):
+            with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
+                judge.checked_facts(answer, self.entry, self.items)
+
+    def test_an_items_answer_of_any_other_shape_cannot_be_scored(self):
+        items = [{"number": 1}, {"number": 2}]
+        good = {"item": 2, "unsupported": [], "wrong_figures": [], "repeats": None}
+        for answer in ({"items": [1, 2]}, {"items": ["a"]}, {"items": [{"item": None}, {"item": 1}]},
+                       {"items": [{"item": 1, "unsupported": 5, "wrong_figures": [], "repeats": None}, good]},
+                       {"items": [{"item": 1, "unsupported": [], "wrong_figures": "x", "repeats": None}, good]},
+                       {"items": [{"item": 1, "unsupported": [[]], "wrong_figures": [], "repeats": None}, good]},
+                       {"items": [{"item": 1, "unsupported": [], "wrong_figures": [], "repeats": "1"}, good]},
+                       {"items": [{"item": 1, "unsupported": [], "wrong_figures": [], "repeats": 7}, good]},
+                       {"items": [{"item": True}, good]}, {"items": [{"item": "1"}, good]},
+                       {"items": [None, good]}, {"items": "x"}, [1], None, "x"):
+            with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
+                judge.checked_items(answer, items)
+        checked = judge.checked_items({"items": [{"item": 1}, good]}, items)  # missing lists read as empty
+        self.assertEqual(checked[0], {"item": 1, "unsupported": [], "wrong_figures": [], "repeats": None})
+
+    def test_an_outcome_answer_of_any_other_shape_cannot_be_scored(self):
+        listed = {"outcomes": [{"grade": "pass"}, {"grade": "fail"}]}
+        for answer in ({"response": "0"}, {"response": True}, {"response": [0]}, {"response": 2}, {"response": 0.0},
+                       [0], None, "x"):
+            with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
+                judge.checked_outcome(answer, listed)
+        self.assertEqual(judge.checked_outcome({"response": None}, listed)["response"], None)
+        self.assertEqual(judge.checked_outcome({"response": 1, "why": "said"}, listed)["response"], 1)
+
 class FakeRepo:
     def __init__(self, changed=()):
         self.changed = list(changed)
@@ -890,7 +1019,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual((run["statuses"], run["recall"]["own"]["share"]), ({"not_evaluable": 1}, None))
         self.assertEqual(run["recall"]["own"]["levels"], {"confirmed": 0, "estimated": 0, "unknown": 1})
 
-    def test_an_offered_entry_without_a_level_fails_the_run(self):
+    def test_an_offered_entry_without_a_level_fails_the_run_and_stops_the_pass_before_its_night(self):
         real = replay.replay_list
 
         def unlevelled(*args, **kwargs):
@@ -898,8 +1027,27 @@ class RunnerTests(unittest.TestCase):
             listing["levels"] = {}
             return listing
         with unittest.mock.patch("evals.briefing.run.replay.replay_list", unlevelled):
-            with self.assertRaisesRegex(RunFailed, "snapshot-1"):
-                self.score()
+            result = self.score()
+        stopped = json.loads((result / "result.json").read_text())["stopped"]
+        self.assertEqual((stopped["day"], stopped["run"], stopped["when"]), ("2026-06-16", "archive", "error"))
+        self.assertRegex(stopped["why"], f"{RunFailed.__name__}: .*snapshot-1")
+        self.assertFalse((result / "days/2026-06-16/archive/store").exists())  # no night was run
+
+    def test_an_archive_older_than_the_scorer_needs_is_refused_before_anything_runs(self):
+        # The version that adds the EIA values table the replay reads.
+        self.assertEqual(storage.MIGRATIONS[7 - 1].__name__, "_add_observation_versions")
+        with closing(sqlite3.connect(self.archive)) as db:
+            db.execute("PRAGMA user_version = 5")
+        with self.assertRaisesRegex(Refused, "archive is at version 5.*needs version 7 or later"):
+            self.score()
+        self.assertEqual(self.made, [])
+        self.assertFalse(self.out.exists())
+
+    def test_a_missing_archive_is_refused_before_anything_runs(self):
+        self.archive.unlink()
+        with self.assertRaisesRegex(Refused, "no archive at"):
+            self.score()
+        self.assertEqual(self.made, [])
 
     def test_a_run_given_another_model_is_refused_before_any_day_runs(self):
         def models_for(day, kind, withheld):
@@ -1041,6 +1189,129 @@ class PassCapTests(unittest.TestCase):
     def test_a_judge_without_its_record_open_pays_for_nothing(self):
         with self.assertRaises(CapReached):
             paid.JudgeSpend(0.5).reserve("gpt-6-luna", 0.001)
+
+
+class SavedAsItGoesTests(unittest.TestCase):
+    """A pass saves its result after each run, so an error in a later run loses nothing already paid for."""
+
+    setUp = RunnerTests.setUp
+    write_days, models, score = RunnerTests.write_days, RunnerTests.models, RunnerTests.score
+
+    def test_an_error_in_a_later_run_stops_the_pass_cleanly_with_what_it_scored_saved(self):
+        seen = []
+        out = self.out
+
+        class Breaking(ScriptedJudge):
+            def items(self, items):
+                if seen:  # the second run that drafted anything
+                    [folder] = out.glob("development-*")
+                    seen.append(json.loads((folder / "result.json").read_text()))
+                    raise KeyError("an answer nobody thought of")
+                seen.append("first")
+                return super().items(items)
+
+        result = self.score(judge=Breaking())
+        # Saved after the first run, before the second ended: marked as in progress.
+        partial = seen[1]
+        self.assertEqual((partial["state"], partial["runs"]["scored"]), ("in progress", 1))
+        self.assertTrue((result / "scores.json").exists())
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual(manifest["state"], "stopped")
+        self.assertEqual((manifest["stopped"]["day"], manifest["stopped"]["run"], manifest["stopped"]["when"]),
+                         ("2026-06-16", "production", "error"))
+        self.assertIn("KeyError", manifest["stopped"]["why"])
+        self.assertIn("an answer nobody thought of", manifest["stopped"]["why"])
+        self.assertEqual(manifest["runs"], {"scored": 1, "planned": 6})
+        top = (result / "report.md").read_text().split("## Coverage")[0]
+        self.assertIn("Stopped by an error in the 2026-06-16 production run", top)
+        self.assertIn("KeyError", top)
+        self.assertIn("1 of 6 runs scored; the figures below cover only those", top)
+
+    def test_a_pass_that_ends_is_marked_complete(self):
+        manifest = json.loads((self.score() / "result.json").read_text())
+        self.assertEqual((manifest["state"], manifest["stopped"]), ("complete", None))
+
+
+class ProviderFailureTests(unittest.TestCase):
+    """What the provider lost is kept apart from the briefing's quality: out of recall, counted and listed apart."""
+
+    setUp = RunnerTests.setUp
+    write_days, models, score, scores = (RunnerTests.write_days, RunnerTests.models, RunnerTests.score,
+                                         RunnerTests.scores)
+
+    def failing_models(self, error):
+        def models_for(day, kind, withheld):
+            made = self.models(day, kind, withheld)
+
+            def write(instructions, text):
+                raise error
+            return replace(made, write=write)
+        return models_for
+
+    def test_stories_a_provider_timeout_lost_are_left_out_of_recall_and_reported_apart(self):
+        timeout = openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
+        result = self.score(models_for=self.failing_models(timeout))
+        day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
+        self.assertEqual([each["cause"] for each in day["causes"]], ["provider failure"])
+        self.assertIn("writing", day["provider"]["night"])
+        run = self.scores(result)["runs"]["archive"]
+        self.assertEqual(run["recall"]["own"]["of"], 0)  # never counted as a miss
+        self.assertEqual(run["provider"]["entries"], ["2026-06-16 storage-draw"])
+        self.assertEqual(len(run["provider"]["nights"]), 1)
+        report = (result / "report.md").read_text()
+        self.assertIn("Lost to the provider (left out of recall): 1 required entries", report)
+        self.assertIn("nights the provider stopped: 1", report)
+        self.assertIn("generation failure (bad writing) 0", report)  # a timeout is never counted as bad writing
+
+    def test_a_writing_error_that_is_not_the_providers_still_counts_against_the_briefing(self):
+        result = self.score(models_for=self.failing_models(ValueError("not JSON")))
+        run = self.scores(result)["runs"]["archive"]
+        self.assertEqual(run["recall"]["own"]["of"], 1)
+        self.assertEqual(run["provider"]["entries"], [])
+
+    def test_only_a_missed_entry_the_provider_lost_leaves_recall_and_only_its_lost_facts_leave_the_facts(self):
+        from evals.briefing.run import mark_provider
+
+        lost = {"entry": "e", "cause": "provider failure", "verdict": "missing"}
+        cases = [("missed", [{**lost, "fact": None}], True, []),
+                 ("partial", [{**lost, "fact": 1}], False, [1]),
+                 ("wrong", [{**lost, "verdict": "wrong", "fact": 0}], False, []),
+                 ("missed", [{**lost, "cause": "selection failure", "fact": None}], False, [])]
+        for status, found, out, facts in cases:
+            with self.subTest(status=status, found=found):
+                graded = {"id": "e", "status": status}
+                mark_provider(graded, found)
+                self.assertEqual((graded["provider"], graded["provider_facts"]), (out, facts))
+        row = {"status": "partial", "provider": False, "provider_facts": [1],
+               "facts": [{"verdict": "covered"}, {"verdict": "missing"}, {"verdict": "wrong"}]}
+        self.assertTrue(scoring.counted(row))
+        self.assertEqual([each["verdict"] for each in scoring.judged_facts(row)], ["covered", "wrong"])
+
+    def test_a_run_whose_scoring_fails_stops_the_pass_with_the_runs_before_it_saved(self):
+        real = scoring.part_scores
+
+        def breaking(part, days, results, nightly):
+            if len(results) == 2:
+                raise ValueError("a shape the scorer never met")
+            return real(part, days, results, nightly)
+        with unittest.mock.patch("evals.briefing.run.scoring.part_scores", breaking):
+            result = self.score()
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual((manifest["state"], manifest["stopped"]["when"], manifest["runs"]["scored"]),
+                         ("stopped", "error", 1))
+        self.assertIn("scoring it failed: ValueError: a shape the scorer never met", manifest["stopped"]["why"])
+        self.assertIn("1 of 6 runs scored", (result / "report.md").read_text())
+
+    def test_a_pass_stops_after_two_runs_in_a_row_the_provider_failed(self):
+        outage = openai.APIConnectionError(request=httpx.Request("POST", "https://example.org"))
+        result = self.score(models_for=self.failing_models(outage))
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual((manifest["stopped"]["day"], manifest["stopped"]["run"], manifest["stopped"]["when"]),
+                         ("2026-06-16", "production", "provider"))
+        self.assertIn("2 runs in a row", manifest["stopped"]["why"])
+        self.assertEqual(manifest["runs"]["scored"], 2)  # both are scored, with what the provider lost left out
+        top = (result / "report.md").read_text().split("## Coverage")[0]
+        self.assertIn("Stopped after the provider failed in the 2026-06-16 production run", top)
 
 
 class JudgeSpendRecordTests(unittest.TestCase):
@@ -1234,6 +1505,21 @@ class UnreadableJudgeTests(unittest.TestCase):
     setUp = RunnerTests.setUp
     write_days, models, score = RunnerTests.write_days, RunnerTests.models, RunnerTests.score
 
+    def test_answers_of_the_wrong_shape_are_unreadable_and_never_stop_the_pass(self):
+        class Misshapen(ScriptedJudge):
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "covered", "items": 1}, "covered"]}
+
+            def items(self, items):
+                return {"items": [1, 2]}
+
+        result = self.score(judge=Misshapen())
+        day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
+        [entry] = day["entries"]
+        self.assertEqual(entry["status"], "unreadable")
+        self.assertEqual(day["items"], [])
+        self.assertTrue(day["items_unreadable"])
+
     def test_unreadable_answers_are_recorded_with_why_and_left_out_of_recall(self):
         class Unreadable(ScriptedJudge):
             def facts(self, items, entry):
@@ -1325,6 +1611,13 @@ class PaidPassTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
         self.score_paid()  # once it is released, the pass runs
         self.assertTrue(self.asked)
+
+    def test_an_archive_too_old_is_refused_and_the_command_says_so(self):
+        with closing(sqlite3.connect(self.archive)) as db:
+            db.execute("PRAGMA user_version = 5")
+        with self.assertRaisesRegex(Refused, "version 5"):
+            self.score_paid()
+        self.assertEqual(self.asked, [])
 
     def test_the_nights_run_one_after_another_in_order_on_one_thread(self):
         import threading
@@ -1462,6 +1755,13 @@ class PaidCommandTests(unittest.TestCase):
         self.assertIn("--most $0.15 is below the most the pass could spend ($0.24)", printed)
         self.assertIn("stops before any night that could take it past", printed)
         self.assertEqual(self.paid.call_args.kwargs["most"], 0.15)
+
+    def test_a_paid_pass_the_runner_refuses_prints_why_and_calls_nothing(self):
+        self.paid.side_effect = Refused("the archive is at version 5, and the scorer needs version 7 or later")
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "1", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn("Not run: the archive is at version 5", printed)
+        self.assertIn("Nothing was called", printed)
 
     def test_a_pass_while_the_archive_is_held_is_refused_and_calls_nothing(self):
         from scripts.daily.checkout import Busy

@@ -16,6 +16,13 @@ kept beside the entry and not in it, because a figure entry is read back into a 
 (picking.figure_of). Unknown material is never offered: it is left out with the rule `availability_unknown`, as is a
 document of a publisher that is not a source of the run, an earlier ONS edition, or a document with no searchable
 passages. `limitations` names what the replay cannot build, so a miss it causes is a coverage gap.
+
+A bulletin corrected after the day is offered as the edition readers had on the day: when document_at finds that the
+current copy changed later (a correction notice dated after the day) and the replaced edition, which the ONS keeps at
+/previous/vN and the archive saves as a document of its own, was available, that edition is offered under the
+bulletin's own document id. The replaced edition's own document is then left out as superseded: its text is already
+on the list, or it was not the edition of the day. A copy document_at names but the archive cannot find is left out
+(`copy_missing`) instead of stopping the replay.
 """
 
 from contextlib import closing
@@ -25,7 +32,8 @@ import sqlite3
 
 from scripts.briefing.what_is_new import entry
 from scripts.ingestion.collectors.eia_api import FEEDS
-from scripts.ingestion.availability import CONFIRMED, ESTIMATED, UNKNOWN, document_at, document_copies, observations_at
+from scripts.ingestion.availability import (CONFIRMED, ESTIMATED, UNKNOWN, document_at, document_copies,
+                                            observations_at, superseded_editions)
 from scripts.rag_assistant.research_agent.utils.figures import ObservedFigure
 from scripts.sources.cpi import is_superseded
 
@@ -111,15 +119,27 @@ def day_documents(db, day, sources, searchable):
         if available is None:
             continue
         snapshot = available["snapshot_id"]
-        copy = next(copy for copy in document_copies(db, document_id) if copy["id"] == snapshot)
+        # The copy may be an edition the bulletin replaced later (document_at offers those too).
+        copy = next((copy for copy in [*document_copies(db, document_id), *superseded_editions(db, document_id)]
+                     if copy["id"] == snapshot), None)
+        if copy is None:
+            yield {"id": f"snapshot-{snapshot}", "kind": "document", "snapshot_id": snapshot, "source_id": source,
+                   "document_id": document_id, "publisher": source, "title": None, "url": None,
+                   "published_on": day.isoformat(), "collected_at": None, "class": None}, available["availability"], \
+                "copy_missing"
+            continue
         doc = json.loads(db.execute("SELECT document_json FROM snapshots WHERE id = ?", (snapshot,)).fetchone()[0])
         item = {"id": f"snapshot-{snapshot}", "kind": "document", "snapshot_id": snapshot, "source_id": source,
                 "document_id": document_id, "publisher": source, "title": doc.get("title"), "url": doc.get("url"),
                 "published_on": doc.get("published_on"), "collected_at": copy["retrieved_at"],
                 "class": "revised" if copy["changed"] else "new"}
         level = available["availability"]
+        # Superseded by the document's own newest address, not the offered copy's: a replaced edition offered under
+        # the bulletin's id keeps its /previous/vN address, which would leave the bulletin itself out.
+        own_url, = db.execute("SELECT canonical_url FROM document_metadata WHERE document_id = ? ORDER BY snapshot_id "
+                              "DESC LIMIT 1", (document_id,)).fetchone()
         rule = ("not_a_run_source" if source not in sources
-                else "superseded" if is_superseded(source, doc.get("url") or "")
+                else "superseded" if is_superseded(source, own_url or "")
                 else "availability_unknown" if level == UNKNOWN
                 else "not_in_passages" if snapshot not in searchable else None)
         yield item, level, rule

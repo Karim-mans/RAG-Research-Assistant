@@ -6,7 +6,8 @@ from .causes import CAUSES, UNCHECKED_STEPS
 
 # How the report names a cause where its plain name could mislead: a generation failure is the writer's (or the
 # research's) doing; an unchecked item is not.
-CAUSE_LABELS = {"generation failure": "generation failure (bad writing)", "unchecked": "lost unchecked"}
+CAUSE_LABELS = {"generation failure": "generation failure (bad writing)", "unchecked": "lost unchecked",
+                "provider failure": "provider failure (timeout, outage or failed call; not the briefing's)"}
 RUN_NAMES = {"archive": "Archive run (every archived source)",
              "production": "Production-equivalent run (only the nightly sources)"}
 
@@ -14,7 +15,13 @@ RUN_NAMES = {"archive": "Archive run (every archived source)",
 # What became of the run a pass stopped at.
 STOPPED = {"before": "That run did not start, nor any after it.",
            "during": "That run's night ran and is counted in the spend, but it was not scored; no run after it started.",
-           "after": "That run is saved under days/ but left out of the figures; no run after it started."}
+           "after": "That run is saved under days/ but left out of the figures; no run after it started.",
+           "provider": "That run and the ones before it are scored, with what the provider lost left out of "
+                       "recall; no run after it started.",
+           "error": "That run broke off and was not scored; any spend its night made is counted, and no run after it "
+                    "started."}
+# How the "Stopped ..." line names the run, where the stop is not before, during or after it.
+STOPPED_WHEN = {"error": "by an error in", "provider": "after the provider failed in"}
 
 
 def percent(found):
@@ -43,11 +50,15 @@ def report(scores, manifest):
                         f"{', '.join(map(str, versions['judge_seen'])) or 'none'})."]
     if note := manifest.get("version_note"):
         lines[2:2] = [f"**Model version:** {note}", ""]
+    runs = manifest["runs"]
     if stopped := manifest.get("stopped"):
-        runs = manifest["runs"]
-        lines += [f"Stopped {stopped['when']} the {stopped['day']} {stopped['run']} run: {stopped['why']}. "
+        when = STOPPED_WHEN.get(stopped["when"], stopped["when"])
+        lines += [f"Stopped {when} the {stopped['day']} {stopped['run']} run: {stopped['why']}. "
                   + STOPPED[stopped["when"]] + f" {runs['scored']} of {runs['planned']} runs scored; the figures "
                   "below cover only those.", ""]
+    elif manifest.get("state") == "in progress":
+        lines += [f"In progress: {runs['scored']} of {runs['planned']} runs scored so far; the figures below cover "
+                  "only those.", ""]
     lines += ["## Coverage of the reference by the sources", ""]
     for group, found in scores["coverage"].items():
         lines.append(f"- {group}: {found['entries']} required entries ({levels(found['levels'])})")
@@ -89,6 +100,11 @@ def coverage_lines(run):
         + (f" ({', '.join(run['not_evaluable'])})" if run["not_evaluable"] else "") + ".",
         f"- Judge's answer unreadable (not scored, never a pass): {len(run.get('judge_unreadable', []))}"
         + listed(run.get("judge_unreadable", [])) + ".",
+        f"- Lost to the provider (left out of recall): {len(run['provider']['entries'])} required entries"
+        + listed(run["provider"]["entries"]) + f"; nights the provider stopped: {len(run['provider']['nights'])}"
+        + listed(run["provider"]["nights"]) + f"; research questions it failed: {len(run['provider']['questions'])}"
+        + listed(run["provider"]["questions"]) + f"; checks it failed: {len(run['provider']['checks'])}"
+        + listed(run["provider"]["checks"]) + ".",
         f"- Required facts covered (every evaluable required entry, credit per fact): {facts['covered']} of "
         f"{facts['of']} ({facts['missing']} missing; {facts['wrong']} stated wrongly, counted under factual "
         f"accuracy); confirmed {facts['by_level']['confirmed']['covered']} of {facts['by_level']['confirmed']['of']}, "

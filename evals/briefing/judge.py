@@ -67,36 +67,70 @@ class BadVerdict(ValueError):
     """A judge's answer that cannot be scored."""
 
 
+def is_number(value):
+    """A whole number as JSON writes one: not a bool, a float or a string of digits."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def numbered(value, items, what):
+    """`value` as a list of item numbers the briefing has; BadVerdict for anything else."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(is_number(number) and 1 <= number <= len(items) for number in value):
+        raise BadVerdict(f"{what} must list item numbers of the briefing, not {value!r}")
+    return value
+
+
+def texts(value, what):
+    """`value` as a list of strings; BadVerdict for anything else."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(each, str) for each in value):
+        raise BadVerdict(f"{what} must be a list of texts, not {value!r}")
+    return value
+
+
 def checked_facts(answer, entry, items):
     facts = answer.get("facts") if isinstance(answer, dict) else None
     if not isinstance(facts, list) or len(facts) != len(entry["facts"]):
         raise BadVerdict(f"the judge gave no verdict for each of the {len(entry['facts'])} facts of {entry['id']}")
+    covering = []  # each fact's item numbers, checked; the judge's own answer is left as it gave it
     for each in facts:
-        if each.get("verdict") not in VERDICTS:
+        if not isinstance(each, dict):
+            raise BadVerdict(f"a fact's verdict must be an object, not {each!r}")
+        if not isinstance(each.get("verdict"), str) or each["verdict"] not in VERDICTS:
             raise BadVerdict(f"{each.get('verdict')!r} is not one of {', '.join(VERDICTS)}")
-        if any(number not in range(1, len(items) + 1) for number in each.get("items") or []):
-            raise BadVerdict(f"the judge named an item the briefing does not have: {each['items']}")
+        covering.append(numbered(each.get("items"), items, "a fact's items"))
         if each["verdict"] == "wrong" and not isinstance(each.get("as_in_source"), bool):
             raise BadVerdict(f"a wrong fact of {entry['id']} needs as_in_source true or false, not "
                              f"{each.get('as_in_source')!r}")
     # as_in_source counts only for a wrong fact: None otherwise, whatever the judge said.
-    return [{"verdict": each["verdict"], "items": list(each.get("items") or []), "why": str(each.get("why") or ""),
+    return [{"verdict": each["verdict"], "items": list(numbers), "why": str(each.get("why") or ""),
              "as_in_source": each["as_in_source"] if each["verdict"] == "wrong" else None}
-            for each in facts]
+            for each, numbers in zip(facts, covering)]
 
 
 def checked_items(answer, items):
     found = answer.get("items") if isinstance(answer, dict) else None
-    if not isinstance(found, list) or sorted(each.get("item") for each in found) != list(range(1, len(items) + 1)):
+    if (not isinstance(found, list) or not all(isinstance(each, dict) and is_number(each.get("item")) for each in found)
+            or sorted(each["item"] for each in found) != list(range(1, len(items) + 1))):
         raise BadVerdict(f"the judge gave no check for each of the {len(items)} items")
-    return [{"item": each["item"], "unsupported": list(each.get("unsupported") or []),
-             "wrong_figures": list(each.get("wrong_figures") or []), "repeats": each.get("repeats")}
-            for each in sorted(found, key=lambda each: each["item"])]
+    checked = []
+    for each in sorted(found, key=lambda each: each["item"]):
+        repeats = each.get("repeats")
+        if repeats is not None:
+            numbered([repeats], items, "repeats")  # only to refuse a number that is no item
+        checked.append({"item": each["item"], "unsupported": list(texts(each.get("unsupported"), "unsupported")),
+                        "wrong_figures": list(texts(each.get("wrong_figures"), "wrong_figures")),
+                        "repeats": repeats})
+    return checked
 
 
 def checked_outcome(answer, listed):
-    response = answer.get("response") if isinstance(answer, dict) else "unreadable"
-    if response is not None and response not in range(len(listed["outcomes"])):
+    if not isinstance(answer, dict):
+        raise BadVerdict(f"the judge's answer must be an object, not {answer!r}")
+    response = answer.get("response")
+    if response is not None and not (is_number(response) and 0 <= response < len(listed["outcomes"])):
         raise BadVerdict(f"the judge chose response {response!r}, which is not listed")
     return {"response": response, "why": str(answer.get("why") or "")}
 

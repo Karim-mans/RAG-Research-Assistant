@@ -93,6 +93,9 @@ def paid_pass(args):
     except Busy as busy:
         print(f"Not run: {busy} Nothing was called.")
         return 2
+    except Refused as refused:
+        print(f"Not run: {str(refused).rstrip('.')}. Nothing was called.")
+        return 2
     print(f"Result: {result}")
     print((result / "report.md").read_text())
     return 0

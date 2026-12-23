@@ -16,7 +16,8 @@ The runner refuses, before anything is paid for:
 - a list nobody has checked (its `checked` entry in versions.json is empty);
 - held-out and older days until the design is frozen at a commit: `frozen.json` beside the lists names the commit, and
   the briefing, research, retrieval and scoring code must be the same now, committed or not;
-- a model other than the one the days were chosen for, which `model.json` names.
+- a model other than the one the days were chosen for, which `model.json` names;
+- an archive older than ARCHIVE_VERSION, which lacks the EIA values table the replay reads.
 
 Each result is a new folder, never written over; a second held-out result is saved beside the first and named a repeat.
 """
@@ -48,6 +49,9 @@ FROZEN = "frozen.json"
 # The code a result depends on: it must not differ from the frozen commit when held-out or older days run.
 DESIGN = ("scripts/briefing", "scripts/rag_assistant", "scripts/retrieval", "evals/briefing")
 NOT_RECORDED = "not recorded: the draft keeps no model name for each response of this call"
+# The archive version that adds the EIA values table (observation_versions) the replay reads: migration 7 in
+# scripts/ingestion/storage.py. A newer archive has it too.
+ARCHIVE_VERSION = 7
 
 
 @dataclass(frozen=True)
@@ -112,6 +116,17 @@ def load_part(part, folder, *, model_name, repo):
     if chosen != model_name:
         raise Refused(f"the days were chosen for {chosen}, not {model_name}: a later model may know their news")
     return days, version
+
+
+def recent_archive(archive):
+    """Refused unless the archive is at ARCHIVE_VERSION or later; read only, before anything runs."""
+    if not Path(archive).is_file():
+        raise Refused(f"there is no archive at {archive}")
+    with closing(sqlite3.connect(f"file:{archive}?mode=ro", uri=True)) as db:
+        found = db.execute("PRAGMA user_version").fetchone()[0]
+    if found < ARCHIVE_VERSION:
+        raise Refused(f"the archive is at version {found}, and the scorer needs version {ARCHIVE_VERSION} or later "
+                      f"(the EIA values table): use a current copy of {archive}")
 
 
 def frozen_design(folder, repo):
@@ -206,6 +221,16 @@ def entry_status(verdicts):
     if "covered" in verdicts:
         return "complete" if set(verdicts) == {"covered"} else "partial"
     return "wrong" if "wrong" in verdicts else "missed"
+
+
+def mark_provider(graded, found_causes):
+    """What the provider lost of one entry is not the briefing's doing (scoring.py): a missed entry it lost is left
+    out of recall (`provider`), and each missing fact it lost out of the facts (`provider_facts`); the rest of a
+    partial entry, and any fact stated wrongly, still counts."""
+    lost = [cause for cause in found_causes if cause["entry"] == graded["id"]
+            and cause["cause"] == "provider failure" and cause["verdict"] == "missing"]
+    graded["provider"] = graded["status"] == "missed" and bool(lost)
+    graded["provider_facts"] = [cause["fact"] for cause in lost if cause["fact"] is not None]
 
 
 def entry_causes(entry, graded, records):
@@ -305,6 +330,9 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
     records = causes.Records(kind, when, sources, Path(archive), corpus, listing, draft, runs)
     items = judging.judge_items(draft)
     entries = [(entry, entry_result(entry, items, judge, nightly)) for entry in day["items"]]
+    found_causes = [cause for entry, graded in entries for cause in entry_causes(entry, graded, records)]
+    for _, graded in entries:
+        mark_provider(graded, found_causes)
     leaks, unrecorded = leakage.leaks(records, day.get("source_corrections", []))
     outside, outside_unrecorded = leakage.outside_sources(records)
     result = {"day": day["cutoff"], "run": kind, "quiet_test": day.get("quiet_test"), "failed": failed,
@@ -318,7 +346,7 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
               "entries": [graded for _, graded in entries],
               **judged_items(judge, items),
               "outcomes": outcome_results(day, items, judge, leaks),
-              "causes": [cause for entry, graded in entries for cause in entry_causes(entry, graded, records)],
+              "causes": found_causes, "provider": causes.provider_losses(draft),
               "leaks": leaks, "unrecorded": unrecorded, "withheld": sorted(withheld),
               "outside_sources": outside, "outside_unrecorded": outside_unrecorded,
               "quiet": quiet_result(day, listing, draft, calls, store)}
@@ -386,13 +414,17 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     named `model_name`, with research that reads no publisher in `withheld` (a real one is
     scripts/briefing/research.assistant(..., withheld=lambda: withheld)): none for the archive run, every publisher
     outside the nightly sources for the production run; a run may instead be given NightModels, made against its own
-    spend when it starts. `judge` grades the finished briefing (judge.py). A paid pass passes its `guard`
+    spend when it starts. The result is saved after each run (state "in progress"), so a pass killed or broken later
+    keeps every run it scored; an unexpected error in a run stops the pass there, and the saved report names the run
+    and the error. What the provider lost (a timeout, outage or failed call) is kept out of recall, and
+    scoring.PROVIDER_STOP runs in a row with such a loss stop the pass. `judge` grades the finished briefing (judge.py). A paid pass passes its `guard`
     (paid.PassGuard), which keeps the judge's spend record in the result folder: a run whose night could take the
     pass past its cap, or into the judge's share of it, is not started, and the pass then stops,
     as it does when the judge stops it (PassStopped); what was scored is saved, and the report says where and why."""
     days, version = load_part(part, folder, model_name=model_name, repo=repo)
     if not days:
         raise Refused(f"the {part} list holds no day")
+    recent_archive(archive)
     sources = {"archive": archive_sources(archive), "production": set(nightly)}
     withheld = {"archive": frozenset(), "production": withheld_from(nightly, archive, corpus)}
     # Every run's models are made and named before anything runs, so a wrong model is refused before any call.
@@ -404,7 +436,11 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     result, earlier = new_result(out, part)
     if guard:
         guard.begin(result)  # the judge's spend is saved in the result folder as it goes
-    results, stopped = [], None
+    # What every save of this pass's result.json, scores.json and report shares.
+    saving = {"part": part, "days": days, "version": version, "result": result, "earlier": earlier,
+              "configured": configuration(models, judge, nightly, repo), "sources": sources, "withheld": withheld,
+              "nightly": nightly, "planned": len(runs), "guard": guard, "out": out}
+    results, stopped, provider_runs = [], None, 0
     for day, kind, each in runs:
         if guard and (why := guard.why_not_start()):
             stopped = {"day": day["cutoff"], "run": kind, "when": "before", "why": why}
@@ -414,6 +450,8 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
                                    nightly=nightly, folder=result / "days", withheld=withheld[kind]))
         except PassStopped as error:
             stopped = {"day": day["cutoff"], "run": kind, "when": "during", "why": str(error)}
+        except Exception as error:  # any fault nobody thought of: stop here and keep what was scored
+            stopped = {"day": day["cutoff"], "run": kind, "when": "error", "why": f"{type(error).__name__}: {error}"}
         if guard:
             store = run_store(result / "days", day["cutoff"], kind)
             guard.night_ended(f"{day['cutoff']} {kind}", money.NightSpend(store, day["cutoff"]).spent())
@@ -421,29 +459,54 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
                 # Its replies came from a model version the pass may not use: saved, but left out of the figures.
                 results.pop()
                 stopped = {"day": day["cutoff"], "run": kind, "when": "after", "why": why}
+        if not stopped:
+            lost = results[-1]["provider"]
+            provider_runs = provider_runs + 1 if lost["night"] or lost["questions"] or lost["checks"] else 0
+            if provider_runs >= scoring.PROVIDER_STOP:
+                stopped = {"day": day["cutoff"], "run": kind, "when": "provider",
+                           "why": f"the provider failed in {provider_runs} runs in a row (last: "
+                                  + "; ".join(filter(None, [lost["night"], *lost["questions"], *lost["checks"]]))
+                                  + ")"}
         if stopped:
             break
+        try:
+            save_result(results, None, "in progress", **saving)  # so a later fault loses no run already paid for
+        except Exception as error:  # scoring or reporting this run failed: stop, and save the runs before it
+            results.pop()
+            stopped = {"day": day["cutoff"], "run": kind, "when": "error",
+                       "why": f"scoring it failed: {type(error).__name__}: {error}"}
+            break
+    save_result(results, stopped, "stopped" if stopped else "complete", **saving)
+    return result
+
+
+def save_result(results, stopped, state, *, part, days, version, result, earlier, configured, sources, withheld,
+                nightly, planned, guard, out):
+    """Write result.json, scores.json and the report for the runs scored so far. `state` is "in progress" (saved after
+    each run), "stopped" or "complete"; the report of any but a complete pass says its figures cover only those runs."""
     scores = scoring.part_scores(part, days, results, nightly)
     response_models = sorted({name for each in results for name in each["response_models"]})
     manifest = {
         "part": part, "result": result.name, "repeat_of": earlier if part == "held_out" else [],
-        "made_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "made_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "state": state,
         "reference": {"version": version["version"], "fingerprint": version["fingerprint"],
                       "checked": version["checked"].get(part)},
-        **configuration(models, judge, nightly, repo),
+        **configured,
         "response_models": {"research": response_models or "not recorded", "picking": NOT_RECORDED,
                             "writing": NOT_RECORDED, "checking": NOT_RECORDED},
         "archive_sources": sorted(sources["archive"]),
         "withheld": {kind: sorted(withheld[kind]) for kind in RUN_KINDS},
         "costs": {kind: scores["runs"][kind]["cost"] for kind in RUN_KINDS},
-        "runs": {"scored": len(results), "planned": len(runs)}, "stopped": stopped,
+        "runs": {"scored": len(results), "planned": planned}, "stopped": stopped,
         "pass": guard.record() if guard else None,
         "reported_versions": guard.reported() if guard else None,
         "outputs": {"days": "days/<day>/<run>/ (list.json, store/ with drafts, runs and spend, day.json)",
                     "scores": "scores.json", "report": "report.md"},
     }
     manifest["version_note"] = version_note(out, part, manifest["reported_versions"])
-    (result / "result.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1))
-    (result / "scores.json").write_text(json.dumps(scores, ensure_ascii=False, indent=1))
-    (result / "report.md").write_text(report(scores, manifest))
-    return result
+    for name, text in (("result.json", json.dumps(manifest, ensure_ascii=False, indent=1)),
+                       ("scores.json", json.dumps(scores, ensure_ascii=False, indent=1)),
+                       ("report.md", report(scores, manifest))):
+        partial = result / f".{name}.partial"
+        partial.write_text(text)
+        partial.replace(result / name)  # never half a file, whenever the pass is stopped

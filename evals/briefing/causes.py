@@ -3,7 +3,9 @@ code from the saved records; no model is asked. A wrong fact's cause follows the
 source error (the briefing repeated a source that was wrong) it names the step where the true fact never reached the
 run, usually because no passage shown held it.
 
-The causes are tried in this order, and the first one proved wins:
+The causes are tried in this order, and the first one proved wins; a provider failure is tried at each stage before
+that stage's own cause (before selection for a night stopped in picking or a question whose research the provider
+failed, before generation and unchecked for a night stopped before writing or a check the provider failed):
 
     coverage gap        no source of the run publishes the evidence, or every list leaves that kind of document out
     collection failure  a run source published it by the cutoff, but it is missing from the archive, from the
@@ -16,9 +18,15 @@ The causes are tried in this order, and the first one proved wins:
                         it), research claim, quote check, writing, sentence check or repair
     unchecked           it was written into an item, and the night dropped that item without checking it, so it is
                         not the writer's doing: money ran out (checking's share of the cap), answer unreadable (the
-                        checking model's answer could not be read), call failed (a check or repair call failed), or
+                        checking model's answer could not be read), call failed (a check or repair call failed, for a
+                        reason other than the provider's: see provider failure), or
                         cause not known (the record says unchecked but not why in a way the scorer reads); the
                         detail names the pick and the record's own words. Never published, so never judged wrong
+    provider failure    the provider lost it, not the briefing: a timeout, outage or failed call (PROVIDER_ERRORS)
+                        stopped the night in the stage that had it (picking; research or writing, for a story whose
+                        claims or handed-in value were waiting for the writer), failed its question's research, or
+                        failed its item's check or repair. The step names the stage. Left out of recall and the
+                        facts (scoring.py), and reported apart
     unknown             a record the decision needs is missing (it is named), or the briefing told the story from
                         another document the reference does not list as equal evidence
 
@@ -66,7 +74,7 @@ from scripts.rag_assistant.research_agent.utils.citations import comparable, com
 from .replay import KIND_RULES, LIMITATIONS, UNBUILT_KINDS, feed_named, value_seen
 
 CAUSES = ("coverage gap", "collection failure", "selection failure", "retrieval failure", "generation failure",
-          "unchecked", "unknown")
+          "unchecked", "provider failure", "unknown")
 GENERATION_STEPS = ("shown to research", "handed in", "research claim", "quote check", "writing", "sentence check",
                     "repair")
 # Why an item was dropped without being checked, as the checking record names it, and the step the scorer reports.
@@ -79,7 +87,14 @@ STEPS = {"coverage gap": ("publisher", "kind"),
          "selection failure": ("screened out before picking", "not picked", "code rejected the pick", "money ran out"),
          "retrieval failure": ("passages shown", "figure handed in"),
          "generation failure": GENERATION_STEPS,
-         "unchecked": UNCHECKED_STEPS}
+         "unchecked": UNCHECKED_STEPS,
+         "provider failure": ("picking", "research", "writing", "checking")}
+# The provider's errors, as a record names them ("TypeName: message"): timeouts, lost connections, overload and its
+# server errors, from OpenAI's and Cohere's clients and httpx under them. Never an answer the briefing could not use.
+PROVIDER_ERRORS = re.compile(
+    r"\b(APITimeoutError|APIConnectionError|InternalServerError|RateLimitError|ServiceUnavailableError|"
+    r"GatewayTimeoutError|TooManyRequestsError|ReadTimeout|ConnectTimeout|WriteTimeout|PoolTimeout|TimeoutException|"
+    r"ConnectError|ReadError|RemoteProtocolError)\b")
 # The stage a draft reached, by its state: a record of that stage, or of one before it, must be there.
 REACHED = {"nothing_picked": "picking", "nothing_researched": "research", "nothing_written": "writing",
            "all_dropped": "checking", "drafted": "checking"}
@@ -106,6 +121,34 @@ class Proved(Exception):
     def __init__(self, cause, step, detail):
         super().__init__(cause, step, detail)
         self.found = {"cause": cause, "step": step, "detail": detail}
+
+
+def provider_error(text):
+    """Whether a record's error text names one of the provider's errors."""
+    return bool(PROVIDER_ERRORS.search(text or ""))
+
+
+def provider_stop(draft):
+    """The stage a provider error stopped the night in, or None."""
+    draft = draft or {}
+    return draft.get("failed_in") if provider_error(draft.get("error")) else None
+
+
+def provider_failed(question):
+    """Whether the provider failed a pick's research (its record's outcome and error)."""
+    return question.get("outcome") == "failed" and provider_error(question.get("error"))
+
+
+def provider_losses(draft):
+    """What the provider lost in one night: the stage it stopped the night in (with the error), the questions whose
+    research it failed and the items whose check or repair it failed, each with its error."""
+    draft = draft or {}
+    checks = [f"{each['pick']}: {each['detail']}" for each in unchecked_items(draft)
+              if each["step"] == UNCHECKED["failed call"] and provider_error(each["detail"])]
+    return {"night": f"{draft['failed_in']}: {draft['error']}" if provider_stop(draft) else None,
+            "questions": [f"{each['pick']}: {each['error']}" for each in draft.get("research") or []
+                          if provider_failed(each)],
+            "checks": checks}
 
 
 def unknown(record, detail=None):
@@ -251,6 +294,8 @@ def selected(listed, records):
         raise unknown("draft")
     picking = draft.get("picking")
     if picking is None:
+        if provider_stop(draft) == "picking":
+            raise Proved("provider failure", "picking", f"the provider stopped the night in picking: {draft['error']}")
         if draft.get("capped_in") == "picking":
             raise Proved("selection failure", "money ran out", "the cap stopped the night before the picking call")
         raise unknown("picking record")
@@ -261,11 +306,18 @@ def selected(listed, records):
     naming = [each for each in picking["accepted"] if listed & set(each["rests_on"])]
     research = {each["pick"]: each for each in draft.get("research") or []}
     went_on = [research[each["id"]] for each in naming if each["id"] in research]
+    # A question the provider failed lost its story to the provider; any other research of it still counts.
+    failed = [each for each in went_on if provider_failed(each)]
+    if failed and len(failed) == len(went_on):
+        raise Proved("provider failure", "research", f"the provider failed its question: {failed[0]['error']}")
+    went_on = [each for each in went_on if each not in failed]
     if went_on:
         return went_on
     skipped = {each["pick"] for each in picking.get("skipped_for_money", [])}
     if any(each["id"] in skipped for each in naming):
         raise Proved("selection failure", "money ran out", "its pick was skipped: the money ran out before its question")
+    if naming and provider_stop(draft) == "research":
+        raise Proved("provider failure", "research", f"the provider stopped the night in research: {draft['error']}")
     if naming:
         raise unknown("research record")
     rejected = [each for each in picking.get("rejected", [])
@@ -423,6 +475,13 @@ def lost(step, pick, records, lead):
     """The generation failure at `step`, or the unchecked item of `pick` when `step` is an unchecked one."""
     stop = stop_of(records.draft)
     stop = f"; {stop}" if stop else ""
+    if step == UNCHECKED["failed call"] and provider_error(why := unchecked(records.draft, pick)[1]):
+        raise Proved("provider failure", "checking", f"{lead}; it was written, and the provider failed its check or "
+                     f"repair: {why}")
+    if step in ("quote check", "handed in") and (stage := provider_stop(records.draft)) in ("research", "writing"):
+        # Its kept claims, or the value handed straight to the writer, were waiting for a writer that never ran.
+        raise Proved("provider failure", stage, f"{lead}; the provider stopped the night in {stage} before it was "
+                     f"written: {records.draft['error']}")
     if step in UNCHECKED_STEPS:
         raise Proved("unchecked", step, f"{lead}; it was written, and the night dropped the item without checking "
                      f"it ({step}), so this is not the writer's doing: {unchecked(records.draft, pick)[1]}{stop}")

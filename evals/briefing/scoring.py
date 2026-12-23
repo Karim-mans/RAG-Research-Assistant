@@ -17,7 +17,11 @@ from .coverage import coverage_groups
 LEVELS = ("confirmed", "estimated", "unknown")
 # Each run's recall is counted over the required entries its own sources could reach.
 OWN_GROUP = {"archive": "archive", "production": "production"}
-THRESHOLDS = {"nightly_source_coverage_minimum": 0.50, "nightly_source_coverage_target": 0.75, "cap_usd": CAP}
+# A pass stops after this many runs in a row lost anything to the provider (a timeout, outage or failed call): one
+# blip is scored with its losses left out, but an outage would pay for nights that only fail.
+PROVIDER_STOP = 2
+THRESHOLDS = {"nightly_source_coverage_minimum": 0.50, "nightly_source_coverage_target": 0.75, "cap_usd": CAP,
+              "provider_stop_runs": PROVIDER_STOP}
 
 RULES = {
     "facts": "Required facts are graded one by one by the judge: covered, missing or wrong. One item may cover the "
@@ -60,8 +64,14 @@ RULES = {
               "the path that got furthest gives the cause (the document's on a tie; unknown when any path is "
               "unknown). Unknown is always shown. A fact whose item was written and then dropped "
               "without being checked (checking's money ran out, the checking model's answer could not be read, or a "
-              "check or repair call failed) is unchecked, never a generation failure: the item was not published, so "
-              "it is neither a factual error nor a fidelity error.",
+              "check or repair call failed other than by the provider) is unchecked, never a generation failure: "
+              "the item was not published, so it is neither a factual error nor a fidelity error.",
+    "provider": "What the provider lost (a timeout, outage or failed call stopped the night, failed a question's "
+                "research or failed a check) is a provider failure, not the briefing's: a missed required entry it "
+                "lost is left out of recall, and a missing fact it lost out of the facts (the rest of a partial entry "
+                "still counts), listed apart with the nights, questions and checks the provider failed. A pass stops "
+                f"after {PROVIDER_STOP} runs in a row that lost anything to the provider; a judge call the provider "
+                "fails stops the pass at once.",
     "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
              "call, no search, no spending and no draft.",
     "parts": "Development, held-out and older days are scored and reported apart.",
@@ -71,6 +81,17 @@ RULES_VERSION = sha256(json.dumps([RULES, THRESHOLDS], sort_keys=True).encode())
 
 # Required entries no recall counts: unknown evidence, or a judge's answer that could not be read.
 UNSCORED = ("not_evaluable", "unreadable")
+
+
+def counted(row):
+    """Whether a required entry counts for recall and facts: evaluable, readable and not lost to the provider."""
+    return row["status"] not in UNSCORED and not row.get("provider")
+
+
+def judged_facts(row):
+    """The entry's graded facts, less the missing ones the provider lost."""
+    lost = set(row.get("provider_facts") or ())
+    return [each for number, each in enumerate(row["facts"] or []) if number not in lost]
 
 
 def appeared(status):
@@ -105,7 +126,7 @@ def recall(rows, group, level=None):
     """{"hit", "of", "share", "levels"} over the required entries of a group, all its days together."""
     inside = [row for row in rows if group in row["groups"]]
     counts = {each: sum(row["level"] == each for row in inside) for each in LEVELS}
-    base = [row for row in inside if row["status"] not in UNSCORED and (level is None or row["level"] == level)]
+    base = [row for row in inside if counted(row) and (level is None or row["level"] == level)]
     hit = sum(appeared(row["status"]) for row in base)
     return {"hit": hit, "of": len(base), "share": share(hit, len(base)), "levels": counts}
 
@@ -135,8 +156,8 @@ def run_scores(kind, results):
     news = [result for result in results if not result["quiet_test"]]
     rows = [{**entry, "day": result["day"]} for result in news for entry in result["entries"] if entry["required"]]
     own = OWN_GROUP[kind]
-    evaluable = [row for row in rows if row["status"] not in UNSCORED]
-    facts = [verdict for row in evaluable for verdict in row["facts"] or []]
+    evaluable = [row for row in rows if counted(row)]
+    facts = [verdict for row in evaluable for verdict in judged_facts(row)]
     items = [flag for result in news for flag in result["items"]]
     outcomes = [outcome for result in results for outcome in result["outcomes"]]
     leaks = [{**leak, "day": result["day"]} for result in results for leak in result["leaks"]]
@@ -155,6 +176,15 @@ def run_scores(kind, results):
         "judge_unreadable": [f"{row['day']} {row['id']}" for row in rows if row["status"] == "unreadable"],
         "items_unreadable": [f"{result['day']}: {result['items_unreadable']}" for result in news
                              if result.get("items_unreadable")],
+        # Lost to the provider (a timeout, outage or failed call): never a miss, and listed apart.
+        "provider": {"entries": [f"{row['day']} {row['id']}" for row in rows
+                                 if row.get("provider") and row["status"] not in UNSCORED],
+                     "nights": [f"{result['day']}: {lost['night']}" for result in results
+                                if (lost := result.get("provider") or {}).get("night")],
+                     "questions": [f"{result['day']} {each}" for result in results
+                                   for each in (result.get("provider") or {}).get("questions", [])],
+                     "checks": [f"{result['day']} {each}" for result in results
+                                for each in (result.get("provider") or {}).get("checks", [])]},
         "statuses": dict(Counter(row["status"] for row in rows)),
         "facts": {"covered": sum(each["verdict"] == "covered" for each in facts),
                   "missing": sum(each["verdict"] == "missing" for each in facts),
@@ -162,8 +192,8 @@ def run_scores(kind, results):
                   "source_errors": sum(map(source_error, facts)),
                   "of": len(facts),
                   "by_level": {level: {"covered": sum(v["verdict"] == "covered" for row in evaluable
-                                                      if row["level"] == level for v in row["facts"] or []),
-                                       "of": sum(len(row["facts"] or []) for row in evaluable if row["level"] == level)}
+                                                      if row["level"] == level for v in judged_facts(row)),
+                                       "of": sum(len(judged_facts(row)) for row in evaluable if row["level"] == level)}
                                for level in ("confirmed", "estimated")}},
         "items": {"items": len(items), "repeats": sum(each["repeats"] is not None for each in items)},
         "wrong_answers": {"wrong_facts": wrong_facts(evaluable),
