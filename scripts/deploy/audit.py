@@ -69,7 +69,7 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
         return wrong
     public, allowed = Path(public), permissions(root, registry)
     approved = {e["id"]: e for e in (read_reviewed()["approved"] if approved is None else approved)}
-    trials = _trial_sentences(root, private)
+    trials = _trial_texts(root, private)
     secrets = {name: value for name, value in os.environ.items() if KEY_NAME.search(name) and len(value) >= 8}
     found = []
     for path in sorted(p for p in public.rglob("*") if p.is_file() and not _hidden(p.relative_to(public))):
@@ -84,7 +84,7 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
             found.append(f"{where}: cannot be read")
             continue
         file_problems = _series_problems(where, path, content, allowed)
-        file_problems += _private(where, raw, content, approved, trials, registry)
+        file_problems += _private(where, raw if content is None else content, approved, trials, registry)
         file_problems += _keys(raw, content, secrets)
         found += [f"{where}: {problem}" for problem in file_problems]
     return found
@@ -202,29 +202,51 @@ def _fields(value):
             yield from _fields(inner)
 
 
-def _trial_sentences(root, private):
-    """The sentences of private drafts that no published briefing holds. A corrected briefing's earlier versions stay
-    public (published.write_public), so their sentences were published too."""
+def _trial_texts(root, private):
+    """The sentences and claims of private drafts that no published briefing holds. A corrected briefing's earlier
+    versions stay public (published.write_public), so their texts were published too."""
     if private is None:
         return set()
     versions = [each for record in published.stored(root) for each in (record, *published.earlier_versions(root, record))]
-    shown = {s["text"] for record in versions for item in record["items"] for s in item["sentences"]}
+    shown = set().union(*(_texts(record) for record in versions))
     drafted = set()
     for path in (Path(private) / "drafts").glob("*.json"):
         try:
-            drafted |= {s["text"] for item in json.loads(path.read_text())["items"] for s in item["sentences"]}
-        except (OSError, ValueError, KeyError, TypeError):
+            drafted |= _texts(json.loads(path.read_text()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
     return drafted - shown
 
 
-def _private(where, raw, content, approved, trials, registry):
+def _texts(briefing):
+    """A briefing's or a draft's own words: its items' sentences and what their claims state."""
+    return {text for item in briefing["items"]
+            for text in [*(s["text"] for s in item["sentences"]),
+                         *(claim.get("statement") for claim in item.get("claims", {}).values())]
+            if isinstance(text, str) and text}
+
+
+def _strings(value):
+    """Every text in a file as it reads, unescaped, however deep."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            yield key
+            yield from _strings(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from _strings(inner)
+
+
+def _private(where, content, approved, trials, registry):
     found = []
     if isinstance(content, dict) and (str(content.get("format", "")).startswith("briefing-draft")
                                       or {"picking", "checking", *published.PRIVATE} & set(content)):
         found.append("is a private trial briefing")
-    elif any(sentence in raw for sentence in trials):
-        found.append("holds a sentence of a trial briefing that was never published")
+    elif trials and any(trial in text for text in _strings(content) for trial in trials):
+        # Compared with the parsed texts: in the raw file a quotation mark, backslash or tab is escaped.
+        found.append("holds a sentence or claim of a trial briefing that was never published")
     if where.endswith(f"/{EVENTS}") and isinstance(content, dict):
         found += [f"event {event.get('id')} is not as Karim approved it" for event in content.get("events", ())
                   if not _as_approved(event, approved.get(event.get("id")))]

@@ -136,8 +136,26 @@ class PrivateTests(AuditCase):
         draft.write_text(json.dumps(trial))
         self.change(self.public / "briefings" / "2026-04-01.json",
                     lambda data: data["items"][0]["sentences"][0].update(text="A sentence only a trial night wrote."))
-        self.assertEqual(self.found(), ["briefings/2026-04-01.json: holds a sentence of a trial briefing that was never "
-                                        "published"])
+        self.assertEqual(self.found(), ["briefings/2026-04-01.json: holds a sentence or claim of a trial briefing that "
+                                        "was never published"])
+
+    def test_a_trial_sentence_with_a_quote_a_backslash_or_a_tab_fails_and_so_does_a_trial_claim(self):
+        draft = next((self.private / "drafts").glob("*.json"))
+        for text in ('Gas "fell" by a third.', "Gas fell by a third\\half.", "Gas fell\tby a third.",
+                     "A claim only a trial night stated."):
+            with self.subTest(text=text):
+                trial = json.loads(draft.read_text())
+                if text.startswith("A claim"):
+                    next(iter(trial["items"][0]["claims"].values()))["statement"] = text
+                else:
+                    trial["items"][0]["sentences"][0]["text"] = text
+                draft.write_text(json.dumps(trial))
+                public = self.public / "briefings" / "2026-04-01.json"
+                kept = public.read_text()
+                self.change(public, lambda data: data["items"][0]["sentences"][0].update(text=text))
+                self.assertEqual(self.found(), ["briefings/2026-04-01.json: holds a sentence or claim of a trial "
+                                                "briefing that was never published"])
+                public.write_text(kept)
 
     def test_a_corrected_briefing_whose_earlier_version_stays_public_passes(self):
         record = json.loads((self.root / "briefings" / "2026-04-08.json").read_text())
