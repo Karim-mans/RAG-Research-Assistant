@@ -403,6 +403,10 @@ class MeteredCallsTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertGreater(spend.spent, 0.002)
 
+    def test_the_sites_explanations_keep_the_clients_default_timeout(self):
+        self.ask(self.client(self.spend(0.25)))
+        self.assertEqual(self.sent[0].extensions["timeout"]["read"], 600)  # the OpenAI client's ten minutes
+
     def test_the_real_assistant_sends_nothing_once_the_cap_is_reached(self):
         spend = self.spend(0.002)
         collection = Mock()

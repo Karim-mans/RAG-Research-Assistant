@@ -136,10 +136,13 @@ class EditionSpend:
         partial.replace(self.path)
 
 
-def metered_client(spend, transport=None):
+def metered_client(spend, transport=None, seen=None, timeout=None):
     """An OpenAI client for the run's model calls, each reserved before it is sent. It does not retry, and the hook
     sees every request it sends, so each one sent is reserved. The input is counted as one token per byte of the
-    request, which no byte-level tokenizer exceeds; the provider's own count is what is charged."""
+    request, which no byte-level tokenizer exceeds; the provider's own count is what is charged. `seen(model)`, when
+    given, is told the model each answered reply reports (the briefing's test records the version that answered).
+    `timeout` (seconds) replaces the client's ten-minute default; the briefing passes a shorter one. A call that times
+    out is never settled, so it keeps its reservation."""
 
     def reserve(request):
         body = json.loads(request.content)
@@ -151,7 +154,10 @@ def metered_client(spend, transport=None):
         if response.status_code != 200:
             return
         model, most = response.request.extensions["reserved"]
-        usage = json.loads(response.read()).get("usage") or {}
+        body = json.loads(response.read())
+        if seen is not None:
+            seen(body.get("model"))
+        usage = body.get("usage") or {}
         cost = call_cost({"model": model, "cost_usd": reported_cost(response.headers),
                           "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
                           "cached_tokens": (usage.get("input_tokens_details") or {}).get("cached_tokens")})
@@ -160,7 +166,9 @@ def metered_client(spend, transport=None):
 
     base_url, key_setting = openai_endpoint()
     http = openai.DefaultHttpxClient(transport=transport, event_hooks={"request": [reserve], "response": [settle]})
-    return openai.OpenAI(api_key=os.environ[key_setting], base_url=base_url, max_retries=0, http_client=http)
+    timeout_arg = {"timeout": timeout} if timeout is not None else {}  # the site's own explanations keep the default
+    return openai.OpenAI(api_key=os.environ[key_setting], base_url=base_url, max_retries=0, http_client=http,
+                         **timeout_arg)
 
 
 def metered_reranker(spend):
