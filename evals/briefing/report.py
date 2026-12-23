@@ -18,12 +18,17 @@ STOPPED = {"before": "That run did not start, nor any after it.",
            "after": "That run is saved under days/ but left out of the figures; no run after it started.",
            "provider": "That run and the ones before it are scored, with what the provider lost left out of "
                        "recall; no run after it started.",
+           "key": "That run's night is counted in the spend but was not scored; nothing was sent after the refusal, "
+                  "and no run after it started.",
+           "reranking": "That run is scored, with its failed reranking counted beside its figures; no run after it "
+                        "started.",
            "error": "That run broke off and was not scored; any spend its night made is counted, and no run after it "
                     "started."}
 # How a quiet day's test came out: passed, failed, or not tested (the night failed before it could show anything).
 QUIET = {True: "passed", False: "FAILED", None: "not tested"}
 # How the "Stopped ..." line names the run, where the stop is not before, during or after it.
-STOPPED_WHEN = {"error": "by an error in", "provider": "after the provider failed in"}
+STOPPED_WHEN = {"error": "by an error in", "provider": "after the provider failed in",
+                "key": "because a key was refused in", "reranking": "after reranking failed in"}
 
 
 def percent(found):
@@ -104,6 +109,7 @@ def coverage_lines(run):
         f"Entries: {levels(overall['levels'])}.",
         f"- From confirmed evidence: {percent(run['recall']['by_level']['confirmed'])}; from estimated evidence: "
         f"{percent(run['recall']['by_level']['estimated'])}.",
+        reranking_line(run["reranking"]),
         f"- Not evaluable (unknown evidence, never a pass): {len(run['not_evaluable'])}"
         + (f" ({', '.join(run['not_evaluable'])})" if run["not_evaluable"] else "") + ".",
         f"- Judge's answer unreadable (not scored, never a pass): {len(run.get('judge_unreadable', []))}"
@@ -129,6 +135,17 @@ def coverage_lines(run):
         "model's answer could not be read, or a call failed): this is not the writer's fault, and they are not "
         "counted as generation failures.")
     return lines
+
+
+def reranking_line(found):
+    """How many of the run's searches failed reranking: their results kept the fused order, so the recall above is
+    weaker than a ranked search would give, through no fault of the briefing."""
+    if not found["recorded"]:
+        return "- Reranking (Cohere): not watched (only a paid pass watches reranking)."
+    if not found["failed"]:
+        return f"- Reranking (Cohere): none of {found['searches']} searches failed."
+    return (f"- Reranking (Cohere): {found['failed']} of {found['searches']} searches failed and kept the fused order, "
+            "so the figures above rest on unranked results there" + listed(found["days"]) + ".")
 
 
 def accuracy_lines(run):

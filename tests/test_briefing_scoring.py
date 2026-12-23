@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import unittest
 import unittest.mock
 
+import cohere.errors
 import httpx
 import openai
 
@@ -22,7 +23,10 @@ from evals.briefing import causes, judge, leakage, paid, replay, scoring
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
-from evals.briefing.run import RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed, score_part
+from scripts.briefing import money
+from scripts.retrieval.rerank import MissingKeyError
+from evals.briefing.run import (MODEL_STAGES, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
+                                reranking_stop, score_part)
 from evals.briefing.score import main
 from scripts.ingestion import storage
 from scripts.daily.spend import CapReached, price
@@ -1463,6 +1467,39 @@ class ProviderFailureTests(unittest.TestCase):
                          "not available (no entry scored; 1 lost to the provider, 0.0% if counted as missed)")
         self.assertEqual(percent(scoring.recall(rows[:1], "archive")), "100.0% (1 of 1)")
 
+    def refused_at(self, stage):
+        refused = openai.AuthenticationError("Incorrect API key provided: sk-offl****.",
+                                             response=httpx.Response(401, request=REQUEST), body=None)
+        calls = []
+
+        def models_for(day, kind, withheld):
+            made = self.models(day, kind, withheld)
+            real = getattr(made, stage)
+
+            def refuse(*args, **kwargs):
+                calls.append(stage)
+                raise refused
+            return replace(made, **{stage: refuse}) if real else made
+        return models_for, calls
+
+    def test_a_refused_openai_key_stops_the_pass_at_once_whichever_stage_meets_it(self):
+        for stage in ("pick", "research", "write", "check"):
+            with self.subTest(stage):
+                self.out = self.root / f"out-{stage}"
+                models_for, calls = self.refused_at(stage)
+                result = self.score(models_for=models_for)
+                manifest = json.loads((result / "result.json").read_text())
+                self.assertEqual((manifest["stopped"]["day"], manifest["stopped"]["run"], manifest["stopped"]["when"]),
+                                 ("2026-06-16", "archive", "key"))
+                why = manifest["stopped"]["why"]
+                self.assertIn(f"the OpenAI key was refused in {MODEL_STAGES[stage]}", why)
+                self.assertIn("AuthenticationError", why)
+                self.assertIn("nothing more was called", why)
+                self.assertEqual(calls, [stage])  # the one call that was refused, and no other
+                self.assertEqual(manifest["runs"]["scored"], 0)
+                self.assertIn("Stopped because a key was refused in the 2026-06-16 archive run",
+                              (result / "report.md").read_text())
+
     def test_a_pass_stops_after_two_runs_in_a_row_the_provider_failed(self):
         outage = openai.APIConnectionError(request=REQUEST)
         result = self.score(models_for=self.failing_models(outage))
@@ -1607,6 +1644,16 @@ class ModelJudgeTests(unittest.TestCase):
         self.spend = guard.judge
         return paid.make_judge("gpt-6-luna", self.spend, transport=provider.transport())
 
+    def test_a_refused_openai_key_stops_the_pass_with_a_clear_message(self):
+        for status in (401, 403):
+            with self.subTest(status):
+                refusing = SimpleNamespace(transport=lambda status=status: httpx.MockTransport(
+                    lambda request: httpx.Response(status, json={"error": {"message": "Incorrect API key"}})))
+                made = self.judge(refusing)
+                with self.assertRaisesRegex(PassStopped, "the OpenAI key was refused in the judge's items call: "
+                                                         ".*nothing more was called"):
+                    made.items([{"number": 1, "sentences": ["Stocks fell."]}])
+
     def test_each_call_sends_its_instructions_and_input_and_returns_the_parsed_answer_metered_on_its_own_cap(self):
         provider = FakeProvider('{"facts": [{"verdict": "covered", "items": [1], "why": "said"}]}',
                                 '{"items": []}', '{"response": null, "why": "not mentioned"}')
@@ -1719,16 +1766,36 @@ class PaidPassTests(unittest.TestCase):
         self.write_days([self.news], model="gpt-6-luna")
         approve("development", "Karim", folder=self.days)
         self.enterContext(unittest.mock.patch.dict(os.environ, OPENAI_API_KEY="offline"))
-        self.asked = []
+        self.asked, self.stages = [], []
 
         self.reported = {}  # the briefing model each run's replies report, by withheld publishers
 
-        def make_models(index, withheld, spend, *, seen=None):
+        def make_models(index, withheld, spend, *, seen=None, rerank_client=None):
             self.asked.append((index, withheld(), spend))
             if seen and (reported := self.reported.get(bool(withheld()))):
                 seen(reported)
-            return replace(RunnerTests.models(self, None, None, withheld()), name="gpt-6-luna")
+            made = replace(RunnerTests.models(self, None, None, withheld()), name="gpt-6-luna")
+            research = made.research
+
+            def reranked(question, **options):  # as briefing_reranker does: a failed rerank keeps the fused order
+                try:
+                    rerank_client.rerank(model="rerank", query=question, documents=["a"], top_n=1)
+                except MissingKeyError:
+                    raise
+                except Exception:  # noqa: S110 (kept the fused order)
+                    pass
+                return research(question, **options)
+
+            def recorded(name, call):
+                def calling(*args, **kwargs):
+                    self.stages.append(name)
+                    return call(*args, **kwargs)
+                return calling
+            return replace(made, research=recorded("research", reranked), write=recorded("write", made.write),
+                           check=recorded("check", made.check))
         self.enterContext(unittest.mock.patch("scripts.briefing.models.make_models", make_models))
+        client = self.cohere()
+        self.enterContext(unittest.mock.patch("evals.briefing.paid.cohere_client", lambda: client))
 
     write_days = RunnerTests.write_days
 
@@ -1736,6 +1803,55 @@ class PaidPassTests(unittest.TestCase):
         options = {"judge_model": "gpt-6-luna", "most": 1.0, "out": self.out, "repo": self.repo, "folder": self.days,
                    "archive": self.archive, "corpus": self.corpus, "transport": FakeProvider().transport(), **changed}
         return paid.score_paid("development", **options)
+
+    def cohere(self):
+        """Cohere's client, answering every rerank or raising `self.rerank_error`; records what was sent."""
+        self.reranks, self.rerank_error = [], None
+
+        def rerank(**request):
+            self.reranks.append(request)
+            if self.rerank_error:
+                raise self.rerank_error
+            return SimpleNamespace(results=[SimpleNamespace(index=0)], meta=None)
+        client = SimpleNamespace(rerank=rerank)
+        client.with_raw_response = client
+        return client
+
+    def test_searches_whose_reranking_failed_are_counted_beside_the_runs_figures(self):
+        result = self.score_paid()
+        scores = json.loads((result / "scores.json").read_text())["runs"]["archive"]
+        self.assertEqual((scores["reranking"]["searches"], scores["reranking"]["failed"]), (1, 0))
+        self.assertIn("- Reranking (Cohere): none of 1 searches failed.", (result / "report.md").read_text())
+
+    def test_a_run_whose_every_search_failed_reranking_stops_the_pass_after_it(self):
+        self.rerank_error = cohere.errors.ServiceUnavailableError(body=None)
+        result = self.score_paid()
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual((manifest["stopped"]["run"], manifest["stopped"]["when"]), ("archive", "reranking"))
+        self.assertIn("every one of its 1 searches failed reranking", manifest["stopped"]["why"])
+        self.assertEqual(manifest["reranking"]["archive"]["failed"], 1)
+        report = (result / "report.md").read_text()
+        self.assertIn("Stopped after reranking failed in the 2026-06-16 archive run", report)
+        self.assertIn("- Reranking (Cohere): 1 of 1 searches failed and kept the fused order", report)
+
+    def test_a_refused_cohere_key_stops_the_pass_at_once_and_sends_nothing_more(self):
+        self.rerank_error = cohere.errors.UnauthorizedError(body={"message": "invalid api token"})
+        result = self.score_paid()
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual((manifest["stopped"]["run"], manifest["stopped"]["when"]), ("archive", "key"))
+        self.assertIn("the Cohere key was refused in reranking: UnauthorizedError", manifest["stopped"]["why"])
+        self.assertIn("nothing more was called", manifest["stopped"]["why"])
+        self.assertEqual(manifest["runs"]["scored"], 0)
+        self.assertEqual(len(self.reranks), 1)
+        self.assertEqual(self.stages, ["research"])  # the question that met it, and no writing or checking after
+
+    def test_a_pass_without_a_cohere_key_is_refused_before_anything_runs(self):
+        def missing():
+            raise MissingKeyError("Set COHERE_API_KEY")
+        with unittest.mock.patch("evals.briefing.paid.cohere_client", missing), \
+                self.assertRaisesRegex(Refused, "no Cohere key"):
+            self.score_paid()
+        self.assertEqual((self.asked, self.stages), ([], []))
 
     def test_each_run_gets_the_full_index_its_withheld_publishers_and_its_own_spend(self):
         result = self.score_paid()
@@ -1867,6 +1983,59 @@ class PaidPassTests(unittest.TestCase):
     def test_a_held_out_pass_with_no_development_version_to_compare_says_so(self):
         top = self.held_out_after(None, "gpt-6-luna-2026-05-18")
         self.assertIn("no development result recorded a version", top)
+
+
+class RerankWatchTests(unittest.TestCase):
+    """The scoring pass's Cohere watch, behind the night's own reranker (money.briefing_reranker) and Cohere's real
+    client over a mock transport, and the pass's stop rule."""
+
+    def setUp(self):
+        self.spend = money.NightSpend(Path(self.enterContext(tempfile.TemporaryDirectory())), "2026-06-16")
+        self.sent = []
+
+    def watching(self, *replies):
+        """A watch over Cohere's client answering each request with the next of `replies`: (status, results)."""
+        def reply(request):
+            self.sent.append(request)
+            status, results = replies[min(len(self.sent), len(replies)) - 1]
+            return httpx.Response(status, json={"id": "r", "results": results} if status == 200 else
+                                  {"message": "invalid api token" if status == 401 else "unavailable"})
+        self.watch = paid.RerankWatch(lambda: cohere.ClientV2(
+            api_key="offline", httpx_client=httpx.Client(transport=httpx.MockTransport(reply))))
+
+    def rerank(self):
+        """One search through the night's reranker, with the watch as its Cohere client."""
+        with self.spend.step("research", "k", money.QUESTION_MOST, "pick-1"):
+            return money.briefing_reranker(self.spend, client=self.watch)("q", {"a": "A", "b": "B"}, top_n=2)[0]
+
+    def test_a_ranked_search_counts_once_and_a_broken_or_failed_one_counts_as_failed_keeping_the_fused_order(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        self.watching((200, both), (200, both[:1]), (503, None))
+        self.assertEqual([self.rerank(), self.rerank(), self.rerank()], [["b", "a"], ["a", "b"], ["a", "b"]])
+        self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (3, 2))
+        self.assertEqual(self.watch.counts["errors"][0], "Cohere returned an incomplete or invalid ranking")
+        self.assertEqual(self.watch.refused, [])
+
+    def test_a_refused_key_stops_the_question_and_sends_no_later_rerank(self):
+        self.watching((401, None))
+        for _ in range(2):
+            with self.assertRaises(MissingKeyError):  # briefing_reranker passes it on: no fused order
+                self.rerank()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.watch.counts["failed"], 2)
+        self.assertRegex(self.watch.refused[0], "^the Cohere key was refused in reranking: UnauthorizedError")
+
+    def test_the_pass_stops_when_every_search_failed_or_after_two_searching_runs_in_a_row_with_a_failure(self):
+        def ran(searches, failed):
+            return {"reranking": {"searches": searches, "failed": failed, "errors": ["e"] * bool(failed)}}
+        self.assertIsNone(reranking_stop([ran(4, 1)]))
+        self.assertIn("every one of its 3 searches", reranking_stop([ran(3, 3)]))
+        self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(4, 1)]))
+        # A quiet day or a night with no search neither stops the pass nor breaks a streak.
+        self.assertIsNone(reranking_stop([ran(4, 1), {"reranking": None}]))
+        self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(0, 0), {"reranking": None}, ran(4, 1)]))
+        self.assertIsNone(reranking_stop([ran(4, 1), ran(4, 0), ran(4, 1)]))
+        self.assertIsNone(reranking_stop([ran(4, 1), {}]))
 
 
 class PaidCommandTests(unittest.TestCase):

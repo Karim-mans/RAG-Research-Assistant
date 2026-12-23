@@ -32,6 +32,10 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
+import cohere.errors
+from langchain_core.exceptions import ModelAuthenticationError, ModelPermissionDeniedError
+import openai
+
 from scripts.briefing import checking, money, picking, writing
 from scripts.briefing import research as briefing_research
 from scripts.briefing.night import DRAFTS, BriefingFailed, Models, make_briefing
@@ -68,6 +72,7 @@ class NightModels:
     make: Callable[[money.NightSpend], Models]
     index: object = None
     priced_as: str | None = None
+    reranks: object = None  # what counts this run's reranks, when the scorer watches them (paid.RerankWatch)
 
 
 class Refused(Exception):
@@ -76,6 +81,56 @@ class Refused(Exception):
 
 class PassStopped(Exception):
     """A paid pass must stop now: a judge call could pass the judge's share of the cap, or failed. What was scored is kept."""
+
+
+class KeyRefused(PassStopped):
+    """A provider refused the pass's key (OpenAI's or Cohere's): the pass stops at once, and nothing more is sent."""
+
+
+# A refused key: never the provider's passing fault, so the pass stops at once rather than paying for runs that fail.
+KEY_REFUSALS = {"OpenAI": (openai.AuthenticationError, openai.PermissionDeniedError, ModelAuthenticationError,
+                           ModelPermissionDeniedError),
+                "Cohere": (cohere.errors.UnauthorizedError, cohere.errors.ForbiddenError, cohere.errors.InvalidTokenError)}
+
+
+def key_refused(error, where):
+    """"the OpenAI key was refused in <where>: <error>" when the error, or one it was raised from, is a refused key;
+    else None. (The same walk as money.cap_reached_inside, kept here so the night's code is not touched.)"""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        for provider, kinds in KEY_REFUSALS.items():
+            if isinstance(error, kinds):
+                return f"the {provider} key was refused in {where}: {type(error).__name__}: {error}"
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return None
+
+
+# Each of the night's model calls (night.Models) and the stage the report names it by.
+MODEL_STAGES = {"pick": "picking", "research": "research", "write": "writing", "check": "checking",
+                "repair": "repair"}
+
+
+def refusing(models, refused):
+    """The night's models, each call stopped for good once a key is refused: the refusal is kept in `refused` (which
+    the scorer's Cohere watch shares), and every later call raises at once without sending anything, so the night
+    ends without another request. One gap: a research question that already holds a draft answer returns it when
+    a model call then fails (research_agent nodes), so a refusal there is noticed one call later."""
+    def guarded(stage, call):
+        if call is None:
+            return None
+
+        def guarded_call(*args, **kwargs):
+            if refused:
+                raise KeyRefused(refused[0])
+            try:
+                return call(*args, **kwargs)
+            except Exception as error:
+                if not refused and (why := key_refused(error, stage)):
+                    refused.append(why)
+                raise
+        return guarded_call
+    return replace(models, **{name: guarded(stage, getattr(models, name)) for name, stage in MODEL_STAGES.items()})
 
 
 class RunFailed(Exception):
@@ -156,8 +211,7 @@ def counted(models, calls):
             calls[name] += 1
             return call(*args, **kwargs)
         return counting
-    return replace(models, **{name: count(name, getattr(models, name))
-                              for name in ("pick", "write", "research", "check", "repair")})
+    return replace(models, **{name: count(name, getattr(models, name)) for name in MODEL_STAGES})
 
 
 def archive_sources(archive):
@@ -316,6 +370,23 @@ def night_stopped(draft):
             f"{draft.get('error') or draft.get('capped')}")
 
 
+def reranking_stop(results):
+    """Why the pass must stop after its latest run for reranking, or None: every search of that run failed reranking,
+    or scoring.RERANK_STOP runs in a row each had a failed one. A real night keeps the fused order then, which is
+    right for it; in a pass, results without ranking would be blamed on the briefing."""
+    last = results[-1].get("reranking") or {}
+    if not last.get("searches"):  # a quiet day, or a night that searched nothing, says nothing about Cohere
+        return None
+    first = (last["errors"] or ["no error kept"])[0]
+    if last["failed"] == last["searches"]:
+        return f"every one of its {last['searches']} searches failed reranking (first: {first})"
+    searched = [each["reranking"] for each in results if (each.get("reranking") or {}).get("searches")]
+    latest = searched[-scoring.RERANK_STOP:]
+    if len(latest) == scoring.RERANK_STOP and all(each["failed"] for each in latest):
+        return f"reranking failed in {scoring.RERANK_STOP} runs in a row that searched (last: {first})"
+    return None
+
+
 def with_days_editions(models, listing):
     """The night's models with research that searches the editions the replayed day offered, never a later copy
     (a bulletin corrected after the day, say): the list's stand-ins go into every search's filters."""
@@ -347,18 +418,25 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
     (here / "list.json").write_text(json.dumps(listing, ensure_ascii=False, indent=1))
     if missing := replay.unlevelled(listing):
         raise RunFailed(f"{day['cutoff']} {kind}: offered without an availability level: {', '.join(missing)}")
-    calls, failed, made = Counter(), None, None
+    calls = Counter()
+    failed = made = watched = None
+    refused = []  # a refused key's message; the scorer's Cohere watch adds to the same list
     if listing["state"] != "quiet":
         # The run's own spend, in its own store: the night's models are metered against the same one it plans on.
         spend, index = money.NightSpend(store, listing["day"]), None
         if isinstance(models, NightModels):
-            models, index = models.make(spend), models.index
-        models = with_days_editions(models, listing)
+            watched, index = models.reranks, models.index
+            refused = watched.refused if watched else refused
+            models = models.make(spend)
+        models = refusing(with_days_editions(models, listing), refused)
         try:
             made = make_briefing(listing, archive=archive, store=store, models=counted(models, calls), day=when,
                                  index=index, spend=spend, withheld=lambda: withheld)
         except BriefingFailed as error:
             failed = str(error)
+    reranking = dict(watched.counts) if watched else None
+    if refused:  # before the judge, which would only be refused too
+        raise KeyRefused(f"{refused[0]}; nothing more was called")
     draft = read_json(store / DRAFTS / f"{listing['version']}.json")
     runs = {each["run_id"]: briefing_research.saved_run(store, each["run_id"])
             for each in (draft or {}).get("research") or [] if each.get("run_id")}
@@ -381,7 +459,7 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
               "entries": [graded for _, graded in entries],
               **judged_items(judge, items),
               "outcomes": outcome_results(day, items, judge, leaks),
-              "causes": found_causes, "provider": causes.provider_losses(draft),
+              "causes": found_causes, "provider": causes.provider_losses(draft), "reranking": reranking,
               "leaks": leaks, "unrecorded": unrecorded, "withheld": sorted(withheld),
               "outside_sources": outside, "outside_unrecorded": outside_unrecorded,
               "quiet": quiet_result(day, listing, draft, calls, store, failed)}
@@ -483,6 +561,8 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
         try:
             results.append(run_day(day, kind, sources[kind], archive=archive, corpus=corpus, models=each, judge=judge,
                                    nightly=nightly, folder=result / "days", withheld=withheld[kind]))
+        except KeyRefused as error:
+            stopped = {"day": day["cutoff"], "run": kind, "when": "key", "why": str(error)}
         except PassStopped as error:
             stopped = {"day": day["cutoff"], "run": kind, "when": "during", "why": str(error)}
         except Exception as error:  # any fault nobody thought of: stop here and keep what was scored
@@ -497,7 +577,9 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
         if not stopped:
             lost = results[-1]["provider"]
             provider_runs = provider_runs + 1 if lost["night"] or lost["questions"] or lost["checks"] else 0
-            if provider_runs >= scoring.PROVIDER_STOP:
+            if why := reranking_stop(results):
+                stopped = {"day": day["cutoff"], "run": kind, "when": "reranking", "why": why}
+            elif provider_runs >= scoring.PROVIDER_STOP:
                 stopped = {"day": day["cutoff"], "run": kind, "when": "provider",
                            "why": f"the provider failed in {provider_runs} runs in a row (last: "
                                   + "; ".join(filter(None, [lost["night"], *lost["questions"], *lost["checks"]]))
@@ -532,6 +614,7 @@ def save_result(results, stopped, state, *, part, days, version, result, earlier
         "archive_sources": sorted(sources["archive"]),
         "withheld": {kind: sorted(withheld[kind]) for kind in RUN_KINDS},
         "costs": {kind: scores["runs"][kind]["cost"] for kind in RUN_KINDS},
+        "reranking": {kind: scores["runs"][kind]["reranking"] for kind in RUN_KINDS},
         "runs": {"scored": len(results), "planned": planned}, "stopped": stopped,
         "pass": guard.record() if guard else None,
         "reported_versions": guard.reported() if guard else None,

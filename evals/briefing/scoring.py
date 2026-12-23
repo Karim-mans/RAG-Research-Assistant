@@ -20,8 +20,11 @@ OWN_GROUP = {"archive": "archive", "production": "production"}
 # A pass stops after this many runs in a row lost anything to the provider (a timeout, outage or failed call): one
 # blip is scored with its losses left out, but an outage would pay for nights that only fail.
 PROVIDER_STOP = 2
+# A pass stops after this many runs in a row with a failed rerank, or after a run whose every rerank failed: the night
+# keeps the fused order, which would make a Cohere outage or a wrong key look like the briefing's weakness.
+RERANK_STOP = 2
 THRESHOLDS = {"nightly_source_coverage_minimum": 0.50, "nightly_source_coverage_target": 0.75, "cap_usd": CAP,
-              "provider_stop_runs": PROVIDER_STOP}
+              "provider_stop_runs": PROVIDER_STOP, "rerank_stop_runs": RERANK_STOP}
 
 RULES = {
     "facts": "Required facts are graded one by one by the judge: covered, missing or wrong. One item may cover the "
@@ -66,6 +69,11 @@ RULES = {
               "without being checked (checking's money ran out, the checking model's answer could not be read, or a "
               "check or repair call failed other than by the provider) is unchecked, never a generation failure: "
               "the item was not published, so it is neither a factual error nor a fidelity error.",
+    "reranking": "A search whose reranking failed keeps the fused order, as a real night does; in a scored "
+                 "pass the searches and the failed ones are counted beside each run's figures. A pass stops after a "
+                 f"run whose every search failed reranking, or after {RERANK_STOP} runs in a row with a failed one.",
+    "keys": "A refused key (OpenAI's or Cohere's) stops the pass at once, whichever stage meets it; that run is not "
+            "scored and nothing more is sent.",
     "provider": "What the provider lost (a timeout, outage or failed call stopped the night, failed a question's "
                 "research or failed a check) is a provider failure, not the briefing's: a missed required entry it "
                 "lost is left out of recall, and a missing fact it lost out of the facts (the rest of a partial entry "
@@ -222,12 +230,24 @@ def run_scores(kind, results):
         "missed": [{"day": result["day"], **cause} for result in results for cause in result["causes"]],
         "cause_steps": dict(sorted(steps.items())),
         "quiet": [{"day": result["day"], **result["quiet"]} for result in results if result["quiet_test"]],
+        "reranking": reranking(results),
         "failed": [f"{result['day']}: {result['failed']}" for result in results if result["failed"]],
         "nights": [{"day": result["day"], "state": result["state"], "problems": result["problems"],
                     "unchecked": result["unchecked"]} for result in results],
         "cost": {"nights": spend, "average": round(mean(each["dollars"] for each in spend), 6) if spend else None,
                  "over_cap": [each["day"] for each in spend if each["dollars"] > CAP + 1e-9]},
     }
+
+
+def reranking(results):
+    """The run's searches and those whose reranking failed (they kept the fused order), counted only where the scorer
+    watched Cohere (a paid pass); `recorded` False otherwise."""
+    watched = [result for result in results if result.get("reranking")]
+    return {"recorded": bool(watched), "searches": sum(each["reranking"]["searches"] for each in watched),
+            "failed": sum(each["reranking"]["failed"] for each in watched),
+            "days": [f"{each['day']}: {each['reranking']['failed']} of {each['reranking']['searches']}"
+                     + (f" ({each['reranking']['errors'][0]})" if each["reranking"]["errors"] else "")
+                     for each in watched if each["reranking"]["failed"]]}
 
 
 def part_scores(part, days, results, nightly):

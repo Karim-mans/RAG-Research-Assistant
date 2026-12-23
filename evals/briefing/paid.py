@@ -42,10 +42,12 @@ from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import archive_index, public_index
 from scripts.retrieval.keyword import ARCHIVE
+from scripts.retrieval.rerank import MissingKeyError, cohere_client
 
 from . import judge as judging
 from .reference import HERE
-from .run import JUDGE_SPEND, RUN_KINDS, NightModels, PassStopped, load_part, score_part
+from .run import (JUDGE_SPEND, RUN_KINDS, KeyRefused, NightModels, PassStopped, Refused, key_refused, load_part,
+                  score_part)
 
 # Reasoning tokens count towards it: the answers are short JSON, but a reasoning model may think for thousands of
 # tokens first, and an answer cut off at the limit cannot be read. At gpt-6-luna's price a call reserves at most $0.004
@@ -242,6 +244,8 @@ class ModelJudge:
         except Exception as error:
             if capped := money.cap_reached_inside(error):
                 raise PassStopped(str(capped)) from error
+            if refused := key_refused(error, f"the judge's {call} call"):
+                raise KeyRefused(f"{refused}; nothing more was called") from error
             raise PassStopped(f"a judge call failed ({call}): {type(error).__name__}: {error}") from error
         text = response.output_text or ""
         if response.status != "completed":
@@ -270,12 +274,76 @@ def models_for(indexes, seen=None):
     `withheld`. `seen` is told the model each reply reports."""
 
     def made(day, kind, withheld):
+        reranks = RerankWatch()
+
         def make(spend):
             from scripts.briefing.models import make_models  # only a paid run loads the real models
 
-            return make_models(indexes[kind], lambda: withheld, spend, seen=seen)
-        return NightModels(ANSWER_MODEL, make, indexes[kind], priced_as=ANSWER_MODEL)
+            return make_models(indexes[kind], lambda: withheld, spend, seen=seen, rerank_client=reranks)
+        return NightModels(ANSWER_MODEL, make, indexes[kind], priced_as=ANSWER_MODEL, reranks=reranks)
     return made
+
+
+class CohereKeyRefused(KeyRefused, MissingKeyError):
+    """Cohere refused the key. It is a MissingKeyError too, which the night's reranker passes on (a key the night
+    cannot use), so the question stops there instead of going on with the fused order."""
+
+
+class RerankWatch:
+    """The Cohere client one run's research reranks through, counting its searches (a month search reranks once per
+    month, so counts once per month) and those whose reranking failed. The night's reranker (money.briefing_reranker)
+    keeps the fused order when a rerank fails, which is right for a real night, but a pass with a wrong key, a rate
+    limit or an outage would then look normal and its weaker results be blamed on the briefing; the counts go beside
+    the run's figures and can stop the pass (run.reranking_stop). A refused key goes into `refused`, which run_day
+    shares with the night's other models, so nothing more is sent to anyone. `make()` gives the real client, at the
+    first search, as the night makes it."""
+
+    def __init__(self, make=None, counts=None, refused=None):
+        self.make, self.client = make or (lambda: cohere_client()), None  # looked up at the first search
+        self.counts = counts if counts is not None else {"searches": 0, "failed": 0, "errors": []}
+        self.refused = refused if refused is not None else []
+
+    def rerank(self, **request):
+        self.counts["searches"] += 1
+        if self.refused:
+            self.failed(self.refused[0])
+            raise CohereKeyRefused(self.refused[0])
+        try:
+            response = self.real().rerank(**request)
+        except Exception as error:
+            self.failed(f"{type(error).__name__}: {error}")
+            if why := key_refused(error, "reranking"):
+                self.refused.append(why)
+                raise CohereKeyRefused(why) from error
+            raise
+        if not complete(response, request):  # the night's reranker will refuse it and keep the fused order
+            self.failed("Cohere returned an incomplete or invalid ranking")
+        return response
+
+    def real(self):
+        if self.client is None:
+            self.client = self.make()
+        return self.client
+
+    def failed(self, why):
+        self.counts["failed"] += 1
+        if len(self.counts["errors"]) < 3:
+            self.counts["errors"].append(why)
+
+    @property
+    def with_raw_response(self):
+        """The same counts, for the call that reads the gateway's cost header (rerank.rerank_passages)."""
+        return RerankWatch(lambda: self.real().with_raw_response, self.counts, self.refused)
+
+
+def complete(response, request):
+    """Whether Cohere's answer ranks each kept document once, as rerank.rerank_passages checks it."""
+    try:
+        positions = [row.index for row in getattr(response, "data", response).results]
+    except (AttributeError, TypeError):
+        return False
+    limit = min(request["top_n"], len(request["documents"]))
+    return len(positions) == limit == len(set(positions)) and all(0 <= i < len(request["documents"]) for i in positions)
 
 
 def judge_calls(days):
@@ -317,6 +385,10 @@ def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHI
         versions = Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
         planned = most_it_could_spend(part, judge_model=judge_model, folder=folder, repo=repo)
         guard = PassGuard(most, planned["judge"], versions)
+        try:
+            cohere_client()  # read, not sent: without a key every search would fail, so nothing is run
+        except MissingKeyError as error:
+            raise Refused(f"no Cohere key: {error}") from error
         indexes = {"archive": archive_index(archive), "production": public_index(archive)}
         return score_part(part, folder=folder, archive=archive, corpus=corpus or corpus_path(archive),
                           models_for=models_for(indexes, seen=versions.briefing),
