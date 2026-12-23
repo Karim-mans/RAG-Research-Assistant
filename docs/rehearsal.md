@@ -1,0 +1,58 @@
+# Failure, recovery and permissions rehearsal
+
+What a visitor sees when something breaks, with every feature on (headlines, published briefings, the news meter, approved events, the Economy pages), and the checks that nothing is public that should not be. Everything here ran on a local copy: the real nightly run with fake collectors and a fake model, the real publish step and the real off switch, temporary folders, and the fake site in a browser. No paid call, no server, no bucket and no live archive. What Karim does when one of these happens on the server is in [Running the site on AWS](aws.md#when-something-fails).
+
+Rehearsed on 2026-12-23. The tests that back each row:
+
+- **Nightly run:** `tests/test_rehearsal.py`. Nights of December 2026. After every step, a visitor's view is checked. The pointer must name one complete publication, made exactly from one installed bundle, and every file in it must answer by its address. The status file, headlines, briefings and meter must be in place. The public folder must pass its check ([below](#what-may-be-public)).
+- **Open pages:** `web/e2e/rehearsal.spec.ts`, against the fake site, on computer and phone sizes. Pages are opened before each step. Afterwards the open Explorer must still change series within its own publication. Latest changes, reloaded, must show its content and say how the night went. No page error is allowed. Only the parts that need the API may show an error, and only while the API is down.
+- **Earlier tests these rest on:** `tests/test_section_status.py`, `tests/test_publish.py`, `tests/test_series_switch.py`, `tests/test_restored_archive.py`, `tests/test_aws_start.py`, `tests/test_aws_server.py`, `tests/test_aws_backup.py`, `web/e2e/switch.spec.ts` and `web/e2e/paused.spec.ts`.
+
+## Nights and failures
+
+| Case | Expected | Seen |
+| --- | --- | --- |
+| Normal night | The new bundle is served. Explorer, forecast changes and new documents say "Updated". The briefing is "held" while no briefing models are on. Open pages keep their publication until they reload. | As expected. A page open before the switch changed series without showing the next publication's data; a reload showed it, "Updated Last change 8 May 2026". |
+| Quiet night | The same bundle's files are served. Sections say "Nothing new" with tonight's check and the last change's date. | As expected: "Nothing new", last changed 15 December, checked 16 December. |
+| Failed night (staging fails: no disk space) | The bundle served before keeps serving. Every rebuilt section says "Update failed. This is the last good version." The next good night recovers. | As expected. Night 17 served a new bundle and said "Updated". |
+| Each daily source failing alone (all 11) | The night is partial: the index switches and the rest is published. Sections that rest on the failed source say "Partly updated", "Partly checked" or "Failed"; the others say "Updated" or "Nothing new". The briefing stays "held". | As expected for every source. One finding: when EIA's news fails, the briefing's list is quiet, so its state follows its sources ("Partly checked") instead of "held". This is correct behaviour and is now written into the test. In the browser, a source failing alone shows "Partly checked" on New documents, except EIA's data API, which feeds only the Explorer. |
+| Run killed before its switch (`os._exit(137)` at the backup) | Nothing a visitor sees changes, and the status file is not written. Pages call a section late after 36 hours. | As expected: same publication, status file byte-identical. |
+| Run killed between its switch and its publish | The earlier publication keeps serving, and the next start publishes the new bundle. | As expected. |
+| Run killed while publishing (at the third file written) | A half-written hidden copy is left that no address reaches. The pointer still names one complete publication. The next start removes the copy and publishes. | As expected. The public folder check passes with the copy present, because it is hidden. In the browser, pages kept working before and after the start. |
+| API fails to start (after a run, a deploy or a rollback) | The web server stays up and its pages work. The Research Assistant, Shared Research and investigations show an error, not the nightly pause. The next start recovers. | As expected in the browser. Latest changes and the Explorer worked. The only alerts were "Investigations cannot be reached right now." /answers said the shared answers could not be loaded. After the start, the shared answer was listed. The server script side is `tests/test_aws_start.py` (web server never stopped, the pause ends, the next start recovers). |
+| Archive restored from a night's backup | The pages are unchanged (they come from the bundle, not the archive). The next night serves an index built from the restored archive, and the restore note is cleared. | As expected. Restoring runs and briefings (`restore.sh`) is covered by `tests/test_aws_backup.py`. A restore brings back the briefings as they were that day, which [aws.md](aws.md#daily-backup) already warns about. |
+| Rollback | The previous bundle's files are served. The status file and briefings are not moved. A page reloaded after it says "Earlier version". Running it again undoes it. | As expected. |
+
+## What may be public
+
+`python -m scripts.deploy audit --root DIR --public DIR [--private DIR]` (`scripts/deploy/audit.py`) checks every file a visitor can fetch. It makes no change and calls nothing paid.
+
+- **Listed features:** every file must belong to a feature the check lists. These are the Explorer, Latest changes, the Economy pages, replay events, section dates and credits, the pointer, the status file, headlines, the news meter, the paused notice and briefings. A file the list does not name fails, wherever it is, including a folder in `forecasts/` that is not named like a publication. Hidden copies still being written are not counted, because no address reaches them.
+- **Series:** every series whose values a file holds must have a registry entry and may be shown now. In a publication, its `series.json` must give it a credit; the meter carries its own credit. A figure in a briefing that names no known series fails.
+- **Private matter:** none of these may appear in any file:
+  - a trial briefing, found by its format, its private fields, or a sentence from a draft that was never published;
+  - an event that is not exactly as Karim approved it;
+  - a forecast row other than the Treasury's average, highest and lowest;
+  - a document from a publisher kept off the public index;
+  - any address of the Bank of England's minutes;
+  - a key, found by its form, by a field named like one, or by the value of a key the environment holds. The value is never printed.
+
+The check passed on the public folder after every rehearsal step, on the fake site with publishing off and on, and after every series was switched off and on (`tests/test_public_audit.py` shows each failing case).
+
+**Each series switched off in turn** (`tests/test_series_sweep.py`). All 22 registered series were tested. Each series gets a value no other file holds, placed wherever the fixtures carry it:
+
+- its own file;
+- the latest observations of the outlook series beside it;
+- its block in the inflation or rates file;
+- the published briefing and that briefing's earlier version (the daily Henry Hub price);
+- the meter's weeks (the daily Brent and Henry Hub prices).
+
+The value was present in three kept publications (current, previous and an older one). After `series off`, it was in no file under the public folder, hidden ones included. A rollback to a bundle that holds the value did not bring it back. After `series on`, every file was as before.
+
+## Not covered here
+
+- **The server itself:** Docker, Caddy on the real disk, systemd timers, CloudWatch alarms and the failure email. These belong to ticket I3, which needs Karim's yes.
+- **Real data:** a lost data disk, which the guide also lists as not rehearsed, and a restore from the bucket.
+- **Outside the public folder:** the Research Assistant, the MCP search and saved answers are not part of the check. The off switch for EIA's text there is tested in `tests/test_withheld_text.py`.
+- **Values derived from a series:** derived values such as card percentages and report sentences are searched for in `tests/test_series_switch.py` for the series that have them, not by the sweep.
+- **Headlines:** the headline strip is only checked for Bank of England minutes and keys. It is other outlets' text under their own licences.
