@@ -64,3 +64,33 @@ class EmptyFileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResearchSearchTests(unittest.TestCase):
+    """A damaged keyword index met by a search after the draft was saved keeps the draft, marked cut short, as any
+    other failed search does; with no draft saved, the error stops the run."""
+
+    def run_search(self, fallback):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from langchain_core.messages import AIMessage
+
+        from scripts.rag_assistant.research_agent.utils import nodes
+
+        run = SimpleNamespace(retrievals=1, fallback=fallback, outcome=None, open_search_due=True)
+        state = {"messages": [AIMessage(content="", tool_calls=[{"name": "search_articles", "args": {}, "id": "c1"}])]}
+        runtime = SimpleNamespace(context=SimpleNamespace(run=run, scope=None))
+        damaged = keyword.Damaged("The keyword index in /x cannot be read: EOFError.")
+        with mock.patch.object(nodes, "invoke_tool", side_effect=damaged):
+            return nodes.search(state, runtime), run, nodes
+
+    def test_a_saved_draft_is_kept_marked_cut_short(self):
+        draft = {"answer": "Gas fell.", "cited": None, "outcome": "answered"}
+        result, run, nodes = self.run_search(draft)
+        self.assertEqual(result, {"answer": "Gas fell.", "cited": None, "trace": [nodes.CUT_SHORT]})
+        self.assertEqual(run.outcome, "answered")
+
+    def test_with_no_draft_the_damage_stops_the_run(self):
+        with self.assertRaises(keyword.Damaged):
+            self.run_search(None)

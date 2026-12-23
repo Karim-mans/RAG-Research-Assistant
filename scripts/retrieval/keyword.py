@@ -52,8 +52,10 @@ def open_catalog(path):
             yield directory, db
 
 
-class Damaged(Exception):
-    """A keyword index generation whose model files cannot be read (missing, empty or cut short)."""
+class Damaged(RuntimeError):
+    """A keyword index generation whose model files cannot be read (missing, empty or cut short). A RuntimeError, as
+    the read errors it replaces were caught: a search failing on it after the research agent saved a draft keeps
+    that draft, marked cut short, as any failed search does."""
 
 
 @contextmanager
