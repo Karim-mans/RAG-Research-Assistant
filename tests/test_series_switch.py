@@ -15,6 +15,7 @@ from unittest.mock import patch
 from scripts.deploy import bundle
 from scripts.deploy.cli import main
 from scripts.deploy.publish import POINTER, is_public
+from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import problems_in_index, problems_in_series_file
 from scripts.forecasts.series import SERIES
@@ -25,6 +26,7 @@ from tests.test_withheld_text import registry_with_another_publishers_series
 
 FIXTURES = Path(__file__).resolve().parents[1] / "web" / "src" / "forecast" / "fixtures"
 # Values put into the bundles that no other series holds: two daily Henry Hub prices, and a monthly forecast of it.
+UK_RATE, UK_AVERAGE = "3.1417", "2.7183"  # UK inflation in one month, and an average forecast of it
 DAILY, MONTHLY = ("3.1877", "3.0655"), "3.8722"
 REPORT = {"P1.page-1": "The Henry Hub spot price averages $3.8722 this year.", "P1.page-2": "Brent averages $70 a barrel.",
           "P1.page-3": "Gas-fired plants then pay $3.8722/MMBtu by winter."}  # about generation, yet it holds the price
@@ -73,6 +75,11 @@ class SeriesCase(unittest.TestCase):
             observation["value"] = float(value)
         data["editions"][-1]["passages"] = [{"ref": "P1.page-3", "locator": "page 3", "url": "https://www.eia.gov/r"}]
         henry_hub.write_text(json.dumps(data))
+        inflation = files / "inflation.json"
+        data = json.loads(inflation.read_text())
+        data["parts"][0]["figures"]["values"][-1]["value"] = float(UK_RATE)
+        data["parts"][0]["forecasts"]["targets"][0]["average"]["value"] = float(UK_AVERAGE)
+        inflation.write_text(json.dumps(data))
         history = json.loads((files / "RNGWHHD.json").read_text())
         for observation, value in zip(history["values"][-2:], DAILY, strict=True):
             observation["value"] = float(value)
@@ -143,6 +150,91 @@ class SwitchOffTests(SeriesCase):
         self.assertNotIn("NGHHUUS", {card["series_id"] for card in cards["cards"]})
         self.assertNotEqual(cards["cards"], [])
         self.assertEqual(problems_in_index(json.loads(files["index.json"])), [])
+
+    def test_a_uk_inflation_series_leaves_the_inflation_file_and_takes_no_energy_content_with_it(self):
+        def uk():
+            return json.loads(self.published()["inflation.json"])["parts"][0]
+
+        everything = self.published()
+        self.assertEqual(self.everywhere(UK_RATE), ["inflation.json"])
+        self.assertEqual(self.everywhere(UK_AVERAGE), ["inflation.json"])
+        self.run_command("series", "off", "HMT_CPI_Q4")
+        self.assertEqual((self.everywhere(UK_AVERAGE), self.everywhere(UK_RATE)), ([], ["inflation.json"]))
+        self.assertIsNone(uk()["forecasts"])
+        self.assertFalse(self.notice("HMT_CPI_Q4")["shown"])
+        self.run_command("series", "off", "D7G7")
+        self.assertEqual(self.everywhere(UK_RATE), [])
+        self.assertEqual(uk(), {"country": "uk", "figures": None, "forecasts": None})
+        files = self.published()
+        for name in set(everything) - {"inflation.json", "series.json"}:  # EIA's report text and summaries among them
+            self.assertEqual(files[name], everything[name], name)
+
+    def us(self):
+        return next(part for part in json.loads(self.published()["inflation.json"])["parts"] if part["country"] == "us")
+
+    def test_the_official_us_series_leaves_alone_and_takes_no_eia_text_with_it(self):
+        before = self.published()
+        outlook = self.us()["outlook"]
+        self.run_command("series", "off", "CUUR0000SA0")
+        self.assertEqual(self.us(), {"country": "us", "figures": None, "outlook": outlook})
+        self.assertFalse(self.notice("CUUR0000SA0")["shown"])
+        files = self.published()
+        for name in set(before) - {"inflation.json", "series.json"}:
+            self.assertEqual(files[name], before[name], name)
+
+    def test_eias_price_index_leaves_the_inflation_file_and_its_report_text_goes_as_for_any_eia_series(self):
+        figures = self.us()["figures"]
+        self.run_command("series", "off", "CICPIUS")
+        self.assertEqual(self.us(), {"country": "us", "figures": figures, "outlook": None})
+        self.assertFalse(self.notice("CICPIUS")["shown"])
+        self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
+        self.assertIn("NGHHUUS.json", self.published())
+
+    def test_the_us_credits_name_the_last_month_with_a_figure_and_the_outlooks_release(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
+        data = json.loads(path.read_text())
+        data["parts"][1]["figures"]["values"][-1].update(value=None, missing="the site holds no figure")
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertIn("values through January 2026", self.notice("CUUR0000SA0")["credit"])
+        self.assertIn("BLS.gov cannot vouch for the data", self.notice("CUUR0000SA0")["credit"])
+        self.assertIn("Short-Term Energy Outlook (7 April 2026)", self.notice("CICPIUS")["credit"])
+
+    def test_nothing_the_us_part_comes_to_hold_is_published_before_it_is_named(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
+        data = json.loads(path.read_text())
+        us = data["parts"][1]
+        for held in (us, us["figures"], us["figures"]["values"][0], us["outlook"], us["outlook"]["values"][0],
+                     us["outlook"]["values"][0]["index"]):
+            held["later"] = 98.7654
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertEqual(self.everywhere("98.7654"), [])
+        self.assertIsNotNone(self.us()["outlook"])
+
+    def test_an_inflation_file_without_months_does_not_stop_the_energy_files(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
+        data = json.loads(path.read_text())
+        data["parts"][0]["figures"]["values"] = []
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertIn("index.json", self.published())
+
+    def test_the_inflation_series_credits_say_how_far_they_go(self):
+        self.assertIn("values through March 2026", self.notice("D7G7")["credit"])
+        self.assertIn("March 2026 edition", self.notice("HMT_CPI_Q4")["credit"])
+
+    def test_a_part_of_the_inflation_file_that_no_series_vouches_for_is_not_published(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
+        data = json.loads(path.read_text())
+        data["parts"][0]["figures"]["series_id"] = "UNREGISTERED"
+        data["parts"][0]["later"] = {"value": 98.7654}
+        data["parts"][0]["forecasts"]["named"] = [{"Example Bank": 98.7654}]
+        data["parts"][0]["forecasts"]["targets"][0]["named"] = 98.7654
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertEqual(self.everywhere("98.7654"), [])
+        self.assertIsNone(json.loads(self.published()["inflation.json"])["parts"][0]["figures"])
 
     def test_switching_on_again_restores_every_file_as_it_was(self):
         before = self.pointer()
@@ -419,7 +511,8 @@ class RegistryTests(SeriesCase):
 
     def test_every_series_the_site_publishes_has_an_entry_with_its_credit_and_permissions(self):
         allowed = permissions()
-        self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS})
+        self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS}
+                         | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK})
         self.assertEqual({t.explorer_series: t.id for t in allowed.terms.values() if t.explorer_series},
                          {f.series_id: f.api_series for f in FEEDS})
         for series in SERIES:

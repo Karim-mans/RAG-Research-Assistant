@@ -4,7 +4,7 @@ import { dayName } from "./chart/model";
 import { useFile, usePublication } from "./publication";
 
 /** A section's name in both files (SECTIONS in scripts/daily/sections.py). */
-type SectionName = "explorer" | "forecast_changes" | "new_documents" | "news" | "briefing";
+type SectionName = "explorer" | "forecast_changes" | "new_documents" | "news" | "inflation" | "briefing";
 
 // The publication's own dates, which a rollback brings back with the data.
 type ChangeDates = { format: string; changed: Record<string, string | null> };
@@ -49,7 +49,7 @@ export function useSectionRun(section: SectionName): { state: string; checked_at
 
 /** `built` is the date of the section's own file, for a publication from before there were change dates. `hidden` says
  * that the last change may be one the page leaves out (permitted.py): then it names only the checks. */
-export function SectionDate({ section, built, hidden = false }: { section: SectionName; built: string | null; hidden?: boolean }) {
+export function SectionDate({ section, built = null, hidden = false }: { section: SectionName; built?: string | null; hidden?: boolean }) {
   const publication = usePublication();
   const dates = useFile<ChangeDates>(publication.load, "sections.json");
   const status = useFile<Status>(publication.status, "status.json");

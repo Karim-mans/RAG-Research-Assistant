@@ -29,16 +29,17 @@ from scripts.retrieval.keyword import open_catalog, open_keyword_index
 from . import passages as report_passages
 from .file_format import check_files
 from .files import write_files
+from .series import SERIES, TRACKED
 from .steo import build_forecast_values
 
 
-def find_report_passages(db, index, cache_path, *, paid):
+def find_report_passages(db, index, cache_path, *, paid, series=SERIES):
     """Print what finding the report passages still costs and, when paid, find them and save the cache."""
     editions = [e for (e,) in db.execute("SELECT DISTINCT edition FROM forecast_values ORDER BY edition")]
     with open_keyword_index(index.keywords) as (_, catalog):
         reports = report_passages.edition_reports(catalog, editions)
     cache = report_passages.read_cache(cache_path)
-    stale = report_passages.to_search(cache, reports)
+    stale = report_passages.to_search(cache, reports, series)
     cost = report_passages.estimate(stale, reports)
     if not cost["searches"]:
         print("No searches to make: every edition's passages are current")
@@ -54,7 +55,7 @@ def find_report_passages(db, index, cache_path, *, paid):
     calls = []
     with gateway.metering(calls):
         search = report_passages.index_search(index) if cost["searches"] else None
-        cache = report_passages.find_passages(cache, reports, search,
+        cache = report_passages.find_passages(cache, reports, search, series,
                                               save=lambda done: report_passages.write_cache(cache_path, done))
     report_passages.write_cache(cache_path, cache)
     print(f"Passages for {len(cache['entries'])} editions and series saved to {cache_path}")
@@ -95,6 +96,8 @@ def main(argv=None):
     parser.add_argument("--check", type=Path, help="only check a folder of forecast data files")
     parser.add_argument("--find-passages", type=Path, metavar="CACHE",
                         help="only find each edition's report passages, reusing and updating this cache")
+    parser.add_argument("--series", choices=[one.code for one in TRACKED],
+                        help="with --find-passages: this series alone (default: the Explorer's six)")
     parser.add_argument("--paid", action="store_true", help="with --find-passages: make the paid searches")
     parser.add_argument("--index-archive", type=Path,
                         help="with --find-passages or --passages: the archive whose search index to use (default: --db's)")
@@ -110,7 +113,8 @@ def main(argv=None):
         sys.exit(f"No passages cache at {args.passages}: find them first with --find-passages")
     if args.find_passages:
         with closing(open_corpus(args.db)) as db:  # read only: the table is not rebuilt
-            find_report_passages(db, archive_index(args.index_archive or args.db), args.find_passages, paid=args.paid)
+            find_report_passages(db, archive_index(args.index_archive or args.db), args.find_passages, paid=args.paid,
+                                 series=[one for one in TRACKED if one.code == args.series] or SERIES)
         return
     with closing(sqlite3.connect(args.db)) as db:
         if schema_version(db) != SCHEMA_VERSION:

@@ -39,8 +39,9 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(found["2026-01"]["first_reported"]["edition"], "2026-02")
         self.assertEqual(found["2026-03"]["first_reported"], found["2026-03"]["latest"])
         self.assertNotIn("2026-04", found)
-        # Three price series, January to March each; the other four's newest two months are EIA's estimates.
-        self.assertEqual(len(outcomes(self.db)), 3 * 3 + 4 * 1)
+        # Three price series and the price index, January to March each; the other four's newest two months are EIA's
+        # estimates.
+        self.assertEqual(len(outcomes(self.db)), 4 * 3 + 4 * 1)
 
     def test_an_estimated_month_has_no_outcome_until_an_edition_records_the_real_figure(self):
         # Columns Jan to Apr 2026. March and April's editions call February historical, but for storage it is an estimate.

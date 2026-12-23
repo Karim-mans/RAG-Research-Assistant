@@ -119,7 +119,7 @@ class CheckTests(unittest.TestCase):
 class SanitySearchListTests(unittest.TestCase):
     def test_the_fixed_list_has_one_search_for_each_public_publisher(self):
         searches = checks.sanity_searches()
-        searched = public_publishers(ROOT / "sources.json") - {"eia_api"}  # its observations are never indexed
+        searched = public_publishers(ROOT / "sources.json") - {"eia_api", "hmt_forecasts"}  # figures, never indexed
         self.assertEqual(sorted(s["publisher"] for s in searches), sorted(searched))
         self.assertTrue(all(s["query"].strip() for s in searches))
 
