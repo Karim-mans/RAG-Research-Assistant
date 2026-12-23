@@ -12,6 +12,8 @@ A second bundle, "next", is installed beside them, with a labelled news list (we
 /api/fake/switch/<bundle>, /api/fake/rollback and /api/fake/forget do to the open pages what a nightly run, a rollback
 and the 48-hour clean-up do (web/e2e/switch.spec.ts). Like a nightly run, a switch leaves the status file that the pages
 read for each section's state; a rollback leaves it as it is.
+POST /api/fake/night/quiet, .../failed and .../source/<ID> leave the status file of a night that switched nothing,
+.../killed half a copy of a publication, and .../start publishes again as the next start does (web/e2e/rehearsal.spec.ts).
 /api/fake/series/off/<ID> takes a data series off the site (web/e2e/series.spec.ts), and /api/fake/headlines/off/<ID> an
 outlet of the headline strip, which holds the headlines of tests/fixtures/headlines (web/e2e/headlines.spec.ts).
 No briefing is published at the start, and publishing is off. POST /api/fake/briefings/publishing/on turns it on and
@@ -126,10 +128,12 @@ def install_next(bundles):
 
 
 def nightly_status(bundles, public, *, checked_at=None, not_rebuilt=frozenset(), changed=frozenset(SECTIONS),
-                   held=frozenset()):
-    """The status file as a good run that has just ended leaves it, the briefing held while publishing is off."""
-    write_status(public, bundles / "current" / FORECASTS, added={source: {} for source in DAILY_SOURCES},
-                 checked_at=checked_at or timestamp(), published=True, changed=set(changed), not_rebuilt=not_rebuilt,
+                   held=frozenset(), published=True, failed=frozenset()):
+    """The status file as a good run that has just ended leaves it, the briefing held while publishing is off. A run
+    whose index was not served is not `published`; `failed` are the daily sources it could not read."""
+    added = {source: {"error": "publisher unreachable"} if source in failed else {} for source in DAILY_SOURCES}
+    write_status(public, bundles / "current" / FORECASTS, added=added, checked_at=checked_at or timestamp(),
+                 published=published, changed=set(changed), not_rebuilt=not_rebuilt,
                  held=set(held) | (set() if publishing.is_on(bundles) else {"briefing"}))
 
 
@@ -202,6 +206,27 @@ def add_switches(app, bundles, public):
         bundle.switch(bundles, version)
         publish(bundles, public)
         nightly_status(bundles, public)
+
+    @app.post("/api/fake/night/source/{source}")
+    def night_with_a_source_failing(source: str):
+        """A night on which one daily source could not be read and nothing else was new: no switch."""
+        nightly_status(bundles, public, changed=set(), failed={source})
+
+    @app.post("/api/fake/night/{outcome}")
+    def night(outcome: str):
+        """A night that switched nothing: quiet (nothing new), failed (its index was not served), or killed while it
+        published, which leaves half a copy no address reaches and no status. `start` is the next start of the site,
+        which publishes again, as it does after a killed run, a restore or a failed API."""
+        if outcome == "quiet":
+            nightly_status(bundles, public, changed=set())
+        elif outcome == "failed":
+            nightly_status(bundles, public, changed=set(), published=False)
+        elif outcome == "killed":
+            half = public / FORECASTS / ".new"
+            half.mkdir(exist_ok=True)
+            (half / "index.json").write_text('{"format": "half a fi')
+        else:
+            publish(bundles, public)
 
     @app.post("/api/fake/rollback")
     def rollback():
