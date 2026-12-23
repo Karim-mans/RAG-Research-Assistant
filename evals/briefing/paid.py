@@ -402,10 +402,10 @@ def lies_in(path, folder):
 
 
 def whole(directory, passages):
-    """keyword._model_intact, with a file cut short (which it raises on) counted as not whole."""
+    """keyword._model_intact, with a file empty or cut short (which it raises on) counted as not whole."""
     try:
         return _model_intact(directory, passages)
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+    except (OSError, EOFError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return False
 
 
@@ -447,9 +447,17 @@ def matching_index(archive, index, corpus):
             index.keywords.parent / current / "passages.sqlite3").is_file():
         raise Refused(f"the {name} keyword index's CURRENT names no generation with a catalog: {current!r}")
     with closing(read_only(corpus)) as db:
-        passages = db.execute("SELECT count(*) FROM passages").fetchone()[0]
+        try:
+            passages = db.execute("SELECT count(*) FROM passages").fetchone()[0]
+            corpus_digest = _corpus_digest(db)
+        except sqlite3.Error as error:  # empty or damaged, after a full disk or a power cut
+            raise Refused(f"the {name} index's passage corpus {corpus} cannot be read: {error}") from error
         with open_catalog(index.keywords) as (directory, catalog):
-            if _corpus_digest(catalog) != _corpus_digest(db):
+            try:
+                catalog_digest = _corpus_digest(catalog)
+            except sqlite3.Error as error:
+                raise Refused(f"the {name} keyword index's catalog in {directory} cannot be read: {error}") from error
+            if catalog_digest != corpus_digest:
                 raise Refused(f"the {name} keyword index was not built from its corpus {corpus}")
             if not whole(directory, passages):  # a missing file would only give no keyword results
                 raise Refused(f"the {name} keyword index is not whole: its model in {directory} lacks a file, cannot "

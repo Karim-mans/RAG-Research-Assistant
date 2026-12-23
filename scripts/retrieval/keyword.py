@@ -52,11 +52,19 @@ def open_catalog(path):
             yield directory, db
 
 
+class Damaged(Exception):
+    """A keyword index generation whose model files cannot be read (missing, empty or cut short)."""
+
+
 @contextmanager
 def open_keyword_index(path):
     """Open one matching generation of sparse scores and passage metadata."""
     with open_catalog(path) as (directory, db):
-        model = _load_model(directory) if (directory / "params.index.json").is_file() else None
+        try:
+            model = _load_model(directory) if (directory / "params.index.json").is_file() else None
+        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise Damaged(f"The keyword index in {directory} cannot be read: {type(error).__name__}: {error}. "
+                          "Build it again.") from error
         yield model, db
 
 
@@ -166,8 +174,8 @@ def is_current(path, corpus):
             count = corpus.execute("SELECT COUNT(*) FROM passages").fetchone()[0]
             return (recipe.is_file() and recipe.read_text() == _recipe()
                     and _corpus_digest(catalog) == _corpus_digest(corpus) and _model_intact(directory, count))
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError, AttributeError):
-        return False
+    except (OSError, EOFError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False  # a file missing, empty or cut short (np.load raises EOFError on an empty array file)
 
 
 def build_keyword_index(path, corpus_file, unless_unchanged=False):
