@@ -10,6 +10,11 @@ BLS_HEADING = re.compile(rf"^\s*Consumer Price Index\s*[-–—:]\s*({MONTH_PATT
 ONS_HEADING = re.compile(rf"^Consumer price inflation, UK:\s*({MONTH_PATTERN})\s+(\d{{4}})\s*$", re.I)
 ONS_EDITION = re.compile(rf"/bulletins/consumerpriceinflation/({MONTH_PATTERN})(\d{{4}})(?:/previous/v\d+)?/?$", re.I)
 CPI_FAMILY = "consumer_price_index"
+# Months BLS gave no US consumer price index for, with the reason a page can give. They are never filled in.
+US_CPI_NEVER_PUBLISHED = {
+    "2025-10": "the Bureau of Labor Statistics published no figure for October 2025, because of that year's lapse in "
+               "government funding",
+}
 
 
 def month_key(match):

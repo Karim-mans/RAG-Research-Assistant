@@ -96,11 +96,24 @@ OBSERVATION_VERSIONS_SQL = """CREATE TABLE IF NOT EXISTS observation_versions (
     first_seen TEXT NOT NULL CHECK (first_seen GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T*'),
     PRIMARY KEY(series_id, frequency, observed_on, first_seen))"""
 
+# Forecasts for a whole year (YYYY) or its fourth quarter (YYYY-Q4) that a publisher gives as a summary of many views:
+# an average or median with a range. The statistic is checked, so one forecaster's own figure, which may not be
+# reproduced, has no place to go. Where the figure was read is the file's address, its digest and the place in it.
+YEARLY_FORECASTS_SQL = """CREATE TABLE IF NOT EXISTS yearly_forecasts (
+    source_id TEXT NOT NULL, series_id TEXT NOT NULL,
+    edition TEXT NOT NULL CHECK (edition GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'),
+    target_period TEXT NOT NULL CHECK (target_period GLOB '[0-9][0-9][0-9][0-9]'
+                                       OR target_period GLOB '[0-9][0-9][0-9][0-9]-Q4'),
+    statistic TEXT NOT NULL CHECK (statistic IN ('average', 'median', 'highest', 'lowest')),
+    value REAL NOT NULL CHECK (typeof(value) = 'real'),
+    url TEXT NOT NULL, sha256 TEXT NOT NULL, locator TEXT NOT NULL, retrieved_at TEXT NOT NULL,
+    PRIMARY KEY(source_id, series_id, edition, target_period, statistic))"""
+
 
 def store_article(db, document, raw, *, retrieved_at=None, unrevised=()):
     """Save a snapshot unless it matches the latest one of its document; True if saved. Fields in `unrevised` are
     left out of that match (a collector's reading of them changed, not the publisher's page); a saved snapshot keeps
-    them all, and so does its content hash."""
+    them all, and so does its content hash. "metadata.NAME" names a metadata field."""
     evidence = {k: v for k, v in document.items() if k != "metadata"}
     digest = hashlib.sha256(json.dumps(evidence, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     metadata = document["metadata"].copy()
@@ -115,6 +128,8 @@ def store_article(db, document, raw, *, retrieved_at=None, unrevised=()):
         if latest:
             row_id, previous_hash, previous_json, previous_day = latest
             previous = json.loads(previous_json)
+            for name in (field.removeprefix("metadata.") for field in unrevised if field.startswith("metadata.")):
+                previous[name] = metadata.get(name)
             # Removing derived fields from a collector does not create a publisher revision. The raw page is not
             # compared: ONS and Fed pages carry a new script token on every request.
             if previous_hash != digest and metadata == previous:
@@ -283,17 +298,40 @@ def _add_observation_versions(db):
 
 def revert_observation_versions(db):
     """The way back from version 7 to 6, for code that only knows version 6. The kept versions are lost; every current
-    value stays in latest_observations."""
+    value stays in latest_observations. An archive at version 8 goes back through revert_yearly_forecasts first."""
     with db:
         db.execute("BEGIN IMMEDIATE")
         if (version := schema_version(db)) != 7:
-            raise ValueError(f"The archive is at schema version {version}, not 7: there is nothing to take back")
+            raise ValueError(f"The archive is at schema version {version}, not 7: "
+                             "observation_versions cannot be taken back")
         db.execute("DROP TABLE observation_versions")
         db.execute("PRAGMA user_version = 6")
 
 
+def _add_yearly_forecasts(db):
+    """Version 8: forecasts for a year or its fourth quarter, for the Economy pages. The table arrives empty."""
+    db.execute(YEARLY_FORECASTS_SQL)
+    return 0
+
+
+def revert_yearly_forecasts(db):
+    """The way back from the version that added yearly_forecasts (8) to the one before, for code that only knows that
+    one. The collected forecasts are lost; nothing else changes."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        before = MIGRATIONS.index(_add_yearly_forecasts)
+        if (version := schema_version(db)) != before + 1:
+            raise ValueError(f"The archive is at schema version {version}, not {before + 1}: "
+                             "yearly_forecasts cannot be taken back")
+        lost = db.execute("SELECT count(*) FROM yearly_forecasts").fetchone()[0]
+        db.execute("DROP TABLE yearly_forecasts")
+        db.execute(f"PRAGMA user_version = {before}")
+    print(f"The archive is back at schema version {before}. Dropped yearly_forecasts with {lost:,} collected forecasts; "
+          "hmt_forecasts can collect them again for free.")
+
+
 MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries,
-              _add_forecast_tables, _add_observation_versions)
+              _add_forecast_tables, _add_observation_versions, _add_yearly_forecasts)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

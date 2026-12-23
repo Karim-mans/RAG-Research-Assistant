@@ -2,9 +2,10 @@
 bundles, and the change dates that go with the data. The run is the real one with fake collectors
 (tests/test_daily_run.py); the files are read where the web server reads them."""
 
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from datetime import UTC, date, datetime
 from hashlib import sha256
+import io
 import json
 from pathlib import Path
 import sqlite3
@@ -13,12 +14,18 @@ import sys
 from unittest.mock import patch
 
 from scripts.daily import report, run as daily
+from scripts.daily.sections import SECTIONS
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish, publish_lock
+from scripts.ingestion import cli
+from scripts.ingestion.collectors import hmt_forecasts
+from scripts.ingestion.storage import store_article
 from scripts.sources.permissions import switch
 from tests import test_daily_run
+from tests.forecast_fixtures import uk_inflation
 from tests.test_daily_run import article
 from tests.test_forecast_files import edition
+from tests.test_hmt_forecasts import NAMED, GovUk
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,7 +43,9 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
 
         with patch("scripts.ingestion.storage.datetime", Clock), patch.object(daily, "datetime", Clock), \
                 patch("scripts.daily.forecasts.datetime", Clock):
-            return self.run_daily(date(2026, 12, day), **options)
+            record = self.run_daily(date(2026, 12, day), **options)
+        self.problems = [(each["step"], each["error"]) for each in record["steps"] if each.get("error")]
+        return record
 
     def workbook(self, month, day, values):
         name = f"{date.fromisoformat(month + "-01"):%b%y}_base.xlsx".lower()
@@ -60,10 +69,14 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         version = json.loads((forecasts / "current.json").read_text())["version"]
         return json.loads((forecasts / version / "sections.json").read_text())["changed"]
 
+    def test_a_source_of_figures_alone_says_nothing_about_the_lists_of_documents(self):
+        for name in ("new_documents", "news"):
+            self.assertEqual(SECTIONS[name].sources({"ons", "bea", "eia_api", "hmt_forecasts"}), {"ons"})
+
     def test_a_good_night_updates_every_section_and_a_quiet_one_keeps_the_dates_of_the_last_change(self):
         self.workbook("2026-11", "2026-11-10", [1.] * 13)
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
-        self.assertEqual(self.night(14)["status"], "succeeded")
+        self.assertEqual(self.night(14)["status"], "succeeded", self.problems)
         good = "2026-12-14T03:30:00Z"
         for name in ("explorer", "forecast_changes", "new_documents"):
             self.assertEqual(self.section(name), ("updated", good, good), name)
@@ -76,7 +89,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         """One good night with an outlook and a document; returns its moment."""
         self.workbook("2026-11", "2026-11-10", [1.] * 13)
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
-        self.assertEqual(self.night(14)["status"], "succeeded")
+        self.assertEqual(self.night(14)["status"], "succeeded", self.problems)
         self.collectors.articles = []
         return "2026-12-14T03:30:00Z"
 
@@ -89,7 +102,9 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.section("explorer"), ("partly_checked", tonight, good))  # its daily prices: nothing new
         self.assertEqual(self.section("new_documents"), ("partly_updated", tonight, tonight))
         self.assertEqual(self.shown_dates(),
-                         {"explorer": good, "forecast_changes": good, "new_documents": tonight, "news": tonight})
+                         {"explorer": good, "forecast_changes": good, "new_documents": tonight, "news": tonight,
+                          "inflation": good, "rates": None})  # no Bank Rate collected in these nights
+        self.assertEqual(self.section("inflation"), ("partly_checked", tonight, good))  # the ONS was read, EIA's outlook not
 
     def test_explorer_files_that_cannot_be_built_fail_their_sections_and_not_the_documents(self):
         good, tonight = self.first_night(), "2026-12-15T03:30:00Z"
@@ -114,6 +129,80 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         with patch.object(daily, "back_up", side_effect=OSError("no disk space")):  # before anything was checked
             self.assertEqual(self.night(16)["status"], "failed")
         self.assertEqual(self.section("explorer"), ("failed", "2026-12-15T03:30:00Z", good))
+
+    def collect_inflation(self, treasury=None):
+        """Made-up ONS figures and, if given, the Treasury's file. Not the real ONS bulletin: its 200 passages would
+        share the fake embedder's 21 vectors, and among equal ones the vector search misses some at random."""
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            uk_inflation(db)
+        if treasury:
+            with patch.object(cli, "fetch", treasury), patch.object(hmt_forecasts, "REQUEST_INTERVAL", 0), \
+                    redirect_stdout(io.StringIO()):
+                cli.refresh("hmt_forecasts", None, date(2026, 12, 13), self.paths.archive, server=True)
+
+    def inflation(self):
+        """The Inflation page's file as a visitor gets it now, or None."""
+        forecasts = self.paths.public / "forecasts"
+        path = forecasts / json.loads((forecasts / "current.json").read_text())["version"] / "inflation.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def test_the_inflation_page_is_built_each_night_with_its_own_dates_and_state(self):
+        treasury = GovUk()
+        treasury.raw += NAMED  # a named forecaster's row, as in the Treasury's other file
+        self.collect_inflation(treasury)
+        good = self.first_night()
+        self.assertEqual(self.section("inflation"), ("updated", good, good))
+        uk, us = built = self.inflation()["parts"]
+        # Nobody has collected the official US figures: the outlook's stand alone, and say nothing of the energy series.
+        self.assertEqual((us["country"], us["figures"], us["outlook"]["edition"]), ("us", None, "2026-11"))
+        self.assertNotIn("CICPIUS.json", {path.name for path in self.paths.public.rglob("*.json")})
+        self.assertEqual((uk["figures"]["values"][-1]["value"], uk["forecasts"]["edition"]), (2.6, "2026-11"))
+        for path in self.paths.public.rglob("*"):
+            if path.is_file():
+                for kept_out in (b"Example Bank", b"98.7654"):
+                    self.assertNotIn(kept_out, path.read_bytes(), path)
+        # Explorer files that cannot be written have nothing to do with it, and one of its sources failing marks it so.
+        self.collectors.fail = "ons"
+        with patch("scripts.daily.forecasts.write_files", side_effect=ValueError("invalid data")):
+            self.assertEqual(self.night(15)["status"], "partial")
+        self.assertEqual(self.section("inflation"), ("partly_checked", "2026-12-15T03:30:00Z", good))
+        self.assertEqual(self.inflation()["parts"], built)
+        self.collectors.fail = None
+        with patch("scripts.economy.inflation.uk_figures", side_effect=ValueError("another series")):
+            record = self.night(16)
+        self.assertEqual(record["status"], "partial")
+        self.assertIn("Inflation page not rebuilt", json.dumps(record))
+        self.assertEqual(self.section("inflation"), ("failed", "2026-12-16T03:30:00Z", good))
+        self.assertEqual(self.section("explorer")[0], "nothing_new")
+        self.assertEqual(self.inflation()["parts"], built)  # the last good file stays
+        self.assertEqual(self.night(17)["status"], "succeeded", self.problems)
+        self.assertEqual(self.section("inflation"), ("nothing_new", "2026-12-17T03:30:00Z", good))
+
+    def test_a_country_whose_copy_cannot_be_read_keeps_its_served_part_and_the_other_is_rebuilt(self):
+        self.collect_inflation()
+        self.first_night()
+        served = self.inflation()["parts"]
+        self.workbook("2026-12", "2026-12-08", [2.] * 13)
+        with patch("scripts.economy.inflation.uk_figures", side_effect=ValueError("another series")):
+            record = self.night(15)
+        self.assertEqual(record["status"], "partial")
+        self.assertIn("another series", json.dumps(record))
+        uk, us = self.inflation()["parts"]
+        self.assertEqual((uk, us["outlook"]["edition"]), (served[0], "2026-12"))
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            store_article(db, {"source": "bls", "title": "CUUR0000SA0", "url": "https://api.bls.gov/x", "published_on": None,
+                               "metadata": {"document_id": "file:bls:x", "document_type": "source_file"}}, b"{}")
+            db.execute("UPDATE snapshots SET raw_html = replace(raw_html, '2.6', '2.9') WHERE document_json ->> '$.title' = 'D7G7'")
+            db.commit()
+        self.assertEqual(self.night(16)["status"], "partial")
+        uk, kept = self.inflation()["parts"]
+        self.assertEqual((uk["figures"]["values"][-1]["value"], kept), (2.9, us))
+
+    def test_the_treasurys_forecasts_wait_for_their_first_collection_and_no_night_collects_them(self):
+        self.assertNotIn("hmt_forecasts", daily.DAILY_SOURCES)
+        self.collect_inflation()
+        self.first_night()
+        self.assertIsNone(self.inflation()["parts"][0]["forecasts"])
 
     def test_a_killed_night_writes_nothing(self):
         self.first_night()
@@ -182,7 +271,8 @@ daily.run(steps)
         bundle.rollback(self.paths.bundle_root)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.shown_dates(),
-                         {"explorer": good, "forecast_changes": good, "new_documents": good, "news": None})
+                         {"explorer": good, "forecast_changes": good, "new_documents": good, "news": None,
+                          "inflation": good, "rates": None})
         # The status still tells of the last run, so a page can see that it was given older data.
         self.assertEqual(self.section("explorer"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
 

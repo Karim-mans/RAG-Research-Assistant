@@ -13,14 +13,14 @@ import sqlite3
 
 from scripts.sources.registry import REGISTRY, LicenceError, check_server_source
 
-from .common import Collection, fetch, limited_waits, paced
+from .common import Collection, fetch, limited, limited_waits, paced
 from .evidence import prepare_files
 from .pdf_tables import prepare_tables
 from .storage import ROOT, SCHEMA_VERSION, prepare_database
 
 
 SOURCES = ("eia_news", "eia_steo", "ons", "boe", "boe_database", "fed", "ofgem", "bls", "clew", "commons_library",
-           "desnz", "eia_api", "eia_weekly")
+           "desnz", "eia_api", "eia_weekly", "hmt_forecasts", "bea")
 
 
 def report(source, run):
@@ -81,13 +81,21 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
             report(source, run)
             finish(db, data_dir)
             return run
+        left_out = None
+        if server and since is None and hasattr(collector, "SERVER_CATCH_UP"):
+            left_out = server_start(db, source, until, collector.SERVER_CATCH_UP)
+            read = limited(read, collector.MAX_REQUESTS, collector.MAX_SECONDS)
+            if left_out:
+                print(f"{source}: {left_out} is too far back for one night and was not collected. Collect it by hand "
+                      "with --since and --until.", flush=True)
         last = db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
         checkpoint = date.fromisoformat(last[0]) if last else baseline
         start = since or (checkpoint if checkpoint <= until else baseline)
         if start > until:
             raise ValueError("--since must be on or before --until")
         print(f"Collecting {source} releases from {start} through {until}.", flush=True)
-        run = Collection(db, data_dir, start, until, read, reconcile_since=baseline if since is None else None)
+        run = Collection(db, data_dir, start, until, read, reconcile_since=baseline if since is None else None,
+                         not_collected=left_out)
         collector.collect(run)
         report(source, run)
         # Advance only after a complete, contiguous run. An isolated backfill
@@ -101,6 +109,26 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
         # Collection is complete and checkpointed. A preparation or extraction failure is retried by the next run.
         finish(db, data_dir)
         return run
+
+
+def server_start(db, source, until, longest):
+    """Set where an unattended run of a collector with a SERVER_CATCH_UP starts: at the checkpoint, or without one at
+    the newest publication day the archive holds, but never more than `longest` ago. Returns the days left out, or None.
+
+    The start is saved as the checkpoint before anything is read. Listings come newest first, so after a run that broke
+    off, the newest document held no longer says where the archive was complete."""
+    known = (db.execute("SELECT through_date FROM source_refresh_state WHERE source_id=?", (source,)).fetchone()
+             or db.execute("SELECT max(published_on) FROM document_metadata WHERE source_id=? AND published_on <= ?",
+                           (source, until.isoformat())).fetchone())[0]
+    reached = date.fromisoformat(known) if known else None
+    earliest = until - longest
+    start = min(max(reached or earliest, earliest), until)
+    missed = reached + timedelta(days=1) if reached else start
+    left_out = f"{missed} to {start - timedelta(days=1)}" if missed < start else None
+    with db:
+        db.execute("INSERT INTO source_refresh_state VALUES (?, ?) ON CONFLICT(source_id) "
+                   "DO UPDATE SET through_date=excluded.through_date", (source, start.isoformat()))
+    return left_out
 
 
 def migrate(db_path):
