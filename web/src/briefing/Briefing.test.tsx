@@ -54,9 +54,12 @@ test("while none has been published, Home and the topic pages show no briefing, 
   gas.unmount();
   const list = render(<Site path="/briefings" />);
   expect(await screen.findByText("No briefing has been published yet.")).toBeInTheDocument();
+  // Nothing yet is not a dead end: the newest changes are a click away.
+  expect(screen.getByRole("link", { name: "See the latest changes" })).toHaveAttribute("href", "/latest");
   list.unmount();
   const published = render(<Site path="/briefings/2026-04-08" />);
   await screen.findByRole("heading", { level: 1, name: "No briefing for this day" });
+  expect(screen.getByRole("link", { name: "See the latest changes" })).toHaveAttribute("href", "/latest");
   const shown = screen.getByRole("main").outerHTML;
   published.unmount();
   render(<Site path="/briefings/1999-01-01" />);

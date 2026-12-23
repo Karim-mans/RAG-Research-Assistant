@@ -17,6 +17,13 @@ export interface UsPart {
   country: "us";
   figures: UsFigures | null;
   outlook: UsOutlook | null;
+  /** Absent from files written before PCE was collected. */
+  pce?: UsPce | null;
+  /** The Fed's projections of PCE inflation: another measure, never drawn with the consumer price figures. Absent from a
+   * file built before they were read. */
+  projections?: FedProjections | null;
+  /** PCE excluding food and energy (DPCCRG), in the same shape. Absent from files written before it was added. */
+  pce_core?: UsPce | null;
 }
 
 export interface InflationFigures {
@@ -29,6 +36,8 @@ export interface InflationFigures {
 }
 
 export interface InflationForecasts {
+  /** Absent from a file built before accuracy was worked out. */
+  accuracy?: Accuracy | null;
   series_id: string;
   unit: "%";
   /** The newest edition held, as YYYY-MM. */
@@ -66,6 +75,8 @@ export interface IndexCell { value: number; cell: string }
 
 /** EIA's newest edition: every month's rate with the two index values of that edition it is worked out from. */
 export interface UsOutlook {
+  /** Absent from a file built before accuracy was worked out. */
+  accuracy?: Accuracy | null;
   series_id: string;
   unit: "%";
   edition: string;
@@ -75,4 +86,96 @@ export interface UsOutlook {
   url: string;
   /** `kind` is that of the month's own index: "estimate" is EIA's, for a month already over; null is no figure. */
   values: (UsMonth & { kind: "history" | "estimate" | "forecast" | null; index: IndexCell | null; year_before: IndexCell | null })[];
+}
+
+/** A figure as the site held it, with the day it was first seen there (not BEA's release day). */
+export interface Seen { value: number; seen_on: string }
+
+/** PCE prices from the Bureau of Economic Analysis, seasonally adjusted: the measure of the Fed's inflation projections.
+ * Rates use the latest index; `first` is what the site held first, where that differs. */
+export interface UsPce {
+  series_id: string;
+  unit: "%";
+  url: string;
+  values: (UsMonth & { index: Seen | null; first: Seen | null })[];
+  /** Each year's fourth quarter on the fourth quarter before. */
+  years: { year: string; value: number | null; seen_on: string | null; missing: string | null; first: Seen | null }[];
+}
+
+/** scripts/economy/forecast_rules.py */
+export interface ForecastRule {
+  measures: string;
+  /** The publisher's own words. */
+  stated: string;
+  read_in: string;
+  /** What the forecast is compared with, or null while that is not settled. */
+  outcome: string | null;
+  error_in: string;
+  why_not_scored: string | null;
+}
+
+/** Federal Reserve officials' projections of one series, from Table 1 of each meeting's projection page, oldest first. */
+export interface FedProjections {
+  /** Absent from a file built before accuracy was worked out. */
+  accuracy?: Accuracy | null;
+  series_id: string;
+  unit: "%";
+  /** The newest meeting's page. */
+  url: string;
+  meetings: FedMeeting[];
+  rule: ForecastRule;
+}
+
+export interface FedMeeting {
+  /** YYYY-MM */
+  edition: string;
+  /** YYYY-MM-DD, the meeting's last day. */
+  meeting: string;
+  /** The meeting's projection page. */
+  url: string;
+  targets: FedTarget[];
+}
+
+/** A year end ("2026") for the rate, a fourth quarter ("2026-Q4") for inflation: the median and the range's two ends. */
+export interface FedTarget {
+  period: string;
+  median: ForecastFigure | null;
+  lowest: ForecastFigure | null;
+  highest: ForecastFigure | null;
+}
+
+/** How a series' past forecasts did, by lead time (scripts/economy/accuracy.py). Errors are forecast minus outcome. */
+export interface Accuracy {
+  /** The series the forecasts are compared with: while it may not be shown, the whole block is null. */
+  outcome_series: string;
+  /** What each forecast is compared with, or null while that is not settled. */
+  outcome: string | null;
+  error_in: string;
+  lead_time: string;
+  /** The outcomes given, each with what it is: "latest" always, "first" where the source gives both. */
+  outcomes: { latest?: string; first?: string };
+  few_below: number;
+  few_in: "years" | "target months";
+  /** Below this many years no average is shown; null for monthly targets. */
+  no_average_below: number | null;
+  scored: boolean;
+  why_not_scored: string | null;
+  bands: AccuracyBand[];
+  /** Whether the bands with forecasts rest on different years. */
+  years_differ: boolean;
+}
+
+export interface AccuracyBand {
+  /** "0-5", "6-11", "12-23", "24+" for year ends and fourth quarters; "0-3", "4-6", "7-12", "13+" for months. */
+  band: string;
+  forecasts: number;
+  target_periods: number;
+  years: string[];
+  few: boolean;
+  /** Target periods left out because the publisher never gave a figure for them, and why. */
+  missing: number;
+  missing_why: string[];
+  /** Null where there are too few years, or no forecasts. */
+  latest: { bias: number; size: number } | null;
+  first: { bias: number; size: number } | null;
 }

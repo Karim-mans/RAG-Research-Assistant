@@ -40,12 +40,11 @@ import sqlite3
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from scripts.sources.registry import REGISTRY, briefing_outlets, sources
+from scripts.sources.roundups import is_roundup
 
 from .rounding import same_number
 
 KINDS = ORIGINAL, RELAYED, ROUNDUP = "original", "relayed", "roundup"  # best first
-# Clean Energy Wire's digests are at /news/brief-5-august-25. An outlet with no rule here has original reports only.
-ROUNDUP_PATHS = {"clew": re.compile(r"^/news/(in-)?brief-\d{1,2}-[a-z]+-\d{2,4}(-\d+)?/?$")}
 # How much of an outlet's text the picking call is shown: a roundup's title says nothing about its stories.
 OPENING = {ORIGINAL: 500, RELAYED: 500, ROUNDUP: 2000}
 # The longest credit before a roundup's headline ("Frankfurter Allgemeine Zeitung: ...").
@@ -73,8 +72,7 @@ def credit_line(doc):
 
 def reporting(source, url, doc, outlet):
     """Which of the three kinds an outlet's document is. `outlet` is the outlet's name, as a credit line gives it."""
-    rule = ROUNDUP_PATHS.get(source)
-    if rule and rule.match(urlsplit(url or "").path):
+    if is_roundup(source, url):
         return ROUNDUP
     named = credit_line(doc)
     return RELAYED if named and outlet not in named else ORIGINAL

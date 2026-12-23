@@ -14,7 +14,7 @@ from scripts.daily import run as daily
 from scripts.deploy.publish import publish
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import store_article
-from scripts.sources import news_labels
+from scripts.sources import economy_news, news_labels
 from scripts.sources.permissions import switch
 from scripts.sources.steo import readable_title
 from tests import test_daily_run, test_section_status
@@ -235,7 +235,9 @@ class NewsTest(test_daily_run.DailyRunTest):
         forecasts = self.paths.public / "forecasts"
         version = json.loads((forecasts / "current.json").read_text())["version"]
         documents = json.loads((forecasts / version / "documents.json").read_text())
-        self.assertEqual([(group["id"], len(group["documents"])) for group in documents["publishers"]], [("clew", 2)])
+        # Latest changes shows the outlet's report, but not one that was weeks old when it was collected.
+        self.assertEqual([(group["id"], [each["title"] for each in group["documents"]]) for group in documents["publishers"]],
+                         [("clew", ["Outlet story"])])
 
     def test_a_list_that_cannot_be_built_keeps_the_served_one_and_the_next_night_takes_over_its_news(self):
         self.night(12)
@@ -325,6 +327,49 @@ class NewsTest(test_daily_run.DailyRunTest):
         switch(self.paths.bundle_root, ["RNGWHHD"], off=True)
         self.night(14)
         self.assertEqual([title for title, _, _ in self.listed("recent")], ["Statement", "Gas rules", "Gas licence"])
+
+    def test_with_economy_topics_on_each_item_has_them_and_a_quiet_night_keeps_the_newest_of_each(self):
+        self.night(13)
+        self.archived(dated("ons", "Consumer price inflation, UK: November 2026", date(2026, 12, 12)), 13)
+        self.archived(dated("fed", "FOMC policy statement — 2026-12-09", date(2026, 12, 9)), 13)
+        self.archived(dated("boe", "Monetary Policy Summary and minutes - December 2026", date(2026, 12, 13)), 13)
+        self.archived(dated("ofgem", "Energy price cap will rise by 0.2% from January", date(2026, 12, 13)), 13)
+        for n in range(12):  # newer items on other subjects, more than a quiet night shows
+            self.archived(dated("ofgem", f"Price cap note {n}", date(2026, 12, 13)), 13)
+        with patch.object(economy_news, "SHOW_ECONOMY_TOPICS", True):
+            self.night(14)
+            self.night(15)
+        news = self.news()
+        self.assertIs(news["economy_topics"], True)
+        topics = {item["title"]: item["economy_topics"] for item in news["recent"]}
+        # The ten newest are price cap items of the 13th; the older bulletin and statement are kept for their topics.
+        # The Bank's minutes are never listed: its text is not in the public index.
+        self.assertEqual(len(news["recent"]), 12)
+        self.assertEqual(topics["Consumer price inflation, UK: November 2026"], ["inflation"])
+        self.assertEqual(topics["FOMC policy statement — 2026-12-09"], ["interest_rates"])
+        self.assertNotIn("Monetary Policy Summary and minutes - December 2026", topics)
+        self.assertTrue(all(found == [] for title, found in topics.items() if "rice cap" in title))
+
+    def test_without_economy_topics_the_list_is_as_before(self):
+        self.night(13)
+        self.archived(dated("ons", "Consumer price inflation, UK: November 2026", date(2026, 12, 13)), 13)
+        self.night(14)
+        self.assertNotIn("economy_topics", self.news())
+        self.assertNotIn("economy_topics", self.news()["new"][0])
+
+    @patch.object(economy_news, "SHOW_ECONOMY_TOPICS", True)
+    def test_with_both_kinds_of_topic_on_each_item_has_both_and_a_quiet_night_keeps_the_newest_of_each(self):
+        self.night(13)
+        self.archived(dated("ons", "Consumer price inflation, UK: November 2026", date(2026, 12, 1)), 13)
+        for n in range(12):  # newer gas articles, more than a quiet night shows
+            self.archived(article(date(2026, 12, 12), f"g{n}", "Natural gas prices rose."), 13)
+        self.night(14)
+        self.night(15)
+        news = self.news()
+        self.assertEqual((news["labels"], news["economy_topics"]), (True, True))
+        found = {item["title"]: (item["topics"], item["economy_topics"]) for item in news["recent"]}
+        self.assertEqual(found["Consumer price inflation, UK: November 2026"][1], ["inflation"])
+        self.assertEqual(found["Article g0"], (["gas"], []))
 
     def test_the_section_is_dated_by_its_last_news(self):
         self.night(13)
