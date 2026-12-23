@@ -84,16 +84,28 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
         except ValueError:
             found.append(f"{where}: cannot be read")
             continue
-        file_problems = _series_problems(where, path, content, allowed, name)
-        file_problems += _private(where, raw if content is None else content, approved, trials, registry, name)
-        file_problems += _keys(raw, content, secrets, name)
-        found += [f"{where}: {problem}" for problem in file_problems]
+        found += [f"{where}: {problem}" for problem in _file_problems(where, path, raw, content, approved, trials,
+                                                                         registry, allowed, secrets, name)]
     # A known name can still hold a key: no line is printed with one.
     return [_hide_keys(line, secrets) for line in found]
 
 
 # A briefing's figure id as scripts/briefing/what_is_new.py makes it, printed whole: its kind, a series and a day.
 FIGURE_ID = re.compile(r"(observed|change|outlook)(-[A-Za-z0-9_]+)*-[0-9]{4}-[0-9]{2}(-[A-Za-z0-9_]+)*")
+def _file_problems(where, path, raw, content, approved, trials, registry, allowed, secrets, name):
+    """The problems of one file. Every public file is a JSON object; one of another shape somewhere inside gets a line,
+    and the other files are still checked. The key rule reads the raw text, so it runs whatever the shape."""
+    keys = _keys(raw, content, secrets, name)
+    if where != PAUSED and not isinstance(content, dict):
+        return ["is not a JSON object", *keys]
+    try:
+        return [*_series_problems(where, path, content, allowed, name),
+                *_private(where, raw if content is None else content, approved, trials, registry, name), *keys]
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        return [f"has a part of a shape the check does not know ({type(error).__name__}), so it was not fully checked",
+                *keys]
+
+
 SHORT = 20  # an unknown name longer than this is cut, as it may be private text or a key of a form not known
 
 
@@ -155,7 +167,7 @@ def _series_problems(where, path, content, allowed, name):
         try:
             notices = json.loads((path.parent / NOTICES).read_text(encoding="utf-8"))["series"]
             credits = {n["id"]: n["credit"] for n in notices if n.get("shown")}
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):  # no credits, so each series gets a line
             pass
     elif where.startswith(f"{published.STORE}/"):  # a briefing's figures are credited by the registry's line
         credits = {series: terms.credit for series, terms in allowed.terms.items()}

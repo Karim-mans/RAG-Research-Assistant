@@ -85,6 +85,30 @@ class FilesTests(AuditCase):
         self.assertEqual(self.found(), ["forecasts/" + self.pointer()["version"] + "/cards.json: cannot be read"])
 
 
+    def test_a_file_of_an_odd_shape_fails_with_a_line_and_the_other_files_are_still_checked(self):
+        odd = [(self.current("inflation.json"), lambda data: data["parts"][0]["forecasts"].update(targets=None)),
+               (self.current(EVENTS), lambda data: data.update(events=None)),
+               (self.current(EVENTS), lambda data: data.update(events=["not an object"])),
+               (self.current("series.json"), lambda data: data.update(series="a text")),
+               (self.public / meter.FILE, lambda data: data.update(topics=["oil"])),
+               (self.public / "briefings" / "2026-04-08.json", lambda data: data["items"][0].pop("figures"))]
+        (self.public / "notes.txt").write_text("")
+        for path, change in odd:
+            with self.subTest(path=path.name):
+                kept = path.read_text()
+                self.change(path, change)
+                found = self.found()
+                path.write_text(kept)
+                self.assertIn("notes.txt: belongs to no listed feature", found)
+                # A series.json that credits nothing gives its lines to the files beside it.
+                named = (path.parent if path.name == "series.json" else path).relative_to(self.public).as_posix()
+                self.assertTrue(any(line.startswith(named) for line in found), found)
+
+    def test_a_list_where_an_object_belongs_fails(self):
+        self.current("cards.json").write_text("[]")
+        self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/cards.json: is not a JSON object"])
+
+
 class SeriesTests(AuditCase):
     registry = test_series_switch.RegistryTests.registry
 
