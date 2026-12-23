@@ -4,7 +4,7 @@
         the free demo: invented days, fake models and a fake judge
     python -m evals.briefing.score PART
         what a paid pass of development, held_out or older could spend at most; nothing is called
-    python -m evals.briefing.score PART --judge-model MODEL --most USD --yes [--out FOLDER]
+    python -m evals.briefing.score PART --judge-model MODEL --most USD --yes [--archive PATH] [--out FOLDER]
         the paid pass (evals/briefing/paid.py)
 
 The demo builds an invented archive, passages and three invented days (a crowded news day with a later correction, a
@@ -22,6 +22,11 @@ writer lock, and is refused if another run holds it. The part's refusals (an unc
 held-out and older days before the design is frozen, another model than model.json names) stop it first. A paid pass
 waits for Karim's yes, after his review of the scoring rules, the judge's instructions, the approval gates and the
 cost. Results go to data/briefing-eval/ unless --out names another folder.
+
+`--archive PATH` makes the pass read a folder of its own instead of data/: the archive at PATH and the passage corpora,
+keyword indexes and Chroma beside it, and save its results in briefing-eval/ beside it unless --out names another
+folder; the dry run checks the folder too. It is refused, before anything is called, if anything it would write lies
+under data/ (paid.separate_folder), or if the folder's pieces do not belong to its archive (paid.matching_folder).
 """
 
 import argparse
@@ -32,6 +37,7 @@ import sys
 from scripts.daily.checkout import Busy
 from scripts.daily.spend import parse_cap, price
 from scripts.ingestion.storage import ROOT
+from scripts.retrieval.keyword import ARCHIVE
 
 from .reference import HERE, PARTS, ReferenceChanged
 from .run import Refused, Repo, score_part
@@ -48,6 +54,7 @@ def main(argv=None):
     parser.add_argument("--judge-model", help="the judge's model for a paid pass (no default)")
     parser.add_argument("--most", type=parse_cap, help="the paid pass's hard cap in dollars, the judge included")
     parser.add_argument("--yes", action="store_true", help="run the paid pass (it waits for Karim's yes)")
+    parser.add_argument("--archive", type=Path, help="read this archive and the indexes beside it instead of data/")
     args = parser.parse_args(argv)
     if args.demo:
         if args.out is None:
@@ -68,7 +75,13 @@ def paid_pass(args):
         except ValueError as error:
             print(f"Not run: {error} Nothing was called.")
             return 2
+    out = args.out or (args.archive.parent / "briefing-eval" if args.archive else RESULTS)
     try:
+        if args.archive:
+            paid.separate_folder(args.archive, out)
+            counted = paid.matching_folder(args.archive)
+            print(f"Archive: {args.archive} (its own corpus, keyword indexes and Chroma: "
+                  f"{counted['full']['passages']:,} full and {counted['public']['passages']:,} public passages)")
         most = paid.most_it_could_spend(args.part, judge_model=args.judge_model, folder=LISTS, repo=repo)
     except (Refused, ReferenceChanged) as refused:
         print(f"{args.part}: refused: {refused}. Nothing was called.")
@@ -88,8 +101,8 @@ def paid_pass(args):
         print(f"--most ${args.most} is below the most the pass could spend (${most['total']:.2f}): it stops before any "
               "night that could take it past the cap.")
     try:
-        result = paid.score_paid(args.part, judge_model=args.judge_model, most=args.most, out=args.out or RESULTS,
-                                 repo=repo, folder=LISTS)
+        result = paid.score_paid(args.part, judge_model=args.judge_model, most=args.most, out=out, repo=repo,
+                                 folder=LISTS, archive=args.archive or ARCHIVE, separate=bool(args.archive))
     except Busy as busy:
         print(f"Not run: {busy} Nothing was called.")
         return 2
