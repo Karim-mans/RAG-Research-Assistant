@@ -27,7 +27,8 @@ Rehearsed on 2026-12-23. The tests that back each row:
 
 `python -m scripts.deploy audit --root DIR --public DIR [--private DIR]` (`scripts/deploy/audit.py`) checks every file a visitor can fetch. It makes no change and calls nothing paid.
 
-- **The folders:** a named folder that does not exist or is a file fails, and so do a `--root` with no current bundle and a `--private` with no `drafts` folder, since a mistyped folder would otherwise find nothing and pass. Without `--private`, trial briefings are not looked for, and the passing line says so.
+- **The folders:** a named folder that does not exist or is a file fails, and so do a `--root` with no current bundle and a `--private` with no `drafts` folder, since a mistyped folder would otherwise find nothing and pass. A public folder without `forecasts/current.json` fails too: an empty folder, such as the image's own `/srv/public` in a container started without the mount, would otherwise pass. The passing line says how many files were checked. Without `--private`, trial briefings are not looked for, and the passing line says so; each draft there that cannot be read fails, since its trial could not be looked for.
+- **Decisions:** what a saved decision took down must not be public: headlines of an outlet that is not switched on, any headlines while a series may not be quoted, a news meter with topics while it is switched off, and the text of a briefing whose stored version is withdrawn, in its current or any earlier public version. The publish step takes these down; the check catches a publish that did not.
 
 - **Listed features:** every file must belong to a feature the check lists. These are the Explorer, Latest changes, the Economy pages, replay events, section dates and credits, the pointer, the status file, headlines, the news meter, the paused notice and briefings. A file the list does not name fails, wherever it is, including a folder in `forecasts/` that is not named like a publication. Hidden copies still being written are not counted, because no address reaches them.
 - **Series:** every series whose values a file holds must have a registry entry and may be shown now. In a publication, its `series.json` must give it a credit; the meter carries its own credit, and a briefing's figures take the registry's credit line. A figure in a briefing that names no known series fails.
@@ -40,7 +41,7 @@ Rehearsed on 2026-12-23. The tests that back each row:
 
 A file of an unexpected shape (a list where an object belongs, a field that is empty or of the wrong type) gets a problem line, and the other files are still checked. An unscored accuracy block only names the series it will be compared with, so that series needs no credit there; a scored one holds errors worked out from its values, so it does.
 
-It does not find everything that should not be public: a forecaster's row held beside `targets` or under `projections`, an unexpected extra field, a server error text in `status.json`, headlines or the meter still public after being switched off, the content of a linked folder, and keys of forms it does not know. The publish step already leaves out unexpected fields in the Economy files, so these need a second fault.
+It does not find everything that should not be public: a forecaster's row held beside `targets` or under `projections`, an unexpected extra field, a server error text in `status.json`, the content of a linked folder, and keys of forms it does not know. The publish step already leaves out unexpected fields in the Economy files, so these need a second fault.
 
 The check passed on the public folder after every rehearsal step, on the fake site with publishing off and on, and after every series was switched off and on. The fixtures for the series sweep have no events file, so the case of an approved event with one of its series switched off is a separate test. `tests/test_public_audit.py` shows each failing case.
 
@@ -60,4 +61,4 @@ The value was present in three kept publications (current, previous and an older
 - **Real data:** a lost data disk, which the guide also lists as not rehearsed, and a restore from the bucket.
 - **Outside the public folder:** the Research Assistant, the MCP search and saved answers are not part of the check. The off switch for EIA's text there is tested in `tests/test_withheld_text.py`.
 - **Values derived from a series:** derived values such as card percentages and report sentences are searched for in `tests/test_series_switch.py` for the series that have them, not by the sweep.
-- **Headlines:** the headline strip is only checked for Bank of England minutes and keys. It is other outlets' text under their own licences.
+- **Headlines:** the headline strip is checked only for Bank of England minutes, keys and the outlets switched on, not for what its headlines say. It is other outlets' text under their own licences.
