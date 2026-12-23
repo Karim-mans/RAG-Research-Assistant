@@ -10,10 +10,16 @@ Three rules, each a problem line naming the file:
   series.json must give it a credit; the news meter carries its own.
 - Nothing private is in any file: a trial briefing, an event Karim did not approve as it stands, a named forecaster's
   row, a document of a publisher kept off the public index (the Bank of England's minutes and summaries: `boe`), or a
-  key. A key is found by its form, by a field named like one, or by the value of a key the environment holds; no value
-  is printed. A link to a Bank of England page is no document: Bank Rate's own figures link to its decisions.
+  key. A key is found by its form, by a field named like one, or by the value of a key the environment holds. A trial
+  is looked for only with the private store named, by its drafts' sentences and claims. A link to a Bank of England
+  page is no document: Bank Rate's own figures link to its decisions.
+
+No line holds a key: one is replaced by what it is, and a name the check did not expect (a file, publisher, series,
+event, forecast row or field) is cut when long. A folder that is not there, or not the app's, fails rather than passing
+with nothing found.
 """
 
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -60,6 +66,9 @@ KEY_FORMS = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|-
                        r"|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}")
 KEY_FIELD = re.compile(r"(api_?key|secret|password|token|credential)", re.IGNORECASE)
 KEY_NAME = re.compile(r"(KEY|PASSWORD|TOKEN|SECRET)$")
+SHORT = 20  # an unknown name longer than this is cut, as it may be private text or a key of a form not known
+# A briefing's figure id as scripts/briefing/what_is_new.py makes it, printed whole: its kind, a series and a day.
+FIGURE_ID = re.compile(r"(observed|change|outlook)(-[A-Za-z0-9_]+)*-[0-9]{4}-[0-9]{2}(-[A-Za-z0-9_]+)*")
 
 
 def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
@@ -71,12 +80,12 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
     approved = {e["id"]: e for e in (read_reviewed()["approved"] if approved is None else approved)}
     trials = _trial_texts(root, private)
     secrets = {name: value for name, value in os.environ.items() if KEY_NAME.search(name) and len(value) >= 8}
-    name = lambda text: _named(text, secrets)  # noqa: E731
+    name = partial(_named, secrets=secrets)
     found = []
     for path in sorted(p for p in public.rglob("*") if p.is_file() and not _hidden(p.relative_to(public))):
         where = path.relative_to(public).as_posix()
         if _feature(where) is None:
-            found.append(f"{'/'.join(map(name, where.split('/')))}: belongs to no listed feature")
+            found.append(f"{_unlisted(where, name)}: belongs to no listed feature")
             continue
         raw = path.read_text(encoding="utf-8", errors="replace")
         try:
@@ -90,8 +99,6 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
     return [_hide_keys(line, secrets) for line in found]
 
 
-# A briefing's figure id as scripts/briefing/what_is_new.py makes it, printed whole: its kind, a series and a day.
-FIGURE_ID = re.compile(r"(observed|change|outlook)(-[A-Za-z0-9_]+)*-[0-9]{4}-[0-9]{2}(-[A-Za-z0-9_]+)*")
 def _file_problems(where, path, raw, content, approved, trials, registry, allowed, secrets, name):
     """The problems of one file. Every public file is a JSON object; one of another shape somewhere inside gets a line,
     and the other files are still checked. The key rule reads the raw text, so it runs whatever the shape."""
@@ -106,7 +113,10 @@ def _file_problems(where, path, raw, content, approved, trials, registry, allowe
                 *keys]
 
 
-SHORT = 20  # an unknown name longer than this is cut, as it may be private text or a key of a form not known
+def _unlisted(where, name):
+    """An unlisted file's path, safe to print: the public folder's own folders and a publication's name whole."""
+    known = {FORECASTS, published.STORE}
+    return "/".join(part if part in known or PUBLICATION.fullmatch(part) else name(part) for part in where.split("/"))
 
 
 def _named(text, secrets):

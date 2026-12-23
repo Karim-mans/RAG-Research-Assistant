@@ -69,6 +69,12 @@ class FilesTests(AuditCase):
                 self.assertEqual(self.found(), [f"{path.relative_to(self.public)}: belongs to no listed feature"])
                 path.unlink()
 
+    def test_an_unlisted_file_in_a_publication_is_named_with_its_publication_whole(self):
+        version = "daily-20261223T033000Z-0123456789ab"
+        (self.forecasts / version).mkdir()
+        (self.forecasts / version / "extra.json").write_text("{}")
+        self.assertEqual(self.found(), [f"forecasts/{version}/extra.json: belongs to no listed feature"])
+
     def test_a_copy_still_being_written_is_not_counted_as_no_address_reaches_it(self):
         (self.forecasts / ".new").mkdir()
         (self.forecasts / ".new" / "index.json").write_text("{}")
@@ -176,7 +182,7 @@ class PrivateTests(AuditCase):
                 draft.write_text(json.dumps(trial))
                 public = self.public / "briefings" / "2026-04-01.json"
                 kept = public.read_text()
-                self.change(public, lambda data: data["items"][0]["sentences"][0].update(text=text))
+                self.change(public, lambda data, text=text: data["items"][0]["sentences"][0].update(text=text))
                 self.assertEqual(self.found(), ["briefings/2026-04-01.json: holds a sentence or claim of a trial "
                                                 "briefing that was never published"])
                 public.write_text(kept)
