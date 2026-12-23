@@ -66,7 +66,8 @@ def _is_generation(name):
 
 def _clear_leftovers(path):
     """Remove what a build that was killed left beside the generations: its working folder (named BUILDING..., or
-    tmp... by builds before that name), and a generation it moved into place but never made current. Called under
+    tmp... by builds before that name), and a generation it moved into place but never made current, while the pointer
+    names a generation that exists (if it does not, every generation is kept for a person to choose from). Called under
     the build lock, so no other build is running; generations are removed under the readers' lock, and never the
     current one. A process that still has a removed generation's model mapped keeps reading it: the files leave the
     folder, not the process."""
@@ -76,6 +77,8 @@ def _clear_leftovers(path):
             shutil.rmtree(folder, ignore_errors=True)
     with FileLock(str(path) + ".lock"):
         current = path.read_text().strip() if path.exists() else None
+        if not current or not (root / current).is_dir():
+            return  # with no generation named, one of them may be the one to point at again by hand: keep them all
         for folder in root.iterdir():
             if folder.is_dir() and _is_generation(folder.name) and folder.name != current:
                 shutil.rmtree(folder, ignore_errors=True)

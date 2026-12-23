@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from uuid import uuid4
 
 from scripts.retrieval import keyword
@@ -45,14 +46,24 @@ class LeftoverTests(unittest.TestCase):
             self.assertEqual(names, sorted([path.read_text().strip(), "notes"]))
             self.assertEqual([hit.id for hit in keyword.search_bm25("Oil", 2, index_path=path)], ["p2"])
 
-    def test_a_first_build_with_no_current_generation_clears_leftovers_too(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            folder = keyword_index_path(root / "a.sqlite3").parent
-            (folder / f"{keyword.BUILDING}x").mkdir(parents=True)
-            (folder / uuid4().hex).mkdir()
-            self.build(root, ["Gas prices fell."])
-            self.assertEqual(len([entry for entry in folder.iterdir() if entry.is_dir()]), 1)
+    def test_with_a_broken_pointer_a_failed_build_leaves_every_generation_in_place(self):
+        for pointer in (None, "", "0" * 32):  # missing, empty, naming no folder
+            with self.subTest(pointer=pointer), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.build(root, ["Gas prices fell."])
+                path = keyword_index_path(root / "a.sqlite3")
+                current, older = path.read_text().strip(), uuid4().hex
+                shutil.copytree(path.parent / current, path.parent / older)
+                generations = sorted([current, older])
+                if pointer is None:
+                    path.unlink()
+                else:
+                    path.write_text(pointer)
+                with mock.patch.object(keyword.bm25s, "BM25", side_effect=MemoryError("killed")), \
+                        self.assertRaises(MemoryError):
+                    build_keyword_index(path, corpus_path(root / "a.sqlite3"))
+                self.assertEqual(sorted(entry.name for entry in path.parent.iterdir()
+                                        if entry.is_dir() and not entry.name.startswith(".")), generations)
 
 
 if __name__ == "__main__":
