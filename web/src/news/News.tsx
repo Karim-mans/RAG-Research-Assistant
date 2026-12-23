@@ -11,14 +11,20 @@ type Item = {
   class: "new" | "revised" | "collected_late"; collected_on: string;
   /** Only in a file with `labels`. */
   topics?: string[]; region?: string;
+  /** Only in a file with `economy_topics`. */
+  economy_topics?: string[];
 };
-/** `labels` says that each item has its topics and region (scripts/sources/news_labels.py); with a
- * file without it, such as an older one, no page can pick its own. `withheld` names the publishers whose items were
- * left out because a data series was taken off the site. */
-type NewsFile = { built_at: string; new: Item[]; recent: Item[]; labels?: boolean; withheld?: string[] };
+/** `labels` says that each item has its topics and region (scripts/sources/news_labels.py), and `economy_topics` that it
+ * has its topics among inflation and interest rates (scripts/sources/economy_news.py); without them no page can pick its
+ * own. `withheld` names the publishers whose items were left out because a data series was taken off the site. */
+type NewsFile = {
+  built_at: string; new: Item[]; recent: Item[]; labels?: boolean; economy_topics?: boolean; withheld?: string[];
+};
+/** An Economy page's topic: its name in the news file, and in words. An energy topic page gives its topic as a string. */
+export type NewsTopic = { id: "inflation" | "interest_rates"; name: string };
 
 const REGIONS: Record<string, string> = { us: "US", uk: "UK", global: "Global" };
-/** What a quiet night shows. A file with labels holds this many of each topic besides the newest of all. */
+/** What a quiet night shows. A file with topics holds this many of each besides the newest of all. */
 const RECENT = 10;
 
 const FIELDS = ["source_id", "publisher", "title", "url", "published_on", "class", "collected_on"] as const;
@@ -27,12 +33,18 @@ const isDay = (day: string) => /^\d{4}-\d\d-\d\d$/.test(day) && !Number.isNaN(Da
 const isItem = (item: Item | null) =>
   FIELDS.every(field => typeof item?.[field] === "string") && isDay(item!.published_on) && isDay(item!.collected_on);
 const isLabelled = (item: Item) => Array.isArray(item.topics) && Object.hasOwn(REGIONS, String(item.region));
+const hasTopics = (item: Item) => Array.isArray(item.economy_topics) && item.economy_topics.every(t => typeof t === "string");
 /** Whether both lists are as the format says: drawing a broken item would take the whole page down. */
 const isReadable = (file: NewsFile) => [file.new, file.recent].every(list =>
-  Array.isArray(list) && list.every(isItem) && (!file.labels || list.every(isLabelled)));
+  Array.isArray(list) && list.every(isItem) && (!file.labels || list.every(isLabelled))
+  && (!file.economy_topics || list.every(hasTopics)));
+/** The topic a page can pick its items by in this file: none while the file lacks that kind of topic. */
+const usable = (file: NewsFile, topic?: string | NewsTopic) =>
+  typeof topic === "string" ? (file.labels ? topic : undefined) : (file.economy_topics ? topic : undefined);
 
-/** Home lists every item and a topic page those on its topic. With a file without labels every page has the same list. */
-export function News({ topic }: { topic?: string }) {
+/** Home lists every item, an energy topic page those on its topic and an Economy page those on its own. While the file
+ * has no such topics every page has the same list. */
+export function News({ topic }: { topic?: string | NewsTopic }) {
   const feed = useFeed<NewsFile>("news.json", "news/1", "new", "built_at");
   // An older publication has no such file, and the list takes no room until it is there.
   if (feed === "loading" || feed === "missing") return null;
@@ -41,16 +53,18 @@ export function News({ topic }: { topic?: string }) {
       <h2 id="news-heading">News from official publishers</h2>
       {/* No alert or status role: those belong to the page's own figures, which can fail at the same time. */}
       {feed === "failed" || !isReadable(feed.data)
-        ? <p>Could not load the news. Please try again later.</p> : <List file={feed.data} topic={feed.data.labels ? topic : undefined} />}
+        ? <p>Could not load the news. Please try again later.</p>
+        : <List file={feed.data} topic={usable(feed.data, topic)} />}
     </section>
   );
 }
 
-function List({ file, topic }: { file: NewsFile; topic?: string }) {
+function List({ file, topic }: { file: NewsFile; topic?: string | NewsTopic }) {
   const { built_at, withheld } = file;
-  const [fresh, listed] = [file.new, file.recent].map(list => topic ? list.filter(item => item.topics!.includes(topic)) : list);
+  const has = (item: Item) => typeof topic === "string" ? item.topics!.includes(topic) : item.economy_topics!.includes(topic!.id);
+  const [fresh, listed] = [file.new, file.recent].map(list => topic ? list.filter(has) : list);
   const recent = listed.slice(0, RECENT);
-  const about = topic ? ` about ${topic}` : "";
+  const about = topic ? ` about ${typeof topic === "string" ? topic : topic.name}` : "";
   const items = fresh.length ? fresh : recent;
   return (
     <>

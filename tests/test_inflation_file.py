@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scripts.daily.forecasts import build_inflation
+from scripts.daily.forecasts import build_economy
 from scripts.economy.inflation import write_inflation
 from scripts.ingestion import cli
 from scripts.forecasts import build_forecast_values
@@ -226,7 +226,7 @@ class InflationFileTest(unittest.TestCase):
         (folder / "served").mkdir()
         (folder / "served" / "inflation.json").write_bytes(served)
         steps = SimpleNamespace(served_files=folder / "served", paths=SimpleNamespace(archive=archive or self.archive))
-        problem = build_inflation(steps, folder / "out")
+        problem = build_economy(steps, folder / "out", "inflation")
         staged = folder / "out" / "inflation.json"
         return staged.read_bytes() if staged.exists() else None, problem
 

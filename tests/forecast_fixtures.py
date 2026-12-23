@@ -4,9 +4,11 @@ The values are invented but shaped like STEO's: three years of months, history u
 forecasts after it (for electricity and storage, estimates of the last two months before them), a corrected history
 month, a series one edition lacks, daily and weekly values from January 2025 into April 2026, one reported Table 2
 figure, and for the Inflation page UK inflation with the Treasury's collected forecasts and US consumer prices as the
-statistics office and EIA give them, without October 2025. WTI moves as Brent does, by a little less, so the two share a
-card. Some editions list invented report passages (refs, page locators and links shaped like the real ones); April's
-lists none for Brent and WTI, as before a report is searched. Rewrite the files after a format change with
+statistics office and EIA give them, without October 2025, and for the Interest rates page UK Bank Rate as the Bank of
+England Database collector saves it, with the Treasury's collected forecasts. WTI moves as Brent does, by a little less,
+so the two share a card. Some editions list invented report passages (refs, page locators and links shaped like the real
+ones); April's lists none for Brent and WTI, as before a report is searched. Rewrite the files after a format change
+with
 `python -m tests.forecast_fixtures`; a test fails while they differ from what the builder writes.
 """
 
@@ -21,8 +23,10 @@ import tempfile
 import unittest
 
 from scripts.economy.inflation import write_inflation
+from scripts.economy.rates import write_rates
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.files import write_files
+from scripts.ingestion.collectors import boe_database
 from scripts.ingestion.storage import prepare_database, store_article
 from scripts.sources.cpi import MONTHS as MONTH_NAMES
 from tests import test_forecast_values as reader
@@ -178,6 +182,24 @@ def treasury_forecasts(db):
                         ("2027-Q4", "highest", 3.1, "row 20"), ("2027-Q4", "lowest", 1.3, "row 24")])
 
 
+def bank_rate(db):
+    """Bank Rate from January 2025, with four cuts that year and one in March 2026, and the Treasury's March 2026
+    forecasts of it."""
+    for year, rows in ((2025, (("2025-01-02", "4.75"), ("2025-02-06", "4.5"), ("2025-05-08", "4.25"),
+                               ("2025-08-07", "4"), ("2025-12-18", "3.75"))),
+                       (2026, (("2026-01-02", "3.75"), ("2026-03-19", "3.5")))):
+        observations = [(date.fromisoformat(day), value) for day, value in rows]
+        download = boe_database.series_url("IUDBEDR", date(2025, 1, 1), date(2026, 4, 7))
+        store_article(db, boe_database.year_document("IUDBEDR", "Official Bank Rate", year, observations,
+                                                     date(2026, 4, 7), download), b"")
+    with db:
+        db.executemany("INSERT INTO yearly_forecasts VALUES ('hmt_forecasts', 'HMT_BANK_RATE_Q4', '2026-03', ?, ?, ?, "
+                       "'https://assets.publishing.service.gov.uk/media/a/averages.csv', 'f1', ?, '2026-04-07')",
+                       [("2026-Q4", "average", 3.31, "row 32"), ("2026-Q4", "highest", 3.75, "row 30"),
+                        ("2026-Q4", "lowest", 3.0, "row 34"), ("2027-Q4", "average", 3.19, "row 42"),
+                        ("2027-Q4", "highest", 3.75, "row 40"), ("2027-Q4", "lowest", 2.5, "row 44")])
+
+
 def us_inflation(db):
     """The statistics office's index, not seasonally adjusted, to February 2026, with the releases of 2026."""
     months = INDEX_MONTHS[:INDEX_MONTHS.index("2026-02") + 1]
@@ -201,10 +223,11 @@ def write_fixtures(out):
         uk_inflation(db)
         treasury_forecasts(db)
         us_inflation(db)
+        bank_rate(db)
         write_files(db, out, built_at=BUILT_AT, passages=passages(),
                     reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
                              for edition, (_, name) in REPORTS.items()})
-        if problems := write_inflation(db, out):
+        if problems := write_inflation(db, out) + write_rates(db, out):
             raise ValueError("; ".join(problems))
 
 

@@ -15,6 +15,7 @@ from unittest.mock import patch
 from scripts.deploy import bundle
 from scripts.deploy.cli import main
 from scripts.deploy.publish import POINTER, is_public
+from scripts.economy import rates
 from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import problems_in_index, problems_in_series_file
@@ -235,6 +236,36 @@ class SwitchOffTests(SeriesCase):
         self.run_command("publish")
         self.assertEqual(self.everywhere("98.7654"), [])
         self.assertIsNone(json.loads(self.published()["inflation.json"])["parts"][0]["figures"])
+
+    def test_bank_rate_and_its_forecasts_each_leave_the_rates_file_alone(self):
+        def uk():
+            return json.loads(self.published()["rates.json"])["parts"][0]
+
+        self.assertIn("as read on 7 April 2026", self.notice("IUDBEDR")["credit"])
+        self.assertIn("March 2026 edition", self.notice("HMT_BANK_RATE_Q4")["credit"])
+        self.run_command("series", "off", "HMT_BANK_RATE_Q4")
+        self.assertIsNone(uk()["forecasts"])
+        self.assertIsNotNone(uk()["rate"])
+        self.assertIsNotNone(json.loads(self.published()["inflation.json"])["parts"][0]["forecasts"])
+        self.run_command("series", "off", "IUDBEDR")
+        self.assertEqual(uk(), {"country": "uk", "rate": None, "forecasts": None})
+        self.assertFalse(self.notice("IUDBEDR")["shown"])
+
+    def test_a_part_or_field_of_the_rates_file_that_no_series_vouches_for_is_not_published(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "rates.json"
+        data = json.loads(path.read_text())
+        data["parts"][0]["minutes"] = {"value": 98.7654}
+        data["parts"][0]["rate"]["values"][0]["projection"] = 98.7654
+        data["parts"][0]["forecasts"]["rule"]["named"] = 98.7654
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertEqual(self.everywhere("98.7654"), [])
+        data["parts"].append({"country": "us", "rate": {"series_id": "FEDFUNDS", "value": 98.7654}})
+        path.write_text(json.dumps(data))
+        said = self.run_command("publish")
+        self.assertIn("rates.json cannot be read", said)
+        self.assertNotIn("rates.json", self.published())
+        self.assertIn("index.json", self.published())
 
     def test_switching_on_again_restores_every_file_as_it_was(self):
         before = self.pointer()
@@ -512,7 +543,7 @@ class RegistryTests(SeriesCase):
     def test_every_series_the_site_publishes_has_an_entry_with_its_credit_and_permissions(self):
         allowed = permissions()
         self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS}
-                         | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK})
+                         | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK, rates.BANK_RATE, rates.UK_FORECASTS[1]})
         self.assertEqual({t.explorer_series: t.id for t in allowed.terms.values() if t.explorer_series},
                          {f.series_id: f.api_series for f in FEEDS})
         for series in SERIES:
