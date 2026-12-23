@@ -1,26 +1,38 @@
 import { render, screen, within } from "@testing-library/react";
 import file from "../forecast/fixtures/rates.json";
 import { RatesPage } from "./RatesPage";
-import type { RatesFile, RatesUkPart } from "./types";
+import type { RatesFile, RatesUkPart, RatesUsPart } from "./types";
 
-// Made-up values, written by the site's own builder (tests/forecast_fixtures.py): Bank Rate from January 2025 with its
-// last change on 19 March 2026, and the Treasury's March 2026 edition.
+// Written by the site's own builder (tests/forecast_fixtures.py): made-up Bank Rate from January 2025 with its last change
+// on 19 March 2026, and the Treasury's March 2026 edition; the Fed's real statements and projection pages to March 2026.
 const RATES = file as RatesFile;
-const [UK] = RATES.parts as [RatesUkPart];
+const [UK, US] = RATES.parts as [RatesUkPart, RatesUsPart];
 const NOTICES = [
   { id: "IUDBEDR", label: "UK Bank Rate", shown: true, credit: "Source: Bank of England Database, as read on 7 April 2026." },
   { id: "HMT_BANK_RATE_Q4", label: "Independent forecasts of UK Bank Rate", shown: true, credit: "Source: HM Treasury, March 2026 edition." },
+  { id: "FED_TARGET_RANGE", label: "US federal funds target range", shown: true, credit: "Source: Federal Reserve, to the statement of 18 March 2026." },
+  { id: "FED_RATE_YEAR_END", label: "Fed officials' projections of the federal funds rate", shown: true, credit: "Source: Federal Reserve, to the meeting of 18 March 2026." },
 ];
+const STATEMENT = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{}a.htm";
 const YEAR_2026 = UK.rate!.values.at(-1)!.url;
 
 
 function open(part: Partial<RatesUkPart> = {}, off: string[] = []) {
+  openWith([{ ...UK, ...part }], off);
+  return screen.findByRole("region", { name: "United Kingdom" });
+}
+
+function openUs(part: Partial<RatesUsPart> = {}, off: string[] = []) {
+  openWith([UK, { ...US, ...part }], off);
+  return screen.findByRole("region", { name: "United States" });
+}
+
+function openWith(parts: unknown[], off: string[]) {
   const files: Record<string, unknown> = {
-    "rates.json": { ...RATES, parts: [{ ...UK, ...part }] },
+    "rates.json": { ...RATES, parts },
     "series.json": { series: NOTICES.map((n) => off.includes(n.id) ? { ...n, shown: false, credit: null } : n) },
   };
   render(<RatesPage load={(name) => name in files ? Promise.resolve(files[name]) : Promise.reject(new Error("404"))} />);
-  return screen.findByRole("region", { name: "United Kingdom" });
 }
 
 test("Bank Rate comes with the day it last changed, which leads to the Database's figures", async () => {
@@ -91,10 +103,79 @@ test("a series taken off the site says so, and one not collected yet says that",
   expect(within(uk).getByRole("table", { name: "Expected Bank Rate in the fourth quarter" })).toBeInTheDocument();
 });
 
-test("the page is about the UK alone until US rates are added", async () => {
+test("the US part is headed as the Fed's projections and the rate that followed, and calls them officials' views", async () => {
+  const us = await openUs();
+  expect(within(us).getByRole("heading", { level: 3 })).toHaveTextContent(/^Fed projections and the rate that followed$/);
+  expect(us).toHaveTextContent("These are what Fed officials thought appropriate policy, not a promise or a prediction of what the Fed would do.");
+});
+
+test("the US rate is the middle of the target range, with the day it last changed and the statements", async () => {
+  const us = await openUs();
+  expect(us).toHaveTextContent("The Federal Reserve’s target range for the federal funds rate is 3.50% to 3.75%, whose middle is 3.625%, "
+    + "since it was lowered on 10 December 2025. The newest statement held, of 18 March 2026, kept it.");
+  expect(within(us).getByRole("link", { name: "lowered on 10 December 2025" })).toHaveAttribute("href", STATEMENT.replace("{}", "20251210"));
+  expect(within(us).getAllByRole("link", { name: "18 March 2026" })[0]).toHaveAttribute("href", STATEMENT.replace("{}", "20260318"));
+  const rows = within(within(us).getByRole("table", { name: /as each statement set it/ })).getAllByRole("row").slice(1);
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "29 January 2025kept4.25% to 4.50%4.375%", "19 March 2025kept4.25% to 4.50%4.375%", "7 May 2025kept4.25% to 4.50%4.375%",
+    "18 June 2025kept4.25% to 4.50%4.375%", "30 July 2025kept4.25% to 4.50%4.375%", "17 September 2025lowered4.00% to 4.25%4.125%",
+    "29 October 2025lowered3.75% to 4.00%3.875%", "10 December 2025lowered3.50% to 3.75%3.625%",
+    "28 January 2026kept3.50% to 3.75%3.625%", "18 March 2026kept3.50% to 3.75%3.625%",
+  ]);
+  expect(us).toHaveTextContent("Source: Federal Reserve, to the statement of 18 March 2026.");
+});
+
+test("the US chart draws the middle at each month's end to the last month over at the newest statement, and no projection", async () => {
+  const us = await openUs();
+  const chart = within(us).getByRole("group", { name: "US federal funds rate, middle of the target range at the end of each month, per cent" });
+  expect(within(chart).getByRole("button", { name: /^February 2026: 3\.625%, history/ })).toBeInTheDocument();
+  expect(within(chart).getByRole("button", { name: /^November 2025: 3\.875%, history/ })).toBeInTheDocument();
+  expect(within(chart).queryByRole("button", { name: /^March 2026/ })).toBeNull();
+  expect(within(chart).queryByRole("img", { name: /^Forecast for/ })).toBeNull();
+  // The two countries never share a chart.
+  const uk = screen.getByRole("region", { name: "United Kingdom" });
+  expect(within(uk).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).not.toContain(chart.getAttribute("aria-label"));
+  expect(within(chart).queryByText(/Bank Rate/)).toBeNull();
+});
+
+test("each meeting's year-end medians are listed with the meeting and its page, beside the middle at each year end known", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: "Median projection of the appropriate federal funds rate at the end of each year" });
+  expect(within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Meeting", "End of 2025", "End of 2026", "End of 2027", "End of 2028", "Source"],
+    ["19 March 2025", "3.9%", "3.4%", "3.1%", "not given", "Table 1, 19 March 2025"],
+    ["18 June 2025", "3.9%", "3.6%", "3.4%", "not given", "Table 1, 18 June 2025"],
+    ["17 September 2025", "3.6%", "3.4%", "3.1%", "3.1%", "Table 1, 17 September 2025"],
+    ["10 December 2025", "3.6%", "3.4%", "3.1%", "3.1%", "Table 1, 10 December 2025"],
+    ["18 March 2026", "not given", "3.4%", "3.1%", "3.1%", "Table 1, 18 March 2026"],
+    ["Middle of the target range at the end of the year", "3.625%", "not known yet", "not known yet", "not known yet", ""],
+  ]);
+  expect(within(table).getByRole("link", { name: "Table 1, 10 December 2025" }))
+    .toHaveAttribute("href", "https://www.federalreserve.gov/monetarypolicy/fomcprojtabl20251210.htm");
+  expect(us).toHaveTextContent(/defines the figure as follows: “The projections for the federal funds rate are the value of the midpoint/);
+  expect(us).toHaveTextContent(/compared with the middle of the target range .* at the end of the year, .*, in hundredths of a percentage point\. How far off they were is not worked out yet\./);
+  expect(us).not.toHaveTextContent(/bias|size of error/i);
+});
+
+test("the US blocks taken off the site say so, and the UK part stays as it was", async () => {
+  let us = await openUs({ rate: null, projections: null }, ["FED_TARGET_RANGE", "FED_RATE_YEAR_END"]);
+  expect(within(us).getAllByRole("status").map((s) => s.textContent)).toEqual([
+    "US federal funds target range is not shown on this site at present.",
+    "Fed officials' projections of the federal funds rate is not shown on this site at present.",
+  ]);
+  expect(screen.getByRole("region", { name: "United Kingdom" })).toHaveTextContent("Bank Rate is 3.50%");
+  document.body.innerHTML = "";
+  us = await openUs({ rate: null });
+  expect(us).toHaveTextContent("The Federal Reserve’s statements have not been collected yet.");
+  expect(within(us).queryByRole("row", { name: /Middle of the target range/ })).toBeNull();
+  expect(within(us).getByRole("table", { name: "Median projection of the appropriate federal funds rate at the end of each year" })).toBeInTheDocument();
+});
+
+test("a file without a US part says the Fed's figures are yet to be collected", async () => {
   await open();
-  expect(screen.getByRole("heading", { level: 1, name: "Interest rates" })).toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "United States" })).toBeNull();
+  const us = screen.getByRole("region", { name: "United States" });
+  expect(us).toHaveTextContent("The Federal Reserve’s statements have not been collected yet.");
+  expect(us).toHaveTextContent("The Fed’s projections have not been collected yet.");
 });
 
 test("without the file the page says so", async () => {

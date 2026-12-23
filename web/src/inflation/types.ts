@@ -17,6 +17,9 @@ export interface UsPart {
   country: "us";
   figures: UsFigures | null;
   outlook: UsOutlook | null;
+  /** The Fed's projections of PCE inflation: another measure, never drawn with the consumer price figures. Absent from a
+   * file built before they were read. */
+  projections?: FedProjections | null;
 }
 
 export interface InflationFigures {
@@ -75,4 +78,44 @@ export interface UsOutlook {
   url: string;
   /** `kind` is that of the month's own index: "estimate" is EIA's, for a month already over; null is no figure. */
   values: (UsMonth & { kind: "history" | "estimate" | "forecast" | null; index: IndexCell | null; year_before: IndexCell | null })[];
+}
+
+/** scripts/economy/forecast_rules.py */
+export interface ForecastRule {
+  measures: string;
+  /** The publisher's own words. */
+  stated: string;
+  read_in: string;
+  /** What the forecast is compared with, or null while that is not settled. */
+  outcome: string | null;
+  error_in: string;
+  why_not_scored: string | null;
+}
+
+/** Federal Reserve officials' projections of one series, from Table 1 of each meeting's projection page, oldest first. */
+export interface FedProjections {
+  series_id: string;
+  unit: "%";
+  /** The newest meeting's page. */
+  url: string;
+  meetings: FedMeeting[];
+  rule: ForecastRule;
+}
+
+export interface FedMeeting {
+  /** YYYY-MM */
+  edition: string;
+  /** YYYY-MM-DD, the meeting's last day. */
+  meeting: string;
+  /** The meeting's projection page. */
+  url: string;
+  targets: FedTarget[];
+}
+
+/** A year end ("2026") for the rate, a fourth quarter ("2026-Q4") for inflation: the median and the range's two ends. */
+export interface FedTarget {
+  period: string;
+  median: ForecastFigure | null;
+  lowest: ForecastFigure | null;
+  highest: ForecastFigure | null;
 }

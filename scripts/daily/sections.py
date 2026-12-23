@@ -86,8 +86,8 @@ SECTIONS = {
     "new_documents": Section(_new_documents, lambda names: names - WITHOUT_DOCUMENTS, ("documents.json", "collected_on")),
     # Publishers with no dates of their own and outlets never reach the list, so they say nothing about it.
     "news": Section(_news, lambda names: names & listed_publishers(REGISTRY), (NEWS, "built_at")),
-    "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo"}),
-    "rates": Section(_economy(RATES), lambda names: names & {"boe_database", "hmt_forecasts"}),
+    "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo", "fed"}),
+    "rates": Section(_economy(RATES), lambda names: names & {"boe_database", "hmt_forecasts", "fed"}),
     # Published briefings live beside the bundles, so no bundle has them and no rollback moves them
     # (scripts/briefing/published.py): the run says whether tonight's was published, quiet or failed, and the page
     # shows the briefing's own day. Every source can bring something new to it.

@@ -111,7 +111,7 @@ test("the Inflation page opens from the Economy menu, and its forecasts can be t
   await page.reload();
   await expect(page.getByText(/Independent forecasts of UK inflation is not shown on this site at present/)).toBeVisible();
   await expect(chart(page, /UK inflation/)).toBeVisible();
-  await expect(page.getByRole("table")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "United Kingdom" }).getByRole("table")).toHaveCount(0);
   await page.goto("/gas");
   await expect(chart(page, /Henry Hub/)).toBeVisible();
   expect(problems).toEqual([]);
@@ -125,6 +125,9 @@ test("the US part has its own chart, opens on its cells, and each of its two sou
   await expect(us.getByRole("group", { name: /April 2026 edition, yearly change in US consumer prices/ })).toBeVisible();
   await expect(us.getByRole("link", { name: "released on 11 March 2026" })).toHaveAttribute("href", /bls\.gov/);
   await expect(us.getByText(/not the PCE measure/)).toBeVisible();
+  // The Fed's PCE projections are a table of their own, never a line on the consumer price chart.
+  await expect(us.getByRole("table", { name: "Median projection of PCE inflation, fourth quarter on fourth quarter" })).toBeVisible();
+  await expect(us.getByRole("group", { name: /per cent/ })).toHaveCount(1);
   await expect(us.getByText(/No rate is shown for October 2025/)).toBeVisible();
   await us.getByText("Every month’s rate and the cells it comes from").click();
   await expect(us.getByRole("row", { name: /February 2026 3\.3% published figure/ })).toBeVisible();

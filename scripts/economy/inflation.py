@@ -9,6 +9,8 @@ give price indexes, so the yearly rates are worked out here, always from two mon
 import json
 
 from scripts.deploy.permitted import INFLATION as FILE
+from scripts.economy import fed_projections
+from scripts.economy.forecast_rules import RULES
 from scripts.forecasts.file_format import dump
 from scripts.forecasts.files import tidy
 from scripts.forecasts.steo import next_month, one_per_edition, steo_workbooks
@@ -54,8 +56,14 @@ def uk_part(db):
 
 
 def us_part(db):
-    figures, outlook = us_figures(db), us_outlook(db)
-    return {"country": "us", "figures": figures, "outlook": outlook} if figures or outlook else None
+    """The official CPI figures, EIA's forecast of them and the Fed's projections of PCE inflation, another measure that
+    is never drawn with them. No published PCE figure is held, so the projections come without outcomes."""
+    figures, outlook, projections = us_figures(db), us_outlook(db), fed_projections.meetings(db, fed_projections.PCE)
+    if projections:
+        projections["rule"] = RULES[fed_projections.PCE].shown()
+    if not (figures or outlook or projections):
+        return None
+    return {"country": "us", "figures": figures, "outlook": outlook, "projections": projections}
 
 
 def uk_figures(db):

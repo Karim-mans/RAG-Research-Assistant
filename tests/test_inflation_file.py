@@ -13,6 +13,8 @@ import unittest
 from unittest.mock import patch
 
 from scripts.daily.forecasts import build_economy
+from scripts.economy import fed_projections
+from scripts.economy.forecast_rules import RULES
 from scripts.economy.inflation import write_inflation
 from scripts.ingestion import cli
 from scripts.forecasts import build_forecast_values
@@ -20,6 +22,7 @@ from scripts.ingestion.collectors import hmt_forecasts, ons
 from scripts.ingestion.storage import prepare_database, store_article
 from tests import test_forecast_values as reader
 from tests.test_forecast_values import every_series, steo_workbook
+from tests.test_fed_projections import PCE, hold
 from tests.test_hmt_forecasts import AVERAGES, NAMED, GovUk
 
 SAMPLES = Path(__file__).parent / "fixtures" / "collectors" / "ons"
@@ -219,6 +222,31 @@ class InflationFileTest(unittest.TestCase):
         outlook = self.us(edition="2026-11", also=reissue)["outlook"]
         self.assertEqual((outlook["released_on"], outlook["file_name"], outlook["url"]), (
             "2026-11-10", "nov26_base.xlsx", "https://www.eia.gov/outlooks/steo/archives/nov26_base.xlsx"))
+
+    def test_the_feds_pce_projections_are_a_block_of_their_own_with_each_meetings_medians(self):
+        def projections(db):
+            hold(db)
+            fed_projections.save(db)
+        us = self.us(BLS_COPY, edition="2026-11", also=projections)
+        block = us["projections"]
+        self.assertEqual((block["series_id"], block["unit"]), ("FED_PCE_Q4", "%"))
+        self.assertEqual([m["edition"] for m in block["meetings"]], list(PCE))
+        for meeting in block["meetings"]:
+            self.assertEqual({t["period"]: (t["median"]["value"], t["lowest"]["value"], t["highest"]["value"])
+                              for t in meeting["targets"]}, {f"{year}-Q4": figures for year, figures in PCE[meeting["edition"]].items()})
+        self.assertEqual(block["rule"], RULES["FED_PCE_Q4"].shown())
+        # PCE is never in the consumer price blocks the CPI chart draws: their months are the BLS and EIA ones alone.
+        drawn = json.dumps([us["figures"], us["outlook"]])
+        self.assertNotIn("FED_PCE_Q4", drawn)
+        self.assertNotIn("fomcprojtabl", drawn)
+        self.assertTrue(all(len(v["period"]) == 7 for v in us["figures"]["values"] + us["outlook"]["values"]))
+
+    def test_the_projections_alone_give_a_us_part_without_any_pce_or_cpi_figure(self):
+        def projections(db):
+            hold(db, statements_too=False)
+            fed_projections.save(db)
+        us = self.us(also=projections)
+        self.assertEqual((us["figures"], us["outlook"], len(us["projections"]["meetings"])), (None, None, 7))
 
     def rebuilt(self, served, archive=None):
         """What a night stages when the file being served holds these bytes: its content or None, and the problem."""

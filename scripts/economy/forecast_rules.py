@@ -2,12 +2,15 @@
 down before any comparison is made. The accuracy work reads them; this file compares nothing.
 
 Each rule quotes the publisher's own words and says where they were read. `outcome` is None while the publisher's words
-do not settle which figure the forecast is about: then no error may be worked out, and the page says why. A later ticket
-adds the Federal Reserve's projections and EIA's monthly index here.
+do not settle which figure the forecast is about: then no error may be worked out, and the page says why. EIA's monthly
+index is still to be added here.
 """
 
 from dataclasses import asdict, dataclass
 
+FED_TABLE = ("Federal Reserve, Summary of Economic Projections, Table 1 and the note under it, on each meeting's page "
+             "(federalreserve.gov/monetarypolicy/fomcprojtabl<date>.htm), as the pages from March 2025 to September 2026 "
+             "were saved")
 TREASURY_PDF = ("HM Treasury, Forecasts for the UK economy, December 2026 (No. 473): Table 2, its accompanying data "
                 "tables and Annex 2 (Data definitions), as GOV.UK served them on 2026-12-18")
 
@@ -47,4 +50,23 @@ RULES = {
                        "(Q4)), Code BEDR”. Neither says whether the level in the fourth quarter is the rate at the end "
                        "of the quarter or its average over the quarter, and the forecasters it collects may not all "
                        "mean the same. Until that is settled no forecast is compared with what Bank Rate was."),
+    "FED_RATE_YEAR_END": Rule(
+        measures="The middle projection (median) of what Federal Reserve officials thought the appropriate federal funds "
+                 "rate would be at the end of each year: their view of appropriate policy, not a promise or a prediction.",
+        stated="The projections for the federal funds rate are the value of the midpoint of the projected appropriate "
+               "target range for the federal funds rate or the projected appropriate target level for the federal funds "
+               "rate at the end of the specified calendar year",
+        read_in=FED_TABLE,
+        outcome="The middle of the target range for the federal funds rate at the end of the year, as set by the last "
+                "policy statement of that year",
+        error_in="hundredths of a percentage point"),
+    "FED_PCE_Q4": Rule(
+        measures="The middle projection (median) of Federal Reserve officials' projections of PCE inflation: the price "
+                 "index for personal consumption expenditures in the fourth quarter, compared with the fourth quarter a "
+                 "year earlier. It is not the consumer price index (CPI).",
+        stated="PCE inflation; projections for both measures of inflation are percent changes from the fourth quarter "
+               "of the previous year to the fourth quarter of the year indicated",
+        read_in=FED_TABLE,
+        outcome="Published PCE inflation on the same basis, fourth quarter on fourth quarter",
+        error_in="percentage points"),
 }

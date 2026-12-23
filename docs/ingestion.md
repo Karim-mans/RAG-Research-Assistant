@@ -121,6 +121,19 @@ uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_y
 
 It refuses an archive at any version but 8. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
 
+## The Federal Reserve's projections
+
+The `fed` collector saves each meeting's statement, minutes and projection page. `scripts/economy/fed_projections.py` reads Table 1 of every projection page the archive holds into `yearly_forecasts`, under the source `fed`: nothing more is fetched for it. No collector or nightly step runs it yet, so the archive changes only when it is run by hand; without `--save` it opens the archive read-only, lists what it would keep and saves nothing. Two rows are read: "Federal funds rate" (`FED_RATE_YEAR_END`), the projected appropriate rate at the end of each year, with the year as its target, and "PCE inflation" (`FED_PCE_Q4`), fourth quarter on fourth quarter, with `YYYY-Q4`. The edition is the meeting's month. For each year the median is kept, and the range as its lowest and highest; the central tendency and the longer run have no place in the table. Each value records the page's address, the saved copy's content hash and its place, as "Table 1, PCE inflation, Range, 2027". The rows under each ("December projection" and so on) are the meeting before, read from its own page. Tables 2 to 5 are the charts' data and are never read in its place.
+
+Table 1's title must name the meeting's month, its headings must be the median, central tendency and range by year from the meeting's, and each median must lie within its range. A page that fails is reported with its reason, and none of its values is kept or guessed; the other meetings are saved. The rows are written again from the newest copy of every page, and only when they differ from what is saved.
+
+```sh
+uv run python -m scripts.economy.fed_projections data/eia.sqlite3          # dry run: what would be kept, saves nothing
+uv run python -m scripts.economy.fed_projections data/eia.sqlite3 --save   # write the rows
+```
+
+On 2026-12-21 the archive held seven pages, March 2025 to September 2026. A dry run read all seven (144 values), and every value matched the page by hand. The policy statements give the target range ("decided to maintain the target range for the federal funds rate at 3-1/2 to 3-3/4 percent"); the Interest rates page reads it from them when its file is written ([forecast-files.md](forecast-files.md#the-interest-rates-pages-file)).
+
 ## Collect EIA articles
 
 The EIA connector reads the Today in Energy feed and archive URLs from
