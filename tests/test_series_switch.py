@@ -276,6 +276,19 @@ class SwitchOffTests(SeriesCase):
         self.run_command("series", "off", "RNGWHHD")
         self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
 
+    def test_a_release_that_takes_a_right_away_removes_the_publications_that_offered_it(self):
+        before = self.pointer()
+        for right in ("download", "show"):
+            sources = json.loads(REGISTRY.read_text())
+            next(series for source in sources["sources"] for series in source.get("series", ()) if series["id"] == "NGHHUUS")[right] = False
+            registry = self.root / "sources.json"
+            registry.write_text(json.dumps(sources))
+            self.run_command("publish", registry=registry)
+            with self.subTest(right):
+                self.assertTrue(set(before.values()).isdisjoint(path.name for path in self.forecasts.iterdir()))
+            self.run_command("publish")
+            self.assertEqual(self.pointer(), before)
+
     def test_an_unknown_name_changes_nothing_and_lists_the_names_there_are(self):
         before = self.pointer()
         with self.assertRaises(SystemExit) as stopped, redirect_stderr(io.StringIO()) as said:
@@ -315,7 +328,7 @@ class ItHoldsTests(SeriesCase):
     def test_each_daily_oil_price_leaves_every_publication_alone_and_a_rollback_does_not_bring_it_back(self):
         for daily, outlook, other in (("RBRTE", "BREPUUS", "RWTC"), ("RWTC", "WTIPUUS", "RBRTE")):
             with self.subTest(daily=daily):
-                self.assertEqual(len(list(self.public.rglob(f"{daily}.json"))), 2)
+                self.assertTrue(all(f"{daily}.json" in self.published(version) for version in self.pointer().values()))
                 self.assertRegex(self.notice(daily)["credit"], "daily values through 1 April 2026$")
                 self.run_command("series", "off", daily)
                 for command in ("publish", "rollback"):

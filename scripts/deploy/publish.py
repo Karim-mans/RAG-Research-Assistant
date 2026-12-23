@@ -17,7 +17,8 @@ switched, rolled back or killed meanwhile.
 
 Every call applies the permissions of each data series (scripts/sources/permissions.py) to every publication kept, not
 only the newest. One that held more than it may is replaced by a copy under another name and deleted at once, and a page
-open on it starts again from the current one.
+open on it starts again from the current one. A release that only builds the files differently, with a new credit line
+say, puts a copy in place too, but the one before it stays its 48 hours like any other.
 """
 
 from hashlib import sha256
@@ -85,13 +86,12 @@ def publish(root, public, *, registry=REGISTRY):
         for leftover in forecasts.glob(".*"):  # from a publish that was killed
             _delete(leftover)
         _permit_loose(forecasts, allow)
-        renamed = _permit_kept(root, forecasts, files_of)
+        renamed, barred = _permit_kept(root, forecasts, allow)
         files = files_of(source / FORECASTS)
         version = _put(forecasts, _slug(source.name), files)
         _point(forecasts, version, renamed)
-        for old, new in renamed.items():
-            if old != new:
-                _delete(forecasts / old)
+        for name in barred:
+            _delete(forecasts / name)
         _prune(forecasts)
         strip.publish(root, public, registry=registry)
         meter.publish(root, public, registry=registry)
@@ -139,19 +139,45 @@ def _read(folder):
             if is_public(path.name) and path.name != NOTICES and path.is_file() and not path.is_symlink()}
 
 
-def _permit_kept(root, forecasts, files_of):
-    """Put every publication still kept under the permissions of now, and return each one's name and its new one, which
-    is the same when nothing changed. It is made again from its bundle, so a series switched on comes back; once that
-    bundle is gone, from its own files."""
+def _permit_kept(root, forecasts, allow):
+    """Put every publication still kept under the permissions of now. Return each one's name and its new one, which is
+    the same when nothing changed, and the names of those that hold more than they may, to be deleted. A publication is
+    made again from its bundle, so a series switched on comes back; once that bundle is gone, from its own files."""
     bundles = {_slug(path.name): path / FORECASTS for path in (Path(root) / "bundles").iterdir()}
-    renamed = {}
-    for path in [path for path in forecasts.iterdir() if path.is_dir() and not _expired(path)]:
+    kept = [path for path in forecasts.iterdir() if path.is_dir() and not _expired(path)]
+    names, named = {path.name for path in kept}, pointed(forecasts.parent).values()
+    renamed, barred = {}, []
+    for path in kept:
+        harmless = _holds_only_what_it_may(path, allow)
+        if harmless and path.name not in named:  # only pages already open on it read it, so a copy would serve nobody
+            continue
         slug = path.name.rpartition("-")[0] or path.name
         replaced_at = path.stat()
-        renamed[path.name] = _put(forecasts, slug, files_of(bundles.get(slug, path)))
-        if renamed[path.name] != path.name:  # its 48 hours go on counting
-            os.utime(forecasts / renamed[path.name], (replaced_at.st_atime, replaced_at.st_mtime))
-    return renamed
+        new = renamed[path.name] = _put(forecasts, slug, allow(_read(bundles.get(slug, path))))
+        if new == path.name:
+            continue
+        if new not in names:  # its 48 hours go on counting
+            os.utime(forecasts / new, (replaced_at.st_atime, replaced_at.st_mtime))
+        if not harmless:
+            barred.append(path.name)
+    return renamed, barred
+
+
+def _holds_only_what_it_may(folder, allow):
+    """Whether the permissions of now would take nothing out of a publication's own files, nor a right its notices give.
+    The wording of a notice does not count."""
+    try:
+        held = {path.name: path.read_bytes() for path in folder.iterdir()}
+        allowed = allow(_read(folder))
+        rights = _rights(held.pop(NOTICES, None)) <= _rights(allowed.pop(NOTICES, None))
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):  # damaged: nobody can tell what it says
+        return False
+    return rights and held == allowed
+
+
+def _rights(notices):
+    return {(series["id"], right) for series in (json.loads(notices)["series"] if notices else ())
+            for right in ("shown", "download") if series[right]}
 
 
 def _permit_loose(forecasts, allow):
@@ -203,11 +229,12 @@ def _point(forecasts, version, renamed):
     """Name the version in the pointer, in one step. The publications it named may have new names."""
     before = pointed(forecasts.parent)
     served, previous = (renamed.get(name, name) for name in before.values())
-    if served != version:
+    if before["version"] != version:
         for path in forecasts.iterdir():
             # Its 48 hours count from now. If the pointer cannot say which it was, every publication's do.
-            if path.is_dir() and path.name == (served or path.name):
+            if path.is_dir() and (served is None or path.name in (before["version"], served)):
                 os.utime(path)
+    if served != version:
         previous = served
     pointer = {"version": version, "previous": previous}
     if pointer == before:
