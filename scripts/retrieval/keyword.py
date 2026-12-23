@@ -57,29 +57,55 @@ def open_keyword_index(path):
         yield model, db
 
 
+BUILDING = ".building-"  # a build's working folder, beside the generations
+
+
+def _is_generation(name):
+    return len(name) == 32 and all(c in "0123456789abcdef" for c in name)
+
+
+def _clear_leftovers(path):
+    """Remove what a build that was killed left beside the generations: its working folder (named BUILDING..., or
+    tmp... by builds before that name), and a generation it moved into place but never made current. Called under
+    the build lock, so no other build is running; generations are removed under the readers' lock, and never the
+    current one. A process that still has a removed generation's model mapped keeps reading it: the files leave the
+    folder, not the process."""
+    root = path.parent
+    for folder in root.iterdir():
+        if folder.is_dir() and folder.name.startswith((BUILDING, "tmp")):
+            shutil.rmtree(folder, ignore_errors=True)
+    with FileLock(str(path) + ".lock"):
+        current = path.read_text().strip() if path.exists() else None
+        for folder in root.iterdir():
+            if folder.is_dir() and _is_generation(folder.name) and folder.name != current:
+                shutil.rmtree(folder, ignore_errors=True)
+
+
 @contextmanager
 def keyword_index_destination(path, corpus):
     """Save the exact ordered IDs, text and citations alongside the native BM25 files."""
     root = path.parent
     root.mkdir(parents=True, exist_ok=True)
-    with FileLock(str(path) + ".build.lock"), TemporaryDirectory(dir=root) as tmp:
-        staging = Path(tmp) / "index"
-        staging.mkdir()
-        with closing(sqlite3.connect(staging / "passages.sqlite3")) as catalog:
-            corpus.backup(catalog)
-        yield staging
+    with FileLock(str(path) + ".build.lock"):
+        _clear_leftovers(path)  # a killed build's folders would otherwise stay, up to a whole index each
+        with TemporaryDirectory(dir=root, prefix=BUILDING) as tmp:
+            staging = Path(tmp) / "index"
+            staging.mkdir()
+            with closing(sqlite3.connect(staging / "passages.sqlite3")) as catalog:
+                corpus.backup(catalog)
+            yield staging
 
-        # Publish the model and citation mapping together; a failed build leaves CURRENT usable.
-        generation = uuid4().hex
-        pointer = Path(tmp) / "CURRENT"
-        pointer.write_text(generation)
-        with FileLock(str(path) + ".lock"):
-            previous = path.read_text().strip() if path.exists() else None
-            staging.replace(root / generation)
-            pointer.replace(path)
-            if previous and len(previous) == 32 and all(c in "0123456789abcdef" for c in previous):
-                _load_model.cache_clear()
-                shutil.rmtree(root / previous, ignore_errors=True)
+            # Publish the model and citation mapping together; a failed build leaves CURRENT usable.
+            generation = uuid4().hex
+            pointer = Path(tmp) / "CURRENT"
+            pointer.write_text(generation)
+            with FileLock(str(path) + ".lock"):
+                previous = path.read_text().strip() if path.exists() else None
+                staging.replace(root / generation)
+                pointer.replace(path)
+                if previous and _is_generation(previous):
+                    _load_model.cache_clear()
+                    shutil.rmtree(root / previous, ignore_errors=True)
 
 
 # How a generation is built. Saved in it, so an unchanged corpus is rebuilt anyway after this changes.
