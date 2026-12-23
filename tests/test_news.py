@@ -235,7 +235,9 @@ class NewsTest(test_daily_run.DailyRunTest):
         forecasts = self.paths.public / "forecasts"
         version = json.loads((forecasts / "current.json").read_text())["version"]
         documents = json.loads((forecasts / version / "documents.json").read_text())
-        self.assertEqual([(group["id"], len(group["documents"])) for group in documents["publishers"]], [("clew", 2)])
+        # Latest changes shows the outlet's report, but not one that was weeks old when it was collected.
+        self.assertEqual([(group["id"], [each["title"] for each in group["documents"]]) for group in documents["publishers"]],
+                         [("clew", ["Outlet story"])])
 
     def test_a_list_that_cannot_be_built_keeps_the_served_one_and_the_next_night_takes_over_its_news(self):
         self.night(12)
