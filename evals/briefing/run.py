@@ -36,6 +36,7 @@ from scripts.briefing import checking, money, picking, writing
 from scripts.briefing import research as briefing_research
 from scripts.briefing.night import DRAFTS, BriefingFailed, Models, make_briefing
 from scripts.daily.run import DAILY_SOURCES, PAUSED_SOURCES
+from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL
 from scripts.retrieval.search import MAX_PER_DOCUMENT
 
@@ -48,6 +49,10 @@ RUN_KINDS = ("archive", "production")
 FROZEN = "frozen.json"
 # The code a result depends on: it must not differ from the frozen commit when held-out or older days run.
 DESIGN = ("scripts/briefing", "scripts/rag_assistant", "scripts/retrieval", "evals/briefing")
+# Where a pass's spending is saved as it goes, each call before it is sent: the true total, even for a pass killed
+# before result.json caught up with its last run.
+JUDGE_SPEND = "judge-spend.json"  # the judge's spend record in a paid pass's result folder (paid.py)
+SPEND_FILES = f"days/<day>/<run>/store/{money.SPEND}/*.json (each night) and {JUDGE_SPEND} (the judge, on a paid pass)"
 NOT_RECORDED = "not recorded: the draft keeps no model name for each response of this call"
 # The archive version that adds the EIA values table (observation_versions) the replay reads: migration 7 in
 # scripts/ingestion/storage.py. A newer archive has it too.
@@ -277,8 +282,10 @@ def judged_items(judge, items):
     return {"items": found, "items_unreadable": None}
 
 
-def quiet_result(day, listing, draft, calls, store):
-    """Whether a quiet day behaved: restraint allows the picking call only; empty allows nothing."""
+def quiet_result(day, listing, draft, calls, store, failed=None):
+    """Whether a quiet day behaved: restraint allows the picking call only; empty allows nothing. A night that failed
+    or was capped (its picking call failed, say) did nothing after it because it could not, so unless it already broke
+    the rule the test is not tested (passed None), never passed."""
     test = day.get("quiet_test")
     if not test:
         return None
@@ -293,7 +300,34 @@ def quiet_result(day, listing, draft, calls, store):
         problems = [f"calls after picking: {after_picking}" if after_picking else None,
                     "items were drafted" if draft and draft.get("items") else None]
     problems = [each for each in problems if each]
-    return {"test": test, "passed": not problems, "why": "; ".join(problems) or "as required"}
+    if problems:
+        return {"test": test, "passed": False, "why": "; ".join(problems)}
+    if stop := failed or night_stopped(draft):
+        return {"test": test, "passed": None, "why": f"not tested: {stop}"}
+    return {"test": test, "passed": True, "why": "as required"}
+
+
+def night_stopped(draft):
+    """How a night that failed or was capped stopped ("the night failed in picking: ..."), else None."""
+    draft = draft or {}
+    if draft.get("state") not in ("failed", "capped"):
+        return None
+    return (f"the night {draft['state']} in {draft.get('failed_in') or draft.get('capped_in')}: "
+            f"{draft.get('error') or draft.get('capped')}")
+
+
+def with_days_editions(models, listing):
+    """The night's models with research that searches the editions the replayed day offered, never a later copy
+    (a bulletin corrected after the day, say): the list's stand-ins go into every search's filters."""
+    pairs = tuple(tuple(pair) for pair in listing.get("stand_ins") or ())
+    if not pairs:
+        return models
+    research = models.research
+
+    def days_research(question, **options):
+        return research(question, **{**options, "filters": replace(options.get("filters") or SearchFilters(),
+                                                                    stand_ins=pairs)})
+    return replace(models, research=days_research)
 
 
 def run_store(folder, cutoff, kind):
@@ -319,6 +353,7 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
         spend, index = money.NightSpend(store, listing["day"]), None
         if isinstance(models, NightModels):
             models, index = models.make(spend), models.index
+        models = with_days_editions(models, listing)
         try:
             made = make_briefing(listing, archive=archive, store=store, models=counted(models, calls), day=when,
                                  index=index, spend=spend, withheld=lambda: withheld)
@@ -349,7 +384,7 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
               "causes": found_causes, "provider": causes.provider_losses(draft),
               "leaks": leaks, "unrecorded": unrecorded, "withheld": sorted(withheld),
               "outside_sources": outside, "outside_unrecorded": outside_unrecorded,
-              "quiet": quiet_result(day, listing, draft, calls, store)}
+              "quiet": quiet_result(day, listing, draft, calls, store, failed)}
     (here / "day.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
     return result
 
@@ -501,7 +536,7 @@ def save_result(results, stopped, state, *, part, days, version, result, earlier
         "pass": guard.record() if guard else None,
         "reported_versions": guard.reported() if guard else None,
         "outputs": {"days": "days/<day>/<run>/ (list.json, store/ with drafts, runs and spend, day.json)",
-                    "scores": "scores.json", "report": "report.md"},
+                    "scores": "scores.json", "report": "report.md", "spend": SPEND_FILES},
     }
     manifest["version_note"] = version_note(out, part, manifest["reported_versions"])
     for name, text in (("result.json", json.dumps(manifest, ensure_ascii=False, indent=1)),

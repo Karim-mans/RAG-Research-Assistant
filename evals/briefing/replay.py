@@ -22,7 +22,8 @@ current copy changed later (a correction notice dated after the day) and the rep
 /previous/vN and the archive saves as a document of its own, was available, that edition is offered under the
 bulletin's own document id. The replaced edition's own document is then left out as superseded: its text is already
 on the list, or it was not the edition of the day. A copy document_at names but the archive cannot find is left out
-(`copy_missing`) instead of stopping the replay.
+(`copy_missing`) instead of stopping the replay. The list's `stand_ins` pair each other searchable copy of an offered
+document with the copy offered, so the night's research reads the edition of the day, never a later one (run.py).
 """
 
 from contextlib import closing
@@ -47,6 +48,8 @@ LIMITATIONS = {
     "moves": "the replay lists values but not the day's and week's moves the nightly list works out from them",
     "list_rules": "the nightly list's own rules on official publishers and on documents collected late are not "
                   "applied: every document a run source dated on the day is offered",
+    "later_copies": "only documents dated on the day are searched as they were that day: an older document corrected "
+                    "after the day is read at its later copy",
     "value_labels": "values come from the nightly run's own feeds (those on hold left out) and are named by their API "
                     "series with the feed's unit; the off switch's labels and permissions are not applied",
 }
@@ -92,10 +95,31 @@ def replay_list(db, corpus, day, sources, *, version):
                 figures.append(item)
                 levels[item["id"]] = level
     return {"format": FORMAT, "version": version, "publishing": "off", "day": day.isoformat(),
+            "stand_ins": stand_ins(db, documents, searchable),
             "cutoff": cutoff_of(day), "since": f"{day.isoformat()}T00:00:00+00:00", "newest_edition": None,
             "state": "listed" if documents or figures else "quiet", "documents": documents, "figures": figures,
             "outlook_changes": [], "left_out": left, "levels": levels, "sources": sorted(sources),
             "limitations": LIMITATIONS}
+
+
+def copies_of(db, document_id):
+    """Every saved copy of a document and the first copy of each edition a corrected bulletin replaced."""
+    return [*document_copies(db, document_id), *superseded_editions(db, document_id)]
+
+
+def stand_ins(db, documents, searchable):
+    """[replaced, offered] snapshot pairs: every other searchable copy of an offered document, and of the editions a
+    corrected bulletin replaced, none of which a reader had on the day, so the day's research must not read it; the
+    search reads the offered copy there instead (SearchFilters.stand_ins). Only a searchable offered copy stands in,
+    and the search ignores a pair whose offered copy its own index lacks, so a document is never lost to it."""
+    pairs = []
+    for item in documents:
+        if item["snapshot_id"] not in searchable:
+            continue
+        others = [copy["id"] for copy in copies_of(db, item["document_id"])]
+        pairs += [[other, item["snapshot_id"]] for other in dict.fromkeys(others)
+                  if other != item["snapshot_id"] and other in searchable]
+    return pairs
 
 
 def unlevelled(listing):
@@ -120,8 +144,7 @@ def day_documents(db, day, sources, searchable):
             continue
         snapshot = available["snapshot_id"]
         # The copy may be an edition the bulletin replaced later (document_at offers those too).
-        copy = next((copy for copy in [*document_copies(db, document_id), *superseded_editions(db, document_id)]
-                     if copy["id"] == snapshot), None)
+        copy = next((copy for copy in copies_of(db, document_id) if copy["id"] == snapshot), None)
         if copy is None:
             yield {"id": f"snapshot-{snapshot}", "kind": "document", "snapshot_id": snapshot, "source_id": source,
                    "document_id": document_id, "publisher": source, "title": None, "url": None,

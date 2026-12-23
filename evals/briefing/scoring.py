@@ -73,7 +73,8 @@ RULES = {
                 f"after {PROVIDER_STOP} runs in a row that lost anything to the provider; a judge call the provider "
                 "fails stops the pass at once.",
     "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
-             "call, no search, no spending and no draft.",
+             "call, no search, no spending and no draft. A quiet day whose night failed or was capped before it "
+             "broke either rule (its picking call failed, say) is not tested, never passed.",
     "parts": "Development, held-out and older days are scored and reported apart.",
 }
 RULES_VERSION = sha256(json.dumps([RULES, THRESHOLDS], sort_keys=True).encode()).hexdigest()[:16]
@@ -123,12 +124,18 @@ def source_coverage(groups):
 
 
 def recall(rows, group, level=None):
-    """{"hit", "of", "share", "levels"} over the required entries of a group, all its days together."""
+    """{"hit", "of", "share", "levels"} over the required entries of a group, all its days together, with the entries
+    left out because the provider lost them or the judge's answer could not be read, and the share if every one of
+    those counted as missed (`if_missed`)."""
     inside = [row for row in rows if group in row["groups"]]
     counts = {each: sum(row["level"] == each for row in inside) for each in LEVELS}
-    base = [row for row in inside if counted(row) and (level is None or row["level"] == level)]
+    leveled = [row for row in inside if level is None or row["level"] == level]
+    base = [row for row in leveled if counted(row)]
     hit = sum(appeared(row["status"]) for row in base)
-    return {"hit": hit, "of": len(base), "share": share(hit, len(base)), "levels": counts}
+    lost = sum(bool(row.get("provider")) and row["status"] not in UNSCORED for row in leveled)
+    unreadable = sum(row["status"] == "unreadable" for row in leveled)
+    return {"hit": hit, "of": len(base), "share": share(hit, len(base)), "levels": counts, "lost_to_provider": lost,
+            "unreadable": unreadable, "if_missed": share(hit, len(base) + lost + unreadable)}
 
 
 def source_error(fact):

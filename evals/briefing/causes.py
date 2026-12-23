@@ -68,6 +68,13 @@ from pathlib import Path
 import re
 import sqlite3
 
+import cohere.errors
+import httpx
+from langchain_core.exceptions import (ContextOverflowError, ModelAPIError, ModelConnectionError,
+                                       ModelInvalidRequestError, ModelRateLimitError, ModelTimeoutError)
+import langchain_openai  # noqa: F401  (defines the subclasses research's errors are saved under)
+import openai
+
 from scripts.ingestion.availability import document_at
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains, quoted
 
@@ -89,12 +96,32 @@ STEPS = {"coverage gap": ("publisher", "kind"),
          "generation failure": GENERATION_STEPS,
          "unchecked": UNCHECKED_STEPS,
          "provider failure": ("picking", "research", "writing", "checking")}
-# The provider's errors, as a record names them ("TypeName: message"): timeouts, lost connections, overload and its
-# server errors, from OpenAI's and Cohere's clients and httpx under them. Never an answer the briefing could not use.
-PROVIDER_ERRORS = re.compile(
-    r"\b(APITimeoutError|APIConnectionError|InternalServerError|RateLimitError|ServiceUnavailableError|"
-    r"GatewayTimeoutError|TooManyRequestsError|ReadTimeout|ConnectTimeout|WriteTimeout|PoolTimeout|TimeoutException|"
-    r"ConnectError|ReadError|RemoteProtocolError)\b")
+# The provider's errors: timeouts, lost connections, overload and server errors. Never an answer the briefing could
+# not use, a request it got wrong (too long, a bad key) or the cap's refusal.
+PROVIDER_BASES = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError, httpx.TimeoutException,
+                  httpx.NetworkError, httpx.RemoteProtocolError, ModelTimeoutError, ModelConnectionError,
+                  ModelRateLimitError, ModelAPIError, cohere.errors.GatewayTimeoutError,
+                  cohere.errors.InternalServerError, cohere.errors.ServiceUnavailableError,
+                  cohere.errors.TooManyRequestsError)
+REQUEST_ERRORS = (openai.BadRequestError, ModelInvalidRequestError, ContextOverflowError)
+
+
+def class_names(bases):
+    """The names of these classes and of every subclass the installed clients define."""
+    found, todo = set(), list(bases)
+    while todo:
+        each = todo.pop()
+        found.add(each.__name__)
+        todo += each.__subclasses__()
+    return found
+
+
+# A record keeps an error only as "TypeName: message", so the provider's are known by the names of the real classes
+# and every subclass the clients define (langchain_openai's OpenAITimeoutError is openai's APITimeoutError, say). The
+# search wraps a Cohere error as "Cohere reranking failed (HTTP 503)" (scripts/retrieval/search.py), so overload and
+# server statuses are read from that too. A client upgrade can add names; it cannot drop these bases.
+PROVIDER_ERRORS = re.compile(r"\b(" + "|".join(sorted(class_names(PROVIDER_BASES) - class_names(REQUEST_ERRORS)))
+                             + r")\b|Cohere reranking failed \(HTTP (429|5\d\d)\)")
 # The stage a draft reached, by its state: a record of that stage, or of one before it, must be there.
 REACHED = {"nothing_picked": "picking", "nothing_researched": "research", "nothing_written": "writing",
            "all_dropped": "checking", "drafted": "checking"}

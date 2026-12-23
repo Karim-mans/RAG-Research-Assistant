@@ -20,15 +20,21 @@ STOPPED = {"before": "That run did not start, nor any after it.",
                        "recall; no run after it started.",
            "error": "That run broke off and was not scored; any spend its night made is counted, and no run after it "
                     "started."}
+# How a quiet day's test came out: passed, failed, or not tested (the night failed before it could show anything).
+QUIET = {True: "passed", False: "FAILED", None: "not tested"}
 # How the "Stopped ..." line names the run, where the stop is not before, during or after it.
 STOPPED_WHEN = {"error": "by an error in", "provider": "after the provider failed in"}
 
 
 def percent(found):
-    """A share with its counts, or "not available" for a group with no entry."""
+    """A share with its counts, or "not available" for a group with no entry; a recall also says how many entries it
+    left out (lost to the provider, or the judge's answer unreadable) and what it would be if they counted as missed."""
+    left_out = [f"{count} {what}" for count, what in ((found.get("lost_to_provider"), "lost to the provider"),
+                                                       (found.get("unreadable"), "with the judge's answer unreadable")) if count]
+    extra = f"; {' and '.join(left_out)}, {found['if_missed']:.1%} if counted as missed" if left_out else ""
     if found["share"] is None:
-        return "not available (no entry in this group)"
-    return f"{found['share']:.1%} ({found['hit']} of {found['of']})"
+        return f"not available (no entry scored{extra})" if extra else "not available (no entry in this group)"
+    return f"{found['share']:.1%} ({found['hit']} of {found['of']}{extra})"
 
 
 def levels(counts):
@@ -59,7 +65,9 @@ def report(scores, manifest):
     elif manifest.get("state") == "in progress":
         lines += [f"In progress: {runs['scored']} of {runs['planned']} runs scored so far; the figures below cover "
                   "only those.", ""]
-    lines += ["## Coverage of the reference by the sources", ""]
+    lines += [f"Spending is saved as it goes, each call before it is sent, in {manifest['outputs']['spend']}: those "
+              "files hold the true total, even for a pass that was killed before this report caught up with its last "
+              "run.", "", "## Coverage of the reference by the sources", ""]
     for group, found in scores["coverage"].items():
         lines.append(f"- {group}: {found['entries']} required entries ({levels(found['levels'])})")
     source = scores["nightly_source_coverage"]
@@ -175,7 +183,7 @@ def other_lines(run):
     lines = ["", "### Quiet days, repeats and cost", "",
              f"- Items: {run['items']['items']}; repeats {run['items']['repeats']}.",
              "- Quiet days: " + ("; ".join(
-                 f"{each['day']} {each['test']} {'passed' if each['passed'] else 'FAILED'} ({each['why']})"
+                 f"{each['day']} {each['test']} {QUIET[each['passed']]} ({each['why']})"
                  for each in run["quiet"]) or "none") + "."]
     cost = run["cost"]
     if cost["average"] is None:

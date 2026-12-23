@@ -45,7 +45,7 @@ from scripts.retrieval.keyword import ARCHIVE
 
 from . import judge as judging
 from .reference import HERE
-from .run import RUN_KINDS, NightModels, PassStopped, load_part, score_part
+from .run import JUDGE_SPEND, RUN_KINDS, NightModels, PassStopped, load_part, score_part
 
 # Reasoning tokens count towards it: the answers are short JSON, but a reasoning model may think for thousands of
 # tokens first, and an answer cut off at the limit cannot be read. At gpt-6-luna's price a call reserves at most $0.004
@@ -59,7 +59,6 @@ JUDGE_MAX_REQUEST_BYTES = 48_000
 # How long a judge call may wait for its answer, instead of the OpenAI client's ten minutes: a reply is sent whole, and
 # 8,000 tokens take about 230 seconds at 35 tokens a second, slower than the answer model has been seen to write.
 JUDGE_TIMEOUT_SECONDS = 240
-JUDGE_SPEND = "judge-spend.json"
 JUDGE_FORMAT = "briefing-judge-spend/1"
 MARGIN = 1e-9  # for float sums, not for spending
 

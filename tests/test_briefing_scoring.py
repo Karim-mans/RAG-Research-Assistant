@@ -1,6 +1,7 @@
 """Scoring the briefing's test days (evals/briefing/): on invented days, archives and passages only, with fake models
 and a fake judge. Nothing here reads the real test days or the real archive, and nothing is paid for."""
 
+from collections import Counter
 from contextlib import closing, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import date
@@ -30,6 +31,9 @@ from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.retrieval.keyword import keyword_index_path
 
 DAY = date(2026, 6, 16)
+
+# The request a fake provider error is about.
+REQUEST = httpx.Request("POST", "https://example.org")
 
 
 class ReplayTests(unittest.TestCase):
@@ -88,6 +92,19 @@ class ReplayTests(unittest.TestCase):
         # The replaced edition's own document is the same text, already offered as its bulletin: left out once.
         self.assertEqual([(each["document_id"], each["rule"]) for each in listing["left_out"]],
                          [("ons:cpi:2026-05:previous/v1", "superseded")])
+        # Research must read the edition of the day: the corrected page stands aside for it in every search.
+        self.assertEqual(listing["stand_ins"], [[316, 317]])
+
+    def test_a_day_with_no_later_edition_has_no_stand_ins(self):
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00", ["A."])
+        add_passages(self.corpus, 1, "eia_news:1", ["A."])
+        self.assertEqual(self.listing()["stand_ins"], [])
+
+    def test_a_days_edition_that_is_not_searchable_stands_in_for_nothing(self):
+        self.corrected_bulletin()
+        with closing(sqlite3.connect(self.corpus)) as db, db:
+            db.execute("DELETE FROM passages WHERE snapshot_id = 317")
+        self.assertEqual(self.listing(sources=("ons",))["stand_ins"], [])
 
     def test_a_copy_the_archive_cannot_find_leaves_its_document_out_and_never_stops_the_replay(self):
         save_copy(self.archive, 1, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00", ["A."])
@@ -414,6 +431,45 @@ class CauseTests(unittest.TestCase):
         self.draft.update(state="failed", failed_in="research", error="APIConnectionError: Connection error.")
         del self.draft["writing"], self.draft["checking"]
         self.assertEqual(self.cause(), ("provider failure", "research"))
+
+    def test_the_real_clients_errors_as_saved_are_the_providers_and_their_other_errors_are_not(self):
+        import cohere.errors
+        from langchain_openai.chat_models.base import (OpenAIAPIError, OpenAIAuthenticationError,
+                                                       OpenAIConnectionError, OpenAIContextOverflowError,
+                                                       OpenAIRateLimitError, OpenAITimeoutError)
+
+        response = httpx.Response(500, request=REQUEST)
+        limited = httpx.Response(429, request=REQUEST)
+        theirs = [OpenAITimeoutError(REQUEST), OpenAIConnectionError(request=REQUEST),
+                  OpenAIAPIError(message="boom", response=response, body=None),
+                  OpenAIRateLimitError(message="slow down", response=limited, body=None),
+                  openai.APITimeoutError(REQUEST), openai.InternalServerError("boom", response=response, body=None),
+                  httpx.ReadTimeout("read"), httpx.ConnectError("refused"), httpx.RemoteProtocolError("dropped"),
+                  cohere.errors.ServiceUnavailableError(body=None), cohere.errors.TooManyRequestsError(body=None),
+                  cohere.errors.GatewayTimeoutError(body=None)]
+        ours = [OpenAIAuthenticationError(message="bad key", response=httpx.Response(401, request=REQUEST), body=None),
+                OpenAIContextOverflowError(message="too long", response=httpx.Response(400, request=REQUEST),
+                                           body=None),
+                cohere.errors.BadRequestError(body=None), ValueError("not JSON"), CapReached("over the plan")]
+        for error in theirs + ours:
+            with self.subTest(type(error).__name__):
+                saved = f"{type(error).__name__}: {error}"  # as research.py and checking.py record it
+                self.assertEqual(causes.provider_error(saved), error in theirs)
+        # A rerank error reaches a research record wrapped by the search (scripts/retrieval/search.py).
+        from scripts.retrieval import search
+
+        found = {"P1.1": {"text": "Storage fell.", "snapshot_id": 1}}
+        for error, provider in ((cohere.errors.ServiceUnavailableError(body=None), True),
+                                (cohere.errors.TooManyRequestsError(body=None), True),
+                                (httpx.ReadTimeout("read"), True), (cohere.errors.BadRequestError(body=None), False)):
+            with self.subTest(f"rerank {type(error).__name__}"):
+                def reranker(*args, error=error, **kwargs):
+                    raise error
+                with self.assertRaises(Exception) as raised:
+                    search._rank("q", found, reranker, SimpleNamespace(outcome=None, rerank_calls=0, rerank_ms=0, rerank_search_units=0), {}, groups=(),
+                                 per_document=2)
+                self.assertEqual(causes.provider_error(f"{type(raised.exception).__name__}: {raised.exception}"),
+                                 provider)
 
     def test_what_a_run_lost_to_the_provider_is_listed(self):
         self.draft.update(state="failed", failed_in="writing", error="APITimeoutError: Request timed out.")
@@ -1004,6 +1060,23 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(restraint["calls"], {"pick": 1})
         self.assertFalse((next(self.out.glob("development-*")) / "days/2026-06-18/archive/store").exists())
 
+    def test_a_restraint_day_whose_picking_call_failed_is_not_tested_never_passed(self):
+        def models_for(day, kind, withheld):
+            made = self.models(day, kind, withheld)
+            if day.isoformat() != "2026-06-17":
+                return made
+
+            def pick(instructions, text):
+                raise openai.APITimeoutError(REQUEST)
+            return replace(made, pick=pick)
+        result = self.score(models_for=models_for)
+        quiet = {each["day"]: each for each in self.scores(result)["runs"]["archive"]["quiet"]}
+        self.assertIsNone(quiet["2026-06-17"]["passed"])
+        self.assertIn("not tested", quiet["2026-06-17"]["why"])
+        self.assertIn("APITimeoutError", quiet["2026-06-17"]["why"])
+        report = (result / "report.md").read_text()
+        self.assertIn("2026-06-17 restraint not tested", report)
+
     def test_an_empty_day_with_news_in_the_archive_fails(self):
         save_copy(self.archive, 3, "eia_news", "eia_news:3", "2026-06-18", "2026-06-18T20:00:00+00:00", ["News."])
         add_passages(self.corpus, 3, "eia_news:3", ["News."])
@@ -1227,9 +1300,61 @@ class SavedAsItGoesTests(unittest.TestCase):
         self.assertIn("KeyError", top)
         self.assertIn("1 of 6 runs scored; the figures below cover only those", top)
 
+    def test_the_report_names_the_spend_files_as_the_true_total_should_the_pass_be_killed(self):
+        result = self.score()
+        top = (result / "report.md").read_text().split("## Coverage")[0]
+        self.assertIn("days/<day>/<run>/store/spend/*.json", top)
+        self.assertIn("judge-spend.json", top)
+        self.assertIn("true total", top)
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertIn("judge-spend.json", manifest["outputs"]["spend"])
+
     def test_a_pass_that_ends_is_marked_complete(self):
         manifest = json.loads((self.score() / "result.json").read_text())
         self.assertEqual((manifest["state"], manifest["stopped"]), ("complete", None))
+
+
+
+class DayEditionTests(unittest.TestCase):
+    """The night's research searches the editions of the replayed day, not later ones."""
+
+    setUp = RunnerTests.setUp
+    write_days, models, score = RunnerTests.write_days, RunnerTests.models, RunnerTests.score
+
+    def test_every_search_of_a_replayed_night_carries_the_lists_stand_ins(self):
+        real, asked = replay.replay_list, []
+
+        def with_stand_ins(*args, **kwargs):
+            return {**real(*args, **kwargs), "stand_ins": [[2, 1]]}
+
+        def models_for(day, kind, withheld):
+            made = self.models(day, kind, withheld)
+
+            def research(question, **options):
+                asked.append(options["filters"].stand_ins)
+                return made.research(question, **options)
+            return replace(made, research=research)
+        with unittest.mock.patch("evals.briefing.run.replay.replay_list", with_stand_ins):
+            self.score(models_for=models_for)
+        self.assertTrue(asked)
+        self.assertEqual(set(asked), {((2, 1),)})
+
+    def test_research_is_given_the_days_stand_ins_and_keeps_every_other_option(self):
+        from evals.briefing.run import with_days_editions
+        from scripts.briefing.night import Models
+        from scripts.retrieval.corpus import SearchFilters
+
+        asked = []
+        models = Models("fake", pick=None, write=None,
+                        research=lambda question, **options: asked.append((question, options)) or "saved")
+        listing = {"stand_ins": [[316, 317]]}
+        wrapped = with_days_editions(models, listing)
+        self.assertEqual(wrapped.research("Why?", filters=SearchFilters(published_through="2025-05-21"), as_of="x"),
+                         "saved")
+        [(question, options)] = asked
+        self.assertEqual((question, options["as_of"]), ("Why?", "x"))
+        self.assertEqual(options["filters"], SearchFilters(published_through="2025-05-21", stand_ins=((316, 317),)))
+        self.assertIs(with_days_editions(models, {"stand_ins": []}), models)
 
 
 class ProviderFailureTests(unittest.TestCase):
@@ -1249,7 +1374,7 @@ class ProviderFailureTests(unittest.TestCase):
         return models_for
 
     def test_stories_a_provider_timeout_lost_are_left_out_of_recall_and_reported_apart(self):
-        timeout = openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
+        timeout = openai.APITimeoutError(request=REQUEST)
         result = self.score(models_for=self.failing_models(timeout))
         day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
         self.assertEqual([each["cause"] for each in day["causes"]], ["provider failure"])
@@ -1260,6 +1385,8 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertEqual(len(run["provider"]["nights"]), 1)
         report = (result / "report.md").read_text()
         self.assertIn("Lost to the provider (left out of recall): 1 required entries", report)
+        self.assertIn("Recall against its own sources (archive): not available (no entry scored; 1 lost to the "
+                      "provider, 0.0% if counted as missed)", report)
         self.assertIn("nights the provider stopped: 1", report)
         self.assertIn("generation failure (bad writing) 0", report)  # a timeout is never counted as bad writing
 
@@ -1302,8 +1429,42 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("scoring it failed: ValueError: a shape the scorer never met", manifest["stopped"]["why"])
         self.assertIn("1 of 6 runs scored", (result / "report.md").read_text())
 
+    def failing_research(self, error):
+        def models_for(day, kind, withheld):
+            made = self.models(day, kind, withheld)
+
+            def research(question, **options):
+                raise error
+            return replace(made, research=research)
+        return models_for
+
+    def test_research_the_real_clients_errors_failed_is_lost_to_the_provider_and_two_such_runs_stop_the_pass(self):
+        from langchain_openai.chat_models.base import OpenAITimeoutError
+
+        result = self.score(models_for=self.failing_research(OpenAITimeoutError(REQUEST)))
+        day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
+        self.assertEqual([(each["cause"], each["step"]) for each in day["causes"]], [("provider failure", "research")])
+        manifest = json.loads((result / "result.json").read_text())
+        self.assertEqual((manifest["stopped"]["when"], manifest["stopped"]["run"]), ("provider", "production"))
+        self.assertEqual(self.scores(result)["runs"]["archive"]["provider"]["entries"], ["2026-06-16 storage-draw"])
+
+    def test_the_recall_line_says_what_it_left_out_and_the_recall_if_those_counted_as_missed(self):
+        from evals.briefing.report import percent
+
+        rows = [{"groups": ["archive"], "level": "confirmed", "status": "complete", "provider": False},
+                {"groups": ["archive"], "level": "confirmed", "status": "missed", "provider": True},
+                {"groups": ["archive"], "level": "confirmed", "status": "unreadable", "provider": False},
+                {"groups": ["archive"], "level": "unknown", "status": "not_evaluable", "provider": False}]
+        found = scoring.recall(rows, "archive")
+        self.assertEqual((found["hit"], found["of"], found["lost_to_provider"], found["unreadable"]), (1, 1, 1, 1))
+        self.assertEqual(percent(found), "100.0% (1 of 1; 1 lost to the provider and 1 with the judge's answer unreadable, "
+                                         "33.3% if counted as missed)")
+        self.assertEqual(percent(scoring.recall(rows[1:2], "archive")),
+                         "not available (no entry scored; 1 lost to the provider, 0.0% if counted as missed)")
+        self.assertEqual(percent(scoring.recall(rows[:1], "archive")), "100.0% (1 of 1)")
+
     def test_a_pass_stops_after_two_runs_in_a_row_the_provider_failed(self):
-        outage = openai.APIConnectionError(request=httpx.Request("POST", "https://example.org"))
+        outage = openai.APIConnectionError(request=REQUEST)
         result = self.score(models_for=self.failing_models(outage))
         manifest = json.loads((result / "result.json").read_text())
         self.assertEqual((manifest["stopped"]["day"], manifest["stopped"]["run"], manifest["stopped"]["when"]),
@@ -1312,6 +1473,17 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertEqual(manifest["runs"]["scored"], 2)  # both are scored, with what the provider lost left out
         top = (result / "report.md").read_text().split("## Coverage")[0]
         self.assertIn("Stopped after the provider failed in the 2026-06-16 production run", top)
+
+    def test_a_restraint_day_that_broke_its_rule_fails_even_when_its_night_then_failed(self):
+        from evals.briefing.run import quiet_result
+
+        day = {"quiet_test": "restraint"}
+        draft = {"state": "failed", "failed_in": "writing", "error": "APITimeoutError: Request timed out.",
+                 "items": []}
+        calls = Counter(pick=1, research=1, write=1, check=0, repair=0)
+        found = quiet_result(day, {"documents": [], "figures": []}, draft, calls, self.root)
+        self.assertFalse(found["passed"])
+        self.assertIn("calls after picking", found["why"])
 
 
 class JudgeSpendRecordTests(unittest.TestCase):
