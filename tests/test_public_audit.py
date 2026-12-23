@@ -365,3 +365,11 @@ class FolderTests(AuditCase):
         count = sum(1 for path in self.public.rglob("*") if path.is_file() and not any(
             part.startswith(".") for part in path.relative_to(self.public).parts))
         self.assertIn(f"passed: {count} files checked", said.getvalue())
+
+    def test_each_draft_that_cannot_be_read_fails_so_no_trial_goes_unlooked_for(self):
+        drafts = self.private / "drafts"
+        (drafts / "daily-20260410T033000Z.json").write_text("{")
+        (drafts / "daily-20260411T033000Z.json").write_text(json.dumps({"items": "not a list"}))
+        self.assertEqual(self.found(), [f"--private {self.private}: drafts/{name} cannot be read, so its trial was not "
+                                        "looked for" for name in ("daily-20260410T033000Z.json",
+                                                                  "daily-20260411T033000Z.json")])

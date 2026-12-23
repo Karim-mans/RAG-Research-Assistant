@@ -80,11 +80,12 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
         return wrong
     public, allowed = Path(public), permissions(root, registry)
     approved = {e["id"]: e for e in (read_reviewed()["approved"] if approved is None else approved)}
-    trials = _trial_texts(root, private)
+    trials, unread = _trial_texts(root, private)
     secrets = {name: value for name, value in os.environ.items() if KEY_NAME.search(name) and len(value) >= 8}
     name = partial(_named, secrets=secrets)
     decisions = _decisions(root, allowed, registry)
-    found = []
+    # A trial that cannot be read could be in any file, so the folder cannot pass.
+    found = [f"--private {private}: drafts/{draft} cannot be read, so its trial was not looked for" for draft in unread]
     if not (public / FORECASTS / POINTER).is_file():
         # An empty folder, say the image's own /srv/public in a container started without the mount, finds nothing.
         found.append(f"{FORECASTS}/{POINTER}: is missing, so no publication is served")
@@ -295,19 +296,20 @@ def _fields(value):
 
 
 def _trial_texts(root, private):
-    """The sentences and claims of private drafts that no published briefing holds. A corrected briefing's earlier
-    versions stay public (published.write_public), so their texts were published too."""
+    """The sentences and claims of private drafts that no published briefing holds, and the names of the drafts that
+    cannot be read. A corrected briefing's earlier versions stay public (published.write_public), so their texts were
+    published too."""
     if private is None:
-        return set()
+        return set(), []
     versions = [each for record in published.stored(root) for each in (record, *published.earlier_versions(root, record))]
     shown = set().union(*(_texts(record) for record in versions))
-    drafted = set()
-    for path in (Path(private) / "drafts").glob("*.json"):
+    drafted, unread = set(), []
+    for path in sorted((Path(private) / "drafts").glob("*.json")):
         try:
             drafted |= _texts(json.loads(path.read_text()))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            continue
-    return drafted - shown
+            unread.append(path.name)
+    return drafted - shown, unread
 
 
 def _texts(briefing):
