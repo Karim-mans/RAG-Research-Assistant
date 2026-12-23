@@ -192,3 +192,30 @@ class CommandTests(AuditCase):
             main(["audit", "--root", str(self.root), "--public", str(self.public), "--private", str(self.private)])
         self.assertEqual(stopped.exception.code, 1)
         self.assertIn("notes.txt: belongs to no listed feature", error.getvalue())
+
+
+class FolderTests(AuditCase):
+    def test_a_folder_that_is_missing_or_not_a_folder_fails(self):
+        file = self.root.parent / "a-file"
+        file.write_text("")
+        for name, missing in (("public", self.root.parent / "pubilc"), ("public", file),
+                              ("root", self.root.parent / "idnex"), ("private", self.root.parent / "archive" / "x")):
+            with self.subTest(name=name, missing=missing):
+                folders = {"public": self.public, "root": self.root, "private": self.private, name: missing}
+                found = problems(folders["public"], folders["root"], private=folders["private"])
+                self.assertEqual(found, [f"--{name} {missing}: is not a folder"])
+
+    def test_a_root_with_no_bundle_pointer_fails(self):
+        (self.root / "current").unlink()
+        self.assertEqual(self.found(), [f"--root {self.root}: has no current bundle, so it is not the app's folder"])
+
+    def test_a_private_folder_with_no_drafts_fails(self):
+        shutil.rmtree(self.private / "drafts")
+        self.assertEqual(self.found(), [f"--private {self.private}: has no drafts folder, so no trial could be looked for"])
+
+    def test_without_the_private_folder_the_command_says_trials_were_not_looked_for(self):
+        said = io.StringIO()
+        with redirect_stdout(said):
+            main(["audit", "--root", str(self.root), "--public", str(self.public)])
+        self.assertIn("trial briefings, which were not looked for", said.getvalue())
+        self.assertNotIn("nothing private was found", said.getvalue())

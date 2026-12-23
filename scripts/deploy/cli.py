@@ -115,8 +115,10 @@ def main(argv=None):
     if args.action == "audit":
         if found := problems(public, args.root, private=args.private, registry=args.registry):
             parser.exit(1, "".join(f"{line}\n" for line in found))
+        private = "nothing private was found" if args.private else \
+            "no private text was found besides trial briefings, which were not looked for (name --private)"
         print(f"{public} passed: every file belongs to a listed feature, every series in it is shown with a credit, "
-              "and nothing private was found.")
+              f"and {private}.")
         return
     if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
         parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")

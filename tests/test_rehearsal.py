@@ -30,7 +30,7 @@ from scripts.headlines import strip
 from scripts.news_attention import history, meter
 from scripts.sources.permissions import permissions
 from tests import test_section_status
-from tests.fake_site import FEEDS, store_briefings
+from tests.fake_site import FEEDS, store_briefings, store_trials
 from tests.test_api import forecast_file
 from tests.test_daily_run import article, step
 from tests.test_news_attention_meter import NOW, ordinary, weeks
@@ -53,6 +53,7 @@ class RehearsalTest(test_section_status.SectionStatusTest):
         root.mkdir(parents=True, exist_ok=True)
         publishing.switch(root, on=True)
         store_briefings(root)
+        store_trials(self.paths.briefings)  # so the check has trials to look for, as on the server
         strip.switch(root, strip.outlets(), on=True, now=NOW)
         saved = history.empty()
         history.current(saved)["weeks"]["oil"] = weeks(*ordinary(12), (12.5, 8.0, "fell", 68.5))

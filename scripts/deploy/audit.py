@@ -30,6 +30,7 @@ from scripts.news_attention import meter
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
+from . import bundle
 from .permitted import ECONOMY, EVENT_FIELDS, NOTICES
 from .publish import DATES, FORECASTS, HEADLINES, NEWS, POINTER, STATUS
 
@@ -64,6 +65,8 @@ KEY_NAME = re.compile(r"(KEY|PASSWORD|TOKEN|SECRET)$")
 def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
     """Everything wrong with the public folder, one line each; none if it passes. `private` is the private briefing
     store beside the archive, whose trials are looked for; `approved` is for tests (default: reviewed.json)."""
+    if wrong := _wrong_folders(public, root, private):
+        return wrong
     public, allowed = Path(public), permissions(root, registry)
     approved = {e["id"]: e for e in (read_reviewed()["approved"] if approved is None else approved)}
     trials = _trial_sentences(root, private)
@@ -84,6 +87,20 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
         file_problems += _private(where, raw, content, approved, trials, registry)
         file_problems += _keys(raw, content, secrets)
         found += [f"{where}: {problem}" for problem in file_problems]
+    return found
+
+
+def _wrong_folders(public, root, private):
+    """A mistyped folder finds no file, no switched-off series and no trial, so it would pass: it fails instead."""
+    named = {"public": public, "root": root, "private": private}
+    found = [f"--{name} {folder}: is not a folder" for name, folder in named.items()
+             if folder is not None and not Path(folder).is_dir()]
+    if found:
+        return found
+    if not bundle.status(root)["current"]:
+        found.append(f"--root {root}: has no current bundle, so it is not the app's folder")
+    if private is not None and not (Path(private) / "drafts").is_dir():
+        found.append(f"--private {private}: has no drafts folder, so no trial could be looked for")
     return found
 
 
@@ -182,7 +199,7 @@ def _fields(value):
 
 def _trial_sentences(root, private):
     """The sentences of private drafts that no published briefing holds."""
-    if not private or not (Path(private) / "drafts").is_dir():
+    if private is None:
         return set()
     shown = {s["text"] for record in published.stored(root) for item in record["items"] for s in item["sentences"]}
     drafted = set()
