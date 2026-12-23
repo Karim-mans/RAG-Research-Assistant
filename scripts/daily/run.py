@@ -93,7 +93,7 @@ from scripts.ingestion.cli import refresh
 from scripts.news_attention import collect as news_collect, history as news_history, meter as news_meter
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
-from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.retrieval.keyword import build_keyword_index_apart, keyword_index_path
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -311,7 +311,7 @@ class Steps:
         return {**detail, "notice": notice} if notice else detail
 
     def keywords(self):
-        return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus,
+        return {"passages": build_keyword_index_apart(keyword_index_path(self.paths.archive), self.corpus,
                                                 unless_unchanged=True)}
 
     def embed(self):
