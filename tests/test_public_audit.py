@@ -103,6 +103,18 @@ class SeriesTests(AuditCase):
                                         "series.json" for name in ("NGHHUUS.json", "cards.json", "events.json")
                                         if "NGHHUUS" in self.current(name).read_text()])
 
+    def test_a_comparison_named_with_none_of_its_values_needs_no_credit_but_a_scored_one_does(self):
+        # Before Bank Rate is first collected: its block is empty, and the Treasury's forecasts name it as what they
+        # will be compared with, unscored.
+        self.change(self.current("rates.json"), lambda data: data["parts"][0].update(rate=None))
+        self.change(self.current("series.json"), lambda data: next(
+            s for s in data["series"] if s["id"] == "IUDBEDR").update(credit=None))
+        self.assertEqual(self.found(), [])
+        # Scored, the comparison carries errors worked out from its values.
+        self.change(self.current("rates.json"), lambda data: data["parts"][0]["forecasts"]["accuracy"].update(scored=True))
+        self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/rates.json: holds IUDBEDR, with no "
+                                        "credit in series.json"])
+
     def test_a_series_switched_off_but_still_in_a_file_fails(self):
         (self.root / "series-off.json").write_text(json.dumps({"off": ["BREPUUS"]}))  # decided, but not yet published
         found = self.found()

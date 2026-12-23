@@ -172,8 +172,13 @@ def _series_in(where, content, allowed):
                 for series in _with_daily(topic.get("series"))}
     held = set()
     for key, inner in _fields(content):
-        if key in ("series_id", "outcome_series", "series") and isinstance(inner, str):
+        if key in ("series_id", "series") and isinstance(inner, str):
             held.add(inner)
+        elif key == "accuracy" and isinstance(inner, dict) and inner.get("scored") is not False \
+                and isinstance(inner.get("outcome_series"), str):
+            # `outcome_series` names what forecasts are compared with. Unscored, the block holds none of its values
+            # (Bank Rate's before it is first collected); scored, it holds errors worked out from them.
+            held.add(inner["outcome_series"])
         elif key == "commodities" and isinstance(inner, list):
             held |= {each for each in inner if isinstance(each, str)}
     if feed := OBSERVATION_FILES.get(name):
